@@ -54,18 +54,25 @@ SESSION_AUDIENCE = "abi:session"
 # * app / preview: opening a remote app or an app-html link, a project preview.
 # * coding: a coding environment's agent, for the user who owns it.
 # * api-key: a personal API key.
+# * agent-session: the MCP key of one agent session, for the session's user.
+#   Key-only: no session and no vouched user is exchanged for it.
 AGENT_AUDIENCE = "abi:delegated:agent"
 APP_AUDIENCE = "abi:delegated:app"
 PREVIEW_AUDIENCE = "abi:delegated:preview"
 CODING_AUDIENCE = "abi:delegated:coding"
 API_KEY_AUDIENCE = "abi:delegated:api-key"
+AGENT_SESSION_AUDIENCE = "abi:delegated:agent-session"
 DELEGATED_AUDIENCES = (
     AGENT_AUDIENCE,
     APP_AUDIENCE,
     PREVIEW_AUDIENCE,
     CODING_AUDIENCE,
     API_KEY_AUDIENCE,
+    AGENT_SESSION_AUDIENCE,
 )
+# Delegated audiences that only a key of their own buys: a session token or a
+# user a first party vouches for is never exchanged for one of them.
+KEY_ONLY_AUDIENCES = (AGENT_SESSION_AUDIENCE,)
 # What token exchange may issue; key exchange issues none of these.
 EXCHANGE_AUDIENCES = (SESSION_AUDIENCE, *DELEGATED_AUDIENCES)
 # What every kernel NATS endpoint accepts: a service's own token, or a module

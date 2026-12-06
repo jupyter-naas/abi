@@ -612,6 +612,11 @@ def test_a_builtin_added_later_hides_a_stored_profile_that_stays_reachable(
         ("fake", True),
         ("mine", True),
     ]
+    # ``stored`` reads the stored copy, which an update changes.
+    hidden = after.get_profile("mine", workspace_id="ws-1", stored=True).profile
+    assert (hidden.builtin, hidden.version, hidden.spec.prompt) == (False, 1, "Stored.")
+    with pytest.raises(ProfileReadOnlyError):
+        after.get_profile("fake", workspace_id="ws-1", stored=True)
     # Its admin still changes and deletes the stored copy.
     updated = after.update_profile(
         "mine", spec_of(FAKE, prompt="Changed."), workspace_id="ws-1", version=1

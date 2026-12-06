@@ -44,6 +44,7 @@ from naas_abi_proto.common.v1 import common_pb2
 from naas_abi_proto.iam.v1 import iam_pb2
 from naas_abi_proto.node import contract
 from naas_abi_proto.node.v1 import node_pb2 as pb
+from nats.errors import OutboundBufferLimitError
 
 from naas_abi_sdk.app_frames import NORMAL, FrameSource, PeerGone
 from naas_abi_sdk.broker_flush import flush_to_broker
@@ -774,8 +775,16 @@ class NodeServer:
                 contract.subject(self.token, contract.HEARTBEAT),
                 heartbeat.SerializeToString(),
             )
-        except Exception:
-            logger.warning("Heartbeat not sent", exc_info=True)
+        except Exception as error:
+            # While the client connects again (the broker ended the
+            # connection: a restart of the engine, a warden), a publish can
+            # fail on a full buffer. The next heartbeat goes: no traceback.
+            if getattr(self.nc, "is_reconnecting", False) or isinstance(
+                error, OutboundBufferLimitError
+            ):
+                logger.warning("Heartbeat not sent: connecting again to ABI")
+            else:
+                logger.warning("Heartbeat not sent", exc_info=True)
 
     async def _heartbeats(self) -> None:
         while True:

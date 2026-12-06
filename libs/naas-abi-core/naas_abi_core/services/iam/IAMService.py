@@ -37,6 +37,7 @@ from naas_abi_core.engine.call_context import (
     Principal as CallPrincipal,
 )
 from naas_abi_core.engine.nats_auth import (
+    AGENT_SESSION_AUDIENCE,
     API_KEY_AUDIENCE,
     APP_AUDIENCE,
     CODING_AUDIENCE,
@@ -4892,8 +4893,8 @@ class IAMService(IIAMService, PolicySource):
 
     def revoke_tokens(self, principal_id: str, *, include_keys: bool = False) -> None:
         """Every token issued so far to or for ``principal_id`` stops working
-        (the next verification refuses it), and so do its links and coding
-        keys, which would otherwise mint new ones. Personal API keys are kept
+        (the next verification refuses it), and so do its links, coding keys
+        and agent sessions' MCP keys, which would otherwise mint new ones. Personal API keys are kept
         unless ``include_keys``: changing a password is no reason to break a
         script. Needs ``iam:RevokeTokens``, which every user holds on
         themselves.
@@ -4915,7 +4916,7 @@ class IAMService(IIAMService, PolicySource):
             ends = (
                 include_keys
                 or key.kind == "grant"
-                or (key.kind == "personal" and key.audience == CODING_AUDIENCE)
+                or (key.kind == "personal" and key.audience in _ENDED_WITH_TOKENS)
             )
             if ends and key.revoked_at is None:
                 self.store.revoke_key(key.key_id, now)
@@ -5158,10 +5159,13 @@ class IAMService(IIAMService, PolicySource):
           ``ci/*`` and ``machine/*`` keys expire in 90 days unless told
           otherwise, module keys never do.
         * A user's key is ``personal`` (default): an API key for
-          ``abi:delegated:api-key``, or a coding environment's with
-          ``audience=abi:delegated:coding`` and the environment as ``resource``.
-          It always expires, in a year at most (the default). Five active API
-          keys, fifty coding keys.
+          ``abi:delegated:api-key``, a coding environment's with
+          ``audience=abi:delegated:coding`` and the environment as ``resource``,
+          or an agent session's MCP key with
+          ``audience=abi:delegated:agent-session`` and the session as
+          ``resource``. It always expires, in a year at most (the default); an
+          agent session's key says when, a day at most. Five active API keys,
+          fifty coding keys, fifty agent session keys.
         * ``kind="grant"``: the link of an app or a preview (audience app or
           preview), always expiring, in 8 hours at most.
 
@@ -6352,8 +6356,19 @@ def _platform_companion(
 
 # Keys a principal may hold at once, per bucket: a service account's keys, a
 # user's API keys, coding keys (one per environment), grants (one per open link).
-_KEY_LIMITS = {"service": 5, "api-key": 5, "coding": 50, "grant": 1000}
+_KEY_LIMITS = {
+    "service": 5,
+    "api-key": 5,
+    "coding": 50,
+    "agent-session": 50,
+    "grant": 1000,
+}
 _PERSONAL_YEAR = timedelta(days=365)
+# An agent session's MCP key: its runner renews it long before this.
+_AGENT_SESSION_KEY_LIFE = timedelta(days=1)
+# The personal keys that ``revoke_tokens`` ends with the tokens: each would
+# otherwise buy new tokens for an agent that acts for the user.
+_ENDED_WITH_TOKENS = (CODING_AUDIENCE, AGENT_SESSION_AUDIENCE)
 _GRANT_LIFE = timedelta(hours=8)
 _GRANT_RETENTION = timedelta(days=1)
 
@@ -6371,7 +6386,11 @@ class _KeySpec:
             return "service"
         if self.kind == "grant":
             return "grant"
-        return "coding" if self.audience == CODING_AUDIENCE else "api-key"
+        if self.audience == CODING_AUDIENCE:
+            return "coding"
+        if self.audience == AGENT_SESSION_AUDIENCE:
+            return "agent-session"
+        return "api-key"
 
     @property
     def limit(self) -> int:
@@ -6401,6 +6420,12 @@ class _KeySpec:
                 raise ValueError("A grant always expires: say when")
             if requested > now + _GRANT_LIFE:
                 raise ValueError("A grant lasts at most 8 hours")
+            return requested
+        if self.audience == AGENT_SESSION_AUDIENCE:
+            if requested is None:
+                raise ValueError("An agent session's key always expires: say when")
+            if requested > now + _AGENT_SESSION_KEY_LIFE:
+                raise ValueError("An agent session's key lasts one day at most")
             return requested
         if requested is None:
             return now + _PERSONAL_YEAR
@@ -6441,10 +6466,14 @@ def _key_spec(
             raise ValueError("A grant's audience is app or preview")
         return _KeySpec("grant", audience, resource, narrowed)
     audience = audience or API_KEY_AUDIENCE
-    if audience not in (API_KEY_AUDIENCE, CODING_AUDIENCE):
-        raise ValueError("A personal key's audience is api-key or coding")
+    if audience not in (API_KEY_AUDIENCE, CODING_AUDIENCE, AGENT_SESSION_AUDIENCE):
+        raise ValueError(
+            "A personal key's audience is api-key, coding or agent-session"
+        )
     if audience == CODING_AUDIENCE and not resource:
         raise ValueError("A coding key names its environment: say the resource")
+    if audience == AGENT_SESSION_AUDIENCE and not resource:
+        raise ValueError("An agent session's key names its session: say the resource")
     return _KeySpec("personal", audience, resource, narrowed)
 
 

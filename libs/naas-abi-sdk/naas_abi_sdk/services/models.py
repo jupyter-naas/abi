@@ -358,6 +358,9 @@ class AgentSession:
     version: int = 0
     machine_id: str | None = None
     direct: bool = False
+    environment_id: str | None = None
+    repository: str | None = None
+    branch: str | None = None
 
 
 @dataclass

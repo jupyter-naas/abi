@@ -31,7 +31,7 @@ class RequestRef(_message.Message):
     def __init__(self, request_id: _Optional[str] = ..., kind: _Optional[str] = ...) -> None: ...
 
 class AgentSession(_message.Message):
-    __slots__ = ("id", "owner", "workspace_id", "profile_id", "state", "created_at", "updated_at", "last_activity_at", "container", "title", "acp_session_id", "agent", "mode", "current_turn_id", "open_requests", "last_seq", "runner", "version", "machine_id", "direct")
+    __slots__ = ("id", "owner", "workspace_id", "profile_id", "state", "created_at", "updated_at", "last_activity_at", "container", "title", "acp_session_id", "agent", "mode", "current_turn_id", "open_requests", "last_seq", "runner", "version", "machine_id", "direct", "environment_id", "repository", "branch")
     ID_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
@@ -52,6 +52,9 @@ class AgentSession(_message.Message):
     VERSION_FIELD_NUMBER: _ClassVar[int]
     MACHINE_ID_FIELD_NUMBER: _ClassVar[int]
     DIRECT_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
     id: str
     owner: str
     workspace_id: str
@@ -72,7 +75,10 @@ class AgentSession(_message.Message):
     version: int
     machine_id: str
     direct: bool
-    def __init__(self, id: _Optional[str] = ..., owner: _Optional[str] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., state: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_activity_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., container: _Optional[str] = ..., title: _Optional[str] = ..., acp_session_id: _Optional[str] = ..., agent: _Optional[_Union[AgentInfo, _Mapping]] = ..., mode: _Optional[str] = ..., current_turn_id: _Optional[str] = ..., open_requests: _Optional[_Iterable[_Union[RequestRef, _Mapping]]] = ..., last_seq: _Optional[int] = ..., runner: _Optional[str] = ..., version: _Optional[int] = ..., machine_id: _Optional[str] = ..., direct: bool = ...) -> None: ...
+    environment_id: str
+    repository: str
+    branch: str
+    def __init__(self, id: _Optional[str] = ..., owner: _Optional[str] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., state: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_activity_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., container: _Optional[str] = ..., title: _Optional[str] = ..., acp_session_id: _Optional[str] = ..., agent: _Optional[_Union[AgentInfo, _Mapping]] = ..., mode: _Optional[str] = ..., current_turn_id: _Optional[str] = ..., open_requests: _Optional[_Iterable[_Union[RequestRef, _Mapping]]] = ..., last_seq: _Optional[int] = ..., runner: _Optional[str] = ..., version: _Optional[int] = ..., machine_id: _Optional[str] = ..., direct: bool = ..., environment_id: _Optional[str] = ..., repository: _Optional[str] = ..., branch: _Optional[str] = ...) -> None: ...
 
 class AgentSessionEvent(_message.Message):
     __slots__ = ("session_id", "seq", "at", "kind", "data", "turn_id")
@@ -99,7 +105,7 @@ class ContentBlock(_message.Message):
     def __init__(self, type: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class StartRequest(_message.Message):
-    __slots__ = ("context", "workspace_id", "profile_id", "title", "prompt", "machine_id", "direct")
+    __slots__ = ("context", "workspace_id", "profile_id", "title", "prompt", "machine_id", "direct", "repository", "branch")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
@@ -107,6 +113,8 @@ class StartRequest(_message.Message):
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     MACHINE_ID_FIELD_NUMBER: _ClassVar[int]
     DIRECT_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     workspace_id: str
     profile_id: str
@@ -114,7 +122,9 @@ class StartRequest(_message.Message):
     prompt: _containers.RepeatedCompositeFieldContainer[ContentBlock]
     machine_id: str
     direct: bool
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., title: _Optional[str] = ..., prompt: _Optional[_Iterable[_Union[ContentBlock, _Mapping]]] = ..., machine_id: _Optional[str] = ..., direct: bool = ...) -> None: ...
+    repository: str
+    branch: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., title: _Optional[str] = ..., prompt: _Optional[_Iterable[_Union[ContentBlock, _Mapping]]] = ..., machine_id: _Optional[str] = ..., direct: bool = ..., repository: _Optional[str] = ..., branch: _Optional[str] = ...) -> None: ...
 
 class StartResponse(_message.Message):
     __slots__ = ("error", "session")
@@ -553,14 +563,16 @@ class ListProfilesResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[ProfileView, _Mapping]]] = ...) -> None: ...
 
 class GetProfileRequest(_message.Message):
-    __slots__ = ("context", "workspace_id", "profile_id")
+    __slots__ = ("context", "workspace_id", "profile_id", "stored")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
+    STORED_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     workspace_id: str
     profile_id: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ...) -> None: ...
+    stored: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., stored: bool = ...) -> None: ...
 
 class GetProfileResponse(_message.Message):
     __slots__ = ("error", "profile")

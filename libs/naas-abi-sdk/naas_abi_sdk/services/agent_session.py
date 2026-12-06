@@ -104,6 +104,8 @@ class AgentSessionService:
         prompt: Content | None = None,
         machine_id: str | None = None,
         direct: bool = False,
+        repository: str | None = None,
+        branch: str | None = None,
     ) -> AgentSession:
         """The session, state ``starting``, at once; the agent starts on the
         serving engine, then takes ``prompt`` if given.
@@ -113,7 +115,9 @@ class AgentSessionService:
         the caller's). ``direct``: ask to run there directly as the user; the
         agent runs in the machine's sandbox unless the organisation and the
         machine's node allow it too. The session's ``direct`` is its real
-        mode."""
+        mode. ``repository`` (``<owner>/<name>`` of the platform's forge) is
+        cloned into the session's sandbox, on ``branch`` when given (checked
+        out, or made)."""
         request = message(
             pb.StartRequest,
             {
@@ -123,6 +127,8 @@ class AgentSessionService:
                 "prompt": _blocks(prompt) if prompt else [],
                 "machine_id": machine_id,
                 "direct": direct,
+                "repository": repository,
+                "branch": branch,
             },
         )
         return decode((await self._call("start", request)).session)
@@ -216,8 +222,14 @@ class AgentSessionService:
         request = pb.ListProfilesRequest(workspace_id=workspace_id)
         return [decode(v) for v in (await self._call("list_profiles", request)).items]
 
-    async def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
-        request = pb.GetProfileRequest(workspace_id=workspace_id, profile_id=profile_id)
+    async def get_profile(
+        self, profile_id: str, *, workspace_id: str, stored: bool = False
+    ) -> ProfileView:
+        """``stored``: the workspace's stored profile, also one that a built-in
+        profile with the same id hides (what ``update_profile`` changes)."""
+        request = pb.GetProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id, stored=stored
+        )
         return decode((await self._call("get_profile", request)).profile)
 
     async def create_profile(

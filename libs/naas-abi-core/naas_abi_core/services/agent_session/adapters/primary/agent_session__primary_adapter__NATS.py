@@ -500,6 +500,8 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             prompt=pb_to_content(req.prompt) or None,
             machine_id=req.machine_id if req.HasField("machine_id") else None,
             direct=req.direct,
+            repository=req.repository if req.HasField("repository") else None,
+            branch=req.branch if req.HasField("branch") else None,
         )
         return pb.StartResponse(session=session_to_pb(session))
 
@@ -649,7 +651,9 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     def _get_profile(self, req: pb.GetProfileRequest) -> pb.GetProfileResponse:
         view = self._sessions.get_profile(
-            req.profile_id, workspace_id=profile_workspace(req.workspace_id)
+            req.profile_id,
+            workspace_id=profile_workspace(req.workspace_id),
+            stored=req.stored,
         )
         return pb.GetProfileResponse(profile=view_to_pb(view))
 

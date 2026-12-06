@@ -23,6 +23,7 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
+    LIVE_STATES,
     AgentSessionError,
     AgentSessions,
     AgentTransport,
@@ -34,6 +35,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Ids,
     InvalidContentError,
     LivePublisher,
+    McpKeyRefusedError,
     ModelNotOfferedError,
     NotOwnerError,
     RandomIds,
@@ -43,6 +45,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEventStream,
     SessionNotFoundError,
     SessionPage,
+    SessionSandboxes,
     SessionState,
     SessionStore,
     StoredSessionNotFound,
@@ -68,6 +71,10 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     StoredMachineNotFound,
 )
 from naas_abi_core.services.agent_session.MachineService import MachineService
+from naas_abi_core.services.agent_session.McpKeyPorts import (
+    McpSessionKey,
+    parse_mcp_resource,
+)
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionAnswered,
     AgentSessionCancelled,
@@ -88,6 +95,10 @@ from naas_abi_core.services.agent_session.ProfileService import (
     ProfileCatalog,
     ProfileService,
     workspace_of,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    branch_name_ok,
+    repository_ok,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
@@ -116,6 +127,21 @@ NO_OFFER_CHECK = (
     "(the host that knows the workspaces' offers registers it at its start; "
     "in NATS mode the Nexus API must be the serving engine)"
 )
+# The MCP tool ``ask``: a question of at most this many characters, and at
+# most this many choices of at most CHOICE_CHARS each.
+QUESTION_CHARS = 4000
+MAX_CHOICES = 20
+CHOICE_CHARS = 200
+
+
+def question_schema(choices: builtins.list[str] | None) -> dict[str, Any]:
+    """The form of a question of the MCP tool ``ask`` (the shape of
+    ``elicitation/create``'s): one string field ``answer``, one of
+    ``choices`` when given."""
+    answer: dict[str, Any] = {"type": "string", "title": "Answer"}
+    if choices:
+        answer["enum"] = list(choices)
+    return {"type": "object", "properties": {"answer": answer}, "required": ["answer"]}
 
 
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -288,13 +314,19 @@ class AgentSessionService(ServiceBase, AgentSessions):
         offer_check: bool = True,
         credentials: CredentialDelivery | None = None,
         mcp_url: str | None = None,
+        sandboxes: SessionSandboxes | None = None,
+        mcp_keys: McpSessionKey | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
         resume is refused. ``offer_check=False`` turns the check off: a
         single-user development setting only. ``credentials``: how an agent
         gets its profile's secrets and its MCP key (``CredentialDelivery``).
-        ``mcp_url``: ABI's MCP route as an agent sees it."""
+        ``mcp_url``: ABI's MCP route as an agent sees it. ``sandboxes``: one
+        sandbox for each session that runs on ABI (``SessionSandboxes``).
+        ``mcp_keys``: the session keys of the agents' ABI tools
+        (``McpSessionKey``); with no ``mcp_url``, ``mcp_keys`` or
+        ``credentials``, an agent gets no ABI tools."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -305,6 +337,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self.offer_check = offer_check
         self.credentials = credentials
         self.mcp_url = mcp_url
+        self.sandboxes = sandboxes
+        self.mcp_keys = mcp_keys
         self.runner = AcpRunner(
             store=store,
             transport=transport,
@@ -317,6 +351,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
             offer_refusal=self.offer_refusal,
             credentials=credentials,
             audit=self._emit,
+            sandboxes=sandboxes,
+            mcp_keys=mcp_keys,
+            mcp_url=mcp_url,
         )
         self._guard = ServiceGuard.of(CATALOG, self)
         self.profile_ops = ProfileService(
@@ -377,10 +414,24 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.machines.accounts,
             self.profiles.store,
             self.credentials,
+            self.sandboxes,
+            self.mcp_keys,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)
+        if (
+            self.sandboxes is not None
+            and self.mcp_url
+            and services.coding_environment_available()
+        ):
+            # ABI's MCP route on the sandboxes' allow-list, with its provider.
+            try:
+                services.coding_environment.use_mcp_endpoint(self.mcp_url)
+            except Exception as exc:  # noqa: BLE001 - the agents run with no MCP
+                logger.warning(
+                    f"agent_session: the sandboxes do not reach mcp_url ({exc})"
+                )
 
     # -- the offer --------------------------------------------------------------------
 
@@ -508,9 +559,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
         prompt: str | list[dict[str, Any]] | None = None,
         machine_id: str | None = None,
         direct: bool = False,
+        repository: str | None = None,
+        branch: str | None = None,
     ) -> Session:
         """Write the session (``starting``) and return at once; the agent starts
         in the background, then takes the first prompt if given.
+
+        ``repository`` (``<owner>/<name>``) is cloned into the session's
+        sandbox, on ``branch`` when given (checked out, or made). Both need
+        sandboxes and no ``machine_id``; a branch needs a repository.
 
         ``machine_id``: run the agent on that enrolled machine of the caller,
         jailed (in the machine's sandbox) unless ``direct`` is asked and both
@@ -549,6 +606,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 "Direct mode runs a session on one of your enrolled machines: "
                 "give its machine_id"
             )
+        repository, branch = repository or None, branch or None
+        self._check_clone(repository, branch, machine_id)
         self.profile_ops.require("UseProfile", container, profile_id)
         profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
         refusal = self.offer_refusal(container, profile.model)
@@ -588,6 +647,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 machine_id=machine.id if machine is not None else None,
                 direct=direct,
                 profile=profile,
+                repository=repository,
+                branch=branch,
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")
@@ -611,6 +672,27 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if machine is not None and direct:
             self._audit_direct_start(principal, session, machine)
         return session
+
+    def _check_clone(
+        self, repository: str | None, branch: str | None, machine_id: str | None
+    ) -> None:
+        """A repository and a branch of a start: valid names, for a sandbox."""
+        if repository is None and branch is None:
+            return
+        if self.sandboxes is None:
+            raise InvalidContentError(
+                "This deployment runs its agents in no sandbox: it clones no repository"
+            )
+        if machine_id:
+            raise InvalidContentError(
+                "A repository is cloned into a sandbox of ABI, not on a machine"
+            )
+        if repository is None or not repository_ok(repository):
+            raise InvalidContentError("A repository is <owner>/<name>")
+        if branch is not None and not branch_name_ok(branch):
+            raise InvalidContentError(
+                "A branch is letters, digits, '.', '_', '-' and '/'"
+            )
 
     def _machine_to_start_on(self, principal: str, machine_id: str) -> Machine:
         """The caller's own machine, active and online."""
@@ -889,6 +971,86 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.store, self.publisher, session_id, after_seq, self.stream_poll_seconds
         )
 
+    # -- ABI tools over MCP (in process: the MCP route of the serving engine) --------
+
+    def mcp_session(self, resource: str | None) -> Session:
+        """The live session that a session key is bound to (``resource``, from
+        the verified key or its token), for the MCP route. The key must be the
+        session's current one: a session that is not live (stopped, closed,
+        failed), a key replaced or expired, a session of another user, or one
+        the caller cannot read is ``McpKeyRefusedError`` (401), with one
+        message. A revoked key fails here at once, also while a token bought
+        with it is still valid: the session no longer names it. The key
+        before a rotation is also taken until its grace ends (``previous``
+        on the record), so that a call in flight ends."""
+        parsed = parse_mcp_resource(resource)
+        if parsed is None:
+            raise McpKeyRefusedError()
+        session_id, ref = parsed
+        try:
+            session = self.store.get_session(session_id)
+        except StoredSessionNotFound:
+            raise McpKeyRefusedError() from None
+        key = session.mcp_key
+        if (
+            key is None
+            or key.accepts(ref, self.clock.now()) is None
+            or session.state not in LIVE_STATES
+            or session.runner is None
+            or (self._guard.enforcing and self._principal() != session.owner)
+        ):
+            raise McpKeyRefusedError()
+        try:
+            self._check("GetSession", session_id)
+        except (SessionNotFoundError, PermissionDeniedError):
+            raise McpKeyRefusedError() from None
+        return session
+
+    def ask(
+        self,
+        session_id: str,
+        message: str,
+        *,
+        choices: builtins.list[str] | None = None,
+    ) -> str:
+        """A question of the session's agent to its owner (the MCP tool
+        ``ask``): the ``question`` event and its wait, as ``elicitation/create``
+        writes them; its request id at once. The owner answers with
+        ``answer`` (``accept`` with ``{"answer": ...}``, ``decline``,
+        ``cancel``); a cancel or the end of the turn answers it ``cancel``.
+        Only the owner, during a turn (``NO_TURN``)."""
+        session, _principal = self._act("AskUser", session_id)
+        if session.state in FINAL_STATES:
+            raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        message = (message or "").strip()
+        if not message or len(message) > QUESTION_CHARS:
+            raise InvalidContentError(
+                f"A question has 1 to {QUESTION_CHARS} characters"
+            )
+        if choices is not None and (
+            len(choices) > MAX_CHOICES
+            or any(
+                not isinstance(c, str) or not c.strip() or len(c) > CHOICE_CHARS
+                for c in choices
+            )
+            or len(set(choices)) != len(choices)
+        ):
+            raise InvalidContentError(
+                f"At most {MAX_CHOICES} different choices of 1 to "
+                f"{CHOICE_CHARS} characters"
+            )
+        return self.runner.open_question(
+            session.id, {"message": message, "schema": question_schema(choices)}
+        )
+
+    def withdraw_question(self, session_id: str, request_id: str) -> bool:
+        """The asker's call ended before the answer (the MCP tool ``ask``):
+        the question ``request_id`` answers ``cancel``, by the service. The
+        same right as ``ask`` (``AskUser``); only a question that ``ask``
+        opened. False when it is not open any more."""
+        session, _principal = self._act("AskUser", session_id)
+        return self.runner.withdraw_question(session.id, request_id)
+
     # -- profiles -------------------------------------------------------------------
 
     def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
@@ -896,8 +1058,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         each with ``usable`` (``UseProfile``) and ``model_offered``."""
         return self.profile_ops.list(workspace_id)
 
-    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
-        return self.profile_ops.get(profile_id, workspace_id)
+    def get_profile(
+        self, profile_id: str, *, workspace_id: str, stored: bool = False
+    ) -> ProfileView:
+        """The profile a start uses (``GetProfile``); ``stored``: the
+        workspace's stored copy, also one that a built-in profile hides."""
+        return self.profile_ops.get(profile_id, workspace_id, stored=stored)
 
     def create_profile(
         self, profile_id: str, spec: ProfileSpec, *, workspace_id: str

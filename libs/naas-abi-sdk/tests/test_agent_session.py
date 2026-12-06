@@ -130,6 +130,9 @@ def test_profile_calls_send_their_values_and_read_the_views():
         items=[pb.ProfileView(profile=stored, usable=True, model_offered=False)]
     )
     client.create_profile.return_value = pb.CreateProfileResponse(profile=stored)
+    client.get_profile.return_value = pb.GetProfileResponse(
+        profile=pb.ProfileView(profile=stored, usable=True, model_offered=True)
+    )
     client.update_profile.return_value = pb.UpdateProfileResponse(profile=stored)
     client.delete_profile.return_value = pb.DeleteProfileResponse()
     sessions = FACTORIES["agent_session"](client)
@@ -152,6 +155,7 @@ def test_profile_calls_send_their_values_and_read_the_views():
             workspace_id="ws-1",
             version=1,
         )
+        await sessions.get_profile("reviewer", workspace_id="ws-1", stored=True)
         await sessions.delete_profile("reviewer", workspace_id="ws-1")
         return views, created
 
@@ -163,6 +167,7 @@ def test_profile_calls_send_their_values_and_read_the_views():
     assert (sent.workspace_id, sent.profile_id) == ("ws-1", "reviewer")
     assert dict(sent.spec.secrets) == {"model_key": "WORKSPACE_MODEL_KEY"}
     assert client.update_profile.call_args.args[0].version == 1
+    assert client.get_profile.call_args.args[0].stored is True
     assert not client.delete_profile.call_args.args[0].HasField("version")
 
 

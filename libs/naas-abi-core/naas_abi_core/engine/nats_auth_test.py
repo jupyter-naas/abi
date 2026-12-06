@@ -352,7 +352,10 @@ def test_delegated_audiences_are_a_closed_family():
         "abi:delegated:preview",
         "abi:delegated:coding",
         "abi:delegated:api-key",
+        "abi:delegated:agent-session",
     }
+    # Only its own key buys the token of an agent session's MCP key.
+    assert nats_auth.KEY_ONLY_AUDIENCES == ("abi:delegated:agent-session",)
     assert all(is_delegated_audience(a) for a in nats_auth.DELEGATED_AUDIENCES)
     assert not is_delegated_audience("abi:session")
     assert not is_delegated_audience("abi:delegated:other")

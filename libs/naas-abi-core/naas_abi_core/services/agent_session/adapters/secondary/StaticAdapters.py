@@ -7,11 +7,11 @@ import itertools
 import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     EventKind,
+    IdKind,
     Ids,
     LaunchSpec,
     Session,
@@ -128,10 +128,10 @@ class SequentialIds(Ids):
     def __init__(self) -> None:
         self._counters = {
             kind: itertools.count(1)
-            for kind in ("session", "turn", "request", "machine")
+            for kind in ("session", "turn", "request", "machine", "mcp_key")
         }
         self._lock = threading.Lock()
 
-    def new(self, kind: Literal["session", "turn", "request", "machine"]) -> str:
+    def new(self, kind: IdKind) -> str:
         with self._lock:
             return f"{kind}{next(self._counters[kind]):04d}"

@@ -201,14 +201,19 @@ async def update_profile(
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
 ) -> dict[str, Any]:
-    """The fields given change; ``version``: the version read (compare-and-set)."""
+    """The fields given change; ``version``: the version read (compare-and-set).
+    The other fields and the version come from the workspace's stored profile,
+    also one that a built-in profile with the same id hides (never from the
+    built-in one)."""
     container = await _workspace(user, workspace_id)  # first: with the feature off, a 404
     changes = dict(_spec_input(body))
     version = changes.pop("version", None)
     if version is not None and (isinstance(version, bool) or not isinstance(version, int)):
         raise HTTPException(status_code=422, detail="version is an integer")
     _spec({"name": "-", "program": "-", "model": "-", **changes})  # forbidden fields first
-    current = await _in(container, service.get_profile, profile_id, workspace_id=workspace_id)
+    current = await _in(
+        container, service.get_profile, profile_id, workspace_id=workspace_id, stored=True
+    )
     merged = {k: v for k, v in profile_json(current.profile).items() if k in SPEC_FIELDS}
     merged.update(changes)
     updated = await _in(

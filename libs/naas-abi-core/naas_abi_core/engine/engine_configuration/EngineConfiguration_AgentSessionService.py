@@ -14,6 +14,8 @@ services:
     offer_check: true          # false: no offer check (single-user development only)
     credentials: local         # none, in_memory, local (single-user development only)
     mcp_url: https://api.example.com/api/agent-sessions/mcp
+    mcp_keys: iam              # the session keys of the ABI tools (iam, in_memory, none)
+    mcp_key_seconds: 28800     # a key's life (8 h, a day at most): renewed at half of it
     programs:                  # the agent programs a profile may run (none by default)
       - id: claude-code
         command: claude-agent-acp
@@ -25,7 +27,7 @@ services:
         mcp_timeout_env: MCP_TOOL_TIMEOUT
         mcp_timeout_ms: 600000
         models: {claude-sonnet-5: claude-sonnet-5}
-        secrets: [{name: model_key, env: ANTHROPIC_API_KEY, provider: anthropic}]
+        secrets: [{name: model_key, env: ANTHROPIC_API_KEY, provider: abi-claude-code}]
         machine_credentials: []  # on an enrolled machine: more of its node's credentials
     profiles:                  # built-in profiles (none by default)
       - id: claude-code
@@ -46,6 +48,19 @@ Each open wait (a permission request, a question) goes to the owner's "Needs
 you" inbox when the engine has ``services.notification``; with no such
 service, waits send nothing. There is no key for it, and this service never
 makes the engine load ``notification``.
+
+Agents in an OpenShell sandbox, one for each session (``AGENTS.md``,
+"Sandboxes"): ``transport.adapter: openshell`` and ``credentials: openshell``,
+with the engine's ``coding_environment`` on its OpenShell adapter:
+
+```yaml
+    transport:
+      adapter: openshell
+      config:
+        template: agents        # a template of coding_environment's adapter
+        name_prefix: agent-     # the sandbox of a session: <prefix><session id>
+    credentials: openshell
+```
 
 With ``machines: true``, a session started with a ``machine_id`` runs on that
 enrolled machine's node over NATS (``AgentTransportMachineAdapter``); every
@@ -91,8 +106,19 @@ class AgentTransportInMemoryConfiguration(BaseModel):
     state_root: str = "storage/agent_sessions"
 
 
+class AgentTransportOpenShellConfiguration(BaseModel):
+    """Agents in an OpenShell sandbox, one for each session, made from
+    ``template`` by the engine's ``coding_environment``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template: str = Field(min_length=1)
+    name_prefix: str = Field(default="agent-", pattern=r"^[a-z0-9][a-z0-9-]{0,40}$")
+    ready_timeout_seconds: float = Field(default=300.0, gt=0)
+
+
 class AgentTransportConfiguration(GenericLoader):
-    adapter: Literal["local_process", "in_memory", "custom"]
+    adapter: Literal["local_process", "in_memory", "openshell", "custom"]
     config: dict[str, Any] | None = None
 
     @model_validator(mode="after")
@@ -107,7 +133,20 @@ class AgentTransportConfiguration(GenericLoader):
                 raise ValueError(SINGLE_USER_ONLY)
         elif self.adapter == "in_memory":
             AgentTransportInMemoryConfiguration(**(self.config or {}))
+        elif self.adapter == "openshell":
+            AgentTransportOpenShellConfiguration(**(self.config or {}))
         return self
+
+    def sandboxes(self) -> Any:
+        """The sessions' sandboxes of the ``openshell`` transport, else None."""
+        if self.adapter != "openshell":
+            return None
+        from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+            SessionSandboxesOpenShellAdapter,
+        )
+
+        config = AgentTransportOpenShellConfiguration(**(self.config or {}))
+        return SessionSandboxesOpenShellAdapter(**config.model_dump())
 
     def load(self) -> AgentTransport:
         if self.adapter == "local_process":
@@ -124,6 +163,12 @@ class AgentTransportConfiguration(GenericLoader):
 
             in_memory = AgentTransportInMemoryConfiguration(**(self.config or {}))
             return AgentTransportInMemoryAdapter(state_root=in_memory.state_root)
+        if self.adapter == "openshell":
+            from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+                AgentTransportOpenShellAdapter,
+            )
+
+            return AgentTransportOpenShellAdapter()
         return super().load()
 
     def local_storage(self) -> str | None:
@@ -132,6 +177,8 @@ class AgentTransportConfiguration(GenericLoader):
             return f"agent processes and their folders under {root}"
         if self.adapter == "in_memory":
             return "this process"
+        if self.adapter == "openshell":
+            return None  # in OpenShell sandboxes, through coding_environment
         return self.custom_local_storage()
 
 
@@ -277,8 +324,10 @@ CLAUDE_CODE: dict[str, Any] = {
     "mcp_timeout_env": "MCP_TOOL_TIMEOUT",
     "mcp_timeout_ms": 600000,
     "models": {"claude-sonnet-5": "claude-sonnet-5"},
+    # The provider type of ABI's Claude Code profile: the key reaches only
+    # api.anthropic.com, and only from /usr/local/bin/claude.
     "secrets": [
-        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "anthropic"}
+        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "abi-claude-code"}
     ],
     "allowed_env": ["BASH_DEFAULT_TIMEOUT_MS"],
 }
@@ -294,12 +343,22 @@ OPENCODE: dict[str, Any] = {
         "autoupdate": False,
         "share": "disabled",
         "permission": {"bash": "ask", "edit": "ask"},
+        # A call of an ABI tool may wait for a person: the MCP timeout (ms).
+        "experimental": {"mcp_timeout": 600000},
     },
     "config_model_key": "model",
+    # OpenCode's ``instructions`` key takes files only: the profile's prompt
+    # goes in the first prompt.
     "prompt_method": "first_prompt",
     "models": {"claude-sonnet-5": "anthropic/claude-sonnet-5"},
+    # Anthropic only: the key reaches api.anthropic.com alone (``abi-opencode``
+    # has three vendors' keys and hosts, so a slot cannot use it).
     "secrets": [
-        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "anthropic"}
+        {
+            "name": "model_key",
+            "env": "ANTHROPIC_API_KEY",
+            "provider": "abi-opencode-anthropic",
+        }
     ],
 }
 
@@ -319,9 +378,14 @@ class AgentSessionServiceConfiguration(BaseModel):
     # The workspaces' offer, checked at each start, resume and prompt. Without
     # the host's adapter (Nexus registers it at its start) every one is refused.
     offer_check: bool = True
-    credentials: Literal["none", "in_memory", "local"] = "none"
+    credentials: Literal["none", "in_memory", "local", "openshell"] = "none"
     # ABI's MCP route as an agent sees it (its sessions' ABI tools).
     mcp_url: str | None = None
+    # The session keys an agent calls the MCP route with: the engine's IAM
+    # (personal keys of the session's owner), in memory (tests), or none (no
+    # ABI tools). A key lives ``mcp_key_seconds`` (renewed at half of it).
+    mcp_keys: Literal["iam", "in_memory", "none"] = "iam"
+    mcp_key_seconds: int = Field(default=8 * 3600, ge=600, le=24 * 3600)
     max_live_agents: int = Field(default=8, ge=1)
     idle_stop_seconds: float = Field(default=1800.0, gt=0)
     idle_check_seconds: float = Field(default=30.0, gt=0)
@@ -348,12 +412,54 @@ class AgentSessionServiceConfiguration(BaseModel):
             )
 
             raise ValueError(SINGLE_USER_ONLY)
+        sandboxed = self.transport.adapter == "openshell"
+        if (self.credentials == "openshell") != sandboxed:
+            raise ValueError(
+                "services.agent_session: credentials: openshell goes with "
+                "transport.adapter: openshell (the secrets go to the session's sandbox)"
+            )
+        if sandboxed:
+            self._check_slot_providers()
         if self.mcp_url is not None and not self.mcp_url.startswith(
             ("https://", "http://")
         ):
             raise ValueError("services.agent_session.mcp_url: an http(s) URL")
         self.catalog()  # each program and profile checked here, not at the first start
         return self
+
+    def _check_slot_providers(self) -> None:
+        """In a sandbox, a slot's secret is granted as its ``provider``: one of
+        ABI's OpenShell provider profiles for an agent (not the forge's or the
+        MCP endpoint's), with one credential, the slot's ``env``. So the
+        secret reaches only that provider's hosts: a profile with several
+        vendors' keys (``abi-opencode``) would let a key reach another
+        vendor's host. Checked at load, not at each start."""
+        from naas_abi_sdk.openshell.client import load_profiles
+
+        profiles = {
+            str(profile.get("id", "")): profile
+            for profile in load_profiles(None)
+            if profile.get("category") == "agent"
+        }
+        for program in self.programs:
+            for slot in program.secrets:
+                where = f"services.agent_session.programs[{program.id}].secrets[{slot.name}]"
+                profile = profiles.get(slot.provider)
+                if profile is None:
+                    raise ValueError(
+                        f"{where}: provider {slot.provider!r} is not an OpenShell "
+                        f"provider profile of ABI for an agent "
+                        f"({', '.join(sorted(profiles))})"
+                    )
+                credentials = profile.get("credentials") or []
+                if len(credentials) != 1 or slot.env not in (
+                    credentials[0].get("env_vars") or []
+                ):
+                    raise ValueError(
+                        f"{where}: provider {slot.provider!r} must have one "
+                        f"credential, {slot.env}: a slot's secret reaches only "
+                        f"its provider's hosts"
+                    )
 
     def catalog(self) -> Any:
         from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
@@ -365,10 +471,6 @@ class AgentSessionServiceConfiguration(BaseModel):
         )
 
     def load(self) -> AgentSessionService:
-        from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
-            CredentialDeliveryInMemoryAdapter,
-            CredentialDeliveryLocalAdapter,
-        )
         from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
             LivePublisherBusAdapter,
             LivePublisherInMemoryAdapter,
@@ -439,21 +541,53 @@ class AgentSessionServiceConfiguration(BaseModel):
                 text_merge_seconds=self.text_merge_ms / 1000,
                 text_merge_bytes=self.text_merge_bytes,
                 max_event_bytes=self.max_event_bytes,
+                mcp_key_seconds=float(self.mcp_key_seconds),
             ),
             stream_poll_seconds=self.stream_poll_seconds,
             machine_store=MachineStoreDocumentAdapter()
             if self.store == "document"
             else MachineStoreInMemoryAdapter(),
             offer_check=self.offer_check,
-            credentials=None
-            if self.credentials == "none"
-            else CredentialDeliveryInMemoryAdapter()
-            if self.credentials == "in_memory"
-            else CredentialDeliveryLocalAdapter(
-                single_user_development=self.single_user_development
-            ),
+            credentials=self._credentials(),
             mcp_url=self.mcp_url,
+            sandboxes=self.transport.sandboxes(),
+            mcp_keys=self._mcp_keys(),
         )
+
+    def _credentials(self) -> Any:
+        if self.credentials == "none":
+            return None
+        if self.credentials == "in_memory":
+            from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+                CredentialDeliveryInMemoryAdapter,
+            )
+
+            return CredentialDeliveryInMemoryAdapter()
+        if self.credentials == "openshell":
+            from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+                CredentialDeliveryOpenShellAdapter,
+            )
+
+            return CredentialDeliveryOpenShellAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+            CredentialDeliveryLocalAdapter,
+        )
+
+        return CredentialDeliveryLocalAdapter(
+            single_user_development=self.single_user_development
+        )
+
+    def _mcp_keys(self) -> Any:
+        from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+            McpSessionKeyIAMAdapter,
+            McpSessionKeyInMemoryAdapter,
+        )
+
+        if self.mcp_keys == "none":
+            return None
+        if self.mcp_keys == "in_memory":
+            return McpSessionKeyInMemoryAdapter()
+        return McpSessionKeyIAMAdapter()
 
     def local_storage(self, *, document: str | None = None) -> str | None:
         """Where the sessions and the agents live (single-serving-engine ADR)."""

@@ -211,6 +211,8 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         prompt: str | builtins.list[dict[str, Any]] | None = None,
         machine_id: str | None = None,
         direct: bool = False,
+        repository: str | None = None,
+        branch: str | None = None,
     ) -> Session:
         request = pb.StartRequest(
             workspace_id=workspace_id,
@@ -220,6 +222,10 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         )
         if title is not None:
             request.title = title
+        if repository is not None:
+            request.repository = repository
+        if branch is not None:
+            request.branch = branch
         if machine_id:
             request.machine_id = machine_id
             # A machine the caller cannot see: MachineNotFoundError (404).
@@ -341,8 +347,12 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         )
         return [pb_to_view(v) for v in response.items]
 
-    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
-        request = pb.GetProfileRequest(workspace_id=workspace_id, profile_id=profile_id)
+    def get_profile(
+        self, profile_id: str, *, workspace_id: str, stored: bool = False
+    ) -> ProfileView:
+        request = pb.GetProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id, stored=stored
+        )
         response = self._rpc.call("get_profile", request, pb.GetProfileResponse, None)
         return pb_to_view(response.profile)
 

@@ -14,6 +14,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SCHEMA,
     AgentInfo,
     EventKind,
+    McpKeyRef,
     Session,
     SessionEvent,
     SessionState,
@@ -62,10 +63,26 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "last_activity_at": _utc(session.last_activity_at),
         "machine_id": session.machine_id,
         "direct": session.direct,
+        "environment_id": session.environment_id,
+        "repository": session.repository,
+        "branch": session.branch,
         # The profile resolved at the start: names of secrets, never values.
         "profile": None
         if session.profile is None
         else launch_profile_to_data(session.profile),
+        # The current MCP key: its id and reference, never its value.
+        "mcp_key": _mcp_key_to_data(session.mcp_key),
+    }
+
+
+def _mcp_key_to_data(key: McpKeyRef | None) -> dict[str, Any] | None:
+    if key is None:
+        return None
+    return {
+        "key_id": key.key_id,
+        "ref": key.ref,
+        "expires_at": _utc(key.expires_at),
+        "previous": _mcp_key_to_data(key.previous),
     }
 
 
@@ -102,9 +119,26 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         # Absent in a session stored before machines: ABI (hosted).
         machine_id=data.get("machine_id"),
         direct=bool(data.get("direct")),
+        # Absent in a session stored before sandboxes: none.
+        environment_id=data.get("environment_id"),
+        repository=data.get("repository"),
+        branch=data.get("branch"),
         # Absent in a session stored before profile copies: resolved again.
         profile=launch_profile_from_data(data.get("profile")),
+        # Absent in a session stored before MCP keys: none.
+        mcp_key=_mcp_key_from_data(data.get("mcp_key")),
         version=version,
+    )
+
+
+def _mcp_key_from_data(data: Any) -> McpKeyRef | None:
+    if not data:
+        return None
+    return McpKeyRef(
+        key_id=str(data["key_id"]),
+        ref=str(data["ref"]),
+        expires_at=_utc(data["expires_at"]),
+        previous=_mcp_key_from_data(data.get("previous")),
     )
 
 

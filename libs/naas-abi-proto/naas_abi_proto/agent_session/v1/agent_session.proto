@@ -86,6 +86,11 @@ message AgentSession {
   // Its real mode on that machine: true when the agent runs directly as the
   // user, false when it runs in the machine's sandbox (jailed).
   bool direct = 20;
+  // Its sandbox (an environment of coding_environment), set at its first start.
+  optional string environment_id = 21;
+  // The repository (<owner>/<name>) cloned into its sandbox, and its branch.
+  optional string repository = 22;
+  optional string branch = 23;
 }
 
 message AgentSessionEvent {
@@ -121,6 +126,11 @@ message StartRequest {
   // Ask to run directly as the user on that machine. The agent runs jailed
   // unless the organisation allows it and the machine's node allows it too.
   bool direct = 7;
+  // Clone this repository (<owner>/<name> of the platform's forge) into the
+  // session's sandbox; none: no clone.
+  optional string repository = 8;
+  // On this branch of it: checked out, or made when it does not exist.
+  optional string branch = 9;
 }
 
 message StartResponse {
@@ -429,6 +439,9 @@ message GetProfileRequest {
   abi.common.v1.CallContext context = 1;
   string workspace_id = 2;
   string profile_id = 3;
+  // The workspace's stored profile, also one that a built-in profile with the
+  // same id hides (what an update changes); else the profile a start uses.
+  bool stored = 4;
 }
 
 message GetProfileResponse {

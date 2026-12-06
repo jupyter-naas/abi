@@ -28,7 +28,13 @@ workspace. A start may name one of the caller's enrolled machines
 (``machine_id``) and ask to run there directly as the caller (``direct``): a
 machine the caller does not own is a 404, as one that does not exist, and an
 offline one is ``MACHINE_OFFLINE`` (409). The session's ``machine_id`` and
-``direct`` (its real mode) come back with it. In a view (``view_as``), the person's sessions are private: the list
+``direct`` (its real mode) come back with it. A start on ABI may name a
+``repository`` of the platform's forge and a ``branch``: they are cloned into
+the session's sandbox (``INVALID_REQUEST`` for a bad name, or where agents run
+in no sandbox). The clone needs the caller's forge user: the start ensures it
+first (with the user's email and name), and a deployment with no
+``source_control`` refuses a repository (``SOURCE_CONTROL_UNAVAILABLE``, 422).
+In a view (``view_as``), the person's sessions are private: the list
 is empty and a session is a 404.
 
 Errors of the service keep their code: ``{"detail": {"code": ..., "message":
@@ -55,6 +61,10 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__streaming as sse,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__FastAPI import (  # noqa: E501
+    _forge_username,
+    _get_source_control_service,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
 )
@@ -72,6 +82,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 )
 from naas_abi_core.services.agent_session.MachinePorts import MachineNotFoundError
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
+from naas_abi_core.services.source_control.SourceControlService import SourceControlService
 from pydantic import BaseModel, ConfigDict, Field
 
 FEATURE = "agent_session"
@@ -134,6 +146,36 @@ async def _require_feature(user: User, workspace_id: str) -> None:
         raise _not_found()
 
 
+async def _ensure_forge_user(source_control: SourceControlService | None, user: User) -> None:
+    """The caller's forge user, which the clone of a repository needs (its git
+    token is the forge user's). ``source_control`` makes it with the user's email
+    and name, which the core service does not have; safe to repeat."""
+    if source_control is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "SOURCE_CONTROL_UNAVAILABLE",
+                "message": "This deployment has no source control: it clones no repository",
+            },
+        )
+    email = str(user.email)
+    try:
+        await run_in_threadpool(
+            source_control.ensure_user,
+            external_id=user.id,
+            email=email,
+            username=_forge_username(user.name or "", email),
+        )
+    except SourceControlError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "SOURCE_CONTROL_ERROR",
+                "message": "The forge did not make the caller's forge user",
+            },
+        ) from exc
+
+
 async def _session(service: AgentSessions, user: User, session_id: str) -> Session:
     """The session, if the caller sees it and may use the feature in its workspace."""
     if viewing():
@@ -180,6 +222,9 @@ def session_json(session: Session) -> dict[str, Any]:
         "last_activity_at": session.last_activity_at.isoformat(),
         "machine_id": session.machine_id,
         "direct": session.direct,
+        "environment_id": session.environment_id,
+        "repository": session.repository,
+        "branch": session.branch,
     }
 
 
@@ -211,6 +256,11 @@ class StartRequest(BaseModel):
     machine_id: str | None = Field(default=None, min_length=1, max_length=256)
     # Ask to run directly as the caller on that machine (else in its sandbox).
     direct: bool = False
+    # Clone this repository (<owner>/<name> of the platform's forge) into the
+    # session's sandbox, on this branch (checked out, or made). The service
+    # checks both names.
+    repository: str | None = Field(default=None, min_length=3, max_length=201)
+    branch: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class PromptRequest(BaseModel):
@@ -233,19 +283,32 @@ class AnswerRequest(BaseModel):
 # -- routes ------------------------------------------------------------------------
 
 
-@router.post("", status_code=201, dependencies=[declares("agent_session:StartSession")])
+@router.post(
+    "",
+    status_code=201,
+    dependencies=[
+        declares("agent_session:StartSession"),
+        declares("source_control:EnsureUser"),
+    ],
+)
 async def start_session(
     body: StartRequest,
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
+    source_control: SourceControlService | None = Depends(_get_source_control_service),
 ) -> dict[str, Any]:
     """Start a session in ``workspace_id``; it is ``starting`` and the agent starts
-    in the background, then takes ``prompt`` if given."""
+    in the background, then takes ``prompt`` if given. With a ``repository``, the
+    caller's forge user is ensured first: the sandbox clones with its token."""
     container = await authz.AUTHZ.container_of(body.workspace_id)
     if container is None:
         raise _not_found()
     await _require_feature(user, body.workspace_id)
     prompt = _content(body.prompt) if body.prompt is not None else None
+    if body.repository is not None and body.machine_id is None:
+        # A repository on a machine is the service's INVALID_REQUEST: no forge
+        # user for it.
+        await _ensure_forge_user(source_control, user)
 
     def start() -> Session:
         # In the named workspace's container (the body carries it, which the identity
@@ -259,6 +322,8 @@ async def start_session(
                 prompt=prompt,
                 machine_id=body.machine_id,
                 direct=body.direct,
+                repository=body.repository,
+                branch=body.branch,
             )
 
     return session_json(await _call(start))

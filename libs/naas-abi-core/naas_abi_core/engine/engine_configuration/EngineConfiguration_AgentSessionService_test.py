@@ -200,11 +200,19 @@ def test_the_example_programs_are_valid_and_profiles_are_checked_at_load():
     claude = catalog.resolve("claude-code", None)
     assert claude.env["ANTHROPIC_MODEL"] == "claude-sonnet-5"
     assert claude.env["DISABLE_AUTOUPDATER"] == "1" and claude.mode == "default"
-    assert claude.secrets == (("ANTHROPIC_API_KEY", "anthropic", "ANTHROPIC_API_KEY"),)
+    assert claude.secrets == (
+        ("ANTHROPIC_API_KEY", "abi-claude-code", "ANTHROPIC_API_KEY"),
+    )
+    assert claude.env["MCP_TOOL_TIMEOUT"] == "600000"
+    assert claude.env["CLAUDE_CODE_EXECUTABLE"] == "/usr/local/bin/claude"
     assert "ANTHROPIC_API_KEY" not in claude.env  # a name, never a value in env
     opencode = catalog.resolve("opencode", None)
     assert (
         '"model":"anthropic/claude-sonnet-5"' in opencode.env["OPENCODE_CONFIG_CONTENT"]
+    )
+    assert '"mcp_timeout":600000' in opencode.env["OPENCODE_CONFIG_CONTENT"]
+    assert opencode.secrets == (
+        ("ANTHROPIC_API_KEY", "abi-opencode-anthropic", "ANTHROPIC_API_KEY"),
     )
     # A profile whose model its program does not run: refused at load.
     with pytest.raises(ValueError, match="does not run the model"):
@@ -251,6 +259,88 @@ def test_development_settings_need_single_user_development():
     assert service.mcp_url.endswith("/api/agent-sessions/mcp")
 
 
+def test_session_keys_come_from_the_engines_iam_and_live_eight_hours_by_default():
+    from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+        McpSessionKeyIAMAdapter,
+        McpSessionKeyInMemoryAdapter,
+    )
+
+    base = {
+        "store": "in_memory",
+        "live": "in_memory",
+        "transport": {"adapter": "in_memory"},
+    }
+    service = AgentSessionServiceConfiguration(**base).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyIAMAdapter)
+    assert service.runner.settings.mcp_key_seconds == 8 * 3600
+    service = AgentSessionServiceConfiguration(
+        **base, mcp_keys="in_memory", mcp_key_seconds=3600
+    ).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyInMemoryAdapter)
+    assert service.runner.settings.mcp_key_seconds == 3600
+    assert (
+        AgentSessionServiceConfiguration(**base, mcp_keys="none").load().mcp_keys
+        is None
+    )
+    # IAM allows a day at most; less than ten minutes would renew all the time.
+    for seconds in (599, 86401):
+        with pytest.raises(ValueError):
+            AgentSessionServiceConfiguration(**base, mcp_key_seconds=seconds)
+
+
+def test_a_configured_engine_gives_its_agents_the_mcp_server_with_a_session_key(
+    tmp_path,
+):
+    """``load()`` wires the session keys: an agent whose profile has tools gets
+    ABI's MCP server in ``session/new``, with the key its delivery gives."""
+    import json
+
+    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+    from naas_abi_core.services.agent_session.tests.support import (
+        of_kind,
+        wait_state,
+        wait_turn_end,
+    )
+
+    mcp_url = "https://api.example.com/api/agent-sessions/mcp"
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        live="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        programs=[FAKE_PROGRAM],
+        profiles=[
+            {
+                "id": "tooled",
+                "program": "fake",
+                "model": "fake-model",
+                "tools": ["list_agents"],
+            }
+        ],
+        credentials="in_memory",
+        mcp_url=mcp_url,
+        mcp_keys="in_memory",
+        offer_check=False,
+        single_user_development=True,
+    ).load()
+    service.start_runner("engine-1")
+    try:
+        session = service.start(workspace_id="ws-1", profile_id="tooled")
+        wait_state(service, session.id, "idle")
+        stored = service.store.get_session(session.id)
+        assert stored.mcp_key is not None
+        assert service.mcp_keys.is_active(stored.mcp_key.key_id)
+        turn = service.prompt(session.id, "servers")
+        wait_turn_end(service, session.id, turn)
+        said = json.loads(of_kind(service, session.id, EventKind.TEXT)[-1].data["text"])
+        assert said["mcp_servers"] == [
+            {"name": "abi", "url": mcp_url, "headers": ["Authorization"]}
+        ]
+        service.close(session.id)
+        assert not service.mcp_keys.is_active(stored.mcp_key.key_id)
+    finally:
+        service.stop_runner()
+
+
 def test_a_profile_runs_locally_only_in_single_user_development():
     local = {"id": "here", "program": "fake", "model": "fake-model", "runs": "local"}
     with pytest.raises(ValueError, match="single-user development"):
@@ -292,3 +382,49 @@ def test_a_program_names_its_machine_credentials():
             transport={"adapter": "in_memory"},
             programs=[{**FAKE_PROGRAM, "machine_credentials": ["not a name"]}],
         )
+
+
+def test_in_a_sandbox_each_slot_names_an_openshell_provider_profile_of_abi():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+        OPENCODE,
+    )
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    AgentSessionServiceConfiguration(**sandboxed, programs=[CLAUDE_CODE, OPENCODE])
+    for provider in ("anthropic", "abi-mcp", "abi-forgejo-git"):
+        slot = {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": provider}
+        program = {**CLAUDE_CODE, "secrets": [slot]}
+        with pytest.raises(ValueError, match="not an OpenShell provider profile"):
+            AgentSessionServiceConfiguration(**sandboxed, programs=[program])
+        # Outside a sandbox the provider is not used: no check.
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, programs=[program]
+        )
+
+
+def test_in_a_sandbox_a_slots_provider_has_one_credential_the_slots_own():
+    """A slot's secret reaches only its provider's hosts: a provider with
+    several vendors' keys and hosts (``abi-opencode``), or whose credential is
+    another variable, is refused at load."""
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        OPENCODE,
+    )
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    assert OPENCODE["secrets"][0]["provider"] == "abi-opencode-anthropic"
+    for env, provider in (
+        ("ANTHROPIC_API_KEY", "abi-opencode"),  # three vendors' hosts
+        ("OPENAI_API_KEY", "abi-claude-code"),  # its credential is another variable
+    ):
+        slot = {"name": "model_key", "env": env, "provider": provider}
+        with pytest.raises(ValueError, match="must have one credential"):
+            AgentSessionServiceConfiguration(
+                **sandboxed, programs=[{**OPENCODE, "secrets": [slot]}]
+            )

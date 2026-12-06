@@ -242,6 +242,44 @@ async def _heartbeat(engine, broker, gateway, paths):
         made.client.close()
 
 
+class _Connecting:
+    """A client that connects again: its buffer is full."""
+
+    is_reconnecting = True
+
+    async def publish(self, *args: Any, **kwargs: Any) -> None:
+        raise nats.errors.OutboundBufferLimitError
+
+
+class _Broken:
+    is_reconnecting = False
+
+    async def publish(self, *args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("not a connection gap")
+
+
+@pytest.mark.parametrize(
+    "client, traceback", [(_Connecting(), False), (_Broken(), True)]
+)
+def test_a_heartbeat_lost_while_connecting_again_logs_no_traceback(
+    paths, caplog, client, traceback
+):
+    server = NodeServer(
+        node_record(),
+        "test-key",
+        transport_factory=lambda key, **o: None,  # type: ignore[arg-type,return-value]
+        jailed=None,
+        direct=DirectSessions(paths.sessions_dir),
+        allow_direct=False,
+        facts=("linux", "amd64", "0.0.0-test"),
+    )
+    server.nc = client
+    with caplog.at_level(logging.WARNING, logger="abi-node"):
+        asyncio.run(server._heartbeat())
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("Heartbeat")]
+    assert (record.exc_info is not None) is traceback
+
+
 def test_output_and_input_go_as_frames_in_a_sandbox(broker, gateway, paths):
     async def body(node, engine):
         opened = await engine.open("cat")

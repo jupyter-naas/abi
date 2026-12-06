@@ -63,6 +63,9 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         "current_turn_id",
         "runner",
         "machine_id",
+        "environment_id",
+        "repository",
+        "branch",
     ):
         value = getattr(session, name)
         if value is not None:
@@ -113,6 +116,9 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         version=message.version,
         machine_id=_optional(message, "machine_id"),
         direct=message.direct,
+        environment_id=_optional(message, "environment_id"),
+        repository=_optional(message, "repository"),
+        branch=_optional(message, "branch"),
     )
 
 

@@ -1,8 +1,13 @@
 name: Build Agent Sandbox Image
 
-# The agent image of the OpenShell sandboxes (docker/images/agent-sandbox).
-# A sandbox starts an image by digest only: this workflow prints the digest
-# to put in the openshell adapter's `templates`.
+# The agent image of the OpenShell sandboxes (docker/images/agent-sandbox),
+# for linux/amd64 and linux/arm64. Each platform builds on a runner of its own
+# architecture (no emulation), and its agent CLIs must start there
+# (`--version`) before anything is published. On a pull request that changes
+# the image, only these checks run. On main (or by hand), each platform is
+# pushed by digest, then one multi-arch index joins them: this workflow
+# prints the index digest to put in the openshell adapter's `templates` or a
+# profile's `placement["image"]`.
 
 on:
   push:
@@ -10,20 +15,144 @@ on:
     paths:
       - docker/images/agent-sandbox/**
       - .github/workflows/build_agent_sandbox_image.yml
+  pull_request:
+    paths:
+      - docker/images/agent-sandbox/**
+      - .github/workflows/build_agent_sandbox_image.yml
   workflow_dispatch:
 
 permissions:
   contents: read    # This is required for actions/checkout
-  packages: write    # This is required for ghcr.io
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/agent-sandbox
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: Build and check (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write    # This is required for ghcr.io (not used on a pull request)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            machine: x86_64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            machine: aarch64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
+
+      - name: Build the image (${{ matrix.platform }})
+        run: |
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --tag agent-sandbox:check \
+            --load \
+            docker/images/agent-sandbox
+
+      - name: Check the agent CLIs (${{ matrix.platform }})
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          set -euo pipefail
+          run() { docker run --rm --platform "$PLATFORM" --network none agent-sandbox:check "$@"; }
+          test "$(run uname -m)" = "$MACHINE"
+          # The binaries the provider profiles name: files, not links.
+          run sh -c 'for b in claude codex opencode; do test -f /usr/local/bin/$b && test ! -L /usr/local/bin/$b; done'
+          run claude --version
+          run codex --version
+          run opencode --version
+          # The ACP adapters answer `initialize` (no network, no key). stdin
+          # stays open until the answer: codex-acp stops at its end.
+          for adapter in claude-agent-acp codex-acp; do
+            python3 - "$PLATFORM" "$adapter" <<'EOF'
+          import json, subprocess, sys
+          platform, adapter = sys.argv[1:]
+          agent = subprocess.Popen(
+              ["docker", "run", "--rm", "-i", "--platform", platform, "--network", "none",
+               "agent-sandbox:check", "timeout", "60", adapter],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+          )
+          request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                     "params": {"protocolVersion": 1, "clientCapabilities": {}}}
+          agent.stdin.write(json.dumps(request).encode() + b"\n")
+          agent.stdin.flush()
+          answer = json.loads(agent.stdout.readline())
+          agent.stdin.close()
+          agent.wait(timeout=60)
+          assert answer.get("id") == 1 and answer["result"]["protocolVersion"] == 1, answer
+          print(adapter, "initialize:", json.dumps(answer["result"]["agentInfo"]))
+          EOF
+          done
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          # The job's own token: `packages: write` above.
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the image by digest (${{ matrix.platform }})
+        if: github.event_name != 'pull_request'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          # The same build again: every layer comes from the cache of the step
+          # above, so the image pushed is the image checked.
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${SHA}" \
+            --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file /tmp/metadata.json \
+            docker/images/agent-sandbox
+          DIGEST=$(jq -r '."containerimage.digest"' /tmp/metadata.json)
+          case "$DIGEST" in sha256:*) ;; *) echo "No digest in the build metadata" >&2; exit 1;; esac
+          mkdir -p /tmp/digests
+          echo "$DIGEST" > "/tmp/digests/${{ matrix.arch }}"
+
+      - name: Keep the digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: agent-sandbox-digest-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish the multi-arch index
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write    # This is required for ghcr.io
+
+    steps:
+      - name: Get the digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          pattern: agent-sandbox-digest-*
+          path: /tmp/digests
+          merge-multiple: true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
@@ -36,31 +165,36 @@ jobs:
           # The job's own token: `packages: write` above.
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push the image
+      - name: Make and push the index
         env:
-          IMAGE: ghcr.io/${{ github.repository }}/agent-sandbox
           SHA: ${{ github.sha }}
         run: |
-          docker buildx build \
-            --platform linux/amd64 \
-            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
-            --label "org.opencontainers.image.revision=${SHA}" \
+          set -euo pipefail
+          AMD64=$(cat /tmp/digests/amd64)
+          ARM64=$(cat /tmp/digests/arm64)
+          docker buildx imagetools create \
             --tag "${IMAGE}:${SHA::12}" \
-            --metadata-file /tmp/agent-sandbox-metadata.json \
-            --push \
-            docker/images/agent-sandbox
+            "${IMAGE}@${AMD64}" "${IMAGE}@${ARM64}"
+          docker buildx imagetools inspect "${IMAGE}:${SHA::12}"
 
       - name: Print the digest
         env:
-          IMAGE: ghcr.io/${{ github.repository }}/agent-sandbox
+          SHA: ${{ github.sha }}
         run: |
-          DIGEST=$(jq -r '."containerimage.digest"' /tmp/agent-sandbox-metadata.json)
-          case "$DIGEST" in sha256:*) ;; *) echo "No digest in the build metadata" >&2; exit 1;; esac
-          echo "Agent sandbox image: ${IMAGE}@${DIGEST}"
+          set -euo pipefail
+          DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${SHA::12}" --format '{{json .Manifest}}' | jq -r .digest)
+          case "$DIGEST" in sha256:*) ;; *) echo "No digest for the index" >&2; exit 1;; esac
+          # Both platforms are in the index.
+          PLATFORMS=$(docker buildx imagetools inspect "${IMAGE}@${DIGEST}" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[] | select(.platform.os == "linux") | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")')
+          test "$PLATFORMS" = "linux/amd64,linux/arm64"
+          echo "Agent sandbox image: ${IMAGE}@${DIGEST} (${PLATFORMS})"
           {
             echo "### Agent sandbox image"
             echo
             echo "\`${IMAGE}@${DIGEST}\`"
             echo
-            echo "Put this reference in the openshell adapter's \`templates\`."
+            echo "One index for linux/amd64 and linux/arm64. Put this reference in the"
+            echo "openshell adapter's \`templates\`, or in a profile's \`placement[\"image\"]\`"
+            echo "for sessions on enrolled machines."
           } >> "$GITHUB_STEP_SUMMARY"

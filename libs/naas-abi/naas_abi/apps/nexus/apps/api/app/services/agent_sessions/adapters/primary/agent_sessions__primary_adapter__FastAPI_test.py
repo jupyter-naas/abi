@@ -34,10 +34,12 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     wait_for,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
+from naas_abi_core.engine.call_context import call_subject
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (  # noqa: E501
     EVENTS,
     NAMESPACE,
 )
+from naas_abi_core.services.agent_session.AgentSessionPorts import SessionSandbox, SessionSandboxes
 from naas_abi_core.services.agent_session.MachinePorts import Machine, NodeFacts
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
@@ -502,3 +504,77 @@ def test_a_start_on_a_machine_where_machines_are_off_is_a_422(world):
     assert refused.status_code == 422, refused.text
     for bad in ({"machine_id": ""}, {"machine_id": "m" * 257}, {"direct": "maybe"}):
         assert _send(client, "alice", "POST", PREFIX, {**body, **bad}).status_code == 422
+
+
+class _Forge:
+    """A forge: ``ensure_user`` makes the forge user of the call's subject (as
+    ``source_control`` does)."""
+
+    def __init__(self) -> None:
+        self.users: set[str] = set()
+        self.calls: list[dict[str, str | None]] = []
+
+    def ensure_user(self, *, email: str, username: str, external_id: str | None = None) -> str:
+        self.calls.append({"email": email, "username": username, "external_id": external_id})
+        subject = call_subject()
+        assert subject is not None
+        self.users.add(subject)
+        return subject
+
+
+class _CloningSandboxes(SessionSandboxes):
+    """A sandbox that clones the session's repository with its owner's git token,
+    which needs the owner's forge user (as ``coding_environment`` does)."""
+
+    def __init__(self, forge: _Forge, workdir: str) -> None:
+        self.forge, self.workdir = forge, workdir
+        self.cloned: list[tuple[str, str | None]] = []
+
+    def ensure(self, session) -> SessionSandbox:
+        if session.repository is not None:
+            if session.owner not in self.forge.users:
+                raise RuntimeError("Cloning a repository needs the caller's forge user")
+            self.cloned.append((session.repository, session.branch))
+        return SessionSandbox(environment_id=f"env-{session.id}", workdir=self.workdir)
+
+    def delete(self, session) -> None:
+        return None
+
+    def sweep(self, keep) -> list[str]:
+        return []
+
+
+def test_a_start_with_a_repository_ensures_the_forge_user_of_a_user_who_has_none(tmp_path):
+    forge = _Forge()
+    sandboxes = _CloningSandboxes(forge, str(tmp_path))
+    with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        service = build_service(tmp_path, nexus, documents, sandboxes=sandboxes)
+        service.start_runner("engine-1")
+        try:
+            client = TestClient(build_app(nexus, service, source_control=forge))
+            body = {"workspace_id": "ws-1", "profile_id": "fake", "repository": "acme/app"}
+            assert forge.users == set()  # alice has no forge user yet
+            started = _send(client, "alice", "POST", PREFIX, {**body, "branch": "feat/x"})
+            assert started.status_code == 201, started.text
+            sid = started.json()["id"]
+            wait_for(lambda: _state(client, sid) == "idle", what="idle")
+            assert sandboxes.cloned == [("acme/app", "feat/x")]
+            # With the user's email and a forge name made from the user's name.
+            assert forge.calls == [
+                {"email": "alice@example.com", "username": "alice", "external_id": "alice"}
+            ]
+            # A start with no repository makes no forge user.
+            plain = _send(
+                client, "bob", "POST", PREFIX, {"workspace_id": "ws-1", "profile_id": "fake"}
+            )
+            assert plain.status_code == 201, plain.text
+            assert len(forge.calls) == 1
+            # No source control: a repository is refused at once, with no session.
+            before = len(service.store.list_sessions(workspace_id="ws-1").items)
+            bare = TestClient(build_app(nexus, service))
+            refused = _send(bare, "alice", "POST", PREFIX, body)
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["detail"]["code"] == "SOURCE_CONTROL_UNAVAILABLE"
+            assert len(service.store.list_sessions(workspace_id="ws-1").items) == before
+        finally:
+            service.stop_runner()
