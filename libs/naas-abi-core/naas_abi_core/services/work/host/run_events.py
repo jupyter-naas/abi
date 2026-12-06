@@ -26,7 +26,12 @@ is not "gone" or "refused" is raised by ``read``, and the event waits for the ne
 * The stream ends once the run is not live and the turn that ran at its end ended (or
   after ``TURN_END_SECONDS``), or when the run is gone or the caller may no longer read
   it. A run that moved to another session (still live) is not an end: ``read`` raises
-  ``WorkUnavailable``, so the reader opens the stream again.
+  ``WorkUnavailable``, so the reader opens the stream again. That cannot happen now: a
+  run keeps its session for life (``AgentSessionRuns`` resumes a run on its own
+  session id). A ``Runs`` adapter that moves a run to a new session must also make its
+  readers start again from seq 0 there: a reader that connects again after the old
+  session's last seq drops the new session's events up to it (here and in
+  ``FollowStream``), and the raise drops the frame that a reader over NATS was building.
 
 A stream that starts after a ``seq`` (a client that connects again) reads the
 ``REPLAY_EVENTS`` events before it too, for the turn in progress only: it gives none

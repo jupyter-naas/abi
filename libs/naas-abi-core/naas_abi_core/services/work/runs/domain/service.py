@@ -140,6 +140,11 @@ _NOT_READY = {
 }
 
 
+class _NotNow(RunRefused):
+    """A stop refused for now: the session is still starting, or another stop of it is in flight. An automatic stop
+    stays due (`stop_due`)."""
+
+
 class _LeftColumn(RunRefused):
     """An agent the work service was about to start as its task entered its column: the task moved on before its start
     ran, and leaving the column stopped what was there. Nothing starts, and no failed session says so."""
@@ -937,30 +942,47 @@ class RunService:
         except LookupError:
             pass  # the task was deleted while its agent was starting: stopping the agent follows
 
-    async def _reject_base(self, run_id: str, reason: str) -> None:
+    async def _reject_base(
+        self, run_id: str, reason: str, retried: StopDue | None = None
+    ) -> None:
+        """Stops the run and fails it with `reason`. `retried`: the follow-up's try of this stop (`stop_due`), which
+        does nothing once the run ended or holds another due."""
         run = await self._get(run_id)
+        if retried is not None and (not run.live or run.stop_due != retried):
+            return
+        stopped: Run | None = None
         if run.live and run.status is not RunStatus.STARTING and run.session_id:
             try:
-                await self._stop(run_id, reason)
+                stopped = await self._stop(run_id, reason)
             except (RunRefused, RunNotFound, SessionUnavailable) as error:
-                # Keep the live run tracked if its session can't be stopped; one that no agent here could stop fails
-                # once the follow-up stops it (`stop_due`). A refusal is not tried again.
+                # Keep the live run tracked if its session can't be stopped; one that no agent here could stop (or
+                # that is stopping now) fails once the follow-up stops it (`stop_due`). A refusal is not tried again.
                 why = f"{reason} {error}"
-                due = (
-                    StopDue(StopKind.BASE, reason)
-                    if isinstance(error, SessionUnavailable)
-                    else None
-                )
-                await self._update(
-                    run_id, lambda r: dataclasses.replace(r, error=why, stop_due=due)
-                )
+                later = isinstance(error, (SessionUnavailable, _NotNow))
+                due = StopDue(StopKind.BASE, reason) if later else None
+
+                def kept(r: Run) -> Run:
+                    if not r.live or (retried is not None and r.stop_due != retried):
+                        return r  # it ended, or its due changed, meanwhile
+                    return dataclasses.replace(r, error=why, stop_due=due)
+
+                await self._update(run_id, kept)
                 return
-        await self._update(
-            run_id,
-            lambda r: dataclasses.replace(
-                r, status=RunStatus.FAILED, error=reason, ended_at=self._clock()
-            ),
-        )
+
+        def failed(r: Run) -> Run:
+            if stopped is not None and r.ended_at == stopped.ended_at:
+                return dataclasses.replace(r, status=RunStatus.FAILED, error=reason)
+            if not r.live:
+                return r  # it ended meanwhile: its own end stays
+            return dataclasses.replace(
+                r,
+                status=RunStatus.FAILED,
+                error=reason,
+                ended_at=self._clock(),
+                stop_due=None,
+            )
+
+        await self._update(run_id, failed)
 
     async def _went_live(
         self, run: Run, asked: datetime, in_column: str | None = None
@@ -1041,9 +1063,9 @@ class RunService:
         if not run.live:
             raise RunRefused("This session has already ended.")
         if run.status is RunStatus.STARTING or run.session_id is None:
-            raise RunRefused("This session is still starting: stop it once it runs.")
+            raise _NotNow("This session is still starting: stop it once it runs.")
         if run_id in self._stopping:
-            raise RunRefused("This session is already stopping.")
+            raise _NotNow("This session is already stopping.")
         self._stopping.add(run_id)
         try:
             try:
@@ -1073,27 +1095,58 @@ class RunService:
         return stopped
 
     async def _stop_quietly(
-        self, run_id: str, reason: str, kind: StopKind = StopKind.COLUMN
+        self,
+        run_id: str,
+        reason: str,
+        kind: StopKind = StopKind.COLUMN,
+        *,
+        stamp: str | None = None,
+        retried: StopDue | None = None,
     ) -> None:
         """Automatic stops: a refusal is kept on the session, which stays live, and is not tried again. A stop that
-        this process cannot do now (no agent runs here) does nothing: the run says why, and the follow-up tries it
-        again while it is due (`stop_due`, with the task as it is now: `task_stamp`)."""
+        cannot be done now (no agent runs here, the session is still starting, another stop of it is in flight) keeps
+        the run as it is, and the follow-up tries it again while it is due (`stop_due`, with the task as it was when
+        the stop was decided: `stamp`, else as it is now). `retried`: the due that the follow-up tries again, the only
+        one a refusal clears."""
+
+        async def due() -> StopDue:
+            at = stamp if stamp is not None else await self._stamp_of(run_id)
+            return StopDue(kind, reason, at)
+
         try:
             await self._stop(run_id, reason)
+        except _NotNow as not_now:
+            log.info("did not stop %s yet (%s): %s", run_id, reason, not_now)
+            await self._keep_due(run_id, await due(), retried)
         except (RunRefused, RunNotFound) as refusal:
             log.info("did not stop %s: %s", run_id, refusal)
-            await self._drop_stop_due(run_id)
+            if retried is not None:
+                await self._forget_stop(run_id, retried)
         except SessionUnavailable as unavailable:
             log.warning("could not stop %s (%s): %s", run_id, reason, unavailable)
             problem = f"Couldn't stop it: {unavailable}"
-            due = StopDue(kind, reason, await self._stamp_of(run_id))
-            try:
-                await self._update(
-                    run_id,
-                    lambda r: dataclasses.replace(r, error=problem, stop_due=due),
-                )
-            except (RunNotFound, RunChanged):
-                pass  # gone, or changed past the attempts: the log keeps it
+            await self._keep_due(run_id, await due(), retried, problem)
+
+    async def _keep_due(
+        self,
+        run_id: str,
+        due: StopDue,
+        retried: StopDue | None,
+        problem: str | None = None,
+    ) -> None:
+        """The live run keeps `due` (and says `problem`), unless the due that was tried again (`retried`) changed."""
+
+        def kept(r: Run) -> Run:
+            if not r.live or (retried is not None and r.stop_due != retried):
+                return r  # it ended, or its due changed, meanwhile
+            return dataclasses.replace(
+                r, stop_due=due, error=r.error if problem is None else problem
+            )
+
+        try:
+            await self._update(run_id, kept)
+        except (RunNotFound, RunChanged):
+            pass  # gone, or changed past the attempts: the log keeps it
 
     async def _forget_stop(self, run_id: str, due: StopDue) -> None:
         """The run keeps going: `due` is no longer due (a newer one stays)."""
@@ -1114,15 +1167,6 @@ class RunService:
             return False
         return True
 
-    async def _drop_stop_due(self, run_id: str) -> None:
-        try:
-            await self._update(
-                run_id,
-                lambda r: dataclasses.replace(r, stop_due=None) if r.stop_due else r,
-            )
-        except (RunNotFound, RunChanged):
-            pass
-
     async def _stamp_of(self, run_id: str) -> str:
         run = await self._runs.get(run_id)
         if run is None:
@@ -1133,9 +1177,9 @@ class RunService:
             return ""
 
     async def _still_due(self, run: Run, due: StopDue) -> bool:
-        """Whether the automatic stop that could not be done is due still: its task is gone or archived; a base
-        refusal always is; a stop of a column's stay is, while the run is out of its task's column (or its agent out
-        of the column's agents), or the task has not changed since (`task_stamp`)."""
+        """Whether the automatic stop that could not be done is due still: its task is gone, archived, or off the
+        run's board; a base refusal always is; a stop of a column's stay is, while the run is out of its task's column
+        (or its agent out of the column's agents), or the task has not changed since (`task_stamp`)."""
         try:
             task = await self._tasks.task(run.task_id)
         except LookupError:
@@ -1143,7 +1187,7 @@ class RunService:
         if due.kind is StopKind.BASE:
             return True
         if due.kind is StopKind.GONE:
-            return task.archived
+            return task.archived or task.project_id != run.project_id
         return _column_stop_due(run, due, task)
 
     async def _retry_stop(self, run: Run, due: StopDue) -> None:
@@ -1155,18 +1199,22 @@ class RunService:
                 log.info("%s no longer stops: %s", run.id, due.reason)
                 await self._forget_stop(run.id, due)
             elif due.kind is StopKind.BASE:
-                await self._reject_base(run.id, due.reason)
+                await self._reject_base(run.id, due.reason, retried=due)
             elif due.kind is StopKind.GONE:
-                await self._stop_quietly(run.id, due.reason, StopKind.GONE)
+                await self._stop_quietly(run.id, due.reason, StopKind.GONE, retried=due)
             elif not await self._task_exists(run.task_id):
                 await self._stop_quietly(
-                    run.id, await self._why_gone(run.task_id), StopKind.GONE
+                    run.id,
+                    await self._why_gone(run.task_id),
+                    StopKind.GONE,
+                    retried=due,
                 )
             elif await self._stop_once_done(
                 run.id,
                 run.task_id,
                 due.reason,
                 lambda task: not _column_stop_due(run, due, task),
+                retried=due,
             ):
                 await self._forget_stop(
                     run.id, due
@@ -1744,9 +1792,9 @@ class RunService:
             try:
                 state = await self._sessions.state(run.session_id)
             except SessionUnavailable:
-                state = (
-                    SessionState.RUNNING
-                )  # no telling: it gets its time, as a busy agent does
+                # No telling whether it took the note: it gets its time, as a busy agent does.
+                await asyncio.sleep(self._poll)
+                continue
             if state in (SessionState.RUNNING, SessionState.WAITING):
                 took_it = True
             elif took_it or loop.time() >= asked + self._wake_wait:
@@ -1777,9 +1825,15 @@ class RunService:
         task_id: int,
         reason: str,
         keep: Callable[[TaskInfo], bool] = lambda task: False,
+        retried: StopDue | None = None,
     ) -> bool:
         """An agent that moved or approved its own task is still writing its reply: let it finish, up to `stop_wait`.
-        It stays if `keep` says so of its task by then: whether it did."""
+        It stays if `keep` says so of its task by then: whether it did. A stop that cannot be done then is due with the
+        task as it was when the stop was decided (now). `retried`: the follow-up's try of a due stop."""
+        try:
+            stamp = task_stamp(await self._tasks.task(task_id))
+        except LookupError:
+            stamp = ""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._stop_wait
         while loop.time() < deadline:
@@ -1795,7 +1849,7 @@ class RunService:
             return False  # deleting the task stops it
         if keep(task):
             return True  # you turned its landing back on meanwhile
-        await self._stop_quietly(run_id, reason)
+        await self._stop_quietly(run_id, reason, stamp=stamp, retried=retried)
         return False
 
     async def _busy(self, run: Run) -> bool:

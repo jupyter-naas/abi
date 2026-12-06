@@ -189,12 +189,16 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   kind (`StopKind`: `gone`, `column`, `base`), its reason and the task as it was then (`task_stamp`: stage, time in
   it, landing, hold, archive, workflow). Each follow-up (each adoption and sweep, `RunService.follow_up`) tries it
   again in the background (`_retry_stop`, once at a time for a run), only if it is still due: `gone` while the task is
-  deleted or archived; `base` always (the run then fails, as `_reject_base` ends it); `column` while the run is out of
-  its task's column (or its agent out of that column's agents) or the task has not changed since (a task back in its
-  column keeps its run). A `column` stop waits for the agent's turn as the first stop did (`_stop_once_done`). A stop,
-  a resume, a refusal of the stop (only "no agent runs here" is tried again) or a follow-up that finds it no longer
-  due clears it. A state that cannot be read (`SessionUnavailable`) counts as busy: the agent gets its `stop_wait`
-  (and a helper its wind-down) before the stop.
+  deleted, archived or off the run's board (in another project); `base` while the run is live and holds that due
+  (the run then fails, as `_reject_base` ends it; a run that ended meanwhile keeps its own end); `column` while the
+  run is out of its task's column (or its agent out of that column's agents) or the task has not changed since the
+  stop was decided (a task back in its column keeps its run). A `column` stop waits for the agent's turn as the first
+  stop did (`_stop_once_done`). A stop that cannot be done now keeps (or sets) the due: no agent runs here
+  (`SessionUnavailable`), the session is still starting, or another stop of it is in flight (`_NotNow`). A stop, a
+  resume, a lasting refusal of the stop (`RunRefused`, `RunNotFound`), or a follow-up that finds it no longer due
+  clears it; a refusal clears only the due that was tried again. A state that cannot be read (`SessionUnavailable`)
+  counts as busy: the agent gets its `stop_wait` before the stop. A helper that is asked to wind down and whose state
+  cannot be read is not taken to have its note: its wait goes on.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider (`claude: claude-code`); a provider it does not name is a profile id itself.
 - **States.** `stopped` and `closed` are an ended session to the stage engine (`SessionState.CLOSED`), `failed` is
@@ -230,7 +234,8 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   of a session on a machine, so the times are of one clock). The stream ends when the run is not live and the turn
   that ran at its end ended (or after 10 s), or when the run is gone or the caller may no longer read the task
   (`WorkNotFound`, `PermissionDeniedError`). A live run on another session is not an end: `read` raises
-  `WorkUnavailable`. Any other failure of that read
+  `WorkUnavailable` (that cannot happen now: a run keeps its session for life; an adapter that moves a run must make
+  its readers start again from seq 0 on the new session, see `host/run_events.py`). Any other failure of that read
   (`WorkUnknown`: a late host call, or a fence at a handover; `WorkUnavailable`; a fault) is raised by the stream's
   `read` and does not end it (the event waits for the next read, 2 s later): the reader opens it again after the
   last `seq` it got. A stream that starts after a `seq` reads the 64 events before it

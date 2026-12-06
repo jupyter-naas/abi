@@ -67,6 +67,8 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 from naas_abi_core.services.work.runs.domain.models import (
     SessionFailed,
     SessionUnavailable,
+    StopDue,
+    StopKind,
 )
 from naas_abi_core.services.work.runs.domain.service import RunService
 from naas_abi_core.services.work.WorkPorts import (
@@ -698,6 +700,106 @@ def test_a_base_refusal_tried_again_fails_the_run(
     _sweep(world)
     run = world.run_of(task_id)
     assert (run.status, run.error) == ("failed", "Its base is not the task's.")
+
+
+def _stored(world: World, run_id: str) -> Any:
+    """The run as the stage engine stores it, with its `stop_due`."""
+    runs = _run_service(world)
+
+    async def read() -> Any:
+        return await runs._runs.get(run_id)
+
+    with as_service_account("engine"):
+        return world.work.host.run(read)
+
+
+def test_a_stop_refused_for_now_stays_due(world: World, project, tmp_path, monkeypatch):
+    """Another stop of it in flight (yours) may still fail: the automatic one stays due."""
+    task_id, started = _idle_task(world, project)
+    _no_runner(world, tmp_path, monkeypatch)
+    with world.as_("ada"):
+        world.work.move_task(task_id, "ready")
+    world.work.host.run_settled()
+    monkeypatch.undo()
+    runs = _run_service(world)
+    runs._stopping.add(started.id)  # a stop of it is in flight
+    try:
+        _sweep(world)
+    finally:
+        runs._stopping.discard(started.id)
+    assert world.run_of(task_id).status in ("running", "needs_you")
+    assert _stored(world, started.id).stop_due is not None
+    _sweep(world)
+    assert world.run_of(task_id).status == "stopped"
+
+
+def test_a_base_stop_tried_again_leaves_a_run_that_ended_as_it_ended(
+    world: World, project, tmp_path, monkeypatch
+):
+    task_id, started = _idle_task(world, project)
+    _no_runner(world, tmp_path, monkeypatch)
+    runs = _run_service(world)
+
+    async def refuse() -> None:
+        await runs._reject_base(started.id, "Its base is not the task's.")
+
+    with as_service_account("engine"):
+        world.work.host.run(refuse)
+    read = _stored(world, started.id)  # as a follow-up read it, before it ended
+    assert read.stop_due is not None
+    monkeypatch.undo()
+    with world.as_("max"):
+        world.work.stop_run(task_id, started.id)  # it ends meanwhile
+
+    async def retry() -> None:
+        await runs._retry_stop(read, read.stop_due)
+
+    with as_service_account("engine"):
+        world.work.host.run(retry)
+    stored = _stored(world, started.id)
+    assert (stored.status.value, stored.end_reason, stored.error) == (
+        "stopped",
+        "you stopped it",
+        None,
+    )
+
+
+def test_a_stop_of_a_task_off_its_board_stays_due(
+    world: World, project, tmp_path, monkeypatch
+):
+    task_id, started = _idle_task(world, project)
+    _no_runner(world, tmp_path, monkeypatch)
+    runs = _run_service(world)
+
+    async def off_the_board() -> None:
+        await runs._end_sessions(task_id, "the task left the board")
+
+    with as_service_account("engine"):
+        world.work.host.run(off_the_board)
+    read = _stored(world, started.id)
+    assert read.stop_due == StopDue(
+        StopKind.GONE, "the task left the board", read.stop_due.stamp
+    )
+    monkeypatch.undo()
+    tasks = runs._tasks
+    task = tasks.task
+
+    async def elsewhere(asked: int) -> Any:  # in no project of the run's board
+        info = await task(asked)
+        return dataclasses.replace(info, project_id=info.project_id + 1000)
+
+    monkeypatch.setattr(tasks, "task", elsewhere)
+
+    async def retry() -> None:
+        await runs._retry_stop(read, read.stop_due)
+
+    with as_service_account("engine"):
+        world.work.host.run(retry)
+    stored = _stored(world, started.id)
+    assert (stored.status.value, stored.end_reason) == (
+        "stopped",
+        "the task left the board",
+    )
 
 
 def test_an_agent_that_does_not_answer_gets_its_time_before_its_stop(
