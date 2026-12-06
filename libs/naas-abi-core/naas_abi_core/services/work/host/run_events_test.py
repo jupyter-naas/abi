@@ -18,7 +18,7 @@ from naas_abi_core.services.work.host.run_events import (
     RunEventStream,
     replay_from,
 )
-from naas_abi_core.services.work.WorkPorts import Run
+from naas_abi_core.services.work.WorkPorts import Run, WorkUnavailable
 
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
@@ -52,13 +52,15 @@ def event(
 class Events(SessionEventStream):
     """The session's events, each once its time came; None while none is there."""
 
-    def __init__(self, time: Time, *events: SessionEvent) -> None:
+    def __init__(self, time: Time, *events: SessionEvent, ahead: float = 0) -> None:
+        """``ahead``: the seconds the clock that stamps them is ahead of the test's."""
         self._time = time
         self._events = list(events)
+        self._ahead = timedelta(seconds=ahead)
         self.ended = False  # an open session
 
     def read(self, timeout: float | None = None) -> SessionEvent | None:
-        if self._events and self._events[0].at <= self._time.clock():
+        if self._events and self._events[0].at - self._ahead <= self._time.clock():
             return self._events.pop(0)
         self._time.sleep(timeout or 0)
         return None
@@ -211,14 +213,26 @@ def test_a_live_stream_moves_on_to_the_new_stay_of_a_resume():
     assert not stream.ended
 
 
-def test_a_run_gone_unreadable_or_on_another_session_ends_the_stream():
-    for now in (None, dataclasses.replace(RUN, session_id="s2")):
-        time = Time(12)
-        stream = stream_of(
-            time, RUN, Stored(time, (0, RUN), (13, now)), event(1, 12), event(2, 14)
-        )
-        assert [seq for seq, _ in read_all(stream, time, until=30)] == [1]
-        assert stream.ended
+def test_a_run_gone_or_unreadable_ends_the_stream():
+    time = Time(12)
+    stream = stream_of(
+        time, RUN, Stored(time, (0, RUN), (13, None)), event(1, 12), event(2, 14)
+    )
+    assert [seq for seq, _ in read_all(stream, time, until=30)] == [1]
+    assert stream.ended
+
+
+def test_a_run_on_another_session_is_read_again_not_ended():
+    """Still live: the read fails (`WorkUnavailable`), so the reader opens the stream
+    again and gets no end."""
+    time = Time(12)
+    moved = dataclasses.replace(RUN, session_id="s2")
+    stream = stream_of(
+        time, RUN, Stored(time, (0, RUN), (13, moved)), event(1, 12), event(2, 14)
+    )
+    assert stream.read(1.0).seq == 1  # type: ignore[union-attr]
+    with pytest.raises(WorkUnavailable):
+        read_all(stream, time, until=30)
 
 
 def test_a_read_of_the_run_that_fails_is_raised_and_the_event_waits_for_the_next():
@@ -293,3 +307,18 @@ def test_the_replay_starts_at_most_replay_events_before_the_start_point():
     assert replay_from(0) == 0
     assert replay_from(10) == 0
     assert replay_from(REPLAY_EVENTS + 5) == 5
+
+
+def test_an_event_read_before_a_read_of_the_same_live_stay_is_given_whatever_its_time():
+    """A clock ahead of the reader's does not hold the events of a live stay."""
+    time = Time(12)
+    stored = Stored(time, (0, RUN))
+    stream = RunEventStream(
+        Events(time, event(1, 22), event(2, 25), ahead=10),
+        RUN,
+        stored,
+        clock=time.clock,
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
+    assert read_all(stream, time, until=20) == [(1, 14), (2, 16)]

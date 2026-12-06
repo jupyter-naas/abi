@@ -11,7 +11,10 @@ then is theirs alone. So the events of a run are those of its current stay only:
 The stream reads the run again (as the caller, who must still read its task) at most
 once in ``RUN_CHECK_SECONDS``. An event later than the last read waits for the next
 read: it is given only when that read shows it in the stay. So, while a run is live, its
-events can come up to ``RUN_CHECK_SECONDS`` late. A read that fails with an error that
+events can come up to ``RUN_CHECK_SECONDS`` late. An event read before a read of the run
+that shows the same live stay is given, whatever its time: it was stored before that read.
+(The events are stamped by the ``agent_session`` runner of the serving engine, also for a
+session on a machine, so their times and the run's are of one clock.) A read that fails with an error that
 is not "gone" or "refused" is raised by ``read``, and the event waits for the next one.
 
 * A run that is being resumed (live, its new stay not begun: it still has the old
@@ -21,8 +24,9 @@ is not "gone" or "refused" is raised by ``read``, and the event waits for the ne
   the last one given and the new stay's start are not given (the end of the old stay,
   or what the owner did between the two).
 * The stream ends once the run is not live and the turn that ran at its end ended (or
-  after ``TURN_END_SECONDS``), when the run is gone or the caller may no longer read it,
-  or when the run moved to another session.
+  after ``TURN_END_SECONDS``), or when the run is gone or the caller may no longer read
+  it. A run that moved to another session (still live) is not an end: ``read`` raises
+  ``WorkUnavailable``, so the reader opens the stream again.
 
 A stream that starts after a ``seq`` (a client that connects again) reads the
 ``REPLAY_EVENTS`` events before it too, for the turn in progress only: it gives none
@@ -47,7 +51,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEventStream,
 )
 from naas_abi_core.services.work.runs.domain.models import RunStatus
-from naas_abi_core.services.work.WorkPorts import Run
+from naas_abi_core.services.work.WorkPorts import Run, WorkUnavailable
 
 # At most one read of the run in this time.
 RUN_CHECK_SECONDS = 2.0
@@ -143,10 +147,16 @@ class RunEventStream(SessionEventStream):
             self._held = event  # also when the read fails: the next read tries again
             if not self._wait_for_check(timeout):
                 return None
+            stay, since = self._stay, self._since
             self._check()
             self._held = None
             if self._done:
                 return None
+            if stay is _Stay.LIVE and self._stay is _Stay.LIVE and self._since == since:
+                # Stored before a read that shows the same live stay: of the stay, whatever
+                # its time says.
+                self._follow_turn(event)
+                return event if event.seq > self._after else None
 
     def close(self) -> None:
         self._stream.close()
@@ -198,9 +208,15 @@ class RunEventStream(SessionEventStream):
         checked_at = self._clock()
         self._checked_mono = self._monotonic()  # a read that fails waits its time too
         run = self._read_run()
-        if run is None or run.session_id != self._session_id:
-            self._done = True  # gone, no longer readable, or on another session
+        if run is None:
+            self._done = True  # gone, or no longer readable
             return
+        if run.session_id != self._session_id:
+            # Still live, on another session: not an end. The reader opens the stream again, on that session.
+            self._done = True
+            raise WorkUnavailable(
+                "The run moved to another agent session: read its events again."
+            )
         start = stay_start(run)
         if start != self._since:
             # A new stay: what came between the last event given and its start may be

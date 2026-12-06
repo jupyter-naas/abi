@@ -225,9 +225,12 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   serving engine's host loop. That read is light (`_run_of`: the task's card, the `GetTask` check, the task's runs;
   not `get_task`'s notes, files, links and history). A run being resumed (live, still with the old stay's
   `ended_at`) is read as ended at `ended_at` until a read shows its new stay; a read that shows a new stay moves the
-  stream on to it, and the events in between are not given. The stream ends when the run is not live and the turn
-  that ran at its end ended (or after 10 s), when the run is gone or the caller may no longer read the task
-  (`WorkNotFound`, `PermissionDeniedError`), or when the run moved to another session. Any other failure of that read
+  stream on to it, and the events in between are not given. An event read before a read of the run that shows the
+  same live stay is given whatever its time (the `agent_session` runner of the serving engine stamps the events, also
+  of a session on a machine, so the times are of one clock). The stream ends when the run is not live and the turn
+  that ran at its end ended (or after 10 s), or when the run is gone or the caller may no longer read the task
+  (`WorkNotFound`, `PermissionDeniedError`). A live run on another session is not an end: `read` raises
+  `WorkUnavailable`. Any other failure of that read
   (`WorkUnknown`: a late host call, or a fence at a handover; `WorkUnavailable`; a fault) is raised by the stream's
   `read` and does not end it (the event waits for the next read, 2 s later): the reader opens it again after the
   last `seq` it got. A stream that starts after a `seq` reads the 64 events before it
