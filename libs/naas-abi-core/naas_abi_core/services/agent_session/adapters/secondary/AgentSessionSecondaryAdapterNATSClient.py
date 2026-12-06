@@ -347,8 +347,12 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         )
         return [pb_to_view(v) for v in response.items]
 
-    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
-        request = pb.GetProfileRequest(workspace_id=workspace_id, profile_id=profile_id)
+    def get_profile(
+        self, profile_id: str, *, workspace_id: str, stored: bool = False
+    ) -> ProfileView:
+        request = pb.GetProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id, stored=stored
+        )
         response = self._rpc.call("get_profile", request, pb.GetProfileResponse, None)
         return pb_to_view(response.profile)
 

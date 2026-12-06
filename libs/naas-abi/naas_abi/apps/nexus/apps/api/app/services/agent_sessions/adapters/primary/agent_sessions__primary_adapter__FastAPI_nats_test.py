@@ -151,3 +151,19 @@ def test_the_routes_of_a_client_engine_run_a_session_over_nats(over_nats):
     page = alice.get(f"{PREFIX}/{sid}/events?limit=500").json()["items"]
     assert [e["seq"] for e in page] == list(range(1, total + 1))
     assert [s["id"] for s in alice.get(f"{PREFIX}?workspace_id=ws-1").json()["items"]] == [sid]
+
+
+def test_a_workspace_profile_is_made_and_patched_over_nats(over_nats):
+    """The PATCH reads the stored profile (``get_profile`` with ``stored``) over
+    NATS, and changes only the fields given."""
+    _nexus, _service, served = over_nats
+    ada = served.client("ada")  # a Workspace Admin of ws-1
+    url = f"{PREFIX}/profiles/mine?workspace_id=ws-1"
+    created = ada.post(
+        url, json={"name": "Mine", "program": "fake", "model": "fake-model", "tools": ["ask"]}
+    )
+    assert created.status_code == 201, created.text
+    patched = ada.patch(url, json={"prompt": "Be brief."})
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert (body["version"], body["tools"], body["prompt"]) == (2, ["ask"], "Be brief.")

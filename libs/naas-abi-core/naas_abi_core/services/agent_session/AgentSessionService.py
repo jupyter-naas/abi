@@ -1010,6 +1010,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
             session.id, {"message": message, "schema": question_schema(choices)}
         )
 
+    def withdraw_question(self, session_id: str, request_id: str) -> bool:
+        """The asker's call ended before the answer (the MCP tool ``ask``):
+        the question ``request_id`` answers ``cancel``, by the service. The
+        same right as ``ask`` (``AskUser``); only a question that ``ask``
+        opened. False when it is not open any more."""
+        session, _principal = self._act("AskUser", session_id)
+        return self.runner.withdraw_question(session.id, request_id)
+
     # -- profiles -------------------------------------------------------------------
 
     def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
@@ -1017,8 +1025,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         each with ``usable`` (``UseProfile``) and ``model_offered``."""
         return self.profile_ops.list(workspace_id)
 
-    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
-        return self.profile_ops.get(profile_id, workspace_id)
+    def get_profile(
+        self, profile_id: str, *, workspace_id: str, stored: bool = False
+    ) -> ProfileView:
+        """The profile a start uses (``GetProfile``); ``stored``: the
+        workspace's stored copy, also one that a built-in profile hides."""
+        return self.profile_ops.get(profile_id, workspace_id, stored=stored)
 
     def create_profile(
         self, profile_id: str, spec: ProfileSpec, *, workspace_id: str

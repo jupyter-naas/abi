@@ -209,7 +209,7 @@ def test_the_example_programs_are_valid_and_profiles_are_checked_at_load():
     )
     assert '"mcp_timeout":600000' in opencode.env["OPENCODE_CONFIG_CONTENT"]
     assert opencode.secrets == (
-        ("ANTHROPIC_API_KEY", "abi-opencode", "ANTHROPIC_API_KEY"),
+        ("ANTHROPIC_API_KEY", "abi-opencode-anthropic", "ANTHROPIC_API_KEY"),
     )
     # A profile whose model its program does not run: refused at load.
     with pytest.raises(ValueError, match="does not run the model"):
@@ -401,3 +401,27 @@ def test_in_a_sandbox_each_slot_names_an_openshell_provider_profile_of_abi():
         AgentSessionServiceConfiguration(
             transport={"adapter": "in_memory"}, programs=[program]
         )
+
+
+def test_in_a_sandbox_a_slots_provider_has_one_credential_the_slots_own():
+    """A slot's secret reaches only its provider's hosts: a provider with
+    several vendors' keys and hosts (``abi-opencode``), or whose credential is
+    another variable, is refused at load."""
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        OPENCODE,
+    )
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    assert OPENCODE["secrets"][0]["provider"] == "abi-opencode-anthropic"
+    for env, provider in (
+        ("ANTHROPIC_API_KEY", "abi-opencode"),  # three vendors' hosts
+        ("OPENAI_API_KEY", "abi-claude-code"),  # its credential is another variable
+    ):
+        slot = {"name": "model_key", "env": env, "provider": provider}
+        with pytest.raises(ValueError, match="must have one credential"):
+            AgentSessionServiceConfiguration(
+                **sandboxed, programs=[{**OPENCODE, "secrets": [slot]}]
+            )

@@ -633,7 +633,9 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     def _get_profile(self, req: pb.GetProfileRequest) -> pb.GetProfileResponse:
         view = self._sessions.get_profile(
-            req.profile_id, workspace_id=profile_workspace(req.workspace_id)
+            req.profile_id,
+            workspace_id=profile_workspace(req.workspace_id),
+            stored=req.stored,
         )
         return pb.GetProfileResponse(profile=view_to_pb(view))
 

@@ -155,6 +155,7 @@ class _Request:
     kind: EventKind  # PERMISSION or QUESTION
     future: asyncio.Future[tuple[Answer | None, str]]
     option_ids: tuple[str, ...] = ()
+    asked: bool = False  # a question of ABI's MCP tool ``ask``
 
 
 @dataclass
@@ -466,6 +467,9 @@ class AcpRunner:
         self._idle_task: Future[None] | None = None
         # Agents that still open (``_open``): stop() closes them too.
         self._opening: set[asyncio.Future[AgentConnection]] = set()
+        # The deletes of sandboxes made after their start was cancelled: held
+        # here until each ends (the loop keeps only a weak reference to a task).
+        self._late_deletes: set[asyncio.Task[None]] = set()
         # ``SessionSandboxes.ensure`` waits up to its ready timeout: on threads
         # of its own, so the loop's default pool stays free for short calls.
         self._sandbox_pool: ThreadPoolExecutor | None = None
@@ -723,6 +727,28 @@ class AcpRunner:
             if live is None or not live.ready or live.turn_id is None:
                 raise NoTurnError(f"No turn runs in session {session_id}")
         return str(self._call(self._question(live, data)))
+
+    def withdraw_question(self, session_id: str, request_id: str) -> bool:
+        """The MCP call of ``ask`` ended with no answer (the agent's tool
+        timeout, a dropped request, a cancel of the client): its question
+        answers ``cancel`` (by the service), so no question stays open that
+        nothing waits for. False when it is not open any more (answered, or
+        closed with the turn), or is not a question of ``ask``."""
+        with self._lock:
+            live = self._usable(session_id)
+            request = live.requests.get(request_id) if live is not None else None
+            if (
+                live is None
+                or request is None
+                or not request.asked
+                or request.future.done()
+            ):
+                return False
+            del live.requests[request_id]
+        self._require_loop().call_soon_threadsafe(
+            _resolve, request.future, (Answer(action="cancel"), SERVICE_ACTOR)
+        )
+        return True
 
     # -- writes (loop thread) -------------------------------------------------------
 
@@ -1028,6 +1054,7 @@ class AcpRunner:
                 EventKind.QUESTION,
                 data,
                 title=str(data.get("message") or "Question"),
+                asked=True,
             )
         except _Fenced:
             asyncio.ensure_future(self._drop(live))
@@ -1058,6 +1085,7 @@ class AcpRunner:
         *,
         option_ids: tuple[str, ...] = (),
         title: str,
+        asked: bool = False,
     ) -> tuple[str, asyncio.Future[tuple[Answer | None, str]]]:
         """Write a request's event, move the session to ``waiting`` and open
         its wait; the request id and the future of its answer."""
@@ -1065,7 +1093,7 @@ class AcpRunner:
         future: asyncio.Future[tuple[Answer | None, str]] = (
             asyncio.get_running_loop().create_future()
         )
-        request = _Request(request_id, kind, future, option_ids)
+        request = _Request(request_id, kind, future, option_ids, asked)
         open_requests = (*live.session.open_requests, (request_id, kind.value))
         with self._lock:
             live.requests[request_id] = request
@@ -1399,7 +1427,9 @@ class AcpRunner:
             def made_late(done: asyncio.Future[SessionSandbox]) -> None:
                 if not done.cancelled() and done.exception() is None:
                     late = session.but(environment_id=done.result().environment_id)
-                    asyncio.ensure_future(self._delete_if_final(late))
+                    task = asyncio.ensure_future(self._delete_if_final(late))
+                    self._late_deletes.add(task)
+                    task.add_done_callback(self._late_deletes.discard)
 
             ensuring.add_done_callback(made_late)
             raise
@@ -1672,11 +1702,24 @@ class AcpRunner:
         self, live: _Live, refusal: AgentSessionError, turn_id: str | None
     ) -> None:
         """A resume or a prompt on ``stopped`` that the offer refuses: the
-        error, and no agent; the session stays ``stopped``."""
+        error, and no agent; the session stays ``stopped``. A bring-up that
+        replaces a live agent (the restart of a key renewal) found the session
+        live: it is ``stopped`` now, as an idle stop leaves it (no runner, no
+        session key), else it stays live with no agent and no engine stops it."""
         with self._lock:
             live.stopping = True
         try:
             self._offer_error(live, refusal, turn_id)
+            if live.session.state in LIVE_STATES:
+                self._status(
+                    live,
+                    SessionState.STOPPED,
+                    "offer refused",
+                    runner=None,
+                    current_turn_id=None,
+                )
+        except _Fenced:
+            pass  # another engine holds it now: it writes the state
         finally:
             self._forget(live)
 

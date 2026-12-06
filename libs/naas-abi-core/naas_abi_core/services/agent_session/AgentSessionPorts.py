@@ -579,7 +579,13 @@ class AgentSessions(ABC):
         ``usable`` and ``model_offered``."""
 
     @abstractmethod
-    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView: ...
+    def get_profile(
+        self, profile_id: str, *, workspace_id: str, stored: bool = False
+    ) -> ProfileView:
+        """The profile a start with ``profile_id`` uses (a built-in profile
+        first). ``stored``: the workspace's stored profile, also one that a
+        built-in profile added later hides (what ``update_profile`` changes);
+        ``PROFILE_READ_ONLY`` for a built-in profile alone."""
 
     @abstractmethod
     def create_profile(

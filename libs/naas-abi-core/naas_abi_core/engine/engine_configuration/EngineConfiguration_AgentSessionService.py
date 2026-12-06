@@ -351,8 +351,14 @@ OPENCODE: dict[str, Any] = {
     # goes in the first prompt.
     "prompt_method": "first_prompt",
     "models": {"claude-sonnet-5": "anthropic/claude-sonnet-5"},
+    # Anthropic only: the key reaches api.anthropic.com alone (``abi-opencode``
+    # has three vendors' keys and hosts, so a slot cannot use it).
     "secrets": [
-        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "abi-opencode"}
+        {
+            "name": "model_key",
+            "env": "ANTHROPIC_API_KEY",
+            "provider": "abi-opencode-anthropic",
+        }
     ],
 }
 
@@ -423,19 +429,36 @@ class AgentSessionServiceConfiguration(BaseModel):
 
     def _check_slot_providers(self) -> None:
         """In a sandbox, a slot's secret is granted as its ``provider``: one of
-        ABI's OpenShell provider profiles for a program (not the forge's or the
-        MCP endpoint's). Checked at load, not at each start."""
+        ABI's OpenShell provider profiles for an agent (not the forge's or the
+        MCP endpoint's), with one credential, the slot's ``env``. So the
+        secret reaches only that provider's hosts: a profile with several
+        vendors' keys (``abi-opencode``) would let a key reach another
+        vendor's host. Checked at load, not at each start."""
         from naas_abi_sdk.openshell.client import load_profiles
 
-        known = {str(profile.get("id", "")) for profile in load_profiles(None)}
+        profiles = {
+            str(profile.get("id", "")): profile
+            for profile in load_profiles(None)
+            if profile.get("category") == "agent"
+        }
         for program in self.programs:
             for slot in program.secrets:
-                if slot.provider not in known:
+                where = f"services.agent_session.programs[{program.id}].secrets[{slot.name}]"
+                profile = profiles.get(slot.provider)
+                if profile is None:
                     raise ValueError(
-                        f"services.agent_session.programs[{program.id}].secrets"
-                        f"[{slot.name}]: provider {slot.provider!r} is not an "
-                        f"OpenShell provider profile of ABI "
-                        f"({', '.join(sorted(known))})"
+                        f"{where}: provider {slot.provider!r} is not an OpenShell "
+                        f"provider profile of ABI for an agent "
+                        f"({', '.join(sorted(profiles))})"
+                    )
+                credentials = profile.get("credentials") or []
+                if len(credentials) != 1 or slot.env not in (
+                    credentials[0].get("env_vars") or []
+                ):
+                    raise ValueError(
+                        f"{where}: provider {slot.provider!r} must have one "
+                        f"credential, {slot.env}: a slot's secret reaches only "
+                        f"its provider's hosts"
                     )
 
     def catalog(self) -> Any:

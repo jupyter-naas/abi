@@ -224,7 +224,11 @@ class AsHeaderUser:
             await self.app(scope, receive, send)
 
 
-def build_app(nexus: NexusIam, service: AgentSessionService | None) -> FastAPI:
+def build_app(
+    nexus: NexusIam, service: AgentSessionService | None, *, source_control: Any = None
+) -> FastAPI:
+    """``source_control``: the service a start with a repository ensures the
+    caller's forge user with (none: the deployment has no source control)."""
     app = FastAPI()
     app.include_router(profile_routes.router, prefix="/api/agent-sessions")
     app.include_router(routes.router, prefix="/api/agent-sessions")
@@ -236,6 +240,7 @@ def build_app(nexus: NexusIam, service: AgentSessionService | None) -> FastAPI:
 
     app.dependency_overrides[get_current_user_required] = signed_in
     app.dependency_overrides[routes.get_agent_session_service] = lambda: service
+    app.dependency_overrides[routes._get_source_control_service] = lambda: source_control
     return app
 
 
