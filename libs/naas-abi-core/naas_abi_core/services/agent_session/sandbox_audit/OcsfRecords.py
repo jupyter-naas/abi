@@ -35,7 +35,11 @@ STATUS_SUCCESS = 1
 STATUS_FAILURE = 2
 ACTION_ALLOWED = 1
 ACTION_DENIED = 2
+USER_TYPE_USER = 1  # a person (OIDC), or an mTLS client that is no operator
 USER_TYPE_ADMIN = 2  # an mTLS operator of the gateway
+#: An ABI identity with this prefix is a plain mTLS client (the gateway names
+#: its calls ``User``); without it, an mTLS operator (``Admin``).
+USER_IDENTITY_PREFIX = "user:"
 ACTIVITY_READ = 2  # API Activity: a read, which changes nothing
 
 PRODUCT_GATEWAY = "OpenShell Gateway"
@@ -56,6 +60,7 @@ AUTHORIZATION_REASONS = frozenset(
     }
 )
 STALE_IDENTITY = "stale_identity"
+SANDBOX_JWT = "sandbox_jwt"
 #: The ``state`` of the Config records that ABI keeps when they did not fail.
 POLICY_LOADED_STATE = "loaded"
 SETTING_STATES = frozenset({"updated", "enabled", "disabled"})
@@ -276,18 +281,38 @@ def _drop(why: str) -> Decision:
     return Decision(event_type=None, dropped=why)
 
 
+def is_abi(principal: Mapping[str, Any], abi_identities: Collection[str]) -> bool:
+    """Whether a gateway record's actor is ABI: an ``Admin`` (an mTLS
+    operator) whose ``uid`` is one of ``abi_identities``, or a ``User`` whose
+    ``uid`` is one with the ``user:`` prefix (a plain mTLS client: a gateway
+    with the Docker driver and no OIDC, where ABI is no operator)."""
+    uid = _text(principal.get("uid"))
+    if not uid:
+        return False
+    kind = _int(principal.get("type_id"))
+    if kind == USER_TYPE_ADMIN:
+        return uid in abi_identities
+    if kind == USER_TYPE_USER:
+        return USER_IDENTITY_PREFIX + uid in abi_identities
+    return False
+
+
 def classify(
     record: OcsfRecord,
     *,
     abi_identities: Collection[str],
     sandbox_gone: Callable[[str], bool],
+    sandbox_went: Callable[[], bool] = lambda: False,
 ) -> Decision:
     """Keep the decisions: denied connections and requests, policy and
     setting changes, failed configurations, failed authentications, the
     gateway's authorization denials and the changes made through the gateway
     by another identity than ABI's (``abi_identities``: the subjects of ABI's
-    mTLS certificates). ``sandbox_gone(uid)``: whether the gateway no longer
-    has that sandbox (asked only for a ``stale_identity`` failure)."""
+    mTLS certificates, see ``is_abi``). ``sandbox_gone(uid)``: whether the
+    gateway no longer has that sandbox; ``sandbox_went()``: whether a sandbox
+    that ABI had went a short time ago (both asked only for a
+    ``stale_identity`` failure: OpenShell 0.1.10 names no sandbox in the
+    failures of a deleted sandbox's token, its principal is ``Unknown``)."""
     cls = record.class_uid
     if cls in (CLASS_NETWORK, CLASS_HTTP):
         if record.denied:
@@ -307,13 +332,17 @@ def classify(
         if record.status_id != STATUS_FAILURE:
             return _drop(NOT_A_DECISION)  # a logon
         principal = record.principal
-        if (
-            record.status_detail == STALE_IDENTITY
-            and principal.get("type") == "Sandbox"
-            and record.sandbox_uid
-            and sandbox_gone(record.sandbox_uid)
-        ):
-            return _drop(DELETED_SANDBOX)
+        if record.status_detail == STALE_IDENTITY:
+            if principal.get("type") == "Sandbox" and record.sandbox_uid:
+                if sandbox_gone(record.sandbox_uid):
+                    return _drop(DELETED_SANDBOX)
+            elif (
+                _text(record.data.get("auth_protocol")) == SANDBOX_JWT
+                and not record.sandbox_uid
+                and not _text(principal.get("uid"))
+                and sandbox_went()
+            ):
+                return _drop(DELETED_SANDBOX)
         return _keep(AUTHENTICATION_FAILED)
     if cls == CLASS_API:
         if not record.from_gateway:
@@ -322,10 +351,7 @@ def classify(
                 return _keep(HTTP_DENIED)
             return _drop(ALLOWED if record.allowed else NOT_A_DECISION)
         principal = record.principal
-        if (
-            _int(principal.get("type_id")) == USER_TYPE_ADMIN
-            and _text(principal.get("uid")) in abi_identities
-        ):
+        if is_abi(principal, abi_identities):
             return _drop(ABI_IDENTITY)
         if (
             record.status_id == STATUS_FAILURE

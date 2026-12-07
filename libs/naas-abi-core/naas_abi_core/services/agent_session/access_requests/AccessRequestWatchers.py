@@ -9,6 +9,13 @@ pending chunks (``drafts``) and gives each to ``AccessRequestService.on_chunk``
 reconnect it reads the pending chunks again: a dropped watch loses nothing. A
 dropped watch reconnects after the last event it read, with a back-off.
 
+The poll: each ``poll_seconds``, one thread reads the pending chunks of each
+followed sandbox too. OpenShell 0.1.10's gateway sends no draft update on its
+stream (its supervisors send their denials every 10 s, and the gateway
+publishes no event for them), so the poll is what finds a new chunk there.
+Two reads of the same chunk at once are safe (``on_chunk``: one record, one
+event).
+
 A scan, at the start and then each ``scan_seconds``: followers for the new
 live sandboxes, no follower for a session that is not live any more, and the
 close of each pending request whose session ended or whose sandbox is gone.
@@ -17,8 +24,8 @@ sandbox went, the sandbox is remembered: a scan follows it again only when
 the backend gives it again (no new watch each scan for a sandbox that is
 gone). Everything runs as the engine's service account.
 
-A stop (``signal``, then ``join``; ``stop`` does both) ends each follower and
-the scan, and waits for them ``stop_seconds`` in all (the followers that a
+A stop (``signal``, then ``join``; ``stop`` does both) ends each follower,
+the scan and the poll, and waits for them ``stop_seconds`` in all (the followers that a
 scan ended too). Threads start under the followers' lock, so a stop never
 meets one that is not started. A scan checks the stop under that lock before
 it starts followers, and again before it closes requests; each ``start`` has
@@ -88,6 +95,7 @@ class AccessRequestWatchers:
         ops: AccessRequestService,
         sessions: SessionStore,
         scan_seconds: float = 30.0,
+        poll_seconds: float = 5.0,
         backoff: tuple[float, float] = (0.5, 30.0),
         stop_seconds: float = 5.0,
         follow: bool = True,
@@ -96,6 +104,7 @@ class AccessRequestWatchers:
         self.ops = ops
         self.sessions = sessions
         self.scan_seconds = scan_seconds
+        self.poll_seconds = poll_seconds
         self.backoff = backoff
         self.stop_seconds = stop_seconds
         self.follow = follow
@@ -104,6 +113,7 @@ class AccessRequestWatchers:
         self._followers: dict[str, _Follower] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._poller: threading.Thread | None = None
         self._ending: list[threading.Thread] = []
         # The sandboxes whose follower ended because they went.
         self._absent: set[str] = set()
@@ -133,17 +143,26 @@ class AccessRequestWatchers:
             )
             thread.start()  # under the lock: a stop meets it started
             self._thread = thread
+            if self.follow:
+                poller = threading.Thread(
+                    target=self._poll_loop,
+                    args=(stop,),
+                    name="access-request-poll",
+                    daemon=True,
+                )
+                poller.start()
+                self._poller = poller
 
     def signal(self) -> None:
         """End the scan and each follower, and wait for none (``join``)."""
         with self._lock:
             self._stop.set()
             thread, self._thread = self._thread, None
+            poller, self._poller = self._poller, None
             followers = list(self._followers.values())
             self._followers.clear()
             self._ending.extend(f.thread for f in followers if f.thread is not None)
-            if thread is not None:
-                self._ending.append(thread)
+            self._ending.extend(t for t in (thread, poller) if t is not None)
         for follower in followers:
             follower.end()
 
@@ -174,6 +193,42 @@ class AccessRequestWatchers:
                 )
             if self._wait(stop, self.scan_seconds):
                 return
+
+    def _poll_loop(self, stop: threading.Event) -> None:
+        while not self._wait(stop, self.poll_seconds):
+            try:
+                self.poll(stop)
+            except Exception as exc:  # noqa: BLE001 - the next poll tries again
+                logger.warning(
+                    f"agent_session: access request poll failed ({type(exc).__name__})"
+                )
+
+    # -- the poll --------------------------------------------------------------------
+
+    def poll(self, stop: threading.Event | None = None) -> int:
+        """Read the pending chunks of each followed sandbox once (``stop``:
+        the signal of the loop that runs it); how many it gave. A sandbox
+        whose read fails is read again at the next poll."""
+        signal = stop or self._stop
+        with self._lock:
+            followers = list(self._followers.values())
+        given = 0
+        with as_service_account(ENGINE):
+            for follower in followers:
+                if signal.is_set():
+                    break
+                if follower.stop.is_set():
+                    continue
+                try:
+                    given += self.drain(
+                        follower.sandbox_id, follower.session_id, follower.stop
+                    )
+                except Exception as exc:  # noqa: BLE001 - the next poll tries again
+                    logger.info(
+                        f"agent_session: the drafts of sandbox {follower.sandbox_id} "
+                        f"not read ({type(exc).__name__})"
+                    )
+        return given
 
     # -- a scan ----------------------------------------------------------------------
 

@@ -670,7 +670,13 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    chunks (`drafts`, `GetDraftPolicy` with `status_filter: pending`). At its
    start and after each reconnect it reads them again: a dropped watch loses
    nothing. A dropped watch reconnects after the last event it read
-   (`resume_after_cursor`), with a back-off from 0.5 s to 30 s. A scan, at the
+   (`resume_after_cursor`), with a back-off from 0.5 s to 30 s. **The poll**:
+   each `access_request_poll_seconds` (5), one thread reads the pending
+   chunks of each followed sandbox too. OpenShell 0.1.10's gateway sends no
+   `draft_policy_update` on the stream (checked on a live gateway: its
+   supervisors send their denials every 10 s, `OPENSHELL_DENIAL_FLUSH_INTERVAL_SECS`,
+   and the gateway publishes no event for them), so there the poll finds each
+   new chunk, 10 to 15 s after the denial. A scan, at the
    start and each `access_request_scan_seconds` (30), starts the followers of
    new live sandboxes, ends those of the sessions that are not live, and
    closes the pending requests of the sessions that ended and of the sandboxes
@@ -993,8 +999,9 @@ its attributes and its resource's add `ocsf.metadata.uid` and
 | Device Config State Change (5019) | otherwise (`detected`, Landlock, discovery) | dropped |
 | Authentication (3002) | `status_id` not 2 (a logon) | dropped |
 | Authentication (3002) | `status_detail` `stale_identity` of a `Sandbox` principal that ABI saw live (in the last day) and the gateway has no more (the short retries of a sandbox that ABI deleted) | dropped |
+| Authentication (3002) | `status_detail` `stale_identity`, `auth_protocol` `sandbox_jwt`, a principal with no `uid` and no sandbox named (OpenShell 0.1.10 gives `Unknown` for a deleted sandbox's token), while a sandbox that ABI saw live went a short time ago (`SandboxDirectory.went`: seen live at most `sandbox_cache_seconds` + 600 s before) | dropped |
 | Authentication (3002) | other failures | `sandbox.authentication.failed` |
-| API Activity (6003), gateway | `actor.user` an `Admin` (mTLS operator) whose `uid` is ABI's identity | dropped (ABI records its own calls with the person) |
+| API Activity (6003), gateway | `actor.user` ABI's identity: an `Admin` (mTLS operator) whose `uid` is one of ABI's, or a `User` whose `uid` is one of ABI's `user:` identities | dropped (ABI records its own calls with the person) |
 | API Activity (6003), gateway | `status_id` 2 and an authorization reason (`not_workspace_member`, `cross_sandbox`, ...) | `sandbox.gateway.denied` |
 | API Activity (6003), gateway | `actor.user` a `Sandbox` principal (a supervisor's own call: its config, its status), not refused | dropped |
 | API Activity (6003), gateway | `activity_id` 2 (Read) | dropped |
@@ -1016,11 +1023,18 @@ approval with the person), by another identity they are kept as
 
 ABI's identity: the subject (CN) of the coding environment's OpenShell
 client certificate (`SandboxPolicyWriter.gateway_identities`), and the
-configured `abi_identities`. The certificate's subject is kept once it is
-read; while it is not (no secret service yet, a failed read), it is read
-again after a minute. With none known, a warning says that ABI's own calls
-are recorded as changes outside ABI. A user (not an `Admin`) with the same
-name is not ABI.
+configured `abi_identities`. The gateway names an mTLS operator's calls
+`Admin` (a gateway with OIDC, where ABI is an operator), and any other mTLS
+client's `User` (a gateway with the Docker driver and no OIDC: checked on a
+live gateway, its records name ABI `{"type": "User", "uid": "<CN>"}`). So the
+writer gives `<CN>` when ABI is an operator (`GetCurrentUser`) and
+`user:<CN>` when it is not; a configured identity takes the same form. An
+`Admin` matches only a bare identity, and a `User` only a `user:` one: on a
+gateway with OIDC (ABI an operator), a person whose subject is ABI's CN is
+not ABI. The certificate's subject is kept once it is read; while it is not
+(no secret service yet, a failed read), it is read again after a minute.
+With none known, a warning says that ABI's own calls are recorded as changes
+outside ABI.
 
 **Dedupe.** A kept record is marked once by its `metadata.uid`
 (`SandboxPolicyStore.first_record`, create-only; collection
@@ -1070,17 +1084,18 @@ time is the record's `time`.
 `sandbox_policy.write_failed` (see [Sandbox policy](#sandbox-policy)).
 
 **The gateway's configuration** (`gateway.toml` of OpenShell 0.1.10; the
-token only in a file, never in the configuration):
+token only in a file, never in the configuration). The collector goes in
+the OCSF table: an `endpoint` in `[openshell.gateway.otlp]` itself also turns
+on trace export to it (`<endpoint>/v1/traces`, which the receiver does not
+serve: a 404 and an error line in the gateway's log every few seconds).
 
 ```toml
-[openshell.gateway.otlp]
+[openshell.gateway.otlp.ocsf]
+enabled      = true
 endpoint     = "https://abi.example.com/otlp/openshell"  # the base: OpenShell posts to /v1/logs under it
 protocol     = "http/protobuf"
 headers_file = "/etc/openshell/otlp/headers"  # one line: authorization=Bearer <the token>
 ca_file      = "/etc/openshell/otlp/ca.pem"   # with https:// when the network is not trusted
-
-[openshell.gateway.otlp.ocsf]
-enabled = true
 ```
 
 - The headers file holds the value of the secret that ABI's configuration
@@ -1801,11 +1816,12 @@ services:
       write_workers: 8           # the sandboxes a save writes at a time (1 to 64)
       apply_seconds: 5           # a save answers after this at most (above 0, 8 at most)
       access_request_scan_seconds: 30  # the watchers' scan (5 to 3600); no watcher with writer none
+      access_request_poll_seconds: 5   # the watchers read each sandbox's pending drafts (1 to 3600)
     ocsf_receiver:               # OpenShell's OCSF records to the activity log: off unless set
       path: /otlp/openshell      # Nexus serves POST <path>/v1/logs (outside /api and /idp)
       token_secret: OPENSHELL_OTLP_TOKEN  # the NAME of the secret that holds the bearer token
       max_body_bytes: 4194304    # 413 above (64 KiB to 64 MiB)
-      abi_identities: []         # more gateway subjects of ABI's own calls (the client certificate's CN is one)
+      abi_identities: []         # more gateway subjects of ABI's own calls (the client certificate's CN is one); user:<CN> for a client that is no operator
       sandbox_cache_seconds: 300 # the sandboxes' owners, listed again after this
       sandbox_refresh_seconds: 10  # a miss lists them again when the list is older
 ```
@@ -1882,6 +1898,35 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' uv run pytest \
 uv run pytest libs/naas-abi-core/naas_abi_core/engine/engine_configuration/EngineConfiguration_AgentSessionService_test.py --import-mode=importlib
 uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 ```
+
+- `tests/agent_session_sandbox_policy_live_test.py` (skipped unless
+  `SANDBOX_POLICY_LIVE_TEST=1`; Docker on the host and
+  `OPENSHELL_LIVE_IMAGE`, the agent image by digest): sandbox policies,
+  access requests and OpenShell's records on a real OpenShell 0.1.10 gateway
+  that it starts itself (the images of `naas_abi_sdk.node.gateway`, mTLS, the
+  Docker driver, telemetry off, OCSF to the receiver with a token made at run
+  time), with ABI's services in process: a denied host becomes an access
+  request, an approval for the sandbox lets it through; a workspace's host
+  reaches the running sandbox, and a provider's endpoint still works after
+  that `UpdateConfig`; the `abi.policy-hash` annotation, a write at an old
+  `resource_version`, the reconcile of another write; the organisation's
+  block denies the host again and refuses its request at once; the platform
+  admin's activity data. Everything it makes has the label
+  `abi.live=ospol-live`; it removes all of it. What it showed of OpenShell
+  0.1.10:
+  - A denial becomes a pending draft chunk 10 to 15 s later, with no event
+    on `WatchSandbox` (hence the watchers' poll).
+  - The supervisor loads a written policy a few seconds after `UpdateConfig`
+    answers: `GetSandboxPolicyStatus` gives the loaded (`active_version`) and
+    the latest revision. A connection before that is judged by the old one.
+  - `resource_version` also moves with the supervisor's reports. A write at
+    an old version that changes the policy is `ABORTED`; one that changes
+    nothing (the same policy and annotations) succeeds at any version.
+  - One denied `curl` gives two records: the policy DNS refuses the name
+    (`policy_dns_ineligible`, no port), then the connection is denied
+    (`transparent_tcp_policy_denied`, port and binary).
+  - The gateway names ABI's plain mTLS client `User`, and a deleted
+    sandbox's token `Unknown` (see [OpenShell's records](#openshells-records)).
 
 - `AgentSessionService_test.py`: each event kind, permission and question
   answers, cancel with an open permission (answered `cancelled`), close, a

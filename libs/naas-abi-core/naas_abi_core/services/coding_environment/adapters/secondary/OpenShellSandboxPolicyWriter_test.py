@@ -411,24 +411,39 @@ def test_a_live_sandbox_has_the_gateway_s_id(setup):
 
 
 def test_abi_s_gateway_identity_is_its_certificate_s_subject():
+    """As the gateway's records name ABI: an ``Admin`` when it is an mTLS
+    operator (a gateway with OIDC), else a ``User`` (``user:``: the Docker
+    driver, no OIDC)."""
     pem = _certificate("abi-gateway-client")
-    adapter = _adapter(
-        "127.0.0.1:1",
-        secret_reader=lambda key: pem if key == "OPENSHELL_CLIENT_CERT" else None,
-    )
-    writer = adapter.sandbox_policy_writer()
-    assert writer.gateway_identities() == ("abi-gateway-client",)
-    # No certificate: no identity, and a warning without it.
-    unread = _adapter("127.0.0.1:1", secret_reader=lambda key: None)
-    assert unread.sandbox_policy_writer().gateway_identities() == ()
+    with fake_gateway() as (address, state):
+        for roles, identities in (
+            (["operator"], ("abi-gateway-client",)),
+            (["openshell-user"], ("user:abi-gateway-client",)),
+        ):
+            state.roles = roles
+            adapter = _adapter(
+                address,
+                secret_reader=lambda key: (
+                    pem if key == "OPENSHELL_CLIENT_CERT" else None
+                ),
+            )
+            assert adapter.sandbox_policy_writer().gateway_identities() == identities
+            adapter.close()
+        # No certificate: no identity, and a warning without it.
+        unread = _adapter(address, secret_reader=lambda key: None)
+        assert unread.sandbox_policy_writer().gateway_identities() == ()
+        unread.close()
 
 
 def test_a_subject_that_was_not_read_is_read_again():
     pem = _certificate("abi-gateway-client")
     secrets: dict[str, str] = {}
-    adapter = _adapter("127.0.0.1:1", secret_reader=lambda key: secrets.get(key))
-    writer = adapter.sandbox_policy_writer()
-    # The secret is not there yet (or its read failed): no identity, not kept.
-    assert writer.gateway_identities() == ()
-    secrets["OPENSHELL_CLIENT_CERT"] = pem
-    assert writer.gateway_identities() == ("abi-gateway-client",)
+    with fake_gateway() as (address, state):
+        state.roles = ["operator"]
+        adapter = _adapter(address, secret_reader=lambda key: secrets.get(key))
+        writer = adapter.sandbox_policy_writer()
+        # The secret is not there yet (or its read failed): no identity, not kept.
+        assert writer.gateway_identities() == ()
+        secrets["OPENSHELL_CLIENT_CERT"] = pem
+        assert writer.gateway_identities() == ("abi-gateway-client",)
+        adapter.close()

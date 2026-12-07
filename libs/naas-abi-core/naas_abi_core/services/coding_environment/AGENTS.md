@@ -210,7 +210,8 @@ coding_environment_adapter:
   (`use_sandbox_policy`). With no source, or no document, the policy is the
   one of earlier versions. The fixed part (filesystem, Landlock, process) is
   the same in each sandbox: the gateway refuses to change it on a live one.
-  There are no access requests yet: a denied host stays denied.
+  A denied connection becomes a pending chunk of the sandbox's draft policy:
+  `agent_session`'s access requests (see "Drafts" below).
 - **Project label.** A sandbox provisioned for a work project
   (`SandboxRequest.project`, set by the service from a `work:project` step of
   the call's container) has the label and annotation `abi.project`, besides
@@ -229,8 +230,10 @@ coding_environment_adapter:
     (`agent_session/AGENTS.md`, "OpenShell's records").
   - `gateway_identities()` is the subject (CN) of ABI's client certificate
     (`OpenShellAdapter.operator_subject`, read from the secret once, with
-    `cryptography`): the gateway names an mTLS operator's calls with it, so
-    the OCSF receiver drops the gateway's records of ABI's own calls. A
+    `cryptography`), as the gateway's records name ABI's calls: `<CN>` when
+    ABI is an mTLS operator (an `Admin`), `user:<CN>` when it is not (a
+    `User`: the Docker driver with no OIDC, checked on a live gateway). The
+    OCSF receiver drops the gateway's records of ABI's own calls. A
     certificate that cannot be read gives none, and a warning without it.
   - `write(sandbox, policy)` calls `UpdateConfig` with the **full** policy
     (never a merge), `expected_resource_version` = the sandbox's
