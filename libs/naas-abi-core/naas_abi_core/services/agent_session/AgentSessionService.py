@@ -96,6 +96,10 @@ from naas_abi_core.services.agent_session.ProfileService import (
     ProfileService,
     workspace_of,
 )
+from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+    SandboxAuditReceiver,
+    SandboxAuditSettings,
+)
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     EffectiveSandboxPolicy,
     SandboxPolicyDocument,
@@ -334,6 +338,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         sandbox_policy_reconcile_seconds: int | None = None,
         sandbox_policy_write_workers: int = 8,
         sandbox_policy_apply_seconds: float = 5.0,
+        sandbox_audit: SandboxAuditSettings | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
@@ -352,7 +357,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
         job (``AgentSessionJobs``; None: no job).
         ``sandbox_policy_write_workers``: the sandboxes a save writes at a
         time; ``sandbox_policy_apply_seconds``: how long a save waits for its
-        writes before it answers (below the NATS deadline of the call)."""
+        writes before it answers (below the NATS deadline of the call).
+        ``sandbox_audit``: the receiver of OpenShell's OCSF records
+        (``sandbox_audit``; None: no receiver)."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -413,6 +420,19 @@ class AgentSessionService(ServiceBase, AgentSessions):
         )
         sandbox_policy_writer.bind_source(self.policy_ops)
         self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds
+        # The receiver of the sandbox backend's records (OCSF over OTLP/HTTP),
+        # which a host (Nexus) serves; None when it is not configured.
+        self.sandbox_audit: SandboxAuditReceiver | None = (
+            SandboxAuditReceiver(
+                sandbox_audit,
+                writer=sandbox_policy_writer,
+                store=sandbox_policies,
+                clock=self.clock,
+                activity_log=self._activity_log,
+            )
+            if sandbox_audit is not None
+            else None
+        )
         if machine_store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
                 MachineStoreInMemoryAdapter,
@@ -472,6 +492,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)
+        if self.sandbox_audit is not None and services.secret_available():
+            # The receiver's bearer token: a secret, read by its name as the engine.
+            self.sandbox_audit.use_secrets(self._engine_secret)
         if (
             self.sandboxes is not None
             and self.mcp_url
@@ -593,6 +616,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
             self.services.events.emit(event)
+
+    def _engine_secret(self, name: str) -> str | None:
+        with as_service_account("engine"):
+            value = self.services.secret.get(name)
+        return value if isinstance(value, str) else None
+
+    def _activity_log(self) -> Any | None:
+        if self.services_wired and self.services.activity_log_available():
+            return self.services.activity_log
+        return None
 
     def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
         """One entry of the activity log, by the call's actor (fail-open)."""

@@ -1201,6 +1201,14 @@ def _configure_middleware(app: FastAPI) -> None:
     # A remote app's path holds its grant: never print it in the access log.
     redact_grants_in_access_log()
 
+    # OpenShell's OCSF records (POST <path>/v1/logs), when the engine's agent_session
+    # has a receiver: outside the user API (its sign-in, its activity log, its CORS).
+    from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__OTLP import (  # noqa: E501
+        OcsfReceiverMiddleware,
+    )
+
+    app.add_middleware(OcsfReceiverMiddleware)
+
     # Outermost: one span per request, around everything else (no-op unless the
     # engine config enables telemetry).
     from naas_abi.apps.nexus.apps.api.app.core.tracing import TracingMiddleware

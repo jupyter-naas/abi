@@ -559,13 +559,15 @@ class LiveSandbox:
     """A sandbox as the writer sees it. ``id``: its environment id;
     ``policy_hash``: the hash of the policy ABI wrote last ('' none);
     ``resource_version``: the backend's version of it, for a compare-and-set
-    write."""
+    write; ``backend_id``: the backend's own id of it (OpenShell's sandbox id,
+    which its records name), '' when it has none."""
 
     id: str
     placement: Placement
     owner: str = ""
     policy_hash: str = ""
     resource_version: int = 0
+    backend_id: str = ""
 
 
 class SandboxPolicyWriter(ABC):
@@ -593,6 +595,11 @@ class SandboxPolicyWriter(ABC):
     def bind_source(self, source: SandboxPolicySource) -> None:
         """Where the backend gets the policy of a sandbox it makes or starts
         (an adapter that makes sandboxes itself)."""
+
+    def gateway_identities(self) -> tuple[str, ...]:
+        """The names under which the backend's records name ABI's own calls
+        (the subject of ABI's mTLS certificate); none by default."""
+        return ()
 
 
 class SandboxPolicySource(Protocol):
@@ -624,3 +631,14 @@ class SandboxPolicyStore(ABC):
     def forget_failures(self, live: set[str]) -> int:
         """Forget the failures of each sandbox that is not in ``live`` (the
         reconcile run: the sandbox is gone). The number forgotten."""
+
+    @abstractmethod
+    def first_record(self, key: str, at: datetime) -> bool:
+        """True the first time the sandbox backend's record ``key`` (an OCSF
+        ``metadata.uid``) comes, then False: a record that comes twice is
+        recorded once. A create-only mark, kept with its time ``at``."""
+
+    @abstractmethod
+    def forget_records(self, before: datetime) -> int:
+        """Forget the record marks made before ``before``. The number
+        forgotten."""

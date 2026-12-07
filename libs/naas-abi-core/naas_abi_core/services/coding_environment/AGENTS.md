@@ -225,6 +225,14 @@ coding_environment_adapter:
     `abi.org` for an organisation, the workspace's OpenShell workspace for a
     workspace, and `abi.project` too for a project. It skips sandboxes that
     are deleting, a workspace not found, and sandboxes that are not ABI's.
+    Each `LiveSandbox` has `backend_id`, the gateway's sandbox id
+    (`metadata.id`): OpenShell's OCSF records name a sandbox by it
+    (`agent_session/AGENTS.md`, "OpenShell's records").
+  - `gateway_identities()` is the subject (CN) of ABI's client certificate
+    (`OpenShellAdapter.operator_subject`, read from the secret once, with
+    `cryptography`): the gateway names an mTLS operator's calls with it, so
+    the OCSF receiver drops the gateway's records of ABI's own calls. A
+    certificate that cannot be read gives none, and a warning without it.
   - `write(sandbox, policy)` calls `UpdateConfig` with the **full** policy
     (never a merge), `expected_resource_version` = the sandbox's
     `metadata.resource_version` as read, and the annotation
@@ -393,7 +401,9 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/coding_environment/ --im
 writer against the fake gateway: the composed policy and the `abi.project`
 label at create, a save that reaches only its container's sandboxes, a
 compare-and-set lost and written again, the reconcile of an old hash, a
-failing gateway recorded once, a start, and the fixed part refused. It runs
+failing gateway recorded once, a start, the fixed part refused, the
+gateway's sandbox id, and ABI's identity from a certificate made in the
+test. It runs
 in CI with the kernel services over a real broker (`standalone_sdk.yml`).
 
 ## Adding a new adapter

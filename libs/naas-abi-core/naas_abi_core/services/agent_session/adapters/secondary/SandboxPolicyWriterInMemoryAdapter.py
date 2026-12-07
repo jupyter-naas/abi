@@ -2,7 +2,8 @@
 
 ``add`` makes a sandbox; ``conflicts`` makes the next writes of one lose their
 compare-and-set (as when an approval changes the sandbox meanwhile);
-``failing`` makes every write of one fail."""
+``failing`` makes every write of one fail; ``identities`` are the names
+under which the backend's records name ABI's own calls."""
 
 from __future__ import annotations
 
@@ -22,8 +23,13 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 
 
 class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
-    def __init__(self, base: PolicyBase | None = None) -> None:
+    def __init__(
+        self, base: PolicyBase | None = None, identities: tuple[str, ...] = ()
+    ) -> None:
         self._base = base or PolicyBase()
+        self.identities = identities
+        # How many times the sandboxes were listed (the receiver's cache).
+        self.listings = 0
         self.sandboxes: dict[str, LiveSandbox] = {}
         # sandbox id -> the policy written last
         self.policies: dict[str, ComposedSandboxPolicy] = {}
@@ -42,6 +48,7 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
         *,
         owner: str = "",
         policy_hash: str = "",
+        backend_id: str = "",
     ) -> LiveSandbox:
         sandbox = LiveSandbox(
             id=sandbox_id,
@@ -49,6 +56,7 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
             owner=owner,
             policy_hash=policy_hash,
             resource_version=1,
+            backend_id=backend_id,
         )
         with self._lock:
             self.sandboxes[sandbox_id] = sandbox
@@ -63,6 +71,7 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
 
     def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:
         with self._lock:
+            self.listings += 1
             return sorted(
                 (s for s in self.sandboxes.values() if holds(container, s.placement)),
                 key=lambda s: s.id,
@@ -100,3 +109,6 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
 
     def bind_source(self, source: SandboxPolicySource) -> None:
         self.source = source
+
+    def gateway_identities(self) -> tuple[str, ...]:
+        return self.identities

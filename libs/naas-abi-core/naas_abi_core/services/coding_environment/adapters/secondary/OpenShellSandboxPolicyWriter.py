@@ -6,7 +6,11 @@
   OpenShell workspace) or of a project (label ``abi.project``), read from the
   gateway; a sandbox that is being deleted is left out. Their placement comes
   from the raw annotations (``abi.org``, ``abi.workspace``, ``abi.project``),
-  the hash of the policy ABI wrote last from ``abi.policy-hash``.
+  the hash of the policy ABI wrote last from ``abi.policy-hash``, and
+  ``backend_id`` is the gateway's sandbox id (``metadata.id``), which its OCSF
+  records name.
+- ``gateway_identities()``: the subject (CN) of ABI's client certificate,
+  under which the gateway's records name ABI's own calls.
 - ``write(sandbox, policy)``: ``UpdateConfig`` with the whole policy, at the
   sandbox's ``metadata.resource_version`` (compare-and-set), with the new hash
   as an annotation. A sandbox changed meanwhile (``ABORTED``) or gone
@@ -71,6 +75,10 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
     def bind_source(self, source: SandboxPolicySource) -> None:
         self._adapter.use_sandbox_policy(source)
 
+    def gateway_identities(self) -> tuple[str, ...]:
+        subject = self._adapter.operator_subject()
+        return (subject,) if subject else ()
+
     # -- reads ----------------------------------------------------------------------
 
     def _workspaces(self, where: Placement | None) -> list[str]:
@@ -101,6 +109,7 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
             owner=annotations.get(ANNOTATION_OWNER, ""),
             policy_hash=annotations.get(ANNOTATION_POLICY_HASH, ""),
             resource_version=int(meta.resource_version),
+            backend_id=meta.id,
         )
 
     def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:

@@ -4,7 +4,7 @@ store."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -110,6 +110,23 @@ class GenericSandboxPolicyStoreTest:
         # A live sandbox keeps its failure; a gone one's is first again.
         assert store.first_failure("w1.e2", "hash-a", T0) is False
         assert store.first_failure("w1.e1", "hash-a", T0) is True
+
+    def test_a_record_is_first_once(self, store):
+        assert store.first_record("3f0c-uid-1", T0) is True
+        assert store.first_record("3f0c-uid-1", T0) is False
+        assert store.first_record("3f0c-uid-2", T0) is True
+        # A key of any text, as long as the store keeps it.
+        assert store.first_record("gap:1765000000000:12", T0) is True
+        assert store.first_record("gap:1765000000000:12", T0) is False
+
+    def test_old_record_marks_are_forgotten(self, store):
+        later = T0 + timedelta(days=2)
+        store.first_record("old", T0)
+        store.first_record("new", later)
+        assert store.forget_records(T0 + timedelta(days=1)) == 1
+        assert store.forget_records(T0 + timedelta(days=1)) == 0
+        assert store.first_record("old", later) is True
+        assert store.first_record("new", later) is False
 
 
 class TestSandboxPolicyStoreInMemory(GenericSandboxPolicyStoreTest):

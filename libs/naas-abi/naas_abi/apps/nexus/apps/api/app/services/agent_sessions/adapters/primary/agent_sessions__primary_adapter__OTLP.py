@@ -1,0 +1,124 @@
+"""The receiver of OpenShell's OCSF records: ``POST <path>/v1/logs``
+(OTLP/HTTP, binary protobuf), served only when the engine's ``agent_session``
+has one (``services.agent_session.ocsf_receiver``).
+
+A pure-ASGI layer, outside Nexus's other middleware: the gateway and its
+supervisors are no signed-in user, and their requests go neither to the
+activity log's ``http.request`` events nor through the user API's sign-in,
+CORS or ``/api`` body limit. The receiver checks the bearer token itself
+(before the body is read), and this layer reads the body up to the
+receiver's ``max_body_bytes`` (413 past it). Any other request, and every
+request when no receiver is configured, goes on to Nexus unchanged (an
+unknown path stays a 404).
+
+The work (the token, the records, the store, the activity log) is
+``naas_abi_core``'s ``SandboxAuditReceiver``, run in a worker thread.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Any
+
+from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+    Answer,
+    SandboxAuditReceiver,
+    too_large,
+    unauthorized,
+)
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+
+def engine_receiver() -> SandboxAuditReceiver | None:
+    """The receiver of the engine's ``agent_session``, when Nexus runs in an
+    engine whose ``agent_session`` (in process) has one."""
+    try:
+        from naas_abi import ABIModule
+
+        services = ABIModule.get_instance().engine.services
+        if not services.agent_session_available():
+            return None
+        found = getattr(services.agent_session, "sandbox_audit", None)
+    except Exception:  # noqa: BLE001 - no engine here: no receiver
+        return None
+    return found if isinstance(found, SandboxAuditReceiver) else None
+
+
+async def _answer(send: Send, status: int, body: bytes, content_type: str, **headers: str) -> None:
+    raw = [
+        (b"content-type", content_type.encode("latin-1")),
+        (b"content-length", str(len(body)).encode("latin-1")),
+        *((name.encode("latin-1"), value.encode("latin-1")) for name, value in headers.items()),
+    ]
+    await send({"type": "http.response.start", "status": status, "headers": raw})
+    await send({"type": "http.response.body", "body": body})
+
+
+async def _send(send: Send, answer: Answer) -> None:
+    await _answer(send, answer.status, answer.body, answer.content_type)
+
+
+class OcsfReceiverMiddleware:
+    """See the module docstring. ``receiver_of``: where the receiver is found
+    (the engine's, by default), at each request: the engine loads after the
+    app is built."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        receiver_of: Callable[[], SandboxAuditReceiver | None] = engine_receiver,
+    ) -> None:
+        self.app = app
+        self._receiver_of = receiver_of
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        receiver = self._receiver_of()
+        if receiver is None or scope.get("path", "") != receiver.logs_path:
+            await self.app(scope, receive, send)
+            return
+        if scope.get("method") != "POST":
+            await _answer(send, 405, b"", "text/plain", allow="POST")
+            return
+        headers = Headers(scope=scope)
+        authorization = headers.get("authorization")
+        # The token first: an unknown caller's body is never read.
+        if not await asyncio.to_thread(receiver.authorized, authorization):
+            await _send(send, unauthorized())
+            return
+        body = await self._body(receive, headers, receiver.max_body_bytes)
+        if body is None:
+            await _send(send, too_large())
+            return
+        answer = await asyncio.to_thread(
+            receiver.receive,
+            authorization=authorization,
+            content_type=headers.get("content-type"),
+            content_encoding=headers.get("content-encoding"),
+            body=body,
+        )
+        await _send(send, answer)
+
+    @staticmethod
+    async def _body(receive: Receive, headers: Headers, limit: int) -> bytes | None:
+        """The request's body, or None when it is longer than ``limit``."""
+        declared = headers.get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > limit:
+            return None
+        chunks: list[bytes] = []
+        size = 0
+        while True:
+            message: dict[str, Any] = dict(await receive())
+            if message["type"] == "http.disconnect":
+                return b"".join(chunks)
+            chunk = message.get("body", b"") or b""
+            size += len(chunk)
+            if size > limit:
+                return None
+            chunks.append(chunk)
+            if not message.get("more_body", False):
+                return b"".join(chunks)

@@ -86,3 +86,6 @@ class SandboxPolicyWriterCodingEnvironmentAdapter(SandboxPolicyWriter):
         self._source = source
         if self._writer is not None:
             self._writer.bind_source(source)
+
+    def gateway_identities(self) -> tuple[str, ...]:
+        return self._writer.gateway_identities() if self._writer is not None else ()
