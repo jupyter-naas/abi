@@ -98,6 +98,34 @@ function isFinal(error: unknown): boolean {
 }
 
 /**
+ * `read` until it gives a value. A refusal that a new try does not change (404, 403, 422)
+ * rejects; any other failure (a 5xx, the network) waits as the stream does (`retryDelay`)
+ * and tries again, after `onRetry`. Resolves undefined when `signal` aborts.
+ */
+export async function readWithRetry<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  {
+    signal,
+    onRetry,
+    sleep = abortableSleep,
+  }: { signal: AbortSignal; onRetry?: (failures: number) => void; sleep?: FollowDeps['sleep'] },
+): Promise<T | undefined> {
+  let failures = 0;
+  while (!signal.aborted) {
+    try {
+      return await read(signal);
+    } catch (error) {
+      if (signal.aborted) break;
+      if (isFinal(error)) throw error;
+      failures += 1;
+      onRetry?.(failures);
+      await sleep(retryDelay(failures), signal);
+    }
+  }
+  return undefined;
+}
+
+/**
  * Follow the events after `afterSeq` until `signal` aborts, or until the last event of a
  * closed (or failed) session. Each event goes to `onEvent` once, in `seq` order. Resolves
  * when it ends; rejects with an `AgentSessionApiError` on a 404 or a 403 (no new try).

@@ -73,7 +73,20 @@ describe('list pages', () => {
   it('merges a new first page with the later pages', () => {
     const current = [session('a', 'idle'), session('b', 'idle'), session('c', 'idle'), session('d', 'idle')];
     const first = [session('n', 'starting'), session('a', 'running')];
-    expect(mergeFirstPage(current, first).map((s) => s.id)).toEqual(['n', 'a', 'c', 'd']);
+    // "b" is no longer on the first page: it stays, after the new first page.
+    expect(mergeFirstPage(current, first).map((s) => s.id)).toEqual(['n', 'a', 'b', 'c', 'd']);
+    expect(mergeFirstPage(current, first)[1].state).toBe('running');
+  });
+
+  it('keeps the last item of the first page when a new session pushes it to the next page', () => {
+    const a = Array.from({ length: 50 }, (_, i) => session(`a${i + 1}`, 'idle'));
+    const b = Array.from({ length: 50 }, (_, i) => session(`b${i + 1}`, 'idle'));
+    const poll = [session('n', 'starting'), ...a.slice(0, 49)];
+    const merged = mergeFirstPage([...a, ...b], poll).map((s) => s.id);
+    expect(merged).toHaveLength(101);
+    expect(merged.slice(0, 2)).toEqual(['n', 'a1']);
+    expect(merged.slice(49, 52)).toEqual(['a49', 'a50', 'b1']);
+    expect(new Set(merged).size).toBe(101);
   });
 
   it('appends a page and upserts a session', () => {

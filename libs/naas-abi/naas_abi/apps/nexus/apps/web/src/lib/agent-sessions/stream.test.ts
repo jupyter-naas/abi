@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AgentSessionApiError } from './api';
-import { followSession, parseSseFrames, retryDelay, type FollowDeps } from './stream';
+import { followSession, parseSseFrames, readWithRetry, retryDelay, type FollowDeps } from './stream';
 import type { SessionEvent } from './types';
 
 function frame(seq: number, kind = 'text', data: Record<string, unknown> = { role: 'agent', text: `t${seq}` }): string {
@@ -152,5 +152,54 @@ describe('followSession', () => {
       followSession({ sessionId: 's1', signal: controller.signal, deps: d, onEvent: () => undefined }),
     ).rejects.toMatchObject({ kind: 'not_found' } satisfies Partial<AgentSessionApiError>);
     expect(d.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('readWithRetry', () => {
+  it('tries again after a 5xx or a network error, with the stream backoff', async () => {
+    const sleeps: number[] = [];
+    const retries: number[] = [];
+    const read = vi
+      .fn<(signal: AbortSignal) => Promise<string>>()
+      .mockRejectedValueOnce(new AgentSessionApiError('other', 502, 'Bad gateway'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new AgentSessionApiError('unavailable', 503, 'Restarting'))
+      .mockResolvedValueOnce('the session');
+    const value = await readWithRetry(read, {
+      signal: new AbortController().signal,
+      onRetry: (n) => retries.push(n),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    expect(value).toBe('the session');
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(retries).toEqual([1, 2, 3]);
+    expect(sleeps).toEqual([1000, 2000, 4000]);
+  });
+
+  it('does not try again after a 404, a 403 or a 422', async () => {
+    for (const [kind, status] of [['not_found', 404], ['forbidden', 403], ['invalid', 422]] as const) {
+      const read = vi.fn(async () => {
+        throw new AgentSessionApiError(kind, status, 'no');
+      });
+      const sleep = vi.fn(async () => undefined);
+      await expect(readWithRetry(read, { signal: new AbortController().signal, sleep })).rejects.toMatchObject({ kind });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    }
+  });
+
+  it('stops when the page goes', async () => {
+    const controller = new AbortController();
+    const read = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const value = await readWithRetry(read, {
+      signal: controller.signal,
+      sleep: async () => controller.abort(),
+    });
+    expect(value).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

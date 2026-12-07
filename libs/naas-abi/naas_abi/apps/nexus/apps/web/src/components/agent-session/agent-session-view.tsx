@@ -23,6 +23,7 @@ import { useAuthStore } from '@/stores/auth';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { openRequests } from '@/lib/agent-sessions/reducer';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
+import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
 import { useAgentSession } from './use-agent-session';
 import { SessionTimeline } from './session-timeline';
@@ -35,16 +36,10 @@ const COMPOSER_OFF: readonly SessionState[] = ['starting', 'running', 'waiting']
 const CAN_STOP: readonly SessionState[] = ['running', 'waiting'];
 const ENDED: readonly SessionState[] = ['closed', 'failed'];
 
-function compact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
-  return String(n);
-}
-
 function UsageMeter({ used, size, cost }: { used: number; size: number; cost: { amount: number; currency: string } | null }) {
   const ratio = size > 0 ? Math.min(1, used / size) : 0;
   const percent = Math.round(ratio * 100);
-  const costText = cost ? new Intl.NumberFormat('en-US', { style: 'currency', currency: cost.currency || 'USD', maximumFractionDigits: 4 }).format(cost.amount) : null;
+  const costText = cost ? formatCost(cost.amount, cost.currency) : null;
   return (
     <span className="agent-session-usage" title={`Context: ${used.toLocaleString('en-US')} of ${size.toLocaleString('en-US')} tokens (${percent}%)`}>
       <span
@@ -252,7 +247,8 @@ export function AgentSessionView({
       </div>
     );
   }
-  if (!session) return <Loading label="Loading the session…" />;
+  if (!session)
+    return <Loading label={follow === 'reconnecting' ? 'The session could not be read. Trying again…' : 'Loading the session…'} />;
 
   const profile = profileName?.(session.profile_id) || session.profile_id;
   const open = openRequests(view);

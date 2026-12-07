@@ -82,8 +82,10 @@ export function errorFromBody(status: number, body: unknown): AgentSessionApiErr
     const first = detail[0] as { msg?: unknown; loc?: unknown };
     message = typeof first.msg === 'string' ? first.msg : '';
     if (Array.isArray(first.loc)) {
-      const last = first.loc.filter((part) => part !== 'body' && part !== 'query').pop();
-      field = last === undefined ? null : String(last);
+      // ["body", "prompt", "str"]: the field is the first part after the location; the
+      // parts after it name a type of a union, or an index.
+      const part = first.loc.filter((p) => p !== 'body' && p !== 'query' && p !== 'path')[0];
+      field = part === undefined ? null : String(part);
     }
   } else if (detail && typeof detail === 'object') {
     const value = detail as { code?: unknown; message?: unknown };

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentSessionPath,
   agentSessionsPath,
+  decodeSegment,
   newAgentSessionPath,
   parseAgentSessionsRoute,
 } from './agent-sessions-route';
@@ -34,6 +35,15 @@ describe('parseAgentSessionsRoute', () => {
       isDetail: true,
     });
     expect(parseAgentSessionsRoute('/workspace/w1/agent-sessions/a%20b').sessionId).toBe('a b');
+  });
+
+  it('does not throw for a malformed escape: the segment stays as it is', () => {
+    const route = parseAgentSessionsRoute('/workspace/w1/agent-sessions/%E0%A4');
+    expect(route.isAgentSessionsRoute).toBe(true);
+    expect(route.isDetail).toBe(true);
+    expect(route.sessionId).toBe('%E0%A4');
+    expect(decodeSegment('%')).toBe('%');
+    expect(decodeSegment('a%2Fb')).toBe('a/b');
   });
 
   it('is not another section', () => {

@@ -281,8 +281,10 @@ function TurnBlock({ turn, ...rest }: { turn: TurnView } & Omit<ItemProps, 'item
   const tokens = tokensLabel(turn.tokens);
   return (
     <section className={turn.id ? 'agent-session-turn' : 'agent-session-between'} data-turn-id={turn.id ?? undefined}>
-      {turn.items.map((item, i) => (
-        <Item key={`${item.type}-${item.seq}-${i}`} item={item} {...rest} />
+      {/* The key is the item's seq (one item for each event), not its place: a new plan
+          moves the plan to the end, and the items after the old one keep their state. */}
+      {turn.items.map((item) => (
+        <Item key={`${item.type}-${item.seq}`} item={item} {...rest} />
       ))}
       {turn.end && (
         <p className={`agent-session-turn-end is-${turn.end.stopReason}`} data-stop-reason={turn.end.stopReason}>

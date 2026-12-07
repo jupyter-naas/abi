@@ -10,7 +10,7 @@
  * with the same pace; a page that sees a session change says so (`noteSession`), and both
  * are read again at once.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { authFetch } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
@@ -30,9 +30,15 @@ export interface WorkspaceAgentSessions {
   sessions: AgentSession[] | null;
   /** More pages after the list. */
   hasMore: boolean;
+  /**
+   * The cursor of the next page while the list may load it with no click (on scroll); null
+   * after a failed read of that page, until its cursor changes or the person asks again.
+   */
+  autoLoadKey: string | null;
   loadingMore: boolean;
   error: string | null;
   profiles: Record<string, AgentProfile>;
+  /** Read the next page (one read at a time; the same function on each render). */
   loadMore: () => void;
   /** Read the count and the first page again now. */
   reload: () => void;
@@ -47,14 +53,18 @@ const Context = createContext<WorkspaceAgentSessions | null>(null);
 export function WorkspaceAgentSessionsProvider({
   workspaceId,
   enabled,
+  api: givenApi,
   children,
 }: {
   workspaceId: string | null;
   /** The feature is on for the person: nothing is read otherwise. */
   enabled: boolean;
+  /** For tests: the API to use. */
+  api?: AgentSessionsApi;
   children: ReactNode;
 }) {
-  const api = useMemo(() => createAgentSessionsApi(authFetch), []);
+  const defaultApi = useMemo(() => createAgentSessionsApi(authFetch), []);
+  const api = givenApi ?? defaultApi;
   const on = enabled && Boolean(workspaceId);
   const [waiting, setWaiting] = useState<string | null>(null);
   const [sessions, setSessions] = useState<AgentSession[] | null>(null);
@@ -64,15 +74,30 @@ export function WorkspaceAgentSessionsProvider({
   const [profiles, setProfiles] = useState<Record<string, AgentProfile>>({});
   const [reloads, setReloads] = useState(0);
   const [watchers, setWatchers] = useState(0);
+  /** The cursor whose page failed to load: no read of it with no click. */
+  const [failedCursor, setFailedCursor] = useState<string | null>(null);
+  const cursorRef = useRef<string | null>(null);
+  const moreRead = useRef<AbortController | null>(null);
 
-  // Another workspace: nothing of the last one stays.
   useEffect(() => {
+    cursorRef.current = cursor;
+  }, [cursor]);
+
+  // Another workspace: nothing of the last one stays, and a page read for it stops.
+  useEffect(() => {
+    moreRead.current?.abort();
+    moreRead.current = null;
+    cursorRef.current = null;
     setWaiting(null);
     setSessions(null);
     setCursor(null);
+    setLoadingMore(false);
+    setFailedCursor(null);
     setError(null);
     setProfiles({});
   }, [workspaceId]);
+
+  useEffect(() => () => moreRead.current?.abort(), []);
 
   const watch = useCallback(() => {
     setWatchers((n) => n + 1);
@@ -132,19 +157,31 @@ export function WorkspaceAgentSessionsProvider({
   }, [api, on, workspaceId]);
 
   const loadMore = useCallback(() => {
-    if (!workspaceId || !cursor || loadingMore) return;
+    const from = cursorRef.current;
+    if (!workspaceId || !from || moreRead.current) return;
+    const controller = new AbortController();
+    moreRead.current = controller;
     setLoadingMore(true);
-    api
-      .list({ workspaceId, cursor, limit: PAGE_SIZE })
-      .then(
-        (page) => {
-          setSessions((current) => appendPage(current ?? [], page.items));
-          setCursor(page.cursor);
-        },
-        (err: unknown) => setError(err instanceof Error ? err.message : 'The sessions could not be read'),
-      )
-      .finally(() => setLoadingMore(false));
-  }, [api, cursor, loadingMore, workspaceId]);
+    api.list({ workspaceId, cursor: from, limit: PAGE_SIZE, signal: controller.signal }).then(
+      (page) => {
+        if (controller.signal.aborted) return;
+        moreRead.current = null;
+        setLoadingMore(false);
+        setError(null);
+        setFailedCursor(null);
+        setSessions((current) => appendPage(current ?? [], page.items));
+        cursorRef.current = page.cursor;
+        setCursor(page.cursor);
+      },
+      (err: unknown) => {
+        if (controller.signal.aborted) return;
+        moreRead.current = null;
+        setLoadingMore(false);
+        setFailedCursor(from);
+        setError(err instanceof Error ? err.message : 'The sessions could not be read');
+      },
+    );
+  }, [api, workspaceId]);
 
   const noteSession = useCallback(
     (session: AgentSession) => {
@@ -164,6 +201,7 @@ export function WorkspaceAgentSessionsProvider({
             waiting,
             sessions,
             hasMore: Boolean(cursor),
+            autoLoadKey: cursor && cursor !== failedCursor ? cursor : null,
             loadingMore,
             error,
             profiles,
@@ -173,7 +211,7 @@ export function WorkspaceAgentSessionsProvider({
             watch,
           }
         : null,
-    [on, workspaceId, api, waiting, sessions, cursor, loadingMore, error, profiles, loadMore, reload, noteSession, watch],
+    [on, workspaceId, api, waiting, sessions, cursor, failedCursor, loadingMore, error, profiles, loadMore, reload, noteSession, watch],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

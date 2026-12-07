@@ -93,12 +93,13 @@ export function waitingBadge(count: number, more: boolean): string | null {
 }
 
 /**
- * A new read of the first page in the list: its items replace theirs, and the items of
- * later pages that it does not have stay after them.
+ * A new read of the first page in the list: its items come first, then each item of the
+ * list that it does not have, in its order. A new session pushes an item of the first page
+ * past its end: that item stays (a later page of the cursor already read may not have it).
  */
 export function mergeFirstPage(current: readonly AgentSession[], first: readonly AgentSession[]): AgentSession[] {
   const ids = new Set(first.map((s) => s.id));
-  return [...first, ...current.slice(first.length).filter((s) => !ids.has(s.id))];
+  return [...first, ...current.filter((s) => !ids.has(s.id))];
 }
 
 /** The list with `session` in it: its row changes, or it comes first. */

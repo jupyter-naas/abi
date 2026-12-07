@@ -17,6 +17,9 @@ import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { AgentProfile, AgentSession, BranchItem, RepoItem } from '@/lib/agent-sessions/types';
 import './agent-session.css';
 
+/** The fields the form shows: a 422 for another field shows above the form. */
+const FORM_FIELDS = new Set(['profile_id', 'repository', 'branch', 'title', 'prompt']);
+
 export function StartSessionForm({
   workspaceId,
   api,
@@ -102,7 +105,8 @@ export function StartSessionForm({
       });
       onStarted(session);
     } catch (err) {
-      if (isApiError(err) && err.field) setFieldError({ field: err.field, message: err.message });
+      if (isApiError(err) && err.field && FORM_FIELDS.has(err.field)) setFieldError({ field: err.field, message: err.message });
+      else if (isApiError(err) && err.field) setFormError(`${err.field}: ${err.message}`);
       else setFormError(isApiError(err) ? err.message : 'The session did not start');
       setStarting(false);
     }

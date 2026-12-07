@@ -22,10 +22,19 @@ export interface AgentSessionsRoute {
 // Lookahead, not a consumed terminator: see chat-route.ts.
 const SEGMENT = /\/workspace\/[^/?#]+\/agent-sessions(?:\/([^/?#]+))?(?=[/?#]|$)/;
 
+/** A path segment, decoded; a malformed escape (`%E0%A4`) gives the segment as it is. */
+export function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export function parseAgentSessionsRoute(pathname: string | null | undefined): AgentSessionsRoute {
   const match = pathname ? SEGMENT.exec(pathname) : null;
   if (!match) return { isAgentSessionsRoute: false, sessionId: null, isNew: false, isDetail: false };
-  const slug = match[1] ? decodeURIComponent(match[1]) : null;
+  const slug = match[1] ? decodeSegment(match[1]) : null;
   const isNew = slug === NEW_SESSION_SLUG;
   return {
     isAgentSessionsRoute: true,

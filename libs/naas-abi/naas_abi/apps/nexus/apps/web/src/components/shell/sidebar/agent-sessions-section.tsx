@@ -28,16 +28,19 @@ export function AgentSessionsSection() {
   const sentinel = useRef<HTMLDivElement>(null);
   const loadMore = shared?.loadMore;
   const hasMore = shared?.hasMore ?? false;
+  const autoLoadKey = shared?.autoLoadKey ?? null;
 
+  // One observer for each next page: it reads the page when "Show more" comes into view.
+  // After a failed read there is none (no key) until the person clicks "Show more".
   useEffect(() => {
     const node = sentinel.current;
-    if (!node || !hasMore || !loadMore || typeof IntersectionObserver === 'undefined') return;
+    if (!node || !autoLoadKey || !loadMore || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) loadMore();
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, loadMore]);
+  }, [autoLoadKey, loadMore]);
 
   if (!shared) return null;
   const { workspaceId, sessions, profiles, error } = shared;

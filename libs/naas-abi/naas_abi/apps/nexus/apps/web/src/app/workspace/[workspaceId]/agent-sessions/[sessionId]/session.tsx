@@ -11,7 +11,7 @@ import { AgentSessionView } from '@/components/agent-session/agent-session-view'
 import { useWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
 import { createAgentSessionsApi } from '@/lib/agent-sessions/api';
 import { authFetch } from '@/stores/auth';
-import { agentSessionsPath } from '../lib/agent-sessions-route';
+import { agentSessionsPath, decodeSegment } from '../lib/agent-sessions-route';
 import '../agent-sessions.css';
 
 export default function AgentSessionRoute() {
@@ -22,7 +22,8 @@ export default function AgentSessionRoute() {
   const noteSession = shared?.noteSession;
   const profileName = useCallback((id: string) => profiles?.[id]?.name, [profiles]);
   useRegisterShellTitle('Agent session');
-  const id = decodeURIComponent(sessionId);
+  // The param can still hold an escape (`%2F`); a malformed one stays as it is.
+  const id = decodeSegment(sessionId);
   return (
     <div className="agent-sessions-page agent-sessions-page-session">
       <AgentSessionView
