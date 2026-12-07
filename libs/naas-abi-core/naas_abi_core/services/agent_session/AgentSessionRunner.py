@@ -40,6 +40,7 @@ from collections.abc import (
     Iterator,
 )
 from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -808,7 +809,11 @@ class AcpRunner:
         return True
 
     def note_event(
-        self, session_id: str, kind: EventKind, data: dict[str, Any]
+        self,
+        session_id: str,
+        kind: EventKind,
+        data: dict[str, Any],
+        timeout: float | None = CALL_TIMEOUT,
     ) -> bool:
         """Write an event that is not the agent's (an access request, its
         answer) in a session that is not final, on the loop thread as every
@@ -816,9 +821,37 @@ class AcpRunner:
         runner holds it (a ``stopped`` session). It changes no state and
         opens no request. False when it is not written: the session is final,
         or another engine holds it. ``UNAVAILABLE`` when this process runs no
-        runner."""
-        self._require_loop()
-        return bool(self._call(self._note(session_id, kind, data)))
+        runner. After ``timeout`` seconds, a write that has not started does
+        not happen later (``TimeoutError``); one that started is waited for
+        ``timeout`` again."""
+        loop = self._require_loop()
+        context = _current_context()
+        gate = threading.Lock()
+        state = {"given_up": False, "started": False}
+
+        async def run() -> bool:
+            with gate:
+                if state["given_up"]:
+                    return False
+                state["started"] = True
+            with use_call_context(context):
+                return await self._note(session_id, kind, data)
+
+        future = asyncio.run_coroutine_threadsafe(run(), loop)
+        try:
+            return bool(future.result(timeout))
+        except FutureTimeoutError:
+            with gate:
+                state["given_up"] = True
+                started = state["started"]
+            if started:
+                try:
+                    return bool(future.result(timeout))
+                except FutureTimeoutError:
+                    pass
+            raise TimeoutError(
+                f"agent_session {session_id}: the event was not written in time"
+            ) from None
 
     async def _note(
         self, session_id: str, kind: EventKind, data: dict[str, Any]

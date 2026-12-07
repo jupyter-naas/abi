@@ -12,14 +12,18 @@ dropped watch reconnects after the last event it read, with a back-off.
 A scan, at the start and then each ``scan_seconds``: followers for the new
 live sandboxes, no follower for a session that is not live any more, and the
 close of each pending request whose session ended or whose sandbox is gone.
-A follower whose thread ended (its sandbox went) leaves the list, so the next
-scan follows the sandbox again if it is live again. Everything runs as the
-engine's service account.
+A follower whose thread ended leaves the list. When it ended because its
+sandbox went, the sandbox is remembered: a scan follows it again only when
+the backend gives it again (no new watch each scan for a sandbox that is
+gone). Everything runs as the engine's service account.
 
 A stop (``signal``, then ``join``; ``stop`` does both) ends each follower and
-the scan, and waits for them ``stop_seconds`` in all. A scan in progress
-starts no follower after it; each ``start`` has its own stop signal, so an
-earlier scan loop that did not end in time does not go on after a new start.
+the scan, and waits for them ``stop_seconds`` in all (the followers that a
+scan ended too). Threads start under the followers' lock, so a stop never
+meets one that is not started. A scan checks the stop under that lock before
+it starts followers, and again before it closes requests; each ``start`` has
+its own stop signal, so an earlier scan loop that did not end in time does
+not go on after a new start.
 """
 
 from __future__ import annotations
@@ -64,6 +68,8 @@ class _Follower:
         self.stop = threading.Event()
         self.watch: Any = None
         self.thread: threading.Thread | None = None
+        # It ended because its sandbox went (not because of a stop).
+        self.went = False
 
     def end(self) -> None:
         self.stop.set()
@@ -99,6 +105,8 @@ class AccessRequestWatchers:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._ending: list[threading.Thread] = []
+        # The sandboxes whose follower ended because they went.
+        self._absent: set[str] = set()
 
     @property
     def writer(self) -> Any:
@@ -117,13 +125,14 @@ class AccessRequestWatchers:
             if self._thread is not None:
                 return
             stop = self._stop = threading.Event()  # this start's own
-            self._thread = threading.Thread(
+            thread = threading.Thread(
                 target=self._scan_loop,
                 args=(stop,),
                 name="access-request-watchers",
                 daemon=True,
             )
-        self._thread.start()
+            thread.start()  # under the lock: a stop meets it started
+            self._thread = thread
 
     def signal(self) -> None:
         """End the scan and each follower, and wait for none (``join``)."""
@@ -171,32 +180,39 @@ class AccessRequestWatchers:
     def scan(self, stop: threading.Event | None = None) -> None:
         """One scan (``stop``: the signal of the loop that runs it; None: the
         current one)."""
+        signal = stop or self._stop
         with as_service_account(ENGINE):
             live = self._live_sandboxes()
             if self.follow:
                 with self._lock:
-                    if (stop or self._stop).is_set():
+                    absent = self._absent & set(live)
+                # Back: the backend gives it again (read with no lock held).
+                back = {s for s in absent if self._sandbox_there(s)}
+                with self._lock:
+                    if signal.is_set():
                         return  # stopped meanwhile: no follower, no close
+                    self._absent = (self._absent & set(live)) - back
                     gone = [f for s, f in self._followers.items() if s not in live]
                     for follower in gone:
                         del self._followers[follower.sandbox_id]
-                    new = [
-                        _Follower(sandbox_id, session_id)
-                        for sandbox_id, session_id in live.items()
-                        if sandbox_id not in self._followers
-                    ]
-                    for follower in new:
-                        self._followers[follower.sandbox_id] = follower
+                    self._ending = [t for t in self._ending if t.is_alive()]
+                    self._ending.extend(f.thread for f in gone if f.thread is not None)
+                    for sandbox_id, session_id in live.items():
+                        if sandbox_id in self._followers or sandbox_id in self._absent:
+                            continue
+                        follower = _Follower(sandbox_id, session_id)
+                        follower.thread = threading.Thread(
+                            target=self._follow,
+                            args=(follower,),
+                            name=f"access-requests-{sandbox_id}",
+                            daemon=True,
+                        )
+                        follower.thread.start()  # under the lock, as start()
+                        self._followers[sandbox_id] = follower
                 for follower in gone:
                     follower.end()
-                for follower in new:
-                    follower.thread = threading.Thread(
-                        target=self._follow,
-                        args=(follower,),
-                        name=f"access-requests-{follower.sandbox_id}",
-                        daemon=True,
-                    )
-                    follower.thread.start()
+            if signal.is_set():
+                return  # stopped meanwhile: no close
             self.sweep()
 
     def _live_sandboxes(self) -> dict[str, str]:
@@ -250,17 +266,18 @@ class AccessRequestWatchers:
         stop: threading.Event | None = None,
     ) -> int:
         """Give each pending chunk of a sandbox to the service, until ``stop``;
-        how many it read."""
+        how many it gave."""
         session = self._session(session_id)
         if session is None or session.state in FINAL_STATES:
             return 0
         sandbox = self.writer.sandbox(sandbox_id)
         if sandbox is None:
             return 0
-        chunks = self.writer.drafts(sandbox_id)
-        for chunk in chunks:
+        given = 0
+        for chunk in self.writer.drafts(sandbox_id):
             if stop is not None and stop.is_set():
                 break
+            given += 1
             try:
                 self.ops.on_chunk(sandbox, session, chunk)
             except Exception as exc:  # noqa: BLE001 - the next read tries again
@@ -268,18 +285,21 @@ class AccessRequestWatchers:
                     f"agent_session: a draft chunk of sandbox {sandbox_id} "
                     f"not taken ({type(exc).__name__})"
                 )
-        return len(chunks)
+        return given
 
     def _follow(self, follower: _Follower) -> None:
         try:
             with as_service_account(ENGINE):
                 self._follow_loop(follower)
         finally:
-            # Off the list: the next scan follows the sandbox again if it is
-            # live again (a follower that a scan replaced is not removed).
+            # Off the list (a follower that a scan replaced is not removed):
+            # the next scan follows the sandbox again, at once if it ended
+            # for another reason, when the backend gives it again if it went.
             with self._lock:
                 if self._followers.get(follower.sandbox_id) is follower:
                     del self._followers[follower.sandbox_id]
+                    if follower.went and not follower.stop.is_set():
+                        self._absent.add(follower.sandbox_id)
 
     def _follow_loop(self, follower: _Follower) -> None:
         low, high = self.backoff
@@ -312,9 +332,10 @@ class AccessRequestWatchers:
                         return
                     self.drain(follower.sandbox_id, follower.session_id, follower.stop)
                 cursor = watch.cursor or cursor
-                if follower.stop.is_set() or not self._sandbox_there(
-                    follower.sandbox_id
-                ):
+                if follower.stop.is_set():
+                    return
+                if not self._sandbox_there(follower.sandbox_id):
+                    follower.went = True
                     return  # the sandbox is gone: the scan closes what stays
             except Exception as exc:  # noqa: BLE001 - reconnect after the cursor
                 cursor = getattr(watch, "cursor", "") or cursor

@@ -372,6 +372,36 @@ def test_a_long_binary_path_is_kept_for_the_rule(world):
     assert world.policies.get(world.ws_1).allowed[0].binaries == (binary,)
 
 
+@pytest.mark.parametrize(
+    "binary",
+    ["/opt/" + "b" * 1100, "", "bin/curl"],
+    ids=["too-long", "none", "relative"],
+)
+def test_a_process_a_policy_cannot_name_is_refused(world, binary):
+    """A grant must name the process that asked: a path a policy does not
+    take, or none at all, would make a rule for any process (``/**``)."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com", binary=binary)
+    assert request.state == REFUSED
+    assert "process" in request.reason or "binary path" in request.reason
+    assert world.events(session, EventKind.ACCESS_REQUEST) == []
+    assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+    assert len(request.binary) <= 1025  # the record keeps no more
+
+
+def test_a_grant_that_names_no_process_is_left_out(world):
+    """A second guard: an approved grant with no binary (an older record)
+    never reaches the composer, which would give it every binary."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    held = world.requests.get(request.id)
+    world.requests.put(
+        held.but(state=APPROVED, scope="sandbox", binary="", rule={}, decided_at=T0)
+    )
+    sandbox = world.writer.sandbox("w1.a")
+    assert world.service.access_ops.grants(sandbox) == []
+
+
 def test_an_address_is_refused(world):
     session = world.session("w1.a")
     request = world.ask(session, "10.0.0.7", port=5432, protocol="tcp")
@@ -608,6 +638,82 @@ def test_a_workspace_approval_stands_when_the_sandbox_fails(world):
     assert world.requests.get(request.id).state == APPROVED
 
 
+@pytest.mark.parametrize("approve", [True, False])
+def test_an_answer_the_sandbox_took_before_it_failed_stands(world, approve):
+    """The sandbox took the answer, then the call failed (a timeout): the
+    chunk is not pending any more, so the decision stands (and a sandbox
+    approval's grant)."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    method = "approve_draft" if approve else "reject_draft"
+    real = getattr(world.writer, method)
+
+    def took_then_failed(*args: Any) -> None:
+        real(*args)
+        raise TimeoutError("the answer of the gateway did not come")
+
+    setattr(world.writer, method, took_then_failed)
+    with world.call(world.admin):
+        answered = world.service.answer_access(session.id, request.id, approve=approve)
+    assert answered.state == (APPROVED if approve else REJECTED)
+    assert world.requests.get(request.id).state == answered.state
+    if approve:
+        assert grant_hosts(world, "w1.a") == {"api.example.com"}
+    assert world.events(session, EventKind.ACCESS_ANSWER)
+
+
+def test_an_answer_does_not_wait_for_the_inbox_of_its_request(world):
+    """The event and the inbox item come after the request's lock: an answer
+    meanwhile does not wait for them, and the item is closed at the end."""
+    session = world.session("w1.a")
+    world.writer.propose("w1.a", "api.example.com")
+    opening, release = threading.Event(), threading.Event()
+    real = world.inbox.open
+
+    def slow(request: Any) -> None:
+        opening.set()
+        release.wait(5)
+        real(request)
+
+    world.inbox.open = slow
+    reader = threading.Thread(target=world.drain, args=(session,))
+    reader.start()
+    try:
+        assert opening.wait(5)
+        request = world.request_of(session, "chunk-1")
+        answered: list[Any] = []
+
+        def answer() -> None:
+            with world.call(world.admin):
+                answered.append(
+                    world.service.answer_access(session.id, request.id, approve=False)
+                )
+
+        answering = threading.Thread(target=answer)
+        answering.start()
+        answering.join(timeout=3)
+        assert not answering.is_alive() and answered[0].state == REJECTED
+    finally:
+        release.set()
+        reader.join(timeout=5)
+    assert world.inbox.history[-1] == ("close", request.id)
+    assert world.inbox.open_keys == set()
+
+
+def test_an_event_not_written_in_time_is_not_written_later(world):
+    """A watcher's event waits ``ACCESS_NOTE_SECONDS`` at most for the loop;
+    one that waited too long is cancelled: the next read writes it once."""
+    session = world.session("w1.a")
+    runner = world.service.runner
+    runner._loop.call_soon_threadsafe(time.sleep, 0.5)  # the loop is busy
+    with pytest.raises(TimeoutError):
+        runner.note_event(
+            session.id, EventKind.ACCESS_REQUEST, {"request_id": "x"}, timeout=0.05
+        )
+    time.sleep(0.6)
+    assert world.events(session, EventKind.ACCESS_REQUEST) == []
+
+
 def test_an_unknown_scope_or_request_is_refused(world):
     session = world.session("w1.a")
     request = world.ask(session, "api.example.com")
@@ -777,6 +883,70 @@ def test_a_follower_that_ended_is_started_again(watched):
     wait_for(lambda: watched.writer.watching >= 1, 5, "a watch again")
     watched.writer.propose("w1.a", "api.example.com")
     wait_for(lambda: watched.events(session, EventKind.ACCESS_REQUEST), 5, "the event")
+
+
+def test_a_gone_sandbox_is_not_watched_again_until_it_is_back(watched):
+    """Its session stays live, but no scan opens a new watch while the
+    sandbox is gone."""
+    session = watched.session("w1.a")
+    wait_for(lambda: watched.writer.watching >= 1, 5, "a watch")
+    opened: list[str] = []
+    real = watched.writer.watch_drafts
+
+    def counted(sandbox_id: str, after_cursor: str = "") -> Any:
+        opened.append(sandbox_id)
+        return real(sandbox_id, after_cursor)
+
+    watched.writer.watch_drafts = counted
+    watched.writer.remove("w1.a")
+    wait_for(
+        lambda: "w1.a" not in watched.service.access_watchers.followed, 5, "no follower"
+    )
+    time.sleep(0.3)  # six scans
+    assert len(opened) <= 1
+    watched.writer.add("w1.a", WS_1, owner=watched.owner.id)
+    wait_for(lambda: watched.writer.watching >= 1, 5, "a watch again")
+    watched.writer.propose("w1.a", "api.example.com")
+    wait_for(lambda: watched.events(session, EventKind.ACCESS_REQUEST), 5, "the event")
+
+
+def test_starts_and_stops_never_meet_a_thread_not_started(world):
+    """A stop in the middle of a start or a scan: every thread it waits for
+    is started, and none raises."""
+    for name in ("w1.a", "w1.b", "w1.c"):
+        world.session(name)
+    watchers = world.service.access_watchers
+    watchers.scan_seconds = 0.001
+    for _ in range(50):
+        watchers.start()
+        watchers.signal()
+        assert watchers.join(5)
+    assert watchers.followed == set()
+
+
+def test_a_scan_after_a_stop_closes_nothing(world):
+    """With or without followers, a scan that the stop signal reached
+    before its close of the requests closes none."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    world.writer.remove("w1.a")
+    watchers = world.service.access_watchers
+    watchers.follow = False
+    watchers.signal()
+    watchers.scan()
+    assert world.requests.get(request.id).state == PENDING
+
+
+def test_drain_counts_the_chunks_it_gave(world):
+    session = world.session("w1.a")
+    world.writer.propose("w1.a", "a.example.com")
+    world.writer.propose("w1.a", "b.example.com")
+    stopped = threading.Event()
+    stopped.set()
+    with as_service_account("engine"):
+        watchers = world.service.access_watchers
+        assert watchers.drain("w1.a", session.id, stopped) == 0
+        assert watchers.drain("w1.a", session.id) == 2
 
 
 def test_a_scan_in_progress_starts_no_follower_after_a_stop(world):

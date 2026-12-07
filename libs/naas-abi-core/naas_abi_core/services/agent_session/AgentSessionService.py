@@ -143,6 +143,9 @@ if TYPE_CHECKING:
 # A node's list of open sessions is checked again when it changes, or after
 # this long: a session closed while its node was offline is closed there then.
 NODE_CHECK_SECONDS = 60.0
+# How long an access request's event write waits for the runner's loop (a
+# watcher's, an answer's): never as long as a call (CALL_TIMEOUT).
+ACCESS_NOTE_SECONDS = 10.0
 # At most this many sessions of one heartbeat are checked.
 NODE_CHECK_SESSIONS = 256
 # Why a session that asked for direct mode runs jailed: the missing parts.
@@ -507,7 +510,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
             sessions=store,
             inbox=access_request_inbox,
             guard=self._guard,
-            note=self.runner.note_event,
+            note=lambda session_id, kind, data: self.runner.note_event(
+                session_id, kind, data, timeout=ACCESS_NOTE_SECONDS
+            ),
             record=self._record_activity,
         )
         self.access_watchers = AccessRequestWatchers(
@@ -673,16 +678,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.access_watchers.start()
 
     def stop_runner(self) -> None:
-        """Before the lease goes: end running turns with ``interrupted``. The
-        watchers get the stop signal first, but the turns do not wait for
-        them: the wait comes after, with one deadline for all of them."""
+        """Before the lease goes: end running turns with ``interrupted``.
+        First the watchers: the stop signal, then one wait for all of them
+        (``stop_seconds``, 5 s), while the loop still runs, so a watcher's
+        event write ends (it waits ``ACCESS_NOTE_SECONDS`` at most); then
+        the runner."""
         self.access_watchers.signal()
-        self.runner.stop()
         if not self.access_watchers.join():
             logger.warning(
                 "agent_session: a draft watcher did not end in time; it ends "
                 "after its current read"
             )
+        self.runner.stop()
 
     # -- enrolled machines: the transport to their nodes -------------------------
 
