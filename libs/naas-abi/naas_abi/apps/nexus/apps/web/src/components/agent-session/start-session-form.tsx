@@ -1,0 +1,196 @@
+'use client';
+
+/**
+ * Start an agent session: a profile (the ones the person may use here), an optional
+ * repository and branch to clone into the session's sandbox, an optional title and the
+ * first prompt. Start opens the session page at once: it shows `starting` until the agent
+ * is ready.
+ */
+import { useEffect, useId, useMemo, useState } from 'react';
+import { Play } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Field } from '@/components/ui/field';
+import { Input, Select, Textarea } from '@/components/ui/input';
+import { Notice } from '@/components/ui/notice';
+import { Loading, Spinner } from '@/components/ui/spinner';
+import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import type { AgentProfile, AgentSession, BranchItem, RepoItem } from '@/lib/agent-sessions/types';
+import './agent-session.css';
+
+export function StartSessionForm({
+  workspaceId,
+  api,
+  onStarted,
+}: {
+  workspaceId: string;
+  api: AgentSessionsApi;
+  onStarted: (session: AgentSession) => void;
+}) {
+  const ids = { profile: useId(), repo: useId(), branch: useId(), title: useId(), prompt: useId() };
+  const [profiles, setProfiles] = useState<AgentProfile[] | null>(null);
+  const [profilesError, setProfilesError] = useState<string | null>(null);
+  const [repos, setRepos] = useState<RepoItem[]>([]);
+  const [branches, setBranches] = useState<BranchItem[] | null>(null);
+  const [profileId, setProfileId] = useState('');
+  const [repoId, setRepoId] = useState('');
+  const [branch, setBranch] = useState('');
+  const [title, setTitle] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [starting, setStarting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<{ field: string; message: string } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.profiles(workspaceId, controller.signal).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        setProfiles(result.items);
+        const usable = result.items.filter((p) => p.usable && p.model_offered);
+        if (usable.length === 1) setProfileId(usable[0].id);
+      },
+      (err: unknown) => {
+        if (!controller.signal.aborted) setProfilesError(err instanceof Error ? err.message : 'The profiles could not be read');
+      },
+    );
+    // No forge here, or none the person may read: no repository to pick.
+    api.repos(workspaceId, controller.signal).then(
+      (items) => {
+        if (!controller.signal.aborted) setRepos(items.filter((r) => !r.empty));
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [api, workspaceId]);
+
+  useEffect(() => {
+    setBranches(null);
+    setBranch('');
+    if (!repoId) return;
+    const controller = new AbortController();
+    api.branches(workspaceId, repoId, controller.signal).then(
+      (items) => {
+        if (controller.signal.aborted) return;
+        setBranches(items);
+        const preferred = repos.find((r) => r.repo_id === repoId)?.default_branch;
+        const pick = items.find((b) => b.name === preferred) ?? items[0];
+        setBranch(pick?.name ?? preferred ?? '');
+      },
+      () => {
+        if (!controller.signal.aborted) setBranches([]);
+      },
+    );
+    return () => controller.abort();
+  }, [api, repoId, repos, workspaceId]);
+
+  const usableProfiles = useMemo(() => (profiles ?? []).filter((p) => p.usable), [profiles]);
+  const selected = usableProfiles.find((p) => p.id === profileId);
+
+  const start = async () => {
+    if (!profileId || starting) return;
+    setStarting(true);
+    setFormError(null);
+    setFieldError(null);
+    try {
+      const session = await api.start({
+        workspace_id: workspaceId,
+        profile_id: profileId,
+        title: title.trim() || undefined,
+        prompt: prompt.trim() || undefined,
+        repository: repoId || undefined,
+        branch: repoId && branch ? branch : undefined,
+      });
+      onStarted(session);
+    } catch (err) {
+      if (isApiError(err) && err.field) setFieldError({ field: err.field, message: err.message });
+      else setFormError(isApiError(err) ? err.message : 'The session did not start');
+      setStarting(false);
+    }
+  };
+
+  if (profiles === null && !profilesError) return <Loading label="Loading the profiles…" />;
+
+  const errorOf = (field: string) => (fieldError?.field === field ? fieldError.message : undefined);
+
+  return (
+    <form
+      className="agent-session-start"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void start();
+      }}
+    >
+      {profilesError && <Notice tone="error">{profilesError}</Notice>}
+      {profiles !== null && usableProfiles.length === 0 && (
+        <Notice tone="warning">No agent profile is available to you in this workspace. Ask a workspace admin.</Notice>
+      )}
+      <Field
+        label="Profile"
+        htmlFor={ids.profile}
+        error={errorOf('profile_id')}
+        hint={selected ? selected.description || `${selected.program} · ${selected.model}` : undefined}
+      >
+        <Select id={ids.profile} value={profileId} onChange={(e) => setProfileId(e.target.value)} required data-testid="agent-session-profile">
+          <option value="">Choose a profile…</option>
+          {usableProfiles.map((p) => (
+            <option key={p.id} value={p.id} disabled={!p.model_offered}>
+              {p.name}
+              {p.model_offered ? '' : ' (model not offered here)'}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {repos.length > 0 && (
+        <div className="agent-session-start-row">
+          <Field label="Repository (optional)" htmlFor={ids.repo} error={errorOf('repository')} hint="Cloned into the session's sandbox">
+            <Select id={ids.repo} value={repoId} onChange={(e) => setRepoId(e.target.value)}>
+              <option value="">None</option>
+              {repos.map((r) => (
+                <option key={r.repo_id} value={r.repo_id}>
+                  {r.repo_id}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {repoId && (
+            <Field label="Branch" htmlFor={ids.branch} error={errorOf('branch')}>
+              <Select id={ids.branch} value={branch} onChange={(e) => setBranch(e.target.value)} disabled={branches === null}>
+                {branches === null && <option value="">Loading…</option>}
+                {(branches ?? []).map((b) => (
+                  <option key={b.name} value={b.name}>
+                    {b.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </div>
+      )}
+      <Field label="Title (optional)" htmlFor={ids.title} error={errorOf('title')}>
+        <Input id={ids.title} value={title} maxLength={512} onChange={(e) => setTitle(e.target.value)} />
+      </Field>
+      <Field label="First prompt" htmlFor={ids.prompt} error={errorOf('prompt')} hint="Optional: you can also write it once the agent is ready">
+        <Textarea
+          id={ids.prompt}
+          rows={5}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              void start();
+            }
+          }}
+          data-testid="agent-session-first-prompt"
+        />
+      </Field>
+      {formError && <Notice tone="error">{formError}</Notice>}
+      <div className="agent-session-start-actions">
+        <Button type="submit" disabled={!profileId || starting} data-testid="agent-session-start">
+          {starting ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
+          Start
+        </Button>
+      </div>
+    </form>
+  );
+}

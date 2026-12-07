@@ -21,6 +21,7 @@ import {
 import { parseFilesRoute } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 import { parseMapsRoute } from '@/app/workspace/[workspaceId]/maps/lib/maps-route';
 import { parseDatasetsRoute } from '@/app/workspace/[workspaceId]/datasets/lib/datasets-route';
+import { parseAgentSessionsRoute } from '@/app/workspace/[workspaceId]/agent-sessions/lib/agent-sessions-route';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { PresenceIndicator } from '@/components/presence-indicator';
@@ -49,6 +50,10 @@ const MapsSection = dynamic(() => import('./sidebar/maps-section').then((m) => m
 });
 const DatasetsSection = dynamic(
   () => import('./sidebar/datasets-section').then((m) => m.DatasetsSection),
+  { ssr: false },
+);
+const AgentSessionsSection = dynamic(
+  () => import('./sidebar/agent-sessions-section').then((m) => m.AgentSessionsSection),
   { ssr: false },
 );
 
@@ -275,7 +280,11 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const showMobileMapsDetail = isMobile && isMapsRoute && isMapsDataset;
   const showMobileDatasetsList = isMobile && isDatasetsRoute && !isDatasetsTable;
   const showMobileDatasetsDetail = isMobile && isDatasetsRoute && isDatasetsTable;
-  const showMobileDetail = showMobileChatThread || showMobileFilesDetail || showMobileMapsDetail || showMobileDatasetsDetail;
+  const { isAgentSessionsRoute, isDetail: isAgentSessionDetail } = parseAgentSessionsRoute(pathname);
+  const showMobileAgentSessionsList = isMobile && isAgentSessionsRoute && !isAgentSessionDetail;
+  const showMobileAgentSessionDetail = isMobile && isAgentSessionsRoute && isAgentSessionDetail;
+  const showMobileDetail =
+    showMobileChatThread || showMobileFilesDetail || showMobileMapsDetail || showMobileDatasetsDetail || showMobileAgentSessionDetail;
 
   useEffect(() => {
     if (mobilePendingChatSlug && isThread) {
@@ -293,6 +302,10 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
 
   const handleDatasetsListBack = () => {
     router.replace(getWorkspacePath(currentWorkspaceId, '/datasets'));
+  };
+
+  const handleAgentSessionsListBack = () => {
+    router.replace(getWorkspacePath(currentWorkspaceId, '/agent-sessions'));
   };
 
   // Detail views are immersive: dismiss More if it was open.
@@ -325,7 +338,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               : showMobileFilesList ? 'Files'
                 : showMobileMapsList ? 'Maps'
                   : showMobileDatasetsList ? 'Datasets'
-                    : undefined
+                    : showMobileAgentSessionsList ? 'Agent sessions'
+                      : undefined
           }
           // The page passes its actions to the desktop Header, but mobile chrome
           // is shell-owned, so the route decides what the bar carries.
@@ -337,7 +351,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
                 ? handleMapsListBack
                 : showMobileDatasetsDetail
                   ? handleDatasetsListBack
-                  : undefined
+                  : showMobileAgentSessionDetail
+                    ? handleAgentSessionsListBack
+                    : undefined
           }
           detailBackLabel={
             showMobileFilesDetail
@@ -346,7 +362,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
                 ? 'Back to maps'
                 : showMobileDatasetsDetail
                   ? 'Back to datasets'
-                  : undefined
+                  : showMobileAgentSessionDetail
+                    ? 'Back to agent sessions'
+                    : undefined
           }
         />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -367,6 +385,10 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             ) : showMobileDatasetsList ? (
               <nav className="min-h-0 flex-1 overflow-y-auto p-2">
                 <DatasetsSection collapsed={false} detailOnly />
+              </nav>
+            ) : showMobileAgentSessionsList ? (
+              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Agent sessions">
+                <AgentSessionsSection />
               </nav>
             ) : showMobileChatThread ? (
               // Flex column so ChatInterface flex-1/h-full fills the shell and the

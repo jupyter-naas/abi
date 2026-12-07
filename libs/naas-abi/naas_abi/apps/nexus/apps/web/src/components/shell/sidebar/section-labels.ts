@@ -11,6 +11,7 @@ export const SECTION_LABELS: Record<SidebarSection, string> = {
   maps: 'Maps',
   search: 'Search',
   chat: 'Chat',
+  'agent-sessions': 'Agent sessions',
   ontology: 'Ontology',
   graph: 'Knowledge Graph',
   files: 'Files',
