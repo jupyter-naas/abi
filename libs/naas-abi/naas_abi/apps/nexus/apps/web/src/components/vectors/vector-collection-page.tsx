@@ -151,10 +151,12 @@ function useEmbeddingModels(api: VectorsApi, wanted: boolean) {
 export const NOT_SET = 'No model';
 
 /**
- * The Info tab's model picker: the registry's models of the collection's dimension (and those
- * that say none), or "No model" (clears it). Saved through the vector store, the page takes the
- * answer; the store's refusal is shown as it words it. A collection holding vectors made with a
- * recorded model has no picker: it says why its model cannot change (`modelLock`).
+ * The Info tab's model picker. A collection without a model must take one: no "No model" to keep,
+ * the registry's default of its dimension (else its first) chosen, Set model saves it. Every model
+ * of the registry is listed; those of another dimension are shown but not offered. A recorded
+ * model of an empty collection changes or clears ("No model"). Saved through the vector store, the
+ * page takes the answer; the store's refusal is shown as it words it. A collection holding vectors
+ * made with a recorded model has no picker: it says why its model cannot change (`modelLock`).
  */
 export function CollectionModelForm({
   api,
@@ -167,14 +169,17 @@ export function CollectionModelForm({
 }) {
   const { models, error: listError } = useEmbeddingModels(api, true);
   const current = collection.embedding_model ?? '';
+  const unset = !current;
   const locked = modelLock(collection);
-  const [choice, setChoice] = useState(current);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setChoice(current), [current]);
   const offered = modelsForDimension(models ?? [], collection.dimension);
+  const others = (models ?? []).filter((model) => !offered.includes(model));
   // A model the registry no longer offers stays listed.
   const listed = current && !offered.some((m) => m.id === current) ? [current] : [];
+  const preferred = unset ? (offered.find((m) => m.default) ?? offered[0])?.id ?? '' : current;
+  const [choice, setChoice] = useState(preferred);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setChoice(preferred), [preferred]);
 
   const save = async () => {
     setSaving(true);
@@ -200,6 +205,14 @@ export function CollectionModelForm({
 
   return (
     <div className="vector-model-form" data-model-form="">
+      {unset ? (
+        <div data-model-required="">
+          <Notice tone="warning">
+            This collection has no embedding model: semantic search is off. Choose the model its
+            vectors were made with.
+          </Notice>
+        </div>
+      ) : null}
       <Select
         aria-label="Embedding model"
         value={choice}
@@ -207,7 +220,7 @@ export function CollectionModelForm({
         disabled={saving || models === null}
         data-field="embedding-model"
       >
-        <option value="">{NOT_SET}</option>
+        {unset ? null : <option value="">{NOT_SET}</option>}
         {listed.map((id) => (
           <option key={id} value={id}>
             {id}
@@ -218,10 +231,21 @@ export function CollectionModelForm({
             {modelOptionLabel(model)}
           </option>
         ))}
+        {others.map((model) => (
+          <option key={model.id} value={model.id} disabled>
+            {modelOptionLabel(model)}
+          </option>
+        ))}
       </Select>
-      <Button size="sm" variant="secondary" onClick={() => void save()} disabled={saving || choice === current} data-action="set-model">
+      <Button
+        size="sm"
+        variant={unset ? 'primary' : 'secondary'}
+        onClick={() => void save()}
+        disabled={saving || choice === current}
+        data-action="set-model"
+      >
         {saving ? <Spinner size={14} /> : null}
-        Save
+        {unset ? 'Set model' : 'Save'}
       </Button>
       {models !== null && offered.length === 0 ? (
         <span className="text-xs text-muted-foreground">No model of the registry has {formatCount(collection.dimension)} dimensions.</span>
@@ -458,6 +482,11 @@ export function VectorCollectionPage({
                   onModelChanged?.(after);
                 }}
               />
+            ) : collection && !collection.embedding_model ? (
+              <p className="text-xs text-muted-foreground" data-model-required="">
+                The owners and admins of the workspace it is placed in set its model (Platform
+                Settings › Vectors for the platform&apos;s).
+              </p>
             ) : null}
           </dd>
           <dt>Distance</dt>
