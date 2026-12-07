@@ -1,0 +1,208 @@
+'use client';
+
+/**
+ * The Columns view: one board for every project shown. Each column holds the tasks of every
+ * project in a column of that name (`boardColumns`). A card dropped in another column moves to
+ * the column of that name in its own workflow; a workflow with no such column refuses the drop,
+ * and says why. In its own column, a card takes the place it is dropped at (not in a final
+ * column, which lists the newest arrival first).
+ *
+ * A column shows its first cards, and more on request: a board of 1,000 tasks stays quick.
+ */
+import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react';
+import { DndContext, DragOverlay, useDroppable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { dropMove, type BoardColumn } from '@/lib/work/board-model';
+import type { Task, Workflow } from '@/lib/work/types';
+import {
+  DRAG_ANNOUNCEMENTS,
+  DROP_ANIMATION,
+  boardCollisions,
+  columnDropKey,
+  parseDropId,
+  taskKey,
+  useCardSensors,
+} from './drag';
+import { TaskCardBody, type CardInfo } from './task-card';
+
+/** The cards a column shows before "Show more". */
+export const CARDS_PER_COLUMN = 100;
+
+export interface BoardViewProps {
+  infoOf: (task: Task) => CardInfo;
+  workflowOf: (task: Task) => Workflow | null;
+  selected: number | null;
+  /** Whether the caller may move the task (it is draggable). */
+  canMove: (task: Task) => boolean;
+  onSelect: (taskId: number) => void;
+  /** Open in the side panel (or at full size on a phone). */
+  onOpen: (taskId: number) => void;
+  onMove: (task: Task, stage: string, before: number | null) => void;
+  onRefuse: (reason: string) => void;
+  /** A card is lifted (the board's keys then leave the keyboard to the drag). */
+  onLift: (lifted: boolean) => void;
+}
+
+export function ColumnsView({ columns, ...props }: BoardViewProps & { columns: BoardColumn[] }) {
+  const { onMove, onRefuse, onLift, workflowOf } = props;
+  const sensors = useCardSensors();
+  const [lifted, setLifted] = useState<Task | null>(null);
+  const byTask = useMemo(() => {
+    const found = new Map<number, { task: Task; column: BoardColumn }>();
+    for (const column of columns) for (const task of column.tasks) found.set(task.id, { task, column });
+    return found;
+  }, [columns]);
+
+  const onDragStart = (event: DragStartEvent) => {
+    const target = parseDropId(event.active.id);
+    setLifted(target?.type === 'task' ? (byTask.get(target.id)?.task ?? null) : null);
+    onLift(true);
+  };
+
+  const onDragEnd = (event: DragEndEvent) => {
+    setLifted(null);
+    onLift(false);
+    const dragged = parseDropId(event.active.id);
+    const over = parseDropId(event.over?.id);
+    if (dragged?.type !== 'task' || !over) return;
+    // A card no longer shown (filtered out meanwhile) moves nothing.
+    const task = byTask.get(dragged.id)?.task;
+    if (!task) return;
+    const column = over.type === 'column' ? columns.find((c) => c.key === over.key) : byTask.get(over.id)?.column;
+    if (!column) return;
+    const move = dropMove(task, column, over.type === 'task' ? over.id : null, workflowOf(task));
+    if (!move) return;
+    if ('refused' in move) onRefuse(move.refused);
+    else onMove(task, move.stage, move.before);
+  };
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={boardCollisions}
+      accessibility={{ announcements: DRAG_ANNOUNCEMENTS }}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragCancel={() => {
+        setLifted(null);
+        onLift(false);
+      }}
+    >
+      <div className="work-columns" data-card-lifted={lifted ? '' : undefined} data-testid="work-columns">
+        {columns.map((column) => (
+          <ColumnView key={column.key} column={column} lifted={lifted} {...props} />
+        ))}
+      </div>
+      <DragOverlay dropAnimation={DROP_ANIMATION}>
+        {lifted ? (
+          <div className="work-card work-card-overlay">
+            <TaskCardBody info={props.infoOf(lifted)} />
+          </div>
+        ) : null}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+const ColumnView = memo(function ColumnView({
+  column,
+  lifted,
+  ...props
+}: BoardViewProps & { column: BoardColumn; lifted: Task | null }) {
+  const { setNodeRef, isOver } = useDroppable({ id: columnDropKey(column.key) });
+  const [limit, setLimit] = useState(CARDS_PER_COLUMN);
+  const selectedAt = props.selected === null ? -1 : column.tasks.findIndex((task) => task.id === props.selected);
+  // The selected card always shows: j / k may walk past the first cards.
+  const shown = column.tasks.slice(0, Math.max(limit, selectedAt + 1));
+  // Stable while the same cards show: a new list makes every card measure itself again.
+  const ids = shown.map((task) => task.id).join(',');
+  const items = useMemo(() => (ids ? ids.split(',').map((id) => taskKey(Number(id))) : []), [ids]);
+  // While a card is lifted, a column its workflow lacks is dimmed: it refuses the drop.
+  const refuses =
+    lifted !== null && !column.tasks.some((t) => t.id === lifted.id) && !column.ids.has(props.workflowOf(lifted)?.id ?? -1);
+  const more = column.tasks.length - shown.length;
+
+  return (
+    <section
+      className={cn('work-column', refuses && 'work-column-refuses')}
+      aria-label={`${column.label}, ${column.tasks.length} ${column.tasks.length === 1 ? 'task' : 'tasks'}`}
+      data-column={column.key}
+    >
+      <header className="work-column-header">
+        <span className="work-column-label">{column.label}</span>
+        <span className="work-column-count">{column.tasks.length}</span>
+      </header>
+      <ul ref={setNodeRef} className={cn('work-column-cards', isOver && !refuses && 'work-column-over')}>
+        <SortableContext items={items} strategy={verticalListSortingStrategy}>
+          {shown.map((task) => (
+            <SortableCard
+              key={task.id}
+              task={task}
+              info={props.infoOf(task)}
+              selected={props.selected === task.id}
+              movable={props.canMove(task)}
+              onSelect={props.onSelect}
+              onOpen={props.onOpen}
+            />
+          ))}
+        </SortableContext>
+        {column.tasks.length === 0 && <li className="work-column-empty">No task</li>}
+      </ul>
+      {more > 0 && (
+        <Button variant="ghost" size="sm" className="work-column-more" onClick={() => setLimit((n) => n + CARDS_PER_COLUMN)}>
+          Show {Math.min(more, CARDS_PER_COLUMN)} more of {more}
+        </Button>
+      )}
+    </section>
+  );
+});
+
+const SortableCard = memo(function SortableCard({
+  task,
+  info,
+  selected,
+  movable,
+  onSelect,
+  onOpen,
+}: {
+  task: Task;
+  info: CardInfo;
+  selected: boolean;
+  movable: boolean;
+  onSelect: (taskId: number) => void;
+  onOpen: (taskId: number) => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: taskKey(task.id),
+    disabled: !movable,
+  });
+  const style: CSSProperties = { transform: CSS.Translate.toString(transform), transition };
+  const select = useCallback(() => onSelect(task.id), [onSelect, task.id]);
+  return (
+    <li ref={setNodeRef} style={style} className={cn('work-card-item', isDragging && 'work-card-dragging')}>
+      <div
+        {...attributes}
+        {...listeners}
+        role="button"
+        // One card is in the Tab order: the selected one (j / k move it).
+        tabIndex={selected ? 0 : -1}
+        aria-pressed={selected}
+        aria-roledescription={movable ? 'draggable task' : 'task'}
+        aria-label={`#${task.id} ${task.title}${info.needs ? `. ${info.needs.text}` : ''}`}
+        className={cn('work-card', selected && 'work-card-selected')}
+        data-work-card=""
+        data-task-id={task.id}
+        onFocus={select}
+        onClick={() => {
+          select();
+          onOpen(task.id);
+        }}
+      >
+        <TaskCardBody info={info} />
+      </div>
+    </li>
+  );
+});

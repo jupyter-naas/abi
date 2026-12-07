@@ -193,6 +193,19 @@ export interface TaskDetail {
   runs: Run[];
 }
 
+/** What a card shows of a task beyond the task itself: read with the board only. */
+export interface TaskState {
+  task_id: number;
+  /** Why the work service no longer starts its agents by itself (a limit, a refusal); null: not held. */
+  held: string | null;
+  /** The tasks it comes after that have not landed. */
+  after: number[];
+  /** What they hold back now: its build (`starts`) or its landing (`lands`); null: nothing. */
+  after_hold: 'starts' | 'lands' | null;
+  /** The newest run of each agent of the column it is in, newest first. */
+  runs: Run[];
+}
+
 export interface Board {
   tasks: Task[];
   /**
@@ -200,6 +213,8 @@ export interface Board {
    * grant or a refusal on one task alone shows in that task's own read.
    */
   allowed: Record<string, string[]>;
+  /** One per task, in the same order (an archived task's holds nothing and runs nothing). */
+  states?: TaskState[];
 }
 
 // -- workflows ---------------------------------------------------------------------

@@ -420,6 +420,12 @@ ids count per project.
 - **Access.** A task, a file or an upload is read by its id, in any project: links reach tasks of other workspaces, and
   the board reads them to name them. The board checks that a file belongs to the task asked for; `WorkService` checks
   the caller's `work:*` action on each task it reads or changes, on the task's own project, never on a request's.
+- **The card's state.** A board read (`Work.board`) gives, with the tasks, one `TaskState` per task, in the same
+  order: `held` (why the service no longer starts its agents by itself: its `hold_reason`, read with the workflows as
+  saved now), `after` (the tasks it comes after that have not landed) with `after_hold` (what they hold back now: its
+  build, `starts`, or its landing, `lands`), and `runs` (the newest run of each agent of the column the task is in,
+  newest first). The runs are read once per project (`project_sessions`), not per task. An archived board gives empty
+  states and reads no runs. The state is what a card shows; the task panel reads the whole task.
 - **A family change is done once committed.** After the parent's CAS, each subtask is settled and each old body and
   reservation cleaned on its own; a conflict there (a subtask saved from its committed state) is left to the sweep.
   A subtask whose earlier family change is committed but not settled is staged from that change's state.

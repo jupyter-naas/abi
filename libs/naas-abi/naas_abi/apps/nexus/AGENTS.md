@@ -252,7 +252,7 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 | `PATCH /api/work/projects/{project_id}` (the fields that change, `workflow_id?`) | `UpdateProject` | the project |
 | `DELETE /api/work/projects/{project_id}` | `DeleteProject` | 204; 422 while it has tasks |
 | `POST /api/work/projects/{project_id}/tasks` (`title`, `description?`, `stage?`, `links?`, `workflow_id?`, `idempotency_key?`) | `CreateTask` (and `ApproveStage` for a `stage` past a gate of you, from the workflow's first column: Done, on Standard) | 201, the task (a repeat of the key in the project: the same task) |
-| `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=` | `ListTasks` | `{tasks, allowed}`: the tasks the caller may see, in board order (each with `allowed: null`); `allowed` by project id |
+| `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=` | `ListTasks` | `{tasks, allowed, states}`: the tasks the caller may see, in board order (each with `allowed: null`); `allowed` by project id; `states`, one per task in the same order: `{task_id, held, after, after_hold, runs}` (why it is held, the tasks it comes after that have not landed, the newest run of each agent of its column) |
 | `GET /api/work/tasks/{task_id}` | `GetTask` | the task panel: `{task, notes, files, links, history, runs}`; `task.allowed` is the caller's actions on it |
 | `PATCH /api/work/tasks/{task_id}` (`title?`, `description?`, `links?`, `summary?`, `versions?`) | `UpdateTask` | the task |
 | `DELETE /api/work/tasks/{task_id}` | `DeleteTask` | 204 |
@@ -1002,10 +1002,11 @@ src/app/workspace/[workspaceId]/work/
     └── work-views.ts                 # WORK_VIEWS: Board, List, Projects, Workflows (the one place to add a view)
 
 src/lib/work/                         # No React: the data layer, with vitest tests
-├── types.ts                          # Project, Task, Board, Workflow (definition), BoardChange; may(allowed, action)
+├── types.ts                          # Project, Task, Board (tasks, allowed, states), TaskState, Workflow (definition), BoardChange; may(allowed, action)
 ├── api.ts                            # createWorkApi(fetch): every route; WorkApiError (kind, status, code, version, edits, field, element, retryAfter)
 ├── changes.ts                        # followChanges (SSE with fetch + withAuth), readChange, readsOf, retryDelay
-├── board-model.ts                    # The board query, the merge by version, columns, the workflow of a task, needsYou, filters
+├── board-model.ts                    # The board query, the merge by version, the merged columns, drops, ranks, needsYou, filters, List rows
+├── moves.ts                          # A move shown at once: planMove, applyPending, settleMove, runMove, moveRefusal
 ├── shortcuts.ts                      # The key registry: parseKey, keyMatches, createShortcutRegistry, keyLabel
 ├── task-panel.ts                     # The task panel's model: file limits, approving edges, runs by column, history and notes order
 ├── text-edit.ts                      # A title or description save from its edit count; the stale-edit flow (keep mine, take theirs)
@@ -1019,7 +1020,16 @@ src/lib/work/                         # No React: the data layer, with vitest te
 
 src/components/work/
 ├── workspace-work.tsx                # The provider (shell): projects, workflows, one changes stream; useWorkspaceWork, useWorkEvents
-├── use-board.ts                      # The board's tasks: one read, then the changes (merge by version)
+├── use-board.ts                      # The board's tasks and card states: one read, then a read of each project that changed
+├── board/
+│   ├── columns-view.tsx              # Columns: one column per merged column, cards sortable (@dnd-kit)
+│   ├── list-view.tsx                 # List: rows grouped by column, subtasks under their parent; only the rows in sight
+│   ├── task-card.tsx                 # TaskCardBody, TaskRowBody: number, title, project, marks, the "Needs you" line
+│   ├── drag.ts                       # Drop ids, collisions, sensors (mouse, touch, keyboard), the drag's words for a screen reader
+│   ├── move-dialog.tsx               # "Move to…" (m): each column, the refused ones with their reason
+│   ├── new-task-dialog.tsx           # New task (n): project, title, description (Markdown)
+│   ├── board-keys.ts                 # The board's keys (boardShortcuts), stepIn, stepColumn
+│   └── board.css                     # work-board-*, work-column-*, work-card-*, work-list-*, work-move-*
 ├── work-shortcuts.tsx                # WorkShortcutsProvider, useShortcuts, ShortcutsDialog (the kit's Dialog)
 ├── row-focus.ts                      # j / k between the rows of a list ([data-work-row])
 ├── workflow-editor.tsx               # The editor: one draft, the bar (Add column, Discard, Save), the canvas and the panel
@@ -1040,9 +1050,25 @@ src/components/shell/sidebar/work-section.tsx   # New task (who may), the views,
 - One stream of the workspace's changes, whatever the number of pages. After each connect (the first one too) and each `reset`, the projects and the workflows are read again and each listener gets a `sync`: the board reads itself again. A change of a project or a workflow reads that list again; each change goes to the listeners (`useWorkEvents`).
 - A page that writes a project calls `noteProject`: it shows at once, then the list is read again.
 
+### The board
+
+`/work` shows the tasks of every project, or of one (`project=`). Its query: `view` (`columns`, the default, or `list`), `project`, `mine=1`, `needs=1`, `done=0` (hide the final columns), `archived=1` (List only), `q`, `task=<n>` (the side panel) and `new=1`. The filters and the view are kept in local storage for each workspace (`nexus.work.board.<workspace>`, `queryToRemember`); a board opened with no filter in its URL gets them back once (`withRemembered`), never on a phone.
+
+- **Columns.** The columns are merged by label across the workflows shown (`mergedColumns`): those of the default workflow first, each other column after the column before it in its own workflow. With one project, only its workflow's columns show. A task goes in the column of its stage's label (`boardColumns`); a final column shows the newest first, the others by rank. A column shows 100 cards, then "Show N more".
+- **List.** One header per column, then its tasks; a subtask sits under its parent with a fold key (`o`, or the arrow), by its number (`listRows`). All rows are 40 px, and only the rows in sight (and 8 more) are in the page (`listWindow`). With `archived=1`, the archived tasks, and "No archived task" when there is none.
+- **A card or a row** shows its number, title and project; its runs in its column (starting, running, waits for an answer, failed, stopped); "Held" with the reason in its title; "After #n" (the tasks it comes after that have not landed); its subtask count; and the "Needs you" reason in one line.
+- **Moves.** A drag (mouse, touch, or Space then the arrows), "Move to…" (`m`) or Alt+↑ / Alt+↓ (up or down among the tasks of its project in its column). `before` is the next task of the same project in the column (`beforeIn`): the route takes no other. A drop on a column that the task's workflow does not have is refused before any call, with the reason (`columnDrop`); while a card is lifted, those columns are dim. A move shows at once (`applyPending`) and goes back when the route refuses it, with the reason in a toast. A 409 reads the task again and says which change was kept (`moveRefusal`). A move that approves a stage needs `ApproveStage` (`crossesGate`, as the work service decides).
+- **New task** (`n` or the button, who may `CreateTask` in a project): project, title, description (Markdown). The task starts where its workflow puts it; one idempotency key per dialog, so a retry makes one task.
+- **Archive** (`a`, with a confirmation) for a task in a final column, who may `ArchiveTask`.
+- **Open.** A click or Enter opens the task in the side panel (`task=<n>`, `BoardSidePanel`); Shift+Enter opens it at full size. On a phone the panel covers the board. The board saves its visible order (`rememberBoardOrder`: the columns left to right, or the List rows) for the panel's `[` and `]`.
+
 ### Live board
 
-`followChanges` reads `/changes` with `fetch` (an `EventSource` cannot send the auth header). The stream has no replay and no `id:`, so after each connect the board is read again: never use a gap to decide it. A dropped stream connects again after 1 s, then twice as long after each failed try, up to 30 s. A try is good (the wait starts again at 1 s) only when the stream gave a message or stayed open 5 s (`STEADY_MS`): a 200 that closes at once counts as a failure, so it never makes a connect and full reads each second. A 404 or a 403 stops it (the feature is off, or the workspace is gone). `useBoard` merges each read by version (`replaceTasks`): an older copy never replaces a newer one, and a task that changed while a read ran keeps its newer copy. A change that deletes a task removes it at once; other changes of a task read the board again (one read for the changes within 250 ms). The task page reads its task again when a change names it or its whole project (`all`).
+`followChanges` reads `/changes` with `fetch` (an `EventSource` cannot send the auth header). The stream has no replay and no `id:`, so after each connect the board is read again: never use a gap to decide it. A dropped stream connects again after 1 s, then twice as long after each failed try, up to 30 s. A try is good (the wait starts again at 1 s) only when the stream gave a message or stayed open 5 s (`STEADY_MS`): a 200 that closes at once counts as a failure, so it never makes a connect and full reads each second. A 404 or a 403 stops it (the feature is off, or the workspace is gone). One stream serves the workspace (`useWorkEvents`); the board frees its listener when it is left.
+
+`useBoard` reads the whole board at each `sync`. A change that deletes a task removes it at once. A change of task cards that the board already holds at that version (the answer of this page's own write came first) reads nothing (`changeKnown`). Any other change of a project reads that project again (`GET /board?project_id=`, one read for its changes within 250 ms), and its card states; the other projects stay as they are (`replaceTasks(..., project)`, `mergeStates`). Each read merges by version: an older copy never replaces a newer one, and a task that changed while a read ran keeps its newer copy. With each read, the caller's agent sessions that wait for the caller's answer are read again. The task page reads its task again when a change names it or its whole project (`all`).
+
+The limit: a run with its own id is not on the stream. A run's state shows at the next read of its project (a move, an edit, a hold), or after a reconnect.
 
 ### What the caller may do
 
@@ -1070,17 +1096,21 @@ The routes still decide each write: a 403 shows a toast or a notice, never a bro
 
 ### "Needs you"
 
-From what the board reads (the task and its workflow), `needsYou(task, definition)`:
+`needsYou(task, definition, facts)`, from what the board reads: the task, its workflow, its card's state (`states`), the caller's actions (`allowed`) and the caller's agent sessions that wait. The first reason that applies wins:
 
-- never for an archived task, in a final column, or in a column with no agent (Incoming, Ready on Standard: they wait for whoever takes them next);
-- `gate`: an edge out of the column is taken by you (QA → Done on Standard);
-- `by_hand`: each agent of the column starts only by hand.
+- `answer`: an agent session of the caller on the task waits for the caller's answer;
+- `held`: the work service holds the task (a limit, agents that disagree, refused landings); the card shows the first sentence of its reason;
+- none for an archived task, in a final column, while an agent of its column works (a run starting, running or waiting), or while the tasks it comes after hold its build (it starts by itself when they land);
+- `by_hand`: each agent of its column starts only by hand, and none works, when the caller may `StartRun`;
+- none in an incoming column (the backlog waits for whoever takes it next);
+- `approve`: an edge of you out of its column approves a stage (QA → Done on Standard), when the caller may `ApproveStage`;
+- `gate`: the next move is a person's: an edge of you out of its column that approves nothing (Ready → In progress on Standard), or a column with no agent, when the caller may `MoveTask`.
 
-A wait that needs a run's state (an agent that asks a permission or a question) is not in the board's read: the task panel shows it.
+A reason the caller cannot act on is not one. The "Needs you" filter (`needs=1`, `f`) uses the same rules.
 
 ### Keys
 
-`useShortcuts` registers a page's keys while it is mounted; "?" opens `ShortcutsDialog`, which lists them. No key acts while the focus is in an input, a textarea, a select or a contenteditable (only a ⌘/Ctrl key that says `inFields` may), or while a dialog or a menu is open. ⌘P / Ctrl+P is Quick open's: `register` refuses it. A combination that no shortcut names stays the browser's. A shortcut's `when` can leave a key to the browser for an event (the editor's Enter on a focused button). Today: j / k move between the rows of the board, the projects and the workflows; n makes a project (who may); the workflow editor's keys (below).
+`useShortcuts` registers a page's keys while it is mounted; "?" opens `ShortcutsDialog`, which lists them. No key acts while the focus is in an input, a textarea, a select or a contenteditable (only a ⌘/Ctrl key that says `inFields` may), or while a dialog or a menu is open. ⌘P / Ctrl+P is Quick open's: `register` refuses it. A combination that no shortcut names stays the browser's. A shortcut's `when` can leave a key to the browser for an event (the editor's Enter on a focused button). Today: j / k move between the rows of the projects and the workflows; n makes a project (who may); the workflow editor's keys (below). The board's keys (`boardShortcuts`; a key with nothing to do in a view is not registered): j / k or ↓ / ↑ the next and previous task, h / l or ← / → the column before and after (Columns), Enter the side panel, Shift+Enter full size, n New task (who may), m "Move to…", Alt+↑ / Alt+↓ up and down in its column, a Archive, o fold (List), / search, f Needs you, d hide Done, v the next view, Esc drop the selection, then clear the search (with the side panel open, the panel's Esc closes it). While a card is lifted, the board's keys are off: the arrows, Space and Esc are the drag's.
 
 ### Workflow editor
 

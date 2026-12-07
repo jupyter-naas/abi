@@ -2,25 +2,41 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_BOARD_QUERY,
+  beforeIn,
+  boardColumns,
   boardQueryString,
+  columnDrop,
+  dropMove,
   filterTasks,
+  firstSentence,
+  listRows,
+  listWindow,
   hasBoardQuery,
   matchesSearch,
   mergeTask,
+  mergedColumns,
   mergeTasks,
   needsYou,
   parseBoardQuery,
+  queryToRemember,
+  rankAt,
   removeTask,
+  reorder,
   replaceTasks,
+  rowOrder,
+  runMark,
+  shownWorkflows,
+  stepInColumn,
   taskActions,
   tasksByColumn,
+  withRemembered,
   workflowIndex,
   workflowOfTask,
   type BoardFilters,
   type FilterContext,
   type TaskMap,
 } from './board-model';
-import { may, type Task, type Workflow, type WorkflowAgent, type WorkflowColumn, type WorkflowDefinition } from './types';
+import { may, type Run, type Task, type TaskState, type Workflow, type WorkflowAgent, type WorkflowColumn, type WorkflowDefinition } from './types';
 
 function task(id: number, extra: Partial<Task> = {}): Task {
   return {
@@ -48,8 +64,8 @@ function task(id: number, extra: Partial<Task> = {}): Task {
   };
 }
 
-function agent(id: string, start: WorkflowAgent['start'] = 'on_entry'): WorkflowAgent {
-  return { id, label: id, role: 'builds', start, recipe: { provider: 'p', model: null, effort: null, prompt: '' } };
+function agent(id: string, role: WorkflowAgent['role'] = 'builds', start: WorkflowAgent['start'] = 'on_entry'): WorkflowAgent {
+  return { id, label: id, role, start, recipe: { provider: 'p', model: null, effort: null, prompt: '' } };
 }
 
 function column(id: string, extra: Partial<WorkflowColumn> = {}): WorkflowColumn {
@@ -76,16 +92,19 @@ const edge = (from: string, to: string, by: 'agents' | 'you' = 'agents') => ({
   limit: null,
 });
 
-/** The Standard workflow's shape: the gates of you are Incoming → Scoping, Ready → In progress, QA → Done. */
+/**
+ * The Standard workflow's shape: the edges of you are Incoming → Scoping, Ready → In progress
+ * (before the build: it approves nothing) and QA → Done (after it: an approval).
+ */
 const STANDARD: WorkflowDefinition = {
   columns: [
     column('incoming', { incoming: true }),
-    column('scoping', { agents: [agent('planner')] }),
+    column('scoping', { agents: [agent('planner', 'plans')] }),
     column('ready'),
     column('in_progress', { agents: [agent('builder')] }),
-    column('review', { agents: [agent('reviewer')] }),
-    column('qa', { agents: [agent('tester')] }),
-    column('manual', { agents: [agent('helper', 'by_hand')] }),
+    column('review', { agents: [agent('reviewer', 'reviews')] }),
+    column('qa', { agents: [agent('tester', 'reviews')] }),
+    column('manual', { agents: [agent('helper', 'helps', 'by_hand')] }),
     column('done', { final: true }),
   ],
   edges: [
@@ -232,27 +251,96 @@ describe('columns and workflows', () => {
   });
 });
 
+function run(agentId: string, column: string, status: string): Run {
+  return {
+    id: `${agentId}-${column}`,
+    task_id: 1,
+    agent: agentId,
+    column,
+    status,
+    started_at: '2026-12-01T00:00:00Z',
+    session_id: null,
+    ended_at: null,
+    error: null,
+    asked_at: null,
+  };
+}
+
+function state(extra: Partial<TaskState> = {}): TaskState {
+  return { task_id: 1, held: null, after: [], after_hold: null, runs: [], ...extra };
+}
+
 describe('needsYou', () => {
-  it('waits for you at a gate of you out of a column with agents', () => {
-    expect(needsYou(task(1, { stage: 'qa' }), STANDARD)).toEqual({ kind: 'gate', text: 'Waiting for you in Qa.' });
+  it('asks for an approval at an edge of you after the build, when the caller may approve', () => {
+    expect(needsYou(task(1, { stage: 'qa' }), STANDARD)).toEqual({ kind: 'approve', text: 'Approve it in Qa.' });
+    expect(needsYou(task(1, { stage: 'qa' }), STANDARD, { allowed: ['MoveTask', 'ApproveStage'] })?.kind).toBe('approve');
+    expect(needsYou(task(1, { stage: 'qa' }), STANDARD, { allowed: ['MoveTask'] })).toBeNull();
   });
 
-  it('asks you to start an agent that starts by hand', () => {
-    expect(needsYou(task(1, { stage: 'manual' }), STANDARD)?.kind).toBe('by_hand');
+  it('waits for you in a column with no agent, or at an edge of you before the build', () => {
+    expect(needsYou(task(1, { stage: 'ready' }), STANDARD)).toEqual({ kind: 'gate', text: 'Waiting for you in Ready.' });
+    expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { allowed: ['MoveTask'] })?.kind).toBe('gate');
+    expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { allowed: [] })).toBeNull();
+    expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { allowed: null })).toBeNull();
   });
 
-  it('never in a column with no agent, a final one, an unknown one, or for an archived task', () => {
+  it('asks you to start an agent that starts by hand, until one works', () => {
+    expect(needsYou(task(1, { stage: 'manual' }), STANDARD)).toEqual({ kind: 'by_hand', text: 'Start its agent in Manual.' });
+    expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { allowed: ['MoveTask'] })).toBeNull();
+    for (const status of ['starting', 'running', 'needs_you']) {
+      expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { state: state({ runs: [run('helper', 'manual', status)] }) })).toBeNull();
+    }
+    for (const status of ['failed', 'stopped', 'exited']) {
+      expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { state: state({ runs: [run('helper', 'manual', status)] }) })?.kind).toBe(
+        'by_hand',
+      );
+    }
+    // A run of another column is not one of this column.
+    expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { state: state({ runs: [run('helper', 'qa', 'running')] }) })?.kind).toBe('by_hand');
+  });
+
+  it('says why the work service holds the task, in one line', () => {
+    const held = state({ held: 'The edge limit of Review → In progress is reached. Move it or start an agent.' });
+    expect(needsYou(task(1, { stage: 'in_progress' }), STANDARD, { state: held })).toEqual({
+      kind: 'held',
+      text: 'The edge limit of Review → In progress is reached.',
+    });
+  });
+
+  it("names the caller's agent that waits for the caller's answer first", () => {
+    const waiting = new Set(['session-1']);
+    const asking = task(1, { stage: 'in_progress', agents: ['session-1'] });
+    expect(needsYou(asking, STANDARD, { waiting, state: state({ held: 'Held.' }) })).toEqual({
+      kind: 'answer',
+      text: 'Its agent waits for your answer.',
+    });
+    expect(needsYou(task(1, { stage: 'in_progress', agents: ['session-2'] }), STANDARD, { waiting })).toBeNull();
+  });
+
+  it('not while an agent of its column works, or while the tasks it comes after hold its build', () => {
+    expect(needsYou(task(1, { stage: 'qa' }), STANDARD, { state: state({ runs: [run('tester', 'qa', 'running')] }) })).toBeNull();
+    expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { state: state({ after: [7], after_hold: 'starts' }) })).toBeNull();
+    expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { state: state({ after: [7], after_hold: 'lands' }) })?.kind).toBe('gate');
+  });
+
+  it('never in an incoming column, a final one, an unknown one, or for an archived task', () => {
     expect(needsYou(task(1, { stage: 'incoming' }), STANDARD)).toBeNull();
-    expect(needsYou(task(1, { stage: 'ready' }), STANDARD)).toBeNull();
     expect(needsYou(task(1, { stage: 'done' }), STANDARD)).toBeNull();
     expect(needsYou(task(1, { stage: 'nowhere' }), STANDARD)).toBeNull();
     expect(needsYou(task(1, { stage: 'qa', archived_at: '2026-12-02T00:00:00Z' }), STANDARD)).toBeNull();
     expect(needsYou(task(1, { stage: 'qa' }), null)).toBeNull();
   });
 
-  it('not while its agents work on their own', () => {
+  it('not while its agents move it on their own', () => {
     expect(needsYou(task(1, { stage: 'in_progress' }), STANDARD)).toBeNull();
     expect(needsYou(task(1, { stage: 'scoping' }), STANDARD)).toBeNull();
+    expect(needsYou(task(1, { stage: 'review' }), STANDARD)).toBeNull();
+  });
+
+  it('keeps the first sentence of a long reason', () => {
+    expect(firstSentence('One. Two.')).toBe('One.');
+    expect(firstSentence('No stop')).toBe('No stop');
+    expect(firstSentence('Version 1.2 is out')).toBe('Version 1.2 is out');
   });
 });
 
@@ -281,8 +369,10 @@ describe('filters', () => {
     expect(ids({ mine: true }, { ...context, me: null })).toEqual([]);
   });
 
-  it('filters Needs you', () => {
-    expect(ids({ needs: true })).toEqual([1]);
+  it('filters Needs you, with what the board knows of each task', () => {
+    expect(ids({ needs: true })).toEqual([3, 1]);
+    const facts = (t: Task) => (t.id === 1 ? { allowed: ['MoveTask'] } : { allowed: [] });
+    expect(ids({ needs: true }, { ...context, factsOf: facts })).toEqual([]);
   });
 
   it('hides Done', () => {
@@ -304,5 +394,214 @@ describe('filters', () => {
 
   it('combines the filters', () => {
     expect(ids({ project: 1, mine: true, hideDone: true, q: 'rate' })).toEqual([3]);
+  });
+});
+
+/** A second workflow: Incoming → Design → In progress → Done. */
+const SHORT: WorkflowDefinition = {
+  columns: [column('incoming', { incoming: true }), column('design'), column('in_progress', { agents: [agent('builder')] }), column('done', { final: true })],
+  edges: [edge('incoming', 'design', 'you'), edge('design', 'in_progress', 'you'), edge('in_progress', 'done')],
+};
+
+describe('the merged columns', () => {
+  const standard = workflow(1, { default: true });
+  const short = workflow(2, { name: 'Short', definition: SHORT });
+
+  it('keeps the columns of the default workflow, and puts the others after the column before them', () => {
+    const merged = mergedColumns([short, standard]);
+    expect(merged.map((c) => c.label)).toEqual(['Incoming', 'Design', 'Scoping', 'Ready', 'In progress', 'Review', 'Qa', 'Manual', 'Done']);
+    expect(merged.find((c) => c.key === 'in progress')?.ids).toEqual(new Map([[1, 'in_progress'], [2, 'in_progress']]));
+    expect(merged.find((c) => c.key === 'design')?.ids).toEqual(new Map([[2, 'design']]));
+    expect(merged.find((c) => c.key === 'done')?.final).toBe(true);
+    expect(mergedColumns([])).toEqual([]);
+  });
+
+  it('shows only the workflow of the one project filtered', () => {
+    const projects = [
+      { id: 1, workflow_id: 1 },
+      { id: 2, workflow_id: 2 },
+    ];
+    const index = workflowIndex([standard, short]);
+    const of = (t: Task) => (t.project_id === 2 ? short : standard);
+    expect(shownWorkflows([], projects, null, index, of).map((w) => w.id)).toEqual([1, 2]);
+    expect(shownWorkflows([], projects, 2, index, of).map((w) => w.id)).toEqual([2]);
+    expect(mergedColumns(shownWorkflows([], projects, 2, index, of)).map((c) => c.label)).toEqual(['Incoming', 'Design', 'In progress', 'Done']);
+  });
+
+  it('puts each task in its merged column: by rank, the final one newest first, an unknown stage at the end', () => {
+    const of = (t: Task) => (t.project_id === 2 ? short : standard);
+    const columns = boardColumns(
+      [
+        task(1, { stage: 'in_progress', rank: 2 }),
+        task(2, { project_id: 2, stage: 'in_progress', rank: 1 }),
+        task(3, { stage: 'done', updated_at: '2026-12-01T00:00:00Z' }),
+        task(4, { project_id: 2, stage: 'done', updated_at: '2026-12-03T00:00:00Z' }),
+        task(5, { stage: 'lost' }),
+      ],
+      [standard, short],
+      of,
+    );
+    const ids = (key: string) => columns.find((c) => c.key === key)?.tasks.map((t) => t.id);
+    expect(ids('in progress')).toEqual([2, 1]);
+    expect(ids('done')).toEqual([4, 3]);
+    expect(columns[columns.length - 1]).toMatchObject({ key: 'lost', label: 'lost', final: false });
+    expect(ids('lost')).toEqual([5]);
+  });
+
+  it('refuses a drop on a column the workflow of the task does not have, and says why', () => {
+    const design = mergedColumns([standard, short]).find((c) => c.key === 'design')!;
+    const ready = mergedColumns([standard, short]).find((c) => c.key === 'ready')!;
+    expect(columnDrop(task(5, { stage: 'scoping' }), design, standard)).toEqual({
+      refused: '#5 follows Workflow 1, which has no Design column.',
+    });
+    expect(columnDrop(task(5, { stage: 'scoping' }), ready, standard)).toEqual({ stage: 'ready' });
+    expect(columnDrop(task(5, { stage: 'ready' }), ready, standard)).toBeNull();
+    expect(columnDrop(task(5, { project_id: 2, stage: 'design' }), design, short)).toBeNull();
+  });
+});
+
+describe('the order in a column', () => {
+  const column = [task(1, { rank: 1 }), task(2, { project_id: 2, rank: 1 }), task(3, { rank: 2 }), task(4, { rank: 3 })];
+
+  it('gives the next task of the same project as before', () => {
+    expect(beforeIn(column, 1)).toBe(3);
+    expect(beforeIn(column, 4)).toBeNull();
+    expect(beforeIn(column, 2)).toBeNull();
+    expect(beforeIn(column, 99)).toBeNull();
+  });
+
+  it('moves a task to the place of another', () => {
+    expect(reorder(column, 4, 1).map((t) => t.id)).toEqual([4, 1, 2, 3]);
+    expect(reorder(column, 1, 4).map((t) => t.id)).toEqual([2, 3, 4, 1]);
+    expect(reorder(column, 1, 1).map((t) => t.id)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('steps a task up or down among the tasks of its project (Alt+↑, Alt+↓)', () => {
+    expect(stepInColumn(column, 3, -1)).toEqual({ before: 1 });
+    expect(stepInColumn(column, 3, 1)).toEqual({ before: null });
+    expect(stepInColumn(column, 1, 1)).toEqual({ before: 4 });
+    expect(stepInColumn(column, 1, -1)).toBeNull();
+    expect(stepInColumn(column, 4, 1)).toBeNull();
+    expect(stepInColumn(column, 99, 1)).toBeNull();
+  });
+
+  it('gives the rank the work service gives a task moved before another, or last', () => {
+    const tasks = [task(1, { stage: 'ready', rank: 1 }), task(2, { stage: 'ready', rank: 2 }), task(3, { stage: 'ready', rank: 3 }), task(8, { project_id: 2, stage: 'ready', rank: 9 })];
+    const moving = task(9, { stage: 'qa' });
+    expect(rankAt(tasks, moving, 'ready', 2)).toBe(1.5);
+    expect(rankAt(tasks, moving, 'ready', 1)).toBe(0);
+    expect(rankAt(tasks, moving, 'ready', null)).toBe(4);
+    expect(rankAt(tasks, moving, 'ready', 99)).toBe(4);
+    expect(rankAt(tasks, moving, 'qa', null)).toBe(1);
+  });
+});
+
+describe('a drop', () => {
+  const standard = workflow(1, { default: true });
+  const short = workflow(2, { name: 'Short', definition: SHORT });
+  const tasks = [
+    task(1, { stage: 'ready', rank: 1 }),
+    task(2, { stage: 'ready', rank: 2 }),
+    task(3, { stage: 'ready', rank: 3 }),
+    task(4, { stage: 'qa', rank: 1 }),
+    task(5, { stage: 'qa', rank: 2 }),
+    task(6, { stage: 'done' }),
+  ];
+  const columns = boardColumns(tasks, [standard, short], () => standard);
+  const col = (key: string) => columns.find((c) => c.key === key)!;
+  const t = (id: number) => tasks.find((x) => x.id === id)!;
+
+  it('reorders in its column', () => {
+    expect(dropMove(t(3), col('ready'), 1, standard)).toEqual({ stage: 'ready', before: 1 });
+    expect(dropMove(t(1), col('ready'), 3, standard)).toEqual({ stage: 'ready', before: null });
+    expect(dropMove(t(1), col('ready'), 1, standard)).toBeNull();
+    expect(dropMove(t(1), col('ready'), null, standard)).toBeNull();
+  });
+
+  it('moves to another column, before the card it is dropped on, or last', () => {
+    expect(dropMove(t(1), col('qa'), 5, standard)).toEqual({ stage: 'qa', before: 5 });
+    expect(dropMove(t(1), col('qa'), null, standard)).toEqual({ stage: 'qa', before: null });
+    expect(dropMove(t(5), col('done'), 6, standard)).toEqual({ stage: 'done', before: null });
+  });
+
+  it('is refused on a column its workflow does not have', () => {
+    expect(dropMove(t(1), col('design'), null, standard)).toEqual({ refused: '#1 follows Workflow 1, which has no Design column.' });
+  });
+});
+
+describe('the marks of a card', () => {
+  it('names each run state', () => {
+    expect(runMark('starting')).toEqual({ label: 'starting', tone: 'info' });
+    expect(runMark('running')).toEqual({ label: 'running', tone: 'info' });
+    expect(runMark('needs_you')).toEqual({ label: 'waits for an answer', tone: 'warning' });
+    expect(runMark('failed')).toEqual({ label: 'failed', tone: 'destructive' });
+    expect(runMark('stopped')).toEqual({ label: 'stopped', tone: 'neutral' });
+    expect(runMark('other')).toEqual({ label: 'other', tone: 'neutral' });
+  });
+});
+
+describe('the List view rows', () => {
+  const standard = workflow(1, { default: true });
+  const tasks = [
+    task(1, { stage: 'ready', rank: 1, subtask_ids: [2, 3] }),
+    task(3, { stage: 'ready', rank: 2, parent_id: 1 }),
+    task(2, { stage: 'qa', rank: 1, parent_id: 1 }),
+    task(4, { stage: 'qa', rank: 2, parent_id: 99 }),
+  ];
+  const columns = boardColumns(tasks, [standard], () => standard);
+
+  it('groups by column and puts the subtasks under their parent, by number', () => {
+    const rows = listRows(columns, new Set());
+    expect(
+      rows.map((r) => (r.kind === 'group' ? `${r.label}:${r.count}` : `${r.depth ? '  ' : ''}#${r.task.id}${r.children ? `(${r.children})` : ''}`)),
+    ).toEqual(['Ready:1', '#1(2)', '  #2', '  #3', 'Qa:1', '#4']);
+    expect(rowOrder(rows)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('folds a parent', () => {
+    const rows = listRows(columns, new Set([1]));
+    expect(rowOrder(rows)).toEqual([1, 4]);
+    expect(rows[1]).toMatchObject({ kind: 'task', folded: true, children: 2 });
+  });
+
+  it('puts in the page only the rows in sight, and a few more', () => {
+    expect(listWindow(1000, 40, 400, 800, 8)).toEqual({ start: 2, end: 38 });
+    expect(listWindow(1000, 40, 0, 800, 8)).toEqual({ start: 0, end: 28 });
+    expect(listWindow(5, 40, 0, 800, 8)).toEqual({ start: 0, end: 5 });
+    expect(listWindow(0, 40, 0, 800, 8)).toEqual({ start: 0, end: 0 });
+  });
+});
+
+describe('the filters remembered', () => {
+  it('keeps the filters and the view, not the open task', () => {
+    const query = parseBoardQuery('view=list&project=2&mine=1&task=5&new=1');
+    expect(parseBoardQuery(queryToRemember(query))).toEqual({ ...query, task: null, newTask: false });
+  });
+
+  it('gives them back to a board opened with no filter in its URL', () => {
+    expect(withRemembered('', 'project=2&mine=1&view=list&archived=1')).toEqual({
+      ...DEFAULT_BOARD_QUERY,
+      project: 2,
+      mine: true,
+      view: 'list',
+      archived: true,
+    });
+    expect(withRemembered('task=5', 'project=2')).toEqual({ ...DEFAULT_BOARD_QUERY, project: 2, task: 5 });
+    expect(withRemembered('view=columns', 'view=list&archived=1&q=x')).toEqual({ ...DEFAULT_BOARD_QUERY, q: 'x' });
+  });
+
+  it('lets a URL with filters win, and does nothing with nothing to give', () => {
+    expect(withRemembered('project=3', 'project=2')).toBeNull();
+    expect(withRemembered('', null)).toBeNull();
+    expect(withRemembered('', '')).toBeNull();
+    expect(withRemembered('view=list', 'view=list')).toBeNull();
+  });
+});
+
+describe("one project's read", () => {
+  it("drops only that project's tasks that the read does not bring", () => {
+    const before = map(task(1), task(2, { project_id: 2 }));
+    expect([...replaceTasks(before, [], before, 1).keys()]).toEqual([2]);
+    expect([...replaceTasks(before, [], before).keys()]).toEqual([]);
   });
 });
