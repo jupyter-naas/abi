@@ -1,0 +1,64 @@
+/* The workflows page: one row for each workflow. The page frame (.work-page) is in ../work.css. */
+
+.work-workflows-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-hex);
+  list-style: none;
+}
+
+.work-workflows-list > li + li {
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-workflows-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+  text-decoration: none;
+}
+
+.work-workflows-row > svg {
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+}
+
+.work-workflows-row:hover {
+  background: var(--muted-bg-hex);
+}
+
+.work-workflows-row:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: -2px;
+}
+
+.work-workflows-name {
+  flex-shrink: 0;
+  font-weight: var(--font-weight-medium);
+}
+
+.work-workflows-columns {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+@media (max-width: 767px) {
+  .work-workflows-row {
+    flex-wrap: wrap;
+  }
+
+  .work-workflows-columns {
+    flex-basis: 100%;
+  }
+}

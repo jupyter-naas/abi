@@ -1,0 +1,98 @@
+/* Work pages: the frame of each route, and the board's list. The sidebar section and the
+   "?" dialog are in components/work/work.css. */
+
+.work-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--background-hex, #ffffff);
+}
+
+.work-page-header {
+  padding: var(--space-4) var(--space-6) var(--space-2);
+}
+
+.work-page-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-6) var(--space-6);
+}
+
+.work-board-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-hex);
+  list-style: none;
+}
+
+.work-board-list > li + li {
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-board-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+  text-decoration: none;
+}
+
+.work-board-row:hover {
+  background: var(--muted-bg-hex);
+}
+
+.work-board-row:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: -2px;
+}
+
+.work-board-row-id {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-board-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-board-row-waits {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--workspace-accent, var(--color-primary));
+}
+
+.work-board-row-stage {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+@media (max-width: 767px) {
+  .work-page-header {
+    padding: var(--space-3) var(--space-4) var(--space-2);
+  }
+
+  .work-page-body {
+    padding: var(--space-2) var(--space-4) var(--space-4);
+  }
+
+  .work-board-row {
+    min-height: 44px;
+    flex-wrap: wrap;
+  }
+}

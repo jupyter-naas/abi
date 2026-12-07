@@ -175,6 +175,29 @@ describe('feature guards', () => {
     ).toBe(false);
   });
 
+  it('keeps Work off by default and on where the workspace offers it', () => {
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work')).toBe('work');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work/tasks/12')).toBe('work');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work/projects')).toBe('work');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work/workflows/3')).toBe('work');
+    // The old Tasks board keeps its own key.
+    expect(getFeatureForWorkspacePath('/workspace/ws1/tasks')).toBe('tasks');
+    expect(FEATURE_KEYS).toContain('work');
+    for (const role of ['owner', 'admin', 'member', 'viewer']) {
+      expect(mergeFeatureFlags(role).work).toBe(false);
+      expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/work', role })).toBe(false);
+      expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/work/projects', role })).toBe(false);
+    }
+    for (const role of ['admin', 'member', 'viewer']) {
+      expect(
+        isWorkspacePathAllowed({ pathname: '/workspace/ws1/work/tasks/12', role, workspaceFlags: { work: true } }),
+      ).toBe(true);
+    }
+    expect(
+      isWorkspacePathAllowed({ pathname: '/workspace/ws1/work', role: 'owner', workspaceFlags: { work: false } }),
+    ).toBe(false);
+  });
+
   it('blocks disabled routes', () => {
     expect(
       isWorkspacePathAllowed({

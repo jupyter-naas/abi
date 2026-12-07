@@ -44,10 +44,12 @@ describe('mergeNavOrder', () => {
 
   it('leaves a customised order where the user put search', () => {
     const custom = ['home', 'chat', 'tasks', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
-    // Orchestrations, Vectors and Agent sessions, new since, come after their catalog
-    // predecessors (Sheets, Datasets, Chat).
+    // Orchestrations, Vectors, Agent sessions and Work, new since, come after their catalog
+    // predecessors (Sheets, Datasets, Chat, Tasks).
     const merged = mergeNavOrder(custom);
-    expect(merged.filter((id) => id !== 'orchestrations' && id !== 'vectors' && id !== 'agent-sessions')).toEqual(custom);
+    expect(
+      merged.filter((id) => id !== 'orchestrations' && id !== 'vectors' && id !== 'agent-sessions' && id !== 'work'),
+    ).toEqual(custom);
     expect(merged.indexOf('orchestrations')).toBe(merged.indexOf('sheets') + 1);
     expect(merged.indexOf('vectors')).toBe(merged.indexOf('datasets') + 1);
   });
@@ -75,8 +77,11 @@ describe('mergeNavOrder', () => {
     const merged = mergeNavOrder(custom);
     expect(merged.indexOf('agent-sessions')).toBe(merged.indexOf('chat') + 1);
     expect(merged.indexOf('tasks')).toBe(merged.indexOf('agent-sessions') + 1);
+    expect(merged.indexOf('work')).toBe(merged.indexOf('tasks') + 1);
     expect(
-      merged.filter((id) => id !== 'tasks' && id !== 'orchestrations' && id !== 'vectors' && id !== 'agent-sessions'),
+      merged.filter(
+        (id) => id !== 'tasks' && id !== 'work' && id !== 'orchestrations' && id !== 'vectors' && id !== 'agent-sessions',
+      ),
     ).toEqual(custom);
   });
 
@@ -97,8 +102,29 @@ describe('mergeNavOrder', () => {
   it('keeps a customised order and slots agent sessions after chat', () => {
     const custom = ['home', 'search', 'apps', 'files', 'tasks', 'maps', 'chat', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'];
     const merged = mergeNavOrder(custom);
-    expect(merged.filter((id) => id !== 'agent-sessions')).toEqual(custom);
+    expect(merged.filter((id) => id !== 'agent-sessions' && id !== 'work')).toEqual(custom);
     expect(merged.indexOf('agent-sessions')).toBe(merged.indexOf('chat') + 1);
+  });
+
+  it('puts work right after tasks', () => {
+    expect(DEFAULT_NAV_ORDER.indexOf('work')).toBe(DEFAULT_NAV_ORDER.indexOf('tasks') + 1);
+  });
+
+  it('follows the new default when the saved order is the one before Work', () => {
+    const beforeWork = ['home', 'search', 'apps', 'files', 'chat', 'agent-sessions', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'];
+    expect(mergeNavOrder(beforeWork)).toEqual([...DEFAULT_NAV_ORDER]);
+  });
+
+  it('keeps a customised order and slots work after tasks', () => {
+    const custom = ['home', 'tasks', 'search', 'apps', 'files', 'chat', 'agent-sessions', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'];
+    const merged = mergeNavOrder(custom);
+    expect(merged.filter((id) => id !== 'work')).toEqual(custom);
+    expect(merged.indexOf('work')).toBe(merged.indexOf('tasks') + 1);
+  });
+
+  it('keeps a saved order that already holds work where the user put it', () => {
+    const custom = [...DEFAULT_NAV_ORDER.filter((id) => id !== 'work'), 'work'];
+    expect(mergeNavOrder(custom)).toEqual(custom);
   });
 
   it('puts vectors right after datasets', () => {

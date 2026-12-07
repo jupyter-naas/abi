@@ -1,0 +1,53 @@
+/* One workflow: its columns in order. The page frame (.work-page) is in ../../work.css. */
+
+.work-workflow-gone {
+  flex: 1;
+}
+
+.work-workflow-columns {
+  display: flex;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  overflow-x: auto;
+  list-style: none;
+}
+
+.work-workflow-column {
+  display: flex;
+  flex: 0 0 200px;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hex);
+  background: var(--muted-bg-hex);
+}
+
+.work-workflow-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.work-workflow-column-label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex);
+}
+
+.work-workflow-column-detail {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+@media (max-width: 767px) {
+  .work-workflow-columns {
+    flex-direction: column;
+    overflow-x: visible;
+  }
+
+  .work-workflow-column {
+    flex-basis: auto;
+  }
+}
