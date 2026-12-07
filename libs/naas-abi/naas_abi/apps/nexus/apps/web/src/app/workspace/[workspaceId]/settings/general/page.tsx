@@ -25,6 +25,7 @@ import { existingWorkspaceGroups } from '@/lib/workspace-groups';
 import { AccountPageHeader } from '@/app/account/components/account-page-header';
 import { AccountSectionCard } from '@/app/account/components/account-section-card';
 import { authFetch } from '@/stores/auth';
+import { useOrganizationStore } from '@/stores/organization';
 import {
   useWorkspaceStore,
   PRESET_COLORS,
@@ -33,6 +34,7 @@ import {
 import { BackgroundImageEditor, type WallpaperControl } from '../../home/components/background-image-editor';
 import { resolveDeskImageUrl } from '../../home/home-desk';
 import { WorkspaceConfiguration } from './workspace-configuration';
+import { organizationChoices } from './organization-choices';
 import { organizationColors } from './organization-colors';
 import { WorkspaceGroupSelect } from '@/app/organizations/[orgId]/settings/workspaces/workspace-group-select';
 import '@/app/account/profile/profile.css';
@@ -138,6 +140,13 @@ export default function GeneralSettingsPage() {
       cancelled = true;
     };
   }, [organizationId]);
+
+  // The organizations the caller may list, for the Organization field (read once).
+  const organizations = useOrganizationStore((state) => state.organizations);
+  const fetchOrganizations = useOrganizationStore((state) => state.fetchOrganizations);
+  useEffect(() => {
+    if (organizations.length === 0) void fetchOrganizations();
+  }, [organizations.length, fetchOrganizations]);
 
   const ownGroup = workspace?.group ?? '';
   useEffect(() => {
@@ -440,6 +449,30 @@ export default function GeneralSettingsPage() {
               disabled
               className="account-profile-field-input"
             />
+          </div>
+          {/* The organization the workspace belongs to, before its group. Moving a workspace to
+              another organization is not offered yet: the field shows it, read-only. */}
+          <div className="account-profile-field" data-workspace-organization="">
+            <label className="account-profile-field-label" htmlFor="workspace-organization">
+              Organization
+            </label>
+            <select
+              id="workspace-organization"
+              value={workspace.organizationId ?? ''}
+              disabled
+              className="account-profile-field-input"
+            >
+              {organizationChoices(organizations, workspace).map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.label}
+                </option>
+              ))}
+            </select>
+            {organizations.length > 1 ? (
+              <p className="account-profile-field-hint">
+                Moving a workspace to another organization is not available yet.
+              </p>
+            ) : null}
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="workspace-group">
