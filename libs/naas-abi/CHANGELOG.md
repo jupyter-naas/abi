@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.19.1 (2026-12-07)
+
+### Bug Fixes
+
+- **deps**: Drop python-jose (rsa archived), upgrade google-auth and filelock so the advisories
+  check passes ([#1829](https://github.com/jupyter-naas/abi/pull/1829),
+  [`8d37433`](https://github.com/jupyter-naas/abi/commit/8d37433e6a6d9e669eb011234a7e494fc7490376))
+
+
 ## v7.19.0 (2026-12-04)
 
 ### Code Style

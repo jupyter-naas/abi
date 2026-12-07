@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v6.10.1 (2026-12-07)
+
+### Bug Fixes
+
+- **bus**: JetStream publish_many flushes once per batch, not once per message
+  ([#1827](https://github.com/jupyter-naas/abi/pull/1827),
+  [`54d8e06`](https://github.com/jupyter-naas/abi/commit/54d8e06fde5f5aabe6acea74dbf80722926e7884))
+
+
 ## v6.10.0 (2026-12-04)
 
 ### Features
