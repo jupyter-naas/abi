@@ -12,6 +12,8 @@ from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsC
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.ontology_iri import normalize_domain
+from naas_abi.apps.nexus.ontology_iri import ontology_namespace as resolve_ontology_namespace
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -30,6 +32,9 @@ class TenantConfig(BaseModel):
 
     # The site's name (Platform Settings > General); the tab title stands in without one.
     name: str | None = None
+    # The platform's domain (a host name, ``example.org``): the ontology namespace
+    # is ``https://ontology.<domain>/`` unless ``ontology_base_uri`` names one.
+    domain: str | None = None
     tab_title: str = "ABI Nexus | naas.ai"
     favicon_url: str | None = None
     logo_url: str | None = None
@@ -57,6 +62,11 @@ class TenantConfig(BaseModel):
     show_powered_by: bool = False
     login_footer_text: str | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_a_host_name(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
 
 
 class ExternalAppConfig(BaseModel):
@@ -508,8 +518,12 @@ class Settings(BaseSettings):
         extra="ignore",  # Ignore extra environment variables
     )
 
-    # Tenant branding (tab title, favicon)
+    # Tenant branding (tab title, favicon) and the platform's domain
     tenant: TenantConfig = Field(default_factory=TenantConfig)
+
+    # The ontology namespace, as ``naas_abi``'s ``NexusConfig`` resolved it; unset,
+    # ``ontology_namespace()`` derives it from ``tenant.domain`` the same way.
+    ontology_base_uri: str | None = None
 
     # Feature access policy consumed by workspace bootstrap responses
     feature_flags: FeatureFlagsConfig = Field(default_factory=FeatureFlagsConfig)
@@ -564,6 +578,11 @@ class Settings(BaseSettings):
     # Env: GRAPH_QUERY_CACHE_TTL_SECONDS. 0 disables caching (always live).
     graph_query_cache_ttl_seconds: int = 300
 
+    # Where the graph read model (lists, KPIs, search of the Knowledge graph and Ontology
+    # pages; ``services/graph_read_model``) is kept: Nexus's tables (``sql``), or memory
+    # (``memory``: local development, rebuilt at each start). Env: GRAPH_READ_MODEL.
+    graph_read_model: Literal["sql", "memory"] = "sql"
+
     # The engine's dataset namespaces every workspace's viewers and members read (the
     # platform's modules' shared data). None by default: a namespace is shared only
     # by naming it here, so the engine's own (the event archive, what a kernel job
@@ -581,6 +600,10 @@ class Settings(BaseSettings):
             if not re.match(IDENTIFIER_PATTERN, name):
                 raise ValueError(f"shared_dataset_namespaces: {name!r} is not a namespace name")
         return list(dict.fromkeys(value))
+
+    def ontology_namespace(self) -> str:
+        """The platform's ontology namespace (``ontology_iri.ontology_namespace``)."""
+        return resolve_ontology_namespace(self.tenant.domain, self.ontology_base_uri)
 
     # Coding workspaces (Coder editor + Forgejo monorepo auto-clone). clone
     # host/scheme are what a *workspace container* uses to reach Forgejo (not the

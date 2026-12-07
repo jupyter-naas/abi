@@ -411,6 +411,15 @@ export default function NexusTablesPage() {
                                 {row.label}
                               </Link>
                               <span className="platform-dashboard-raw">{row.name}</span>
+                              {row.derived && (
+                                <span
+                                  className="platform-users-badge"
+                                  data-field="derived"
+                                  title="Derived from the triple store: rebuilt there, read-only here"
+                                >
+                                  Derived
+                                </span>
+                              )}
                             </span>
                           </span>
                         </td>

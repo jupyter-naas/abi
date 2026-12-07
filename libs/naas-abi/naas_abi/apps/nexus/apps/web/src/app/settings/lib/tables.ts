@@ -18,6 +18,8 @@ export interface PlatformTableSummary {
   /** Null when the table is missing from this database. */
   rows: number | null;
   columns: number | null;
+  /** A read model's table: derived from the triple store, rebuilt, never edited here. */
+  derived?: boolean;
 }
 
 export const PLATFORM_TABLES_PATH = '/settings/tables';

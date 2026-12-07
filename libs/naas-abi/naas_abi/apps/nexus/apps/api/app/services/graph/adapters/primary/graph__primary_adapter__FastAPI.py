@@ -76,6 +76,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.discovery_triples_export im
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphAccessError,
+    GraphNameTakenError,
     GraphProtectedError,
     GraphQuerySpecError,
     GraphServiceUnavailableError,
@@ -102,15 +103,23 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.service import (
     _detect_rdf_format,
     _scope_cache_key,
 )
+from naas_abi.apps.nexus.apps.api.app.services.graph.sharing import share_new_graph
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import (
+    AccessTarget,
+    AccessTargetInvalidError,
+    AccessTargetRefusedError,
+    authorize_targets,
+)
 from naas_abi_core import logger
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import CacheExpiredError, CacheNotFoundError
 from naas_abi_core.services.cache.CacheService import CacheService
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.utils.rdf_upload import RdfUploadError
 from pydantic import BaseModel, Field
 
@@ -125,6 +134,9 @@ LIST = [_FEATURE, declares("triple_store:ListGraphs")]
 READ = [_FEATURE, declares("triple_store:Query")]
 EXPORT = [_FEATURE, declares("triple_store:Export")]
 CREATE = [_FEATURE, declares("triple_store:CreateGraph")]
+# Creating a graph given to others at once: each target is decided inline
+# (``workspaces/access_targets``), then written as the caller.
+CREATE_SHARED = [*CREATE, declares("UpdateResourceAccess"), declares("UpdateOrganization")]
 INSERT = [_FEATURE, declares("triple_store:Insert")]
 REMOVE = [_FEATURE, declares("triple_store:Remove")]
 REPLACE = [_FEATURE, declares("triple_store:Remove"), declares("triple_store:Insert")]
@@ -169,11 +181,12 @@ async def explorer_overview(
 ) -> dict[str, Any]:
     graph_service = await graph_section_service(graph_service, user.id, request.workspace_id)
     try:
-        return await graph_service.explorer_overview(request.workspace_id, request.graph_uris)
+        result = await graph_service.explorer_overview(request.workspace_id, request.graph_uris)
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except GraphQuerySpecError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await _with_owner_workspaces(result)
 
 
 @router.post("/explorer/instances", dependencies=READ)
@@ -227,6 +240,161 @@ async def explorer_network(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except GraphQuerySpecError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+async def _workspace_names(workspace_ids: set[str]) -> dict[str, str]:
+    """``{workspace id: name}`` of the workspaces given; none when the database is out."""
+    if not workspace_ids:
+        return {}
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.models import WorkspaceModel
+    from sqlalchemy import select
+
+    try:
+        async with database.AsyncSessionLocal() as db:
+            found = await db.execute(
+                select(WorkspaceModel.id, WorkspaceModel.name).where(
+                    WorkspaceModel.id.in_(sorted(workspace_ids))
+                )
+            )
+            return {str(workspace_id): str(name) for workspace_id, name in found.all()}
+    except Exception as exc:  # noqa: BLE001 - names are a nicety of the graphs' list
+        logger.warning(f"Graph owners: no workspace names ({type(exc).__name__})")
+        return {}
+
+
+async def _with_owner_workspaces(result: dict[str, Any]) -> dict[str, Any]:
+    """The overview's graphs with the workspace IAM placed each in (the database's Owner
+    workspace property). Only the graphs the overview already lists are named."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
+    from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import with_owners
+
+    listed = {g["uri"] for g in result.get("graphs", [])} | {
+        g["uri"] for g in result.get("graph_metrics", [])
+    }
+    try:
+        placements = await asyncio.to_thread(graph_iam.owners)
+    except Exception as exc:  # noqa: BLE001 - owners are a nicety of the graphs' list
+        logger.warning(f"Graph owners unavailable ({type(exc).__name__})")
+        placements = {}
+    owners = {uri: workspace for uri, workspace in placements.items() if uri in listed}
+    names = await _workspace_names(set(owners.values()))
+    return with_owners(result, owners, names)
+
+
+# ── Platform Settings › Data › Knowledge graph ────────────────────────────────
+# The same Explorer reads over every graph of the catalog, for platform
+# administrators alone (``require_superadmin``): the scope is the catalog's, read
+# only, never a workspace's. The kernel still decides every call as the caller.
+
+
+class PlatformExplorerRequest(BaseModel):
+    graph_uris: list[str] = Field(default_factory=list, max_length=500)
+
+
+class PlatformExplorerInstancesRequest(PlatformExplorerRequest):
+    class_uris: list[str] = Field(default_factory=list, max_length=500)
+    search: str = Field(default="", max_length=500)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+async def _platform_graph_service(graph_service: GraphService) -> GraphService:
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        platform_scope,
+    )
+
+    scope = await asyncio.to_thread(platform_scope, graph_service._get_catalog_store())
+    return graph_service.for_scope(scope)
+
+
+async def _platform_read(read: Any) -> Any:
+    """Await a platform Explorer read, its refusals mapped as the workspace routes map them."""
+    try:
+        return await read
+    except GraphAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/admin/explorer/catalog")
+async def platform_explorer_catalog(
+    request: PlatformExplorerRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    return await _platform_read(service.explorer_catalog(PLATFORM_SCOPE, request.graph_uris))
+
+
+@router.post("/admin/explorer/overview")
+async def platform_explorer_overview(
+    request: PlatformExplorerRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    result = await _platform_read(service.explorer_overview(PLATFORM_SCOPE, request.graph_uris))
+    return await _with_owner_workspaces(result)
+
+
+@router.post("/admin/explorer/instances")
+async def platform_explorer_instances(
+    request: PlatformExplorerInstancesRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    return await _platform_read(
+        service.explorer_instances(
+            PLATFORM_SCOPE,
+            request.graph_uris,
+            request.class_uris,
+            request.search,
+            request.offset,
+            request.limit,
+        )
+    )
+
+
+@router.post("/admin/explorer/network")
+async def platform_explorer_network(
+    request: PlatformExplorerInstancesRequest,
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        PLATFORM_SCOPE,
+    )
+
+    service = await _platform_graph_service(graph_service)
+    return await _platform_read(
+        service.explorer_network(
+            PLATFORM_SCOPE,
+            request.graph_uris,
+            request.class_uris,
+            request.search,
+            request.offset,
+            request.limit,
+        )
+    )
 
 
 # Composer query result cache (page rows + count + column discovery). Prefer the engine's
@@ -376,16 +544,30 @@ async def list_graph_roles(
     return roles
 
 
-@router.post("/create", dependencies=CREATE)
+@router.post("/create", dependencies=CREATE_SHARED)
 async def create_graph(
     payload: GraphCreate,
     current_user: User = Depends(get_current_user_required),
     graph_service: GraphService = Depends(get_graph_service),
 ) -> GraphInfo:
-    """Create a new named graph. Label is required; slug is derived from label."""
+    """Create a named graph, ``<namespace>graph/<slug>`` with the slug from its label
+    (400 when it gives none, 409 when that graph exists), in the workspace, and give it
+    to the ``access`` targets: other workspaces the caller administers, the
+    organization for its admins (403 for any other, before anything is made)."""
     graph_service = await graph_section_service(
         graph_service, current_user.id, payload.workspace_id
     )
+    try:
+        targets = await authorize_targets(
+            current_user,
+            payload.workspace_id,
+            "graphs",
+            [AccessTarget(t.kind, t.id, t.access) for t in payload.access],
+        )
+    except AccessTargetRefusedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except AccessTargetInvalidError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         graph = await graph_service.create_graph(
             workspace_id=payload.workspace_id,
@@ -394,6 +576,8 @@ async def create_graph(
             user_id=current_user.id,
             role_label=payload.role_label,
         )
+    except GraphNameTakenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except GraphQuerySpecError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
@@ -402,6 +586,17 @@ async def create_graph(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    try:
+        await share_new_graph(current_user, graph.uri, targets)
+    except Exception as exc:
+        # Nothing half made: the grants written were taken back, the graph goes too
+        # (in the workspace's view read again: it holds the new graph now).
+        fresh = await graph_section_service(graph_service, current_user.id, payload.workspace_id)
+        await fresh.discard_new_graph(payload.workspace_id, graph.uri)
+        if isinstance(exc, PermissionDeniedError):
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise
+    # Recorded once the graph is made and given: a discarded one leaves no trace.
     await record_activity(
         payload.workspace_id, "created", "graph", graph.uri, graph.label, label=graph.label
     )
@@ -1754,3 +1949,20 @@ async def graph_policy_inventory(
     return await asyncio.to_thread(
         catalog_inventory, graph_service._get_catalog_store(), live_settings(), policies
     )
+
+
+# ── Platform Settings › Knowledge graph › Snapshots (#1738) ──────────────────────
+# Platform administrators' routes, under ``/admin/snapshots``: their own module.
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__snapshots import (  # noqa: E402, E501
+    router as _snapshots_router,
+)
+
+router.include_router(_snapshots_router)
+
+# The graph read model's routes (#1737): the term index search and Platform Settings'
+# read model (status, Rebuild), in their own module.
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__read_model import (  # noqa: E402, E501
+    router as _read_model_router,
+)
+
+router.include_router(_read_model_router)

@@ -1,7 +1,9 @@
+from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import FastAPI
 from naas_abi_core import logger
+from naas_abi_core.module.jobs import Cron, JobContext, job
 from naas_abi_core.module.Module import (
     BaseModule,
     ModuleConfiguration,
@@ -22,12 +24,20 @@ from naas_abi_core.services.object_storage.ObjectStorageService import (
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.ontology_iri import normalize_domain, ontology_namespace
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 
 
@@ -150,6 +160,9 @@ class TenantConfig(BaseModel):
 
     # The site's name (Nexus Platform Settings > General); the tab title stands in.
     name: str | None = None
+    # The platform's domain (a host name, ``example.org``). The ontology namespace
+    # is ``https://ontology.<domain>/`` unless ``ontology_base_uri`` names one.
+    domain: str | None = None
     tab_title: str = "ABI Nexus | naas.ai"
     favicon_url: str | None = None
     logo_url: str | None = None
@@ -174,6 +187,11 @@ class TenantConfig(BaseModel):
     show_powered_by: bool = True
     login_footer_text: str | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_a_host_name(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
 
 
 class ExternalAppConfig(BaseModel):
@@ -492,7 +510,14 @@ class NexusConfig(BaseModel):
 
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"
 
+    # The ontology namespace new graphs and ontologies are named in. Unset, it is
+    # ``https://ontology.<tenant.domain>/``, or ``http://ontology.naas.ai/`` without
+    # a domain (``_resolve_the_ontology_namespace``). Existing IRIs never move.
     ontology_base_uri: str = "http://ontology.naas.ai/"
+
+    # Where the graph read model is kept: Nexus's tables (``sql``) or memory
+    # (``memory``, local development). The triple store stays the source of truth.
+    graph_read_model: Literal["sql", "memory"] = "sql"
 
     # Nexus has no login of its own: people sign in at an identity provider
     # (``identity.providers``). ``secrets_encryption_key`` encrypts workspace
@@ -568,6 +593,19 @@ class NexusConfig(BaseModel):
     # Files: the limits of a folder archive (``files.archive``: max_files,
     # max_bytes, max_concurrent, max_per_user).
     files: FilesConfig = Field(default_factory=FilesConfig)
+
+    @model_validator(mode="after")
+    def _resolve_the_ontology_namespace(self) -> "NexusConfig":
+        """The one place the namespace is decided: an explicit ``ontology_base_uri``
+        wins, else the tenant's domain gives ``https://ontology.<domain>/``, else the
+        default stays. The Nexus settings get the resolved value."""
+        explicit = (
+            self.ontology_base_uri
+            if "ontology_base_uri" in self.model_fields_set
+            else None
+        )
+        self.ontology_base_uri = ontology_namespace(self.tenant.domain, explicit)
+        return self
 
 
 # Settings the Nexus ``Settings`` also reads from the environment. Passing
@@ -676,9 +714,17 @@ class ABIModule(BaseModule):
                 api_url: "http://localhost:9879"
                 frontend_url: "http://localhost:3042"
                 websocket_path: "/ws/socket.io"
+                # Where new graphs and ontologies are named. Leave it unset to
+                # derive it from tenant.domain (https://ontology.<domain>/); with
+                # neither it is "http://ontology.naas.ai/". Existing IRIs never move.
+                # ontology_base_uri: "https://ontology.example.com/"
                 tenant:
                     tab_title: "My Portal"
                     favicon_url: "https://example.com/favicon.ico"
+                    # The platform's domain (a host name): shown in Platform
+                    # Settings > General, and the ontology namespace
+                    # https://ontology.example.com/ unless ontology_base_uri is set.
+                    domain: "example.com"
                 # Extra Slides seed trees. Additive: ABI's own seeds are
                 # always served, under the reserved "abi" namespace.
                 slides_template_sources:
@@ -869,6 +915,24 @@ class ABIModule(BaseModule):
         #         logger.error(
         #             f"Failed to convert {ttl_file} to Python: {e}", exc_info=True
         #         )
+
+    @job(
+        "graph_read_model_rebuild",
+        triggers=(Cron("0 */30 * * * *", time_zone="UTC"),),
+        timeout=timedelta(hours=2),
+        skip_if_running=True,
+    )
+    async def graph_read_model_rebuild(self, ctx: JobContext) -> dict[str, Any]:
+        """Reconcile Nexus's graph read model with the triple store (#1737): the
+        catalog of knowledge graphs and ontologies, their stats and the term index.
+        ``{"full": true}`` counts every graph again, not only stale ones."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
+            run_rebuild_job,
+        )
+
+        return await run_rebuild_job(
+            ctx.payload if isinstance(ctx.payload, dict) else None
+        )
 
     def on_load(self):
         super().on_load()

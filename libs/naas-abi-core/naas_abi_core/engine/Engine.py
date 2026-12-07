@@ -781,6 +781,19 @@ class Engine(IEngine):
             )
 
             owners[DATASET_JOBS_OWNER] = DatasetMaintenanceJobs(self.__services.dataset)
+        if self.__services.triple_store_snapshot_available():
+            from naas_abi_core.services.triple_store_snapshot.TripleStoreSnapshotJobs import (
+                TRIPLE_STORE_SNAPSHOT_JOBS_OWNER,
+                TripleStoreSnapshotJobs,
+            )
+
+            snapshots = self.__configuration.services.triple_store.snapshots
+            owners[TRIPLE_STORE_SNAPSHOT_JOBS_OWNER] = TripleStoreSnapshotJobs(
+                self.__services.triple_store_snapshot,
+                schedule=snapshots.schedule,
+                time_zone=snapshots.time_zone,
+                retention=snapshots.retention,
+            )
         if self.__agent_checkpointer is not None:
             # Set only to the Document Service saver (__bind_agent_memory).
             from naas_abi_core.services.agent.AgentMemoryJobs import (

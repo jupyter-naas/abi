@@ -412,8 +412,76 @@ class TripleStoreAdapterConfiguration(GenericLoader):
         return None  # oxigraph, apache_jena_tdb2, aws_neptune*; nats_rpc is another engine's
 
 
+class TripleStoreSnapshotsConfiguration(BaseModel):
+    """Snapshots of the triple store to object storage (ADR 20261202).
+
+    Every named graph, system graphs included, is written as gzip N-Quads under
+    ``<prefix>/<UTC timestamp>/`` of the engine's object storage, with a
+    ``manifest.json`` (IRI, triple count, sha256 and size of each graph). The
+    Orchestrations job ``naas_abi_core.triple_store_snapshots/triple_store_snapshot``
+    takes one on ``schedule`` (6-field cron, seconds first; ``null`` for manual
+    runs only), then keeps the ``retention`` newest complete snapshots. Platform
+    admins take one now and restore from Platform Settings › Knowledge graph.
+
+    services:
+      triple_store:
+        triple_store_adapter: ...
+        snapshots:
+          enabled: true
+          schedule: "0 0 1 * * *"     # daily at 01:00
+          time_zone: "UTC"
+          retention: 7                # snapshots kept
+          prefix: "triple_store/snapshots"
+          batch_size: 10000           # triples per insert when restoring
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    schedule: str | None = "0 0 1 * * *"
+    time_zone: str = "UTC"
+    retention: int = Field(default=7, ge=1, le=1000)
+    prefix: str = Field(
+        default="triple_store/snapshots", pattern=r"^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+    )
+    batch_size: int = Field(default=10_000, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def validate_schedule(self) -> Self:
+        if self.schedule is not None and not self.schedule.strip():
+            self.schedule = None
+        if self.schedule is not None:
+            expression = self.schedule.strip()
+            if not expression.startswith("@") and len(expression.split()) != 6:
+                raise ValueError(
+                    "services.triple_store.snapshots.schedule needs 6 cron fields "
+                    "(seconds first), e.g. '0 0 1 * * *'"
+                )
+        return self
+
+    def load(self, triple_store: Any, object_storage: Any) -> Any:
+        """The snapshot service over the engine's triple store and object storage."""
+        from naas_abi_core.services.triple_store_snapshot.adapters.secondary.SnapshotCodecNQuadsGzip import (
+            SnapshotCodecNQuadsGzip,
+        )
+        from naas_abi_core.services.triple_store_snapshot.TripleStoreSnapshotService import (
+            TripleStoreSnapshotService,
+        )
+
+        return TripleStoreSnapshotService(
+            triple_store,
+            object_storage,
+            SnapshotCodecNQuadsGzip(),
+            prefix=self.prefix,
+            batch_size=self.batch_size,
+        )
+
+
 class TripleStoreServiceConfiguration(BaseModel):
     triple_store_adapter: TripleStoreAdapterConfiguration
+    snapshots: TripleStoreSnapshotsConfiguration = Field(
+        default_factory=TripleStoreSnapshotsConfiguration
+    )
 
     def load(self) -> TripleStoreService:
         return TripleStoreService(triple_store_adapter=self.triple_store_adapter.load())

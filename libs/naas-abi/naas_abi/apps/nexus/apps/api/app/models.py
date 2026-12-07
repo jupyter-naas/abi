@@ -553,18 +553,73 @@ class ChatIngestionJobModel(Base):
 # ============================================
 
 
-class OntologyModel(Base):
-    __tablename__ = "ontologies"
+# The graph read model (#1737, migration 0077): derived from the triple store, the only
+# source of truth, and rebuilt from it. Never written by hand: the read model's SQL
+# adapter (``services/graph_read_model``) writes them.
 
-    id = Column(String, primary_key=True)
-    workspace_id = Column(
-        String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    name = Column(String, nullable=False)
+
+class KnowledgeGraphReadModel(Base):
+    __tablename__ = "knowledge_graphs"
+
+    iri = Column(String(2048), primary_key=True)
+    label = Column(String(1024), nullable=False)
     description = Column(Text, nullable=True)
-    schema_ = Column("schema", Text, nullable=False)  # JSON schema
-    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
-    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+    role = Column(String(255), nullable=False, default="unknown")
+    owner_workspace_id = Column(String(255), nullable=True)
+    creator = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=True)
+    projected_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class OntologyCatalogReadModel(Base):
+    __tablename__ = "ontology_catalog"
+
+    path = Column(String(2048), primary_key=True)
+    iri = Column(String(2048), nullable=True)
+    name = Column(String(1024), nullable=False)
+    label = Column(String(1024), nullable=True)
+    description = Column(Text, nullable=True)
+    source = Column(String(16), nullable=False, default="module")
+    module_name = Column(String(255), nullable=False, default="")
+    module_key = Column(String(255), nullable=False, default="")
+    file_path = Column(String(2048), nullable=True)
+    workspace_id = Column(String(255), nullable=True)
+    creator = Column(String(255), nullable=True)
+    license = Column(String(1024), nullable=True)
+    contributors = Column(Text, nullable=False, default="[]")  # JSON list
+    imports = Column(Text, nullable=False, default="[]")  # JSON list
+    date = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=True)
+    projected_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class GraphStatsReadModel(Base):
+    __tablename__ = "graph_stats"
+
+    subject = Column(String(2048), primary_key=True)
+    kind = Column(String(16), nullable=False, index=True)
+    triples = Column(BigInteger, nullable=True)
+    instances = Column(BigInteger, nullable=True)
+    classes = Column(BigInteger, nullable=True)
+    predicates = Column(BigInteger, nullable=True)
+    labeled = Column(BigInteger, nullable=True)
+    data = Column(Text, nullable=False, default="{}")  # JSON object
+    computed_at = Column(DateTime(timezone=False), nullable=False)
+
+
+class GraphTermReadModel(Base):
+    __tablename__ = "graph_terms"
+
+    graph = Column(String(2048), primary_key=True)
+    iri = Column(String(2048), primary_key=True)
+    kind = Column(String(16), primary_key=True)
+    label = Column(String(1024), nullable=False)
+    type = Column(String(2048), nullable=False, default="")
+    type_label = Column(String(1024), nullable=False, default="")
+    instances = Column(BigInteger, nullable=False, default=0)
+    search = Column(Text, nullable=False, default="")
 
 
 class OntologyIconModel(Base):

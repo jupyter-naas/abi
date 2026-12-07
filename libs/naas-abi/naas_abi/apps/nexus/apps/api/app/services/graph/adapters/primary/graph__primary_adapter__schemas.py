@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -19,11 +19,22 @@ class GraphPack(BaseModel):
     graphs: list[GraphInfo]
 
 
+class GraphAccessTarget(BaseModel):
+    """One target of the create form's Access section: another workspace (to read or
+    to write) or the creating workspace's organization (to read)."""
+
+    kind: Literal["workspace", "organization"]
+    id: str = Field(..., min_length=1, max_length=100)
+    access: Literal["read", "write"] = "read"
+
+
 class GraphCreate(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     label: str = Field(..., min_length=1, max_length=200)
     description: str | None = Field(None, min_length=1, max_length=200)
     role_label: str = Field(default="unknown", min_length=1, max_length=100)
+    # Who else the graph is given to; the creating workspace always holds it.
+    access: list[GraphAccessTarget] = Field(default_factory=list, max_length=200)
 
 
 class GraphDetail(BaseModel):

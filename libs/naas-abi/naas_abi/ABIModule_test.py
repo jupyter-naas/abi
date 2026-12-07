@@ -389,3 +389,56 @@ def test_the_old_pages_sso_secret_env_signs_nothing(
     settings = Settings(_env_file=None)
     assert settings.pages_sso_secrets == {}
     assert not hasattr(settings, "pages_sso_secret")
+
+
+class TestOntologyNamespaceResolution:
+    """``ontology_base_uri``: explicit wins, else ``https://ontology.<domain>/``, else
+    the default; the Nexus settings carry the same namespace."""
+
+    def test_a_domain_alone_gives_the_ontology_subdomain(self) -> None:
+        config = NexusConfig.model_validate({"tenant": {"domain": "example.org"}})
+        assert config.tenant.domain == "example.org"
+        assert config.ontology_base_uri == "https://ontology.example.org/"
+
+    def test_an_explicit_base_uri_wins_over_the_domain(self) -> None:
+        config = NexusConfig.model_validate(
+            {
+                "ontology_base_uri": "https://kg.acme.example/",
+                "tenant": {"domain": "example.org"},
+            }
+        )
+        assert config.ontology_base_uri == "https://kg.acme.example/"
+
+    def test_with_neither_the_default_stays(self) -> None:
+        assert NexusConfig().ontology_base_uri == "http://ontology.naas.ai/"
+        assert NexusConfig().tenant.domain is None
+
+    def test_a_domain_that_is_not_a_host_name_is_refused(self) -> None:
+        with pytest.raises(ValidationError):
+            NexusConfig.model_validate({"tenant": {"domain": "https://example.org"}})
+
+    @pytest.mark.parametrize(
+        ("nexus", "expected"),
+        [
+            ({"tenant": {"domain": "example.org"}}, "https://ontology.example.org/"),
+            (
+                {
+                    "ontology_base_uri": "https://kg.acme.example",
+                    "tenant": {"domain": "example.org"},
+                },
+                "https://kg.acme.example/",
+            ),
+            ({}, "http://ontology.naas.ai/"),
+        ],
+    )
+    def test_the_nexus_settings_carry_the_same_namespace(
+        self, nexus: dict, expected: str
+    ) -> None:
+        from naas_abi import nexus_settings_kwargs
+        from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+        config = NexusConfig.model_validate(nexus)
+        settings = Settings(_env_file=None, **nexus_settings_kwargs(config))
+        assert config.ontology_base_uri == expected
+        assert settings.ontology_namespace() == expected
+        assert settings.tenant.domain == config.tenant.domain

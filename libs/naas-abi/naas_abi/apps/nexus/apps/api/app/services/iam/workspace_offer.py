@@ -20,6 +20,7 @@ The document is written in sections, one statement each, by ``sid``:
 | ``OfferFeatures`` | ``nexus:UseFeature`` | ``${scope}/nexus:feature/<key>`` |
 | ``OfferSearchSources`` | ``nexus:UseSearchSource`` | ``${scope}/nexus:search_source/<id>`` |
 | ``OfferOntologies`` | ``nexus:UseOntology`` | ``${scope}/nexus:ontology_file/<ref>`` |
+| ``OfferOntologiesOrg`` | ``nexus:UseOntology`` | the same, for each ontology the organization shares with all its workspaces (a created ontology's IRI; ADR ``20261202_graph_shared_with_organization``) |
 | ``OfferModels`` | ``nexus:UseModel`` | ``${scope}/nexus:model/<canonical id>``, or ``*``: every model |
 | ``OfferDefaultModel`` | ``nexus:UseModel`` | the one model an agent whose model is not offered switches to |
 
@@ -31,8 +32,8 @@ W's people within their level (``given_files``, ADR
 ``20261125_offer_gives_outside_resources``): ``GivenOrgFiles``, ``GivenPlatformFiles``
 and ``GivenSystemFiles``, each a mode, written as its Nexus half and its object storage
 half (``<sid>2``). And the graphs W is given and what it closes of its own
-(``given_graphs``): ``GivenGraphs``, ``GivenGraphsWrite``, ``GivenGraphsAll`` (Allows on
-absolute names) and ``OfferGraphsDeny`` (W's only Denies, within ``${scope}``). And
+(``given_graphs``): ``GivenGraphs``, ``GivenGraphsWrite``, ``GivenGraphsAll``,
+``GivenGraphsOrg`` (Allows on absolute names; the last the organization's) and ``OfferGraphsDeny`` (W's only Denies, within ``${scope}``). And
 the Maps items W uses without owning them (``given_maps``): ``GivenMaps`` and
 ``GivenBasemaps`` (the deployment's feeds and basemaps, every one or by id, and those
 another workspace shares with W) and ``OfferMapsDeny``, ``OfferBasemapsDeny`` (the
@@ -114,6 +115,9 @@ USE_SEARCH_SOURCE = "nexus:UseSearchSource"
 SEARCH_SOURCES_SID = "OfferSearchSources"
 USE_ONTOLOGY = "nexus:UseOntology"
 ONTOLOGIES_SID = "OfferOntologies"
+# The ontologies its organization shares with all its workspaces: the organization's,
+# not the workspace's own editor's (Settings › Ontologies keeps it as it is).
+ONTOLOGIES_ORG_SID = "OfferOntologiesOrg"
 USE_MODEL = "nexus:UseModel"
 MODELS_SID = "OfferModels"
 DEFAULT_MODEL_SID = "OfferDefaultModel"
@@ -125,6 +129,7 @@ ID_SECTIONS: dict[str, tuple[str, str, str]] = {
     "features": (FEATURES_SID, USE_FEATURE, "feature"),
     "search_sources": (SEARCH_SOURCES_SID, USE_SEARCH_SOURCE, "search_source"),
     "ontologies": (ONTOLOGIES_SID, USE_ONTOLOGY, "ontology_file"),
+    "ontologies_org": (ONTOLOGIES_ORG_SID, USE_ONTOLOGY, "ontology_file"),
     "models": (MODELS_SID, USE_MODEL, "model"),
 }
 # The id sections that may name every id of their type (``*``).
@@ -144,12 +149,13 @@ OFFER_SIDS = frozenset(
 # The given sections' ``Offer`` fields (``given_files``).
 GIVEN_FIELDS = tuple(given_files.SIDS)
 # The Graphs part's ``Offer`` fields (``given_graphs``): sets of names, and a switch.
-GRAPH_NAME_FIELDS = ("graphs_read", "graphs_write", "graphs_all", "graphs_closed")
+GRAPH_NAME_FIELDS = ("graphs_read", "graphs_write", "graphs_all", "graphs_org", "graphs_closed")
 GRAPH_FIELDS = (*GRAPH_NAME_FIELDS, "graphs_no_create")
 _GRAPH_SID_FIELD = {
     given_graphs.READ_SID: "graphs_read",
     given_graphs.WRITE_SID: "graphs_write",
     given_graphs.ALL_SID: "graphs_all",
+    given_graphs.ORG_SID: "graphs_org",
 }
 # The Maps part's ``Offer`` fields (``given_maps``): the given names, the closed ones.
 MAP_FIELDS = given_maps.FIELDS
@@ -237,6 +243,9 @@ class Offer:
     search_sources: frozenset[str] = field(default_factory=frozenset)
     # The ontology files it offers, by ref (``module:file.ttl``, as its seed names them).
     ontologies: frozenset[str] = field(default_factory=frozenset)
+    # The ontologies its organization shares with every one of its workspaces, by ref (a
+    # created ontology's IRI): written by Nexus when one is shared at creation.
+    ontologies_org: frozenset[str] = field(default_factory=frozenset)
     # The chat models it uses, by canonical id (``EVERY_MODEL``: every one), and the one
     # an agent whose model it does not offer switches to (``workspace_models``).
     models: frozenset[str] = field(default_factory=frozenset)
@@ -250,6 +259,8 @@ class Offer:
     graphs_read: frozenset[str] = field(default_factory=frozenset)
     graphs_write: frozenset[str] = field(default_factory=frozenset)
     graphs_all: frozenset[str] = field(default_factory=frozenset)
+    # The graphs its organization shares with every one of its workspaces (read only).
+    graphs_org: frozenset[str] = field(default_factory=frozenset)
     # What it closes of its own, as Denies within ``${scope}``: creating graphs, and its
     # own graphs (by name, with ``given_graphs.NEW_GRAPH``'s) when it excludes them.
     graphs_no_create: bool = False
@@ -276,6 +287,7 @@ class Offer:
         features: Iterable[str] = (),
         search_sources: Iterable[str] = (),
         ontologies: Iterable[str] = (),
+        ontologies_org: Iterable[str] = (),
         models: Iterable[str] = (),
         default_model: str | None = None,
         org_files: OrgFiles | None = None,
@@ -284,6 +296,7 @@ class Offer:
         graphs_read: Iterable[str] = (),
         graphs_write: Iterable[str] = (),
         graphs_all: Iterable[str] = (),
+        graphs_org: Iterable[str] = (),
         graphs_no_create: bool = False,
         graphs_closed: Iterable[str] = (),
         maps: Iterable[str] = (),
@@ -303,6 +316,7 @@ class Offer:
             features=frozenset(features),
             search_sources=frozenset(search_sources),
             ontologies=frozenset(ontologies),
+            ontologies_org=frozenset(ontologies_org),
             models=frozenset(models),
             default_model=default_model,
             org_files=org_files,
@@ -311,6 +325,7 @@ class Offer:
             graphs_read=frozenset(graphs_read),
             graphs_write=frozenset(graphs_write),
             graphs_all=frozenset(graphs_all),
+            graphs_org=frozenset(graphs_org),
             graphs_no_create=graphs_no_create,
             graphs_closed=frozenset(graphs_closed),
             maps=frozenset(maps),
@@ -326,6 +341,10 @@ class Offer:
         """The ids of an id section (``ID_SECTIONS``: features, search sources, ontologies,
         models)."""
         return getattr(self, field_name)
+
+    def ontology_refs(self) -> frozenset[str]:
+        """Every ontology ref it offers: its own, and its organization's shared ones."""
+        return self.ontologies | self.ontologies_org
 
     def is_empty(self) -> bool:
         return not (
@@ -461,6 +480,7 @@ def offer_statements(offer: Offer) -> list[dict[str, Any]]:
         offer.graphs_all,
         offer.graphs_no_create,
         offer.graphs_closed,
+        offer.graphs_org,
     )
     statements += given_maps.statements(offer.maps, offer.maps_closed)
     statements += given_datasets.statements(offer.datasets_closed)
@@ -856,6 +876,7 @@ def instances_only(offer: Offer) -> Offer:
         features=frozenset(),
         search_sources=frozenset(),
         ontologies=frozenset(),
+        ontologies_org=frozenset(),
         models=frozenset(),
         default_model=None,
         org_files=None,

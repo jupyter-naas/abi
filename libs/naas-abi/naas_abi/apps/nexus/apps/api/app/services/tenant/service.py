@@ -1,12 +1,17 @@
-from naas_abi.apps.nexus.apps.api.app.core.config import settings
+from naas_abi.apps.nexus.apps.api.app.core import config
 from naas_abi.apps.nexus.apps.api.app.services.tenant.tenant__schema import TenantResponse
 
 
 class TenantService:
     @staticmethod
     async def get_tenant_config() -> TenantResponse:
+        # Read at call time: ``naas_abi`` replaces ``config.settings`` once the
+        # module configuration is loaded, after this module may be imported.
+        settings = config.settings
         return TenantResponse(
             name=settings.tenant.name,
+            domain=settings.tenant.domain,
+            ontology_namespace=settings.ontology_namespace(),
             tab_title=settings.tenant.tab_title,
             favicon_url=settings.tenant.favicon_url,
             logo_url=settings.tenant.logo_url,

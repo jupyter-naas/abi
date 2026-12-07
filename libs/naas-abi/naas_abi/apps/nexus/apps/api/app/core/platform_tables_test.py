@@ -119,7 +119,10 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Graph", "graph_nodes"),
         ("Graph", "graph_edges"),
         ("Graph", "graph_views"),
-        ("Ontology", "ontologies"),
+        ("Graph", "knowledge_graphs"),
+        ("Graph", "graph_stats"),
+        ("Graph", "graph_terms"),
+        ("Ontology", "ontology_catalog"),
         ("Ontology", "ontology_icons"),
         ("Analytics", "analytics_events"),
         ("Analytics", "analytics_hourly"),
@@ -187,6 +190,7 @@ _NOT_SECRET: dict[tuple[str, str], str] = {
     ("file_archive_jobs", "storage_key"): "where a prepared archive's zip is kept in storage",
     ("analytics_events", "event_key"): "a sha256 of the user and the tracker's event id",
     ("analytics_legacy_replayed", "event_key"): "analytics_events.event_key, a sha256",
+    ("ontology_catalog", "module_key"): "the module an ontology belongs to (a seed's name)",
 }
 
 
@@ -404,3 +408,10 @@ async def test_a_row_keyed_by_a_secret_cannot_be_opened(db: AsyncSession, monkey
     assert {row["id"] for row in table.rows} == {REDACTED}
     with pytest.raises(UnknownPlatformRowError):
         await read_platform_table_row(db, "users", "alice")
+
+
+def test_the_read_model_tables_are_listed_as_derived() -> None:
+    """The graph read model's tables (#1737) are rebuilt from the triple store: listed,
+    and marked derived; no other table is."""
+    derived = {name for name, entry in PLATFORM_TABLES.items() if entry.derived}
+    assert derived == {"knowledge_graphs", "graph_stats", "graph_terms", "ontology_catalog"}

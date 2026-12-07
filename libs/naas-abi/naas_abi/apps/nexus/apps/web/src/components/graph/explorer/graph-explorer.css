@@ -155,184 +155,6 @@
   flex-direction: column;
   background: var(--background-hex);
 }
-.graph-explorer-content {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.graph-explorer-content > .graph-instance-panel {
-  width: 320px;
-  flex: 0 0 320px;
-}
-.graph-explorer-instance-main {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  font-size: 13px;
-}
-.graph-explorer-instance-heading {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px;
-  border-bottom: 1px solid var(--border-hex);
-  padding: 16px 20px;
-}
-.graph-explorer-instance-heading h1 {
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0;
-}
-.graph-explorer-instance-heading p {
-  color: var(--muted-foreground-hex);
-  font-size: 12px;
-  margin-top: 4px;
-}
-.graph-explorer-instance-heading .graph-explorer-search {
-  margin: 0;
-  min-width: 180px;
-}
-.graph-explorer-table {
-  min-width: 0;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.graph-explorer-table table {
-  font-size: 12px;
-}
-.graph-explorer-table th {
-  font-size: 11px;
-}
-.graph-explorer-instance-footer {
-  flex-shrink: 0;
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border-hex);
-  font-size: 11px;
-  color: var(--muted-foreground-hex);
-  align-items: center;
-}
-.graph-explorer-instance-footer > span {
-  flex: 1;
-}
-.graph-explorer-instance-footer button {
-  padding: 4px 8px;
-  border: 1px solid var(--border-hex);
-}
-.graph-explorer-instance-footer button:disabled {
-  opacity: 0.4;
-}
-.graph-explorer-tile-symbol {
-  font-size: 30px;
-  font-weight: 500;
-  color: var(--tile-color);
-  line-height: 1.4;
-  padding: 8px 0;
-}
-.graph-explorer-detail-kpis {
-  --ontology-kpi-columns: 5;
-}
-@media (max-width: 900px) {
-  .graph-explorer-content {
-    flex-direction: column;
-  }
-  .graph-explorer-content > .graph-instance-panel {
-    width: 100%;
-    flex-basis: 360px;
-    max-height: 50%;
-  }
-}
-
-.graph-explorer-canvas-tabs {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  padding: 4px 16px;
-  border-bottom: 1px solid var(--border-hex);
-  background: var(--muted-hex);
-  font-size: 13px;
-}
-.graph-explorer-canvas-tabs button {
-  padding: 4px 12px;
-  color: var(--muted-foreground-hex);
-}
-.graph-explorer-canvas-tabs button[aria-current='page'],
-.graph-explorer-canvas-tabs button:not(:disabled):hover {
-  background: var(--background-hex);
-  color: var(--foreground-hex);
-}
-.graph-explorer-canvas-tabs button:disabled { opacity: 0.4; }
-.graph-explorer-network {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  position: relative;
-  background: var(--background-hex);
-}
-.graph-explorer-network > .instance-network-canvas {
-  flex: 1;
-  min-height: 0;
-}
-.graph-explorer-network-relation {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  right: 110px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-hex);
-  background: var(--card-hex);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.graph-explorer-class-details {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-.graph-explorer-details-context {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--border-hex);
-  font-size: 12px;
-  color: var(--muted-foreground-hex);
-}
-.graph-explorer-details-context a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--workspace-accent);
-}
-.graph-explorer-missing-definition { padding: 20px; overflow: auto; font-size: 13px; }
-.graph-explorer-missing-definition h1 { font-size: 20px; font-weight: 600; }
-.graph-explorer-missing-definition p { margin: 12px 0; color: var(--muted-foreground-hex); }
-.graph-explorer-missing-definition dt { font-size: 12px; color: var(--muted-foreground-hex); }
-.graph-explorer-missing-definition dd { overflow-wrap: anywhere; }
-
 .graph-explorer-search-results h3 { display: flex; gap: 8px; margin: 16px 8px 6px; font-size: 11px; font-weight: 500; color: var(--muted-foreground-hex); }
 .graph-explorer-graph-hint {
   max-width: 36%;
@@ -342,3 +164,233 @@
   font-variant-numeric: normal;
 }
 .graph-explorer-search button { display: flex; flex-shrink: 0; }
+
+/* ── The Knowledge graph page (graphs database, graph detail) ───────────────
+ * The graph's own classes: the Ontology page restyles the ontology-dashboard-*
+ * ones, which this page no longer uses. */
+.graph-explorer-page > .knowledge-graph-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 24px 32px;
+}
+.knowledge-graph-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  min-width: 0;
+}
+.knowledge-graph-filtered,
+.knowledge-graph-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground-hex);
+}
+.knowledge-graph-filtered strong {
+  font-weight: 600;
+  color: var(--foreground-hex);
+}
+.knowledge-graph-filtered button {
+  color: var(--workspace-accent, var(--color-primary));
+  cursor: pointer;
+}
+.knowledge-graph-filtered button:hover {
+  text-decoration: underline;
+}
+.graph-database {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+.graph-database-empty {
+  padding: 32px 0;
+  color: var(--muted-foreground-hex);
+  font-size: 13px;
+}
+
+/* The graph tile: the gallery's card, as the Explorer's tiles were. */
+.graph-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  min-height: 166px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--tile-color) 45%, var(--border-hex));
+  background: color-mix(in srgb, var(--tile-color) 4%, var(--background-hex));
+  border-radius: 0;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.graph-tile:hover {
+  background: color-mix(in srgb, var(--tile-color) 11%, var(--background-hex));
+  border-color: var(--tile-color);
+}
+.graph-tile:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: 3px;
+}
+.graph-tile-index {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted-foreground-hex);
+  font-variant-numeric: tabular-nums;
+}
+.graph-tile-symbol {
+  font-size: 30px;
+  font-weight: 500;
+  color: var(--tile-color);
+  line-height: 1.4;
+  padding: 8px 0;
+}
+.graph-tile strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  margin-bottom: 10px;
+}
+.graph-tile-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted-foreground-hex);
+}
+.graph-tile strong + .graph-tile-meta {
+  margin-top: auto;
+}
+
+/* One graph's KPIs, under its header. */
+.graph-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.graph-kpis[data-columns='5'] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.graph-kpi {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border-hex);
+  background: var(--background-hex);
+}
+.graph-kpi > span:first-child {
+  color: var(--muted-foreground-hex);
+  font-size: 12px;
+}
+.graph-kpi strong {
+  font-size: 20px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.graph-kpi-note {
+  color: var(--muted-foreground-hex);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1100px) {
+  .graph-kpis,
+  .graph-kpis[data-columns='5'] {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+}
+
+/* One graph's instances (or the selection's): what they are and the search, then the settings
+ * table the server pages, the inspector of the row opened beside it. */
+.knowledge-graph-instances {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  min-width: 0;
+}
+.knowledge-graph-instances-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+.knowledge-graph-instances-heading h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.knowledge-graph-instances-heading p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted-foreground-hex);
+}
+.knowledge-graph-instances-heading a {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--workspace-accent, var(--color-primary));
+}
+.knowledge-graph-instances-heading a:hover {
+  text-decoration: underline;
+}
+/* The search sits right above the table it searches. */
+.knowledge-graph-instances-search {
+  width: 420px;
+  max-width: 100%;
+}
+.knowledge-graph-instances-body {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4, 16px);
+  min-width: 0;
+}
+.knowledge-graph-instances-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  flex: 1;
+  min-width: 0;
+}
+.knowledge-graph-instances-body > .graph-instance-panel {
+  position: sticky;
+  top: 0;
+  max-height: clamp(420px, 75vh, 900px);
+  border: 1px solid var(--border-hex);
+}
+.knowledge-graph-instance-row {
+  cursor: pointer;
+}
+.knowledge-graph-instance-row[data-selected] {
+  background-color: var(--color-primary-subtle);
+}
+.knowledge-graph-instance-open {
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  color: var(--workspace-accent, var(--color-primary));
+  text-align: left;
+  cursor: pointer;
+}
+.knowledge-graph-instance-open:hover {
+  text-decoration: underline;
+}
