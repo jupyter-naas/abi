@@ -23,6 +23,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
 from naas_abi_core.services.work.store.change_events import EVENT_TYPE
 from naas_abi_core.services.work.store.documents import NAMESPACE, Partition
 from naas_abi_core.services.work.WorkPorts import (
+    MAX_BOARD_TASK_IDS,
     NewProject,
     NewTask,
     ProjectChanges,
@@ -197,6 +198,20 @@ def test_the_board_says_why_a_task_is_held(work, host, project):
         held = work.board(WS).states[0].held
     assert held is not None and held.startswith("Sent back")
     assert "stopped starting agents on it" in held
+
+    # A read of the task alone, as the board does after a change, says the same; a move by
+    # hand lifts the hold, and the next read of the task alone says so.
+    with as_service_account("engine"):
+        assert work.board(WS, task_ids=[task.id]).states[0].held == held
+        work.move_task(task.id, "in_progress")
+        after = work.board(WS, task_ids=[task.id])
+    assert [t.stage for t in after.tasks] == ["in_progress"]
+    assert after.states[0].held is None
+
+
+def test_a_board_read_names_at_most_the_limit_of_tasks(work, project):
+    with as_service_account("engine"), pytest.raises(WorkInvalid):
+        work.board(WS, task_ids=range(1, MAX_BOARD_TASK_IDS + 2))
 
 
 def test_a_repeat_of_an_idempotency_key_finds_its_task_in_its_project_only(

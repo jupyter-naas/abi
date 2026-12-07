@@ -309,6 +309,27 @@ class DocumentTaskRepository:
             )
         return tasks
 
+    async def of_family(self, task_id: int) -> list[Task]:
+        # The card of the task, then its subtasks' by `parent_id` (indexed): never the rest of its project.
+        first = await self._read(task_id)
+        if first is None:
+            return []
+        card = first.card
+        children = await self._store.all(CARDS, [("parent_id", "eq", task_id)])
+        reads = [first, *(self._resolve(child, card) for child in children)]
+        tasks = []
+        for read in sorted(reads, key=lambda r: r.card.data["task"]):
+            each = read.card
+            if read.effect is None:
+                continue
+            body = await self._store.get(BODIES, read.effect["body"])
+            if body is None:
+                continue
+            tasks.append(
+                task_of(read.effect, body.data, each.data["project"], each.version)
+            )
+        return tasks
+
     async def with_key(self, idempotency_key: str) -> Task | None:
         return await self._made(idempotency_key, None, None)
 

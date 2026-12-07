@@ -66,10 +66,11 @@ export function MoveDialog({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
-    const buttons = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
-    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
+      // Only the columns it may go to: a disabled button (Here, refused) takes no focus.
+      const buttons = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next = event.key === 'ArrowDown' ? Math.min(buttons.length - 1, at + 1) : Math.max(0, at - 1);
       buttons[next]?.focus();
     } else if (/^[1-9]$/.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {

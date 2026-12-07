@@ -427,18 +427,20 @@ class DeleteProjectResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class BoardRequest(_message.Message):
-    __slots__ = ("context", "workspace_id", "project_id", "stage", "archived")
+    __slots__ = ("context", "workspace_id", "project_id", "stage", "archived", "task_ids")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     STAGE_FIELD_NUMBER: _ClassVar[int]
     ARCHIVED_FIELD_NUMBER: _ClassVar[int]
+    TASK_IDS_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     workspace_id: str
     project_id: int
     stage: str
     archived: bool
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., project_id: _Optional[int] = ..., stage: _Optional[str] = ..., archived: bool = ...) -> None: ...
+    task_ids: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., project_id: _Optional[int] = ..., stage: _Optional[str] = ..., archived: bool = ..., task_ids: _Optional[_Iterable[int]] = ...) -> None: ...
 
 class BoardResponse(_message.Message):
     __slots__ = ("error", "tasks", "states", "conflict_detail")

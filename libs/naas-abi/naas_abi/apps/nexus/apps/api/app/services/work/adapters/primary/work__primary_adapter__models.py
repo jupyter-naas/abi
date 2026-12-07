@@ -248,8 +248,9 @@ class TaskStateResponse(_Response):
     """What a board card shows of a task beyond the task itself. ``held``: why the work
     service no longer starts its agents by itself (null: not held). ``after``: the tasks
     it comes after that have not landed; ``after_hold``: what they hold back now
-    (``starts``: its build, ``lands``: its landing, null: nothing). ``runs``: its runs in
-    the column it is in, since it last entered it, the newest of each agent."""
+    (``starts``: its build, ``lands``: its landing, null: nothing). ``runs``: the newest
+    run of each agent of the column it is in, newest first. No time tells a run of this
+    stay in the column from a run of an earlier stay there."""
 
     task_id: int
     held: str | None = None

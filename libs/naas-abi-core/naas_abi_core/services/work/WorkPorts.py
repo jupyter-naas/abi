@@ -18,6 +18,7 @@ refused action raises IAM's `PermissionDeniedError`, or `WorkNotFound` when the 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -261,7 +262,8 @@ class TaskState:
     `held`: why the work service no longer starts agents on it by itself (a limit, agents that disagree, landings
     refused), until a person moves it or starts one of its agents; None when it is not held. `after`: the tasks it comes
     after that have not landed, sorted; `after_hold`: what they hold back where it is now, its build (`starts`) or its
-    landing (`lands`), or None. `runs`: the newest run of each agent of the column it is in, newest first."""
+    landing (`lands`), or None. `runs`: the newest run of each agent of the column it is in, newest first; no time
+    tells a run of this stay in the column from a run of an earlier stay there."""
 
     task_id: int
     held: str | None = None
@@ -277,6 +279,10 @@ class Board:
 
     tasks: tuple[Task, ...] = ()
     states: tuple[TaskState, ...] = ()
+
+
+# A board read that names tasks (`Work.board(task_ids=...)`) names this many at most.
+MAX_BOARD_TASK_IDS = 100
 
 
 # Workflows
@@ -314,7 +320,13 @@ class Work(Protocol):
         project_id: int | None = None,
         stage: str | None = None,
         archived: bool = False,
-    ) -> Board: ...
+        task_ids: Sequence[int] = (),
+    ) -> Board:
+        """The tasks of the board the caller may list, with their card states. `task_ids`: only these tasks (at most
+        `MAX_BOARD_TASK_IDS`), read with their families and not with the rest of their projects, within the other
+        filters; a task that does not exist, or that the caller may not list, is left out."""
+        ...
+
     def get_task(self, task_id: int) -> TaskDetail: ...
     def create_task(self, project_id: int, new: NewTask) -> Task: ...
     def update_task(self, task_id: int, changes: TaskChanges) -> Task: ...

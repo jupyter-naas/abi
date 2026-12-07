@@ -293,7 +293,8 @@ function mayDo(allowed: readonly string[] | null | undefined, action: string): b
  *
  * - `answer`: an agent session of the caller on the task waits for the caller's answer;
  * - `held`: the work service stopped starting its agents (a limit, agents that disagree,
- *   refused landings) until a person moves it or starts one of its agents;
+ *   refused landings) until a person moves it or starts one of its agents (`MoveTask` or
+ *   `StartRun`);
  * - never for an archived task, in a final column, while an agent of its column works, or
  *   while the tasks it comes after hold its build (it starts by itself once they land);
  * - `by_hand`: each agent of its column starts by hand, and none is started;
@@ -305,6 +306,11 @@ function mayDo(allowed: readonly string[] | null | undefined, action: string): b
  * A reason that the caller cannot act on (no `StartRun`, `ApproveStage` or `MoveTask`) is not
  * one.
  */
+/** The runs a card shows: those of the column the task is in (a run of a column it left is not its work now). */
+export function runsHere(task: Pick<Task, 'stage'>, state: Pick<TaskState, 'runs'> | null | undefined): TaskState['runs'] {
+  return (state?.runs ?? []).filter((run) => run.column === task.stage);
+}
+
 export function needsYou(
   task: Pick<Task, 'stage' | 'archived_at'> & Partial<Pick<Task, 'agents'>>,
   definition: WorkflowDefinition | null | undefined,
@@ -315,7 +321,10 @@ export function needsYou(
   if (waiting && (task.agents ?? []).some((session) => waiting.has(session))) {
     return { kind: 'answer', text: 'Its agent waits for your answer.' };
   }
-  if (state?.held) return { kind: 'held', text: firstSentence(state.held) };
+  if (state?.held) {
+    // A person lifts a hold by moving the task or by starting one of its agents.
+    return mayDo(allowed, 'MoveTask') || mayDo(allowed, 'StartRun') ? { kind: 'held', text: firstSentence(state.held) } : null;
+  }
   const column = columnOf(definition, task.stage);
   if (!column || column.final || !definition) return null;
   const live = (state?.runs ?? []).filter((run) => run.column === column.id && isLiveRun(run));
@@ -647,7 +656,7 @@ export type ListRow =
       /** A parent's subtasks shown. */
       children: number;
       folded: boolean;
-      /** The group (column) it is in. */
+      /** The key of its own column (a subtask's can differ from its parent's): where a drop on it goes. */
       group: string;
     };
 
@@ -659,6 +668,7 @@ export type ListRow =
  */
 export function listRows(columns: readonly BoardColumn[], folded: ReadonlySet<number>): ListRow[] {
   const shown = new Set(columns.flatMap((column) => column.tasks.map((task) => task.id)));
+  const columnOfTask = new Map(columns.flatMap((column) => column.tasks.map((task) => [task.id, column.key] as const)));
   const families = new Map<number, Task[]>();
   for (const column of columns) {
     for (const task of column.tasks) {
@@ -677,7 +687,9 @@ export function listRows(columns: readonly BoardColumn[], folded: ReadonlySet<nu
       const isFolded = folded.has(task.id);
       rows.push({ kind: 'task', task, depth: 0, children: family.length, folded: isFolded, group: column.key });
       if (isFolded) continue;
-      for (const sub of family) rows.push({ kind: 'task', task: sub, depth: 1, children: 0, folded: false, group: column.key });
+      for (const sub of family) {
+        rows.push({ kind: 'task', task: sub, depth: 1, children: 0, folded: false, group: columnOfTask.get(sub.id) ?? column.key });
+      }
     }
   }
   return rows;

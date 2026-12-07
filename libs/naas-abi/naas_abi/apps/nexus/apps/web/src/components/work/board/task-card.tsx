@@ -9,7 +9,7 @@
 import { memo } from 'react';
 import { ChevronDown, ChevronRight, Hand, Link2, ListTree } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { agentLabel, runMark, type NeedsYou } from '@/lib/work/board-model';
+import { agentLabel, runMark, runsHere, type NeedsYou } from '@/lib/work/board-model';
 import type { Task, TaskState, WorkflowDefinition } from '@/lib/work/types';
 
 export interface CardInfo {
@@ -25,7 +25,7 @@ export interface CardInfo {
 
 function Marks({ info }: { info: CardInfo }) {
   const { task, state, definition } = info;
-  const runs = state?.runs ?? [];
+  const runs = runsHere(task, state);
   const subtasks = task.subtask_ids.length;
   const after = state?.after ?? [];
   if (runs.length === 0 && !state?.held && after.length === 0 && subtasks === 0) return null;

@@ -287,6 +287,7 @@ message BoardRequest {
   optional int64 project_id = 3;
   optional string stage = 4;
   bool archived = 5;
+  repeated int64 task_ids = 6;  // only these tasks (at most 100), read with their families: not the whole projects
 }
 
 message BoardResponse {

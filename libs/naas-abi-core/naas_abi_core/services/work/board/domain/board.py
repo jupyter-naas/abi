@@ -775,12 +775,29 @@ class TaskBoard:
         async with self._lock:
             return next(t for t in await self._views(task_id) if t.id == task_id)
 
+    async def views(self, task_ids: Iterable[int]) -> list[Task]:
+        """`view` of each task among `task_ids` that exists, archived or not, by id: each family read once, never the
+        rest of its project (a board card read again after a change)."""
+        wanted = set(task_ids)
+        found: dict[int, Task] = {}
+        async with self._lock:
+            for task_id in sorted(wanted):
+                if task_id in found:
+                    continue
+                try:
+                    family = await self._views(task_id)
+                except TaskNotFound:
+                    continue
+                found.update({t.id: t for t in family})
+        return [found[task_id] for task_id in sorted(wanted) if task_id in found]
+
     async def _views(self, task_id: int | None = None) -> list[Task]:
         if task_id is None:
             tasks = await self._all()
         else:
-            # A family is in one project.
-            tasks = await self._tasks.of_project((await self.task(task_id)).project_id)
+            # Its family only: its owner (its parent, or itself) and the owner's subtasks.
+            task = await self.task(task_id)
+            tasks = await self._tasks.of_family(task.parent_id or task_id)
         by_id = {t.id: t for t in tasks}
         if task_id is not None:
             if task_id not in by_id:

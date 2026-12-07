@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ChangeReads } from '@/lib/work/changes';
 import type { Task, TaskState, WorkflowDefinition } from '@/lib/work/types';
-import { changeKnown, mergeStates } from '../use-board';
+import { inGroups, mergeNamedStates, mergeStates, replaceNamedTasks } from '../use-board';
 import { moveChoices } from './move-dialog';
 
 const task = (id: number, project_id = 1, version = 1) => ({ id, project_id, version }) as Task;
 const state = (task_id: number, held: string | null = null): TaskState => ({ task_id, held, after: [], after_hold: null, runs: [] });
-const reads = (extra: Partial<ChangeReads> = {}): ChangeReads => ({ projects: false, workflows: false, project: null, tasks: new Map(), ...extra });
 
 describe("the board's reads", () => {
   it("replaces the states of the project read, and keeps the other projects'", () => {
@@ -24,16 +22,40 @@ describe("the board's reads", () => {
     expect([...mergeStates(kept, { tasks: [], states: [state(3)] }, null, tasks).keys()]).toEqual([3]);
   });
 
-  it('reads nothing for a change of cards the board already holds at that version', () => {
-    const tasks = new Map([[1, task(1, 1, 3)]]);
-    expect(changeKnown(reads({ tasks: new Map([[1, { version: 3, deleted: false }]]) }), tasks)).toBe(true);
-    expect(changeKnown(reads({ tasks: new Map([[1, { version: 4, deleted: false }]]) }), tasks)).toBe(false);
-    // Another document of the task (a run, a hold) gives no version: read it.
-    expect(changeKnown(reads({ tasks: new Map([[1, { version: null, deleted: false }]]) }), tasks)).toBe(false);
-    expect(changeKnown(reads({ tasks: new Map([[1, { version: 3, deleted: true }]]) }), tasks)).toBe(false);
-    expect(changeKnown(reads({ tasks: new Map([[9, { version: 1, deleted: false }]]) }), tasks)).toBe(false);
-    expect(changeKnown(reads({ project: 1 }), tasks)).toBe(false);
-    expect(changeKnown(reads(), tasks)).toBe(false);
+  it('replaces the states of the tasks read, and keeps the others\'', () => {
+    const kept = new Map([
+      [1, state(1, 'Held.')],
+      [2, state(2, 'Held.')],
+      [3, state(3)],
+    ]);
+    // Task 1 is read again with no hold; task 2 is named but not brought: it has no state now.
+    const next = mergeNamedStates(kept, { states: [state(1)] }, [1, 2]);
+    expect([...next.entries()].sort()).toEqual([
+      [1, state(1)],
+      [3, state(3)],
+    ]);
+  });
+
+  it('merges the tasks read, and removes a named one the read does not bring', () => {
+    const before = new Map([
+      [1, task(1, 1, 3)],
+      [2, task(2, 1, 1)],
+      [3, task(3, 1, 1)],
+      [4, task(4, 1, 1)],
+    ]);
+    // Task 4 changed (version 2) while the read ran: its copy stays.
+    const map = new Map([...before, [4, task(4, 1, 2)]]);
+    const next = replaceNamedTasks(map, [task(1, 1, 4)], before, [1, 2, 4, 9]);
+    expect([...next.keys()].sort()).toEqual([1, 3, 4]);
+    expect(next.get(1)?.version).toBe(4);
+    // An older copy never replaces a newer one.
+    expect(replaceNamedTasks(map, [task(1, 1, 2)], before, [1]).get(1)?.version).toBe(3);
+  });
+
+  it('reads at most the route\'s limit of tasks at once', () => {
+    expect(inGroups([5, 1, 3], 2)).toEqual([[1, 3], [5]]);
+    expect(inGroups([])).toEqual([]);
+    expect(inGroups(Array.from({ length: 101 }, (_, i) => i + 1)).map((g) => g.length)).toEqual([100, 1]);
   });
 });
 

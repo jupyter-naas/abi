@@ -368,6 +368,7 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             project_id=req.project_id if req.HasField("project_id") else None,
             stage=req.stage if req.HasField("stage") else None,
             archived=req.archived,
+            task_ids=tuple(req.task_ids),
         )
         return pb.BoardResponse(
             tasks=[to_pb(t, pb.Task) for t in board.tasks],

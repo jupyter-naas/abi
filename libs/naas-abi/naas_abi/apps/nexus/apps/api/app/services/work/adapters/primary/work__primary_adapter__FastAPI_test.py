@@ -44,7 +44,11 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.service import
 )
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
-from naas_abi_core.services.work.WorkPorts import WorkUnavailable, WorkUnknown
+from naas_abi_core.services.work.WorkPorts import (
+    MAX_BOARD_TASK_IDS,
+    WorkUnavailable,
+    WorkUnknown,
+)
 from naas_abi_core.services.work.WorkService import WorkService
 
 
@@ -176,6 +180,20 @@ def test_the_board_and_the_task_panel_through_the_routes(world):
     state = next(s for s in board["states"] if s["task_id"] == tid)
     assert (state["held"], state["after"], state["after_hold"]) == (None, [], None)
     assert all(run["column"] == "qa" for run in state["runs"])
+    # Only the tasks named (``task_id``, repeated), with their states: a task that does
+    # not exist is left out; more than the limit, or an id that is not one, is refused.
+    named = max_.get("/workspaces/ws-1/board", params={"task_id": [oid, tid, 999_999]})
+    assert named.status_code == 200, named.text
+    assert sorted(t["id"] for t in named.json()["tasks"]) == sorted([tid, oid])
+    assert [s["task_id"] for s in named.json()["states"]] == [
+        t["id"] for t in named.json()["tasks"]
+    ]
+    assert str(pid) in named.json()["allowed"]
+    in_qa = max_.get("/workspaces/ws-1/board", params={"task_id": [oid, tid], "stage": "qa"})
+    assert [t["id"] for t in in_qa.json()["tasks"]] == [tid]
+    too_many = {"task_id": list(range(1, MAX_BOARD_TASK_IDS + 2))}
+    assert max_.get("/workspaces/ws-1/board", params=too_many).status_code == 422
+    assert max_.get("/workspaces/ws-1/board", params={"task_id": 0}).status_code == 422
 
     # The panel: edit, notes, files, links, history.
     detail = max_.get(f"/tasks/{tid}").json()

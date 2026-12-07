@@ -5,11 +5,14 @@
  * then the workspace's changes (`useWorkEvents`).
  *
  * - A `sync` (each connect, each `reset`) reads the whole board again.
- * - A change that names a deleted task removes it at once. A change of a task whose card the
- *   board already has at that version (the answer of this page's own write came first) reads
- *   nothing. Any other change reads the tasks of the project it names again (one read for the
- *   changes of a project that come within 250 ms).
- * - Each read merges by version (`replaceTasks`): an older copy never replaces a newer one.
+ * - A change that names a deleted task removes it at once. A change that names tasks reads
+ *   those tasks again, with their card states (`GET /board?task_id=`), and not the rest of
+ *   their projects: one read for the tasks named within 250 ms. A change of this page's own
+ *   write is read too: the write's answer gives the task, not its card state (a hold it
+ *   lifted, its runs).
+ * - A change of a whole project (`all`) reads that project's tasks again.
+ * - Each read merges by version (`replaceTasks`, `replaceNamedTasks`): an older copy never
+ *   replaces a newer one.
  * - With each read, the caller's agent sessions that wait for the caller's answer are read
  *   again (the "Needs you" reason `answer`): a session's state is not on the work stream.
  */
@@ -17,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkEvents, type WorkspaceWork } from '@/components/work/workspace-work';
 import { authFetch } from '@/stores/auth';
 import { createAgentSessionsApi } from '@/lib/agent-sessions/api';
-import { errorMessage } from '@/lib/work/api';
+import { MAX_BOARD_TASK_IDS, errorMessage } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import { mergeTasks, removeTask, replaceTasks, type TaskMap } from '@/lib/work/board-model';
 import type { Board, Task, TaskState } from '@/lib/work/types';
@@ -64,14 +67,43 @@ export function mergeStates(
   return next;
 }
 
-/** Whether every task a change names is on the board at that version or a newer one: nothing to read. */
-export function changeKnown(reads: ReturnType<typeof readsOf>, tasks: TaskMap): boolean {
-  if (reads.project !== null || reads.tasks.size === 0) return false;
-  for (const [id, change] of reads.tasks) {
-    const kept = tasks.get(id);
-    if (change.deleted || change.version === null || !kept || kept.version < change.version) return false;
+/** `states` with the read's states of the tasks `ids`: a named task the read leaves out has none. */
+export function mergeNamedStates(
+  states: ReadonlyMap<number, TaskState>,
+  board: Pick<Board, 'states'>,
+  ids: Iterable<number>,
+): ReadonlyMap<number, TaskState> {
+  const next = new Map(states);
+  for (const id of ids) next.delete(id);
+  for (const state of board.states ?? []) next.set(state.task_id, state);
+  return next;
+}
+
+/**
+ * `map` with a read of the tasks `ids` (`GET /board?task_id=`). A named task the read does not
+ * bring is gone from the board (deleted, archived, out of the caller's sight), unless the kept
+ * copy is newer than the read (`since`: the kept versions when the read began). The other
+ * tasks stay as they are.
+ */
+export function replaceNamedTasks(map: TaskMap, read: readonly Task[], since: TaskMap, ids: Iterable<number>): TaskMap {
+  let next = mergeTasks(map, read);
+  const brought = new Set(read.map((task) => task.id));
+  for (const id of ids) {
+    if (brought.has(id)) continue;
+    const kept = next.get(id);
+    const before = since.get(id);
+    if (!kept || !before || kept.version > before.version) continue;
+    next = removeTask(next, id);
   }
-  return true;
+  return next;
+}
+
+/** The ids in groups of at most `size`: one read for each. */
+export function inGroups(ids: Iterable<number>, size = MAX_BOARD_TASK_IDS): number[][] {
+  const all = [...ids].sort((a, b) => a - b);
+  const groups: number[][] = [];
+  for (let at = 0; at < all.length; at += size) groups.push(all.slice(at, at + size));
+  return groups;
 }
 
 export function useBoard(
@@ -89,6 +121,12 @@ export function useBoard(
   current.current = tasks;
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   const reading = useRef(new Set<AbortController>());
+  /** The tasks named since the last read of named tasks began, and its timer. */
+  const named = useRef(new Set<number>());
+  const namedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** By task id, the newest read of it: an older read that ends later does not change its card. */
+  const newestRead = useRef(new Map<number, number>());
+  const readCount = useRef(0);
 
   const workspaceId = shared?.workspaceId ?? null;
   const api = shared?.api ?? null;
@@ -137,6 +175,57 @@ export function useBoard(
     [api, workspaceId, archived, readWaiting],
   );
 
+  /** Read these tasks again, with their card states (changes named them). */
+  const readTasks = useCallback(
+    (ids: number[]) => {
+      if (!api || !workspaceId || ids.length === 0) return;
+      const controller = new AbortController();
+      reading.current.add(controller);
+      const since = current.current;
+      const read = ++readCount.current;
+      for (const id of ids) newestRead.current.set(id, read);
+      /** The ids whose newest read is this one: it decides their cards. */
+      const own = () => {
+        const mine = ids.filter((id) => newestRead.current.get(id) === read);
+        for (const id of mine) newestRead.current.delete(id);
+        return new Set(mine);
+      };
+      api.board(workspaceId, { projectId, archived, taskIds: ids }, controller.signal).then(
+        (board) => {
+          reading.current.delete(controller);
+          if (controller.signal.aborted) return;
+          const mine = own();
+          const tasks = board.tasks.filter((task) => mine.has(task.id));
+          const states = (board.states ?? []).filter((state) => mine.has(state.task_id));
+          setTasks((map) => replaceNamedTasks(map, tasks, since, mine));
+          setStates((kept) => mergeNamedStates(kept, { states }, mine));
+          setAllowed((kept) => ({ ...kept, ...board.allowed }));
+        },
+        () => {
+          // A failed read: the next change or sync reads these tasks again.
+          reading.current.delete(controller);
+          own();
+        },
+      );
+      readWaiting(controller.signal);
+    },
+    [api, workspaceId, projectId, archived, readWaiting],
+  );
+
+  const readTasksSoon = useCallback(
+    (ids: Iterable<number>) => {
+      for (const id of ids) named.current.add(id);
+      if (namedTimer.current !== null || named.current.size === 0) return;
+      namedTimer.current = setTimeout(() => {
+        namedTimer.current = null;
+        const ids = named.current;
+        named.current = new Set();
+        for (const group of inGroups(ids)) readTasks(group);
+      }, BOARD_READ_DELAY_MS);
+    },
+    [readTasks],
+  );
+
   const readSoon = useCallback(
     (project: number) => {
       if (timers.current.has(project)) return;
@@ -155,9 +244,14 @@ export function useBoard(
   useEffect(() => {
     const pending = timers.current;
     const inFlight = reading.current;
+    const newest = newestRead.current;
     return () => {
       pending.forEach((timer) => clearTimeout(timer));
       pending.clear();
+      if (namedTimer.current !== null) clearTimeout(namedTimer.current);
+      namedTimer.current = null;
+      named.current = new Set();
+      newest.clear();
       inFlight.forEach((controller) => controller.abort());
       inFlight.clear();
     };
@@ -205,12 +299,13 @@ export function useBoard(
     if (change.workspace !== workspaceId || change.project === null) return;
     if (projectId !== null && change.project !== projectId) return;
     const what = readsOf(change);
-    let other = what.project !== null;
+    const ids: number[] = [];
     for (const [id, task] of what.tasks) {
       if (task.deleted) setTasks((map) => removeTask(map, id, task.version));
-      else other = true;
+      else ids.push(id);
     }
-    if (other && !changeKnown(what, current.current)) readSoon(change.project);
+    if (what.project !== null) readSoon(what.project);
+    else readTasksSoon(ids);
   });
 
   const apply = useCallback((written: Task[]) => setTasks((map) => mergeTasks(map, written)), []);

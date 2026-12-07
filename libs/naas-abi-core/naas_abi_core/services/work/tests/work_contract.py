@@ -342,6 +342,28 @@ class WorkContract:
         work.archive_task(running.id)
         assert work.board(WS, archived=True).states == (TaskState(running.id),)
 
+    def test_a_board_read_of_named_tasks_gives_them_alone_with_their_states(
+        self, work: Work, project: Project
+    ):
+        first = work.create_task(project.id, NewTask("Write the spec", stage="ready"))
+        waiting = work.create_task(project.id, NewTask("Build it", stage="ready"))
+        work.link_tasks(waiting.id, first.id)
+        work.move_task(waiting.id, "in_progress")
+        work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        whole = work.board(WS)
+        states = {s.task_id: s for s in whole.states}
+
+        named = work.board(WS, task_ids=[waiting.id, first.id, 999_999])
+        assert [t.id for t in named.tasks] == [first.id, waiting.id]
+        assert named.states == (states[first.id], states[waiting.id])
+        assert [
+            t.id
+            for t in work.board(
+                WS, stage="ready", task_ids=[first.id, waiting.id]
+            ).tasks
+        ] == [first.id]
+        assert work.board(WS, archived=True, task_ids=[first.id]).tasks == ()
+
     # Workflows
 
     def test_workflows_are_listed_copied_changed_made_default_and_deleted(

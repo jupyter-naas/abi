@@ -25,6 +25,7 @@ import {
   replaceTasks,
   rowOrder,
   runMark,
+  runsHere,
   shownWorkflows,
   stepInColumn,
   taskActions,
@@ -305,6 +306,10 @@ describe('needsYou', () => {
       kind: 'held',
       text: 'The edge limit of Review → In progress is reached.',
     });
+    expect(needsYou(task(1, { stage: 'in_progress' }), STANDARD, { state: held, allowed: ['StartRun'] })?.kind).toBe('held');
+    expect(needsYou(task(1, { stage: 'in_progress' }), STANDARD, { state: held, allowed: ['MoveTask'] })?.kind).toBe('held');
+    // A Viewer can lift nothing: it is not a reason for them.
+    expect(needsYou(task(1, { stage: 'in_progress' }), STANDARD, { state: held, allowed: ['GetTask'] })).toBeNull();
   });
 
   it("names the caller's agent that waits for the caller's answer first", () => {
@@ -558,6 +563,19 @@ describe('the List view rows', () => {
     expect(rowOrder(rows)).toEqual([1, 2, 3, 4]);
   });
 
+  it("gives a subtask row its own column, where a drop on it goes", () => {
+    const rows = listRows(columns, new Set());
+    const group = (id: number) => {
+      const row = rows.find((r) => r.kind === 'task' && r.task.id === id);
+      return row?.kind === 'task' ? row.group : null;
+    };
+    expect(group(1)).toBe('ready');
+    expect(group(3)).toBe('ready');
+    // #2 sits under #1 (in Ready), but it is in QA.
+    expect(group(2)).toBe('qa');
+    expect(group(4)).toBe('qa');
+  });
+
   it('folds a parent', () => {
     const rows = listRows(columns, new Set([1]));
     expect(rowOrder(rows)).toEqual([1, 4]);
@@ -603,5 +621,15 @@ describe("one project's read", () => {
     const before = map(task(1), task(2, { project_id: 2 }));
     expect([...replaceTasks(before, [], before, 1).keys()]).toEqual([2]);
     expect([...replaceTasks(before, [], before).keys()]).toEqual([]);
+  });
+});
+
+describe("a card's runs", () => {
+  it('are those of the column the task is in', () => {
+    const runs = [run('build', 'in_progress', 'working'), run('review', 'review', 'done')];
+    const shown = runsHere({ stage: 'review' }, { runs });
+    expect(shown.map((r) => r.agent)).toEqual(['review']);
+    expect(runsHere({ stage: 'qa' }, { runs })).toEqual([]);
+    expect(runsHere({ stage: 'qa' }, null)).toEqual([]);
   });
 });

@@ -111,6 +111,10 @@ describe('createWorkApi', () => {
     expect(fetchFn.mock.calls[0][0]).toBe('/api/work/workspaces/a%20b/board?project_id=3');
     await work.board('ws', { archived: true });
     expect(fetchFn.mock.calls[1][0]).toBe('/api/work/workspaces/ws/board?archived=true');
+    await work.board('ws', { projectId: 3, taskIds: [7, 9] });
+    expect(fetchFn.mock.calls[2][0]).toBe('/api/work/workspaces/ws/board?project_id=3&task_id=7&task_id=9');
+    await work.board('ws', { taskIds: [7] });
+    expect(fetchFn.mock.calls[3][0]).toBe('/api/work/workspaces/ws/board?task_id=7');
   });
 
   it('throws a conflict with the stored version', async () => {

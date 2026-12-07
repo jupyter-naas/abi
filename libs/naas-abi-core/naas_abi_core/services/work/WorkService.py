@@ -79,6 +79,7 @@ from naas_abi_core.services.work.workflows.adapters.workflow_codec import (
 )
 from naas_abi_core.services.work.workflows.domain import models as workflow_models
 from naas_abi_core.services.work.WorkPorts import (
+    MAX_BOARD_TASK_IDS,
     Board,
     Event,
     File,
@@ -413,8 +414,14 @@ class WorkService(ServiceBase):
         project_id: int | None = None,
         stage: str | None = None,
         archived: bool = False,
+        task_ids: Sequence[int] = (),
     ) -> Board:
         self._workspace_name(workspace_id)
+        named = tuple(dict.fromkeys(task_ids))
+        if len(named) > MAX_BOARD_TASK_IDS:
+            raise WorkInvalid(
+                f"A board read names {MAX_BOARD_TASK_IDS} tasks at most, not {len(named)}"
+            )
         if (
             project_id is not None
             and self._project_workspace(project_id) != workspace_id
@@ -422,7 +429,16 @@ class WorkService(ServiceBase):
             raise WorkNotFound(f"No project {project_id} in workspace {workspace_id}")
 
         async def read(work: WorkspaceWork) -> list[board_models.Task]:
-            tasks = await (work.board.archived() if archived else work.board.tasks())
+            if named:
+                # Only these tasks (their families), never the rest of their projects: a card read again after a
+                # change. A task of another workspace is read, then dropped below as one the caller may not list.
+                tasks = [
+                    t for t in await work.board.views(named) if t.archived == archived
+                ]
+            else:
+                tasks = await (
+                    work.board.archived() if archived else work.board.tasks()
+                )
             return [
                 t
                 for t in tasks
@@ -443,10 +459,16 @@ class WorkService(ServiceBase):
 
             async def read_states(work: WorkspaceWork) -> tuple[TaskState, ...]:
                 holds = await work.board.holds(seen)
-                after = await work.order.states(seen)
                 sessions: dict[int, list[run_models.Run]] = {}
-                for project in sorted({t.project_id for t in seen}):
-                    sessions |= await work.runs.project_sessions(project)
+                if named:
+                    # Each task's own links and runs: not its projects'.
+                    after = {t.id: await work.order.state(t) for t in seen}
+                    for t in seen:
+                        sessions[t.id] = await work.runs.sessions(t.id)
+                else:
+                    after = await work.order.states(seen)
+                    for project in sorted({t.project_id for t in seen}):
+                        sessions |= await work.runs.project_sessions(project)
                 return tuple(
                     _state(t, holds.get(t.id), after.get(t.id), sessions.get(t.id, ()))
                     for t in seen

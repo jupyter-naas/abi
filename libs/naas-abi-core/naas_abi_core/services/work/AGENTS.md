@@ -442,8 +442,14 @@ ids count per project.
   order: `held` (why the service no longer starts its agents by itself: its `hold_reason`, read with the workflows as
   saved now), `after` (the tasks it comes after that have not landed) with `after_hold` (what they hold back now: its
   build, `starts`, or its landing, `lands`), and `runs` (the newest run of each agent of the column the task is in,
-  newest first). The runs are read once per project (`project_sessions`), not per task. An archived board gives empty
-  states and reads no runs. The state is what a card shows; the task panel reads the whole task.
+  newest first; no time tells a run of this stay in the column from a run of an earlier stay there). The runs are read
+  once per project (`project_sessions`), not per task. An archived board gives empty states and reads no runs. The
+  state is what a card shows; the task panel reads the whole task.
+- **A board read of named tasks.** `Work.board(task_ids=...)` (at most `MAX_BOARD_TASK_IDS`, 100) gives only those
+  tasks, within the other filters, in id order, with their states: each task's family is read
+  (`TaskRepository.of_family`: the owner, then its subtasks by the indexed `parent_id`), and each task's links
+  (`TaskOrder.state`) and runs (`RunService.sessions`), never the rest of its projects. A task that does not exist, or
+  that the caller may not list, is left out. The live board reads its cards again this way after a change.
 - **A family change is done once committed.** After the parent's CAS, each subtask is settled and each old body and
   reservation cleaned on its own; a conflict there (a subtask saved from its committed state) is left to the sweep.
   A subtask whose earlier family change is committed but not settled is staged from that change's state.

@@ -11,7 +11,8 @@ Paths (under ``/api/work``):
 
 * ``/workspaces/{workspace_id}/projects`` (list, create), ``/projects/{project_id}``
   (read, change, delete) and ``/projects/{project_id}/tasks`` (create a task);
-* ``/workspaces/{workspace_id}/board`` (``project_id``, ``stage``, ``archived``);
+* ``/workspaces/{workspace_id}/board`` (``project_id``, ``stage``, ``archived``,
+  ``task_id``);
 * ``/tasks/{task_id}`` (read, change, delete), with ``/notes``, ``/files`` (and
   ``/files/{file_id}``), ``/links`` (and ``/links/{other_id}``), ``/history``,
   ``/runs`` (and ``/runs/{run_id}/stop``, ``/runs/{run_id}/events``), ``/move``,
@@ -75,7 +76,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Callable
-from typing import Any, TypeVar
+from typing import Annotated, Any, TypeVar
 
 from fastapi import (
     APIRouter,
@@ -172,6 +173,7 @@ from naas_abi_core.services.work.workflows.domain.recipes import (
     recipe_options,
 )
 from naas_abi_core.services.work.WorkPorts import (
+    MAX_BOARD_TASK_IDS,
     NewProject,
     NewTask,
     Project,
@@ -187,6 +189,7 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkUnavailable,
     WorkUnknown,
 )
+from pydantic import Field
 
 FEATURE = "work"
 AGENT_SESSION = "agent_session"
@@ -573,12 +576,18 @@ async def board(
     project_id: int | None = Query(default=None, ge=1, le=MAX_ID),
     stage: str | None = Query(default=None, min_length=1, max_length=SHORT),
     archived: bool = False,
+    task_id: list[Annotated[int, Field(ge=1, le=MAX_ID)]] = Query(
+        default=[],
+        max_length=MAX_BOARD_TASK_IDS,
+        description="Only these tasks, read with their parents and subtasks: not the whole projects",
+    ),
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> BoardResponse:
-    """The tasks the caller may see: of one project, in one stage, archived ones."""
+    """The tasks the caller may see: of one project, in one stage, archived ones, or only
+    the tasks named (``task_id``, repeated), as the live board reads them after a change."""
     await _require_feature(user, workspace_id)
-    found = await _call(service.board, workspace_id, project_id, stage, archived)
+    found = await _call(service.board, workspace_id, project_id, stage, archived, tuple(task_id))
     projects = {t.project_id for t in found.tasks}
     if project_id is not None:
         projects.add(project_id)

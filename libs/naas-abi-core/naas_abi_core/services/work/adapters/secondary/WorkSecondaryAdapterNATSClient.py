@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import builtins
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, NoReturn, Self, TypeVar
 
 from google.protobuf.message import DecodeError, Message
@@ -364,12 +364,14 @@ class WorkSecondaryAdapterNATSClient(Work):
         project_id: int | None = None,
         stage: str | None = None,
         archived: bool = False,
+        task_ids: Sequence[int] = (),
     ) -> Board:
         request = pb.BoardRequest(
             workspace_id=workspace_id,
             project_id=project_id,
             stage=stage,
             archived=archived,
+            task_ids=list(task_ids),
         )
         response = self._call("board", request, pb.BoardResponse)
         return Board(

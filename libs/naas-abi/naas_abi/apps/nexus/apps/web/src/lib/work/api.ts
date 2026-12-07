@@ -177,6 +177,9 @@ export function errorMessage(error: unknown): string {
   return 'Work could not be reached. Check your connection.';
 }
 
+/** A board read that names tasks (`taskIds`) names this many at most (the route's limit). */
+export const MAX_BOARD_TASK_IDS = 100;
+
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 type QueryValue = string | number | boolean | null | undefined;
@@ -239,13 +242,20 @@ export function createWorkApi(fetchFn: FetchFn) {
     // the board
     board: (
       workspaceId: string,
-      params: { projectId?: number | null; stage?: string | null; archived?: boolean } = {},
+      params: {
+        projectId?: number | null;
+        stage?: string | null;
+        archived?: boolean;
+        /** Only these tasks (at most `MAX_BOARD_TASK_IDS`), not the whole projects: cards read again after a change. */
+        taskIds?: readonly number[];
+      } = {},
       signal?: AbortSignal,
-    ) =>
-      c.get<Board>(
-        `${ws(workspaceId)}/board${query({ project_id: params.projectId, stage: params.stage, archived: params.archived || undefined })}`,
-        signal,
-      ),
+    ) => {
+      const search = query({ project_id: params.projectId, stage: params.stage, archived: params.archived || undefined });
+      const named = (params.taskIds ?? []).map((id) => `task_id=${seg(id)}`).join('&');
+      const tail = named ? (search ? `${search}&${named}` : `?${named}`) : search;
+      return c.get<Board>(`${ws(workspaceId)}/board${tail}`, signal);
+    },
     // a task
     task: (taskId: number, signal?: AbortSignal) => c.get<TaskDetail>(task(taskId), signal),
     updateTask: (taskId: number, changes: TaskChanges) => c.patch<Task>(task(taskId), changes),
