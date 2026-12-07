@@ -17,6 +17,9 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
+import { toast } from '@/components/ui/toast';
+import { useSuperadminAccess } from '@/hooks/use-superadmin-access';
+import { usePermissionCache } from '@/lib/permission-cache';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { getApiUrl } from '@/lib/config';
 import { fetchCurrentBackgroundImage } from '@/lib/home-background';
@@ -35,6 +38,8 @@ import { BackgroundImageEditor, type WallpaperControl } from '../../home/compone
 import { resolveDeskImageUrl } from '../../home/home-desk';
 import { WorkspaceConfiguration } from './workspace-configuration';
 import { organizationChoices } from './organization-choices';
+import { MoveOrganizationDialog } from './move-organization-dialog';
+import { moveTargets, refreshAfterMove, type MoveChoice } from './organization-move';
 import { organizationColors } from './organization-colors';
 import { WorkspaceGroupSelect } from '@/app/organizations/[orgId]/settings/workspaces/workspace-group-select';
 import '@/app/account/profile/profile.css';
@@ -147,6 +152,11 @@ export default function GeneralSettingsPage() {
   useEffect(() => {
     if (organizations.length === 0) void fetchOrganizations();
   }, [organizations.length, fetchOrganizations]);
+  // Moving the workspace to another organization (#1860): the organizations the caller may
+  // move it to; none keeps the field read-only.
+  const platformAdmin = useSuperadminAccess() === 'authorized';
+  const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
+  const [moveTo, setMoveTo] = useState<MoveChoice | null>(null);
 
   const ownGroup = workspace?.group ?? '';
   useEffect(() => {
@@ -311,6 +321,30 @@ export default function GeneralSettingsPage() {
     setCustomColor(DEFAULT_THEME.primaryColor);
   };
 
+  // The Organization field: the workspace's own and, for who may move it, where it may go.
+  const ownChoices = organizationChoices(organizations, workspace);
+  const moveTargetChoices = moveTargets(organizations, workspace, platformAdmin);
+  const organizationFieldChoices =
+    moveTargetChoices.length === 0
+      ? ownChoices
+      : [
+          ...ownChoices.filter((choice) => choice.id === (workspace.organizationId ?? '')),
+          ...moveTargetChoices,
+        ].sort((a, b) => a.label.localeCompare(b.label));
+  const ownOrganization = ownChoices.find((choice) => choice.id === (workspace.organizationId ?? '')) ?? {
+    id: '',
+    label: 'No organization',
+  };
+  const handleMoved = async (to: MoveChoice) => {
+    await refreshAfterMove({
+      fetchWorkspaces,
+      fetchOrganizations,
+      invalidatePermissions: () => usePermissionCache.getState().invalidate(),
+    });
+    setMoveTo(null);
+    toast({ tone: 'success', title: `${workspace.name} moved to ${to.label}` });
+  };
+
   const selectedRing = 'ring-2 ring-foreground ring-offset-2 ring-offset-background';
   const isCustomColor = !colorChoices.some((c) => c.value === theme.primaryColor);
 
@@ -450,8 +484,9 @@ export default function GeneralSettingsPage() {
               className="account-profile-field-input"
             />
           </div>
-          {/* The organization the workspace belongs to, before its group. Moving a workspace to
-              another organization is not offered yet: the field shows it, read-only. */}
+          {/* The organization the workspace belongs to, before its group. Choosing another one
+              asks to move the workspace there (a confirmation reads what the move changes);
+              read-only for a caller who may move it nowhere. */}
           <div className="account-profile-field" data-workspace-organization="">
             <label className="account-profile-field-label" htmlFor="workspace-organization">
               Organization
@@ -459,18 +494,22 @@ export default function GeneralSettingsPage() {
             <select
               id="workspace-organization"
               value={workspace.organizationId ?? ''}
-              disabled
+              disabled={moveTargetChoices.length === 0}
+              onChange={(event) => {
+                const target = moveTargetChoices.find((choice) => choice.id === event.target.value);
+                if (target) setMoveTo(target);
+              }}
               className="account-profile-field-input"
             >
-              {organizationChoices(organizations, workspace).map((org) => (
+              {organizationFieldChoices.map((org) => (
                 <option key={org.id} value={org.id}>
                   {org.label}
                 </option>
               ))}
             </select>
-            {organizations.length > 1 ? (
+            {moveTargetChoices.length > 0 ? (
               <p className="account-profile-field-hint">
-                Moving a workspace to another organization is not available yet.
+                Choose another organization to move this workspace there.
               </p>
             ) : null}
           </div>
@@ -632,6 +671,15 @@ export default function GeneralSettingsPage() {
       </Card>
 
       {canEdit && workspace && <WorkspaceConfiguration workspaceId={workspace.id} />}
+
+      <MoveOrganizationDialog
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        from={ownOrganization}
+        to={moveTo}
+        onCancel={() => setMoveTo(null)}
+        onMoved={handleMoved}
+      />
     </div>
   );
 }
