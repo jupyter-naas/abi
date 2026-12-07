@@ -738,6 +738,11 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
      scope `workspace` or `project` needs `UpdateSandboxPolicy` on that
      level's document too; a sandbox in no project has no `project` scope
      (`INVALID_REQUEST`).
+   - **Where.** An answer made in a call whose container is an organisation,
+     a workspace or a project (`CallContext.container`) answers only a
+     request of a sandbox in it: else `AccessRequestNotFoundError` (404), as
+     a request that does not exist. A call with no container answers any.
+     Nexus answers in the workspace's container that its route names.
    - A request that is not `pending`: `ACCESS_REQUEST_NOT_OPEN` (409). Two
      answers at once: one wins (compare-and-set), the other gets 409.
    - **An approval checks the floor again** (a block saved since: 422, the

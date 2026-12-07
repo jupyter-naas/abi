@@ -162,6 +162,55 @@ describe('reduceSession', () => {
     expect(items(view)[0]).toMatchObject({ truncated: true });
   });
 
+  it('shows an access request until its answer, across turns and a stop', () => {
+    fresh();
+    const start = ev('turn_start', { turn_id: 't1' });
+    const request = ev(
+      'access_request',
+      {
+        request_id: 'ar_1',
+        host: 'api.example.com',
+        port: 443,
+        binary: '/usr/bin/curl',
+        rule: { name: 'allow_api', host: 'api.example.com', port: 443, protocol: 'rest', access: 'read-write', binaries: ['/usr/bin/curl'] },
+        container: 'abi:nexus:workspace/w1',
+        sandbox: 'sb-1',
+      },
+      null,
+    );
+    let view = reduceEvents(emptyView(), [
+      start,
+      request,
+      ev('turn_end', { turn_id: 't1', stop_reason: 'end_turn' }),
+      ev('status', { state: 'stopped', detail: null }, null),
+    ]);
+    const open = view.requests.ar_1;
+    expect(open.kind).toBe('access');
+    expect(open.kind === 'access' && [open.host, open.port, open.binary, open.rule.access]).toEqual([
+      'api.example.com',
+      443,
+      '/usr/bin/curl',
+      'read-write',
+    ]);
+    expect(view.openRequests).toEqual(['ar_1']);
+    expect(open.closed).toBe(false);
+
+    view = reduceSession(view, ev('access_answer', { request_id: 'ar_1', outcome: 'approved', scope: 'workspace', by: 'p1' }, null));
+    const answered = view.requests.ar_1;
+    expect(answered.kind === 'access' && answered.answer).toEqual({ outcome: 'approved', scope: 'workspace', by: 'p1' });
+    expect(openRequests(view)).toEqual([]);
+  });
+
+  it('closes an open access request with the session', () => {
+    fresh();
+    const view = reduceEvents(emptyView(), [
+      ev('access_request', { request_id: 'ar_2', host: 'x.example.com', port: 443, binary: '/usr/bin/curl', rule: {} }, null),
+      ev('status', { state: 'closed', detail: null }, null),
+    ]);
+    expect(view.requests.ar_2.closed).toBe(true);
+    expect(view.openRequests).toEqual([]);
+  });
+
   it('closes the open requests when the session stops', () => {
     fresh();
     const view = reduceEvents(emptyView(), [

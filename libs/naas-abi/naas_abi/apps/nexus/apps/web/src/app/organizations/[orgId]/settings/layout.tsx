@@ -12,11 +12,13 @@ import { organizationContainer } from '@/components/access/access-scope';
 import { useIamAccess } from '@/lib/iam-admin/use-access';
 import { readOrganization } from '@/lib/organization-resource';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
+import { useSandboxPolicyOffered } from '@/hooks/use-sandbox-policy-offered';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
 import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
 import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import { SettingsNoAccess } from '@/components/settings/settings-no-access';
 import {
+  isOrgAdminRole,
   orgSectionRedirect,
   orgSettingsAccess,
   orgSettingsIndexPath,
@@ -65,6 +67,8 @@ export default function OrganizationSettingsLayout({
   const analyticsScope = listReady && orgId ? { kind: 'organization' as const, orgId } : null;
   const analyticsEntry = useAnalyticsAccess(analyticsScope);
   const readsAnalytics = analyticsEntry.access?.can_read === true;
+  // Access › Sandbox policy is listed when the organization offers agent sessions.
+  const sandboxPolicyOffered = useSandboxPolicyOffered(orgId, listReady && isOrgAdminRole(viewerRole));
   const visibleNav = useMemo(
     () =>
       orgSettingsNavForRole(viewerRole, {
@@ -72,8 +76,19 @@ export default function OrganizationSettingsLayout({
         readsAnalytics,
         accessKnown: listReady && !!orgId && !accessLoading,
         analyticsKnown: !!analyticsScope && analyticsEntry.status !== 'checking',
+        offered: { agent_session: sandboxPolicyOffered },
       }),
-    [viewerRole, access, readsAnalytics, listReady, orgId, accessLoading, analyticsScope, analyticsEntry.status]
+    [
+      viewerRole,
+      access,
+      readsAnalytics,
+      listReady,
+      orgId,
+      accessLoading,
+      analyticsScope,
+      analyticsEntry.status,
+      sandboxPolicyOffered,
+    ]
   );
   const navOrganization = useMemo(() => ({ id: orgId, items: visibleNav }), [orgId, visibleNav]);
   const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization, mobile: isMobile });

@@ -817,6 +817,21 @@ def test_an_unknown_scope_or_request_is_refused(world):
             world.service.answer_access("s-other", request.id, approve=True)
 
 
+def test_an_answer_made_in_another_container_finds_no_request(world):
+    """A call made in a workspace (or a project) answers only the requests of
+    its sandboxes: a caller that checked a rule of that workspace (Nexus: the
+    feature) never answers one of another workspace."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    for elsewhere in (world.ws_2, world.project):
+        with world.call(world.admin, elsewhere), pytest.raises(ResourceNotFoundError):
+            world.service.answer_access(session.id, request.id, approve=False)
+    assert world.requests.get(request.id).state == PENDING
+    with world.call(world.admin, world.org):
+        rejected = world.service.answer_access(session.id, request.id, approve=False)
+    assert rejected.state == REJECTED
+
+
 # -- who answers ------------------------------------------------------------------------
 
 

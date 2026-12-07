@@ -600,6 +600,21 @@
   text-decoration: underline;
 }
 
+/* An access request's facts: host, process, rule. */
+.agent-session-card-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px var(--space-3);
+  font-size: var(--font-size-xs);
+}
+.agent-session-card-facts dt {
+  color: var(--muted-foreground-hex);
+}
+.agent-session-card-facts dd {
+  color: var(--foreground-hex);
+  overflow-wrap: anywhere;
+}
+
 .agent-session-card-note,
 .agent-session-card-answer {
   font-size: var(--font-size-xs);
