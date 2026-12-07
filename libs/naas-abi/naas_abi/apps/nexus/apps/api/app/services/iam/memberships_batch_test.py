@@ -141,10 +141,18 @@ async def _counts(world: World) -> dict[str, int]:
 
 
 def _cold_records(world: World) -> None:
-    """Drop the principal, attachment and policy records IAM keeps (#1833), not
-    the subjects: the next read reads its records from the store."""
+    """Drop the principal, attachment and policy records and the group memberships
+    IAM keeps (#1833, #1850), not the subjects: the next read reads them from the
+    store."""
     iam = world.nexus.iam
-    for cache in (iam._principals, iam._attachments, iam._policies):
+    for cache in (
+        iam._principals,
+        iam._attachments,
+        iam._policies,
+        iam._group_members,
+        iam._member_groups,
+        iam._container_groups,
+    ):
         cache.clear()
 
 
@@ -214,6 +222,7 @@ async def test_a_workspace_list_names_its_people_in_one_principal_read(tmp_path)
             for user in world.users:
                 await MEMBERSHIPS.grant(user, "member", world.workspaces[0])
             await MEMBERSHIPS.members(world.workspaces[0])
+            _cold_records(world)  # what a list reads, not what IAM keeps
             with world.statements() as seen:
                 listed = await MEMBERSHIPS.members(world.workspaces[0])
             assert {m.user_id for m in listed} == set(world.users)
@@ -243,4 +252,33 @@ async def test_a_list_read_again_reads_no_record_from_the_store(tmp_path):
             assert again == before, name
             flat = [" ".join(s.split()) for s in seen]
             read = [s for s in flat if any(r in s for r in records) or "FROM iam_policies" in s]
+            assert read == [], (name, read)
+
+
+# Who is in which group: a group's members, a member's groups (both from
+# ``iam_group_members``) and a container's membership groups.
+MEMBERSHIP_SQL = ("FROM iam_group_members", "iam_principals.membership_of =")
+
+
+async def test_a_list_read_again_reads_no_membership_from_the_store(tmp_path):
+    """IAM keeps who is in which group (#1850): a people list read again within the
+    revision check reads no group member, no member's groups and no container's
+    membership groups from the store."""
+    with _world(tmp_path, workspaces=3, people=12) as world:
+        await _populate(world)
+        principals = [world.nexus.principal(u) for u in world.users]
+        first = world.workspaces[0]
+        calls = {
+            "members": lambda: MEMBERSHIPS.members(first),
+            "members-of": lambda: MEMBERSHIPS.members_of([world.org, *world.workspaces]),
+            "directory": lambda: MEMBERSHIPS.org_directory(world.org_id),
+            "roles-at": lambda: MEMBERSHIPS.roles_at(first, principals),
+        }
+        for name, call in calls.items():
+            before = await call()
+            with world.statements() as seen:
+                again = await call()
+            assert again == before, name
+            flat = [" ".join(s.split()) for s in seen]
+            read = [s for s in flat if any(r in s for r in MEMBERSHIP_SQL)]
             assert read == [], (name, read)
