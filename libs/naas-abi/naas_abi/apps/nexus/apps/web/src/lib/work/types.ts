@@ -133,8 +133,12 @@ export interface Note {
   kind: string;
   body: string;
   created_at: string;
+  /** Who did it: a person's IAM principal id, or a service account's id. */
   by_id: string | null;
+  /** The person's name now; null for a person the reader may not see (one who left). */
   by_name: string | null;
+  /** The reader did it. */
+  by_you: boolean;
 }
 
 export interface TaskFile {
@@ -163,8 +167,12 @@ export interface TaskEvent {
   kind: string;
   author: string;
   at: string;
+  /** Who did it: a person's IAM principal id, or a service account's id. */
   by_id: string | null;
+  /** The person's name now; null for a person the reader may not see (one who left). */
   by_name: string | null;
+  /** The reader did it. */
+  by_you: boolean;
   source: string | null;
   target: string | null;
   field: string | null;

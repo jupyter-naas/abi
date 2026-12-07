@@ -41,12 +41,12 @@ const DEFINITION = {
 
 const map = (...tasks: Task[]): TaskMap => new Map(tasks.map((t) => [t.id, t]));
 
-function event(by_name: string | null): TaskEvent {
-  return { id: 'e', task_id: 1, kind: 'moved', author: '', at: '', by_id: null, by_name, source: null, target: null, field: null } as TaskEvent;
+function event(by_name: string | null, extra: Partial<TaskEvent> = {}): TaskEvent {
+  return { id: 'e', task_id: 1, kind: 'moved', author: '', at: '', by_id: null, by_name, by_you: false, source: null, target: null, field: null, ...extra } as TaskEvent;
 }
 
-function detail(t: Task, by: string | null = 'Ada'): TaskDetail {
-  return { task: t, notes: [], files: [], links: [], history: [event(by)], runs: [] };
+function detail(t: Task, by: string | null = 'Ada', extra: Partial<TaskEvent> = {}): TaskDetail {
+  return { task: t, notes: [], files: [], links: [], history: [event(by, extra)], runs: [] };
 }
 
 const conflict = () => new WorkApiError('conflict', 409, 'changed', { code: 'CONFLICT', version: 2 });
@@ -147,6 +147,13 @@ describe('moveRefusal', () => {
     expect(moveRefusal(conflict(), task(1), detail(task(1, { stage: 'gone' })), null).detail).toBe(
       'That change was kept: the task is in gone. Your move was not made.',
     );
+  });
+
+  it('says "you" for the reader\'s own change, and never names a person by their id', () => {
+    const mine = detail(task(1, { stage: 'review' }), null, { by_id: 'usr_a', by_you: true });
+    expect(moveRefusal(conflict(), task(1), mine, DEFINITION).title).toBe('#1 changed by you before your move');
+    const unseen = detail(task(1, { stage: 'review' }), 'usr_a', { by_id: 'usr_a' });
+    expect(moveRefusal(conflict(), task(1), unseen, DEFINITION).title).toBe('#1 changed before your move');
   });
 
   it('gives the reason of any other refusal', () => {

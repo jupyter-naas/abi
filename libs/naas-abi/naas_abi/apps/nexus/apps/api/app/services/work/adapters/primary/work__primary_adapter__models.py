@@ -182,8 +182,12 @@ class NoteResponse(_Response):
     kind: str
     body: str
     created_at: datetime
-    by_id: str | None
-    by_name: str | None
+    by_id: str | None = Field(description="Who did it: a Nexus user's id, or a service account's.")
+    by_name: str | None = Field(
+        description="Their name as Nexus names them now; null for a person the caller may not "
+        "see (one who left, one of another workspace)."
+    )
+    by_you: bool = Field(default=False, description="Whether the caller did it.")
 
 
 class FileResponse(_Response):
@@ -213,8 +217,12 @@ class EventResponse(_Response):
     kind: str
     author: str
     at: datetime
-    by_id: str | None
-    by_name: str | None
+    by_id: str | None = Field(description="Who did it: a Nexus user's id, or a service account's.")
+    by_name: str | None = Field(
+        description="Their name as Nexus names them now; null for a person the caller may not "
+        "see (one who left, one of another workspace)."
+    )
+    by_you: bool = Field(default=False, description="Whether the caller did it.")
     source: str | None
     target: str | None
     field: str | None

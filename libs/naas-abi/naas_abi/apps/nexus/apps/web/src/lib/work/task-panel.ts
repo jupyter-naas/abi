@@ -116,12 +116,22 @@ export function agentLabel(definition: WorkflowDefinition | null | undefined, ag
   return agentId;
 }
 
-/** Who wrote a note or made a change: the person, "Work", or the agent of the workflow. */
+/** The name the route gave for who did it, or null: an id given as the name is not a name. */
+export function personName(item: Pick<Note | TaskEvent, 'by_name' | 'by_id'>): string | null {
+  return item.by_name && item.by_name !== item.by_id ? item.by_name : null;
+}
+
+/**
+ * Who wrote a note or made a change: "You", the person, "A person" (one the reader may not see),
+ * "Work", or the agent of the workflow. Never a principal id.
+ */
 export function authorLabel(
-  item: Pick<Note | TaskEvent, 'author' | 'by_name' | 'by_id'>,
+  item: Pick<Note | TaskEvent, 'author' | 'by_name' | 'by_id' | 'by_you'>,
   definition: WorkflowDefinition | null | undefined,
 ): string {
-  if (item.by_name) return item.by_name;
+  if (item.by_you) return 'You';
+  const name = personName(item);
+  if (name) return name;
   if (item.author === 'you') return item.by_id ? 'A person' : 'Someone';
   if (item.author === 'work') return 'Work';
   return agentLabel(definition, item.author);

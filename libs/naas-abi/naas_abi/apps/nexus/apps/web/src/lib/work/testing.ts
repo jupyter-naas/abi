@@ -120,6 +120,7 @@ export function fakeNote(id: number, extra: Partial<Note> = {}): Note {
     created_at: '2026-12-01T10:00:00Z',
     by_id: 'u1',
     by_name: 'Ada',
+    by_you: false,
     ...extra,
   };
 }
@@ -133,6 +134,7 @@ export function fakeEvent(id: string, extra: Partial<TaskEvent> = {}): TaskEvent
     at: '2026-12-01T10:00:00Z',
     by_id: 'u1',
     by_name: 'Ada',
+    by_you: false,
     source: 'incoming',
     target: 'scoping',
     field: null,

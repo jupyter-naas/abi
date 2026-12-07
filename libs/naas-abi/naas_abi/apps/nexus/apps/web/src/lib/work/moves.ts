@@ -9,6 +9,7 @@
  */
 import { WorkApiError, errorMessage, isWorkError, type WorkApi } from './api';
 import { columnOf, rankAt, type TaskMap } from './board-model';
+import { personName } from './task-panel';
 import type { Task, TaskDetail, WorkflowDefinition } from './types';
 
 export interface PendingMove {
@@ -76,8 +77,8 @@ export function moveRefusal(
   if (isWorkError(error, 'conflict')) {
     if (!current) return { title: `#${task.id} changed since you read it`, detail: 'Your move was not made.' };
     const where = columnOf(definition, current.task.stage)?.label ?? current.task.stage;
-    const last = [...current.history].reverse().find((event) => event.by_name);
-    const by = last?.by_name ? ` by ${last.by_name}` : '';
+    const last = [...current.history].reverse().find((event) => event.by_you || personName(event));
+    const by = last ? ` by ${last.by_you ? 'you' : personName(last)}` : '';
     return {
       title: `#${task.id} changed${by} before your move`,
       detail: `That change was kept: the task is in ${where}. Your move was not made.`,

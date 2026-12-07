@@ -51,6 +51,10 @@ Each read of a project, a task or a workflow gives the caller's ``work:`` action
 not name. The board gives them by project; a write's answer gives a task's as null
 (keep the ones read last).
 
+The notes and the history name each person (``by_name``) as Nexus names them now, for
+the people of the task's workspace; anyone else has a null name
+(``work__primary_adapter__people``).
+
 Each write records one change in the workspace's activity (``work_project``,
 ``work_task`` as ``<project id>/<task id>``, ``work_workflow``); recording never
 fails a write.
@@ -149,6 +153,11 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     WorkflowList,
     WorkflowOptionsResponse,
     WorkflowResponse,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__people import (  # noqa: E501
+    PeopleNames,
+    get_people_names,
+    named,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
     WORK_PROJECT,
@@ -674,12 +683,23 @@ async def get_task(
     task_id: int = TaskId,
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
+    people: PeopleNames = Depends(get_people_names),
 ) -> TaskDetailResponse:
-    """The task panel: the task, its notes, files, links, history and runs."""
+    """The task panel: the task, its notes, files, links, history and runs; each person
+    of the notes and the history named (``work__primary_adapter__people``)."""
     detail = await _task(service, user, task_id)
     found = TaskDetailResponse.model_validate(detail)
-    (task,) = await _tasks_out(user, detail.task.workspace_id, [detail.task])
-    return found.model_copy(update={"task": task})
+    workspace_id = detail.task.workspace_id
+    (task,) = await _tasks_out(user, workspace_id, [detail.task])
+    ids = [n.by_id for n in found.notes] + [e.by_id for e in found.history]
+    names = await people(user, workspace_id, ids)
+    return found.model_copy(
+        update={
+            "task": task,
+            "notes": named(found.notes, names),
+            "history": named(found.history, names),
+        }
+    )
 
 
 @router.patch(
@@ -802,9 +822,12 @@ async def list_notes(
     task_id: int = TaskId,
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
+    people: PeopleNames = Depends(get_people_names),
 ) -> NoteList:
     detail = await _task(service, user, task_id)
-    return NoteList(items=[NoteResponse.model_validate(n) for n in detail.notes])
+    notes = [NoteResponse.model_validate(n) for n in detail.notes]
+    names = await people(user, detail.task.workspace_id, [n.by_id for n in notes])
+    return NoteList(items=named(notes, names))
 
 
 @router.post(
@@ -818,11 +841,15 @@ async def add_note(
     task_id: int = TaskId,
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
+    people: PeopleNames = Depends(get_people_names),
 ) -> NoteResponse:
     detail = await _task(service, user, task_id)
     note = await _call(service.add_note, task_id, body.body)
     await _task_changed(detail.task, "updated", "Added a note")
-    return NoteResponse.model_validate(note)
+    found = NoteResponse.model_validate(note)
+    names = await people(user, detail.task.workspace_id, [found.by_id])
+    (found,) = named([found], names)
+    return found
 
 
 # files
@@ -984,9 +1011,12 @@ async def history(
     task_id: int = TaskId,
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
+    people: PeopleNames = Depends(get_people_names),
 ) -> EventList:
     detail = await _task(service, user, task_id)
-    return EventList(items=[EventResponse.model_validate(e) for e in detail.history])
+    events = [EventResponse.model_validate(e) for e in detail.history]
+    names = await people(user, detail.task.workspace_id, [e.by_id for e in events])
+    return EventList(items=named(events, names))
 
 
 # runs

@@ -15,6 +15,7 @@ import {
   MAX_FILE_BYTES,
   notesInOrder,
   panelActions,
+  personName,
   runsSummary,
   workspaceTasks,
 } from './task-panel';
@@ -97,9 +98,30 @@ describe('the column', () => {
 describe('who did it', () => {
   it('names the person, Work, or the agent', () => {
     expect(authorLabel(fakeNote(1), FAKE_DEFINITION)).toBe('Ada');
+    expect(authorLabel(fakeEvent('a'), FAKE_DEFINITION)).toBe('Ada');
     expect(authorLabel(fakeNote(1, { author: 'work', by_id: null, by_name: null }), FAKE_DEFINITION)).toBe('Work');
     expect(authorLabel(fakeNote(1, { author: 'review', by_id: null, by_name: null }), FAKE_DEFINITION)).toBe('Reviewer');
     expect(authorLabel(fakeNote(1, { author: 'gone', by_id: null, by_name: null }), FAKE_DEFINITION)).toBe('gone');
+  });
+
+  it('says "You" for the reader\'s own lines', () => {
+    expect(authorLabel(fakeNote(1, { by_you: true }), FAKE_DEFINITION)).toBe('You');
+    expect(authorLabel(fakeEvent('a', { by_you: true, by_name: null }), FAKE_DEFINITION)).toBe('You');
+  });
+
+  it('never shows a principal id as a name', () => {
+    const id = 'usr_01m99905m8j25p629teqnsa0cj';
+    expect(authorLabel(fakeEvent('a', { by_id: id, by_name: id }), FAKE_DEFINITION)).toBe('A person');
+    expect(authorLabel(fakeNote(1, { by_id: id, by_name: id }), FAKE_DEFINITION)).toBe('A person');
+    expect(authorLabel(fakeNote(1, { by_id: id, by_name: null }), FAKE_DEFINITION)).toBe('A person');
+    expect(authorLabel(fakeNote(1, { by_id: null, by_name: null }), FAKE_DEFINITION)).toBe('Someone');
+    expect(personName(fakeEvent('a', { by_id: id, by_name: id }))).toBeNull();
+    expect(personName(fakeEvent('a'))).toBe('Ada');
+  });
+
+  it('keeps the agent and Work when their id is given as their name', () => {
+    expect(authorLabel(fakeNote(1, { author: 'work', by_id: 'work', by_name: 'work' }), FAKE_DEFINITION)).toBe('Work');
+    expect(authorLabel(fakeEvent('a', { author: 'review', by_id: 'work', by_name: 'work' }), FAKE_DEFINITION)).toBe('Reviewer');
   });
 
   it('says what a line of the history did, with the column labels', () => {
