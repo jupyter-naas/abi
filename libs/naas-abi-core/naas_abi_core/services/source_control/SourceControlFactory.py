@@ -30,6 +30,29 @@ class SourceControlFactory:
         )
 
     @staticmethod
+    def SourceControlServiceGitLab(
+        *,
+        token: str,
+        api_url: str = "https://gitlab.com/api/v4",
+        group: str = "",
+        repo_tokens: bool = False,
+        timeout: int = 30,
+    ) -> SourceControlService:
+        from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
+            GitLabAdapter,
+        )
+
+        return SourceControlService(
+            GitLabAdapter(
+                api_url=api_url,
+                token=token,
+                group=group,
+                repo_tokens=repo_tokens,
+                timeout=timeout,
+            )
+        )
+
+    @staticmethod
     def SourceControlServiceInMemory() -> SourceControlService:
         return SourceControlService(InMemoryAdapter())
 

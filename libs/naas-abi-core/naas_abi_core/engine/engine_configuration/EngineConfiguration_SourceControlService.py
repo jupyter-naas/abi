@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
     GenericLoader,
@@ -14,7 +15,14 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 
 class SourceControlAdapterForgejoConfiguration(BaseModel):
@@ -24,6 +32,72 @@ class SourceControlAdapterForgejoConfiguration(BaseModel):
     admin_token: str  # "{{ secret.FORGEJO_ADMIN_TOKEN }}"
     organization: str = ""
     timeout: int = 30
+
+
+class SourceControlAdapterGitLabConfiguration(BaseModel):
+    """GitLab (gitlab.com or self-managed) over its REST API (v4), as one bot.
+
+    source_control_adapter:
+      adapter: "gitlab"
+      config:
+        api_url: "https://gitlab.com/api/v4"   # self-managed: https://<host>/api/v4
+        token: "{{ secret.GITLAB_TOKEN }}"     # scope api: a bot user's personal
+                                               # token, or a group access token
+        group: ""        # set: ensure_repo and create_repo make projects there only;
+                         # scope of list_repos
+        repo_tokens: false   # true only where project access tokens exist
+                             # (Premium, Ultimate, self-managed)
+        timeout: 30
+    """
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    api_url: str = "https://gitlab.com/api/v4"
+    token: str = Field(min_length=1, repr=False)
+    group: str = ""
+    repo_tokens: bool = False
+    timeout: int = Field(default=30, gt=0)
+
+    @field_validator("api_url")
+    @classmethod
+    def _api_url(cls, value: str) -> str:
+        parts = urlsplit(value.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(
+                "must be an http(s) URL, such as https://gitlab.com/api/v4"
+            )
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("must hold no credentials, query or fragment")
+        return value.strip()
+
+    @field_validator("token")
+    @classmethod
+    def _token(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
+
+class SourceControlConfigurationError(Exception):
+    """A source_control adapter configuration that cannot load. Not a
+    ValueError on purpose: pydantic would wrap one, and its error text would
+    then show the configuration given, a token included."""
+
+
+def _gitlab_configuration(
+    config: dict | None,
+) -> SourceControlAdapterGitLabConfiguration:
+    try:
+        return SourceControlAdapterGitLabConfiguration.model_validate(config or {})
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in error['loc']) or 'config'}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+        raise SourceControlConfigurationError(
+            "Invalid configuration for services.source_control."
+            f"source_control_adapter 'gitlab' adapter: {problems}"
+        ) from None
 
 
 class SourceControlAdapterInMemoryConfiguration(BaseModel):
@@ -57,8 +131,11 @@ class SourceControlAdapterNATSConfiguration(BaseModel):
 
 
 class SourceControlAdapterConfiguration(GenericLoader):
-    adapter: Literal["forgejo", "in_memory", "local_git", "nats_rpc", "custom"]
-    config: dict | None = None
+    adapter: Literal[
+        "forgejo", "gitlab", "in_memory", "local_git", "nats_rpc", "custom"
+    ]
+    # Never in a repr: it holds the adapter's token.
+    config: dict | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def validate_adapter(self) -> "SourceControlAdapterConfiguration":
@@ -74,6 +151,8 @@ class SourceControlAdapterConfiguration(GenericLoader):
                 "Invalid configuration for services.source_control."
                 "source_control_adapter 'forgejo' adapter",
             )
+        elif self.adapter == "gitlab":
+            _gitlab_configuration(self.config)
         elif self.adapter == "in_memory":
             pydantic_model_validator(
                 SourceControlAdapterInMemoryConfiguration,
@@ -106,6 +185,12 @@ class SourceControlAdapterConfiguration(GenericLoader):
             )
 
             return ForgejoAdapter(**self.config)
+        elif self.adapter == "gitlab":
+            from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
+                GitLabAdapter,
+            )
+
+            return GitLabAdapter(**_gitlab_configuration(self.config).model_dump())
         elif self.adapter == "in_memory":
             from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
                 InMemoryAdapter,
@@ -142,7 +227,7 @@ class SourceControlAdapterConfiguration(GenericLoader):
             return f"repositories under {root}"
         if self.adapter == "custom":
             return self.custom_local_storage()
-        return None  # forgejo; nats_rpc is another engine's
+        return None  # forgejo, gitlab; nats_rpc is another engine's
 
 
 class SourceControlServiceConfiguration(BaseModel):

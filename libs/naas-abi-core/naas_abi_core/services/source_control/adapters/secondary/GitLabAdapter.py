@@ -1,0 +1,1380 @@
+"""Secondary adapter of the source_control port for GitLab (gitlab.com and
+self-managed), over its REST API (v4).
+
+The adapter acts as one bot: one token with the ``api`` scope (a bot user's
+personal access token, or a group access token). ABI IAM decides who may act,
+so the adapter manages no GitLab accounts. The token goes in the
+``PRIVATE-TOKEN`` header, only to the origin of ``api_url``; the adapter never
+follows a redirect, and no error, log or repr holds a token.
+"""
+
+from __future__ import annotations
+
+import base64
+import posixpath
+import re
+import secrets
+import time
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    CHECK_FAILURE,
+    CHECK_PENDING,
+    CHECK_SUCCESS,
+    PROPOSAL_CLOSED,
+    PROPOSAL_MERGED,
+    PROPOSAL_OPEN,
+    REPO_TOKEN_READ,
+    REPO_TOKEN_WRITE,
+    REVIEW_APPROVED,
+    REVIEW_CHANGES_REQUESTED,
+    REVIEW_COMMENT,
+    AccessDeniedError,
+    Branch,
+    BranchNameConflictError,
+    BranchNotFoundError,
+    Check,
+    Comment,
+    Commit,
+    ContentEntry,
+    Diff,
+    DiffFile,
+    FileContent,
+    FileWrite,
+    GitToken,
+    ISourceControlAdapter,
+    MergeBlockedError,
+    MergeConflictError,
+    MergeResult,
+    Proposal,
+    ProposalHeadChangedError,
+    ProposalNotFoundError,
+    Repo,
+    RepoExistsError,
+    RepoNotFoundError,
+    RepoToken,
+    Review,
+    SourceControlError,
+    ValidationError,
+    WorkflowRun,
+)
+
+PAGE = 100  # GitLab's largest page
+MAX_LISTED = 1_000  # the most projects or merge requests a list reads
+MAX_PAGES = 100  # a bound on any other list
+MAX_REASON = 400  # the longest reason an error carries
+
+# Merge request states -> normalized proposal states.
+_PROPOSAL_STATES = {"opened": PROPOSAL_OPEN, "merged": PROPOSAL_MERGED}
+# Normalized proposal list states -> GitLab's ``state`` filter.
+_LIST_STATES = {
+    "open": "opened",
+    "opened": "opened",
+    "closed": "closed",
+    "merged": "merged",
+    "all": "all",
+}
+# ``detailed_merge_status`` values that change on their own while GitLab
+# computes them: ``get_proposal`` reads again while it sees one.
+_MERGE_STATUS_PENDING = {"", "unchecked", "checking", "preparing", "approvals_syncing"}
+MERGEABLE_READS = 3
+MERGEABLE_PAUSE_SECONDS = 1.0
+
+# Job and pipeline states -> normalized check states.
+_CHECK_PASSING = {"success"}
+_CHECK_NOT_BLOCKING = {"skipped", "manual"}
+_CHECK_FAILING = {"failed", "canceled", "canceling"}
+
+# Port permission -> GitLab access level (members).
+_ACCESS_LEVELS = {"read": 20, "write": 30, "admin": 40}
+# Port permission -> project access token scope.
+_TOKEN_SCOPES = {
+    REPO_TOKEN_READ: "read_repository",
+    REPO_TOKEN_WRITE: "write_repository",
+}
+# The git user name sent with a project access token: GitLab accepts any
+# non-blank value.
+REPO_TOKEN_USERNAME = "oauth2"
+
+# Reviews: GitLab has no review object. A review that comments or requests
+# changes is a note that ends with this marker (an HTML comment, which GitLab
+# does not show); an approval is GitLab's own approval.
+_REVIEW_MARK = "<!-- abi-review: {state} -->"
+_REVIEW_MARK_RE = re.compile(
+    r"\s*<!-- abi-review: (comment|changes_requested) -->\s*\Z", re.ASCII
+)
+_REVIEW_EVENTS = {
+    "approve": REVIEW_APPROVED,
+    "approved": REVIEW_APPROVED,
+    "comment": REVIEW_COMMENT,
+    "changes_requested": REVIEW_CHANGES_REQUESTED,
+    "request_changes": REVIEW_CHANGES_REQUESTED,
+}
+
+# A commit write that raced another writer: the path appeared or went away
+# between the read and the write.
+_UPSERT_RACE = ("already exists", "doesn't exist", "does not exist")
+
+
+def _words(value: Any) -> str:
+    """GitLab's ``message`` on one line, whatever its shape: a string, a list
+    of them, or an object of field to messages."""
+    if isinstance(value, list):
+        return "; ".join(filter(None, map(_words, value)))
+    if isinstance(value, dict):
+        return "; ".join(
+            f"{key}: {said}" for key, item in value.items() if (said := _words(item))
+        )
+    return "" if value is None else str(value)
+
+
+def _seg(value: object) -> str:
+    """One URL path segment made from a request value: percent-encoded (a
+    ``/`` in it too), never empty, ``.`` or ``..``."""
+    text = str(value)
+    if text in ("", ".", ".."):
+        raise ValidationError(f"Invalid name: {text!r}")
+    return quote(text, safe="")
+
+
+def _file_seg(path: str) -> str:
+    """A file path as GitLab wants it in a URL: one encoded segment. No part
+    of it may be empty, ``.`` or ``..``."""
+    inner = path.strip("/")
+    parts = inner.split("/")
+    if not inner or any(part in ("", ".", "..") for part in parts):
+        raise ValidationError(f"Invalid path: {path!r}")
+    return quote(inner, safe="")
+
+
+def _query(**params: Any) -> str:
+    """A query string of the values that are not None, each encoded."""
+    pairs = [
+        f"{key}={quote(str(value).lower() if isinstance(value, bool) else str(value), safe='')}"
+        for key, value in params.items()
+        if value is not None
+    ]
+    return f"?{'&'.join(pairs)}" if pairs else ""
+
+
+def _with(path: str, **params: Any) -> str:
+    """``path`` with more query values."""
+    extra = _query(**params)
+    if not extra:
+        return path
+    return f"{path}&{extra[1:]}" if "?" in path else f"{path}{extra}"
+
+
+def _header(response: Any, name: str) -> str:
+    headers = getattr(response, "headers", None) or {}
+    value = headers.get(name)
+    if value is None:
+        value = headers.get(name.lower())
+    return str(value or "").strip()
+
+
+def _count_lines(patch: str) -> tuple[int, int]:
+    """Lines added and removed in a unified diff hunk text."""
+    added = removed = 0
+    for line in patch.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            added += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            removed += 1
+    return added, removed
+
+
+class GitLabAdapter(ISourceControlAdapter):
+    """Secondary adapter for GitLab over its REST API (v4), as one bot.
+
+    ``session`` is injectable (anything with a ``requests``-style
+    ``.request()``), so the adapter is unit-testable without a network.
+    ``repo_id`` is the ``"owner/name"`` string: the project's path, which the
+    adapter sends URL-encoded as one segment.
+    """
+
+    def __init__(
+        self,
+        *,
+        api_url: str,
+        token: str,
+        group: str = "",
+        repo_tokens: bool = False,
+        timeout: int = 30,
+        session: Any | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        parts = urlsplit(api_url.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(
+                "api_url must be an http(s) URL, such as https://gitlab.com/api/v4"
+            )
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("api_url must hold no credentials, query or fragment")
+        if not token or not token.strip():
+            raise ValueError("token is required")
+        self._api_url = f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+        self._origin = f"{parts.scheme}://{parts.netloc}"
+        self._token = token.strip()
+        self._group = group.strip().strip("/")
+        self._repo_tokens = repo_tokens
+        self._timeout = timeout
+        self._session = session if session is not None else _default_session()
+        self._sleep = sleep
+        self._bot: dict | None = None
+
+    def __repr__(self) -> str:
+        return (
+            f"GitLabAdapter(api_url={self._api_url!r}, group={self._group!r}, "
+            f"repo_tokens={self._repo_tokens!r})"
+        )
+
+    # -- HTTP plumbing ------------------------------------------------------
+
+    def _mask(self, text: str, *tokens: str | None) -> str:
+        for secret in (self._token, *tokens):
+            if secret:
+                text = text.replace(secret, "***")
+        return text
+
+    def _reason(self, response: Any, status: int, *tokens: str | None) -> str:
+        """Why GitLab refused, on one line: its ``message``, else its
+        ``error``, else the start of what came back. Never a token."""
+        said = ""
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            said = _words(body.get("message")) or _words(body.get("error"))
+        if not said:
+            said = str(getattr(response, "text", "") or "")
+        said = " ".join(self._mask(said, *tokens).split())
+        return said[:MAX_REASON] or f"GitLab answered {status}"
+
+    def _send(
+        self, method: str, path: str, *, json: Any = None, token: str | None = None
+    ) -> Any:
+        if not path.startswith("/") or "#" in path:
+            raise ValidationError("Invalid API path")
+        url = f"{self._api_url}{path}"
+        if not url.startswith(f"{self._origin}/"):
+            raise ValidationError("Invalid API path")
+        headers = {"PRIVATE-TOKEN": token or self._token, "Accept": "application/json"}
+        if json is not None:
+            headers["Content-Type"] = "application/json"
+        return self._session.request(
+            method,
+            url,
+            headers=headers,
+            json=json,
+            timeout=self._timeout,
+            allow_redirects=False,
+        )
+
+    def _call(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        kind: str = "repo",
+        token: str | None = None,
+    ) -> tuple[Any, Any]:
+        """One request: GitLab's answer (JSON, or {} when empty) and the
+        response. Raises the typed error of a refusal; ``kind`` (repo, branch,
+        proposal) names what a 404 did not find."""
+        response = self._send(method, path, json=json, token=token)
+        status = int(getattr(response, "status_code", 0) or 0)
+        if 300 <= status < 400:
+            raise SourceControlError(
+                f"GitLab answered {status} (a redirect): the adapter does not "
+                "follow it, so no token leaves the origin of api_url",
+                status=status,
+            )
+        if status >= 400:
+            self._refuse(response, status, kind, token)
+        if method == "HEAD" or not getattr(response, "content", b""):
+            return {}, response
+        try:
+            return response.json(), response
+        except ValueError as exc:
+            raise SourceControlError(
+                f"GitLab answered {status} with something that is not JSON",
+                status=status,
+            ) from exc
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        return self._call(method, path, **kwargs)[0]
+
+    def _refuse(self, response: Any, status: int, kind: str, token: str | None) -> None:
+        reason = self._reason(response, status, token)
+        if status == 401:
+            # GitLab also answers 401 to a good token that may not do this:
+            # ask who the token is, once, to tell the two apart.
+            who = self._whoami()
+            if who:
+                raise AccessDeniedError(
+                    f"GitLab refused this to {who}: {reason}", status=401
+                )
+            raise AccessDeniedError(f"GitLab refused the token: {reason}", status=401)
+        if status == 403:
+            raise AccessDeniedError(reason, status=status)
+        if status == 404:
+            if "project not found" in reason.lower() or kind == "repo":
+                raise RepoNotFoundError(reason, status=status)
+            if kind == "branch":
+                raise BranchNotFoundError(reason, status=status)
+            if kind == "proposal":
+                raise ProposalNotFoundError(reason, status=status)
+            raise RepoNotFoundError(reason, status=status)
+        if status in (400, 422):
+            raise ValidationError(reason, status=status)
+        if status == 429:
+            retry_after = _header(response, "Retry-After")
+            error = SourceControlError(
+                f"GitLab rate limit (429): {reason}"
+                + (f"; retry after {retry_after} s" if retry_after else ""),
+                status=429,
+            )
+            error.retry_after = retry_after or None  # type: ignore[attr-defined]
+            raise error
+        if status >= 500:
+            raise SourceControlError(
+                f"GitLab failed ({status}): {reason}", status=status
+            )
+        raise SourceControlError(f"GitLab refused ({status}): {reason}", status=status)
+
+    def _whoami(self) -> str | None:
+        """The bot's username, or None when GitLab refuses the token."""
+        try:
+            response = self._send("GET", "/user")
+        except OSError:  # requests' errors are OSErrors
+            return None
+        if int(getattr(response, "status_code", 0) or 0) != 200:
+            return None
+        try:
+            user = response.json()
+        except ValueError:
+            return None
+        if isinstance(user, dict) and user.get("username"):
+            self._bot = user
+            return str(user["username"])
+        return None
+
+    def _bot_user(self) -> dict:
+        if self._bot is None:
+            user = self._request("GET", "/user")
+            self._bot = user if isinstance(user, dict) else {}
+        return self._bot
+
+    def _pages(self, path: str, *, kind: str = "repo", most: int | None = None) -> list:
+        """Every item of a list, page after page (``X-Next-Page``), at most
+        ``most`` items (MAX_PAGES pages when None)."""
+        items: list = []
+        page = 1
+        for _ in range(MAX_PAGES):
+            body, response = self._call(
+                "GET", _with(path, per_page=PAGE, page=page), kind=kind
+            )
+            listed = body if isinstance(body, list) else []
+            items += listed
+            if most is not None and len(items) >= most:
+                return items[:most]
+            following = _header(response, "X-Next-Page")
+            if not following.isdigit() or int(following) <= page or not listed:
+                break
+            page = int(following)
+        return items
+
+    def _project(self, repo_id: str, tail: str = "") -> str:
+        """The API path of a project (``/projects/{owner%2Fname}``), then
+        ``tail``, already encoded. The result stays under the project."""
+        owner, sep, name = repo_id.partition("/")
+        if not sep or not owner or not name or "/" in name:
+            raise RepoNotFoundError(f"Repository {repo_id} not found")
+        base = f"/projects/{_seg(owner)}%2F{_seg(name)}"
+        path = f"{base}{tail}"
+        route = path.split("?", 1)[0]
+        if any(part in (".", "..") for part in route.split("/")) or not (
+            posixpath.normpath(route) == base or route.startswith(f"{base}/")
+        ):
+            raise ValidationError(f"Invalid path in repository {repo_id}")
+        return path
+
+    def _mr(self, repo_id: str, number: int, tail: str = "") -> str:
+        return self._project(repo_id, f"/merge_requests/{int(number)}{tail}")
+
+    # -- Accounts: not managed ----------------------------------------------
+
+    _NO_ACCOUNTS = (
+        "the GitLab adapter acts as one bot: ABI does not manage GitLab "
+        "accounts, and ABI IAM decides who may act"
+    )
+
+    def ensure_user(
+        self,
+        *,
+        external_id: str,
+        email: str,
+        username: str,
+        vouched_email: bool = False,
+    ) -> str:
+        raise NotImplementedError(f"ensure_user: {self._NO_ACCOUNTS}")
+
+    def find_user(self, *, external_id: str) -> str | None:
+        raise NotImplementedError(f"find_user: {self._NO_ACCOUNTS}")
+
+    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
+        raise NotImplementedError(
+            f"mint_git_token: {self._NO_ACCOUNTS}; use mint_repo_token "
+            "(repo_tokens: true), or give the bot token through a secret grant"
+        )
+
+    def mint_revocable_git_token(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> GitToken:
+        raise NotImplementedError(
+            f"mint_revocable_git_token: {self._NO_ACCOUNTS}; use mint_repo_token"
+        )
+
+    def revoke_git_token(
+        self, *, user_id: str, name: str, external_id: str | None = None
+    ) -> None:
+        raise NotImplementedError(
+            f"revoke_git_token: {self._NO_ACCOUNTS}; it mints no user token"
+        )
+
+    # -- Repositories --------------------------------------------------------
+
+    def ensure_repo(
+        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+    ) -> Repo:
+        try:
+            return self._to_repo(self._request("GET", self._project(f"{owner}/{name}")))
+        except RepoNotFoundError:
+            pass
+        return self.create_repo(
+            owner=owner, name=name, private=private, auto_init=auto_init
+        )
+
+    def create_repo(
+        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+    ) -> Repo:
+        self._project(f"{owner}/{name}")  # a valid id, or not found
+        if self._group and owner.lower() != self._group.lower():
+            raise ValidationError(
+                f"The adapter makes projects in {self._group} only, not in {owner}"
+            )
+        namespace = self._request("GET", f"/namespaces/{_seg(owner)}")
+        try:
+            created = self._request(
+                "POST",
+                "/projects",
+                json={
+                    "namespace_id": namespace.get("id"),
+                    "path": name,
+                    "name": name,
+                    "visibility": "private" if private else "public",
+                    "initialize_with_readme": bool(auto_init),
+                },
+            )
+        except ValidationError as exc:
+            # GitLab keys paths case-insensitively: a name taken in any case.
+            if "has already been taken" in str(exc):
+                raise RepoExistsError(
+                    f"Repository {owner}/{name} exists", status=exc.status
+                ) from None
+            raise
+        return self._to_repo(created)
+
+    def list_repos(self) -> list[Repo]:
+        # Projects of subgroups are left out: a repository id is owner/name.
+        if self._group:
+            path = (
+                f"/groups/{_seg(self._group)}/projects{_query(include_subgroups=False)}"
+            )
+        else:
+            path = f"/projects{_query(membership=True, min_access_level=30)}"
+        return [self._to_repo(p) for p in self._pages(path, most=MAX_LISTED)]
+
+    def delete_repo(self, *, repo_id: str) -> None:
+        # gitlab.com can keep the project "marked for deletion" for some days.
+        self._request("DELETE", self._project(repo_id))
+
+    def add_collaborator(
+        self, *, repo_id: str, username: str, permission: str = "write"
+    ) -> None:
+        level = _ACCESS_LEVELS.get(permission)
+        if level is None:
+            raise ValidationError(f"Unknown permission: {permission!r}")
+        members = self._project(repo_id, "/members")
+        user_id = self._user_id(username)
+        try:
+            self._request(
+                "POST", members, json={"user_id": user_id, "access_level": level}
+            )
+        except SourceControlError as exc:
+            if exc.status != 409:  # a member already: change the level
+                raise
+            self._request(
+                "PUT", f"{members}/{int(user_id)}", json={"access_level": level}
+            )
+
+    def _user_id(self, username: str) -> int:
+        found = self._request("GET", f"/users{_query(username=username)}")
+        for user in found if isinstance(found, list) else []:
+            if str(user.get("username", "")).lower() == username.lower():
+                return int(user["id"])
+        raise ValidationError(f"GitLab has no user {username}")
+
+    # -- Files ---------------------------------------------------------------
+
+    def _default_branch(self, repo_id: str) -> str:
+        project = self._request("GET", self._project(repo_id))
+        branch = project.get("default_branch") if isinstance(project, dict) else None
+        if not branch:
+            raise ValidationError(f"Repository {repo_id} has no default branch")
+        return str(branch)
+
+    def list_contents(
+        self, *, repo_id: str, path: str = "", ref: str | None = None
+    ) -> list[ContentEntry]:
+        inner = path.strip("/")
+        tree = self._project(
+            repo_id, f"/repository/tree{_query(path=inner or None, ref=ref)}"
+        )
+        entries = [
+            ContentEntry(
+                name=str(e.get("name", "")),
+                path=str(e.get("path", "")),
+                type="dir" if e.get("type") == "tree" else "file",
+                size=0,
+            )
+            for e in self._pages(tree)
+            if isinstance(e, dict)
+        ]
+        return sorted(entries, key=lambda x: (x.type != "dir", x.name.lower()))
+
+    def get_file(
+        self, *, repo_id: str, path: str, ref: str | None = None
+    ) -> FileContent:
+        at = ref or self._default_branch(repo_id)
+        result = self._request(
+            "GET",
+            self._project(
+                repo_id, f"/repository/files/{_file_seg(path)}{_query(ref=at)}"
+            ),
+        )
+        raw = result.get("content") or ""
+        text: str | None = None
+        is_binary = False
+        data: bytes | None = None
+        if result.get("encoding") == "base64":
+            data = base64.b64decode(raw) if raw else b""
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                is_binary = True
+        else:
+            text = str(raw)
+            data = text.encode("utf-8")
+        clean = path.strip("/")
+        return FileContent(
+            path=str(result.get("file_path") or clean),
+            name=str(result.get("file_name") or clean.rsplit("/", 1)[-1]),
+            size=int(result.get("size", 0) or 0),
+            text=text,
+            is_binary=is_binary,
+            data=data,
+        )
+
+    def _exists(self, repo_id: str, path: str, branch: str) -> bool:
+        try:
+            self._request(
+                "HEAD",
+                self._project(
+                    repo_id, f"/repository/files/{_file_seg(path)}{_query(ref=branch)}"
+                ),
+            )
+        except SourceControlError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        return True
+
+    def upsert_file(
+        self,
+        *,
+        repo_id: str,
+        path: str,
+        content: str | bytes,
+        message: str,
+        branch: str,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> Commit:
+        return self.upsert_files(
+            repo_id=repo_id,
+            files=[FileWrite(path=path, content=content)],
+            message=message,
+            branch=branch,
+            author_name=author_name,
+            author_email=author_email,
+        )
+
+    def upsert_files(
+        self,
+        *,
+        repo_id: str,
+        files: Sequence[FileWrite],
+        message: str,
+        branch: str,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> Commit:
+        writes = [item for item in files if item.path.strip("/")]
+        if not writes:
+            raise ValidationError("upsert_files requires at least one path")
+        try:
+            return self._commit(
+                repo_id, writes, message, branch, author_name, author_email
+            )
+        except ValidationError as exc:
+            # Another writer added or removed a path meanwhile: read again, once.
+            if not any(marker in str(exc).lower() for marker in _UPSERT_RACE):
+                raise
+        return self._commit(repo_id, writes, message, branch, author_name, author_email)
+
+    def _commit(
+        self,
+        repo_id: str,
+        writes: Sequence[FileWrite],
+        message: str,
+        branch: str,
+        author_name: str | None,
+        author_email: str | None,
+    ) -> Commit:
+        actions: list[dict[str, Any]] = []
+        for item in writes:
+            path = item.path.strip("/")
+            _file_seg(path)
+            exists = self._exists(repo_id, path, branch)
+            if item.delete:
+                if exists:  # a delete of a missing path is no write
+                    actions.append({"action": "delete", "file_path": path})
+                continue
+            raw = (
+                item.content
+                if isinstance(item.content, bytes)
+                else item.content.encode("utf-8")
+            )
+            actions.append(
+                {
+                    "action": "update" if exists else "create",
+                    "file_path": path,
+                    "content": base64.b64encode(raw).decode("ascii"),
+                    "encoding": "base64",
+                }
+            )
+        if not actions:
+            raise ValidationError("upsert_files: nothing to change")
+        payload: dict[str, Any] = {
+            "branch": branch,
+            "commit_message": message,
+            "actions": actions,
+        }
+        if author_name and author_email:
+            payload["author_name"] = author_name
+            payload["author_email"] = author_email
+        result = self._request(
+            "POST", self._project(repo_id, "/repository/commits"), json=payload
+        )
+        return self._to_commit(result)
+
+    # -- Commits and branches ------------------------------------------------
+
+    def list_commits(
+        self, *, repo_id: str, ref: str | None = None, limit: int = 20
+    ) -> list[Commit]:
+        limit = max(1, int(limit))
+        path = self._project(repo_id, f"/repository/commits{_query(ref_name=ref)}")
+        if limit <= PAGE:
+            result = self._request("GET", _with(path, per_page=limit))
+            items = result if isinstance(result, list) else []
+        else:
+            items = self._pages(path, most=limit)
+        return [self._to_commit(c) for c in items[:limit]]
+
+    def list_branches(self, *, repo_id: str) -> list[Branch]:
+        items = self._pages(self._project(repo_id, "/repository/branches"))
+        return [self._to_branch(b) for b in items]
+
+    def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
+        try:
+            branch = self._request(
+                "POST",
+                self._project(
+                    repo_id, f"/repository/branches{_query(branch=name, ref=from_ref)}"
+                ),
+            )
+        except ValidationError as exc:
+            if "already exists" in str(exc).lower():
+                raise BranchNameConflictError(str(exc), status=exc.status) from None
+            raise
+        return self._to_branch(branch)
+
+    def delete_branch(self, *, repo_id: str, name: str) -> None:
+        self._request(
+            "DELETE",
+            self._project(repo_id, f"/repository/branches/{_seg(name)}"),
+            kind="branch",
+        )
+
+    def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
+        try:
+            compare = self._request(
+                "GET",
+                self._project(
+                    repo_id,
+                    f"/repository/compare{_query(**{'from': base, 'to': head})}",
+                ),
+                kind="ref",
+            )
+        except RepoNotFoundError as exc:
+            if "project not found" in str(exc).lower():
+                raise
+            # A 404 for a ref the project does not have: the project says
+            # whether it is there at all.
+            self._request("GET", self._project(repo_id))
+            raise ValidationError(
+                f"Unknown commit in {repo_id}: {base}...{head}", status=404
+            ) from None
+        diffs = compare.get("diffs", []) if isinstance(compare, dict) else []
+        return Diff(
+            files=tuple(self._to_diff_file(d) for d in diffs if isinstance(d, dict))
+        )
+
+    # -- Proposals (merge requests) ------------------------------------------
+
+    def create_proposal(
+        self,
+        *,
+        repo_id: str,
+        title: str,
+        body: str,
+        source_branch: str,
+        target_branch: str,
+        reviewers: list[str] | None = None,
+    ) -> Proposal:
+        payload: dict[str, Any] = {
+            "source_branch": source_branch,
+            "target_branch": target_branch,
+            "title": title,
+            "description": body,
+        }
+        if reviewers:
+            payload["reviewer_ids"] = [self._user_id(name) for name in reviewers]
+        try:
+            created = self._request(
+                "POST", self._project(repo_id, "/merge_requests"), json=payload
+            )
+        except SourceControlError as exc:
+            if exc.status != 409:
+                raise
+            # GitLab keeps one open merge request per source and target.
+            found = self._request(
+                "GET",
+                self._project(
+                    repo_id,
+                    "/merge_requests"
+                    + _query(
+                        source_branch=source_branch,
+                        target_branch=target_branch,
+                        state="opened",
+                    ),
+                ),
+            )
+            if not isinstance(found, list) or not found:
+                raise
+            created = found[0]
+        return self._to_proposal(created)
+
+    def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
+        gitlab_state = _LIST_STATES.get(state.lower())
+        if gitlab_state is None:
+            raise ValidationError(f"Unknown proposal state: {state!r}")
+        items = self._pages(
+            self._project(repo_id, f"/merge_requests{_query(state=gitlab_state)}"),
+            most=MAX_LISTED,
+        )
+        return [self._to_proposal(mr) for mr in items]
+
+    def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
+        mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
+        reads = 1
+        while (
+            not mr.get("has_conflicts")
+            and str(mr.get("detailed_merge_status") or "") in _MERGE_STATUS_PENDING
+            and mr.get("state") == "opened"
+            and reads <= MERGEABLE_READS
+        ):
+            self._sleep(MERGEABLE_PAUSE_SECONDS)
+            mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
+            reads += 1
+        approvals = len(self._approved_by(repo_id, number))
+        return self._to_proposal(mr, approvals)
+
+    def _approved_by(self, repo_id: str, number: int) -> list[dict]:
+        result = self._request(
+            "GET", self._mr(repo_id, number, "/approvals"), kind="proposal"
+        )
+        entries = result.get("approved_by", []) if isinstance(result, dict) else []
+        return [e for e in entries if isinstance(e, dict)]
+
+    def get_proposal_diff(self, *, repo_id: str, number: int) -> Diff:
+        diffs = self._pages(self._mr(repo_id, number, "/diffs"), kind="proposal")
+        return Diff(
+            files=tuple(self._to_diff_file(d) for d in diffs if isinstance(d, dict))
+        )
+
+    def list_proposal_commits(self, *, repo_id: str, number: int) -> list[Commit]:
+        items = self._pages(self._mr(repo_id, number, "/commits"), kind="proposal")
+        return [self._to_commit(c) for c in reversed(items)]  # newest last
+
+    def _notes(self, repo_id: str, number: int) -> list[dict]:
+        discussions = self._pages(
+            self._mr(repo_id, number, "/discussions"), kind="proposal"
+        )
+        notes: list[dict] = []
+        for discussion in discussions:
+            for note in (discussion or {}).get("notes", []) or []:
+                if isinstance(note, dict) and not note.get("system"):
+                    notes.append(note)
+        return notes
+
+    def list_comments(self, *, repo_id: str, number: int) -> list[Comment]:
+        # The notes of reviews are reviews (list_reviews), not comments.
+        return [
+            self._to_comment(note)
+            for note in self._notes(repo_id, number)
+            if not _REVIEW_MARK_RE.search(str(note.get("body") or ""))
+        ]
+
+    def add_comment(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        body: str,
+        path: str | None = None,
+        line: int | None = None,
+    ) -> Comment:
+        if path is None:
+            note = self._request(
+                "POST",
+                self._mr(repo_id, number, "/notes"),
+                json={"body": body},
+                kind="proposal",
+            )
+            return self._to_comment(note)
+        if line is None:
+            raise ValidationError("A comment on a file needs a line on GitLab")
+        clean = path.strip("/")
+        mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
+        refs = mr.get("diff_refs") or {}
+        if not refs.get("head_sha"):
+            raise ValidationError(f"Merge request !{int(number)} has no diff yet")
+        discussion = self._request(
+            "POST",
+            self._mr(repo_id, number, "/discussions"),
+            json={
+                "body": body,
+                "position": {
+                    "position_type": "text",
+                    "base_sha": refs.get("base_sha"),
+                    "start_sha": refs.get("start_sha"),
+                    "head_sha": refs.get("head_sha"),
+                    "old_path": clean,
+                    "new_path": clean,
+                    "new_line": int(line),
+                },
+            },
+            kind="proposal",
+        )
+        notes = discussion.get("notes") or [{}]
+        return self._to_comment(notes[0])
+
+    def list_reviews(self, *, repo_id: str, number: int) -> list[Review]:
+        reviews = [
+            Review(
+                id=f"approval-{(entry.get('user') or {}).get('id', '')}",
+                state=REVIEW_APPROVED,
+                body="",
+                author=str((entry.get("user") or {}).get("username", "")),
+                submitted_at=entry.get("approved_at"),
+            )
+            for entry in self._approved_by(repo_id, number)
+        ]
+        for note in self._notes(repo_id, number):
+            body = str(note.get("body") or "")
+            mark = _REVIEW_MARK_RE.search(body)
+            if mark:
+                reviews.append(
+                    Review(
+                        id=str(note.get("id", "")),
+                        state=mark.group(1),
+                        body=body[: mark.start()],
+                        author=self._author(note),
+                        submitted_at=note.get("created_at"),
+                    )
+                )
+        return reviews
+
+    def submit_review(
+        self, *, repo_id: str, number: int, event: str, body: str = ""
+    ) -> Review:
+        state = _REVIEW_EVENTS.get(event.lower())
+        if state is None:
+            raise ValidationError(f"Unknown review event: {event!r}")
+        if state == REVIEW_APPROVED:
+            if body:
+                self._request(
+                    "POST",
+                    self._mr(repo_id, number, "/notes"),
+                    json={"body": body},
+                    kind="proposal",
+                )
+            self._request(
+                "POST", self._mr(repo_id, number, "/approve"), kind="proposal"
+            )
+            bot = self._bot_user()
+            return Review(
+                id=f"approval-{bot.get('id', '')}",
+                state=REVIEW_APPROVED,
+                body=body,
+                author=str(bot.get("username", "")),
+            )
+        mark = _REVIEW_MARK.format(state=state)
+        note = self._request(
+            "POST",
+            self._mr(repo_id, number, "/notes"),
+            json={"body": f"{body}\n\n{mark}" if body else mark},
+            kind="proposal",
+        )
+        if state == REVIEW_CHANGES_REQUESTED:
+            bot_id = self._bot_user().get("id")
+            approvers = {
+                (e.get("user") or {}).get("id")
+                for e in self._approved_by(repo_id, number)
+            }
+            if bot_id is not None and bot_id in approvers:
+                self._request(
+                    "POST", self._mr(repo_id, number, "/unapprove"), kind="proposal"
+                )
+        return Review(
+            id=str(note.get("id", "")),
+            state=state,
+            body=body,
+            author=self._author(note),
+            submitted_at=note.get("created_at"),
+        )
+
+    # -- Checks and pipelines ------------------------------------------------
+
+    def list_checks(self, *, repo_id: str, number: int) -> list[Check]:
+        mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
+        pipeline = mr.get("head_pipeline") or {}
+        if not pipeline.get("id"):
+            return []
+        jobs = self._request(
+            "GET",
+            self._project(
+                repo_id, f"/pipelines/{int(pipeline['id'])}/jobs{_query(per_page=PAGE)}"
+            ),
+        )
+        jobs = [
+            j for j in (jobs if isinstance(jobs, list) else []) if isinstance(j, dict)
+        ]
+        if not jobs:
+            status = str(pipeline.get("status") or "")
+            return [
+                Check(
+                    name="pipeline",
+                    status=_check_state(status),
+                    conclusion=status or None,
+                )
+            ]
+        return [
+            Check(
+                name=str(job.get("name", "")),
+                status=_check_state(
+                    str(job.get("status") or ""), bool(job.get("allow_failure"))
+                ),
+                conclusion=str(job.get("status") or "") or None,
+            )
+            for job in jobs
+        ]
+
+    def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
+        per_page = min(max(1, int(limit)), PAGE)
+        result = self._request(
+            "GET", self._project(repo_id, f"/pipelines{_query(per_page=per_page)}")
+        )
+        items = result if isinstance(result, list) else []
+        return [self._to_workflow_run(p) for p in items if isinstance(p, dict)]
+
+    def set_branch_protection(
+        self,
+        *,
+        repo_id: str,
+        branch: str,
+        required_approvals: int,
+        required_checks: list[str],
+    ) -> None:
+        protected = self._project(repo_id, "/protected_branches")
+        try:  # replace a protection that exists
+            self._request("DELETE", f"{protected}/{_seg(branch)}", kind="branch")
+        except BranchNotFoundError:
+            pass
+        rule = self._request(
+            "POST",
+            protected,
+            json={"name": branch, "push_access_level": 40, "merge_access_level": 30},
+        )
+        if required_checks:
+            # GitLab cannot require named checks: a merge waits for the
+            # pipeline to succeed, project-wide.
+            self._request(
+                "PUT",
+                self._project(repo_id),
+                json={"only_allow_merge_if_pipeline_succeeds": True},
+            )
+        if required_approvals > 0:
+            self._require_approvals(
+                repo_id, branch, int(required_approvals), rule.get("id")
+            )
+
+    def _require_approvals(
+        self, repo_id: str, branch: str, count: int, protected_id: Any
+    ) -> None:
+        rules = self._project(repo_id, "/approval_rules")
+        name = f"abi {branch}"
+        payload: dict[str, Any] = {"name": name, "approvals_required": count}
+        if protected_id is not None:
+            payload["protected_branch_ids"] = [protected_id]
+        try:
+            existing = self._request("GET", rules)
+            found = (
+                next(
+                    (
+                        r
+                        for r in existing
+                        if isinstance(r, dict) and r.get("name") == name
+                    ),
+                    None,
+                )
+                if isinstance(existing, list)
+                else None
+            )
+            if found is not None:
+                self._request("PUT", f"{rules}/{int(found['id'])}", json=payload)
+            else:
+                self._request("POST", rules, json=payload)
+        except (AccessDeniedError, ValidationError, RepoNotFoundError) as exc:
+            raise ValidationError(
+                f"required approvals need GitLab Premium: {exc}", status=exc.status
+            ) from None
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
+        if method not in ("merge", "squash", "rebase"):
+            raise ValidationError(f"Unknown merge method: {method!r}")
+        mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
+        if mr.get("state") != "opened":
+            raise MergeBlockedError(
+                f"Merge request !{int(number)} is {mr.get('state') or 'not open'}"
+            )
+        head = str(mr.get("sha") or "").lower()
+        if head_sha is not None and head != head_sha.lower():
+            raise ProposalHeadChangedError(
+                f"Merge request !{int(number)}'s head is {head[:12]}, not {head_sha[:12]}"
+            )
+        payload: dict[str, Any] = {}
+        if head_sha is not None:
+            payload["sha"] = head_sha  # GitLab merges only while this is the head
+        if method == "squash":
+            payload["squash"] = True
+        # "merge" and "rebase" use the project's merge method.
+        try:
+            merged = self._request(
+                "PUT",
+                self._mr(repo_id, number, "/merge"),
+                json=payload,
+                kind="proposal",
+            )
+        except AccessDeniedError:
+            raise
+        except SourceControlError as exc:
+            text = str(exc)
+            if exc.status == 409 and "sha does not match" in text.lower():
+                raise ProposalHeadChangedError(text, status=409) from None
+            if exc.status == 406 or (
+                exc.status == 422 and "cannot be merged" in text.lower()
+            ):
+                raise MergeConflictError(text, status=exc.status) from None
+            if exc.status == 405:
+                status = mr.get("detailed_merge_status") or "unknown"
+                raise MergeBlockedError(
+                    f"GitLab refused the merge ({text}); detailed_merge_status: {status}",
+                    status=405,
+                ) from None
+            raise
+        if isinstance(merged, dict) and merged.get("state") != "merged":
+            for _ in range(MERGEABLE_READS):
+                self._sleep(MERGEABLE_PAUSE_SECONDS)
+                merged = self._request(
+                    "GET", self._mr(repo_id, number), kind="proposal"
+                )
+                if merged.get("state") == "merged":
+                    break
+        done = isinstance(merged, dict) and merged.get("state") == "merged"
+        sha = (
+            (
+                merged.get("merge_commit_sha")
+                or merged.get("squash_commit_sha")
+                or merged.get("sha")
+            )
+            if isinstance(merged, dict)
+            else None
+        )
+        return MergeResult(merged=done, sha=sha or None, message=None)
+
+    # -- Repository tokens ---------------------------------------------------
+
+    def mint_repo_token(
+        self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
+    ) -> RepoToken:
+        if not self._repo_tokens:
+            raise NotImplementedError(
+                "mint_repo_token needs repo_tokens: true: project access tokens "
+                "need GitLab Premium or Ultimate on gitlab.com (any license on a "
+                "self-managed GitLab); give the bot token to the sandbox through "
+                "a secret grant instead"
+            )
+        scope = _TOKEN_SCOPES.get(permission)
+        if scope is None:
+            raise ValidationError(f"Unknown permission: {permission!r}")
+        # GitLab counts in days, and a token stops at midnight UTC at the start
+        # of its expires_at date: the day after the asked end keeps it alive
+        # at least ttl_seconds.
+        end = datetime.now(UTC) + timedelta(seconds=max(0, int(ttl_seconds)))
+        expires = end.date() + timedelta(days=1)
+        created = self._request(
+            "POST",
+            self._project(repo_id, "/access_tokens"),
+            json={
+                "name": f"abi-{secrets.token_hex(6)}",
+                "scopes": [scope],
+                "access_level": 30,
+                "expires_at": expires.isoformat(),
+            },
+        )
+        value = str(created.get("token") or "")
+        if not value:
+            raise SourceControlError("GitLab gave no token")
+        day = str(created.get("expires_at") or expires.isoformat())
+        try:
+            expires_at = (
+                datetime.fromisoformat(day[:10]).replace(tzinfo=UTC).isoformat()
+            )
+        except ValueError:
+            expires_at = None
+        return RepoToken(
+            token=value,
+            username=REPO_TOKEN_USERNAME,
+            expires_at=expires_at,
+            permission=permission,
+        )
+
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        if not self._repo_tokens:
+            raise NotImplementedError(
+                "revoke_repo_token needs repo_tokens: true: without it the "
+                "adapter mints no repository token"
+            )
+        self._project(repo_id)
+        if not token or token.strip() == self._token:
+            return  # the bot's own token is no repository token
+        # Which token is it? 401: expired or revoked already, nothing to do.
+        response = self._send("GET", "/personal_access_tokens/self", token=token)
+        status = int(getattr(response, "status_code", 0) or 0)
+        if status in (401, 403, 404):
+            return
+        if status != 200:
+            self._refuse(response, status, "repo", token)
+        try:
+            found = response.json()
+            token_id = int(found["id"])
+        except (KeyError, TypeError, ValueError):
+            return
+        # Only a token of this project: the bot asks the project for it.
+        try:
+            self._request(
+                "GET",
+                self._project(repo_id, f"/access_tokens/{token_id}"),
+                kind="token",
+            )
+        except SourceControlError as exc:
+            if exc.status == 404:
+                return
+            raise
+        response = self._send("DELETE", "/personal_access_tokens/self", token=token)
+        status = int(getattr(response, "status_code", 0) or 0)
+        if status < 400 or status in (401, 404):
+            return
+        self._refuse(response, status, "repo", token)
+
+    # -- mappers -------------------------------------------------------------
+
+    @staticmethod
+    def _to_repo(project: dict) -> Repo:
+        full = str(project.get("path_with_namespace") or "")
+        owner = str(
+            (project.get("namespace") or {}).get("full_path") or full.rpartition("/")[0]
+        )
+        return Repo(
+            id=str(project.get("id", "")),
+            name=str(project.get("path") or full.rpartition("/")[2]),
+            owner=owner,
+            default_branch=str(project.get("default_branch") or ""),
+            clone_url=str(project.get("http_url_to_repo") or ""),
+            html_url=str(project.get("web_url") or ""),
+            description=str(project.get("description") or ""),
+            private=project.get("visibility", "private") != "public",
+            empty=bool(project.get("empty_repo", False)),
+            updated_at=project.get("last_activity_at") or project.get("updated_at"),
+        )
+
+    @staticmethod
+    def _to_branch(branch: dict) -> Branch:
+        return Branch(
+            name=str(branch.get("name", "")),
+            commit_sha=str((branch.get("commit") or {}).get("id", "")),
+            protected=bool(branch.get("protected", False)),
+        )
+
+    @staticmethod
+    def _to_commit(commit: dict) -> Commit:
+        message = str(commit.get("title") or commit.get("message") or "")
+        return Commit(
+            sha=str(commit.get("id", "")),
+            message=message.split("\n", 1)[0],
+            author=str(commit.get("author_name", "")),
+            date=commit.get("authored_date") or commit.get("created_at"),
+        )
+
+    @staticmethod
+    def _to_diff_file(diff: dict) -> DiffFile:
+        patch = str(diff.get("diff") or "")
+        added, removed = _count_lines(patch)
+        if diff.get("new_file"):
+            status = "added"
+        elif diff.get("deleted_file"):
+            status = "deleted"
+        elif diff.get("renamed_file"):
+            status = "renamed"
+        else:
+            status = "modified"
+        new, old = diff.get("new_path"), diff.get("old_path")
+        return DiffFile(
+            path=str(new or old or ""),
+            status=status,
+            additions=added,
+            deletions=removed,
+            patch=patch or None,
+            old_path=old if diff.get("renamed_file") else None,
+        )
+
+    @classmethod
+    def _to_proposal(cls, mr: dict, approvals: int = 0) -> Proposal:
+        if mr.get("has_conflicts"):
+            mergeable = False
+        else:
+            mergeable = mr.get("detailed_merge_status") == "mergeable"
+        return Proposal(
+            id=str(mr.get("id", "")),
+            number=int(mr.get("iid", 0) or 0),
+            title=str(mr.get("title", "")),
+            body=str(mr.get("description") or ""),
+            state=_PROPOSAL_STATES.get(str(mr.get("state", "")), PROPOSAL_CLOSED),
+            source_branch=str(mr.get("source_branch", "")),
+            target_branch=str(mr.get("target_branch", "")),
+            author=cls._author(mr),
+            mergeable=mergeable,
+            approvals=approvals,
+            html_url=str(mr.get("web_url", "")),
+            head_sha=str(mr.get("sha") or "") or None,
+        )
+
+    @classmethod
+    def _to_comment(cls, note: dict) -> Comment:
+        position = note.get("position") or {}
+        line = position.get("new_line")
+        return Comment(
+            id=str(note.get("id", "")),
+            path=position.get("new_path") or None,
+            line=int(line) if line is not None else None,
+            body=str(note.get("body") or ""),
+            author=cls._author(note),
+            created_at=note.get("created_at"),
+        )
+
+    @staticmethod
+    def _to_workflow_run(pipeline: dict) -> WorkflowRun:
+        return WorkflowRun(
+            id=int(pipeline.get("id", 0) or 0),
+            name=str(pipeline.get("name") or "pipeline"),
+            workflow_id=".gitlab-ci.yml",
+            display_title=str(pipeline.get("name") or pipeline.get("ref") or ""),
+            run_number=int(pipeline.get("iid", 0) or 0),
+            event=str(pipeline.get("source") or ""),
+            status=str(pipeline.get("status") or ""),
+            head_branch=str(pipeline.get("ref") or ""),
+            head_sha=str(pipeline.get("sha") or ""),
+            url=str(pipeline.get("web_url") or ""),
+            created_at=pipeline.get("created_at"),
+            run_started_at=pipeline.get("started_at"),
+            updated_at=pipeline.get("updated_at"),
+        )
+
+    @staticmethod
+    def _author(payload: dict) -> str:
+        return str((payload.get("author") or {}).get("username", ""))
+
+
+def _check_state(status: str, allowed_to_fail: bool = False) -> str:
+    """A job's (or a pipeline's) status as a check state. Skipped and manual
+    jobs, and failed ones that may fail, do not block."""
+    if status in _CHECK_PASSING or status in _CHECK_NOT_BLOCKING:
+        return CHECK_SUCCESS
+    if status == "failed" and allowed_to_fail:
+        return CHECK_SUCCESS
+    if status in _CHECK_FAILING:
+        return CHECK_FAILURE
+    return CHECK_PENDING
+
+
+def _default_session() -> Any:
+    import requests
+
+    return requests.Session()
