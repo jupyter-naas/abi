@@ -64,13 +64,11 @@ from typing import Annotated, Any, Literal, TypeVar
 from fastapi import (
     APIRouter,
     Depends,
-    File,
     Header,
     HTTPException,
     Query,
     Request,
     Response,
-    UploadFile,
 )
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
@@ -109,6 +107,7 @@ from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
 from naas_abi_core.services.source_control.SourceControlService import SourceControlService
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import UploadFile
 
 FEATURE = "agent_session"
 T = TypeVar("T")
@@ -472,6 +471,25 @@ async def close_session(
     return session_json(await _call(service.close, session_id))
 
 
+# A multipart body holds its boundaries and part headers around the file: a
+# body longer than the limit by more than this cannot hold a file within it.
+MULTIPART_MARGIN_BYTES = 64 * 1024
+_FILE_FORM = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {"file": {"type": "string", "format": "binary"}},
+                }
+            }
+        },
+    }
+}
+
+
 def _file_too_big(limit: int) -> HTTPException:
     return HTTPException(
         status_code=413,
@@ -480,40 +498,63 @@ def _file_too_big(limit: int) -> HTTPException:
 
 
 @router.post(
-    "/{session_id}/files", status_code=201, dependencies=[declares("agent_session:AddFile")]
+    "/{session_id}/files",
+    status_code=201,
+    dependencies=[declares("agent_session:AddFile")],
+    openapi_extra=_FILE_FORM,
 )
 async def add_file(
     session_id: str,
-    file: UploadFile = File(...),
+    request: Request,
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
 ) -> dict[str, Any]:
-    """Write one file into the session's sandbox; its ``resource_link`` block,
-    for a next prompt. Every state but ``closed`` and ``failed``: on ``stopped``,
-    no agent starts."""
+    """Write one file (the multipart part ``file``) into the session's sandbox;
+    its ``resource_link`` block, for a next prompt. Every state but ``closed``
+    and ``failed``: on ``stopped``, no agent starts. The body is read only after
+    the session check and, by its ``Content-Length``, the size check."""
     await _session(service, user, session_id)
     limit = max_file_bytes_of(service)
-    source = file.file
-    size = file.size
-    if size is None:  # a parser that did not count it: count it here
-        source.seek(0, 2)
-        size = source.tell()
-    if size > limit:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit + MULTIPART_MARGIN_BYTES:
         raise _file_too_big(limit)
-    source.seek(0)
-    # In pieces from the spooled upload: the service, or its NATS upload,
-    # never holds the whole file.
-    pieces = iter(partial(source.read, FILE_CHUNK_BYTES), b"")
-    return await _call(
-        partial(
-            service.add_file,
-            session_id,
-            name=file.filename or "",
-            content_type=file.content_type,
-            data=pieces,
-            size=size,
+    try:
+        form = await request.form(max_files=1, max_fields=0)
+    except Exception:  # noqa: BLE001 - a body that is not one file part
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_REQUEST", "message": "Send one file, as the part 'file'"},
+        ) from None
+    try:
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "INVALID_REQUEST", "message": "Send one file, as the part 'file'"},
+            )
+        source = file.file
+        size = file.size
+        if size is None:  # a parser that did not count it: count it here
+            source.seek(0, 2)
+            size = source.tell()
+        if size > limit:
+            raise _file_too_big(limit)
+        source.seek(0)
+        # In pieces from the spooled upload: the service, or its NATS upload,
+        # never holds the whole file.
+        pieces = iter(partial(source.read, FILE_CHUNK_BYTES), b"")
+        return await _call(
+            partial(
+                service.add_file,
+                session_id,
+                name=file.filename or "",
+                content_type=file.content_type,
+                data=pieces,
+                size=size,
+            )
         )
-    )
+    finally:
+        await form.close()  # its spooled file goes
 
 
 @router.get("/{session_id}/events", dependencies=[declares("agent_session:ReadEvents")])

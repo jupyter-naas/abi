@@ -673,3 +673,32 @@ def test_a_file_over_the_limit_is_a_413_and_a_closed_session_a_409(tmp_path):
             assert closed.status_code == 409 and closed.json()["detail"]["code"] == "SESSION_CLOSED"
         finally:
             service.stop_runner()
+
+
+def test_a_body_over_the_limit_is_a_413_before_it_is_read(tmp_path, monkeypatch):
+    from starlette.requests import Request
+
+    with sessions_iam() as nexus, document_root(tmp_path, "sqlite") as documents:
+        settings = RunnerSettings(idle_check_seconds=0, max_file_bytes=1024)
+        service = build_service(tmp_path, nexus, documents, settings=settings)
+        service.start_runner("engine-1")
+        try:
+            client = TestClient(build_app(nexus, service))
+            sid = _started(client)
+            url = f"{PREFIX}/{sid}/files"
+
+            async def never_read(self, **kwargs):
+                raise AssertionError("the body was read")
+
+            with monkeypatch.context() as patched:
+                patched.setattr(Request, "form", never_read)
+                big = _send(client, "alice", "POST", url, ("big.bin", b"x" * 70_000, None))
+            assert big.status_code == 413, big.text
+            assert big.json()["detail"]["code"] == "FILE_TOO_BIG"
+            # Not one file part: refused, and nothing written.
+            for body in ({"file": "a"}, None):
+                bad = _send(client, "alice", "POST", url, body)
+                assert bad.status_code == 422, bad.text
+            assert _send(client, "alice", "POST", url, FILE).status_code == 201
+        finally:
+            service.stop_runner()
