@@ -318,6 +318,34 @@ class WorkflowList(BaseModel):
     )
 
 
+class WorkflowLimits(BaseModel):
+    """What the editor may build: at most ``columns`` columns, and ``agents_per_column``
+    agents in a column."""
+
+    columns: int
+    agents_per_column: int
+
+
+class RecipeOption(BaseModel):
+    """An agent profile the caller may choose for a recipe: ``models``, the models of it
+    that the workspace offers (a profile runs one: none when the workspace does not
+    offer it); ``efforts``, the efforts its program takes (none: no effort setting)."""
+
+    id: str
+    name: str
+    models: list[str]
+    efforts: list[str]
+
+
+class WorkflowOptionsResponse(BaseModel):
+    """What the workflow editor offers: the limits of a workflow, and the agent profiles
+    the caller may use in the workspace (none without the ``agent_session`` service, or
+    for a caller who may not use agent sessions there)."""
+
+    limits: WorkflowLimits
+    profiles: list[RecipeOption]
+
+
 # -- errors --------------------------------------------------------------------------
 
 
@@ -331,6 +359,11 @@ class ErrorDetail(BaseModel):
     message: str
     version: int | None = None
     edits: dict[str, int] | None = None
+    element: str | None = Field(
+        default=None,
+        description="With INVALID: the part of a workflow the refusal names "
+        "(column:<id>, agent:<id>, edge:<from>:<to>, workflow).",
+    )
 
 
 class ValidationIssue(BaseModel):

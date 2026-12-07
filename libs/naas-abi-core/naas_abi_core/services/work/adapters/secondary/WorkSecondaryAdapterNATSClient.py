@@ -62,6 +62,7 @@ from naas_abi_core.services.work.adapters.work_codec import (
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
     AUTH_HEADER,
+    ELEMENT,
     EVENTS_PREFIX,
     READ_FILE,
     RUN_EVENTS,
@@ -114,6 +115,14 @@ def _final(exc: BaseException) -> bool:
     )
 
 
+def _element(response: Message) -> str | None:
+    """The part of a workflow a refusal names, in a response that carries one."""
+    descriptor: Any = response.DESCRIPTOR
+    if ELEMENT not in descriptor.fields_by_name or not response.HasField(ELEMENT):
+        return None
+    return str(getattr(response, ELEMENT))
+
+
 class _Stream:
     """Where a transfer is: after an upload's start, the work service may have added the file. A read changes
     nothing: its refusals always keep their class."""
@@ -159,6 +168,7 @@ class _WorkRPC(NatsRPCClient):
                 error.code,
                 error.message,
                 detail.stored_version if detail.HasField("stored_version") else None,
+                _element(response),
             )
         return response
 

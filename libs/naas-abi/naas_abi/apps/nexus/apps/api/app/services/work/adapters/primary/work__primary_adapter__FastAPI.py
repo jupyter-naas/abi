@@ -98,6 +98,9 @@ from naas_abi.apps.nexus.apps.api.app.core.user_content import user_content_head
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__streaming as sse,
 )
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__FastAPI import (  # noqa: E501
+    get_agent_session_service,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
 )
@@ -132,6 +135,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     ProjectChangesRequest,
     ProjectList,
     ProjectResponse,
+    RecipeOption,
     RunList,
     RunRequest,
     RunResponse,
@@ -139,7 +143,9 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     TaskDetailResponse,
     TaskResponse,
     WorkflowChangesRequest,
+    WorkflowLimits,
     WorkflowList,
+    WorkflowOptionsResponse,
     WorkflowResponse,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
@@ -151,9 +157,19 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
     record_activity,
     settings_summary,
 )
+from naas_abi_core.engine.call_context import inside
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
+from naas_abi_core.services.work.host.composition import profile_names
 from naas_abi_core.services.work.sizes import human_size
+from naas_abi_core.services.work.workflows.adapters.secondary.agent_session_profiles import (
+    choice_of,
+)
+from naas_abi_core.services.work.workflows.domain.models import Limits
+from naas_abi_core.services.work.workflows.domain.recipes import (
+    ProfileNames,
+    recipe_options,
+)
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
@@ -172,6 +188,7 @@ from naas_abi_core.services.work.WorkPorts import (
 )
 
 FEATURE = "work"
+AGENT_SESSION = "agent_session"
 T = TypeVar("T")
 logger = logging.getLogger(__name__)
 
@@ -262,7 +279,8 @@ async def _call(
             status_code=403, detail="You do not have permission to do this"
         ) from exc
     except WorkInvalid as exc:
-        raise _error(422, "INVALID", str(exc)) from exc
+        element = {"element": exc.element} if exc.element else {}
+        raise _error(422, "INVALID", str(exc), **element) from exc
     except WorkConflict as exc:
         raise await _conflict(exc, stored, edits=edits) from exc
     except WorkUnavailable as exc:
@@ -1071,6 +1089,85 @@ def _run_end(run_id: str) -> str:
 
 
 # -- workflows ---------------------------------------------------------------------
+
+
+def get_profile_names(request: Request) -> ProfileNames:
+    """The engine's map from agent providers to ``agent_session`` profiles
+    (``services.work.profiles``), which the work service checks recipes with."""
+    names = getattr(request.app.state, "work_profile_names", None)
+    if names is not None:
+        return names
+    profiles: dict[str, str] = {}
+    try:
+        from naas_abi import ABIModule  # noqa: PLC0415
+
+        configured = ABIModule.get_instance().engine.configuration.services.work
+        if configured is not None:
+            profiles = dict(configured.profiles)
+    except Exception:  # noqa: BLE001 - no engine here: the providers name themselves
+        return profile_names()
+    names = profile_names(profiles)
+    request.app.state.work_profile_names = names
+    return names
+
+
+async def _usable_profiles(
+    sessions: Any, user: User, workspace_id: str, names: ProfileNames
+) -> list[RecipeOption]:
+    """The profiles the caller may use in the workspace, read from the ``agent_session``
+    service as the caller (``ListProfiles``, ``UseProfile``, the workspace's offer of
+    each model), in the workspace's container. None for a caller who may not use agent
+    sessions there."""
+    if sessions is None or not await authz.AUTHZ.allowed(
+        "UseFeature", user=user, workspace=workspace_id, id=AGENT_SESSION
+    ):
+        return []
+    container = await authz.AUTHZ.container_of(workspace_id)
+    if container is None:
+        raise _not_found()
+
+    def read() -> Any:
+        with inside(container):
+            return sessions.list_profiles(workspace_id=workspace_id)
+
+    try:
+        views = await run_in_threadpool(read)
+    except PermissionDeniedError:
+        return []
+    except Exception as exc:  # noqa: BLE001 - no telling which profiles: retry
+        logger.warning("work: the agent profiles of %s were not read", workspace_id, exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "UNAVAILABLE", "message": "The agent profiles cannot be read now."},
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        ) from exc
+    return [
+        RecipeOption(id=o.id, name=o.name, models=list(o.models), efforts=list(o.efforts))
+        for o in recipe_options([choice_of(view) for view in views], names)
+    ]
+
+
+@router.get(
+    "/workspaces/{workspace_id}/workflow-options",
+    response_model=WorkflowOptionsResponse,
+    dependencies=[declares("agent_session:ListProfiles")],
+)
+async def workflow_options(
+    workspace_id: str = WorkspaceId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+    sessions: Any = Depends(get_agent_session_service),
+    names: ProfileNames = Depends(get_profile_names),
+) -> WorkflowOptionsResponse:
+    """What the workflow editor offers: the limits of a workflow, and the agent profiles
+    the caller may use for a recipe, with the models of each that the workspace offers
+    and the efforts its program takes. A save checks them again (422 with the agent)."""
+    await _require_feature(user, workspace_id)
+    limits = Limits()
+    return WorkflowOptionsResponse(
+        limits=WorkflowLimits(columns=limits.columns, agents_per_column=limits.agents_per_column),
+        profiles=await _usable_profiles(sessions, user, workspace_id, names),
+    )
 
 
 @router.get(

@@ -52,7 +52,11 @@ from naas_abi_core.services.iam.names import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
-from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.host.composition import (
+    RecipeBinding,
+    WorkspaceWork,
+    profile_names,
+)
 from naas_abi_core.services.work.host.host import (
     SWEEP_SECONDS,
     UNAVAILABLE,
@@ -127,7 +131,10 @@ _CONFLICTS: tuple[type[BaseException], ...] = (
     VersionConflict,
 )
 # The agent session service does not serve here now: nothing was done.
-_UNAVAILABLE: tuple[type[BaseException], ...] = (run_models.SessionUnavailable,)
+_UNAVAILABLE: tuple[type[BaseException], ...] = (
+    run_models.SessionUnavailable,
+    workflow_models.ProfilesUnavailable,
+)
 _INVALID: tuple[type[BaseException], ...] = (
     board_models.TaskError,
     project_models.ProjectError,
@@ -209,6 +216,9 @@ class WorkService(ServiceBase):
             WorkStore.on(services.document, OutboxChangeEvents()),
             own_storage(services.object_storage),
             sessions=sessions,
+            recipes=self.recipe_binding(
+                services.agent_session if sessions is not None else None
+            ),
             organisation_of=self.organisation_of,
             owner=owner,
             lease_seconds=self._lease_seconds,
@@ -229,6 +239,24 @@ class WorkService(ServiceBase):
         )
 
         return AgentSessionRuns(sessions, self._project_container, self._profiles)
+
+    def recipe_binding(self, sessions: Any | None) -> RecipeBinding:
+        """How workflows' recipes are checked: on the agent profiles of `sessions` (`AgentSessions`), as the caller
+        reads them in the workspace, through this service's map from agent providers to profiles. Without `sessions`,
+        a recipe names an agent provider or a profile of the map."""
+        names = profile_names(self._profiles)
+        if sessions is None:
+            return RecipeBinding(names)
+        from naas_abi_core.services.work.workflows.adapters.secondary.agent_session_profiles import (
+            AgentSessionProfiles,
+        )
+
+        return RecipeBinding(
+            names,
+            lambda workspace: AgentSessionProfiles(
+                sessions, workspace, self._workspace_name
+            ),
+        )
 
     def _project_container(self, workspace_id: str, project_id: int) -> str:
         """The IAM container of a project of the workspace, where its runs' sessions are placed."""
@@ -897,7 +925,7 @@ class WorkService(ServiceBase):
                 decode(definition, workflow_id), version=version
             )
         except workflow_models.InvalidWorkflow as invalid:
-            raise WorkInvalid(str(invalid)) from invalid
+            raise WorkInvalid(str(invalid), element=invalid.element) from invalid
 
         async def update(work: WorkspaceWork) -> workflow_models.Workflow:
             # Only an admin of the workspace updates a workflow (`UpdateWorkflow`): it may choose the default.
@@ -951,7 +979,9 @@ class WorkService(ServiceBase):
         except _UNAVAILABLE as unavailable:
             raise WorkUnavailable(str(unavailable)) from unavailable
         except _INVALID as refused:
-            raise WorkInvalid(str(refused)) from refused
+            raise WorkInvalid(
+                str(refused), element=getattr(refused, "element", None)
+            ) from refused
 
     def _in(
         self, workspace: str, operation: Callable[[WorkspaceWork], Awaitable[T]]

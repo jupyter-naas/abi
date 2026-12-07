@@ -344,6 +344,7 @@ READS: list[str] = [
     "/tasks/{task_id}/runs",
     "/workspaces/{workspace_id}/workflows",
     "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    "/workspaces/{workspace_id}/workflow-options",
 ]
 # Reads that stream until the client goes away (``..._changes_test.py`` reads them
 # with a real client; ``..._runs_test.py`` a run's events): here, their refusals only.

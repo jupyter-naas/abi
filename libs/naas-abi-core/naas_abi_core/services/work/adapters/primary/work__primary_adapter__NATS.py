@@ -61,6 +61,7 @@ from naas_abi_core.services.work.adapters.work_codec import (
 )
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
+    ELEMENT,
     EVENTS_PREFIX,
     INTERNAL,
     OPERATIONS,
@@ -70,6 +71,7 @@ from naas_abi_core.services.work.adapters.work_nats_contract import (
     SERVICE_VERSION,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
+    element_of,
     error_of,
 )
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
@@ -309,6 +311,7 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 message,
                 retryable=retryable,
                 stored_version=stored_version,
+                element=element_of(exc),
             )
             return
         await respond_protobuf(request, response, response_cls)
@@ -322,12 +325,15 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         *,
         retryable: bool = False,
         stored_version: int | None = None,
+        element: str | None = None,
     ) -> None:
         response: Any = response_cls(
             error=common_pb2.CallError(code=code, message=message, retryable=retryable)
         )
         if stored_version is not None:
             response.conflict_detail.stored_version = stored_version
+        if element is not None and ELEMENT in response.DESCRIPTOR.fields_by_name:
+            setattr(response, ELEMENT, element)
         await respond_protobuf(request, response, response_cls)
 
     # -- projects (worker threads, the caller's CallContext) ---------------------------

@@ -22,22 +22,32 @@ STANDARD = "Standard"
 STANDARD_SUBTASKS = "Standard subtasks"
 INCOMING = "incoming"
 INCOMING_LABEL = "Incoming"
-# What Standard's agents start with, for a column without a global recipe saved before workflows.
-DEFAULT_RECIPES = {
-    "scoping": Recipe("claude"),
-    "in_progress": Recipe("claude"),
-    "review": Recipe("claude", None, "high", "Use the code-review skill."),
-    "security": Recipe("claude", None, "high", "Use the security-review skill."),
-    "qa": Recipe("claude"),
-    "done": Recipe("claude"),
-}
+# The agent Standard's agents start: Claude Code. A recipe names it by the agent provider's id until the seed is given
+# the profile the engine maps it to (`SeedData.agent`).
+CLAUDE = "claude"
+
+
+def default_recipes(agent: str = CLAUDE) -> dict[str, Recipe]:
+    """What Standard's agents start with, for a column without a global recipe saved before workflows: `agent`, the
+    agent profile they name."""
+    return {
+        "scoping": Recipe(agent),
+        "in_progress": Recipe(agent),
+        "review": Recipe(agent, None, "high", "Use the code-review skill."),
+        "security": Recipe(agent, None, "high", "Use the security-review skill."),
+        "qa": Recipe(agent),
+        "done": Recipe(agent),
+    }
+
+
+DEFAULT_RECIPES = default_recipes()
 # The columns a project could run without an agent before workflows, in column order: those projects go on copies.
 CAN_TURN_OFF = ("review", "security", "qa")
 _LABELS = {"review": "Review", "security": "Security", "qa": "QA"}
 
 
-def _columns(recipes: Mapping[str, Recipe]) -> tuple[Column, ...]:
-    recipes = {**DEFAULT_RECIPES, **recipes}
+def _columns(recipes: Mapping[str, Recipe], profile: str) -> tuple[Column, ...]:
+    recipes = {**default_recipes(profile), **recipes}
 
     def agent(
         column: str,
@@ -89,13 +99,14 @@ def standard(
     subtasks_id: int,
     recipes: Mapping[str, Recipe],
     send_back_limit: int,
+    agent: str = CLAUDE,
 ) -> Workflow:
     """Incoming → Scoping → Ready → In progress → Review → Security → QA → Done, the default. Tasks start in Scoping
-    unless they come from a source."""
+    unless they come from a source. `agent`: the profile the recipes name where `recipes` gives none."""
     return Workflow(
         workflow_id,
         STANDARD,
-        _columns(recipes),
+        _columns(recipes, agent),
         (
             Edge(INCOMING, "scoping", By.YOU),
             Edge("scoping", "ready"),
@@ -118,7 +129,10 @@ def standard(
 
 
 def standard_subtasks(
-    workflow_id: int, recipes: Mapping[str, Recipe], send_back_limit: int
+    workflow_id: int,
+    recipes: Mapping[str, Recipe],
+    send_back_limit: int,
+    agent: str = CLAUDE,
 ) -> Workflow:
     """Ready → In progress → Review → Security → Done: Security's approval lands a subtask."""
     return Workflow(
@@ -126,7 +140,7 @@ def standard_subtasks(
         STANDARD_SUBTASKS,
         tuple(
             column
-            for column in _columns(recipes)
+            for column in _columns(recipes, agent)
             if column.id not in (INCOMING, "scoping", "qa")
         ),
         (
@@ -233,8 +247,10 @@ def seed_plan(data: SeedData, first_id: int) -> tuple[list[Workflow], dict[int, 
     other project goes on Standard, the default. Copies dropping the same subtask columns share a subtask workflow."""
     ids = itertools.count(first_id)
     top_id, subtasks_id = next(ids), next(ids)
-    top = standard(top_id, subtasks_id, data.recipes, data.send_back_limit)
-    subtasks = standard_subtasks(subtasks_id, data.recipes, data.send_back_limit)
+    top = standard(top_id, subtasks_id, data.recipes, data.send_back_limit, data.agent)
+    subtasks = standard_subtasks(
+        subtasks_id, data.recipes, data.send_back_limit, data.agent
+    )
     workflows = [top, subtasks]
     subtask_copies: dict[tuple[str, ...], int] = {(): subtasks_id}
     copies: dict[tuple[str, ...], int] = {}

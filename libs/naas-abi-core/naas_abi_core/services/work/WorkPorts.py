@@ -52,7 +52,13 @@ class WorkNotFound(WorkError, LookupError):
 
 
 class WorkInvalid(WorkError, ValueError):
-    """The work rules refuse the request: the message says what to change."""
+    """The work rules refuse the request: the message says what to change. `element`: the part of a workflow it names,
+    when a workflow's change is refused for one: `column:<id>`, `agent:<id>`, `edge:<from>:<to>`, or `workflow` (its
+    own fields)."""
+
+    def __init__(self, message: str = "", *, element: str | None = None) -> None:
+        super().__init__(message)
+        self.element = element
 
 
 class WorkConflict(WorkError):

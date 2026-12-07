@@ -783,14 +783,16 @@ class UpdateWorkflowRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., workflow_id: _Optional[int] = ..., definition: _Optional[bytes] = ..., version: _Optional[int] = ...) -> None: ...
 
 class UpdateWorkflowResponse(_message.Message):
-    __slots__ = ("error", "workflow", "conflict_detail")
+    __slots__ = ("error", "workflow", "conflict_detail", "invalid_element")
     ERROR_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    INVALID_ELEMENT_FIELD_NUMBER: _ClassVar[int]
     error: _common_pb2.CallError
     workflow: BoardWorkflow
     conflict_detail: ConflictDetail
-    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., workflow: _Optional[_Union[BoardWorkflow, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+    invalid_element: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., workflow: _Optional[_Union[BoardWorkflow, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ..., invalid_element: _Optional[str] = ...) -> None: ...
 
 class DeleteWorkflowRequest(_message.Message):
     __slots__ = ("context", "workspace_id", "workflow_id")

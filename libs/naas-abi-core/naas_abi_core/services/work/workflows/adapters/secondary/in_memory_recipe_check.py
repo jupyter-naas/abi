@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from naas_abi_core.services.work.workflows.domain.models import InvalidWorkflow, Recipe
 
 PROVIDERS = ("claude", "codex", "cursor", "opencode")
@@ -5,20 +7,27 @@ MAX_PROMPT = 10_000
 
 
 class InMemoryRecipeCheck:
-    """Known providers, and the models `listed` names as (provider, model): what a harness listed somewhere."""
+    """Known providers, and the models `listed` names as (provider, model): what a harness listed somewhere.
+    `providers`: the names a recipe may give (the agent providers by default). The work service checks recipes with
+    it where it has no `agent_session` service to read profiles from."""
 
-    def __init__(self, listed: set[tuple[str, str]] | None = None) -> None:
+    def __init__(
+        self,
+        listed: set[tuple[str, str]] | None = None,
+        providers: Iterable[str] = PROVIDERS,
+    ) -> None:
         self._listed = listed or set()
+        self._providers = tuple(dict.fromkeys(providers))
 
-    def check(self, recipe: Recipe, saved: Recipe | None = None) -> Recipe:
+    async def check(self, recipe: Recipe, saved: Recipe | None = None) -> Recipe:
         provider, model, effort = (
             recipe.provider.strip(),
             (recipe.model or "").strip() or None,
             (recipe.effort or "").strip() or None,
         )
-        if provider not in PROVIDERS:
+        if provider not in self._providers:
             raise InvalidWorkflow(
-                f"Unknown provider {provider!r}; choose one of {', '.join(PROVIDERS)}."
+                f"Unknown provider {provider!r}; choose one of {', '.join(self._providers)}."
             )
         prompt = recipe.prompt.strip()
         if len(prompt) > MAX_PROMPT:

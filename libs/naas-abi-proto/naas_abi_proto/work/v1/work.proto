@@ -508,6 +508,9 @@ message UpdateWorkflowResponse {
   abi.common.v1.CallError error = 1;
   BoardWorkflow workflow = 2;
   optional ConflictDetail conflict_detail = 15;
+  // With INVALID_ARGUMENT: the part of the workflow the refusal names
+  // (column:<id>, agent:<id>, edge:<from>:<to>, workflow); unset: none.
+  optional string invalid_element = 16;
 }
 
 message DeleteWorkflowRequest {

@@ -122,6 +122,9 @@ class Refusing:
     def delete_project(self, project_id: int) -> None:
         return self._answer("delete_project", None)
 
+    def update_workflow(self, *_: Any) -> Any:
+        return self._answer("update_workflow", None)
+
 
 REFUSALS: dict[str, tuple[BaseException, str, bool]] = {
     "get_project": (WorkNotFound("No project 1"), "NOT_FOUND", False),
@@ -139,6 +142,11 @@ REFUSALS: dict[str, tuple[BaseException, str, bool]] = {
     "list_projects": (WorkUnavailable("Not serving"), "UNAVAILABLE", True),
     "archive_task": (WorkUnknown("It may be done."), "RESULT_UNKNOWN", False),
     "board": (RuntimeError("the database said no"), "INTERNAL", False),
+    "update_workflow": (
+        WorkInvalid("A workflow has at most 15 columns.", element="column:c16"),
+        "INVALID_ARGUMENT",
+        False,
+    ),
 }
 
 REQUESTS: dict[str, tuple[Any, Any]] = {
@@ -149,6 +157,10 @@ REQUESTS: dict[str, tuple[Any, Any]] = {
     "list_projects": (pb.ListProjectsRequest(workspace_id=WS), pb.ListProjectsResponse),
     "archive_task": (pb.ArchiveTaskRequest(task_id=1), pb.ArchiveTaskResponse),
     "board": (pb.BoardRequest(workspace_id=WS), pb.BoardResponse),
+    "update_workflow": (
+        pb.UpdateWorkflowRequest(workspace_id=WS, workflow_id=1, definition=b"{}"),
+        pb.UpdateWorkflowResponse,
+    ),
 }
 
 
@@ -174,6 +186,8 @@ def test_each_refusal_goes_on_the_wire_with_its_code(nats_url):
                 )
             conflict = _raw(client, "update_task")
             assert conflict.conflict_detail.stored_version == 7
+            assert _raw(client, "update_workflow").invalid_element == "column:c16"
+            assert not _raw(client, "delete_task").HasField("conflict_detail")
             # A fault of the service says nothing of its cause.
             assert _raw(client, "board").error.message == "internal error"
     finally:
@@ -211,8 +225,12 @@ def test_the_client_raises_what_the_service_raised(nats_url):
                 client.get_project(1)
             with pytest.raises(PermissionDeniedError, match="Not yours"):
                 client.get_task(1)
-            with pytest.raises(WorkInvalid, match="Archive it first"):
+            with pytest.raises(WorkInvalid, match="Archive it first") as invalid:
                 client.delete_task(1)
+            assert invalid.value.element is None
+            with pytest.raises(WorkInvalid, match="15 columns") as refused:
+                client.update_workflow(WS, 1, {}, 3)
+            assert refused.value.element == "column:c16"
             with pytest.raises(WorkConflict) as conflict:
                 client.update_task(1, TaskChanges(title="x"))
             assert conflict.value.version == 7
