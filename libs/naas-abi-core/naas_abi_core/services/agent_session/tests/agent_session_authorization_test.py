@@ -467,6 +467,53 @@ class TestUpdateSandboxPolicy(SandboxPolicyContract):
         return saved
 
 
+class AccessRequestContract(SandboxPolicyContract):
+    """An access request of a session of ``engine`` in ``ws-1``: its sandbox
+    denied a host. ``ApproveAccess`` on the sandbox policy of ``ws-1``."""
+
+    def prepare(self, owner):
+        super().prepare(owner)
+        placement = Placement("org-1", "ws-1")
+        owner.policy_ops.writer.add("w1.a", placement, owner="engine")
+        session = owner.store.create_session(
+            Session(
+                id="s-engine",
+                owner="engine",
+                workspace_id="ws-1",
+                profile_id="fake",
+                state=SessionState.IDLE,
+                created_at=T0,
+                updated_at=T0,
+                last_activity_at=T0,
+                container=workspace_container("ws-1"),
+                environment_id="w1.a",
+            )
+        )
+        chunk = owner.policy_ops.writer.propose("w1.a", "api.example.com")
+        owner.access_watchers.drain("w1.a", session.id)
+        self.session = session.id
+        (self.request,) = owner.access_ops.store.list(placement=placement).items
+        assert self.request.chunk_id == chunk.id
+
+
+class TestAnswerAccess(AccessRequestContract):
+    ACTION = "agent_session:ApproveAccess"
+
+    def operation(self, service):
+        answered = service.answer_access(self.session, self.request.id, approve=True)
+        assert (answered.state, answered.scope) == ("approved", "sandbox")
+        return answered
+
+
+class TestListAccessRequests(AccessRequestContract):
+    ACTION = "agent_session:ApproveAccess"
+
+    def operation(self, service):
+        page = service.list_access_requests(state="pending")
+        assert [r.id for r in page.items] == [self.request.id]
+        return page
+
+
 def test_a_sandbox_policy_call_names_its_own_container_over_nats(tmp_path):
     """Over NATS the container is the call's (the request's context): a
     ``container`` that names another one is refused."""

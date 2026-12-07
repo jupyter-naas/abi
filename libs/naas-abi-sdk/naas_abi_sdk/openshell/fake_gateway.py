@@ -17,6 +17,15 @@ refuses a change of the fixed part (files, landlock, process), as the gateway
 does, and merges the request's annotations into the sandbox's.
 ``conflicts`` makes the next ``UpdateConfig`` calls of a sandbox meet another
 writer first (its version moves).
+
+Drafts: ``propose`` puts a pending ``PolicyChunk`` in a sandbox's draft (as a
+denied connection does) and a ``draft_policy_update`` on its event stream.
+``GetDraftPolicy`` lists the chunks; ``ApproveDraftChunk`` takes the chunk's
+``review_token`` and adds its rule to the sandbox's policy (its version
+moves); ``RejectDraftChunk`` marks it rejected. ``WatchSandbox`` with
+``follow_events`` streams the events after ``resume_after_cursor`` (none:
+from now); ``cut_watches`` makes the next watch polls fail (``UNAVAILABLE``),
+as a dropped stream does.
 """
 
 from __future__ import annotations
@@ -24,8 +33,10 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import hashlib
+import itertools
 import os
 import pty
+import secrets
 import struct
 import tempfile
 import termios
@@ -39,6 +50,7 @@ import grpc
 from openshell._proto import datamodel_pb2 as d
 from openshell._proto import openshell_pb2 as pb
 from openshell._proto import openshell_pb2_grpc as pb_grpc
+from openshell._proto import sandbox_pb2 as spb
 
 SUBJECT = "abi-test-client"
 
@@ -81,6 +93,81 @@ class FakeState:
     conflicts: dict[str, int] = field(default_factory=dict)
     # sandbox names whose UpdateConfig fails (UNAVAILABLE).
     failing_updates: set[str] = field(default_factory=set)
+    # (workspace, sandbox) -> its draft's chunks, in order.
+    drafts: dict[tuple[str, str], list[Any]] = field(default_factory=dict)
+    # (workspace, sandbox) -> its events (cursor, SandboxStreamEvent), in order.
+    events: dict[tuple[str, str], list[tuple[str, Any]]] = field(default_factory=dict)
+    # ("approve" | "reject", sandbox, chunk id) of each draft answer, in order.
+    draft_answers: list[tuple[str, str, str]] = field(default_factory=list)
+    # How many of the next watch polls fail (UNAVAILABLE): a dropped stream.
+    cut_watches: int = 0
+    # The open WatchSandbox streams.
+    watching: int = 0
+    _cursors: Any = field(default_factory=lambda: itertools.count(1))
+
+    def propose(
+        self,
+        workspace: str,
+        sandbox: str,
+        *,
+        host: str,
+        port: int = 443,
+        binary: str = "/usr/bin/curl",
+        protocol: str = "rest",
+        chunk_id: str = "",
+        status: str = "pending",
+    ) -> Any:
+        """A denied connection of the sandbox: a pending chunk that proposes a
+        rule for ``host``, and its ``draft_policy_update``. The chunk."""
+        key = (workspace, sandbox)
+        chunks = self.drafts.setdefault(key, [])
+        chunk_id = chunk_id or f"chunk-{len(chunks) + 1}"
+        endpoint = spb.NetworkEndpoint(host=host, port=port, protocol=protocol)
+        if protocol == "rest":
+            endpoint.access = spb.NetworkAccessPreset.Value(
+                "NETWORK_ACCESS_PRESET_READ_WRITE"
+            )
+        rule_name = f"allow_{host.replace('.', '_')}_{port}"
+        chunk = pb.PolicyChunk(
+            id=chunk_id,
+            status=status,
+            rule_name=rule_name,
+            proposed_rule=spb.NetworkPolicyRule(
+                name=rule_name,
+                endpoints=[endpoint],
+                binaries=[spb.NetworkBinary(path=binary)],
+            ),
+            binary=binary,
+            hit_count=1,
+            review_token=secrets.token_hex(8),
+        )
+        chunk.created_time.GetCurrentTime()
+        chunks.append(chunk)
+        self.event(
+            workspace,
+            sandbox,
+            pb.SandboxStreamEvent(
+                draft_policy_update=pb.DraftPolicyUpdate(
+                    draft_version=len(chunks),
+                    new_chunks=1,
+                    total_pending=sum(c.status == "pending" for c in chunks),
+                )
+            ),
+        )
+        return chunk
+
+    def event(self, workspace: str, sandbox: str, event: Any) -> str:
+        """Put an event on the sandbox's stream; its cursor."""
+        cursor = str(next(self._cursors))
+        event.cursor = cursor
+        self.events.setdefault((workspace, sandbox), []).append((cursor, event))
+        return cursor
+
+    def chunk(self, workspace: str, sandbox: str, chunk_id: str) -> Any | None:
+        return next(
+            (c for c in self.drafts.get((workspace, sandbox), []) if c.id == chunk_id),
+            None,
+        )
 
 
 class FakeOpenShell(pb_grpc.OpenShellServicer):
@@ -367,6 +454,93 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         return pb.UpdateConfigResponse(
             version=len(self.s.policy_updates), policy_hash=digest
         )
+
+    # -- drafts ---------------------------------------------------------------------------
+
+    async def GetDraftPolicy(self, request, context):
+        key = (_ws(request.workspace_scope), request.sandbox)
+        if key not in self.s.sandboxes:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "sandbox not found")
+        chunks = self.s.drafts.get(key, [])
+        return pb.GetDraftPolicyResponse(
+            chunks=[
+                c
+                for c in chunks
+                if not request.status_filter or c.status == request.status_filter
+            ],
+            draft_version=len(chunks),
+        )
+
+    async def ApproveDraftChunk(self, request, context):
+        ws = _ws(request.workspace_scope)
+        found = self.s.sandboxes.get((ws, request.sandbox))
+        chunk = self.s.chunk(ws, request.sandbox, request.chunk_id)
+        if found is None or chunk is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "chunk not found")
+        if chunk.status != "pending":
+            await context.abort(
+                grpc.StatusCode.FAILED_PRECONDITION, f"chunk is {chunk.status}"
+            )
+        if request.review_token != chunk.review_token:
+            await context.abort(
+                grpc.StatusCode.FAILED_PRECONDITION, "review token does not match"
+            )
+        chunk.status = "approved"
+        chunk.decided_time.GetCurrentTime()
+        found.spec.policy.network_policies[chunk.rule_name].CopyFrom(
+            chunk.proposed_rule
+        )
+        found.metadata.resource_version += 1
+        self.s.draft_answers.append(("approve", request.sandbox, chunk.id))
+        digest = hashlib.sha256(
+            found.spec.policy.SerializeToString(deterministic=True)
+        ).hexdigest()
+        return pb.ApproveDraftChunkResponse(
+            policy_version=found.metadata.resource_version, policy_hash=digest
+        )
+
+    async def RejectDraftChunk(self, request, context):
+        ws = _ws(request.workspace_scope)
+        chunk = self.s.chunk(ws, request.sandbox, request.chunk_id)
+        if (ws, request.sandbox) not in self.s.sandboxes or chunk is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "chunk not found")
+        if chunk.status != "pending":
+            await context.abort(
+                grpc.StatusCode.FAILED_PRECONDITION, f"chunk is {chunk.status}"
+            )
+        chunk.status = "rejected"
+        chunk.rejection_reason = request.reason
+        chunk.decided_time.GetCurrentTime()
+        self.s.draft_answers.append(("reject", request.sandbox, chunk.id))
+        return pb.RejectDraftChunkResponse()
+
+    async def WatchSandbox(self, request, context):
+        key = (_ws(request.workspace_scope), request.sandbox)
+        if key not in self.s.sandboxes:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "sandbox not found")
+        events = self.s.events.setdefault(key, [])
+        after = request.resume_after_cursor
+        if after:
+            start = next(
+                (i + 1 for i, (cursor, _e) in enumerate(events) if cursor == after),
+                0,
+            )
+        else:
+            start = len(events)  # from now
+        self.s.watching += 1
+        try:
+            while True:
+                if self.s.cut_watches > 0:
+                    self.s.cut_watches -= 1
+                    await context.abort(grpc.StatusCode.UNAVAILABLE, "stream dropped")
+                while start < len(events):
+                    yield events[start][1]
+                    start += 1
+                if key not in self.s.sandboxes:
+                    return
+                await asyncio.sleep(0.02)
+        finally:
+            self.s.watching -= 1
 
     async def GetSandboxLogs(self, request, context):
         return pb.GetSandboxLogsResponse(

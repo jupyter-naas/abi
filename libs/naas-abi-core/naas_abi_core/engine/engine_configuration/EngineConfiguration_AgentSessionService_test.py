@@ -449,6 +449,17 @@ def test_sandbox_policies_take_the_coding_environment_writer_by_default(tmp_path
     assert service.sandbox_policy_reconcile_seconds == 300
     assert service.policy_ops.write_workers == 8
     assert service.policy_ops.apply_seconds == 5.0
+    from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+        AccessRequestInboxNotificationAdapter,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreDocumentAdapter import (
+        AccessRequestStoreDocumentAdapter,
+    )
+
+    assert isinstance(service.access_ops.store, AccessRequestStoreDocumentAdapter)
+    assert isinstance(service.access_ops.inbox, AccessRequestInboxNotificationAdapter)
+    assert service.access_watchers.scan_seconds == 30.0
+    assert service.access_request_watchers is True
     # Not wired to a coding environment: no sandbox to write.
     assert service.policy_ops.writer.live_sandboxes(None) == []
 
@@ -518,6 +529,7 @@ def test_sandbox_policy_settings(tmp_path):
             "max_write_attempts": 5,
             "write_workers": 2,
             "apply_seconds": 3.5,
+            "access_request_scan_seconds": 60,
         },
     ).load()
     assert isinstance(loaded.policy_ops.store, SandboxPolicyStoreInMemoryAdapter)
@@ -525,6 +537,13 @@ def test_sandbox_policy_settings(tmp_path):
     assert loaded.policy_ops.write_workers == 2
     assert loaded.policy_ops.apply_seconds == 3.5
     assert loaded.sandbox_policy_reconcile_seconds is None  # no job
+    assert loaded.access_watchers.scan_seconds == 60.0
+    assert loaded.access_request_watchers is False  # no writer: nothing to follow
+    with pytest.raises(ValueError):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            sandbox_policy={"access_request_scan_seconds": 1},
+        )
     with pytest.raises(ValueError):
         AgentSessionServiceConfiguration(
             transport={"adapter": "in_memory"},

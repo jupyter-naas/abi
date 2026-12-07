@@ -1,0 +1,675 @@
+"""Access requests through ``AgentSessionService``, with a real IAM: a draft
+chunk of a session's sandbox becomes one record and one event; the floor
+refuses at once; approvals for the sandbox, the workspace or the project;
+rejections; who may answer; the closes; the watchers (a dropped watch); the
+activity log."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    service_account,
+    use_call_context,
+)
+from naas_abi_core.services.activity_log.ActivityLogService import (
+    ActivityLogService,
+)
+from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSqliteAdapter import (
+    ActivityLogSqliteAdapter,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    APPROVED,
+    CLOSED,
+    PENDING,
+    REFUSED,
+    REJECTED,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestService import (
+    APPROVED_EVENT,
+    REFUSED_EVENT,
+    REJECTED_EVENT,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+    AccessRequestInboxRecordingAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+    AccessRequestStoreInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+    SandboxPolicyStoreInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+    SandboxPolicyWriterInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AccessRequestNotOpenError,
+    EventKind,
+    InvalidContentError,
+    Session,
+    SessionState,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    SOURCE_GRANT,
+    AllowedHost,
+    HostPattern,
+    Placement,
+    SandboxPolicyDocument,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+    UPDATED_EVENT,
+)
+from naas_abi_core.services.agent_session.tests.nats_support import Served
+from naas_abi_core.services.agent_session.tests.support import build, of_kind, wait_for
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
+from naas_abi_core.services.iam.roles import ADMIN, MEMBER
+from naas_abi_core.services.iam.tests.authorization_contract import (
+    contract_iam,
+    nats_server,
+    wire,
+)
+from naas_abi_core.services.iam.tests.iam_harness import (
+    NEXUS,
+    IAMHarness,
+    below,
+    org,
+    statement,
+)
+
+T0 = datetime(2026, 12, 1, tzinfo=UTC)
+WS_1 = Placement("org-1", "ws-1")
+
+
+class World:
+    def __init__(self, tmp_path: Path, *, watchers: bool = False) -> None:
+        self.iam = contract_iam()
+        self.h = IAMHarness(self.iam)
+        self.iam._register_catalog(NEXUS)
+        self.ws_1 = self.h.register("ws-1")
+        self.ws_2 = self.h.register("ws-2")
+        self.org = org("org-1")
+        self.org_scope = below("org-1")
+        with as_service_account("engine"):
+            self.project = self.iam.register_container(
+                "work", "project", "p-1", parent=self.ws_1
+            ).name
+        self.writer = SandboxPolicyWriterInMemoryAdapter()
+        self.policies = SandboxPolicyStoreInMemoryAdapter()
+        self.requests = AccessRequestStoreInMemoryAdapter()
+        self.inbox = AccessRequestInboxRecordingAdapter()
+        self.log = ActivityLogService(ActivityLogSqliteAdapter(str(tmp_path / "log")))
+        wire(self.log, self.iam)
+        self.service = wire(
+            build(
+                tmp_path,
+                sandbox_policies=self.policies,
+                sandbox_policy_writer=self.writer,
+                access_requests=self.requests,
+                access_request_inbox=self.inbox,
+                access_request_scan_seconds=0.05,
+                access_request_watchers=watchers,
+            ),
+            self.iam,
+            activity_log=self.log,
+        )
+        self.service.access_watchers.backoff = (0.02, 0.1)
+        self.service.start_runner("engine-1")
+        self.owner = self.h.user("owen")
+        self.h.attach(MEMBER, self.owner.id, scope=self.ws_1)
+        self.h.attach(MEMBER, self.owner.id, scope=self.ws_2)
+        self.admin = self.h.user("ada")
+        self.h.attach(ADMIN, self.admin.id, scope=self.ws_1)
+
+    def close(self) -> None:
+        self.service.stop_runner()
+
+    def call(self, who: Any, container: str | None = None):
+        """A call of Nexus (``api``) for ``who``."""
+        return use_call_context(
+            CallContext(
+                principal=service_account("api"),
+                on_behalf_of=self.h.context(who).principal,
+                container=container or self.ws_1,
+            )
+        )
+
+    def session(
+        self,
+        sandbox_id: str,
+        placement: Placement = WS_1,
+        *,
+        state: SessionState = SessionState.IDLE,
+    ) -> Session:
+        """A live session of ``owen`` with its sandbox, written directly (no
+        agent)."""
+        self.writer.add(sandbox_id, placement, owner=self.owner.id)
+        # Placed in IAM as a start places it: its owner acts on it.
+        with self.call(self.owner, placement.container()):
+            self.service._guard.place_new(
+                "session", [self.owner.id, f"s-{sandbox_id}"], action="StartSession"
+            )
+        return self.service.store.create_session(
+            Session(
+                id=f"s-{sandbox_id}",
+                owner=self.owner.id,
+                workspace_id=placement.workspace,
+                profile_id="fake",
+                state=state,
+                created_at=T0,
+                updated_at=T0,
+                last_activity_at=T0,
+                container=placement.container(),
+                environment_id=sandbox_id,
+            )
+        )
+
+    def drain(self, session: Session) -> int:
+        with as_service_account("engine"):
+            return self.service.access_watchers.drain(
+                session.environment_id or "", session.id
+            )
+
+    def ask(self, session: Session, host: str, **options: Any) -> Any:
+        """The sandbox denies ``host``: one chunk, read by the watchers. The
+        request of it."""
+        chunk = self.writer.propose(session.environment_id or "", host, **options)
+        self.drain(session)
+        return self.request_of(session, chunk.id)
+
+    def request_of(self, session: Session, chunk_id: str) -> Any:
+        from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+            request_id,
+        )
+
+        return self.requests.get(request_id(session.environment_id or "", chunk_id))
+
+    def events(self, session: Session, kind: EventKind) -> list[Any]:
+        return of_kind(self.service, session.id, kind)
+
+    def entries(self, actor_id: str, event_type: str) -> list[Any]:
+        with as_service_account("engine"):
+            return [e for e in self.log.query(actor_id) if e.event_type == event_type]
+
+    def save(self, container: str, document: SandboxPolicyDocument) -> None:
+        with as_service_account("engine"):
+            current = self.policies.get(container)
+            self.policies.put(
+                document.but(
+                    container=container,
+                    version=current.version if current is not None else 0,
+                )
+            )
+
+
+@pytest.fixture
+def world(tmp_path: Path):
+    world = World(tmp_path)
+    yield world
+    world.close()
+
+
+def grant_hosts(world: World, sandbox_id: str) -> set[str]:
+    policy = world.writer.policies.get(sandbox_id)
+    if policy is None:
+        return set()
+    return {r.host for r in policy.rules if r.source == SOURCE_GRANT}
+
+
+def hosts(world: World, sandbox_id: str) -> set[str]:
+    policy = world.writer.policies.get(sandbox_id)
+    return {r.host for r in policy.rules} if policy is not None else set()
+
+
+# -- a chunk ----------------------------------------------------------------------------
+
+
+def test_a_draft_makes_one_event_and_one_record(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com", binary="/usr/bin/python3")
+    assert request.state == PENDING and request.announced
+    assert (request.host, request.port, request.binary) == (
+        "api.example.com",
+        443,
+        "/usr/bin/python3",
+    )
+    assert request.container == world.ws_1
+    (event,) = world.events(session, EventKind.ACCESS_REQUEST)
+    assert event.data["request_id"] == request.id
+    assert event.data["host"] == "api.example.com"
+    assert event.data["rule"]["host"] == "api.example.com"
+    assert event.data["container"] == world.ws_1
+    assert world.inbox.history == [("open", request.id)]
+    # The same chunk read again (a second notification): nothing new.
+    world.writer.notify_update("w1.a")
+    world.drain(session)
+    world.drain(session)
+    assert len(world.events(session, EventKind.ACCESS_REQUEST)) == 1
+    assert len(world.requests.list(placement=WS_1).items) == 1
+    assert world.inbox.history == [("open", request.id)]
+    # The review token is never in the event nor the record.
+    token = world.writer.chunk("w1.a", request.chunk_id).review_token
+    assert token not in repr(event.data) and token not in repr(request)
+
+
+def test_a_host_name_is_kept_in_lower_case(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "API.Example.COM")
+    assert request.host == "api.example.com"
+
+
+# -- the floor --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("floor", "host", "why"),
+    [
+        (
+            SandboxPolicyDocument(
+                container="", blocked=(HostPattern("*.bad.example"),)
+            ),
+            "x.bad.example",
+            "Blocked by the organisation",
+        ),
+        (
+            SandboxPolicyDocument(
+                container="", may_allow=(HostPattern("*.example.com"),)
+            ),
+            "pypi.org",
+            "Outside the organisation's boundary",
+        ),
+        (
+            SandboxPolicyDocument(container="", access_requests=False),
+            "pypi.org",
+            "does not take access requests",
+        ),
+    ],
+)
+def test_the_floor_refuses_at_once(world, floor, host, why):
+    world.save(world.org, floor)
+    session = world.session("w1.a")
+    request = world.ask(session, host)
+    assert request.state == REFUSED
+    assert why in request.reason
+    assert request.decided_by == "engine"
+    assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+    assert world.events(session, EventKind.ACCESS_REQUEST) == []
+    assert world.inbox.history == []
+    (entry,) = world.entries("engine", REFUSED_EVENT)
+    assert entry.attributes["host"] == host
+    assert why in entry.attributes["reason"]
+    # Read again: still one record, one entry, one rejection.
+    world.writer.notify_update("w1.a")
+    world.drain(session)
+    assert len(world.entries("engine", REFUSED_EVENT)) == 1
+    assert len(world.writer.answers) == 1
+
+
+def test_a_block_of_the_workspace_refuses_too(world):
+    world.save(
+        world.ws_1,
+        SandboxPolicyDocument(container="", blocked=(HostPattern("x.test"),)),
+    )
+    session = world.session("w1.a")
+    request = world.ask(session, "x.test")
+    assert request.state == REFUSED
+    assert "Blocked by the workspace" in request.reason
+
+
+def test_an_address_is_refused(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "10.0.0.7", port=5432, protocol="tcp")
+    assert request.state == REFUSED
+    assert "Not a host name" in request.reason
+
+
+# -- approvals --------------------------------------------------------------------------
+
+
+def test_an_approval_for_the_sandbox_is_a_grant_until_a_block(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(world.admin):
+        answered = world.service.answer_access(session.id, request.id, approve=True)
+    assert (answered.state, answered.scope, answered.decided_by) == (
+        APPROVED,
+        "sandbox",
+        world.admin.id,
+    )
+    assert world.writer.answers == [("approve", "w1.a", request.chunk_id)]
+    assert grant_hosts(world, "w1.a") == {"api.example.com"}
+    (answer,) = world.events(session, EventKind.ACCESS_ANSWER)
+    assert answer.data == {
+        "request_id": request.id,
+        "outcome": APPROVED,
+        "scope": "sandbox",
+        "by": world.admin.id,
+    }
+    assert world.inbox.history == [("open", request.id), ("close", request.id)]
+    (entry,) = world.entries(world.admin.id, APPROVED_EVENT)
+    assert entry.attributes["scope"] == "sandbox"
+    assert entry.attributes["host"] == "api.example.com"
+    # A later save of the workspace writes the sandbox again: the grant stays.
+    with world.call(world.admin):
+        world.service.update_sandbox_policy(
+            SandboxPolicyDocument(container="", allowed=(AllowedHost("b.example.com"),))
+        )
+    assert grant_hosts(world, "w1.a") == {"api.example.com"}
+    assert "b.example.com" in hosts(world, "w1.a")
+    # Another sandbox of the workspace does not get it.
+    other = world.session("w1.b")
+    world.service.policy_ops.apply_one(world.writer.sandbox(other.environment_id))
+    assert "api.example.com" not in hosts(world, "w1.b")
+    # A block removes it.
+    with world.call(world.admin):
+        world.service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="",
+                allowed=(AllowedHost("b.example.com"),),
+                blocked=(HostPattern("api.example.com"),),
+            )
+        )
+    assert grant_hosts(world, "w1.a") == set()
+
+
+def test_an_approval_for_the_workspace_goes_in_its_allowed_list(world):
+    first = world.session("w1.a")
+    second = world.session("w1.b")
+    world.session("w2.c", Placement("org-1", "ws-2"))
+    request = world.ask(first, "api.example.com", binary="/usr/bin/curl")
+    with world.call(world.admin):
+        answered = world.service.answer_access(
+            first.id, request.id, approve=True, scope="workspace"
+        )
+    assert (answered.state, answered.scope) == (APPROVED, "workspace")
+    document = world.policies.get(world.ws_1)
+    assert [e.host for e in document.allowed] == ["api.example.com"]
+    assert document.allowed[0].binaries == ("/usr/bin/curl",)
+    assert "api.example.com" in hosts(world, "w1.a")
+    assert "api.example.com" in hosts(world, "w1.b")
+    assert "api.example.com" not in hosts(world, "w2.c")
+    assert grant_hosts(world, "w1.a") == set()  # not a grant: the list's
+    assert world.writer.answers == [("approve", "w1.a", request.chunk_id)]
+    assert second.id != first.id
+    # Audited as a change of the policy and as an approval.
+    (update,) = world.entries(world.admin.id, UPDATED_EVENT)
+    assert update.attributes["container"] == world.ws_1
+    assert update.attributes["access_request"] == request.id
+    (entry,) = world.entries(world.admin.id, APPROVED_EVENT)
+    assert entry.attributes["scope"] == "workspace"
+
+
+def test_an_approval_for_the_project_goes_in_its_allowed_list(world):
+    session = world.session("p1.a", Placement("org-1", "ws-1", "p-1"))
+    request = world.ask(session, "api.example.com")
+    with world.call(world.admin):
+        world.service.answer_access(
+            session.id, request.id, approve=True, scope="project"
+        )
+    assert [e.host for e in world.policies.get(world.project).allowed] == [
+        "api.example.com"
+    ]
+    assert world.policies.get(world.ws_1) is None
+
+
+def test_a_project_scope_needs_a_sandbox_in_a_project(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(world.admin), pytest.raises(InvalidContentError, match="project"):
+        world.service.answer_access(
+            session.id, request.id, approve=True, scope="project"
+        )
+    assert world.requests.get(request.id).state == PENDING
+
+
+def test_an_approval_checks_the_floor_again(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    world.save(
+        world.org,
+        SandboxPolicyDocument(container="", blocked=(HostPattern("api.example.com"),)),
+    )
+    with world.call(world.admin), pytest.raises(InvalidContentError, match="floor"):
+        world.service.answer_access(session.id, request.id, approve=True)
+    assert world.requests.get(request.id).state == PENDING
+    assert world.writer.answers == []
+
+
+def test_a_rejection_rejects_the_chunk(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(world.admin):
+        answered = world.service.answer_access(session.id, request.id, approve=False)
+    assert answered.state == REJECTED and answered.scope == ""
+    assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+    (answer,) = world.events(session, EventKind.ACCESS_ANSWER)
+    assert answer.data["outcome"] == REJECTED
+    assert world.entries(world.admin.id, REJECTED_EVENT)
+    assert grant_hosts(world, "w1.a") == set()
+
+
+def test_an_answered_request_is_a_conflict(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(world.admin):
+        world.service.answer_access(session.id, request.id, approve=False)
+        with pytest.raises(AccessRequestNotOpenError) as raised:
+            world.service.answer_access(session.id, request.id, approve=True)
+    assert raised.value.status == 409
+    assert len(world.writer.answers) == 1
+
+
+def test_a_chunk_the_sandbox_dropped_closes_the_request(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    world.writer.chunks["w1.a"].clear()
+    with world.call(world.admin), pytest.raises(AccessRequestNotOpenError):
+        world.service.answer_access(session.id, request.id, approve=True)
+    assert world.requests.get(request.id).state == CLOSED
+
+
+def test_an_unknown_scope_or_request_is_refused(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(world.admin):
+        with pytest.raises(InvalidContentError, match="scope"):
+            world.service.answer_access(
+                session.id, request.id, approve=True, scope="organisation"
+            )
+        with pytest.raises(ResourceNotFoundError):
+            world.service.answer_access(session.id, "ar_nothing", approve=True)
+        with pytest.raises(ResourceNotFoundError):
+            world.service.answer_access("s-other", request.id, approve=True)
+
+
+# -- who answers ------------------------------------------------------------------------
+
+
+def test_the_owner_rejects_and_does_not_approve(world):
+    session = world.session("w1.a")
+    first = world.ask(session, "a.example.com")
+    second = world.ask(session, "b.example.com")
+    with world.call(world.owner):
+        with pytest.raises(PermissionDeniedError):
+            world.service.answer_access(session.id, first.id, approve=True)
+        rejected = world.service.answer_access(session.id, second.id, approve=False)
+    assert rejected.state == REJECTED and rejected.decided_by == world.owner.id
+    assert world.requests.get(first.id).state == PENDING
+
+
+def test_a_member_without_approve_access_is_refused(world):
+    member = world.h.user("cora")
+    world.h.attach(MEMBER, member.id, scope=world.ws_1)
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(member):
+        for approve in (True, False):
+            with pytest.raises(PermissionDeniedError):
+                world.service.answer_access(session.id, request.id, approve=approve)
+        with pytest.raises(PermissionDeniedError):
+            world.service.list_access_requests()
+    assert world.requests.get(request.id).state == PENDING
+
+
+def test_a_workspace_scope_needs_update_sandbox_policy(world):
+    approver = world.h.user("val")
+    world.h.grant(
+        approver.id,
+        statement(
+            "Allow",
+            ["agent_session:ApproveAccess"],
+            [f"{world.ws_1}/agent_session:sandbox_policy/-"],
+        ),
+    )
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(approver):
+        with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+            world.service.answer_access(
+                session.id, request.id, approve=True, scope="workspace"
+            )
+        assert world.requests.get(request.id).state == PENDING
+        answered = world.service.answer_access(session.id, request.id, approve=True)
+    assert answered.scope == "sandbox"
+    assert world.policies.get(world.ws_1) is None
+
+
+def test_an_approver_lists_the_requests_of_the_container(world):
+    session = world.session("w1.a")
+    other = world.session("w2.b", Placement("org-1", "ws-2"))
+    first = world.ask(session, "a.example.com")
+    second = world.ask(session, "b.example.com")
+    world.ask(other, "c.example.com")
+    with world.call(world.admin):
+        world.service.answer_access(session.id, first.id, approve=False)
+        listed = world.service.list_access_requests()
+        assert {r.id for r in listed.items} == {first.id, second.id}
+        pending = world.service.list_access_requests(state=PENDING)
+        assert [r.id for r in pending.items] == [second.id]
+        page = world.service.list_access_requests(limit=1)
+        assert len(page.items) == 1 and page.cursor
+        with pytest.raises(InvalidContentError):
+            world.service.list_access_requests(state="maybe")
+
+
+# -- closes -----------------------------------------------------------------------------
+
+
+def test_a_pending_request_closes_with_its_session(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    with world.call(world.owner):
+        world.service.close(session.id)
+    assert world.requests.get(request.id).state == CLOSED
+    assert world.inbox.history[-1] == ("close", request.id)
+    with world.call(world.admin), pytest.raises(AccessRequestNotOpenError):
+        world.service.answer_access(session.id, request.id, approve=True)
+
+
+def test_the_scan_closes_the_requests_of_a_gone_sandbox(world):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    kept = world.session("w1.b")
+    pending = world.ask(kept, "b.example.com")
+    world.writer.remove("w1.a")
+    with as_service_account("engine"):
+        assert world.service.access_watchers.sweep() == 1
+    assert world.requests.get(request.id).state == CLOSED
+    assert world.requests.get(pending.id).state == PENDING
+
+
+# -- the watchers -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def watched(tmp_path: Path):
+    world = World(tmp_path, watchers=True)
+    yield world
+    world.close()
+
+
+def test_the_watchers_follow_each_live_sandbox(watched):
+    session = watched.session("w1.a")
+    stopped = watched.session("w1.s", state=SessionState.STOPPED)
+    wait_for(
+        lambda: "w1.a" in watched.service.access_watchers.followed, 5, "a follower"
+    )
+    wait_for(lambda: watched.writer.watching >= 1, 5, "a watch")
+    watched.writer.propose("w1.a", "api.example.com")
+    wait_for(lambda: watched.events(session, EventKind.ACCESS_REQUEST), 5, "the event")
+    assert "w1.s" not in watched.service.access_watchers.followed
+    assert stopped.id != session.id
+
+
+def test_a_dropped_watch_reconnects_and_reads_the_pending_chunks(watched):
+    session = watched.session("w1.a")
+    wait_for(lambda: watched.writer.watching >= 1, 5, "a watch")
+    # A chunk while the watch is down, with no update on the new watch.
+    watched.writer.cut_watches("w1.a")
+    watched.writer.propose("w1.a", "api.example.com", update=False)
+    wait_for(lambda: watched.events(session, EventKind.ACCESS_REQUEST), 5, "the event")
+    # And the new watch follows the next updates.
+    watched.writer.propose("w1.a", "b.example.com")
+    wait_for(
+        lambda: len(watched.events(session, EventKind.ACCESS_REQUEST)) == 2,
+        5,
+        "the second event",
+    )
+
+
+def test_the_watchers_stop_with_the_runner(watched):
+    watched.session("w1.a")
+    wait_for(lambda: watched.writer.watching >= 1, 5, "a watch")
+    watched.service.stop_runner()
+    wait_for(lambda: watched.writer.watching == 0, 5, "no watch")
+    assert watched.service.access_watchers.followed == set()
+
+
+# -- over NATS --------------------------------------------------------------------------
+
+
+def test_answers_and_lists_over_nats(world):
+    session = world.session("w1.a")
+    first = world.ask(session, "a.example.com")
+    second = world.ask(session, "b.example.com")
+    member = world.h.user("cora")
+    world.h.attach(MEMBER, member.id, scope=world.ws_1)
+    with nats_server() as url:
+        served = Served(world.service, url)
+        try:
+            remote = served.remote("api")
+            with world.call(member):
+                with pytest.raises(PermissionDeniedError):
+                    remote.answer_access(session.id, first.id, approve=False)
+                with pytest.raises(PermissionDeniedError):
+                    remote.list_access_requests()
+            with world.call(world.owner):
+                with pytest.raises(PermissionDeniedError):
+                    remote.answer_access(session.id, first.id, approve=True)
+                rejected = remote.answer_access(session.id, first.id, approve=False)
+                assert rejected.state == REJECTED
+            with world.call(world.admin):
+                approved = remote.answer_access(
+                    session.id, second.id, approve=True, scope="workspace"
+                )
+                assert (approved.state, approved.scope, approved.host) == (
+                    APPROVED,
+                    "workspace",
+                    "b.example.com",
+                )
+                assert approved.rule["host"] == "b.example.com"
+                with pytest.raises(AccessRequestNotOpenError):
+                    remote.answer_access(session.id, second.id, approve=False)
+                listed = remote.list_access_requests(state=APPROVED)
+                assert [r.id for r in listed.items] == [second.id]
+                assert listed.items[0].placement == WS_1
+        finally:
+            served.stop()

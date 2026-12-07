@@ -359,3 +359,53 @@ def test_sandbox_policy_calls_send_the_document_and_read_the_answers():
     assert not sent.policy.HasField("access_requests")
     assert [r.name for r in effective.rules] == ["abi_git"]
     assert effective.inactive[0].reason == "blocked"
+
+
+def test_access_request_calls_send_the_answer_and_read_the_records():
+    client = AsyncMock()
+    record = pb.AccessRequestRecord(
+        id="ar_1",
+        session_id="s-1",
+        sandbox_id="env-1",
+        container="abi:nexus:organization/org-1/nexus:workspace/ws-1",
+        host="pypi.org",
+        port=443,
+        binary="/usr/bin/curl",
+        rule=pb.SandboxPolicyRule(name="allow_pypi_org_443", host="pypi.org", port=443),
+        state="approved",
+        scope="workspace",
+        decided_by="user-1",
+    )
+    client.answer_access.return_value = pb.AnswerAccessResponse(request=record)
+    client.list_access_requests.return_value = pb.ListAccessRequestsResponse(
+        items=[record], cursor="next"
+    )
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        answered = await sessions.answer_access(
+            "s-1", "ar_1", approve=True, scope="workspace"
+        )
+        page = await sessions.list_access_requests(state="approved", limit=10)
+        return answered, page
+
+    answered, page = asyncio.run(drive())
+    assert (answered.state, answered.scope, answered.rule.host) == (
+        "approved",
+        "workspace",
+        "pypi.org",
+    )
+    sent = client.answer_access.call_args.args[0]
+    assert (sent.session_id, sent.request_id, sent.approve, sent.scope) == (
+        "s-1",
+        "ar_1",
+        True,
+        "workspace",
+    )
+    listed = client.list_access_requests.call_args.args[0]
+    assert (listed.state, listed.limit, listed.HasField("cursor")) == (
+        "approved",
+        10,
+        False,
+    )
+    assert [r.id for r in page.items] == ["ar_1"] and page.cursor == "next"

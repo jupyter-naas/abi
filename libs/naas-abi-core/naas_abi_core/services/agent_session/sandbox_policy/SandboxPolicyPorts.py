@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
@@ -89,6 +89,11 @@ _STEPS = {
 class PolicyWriteConflict(Exception):
     """The sandbox changed since it was read (its resource version): read it
     again, compose again, write again."""
+
+
+class DraftNotPending(Exception):
+    """An answer to a draft chunk that the sandbox no longer holds as pending
+    (answered meanwhile, or gone with its sandbox)."""
 
 
 # -- where ------------------------------------------------------------------------------
@@ -568,8 +573,55 @@ class LiveSandbox:
     resource_version: int = 0
 
 
+@dataclass(frozen=True)
+class DraftChunk:
+    """A rule that a sandbox asks for: a connection it denied, which the
+    sandbox keeps as a pending chunk of its draft policy (an OpenShell
+    ``PolicyChunk``). ``host``, ``port``, ``protocol`` (``rest`` or ``tcp``)
+    and ``access`` are those of its proposed rule (``rule_name``, for
+    ``binaries``); ``binary`` is the process that tried. ``review_token``
+    goes back with an approval: never shown, never stored."""
+
+    id: str
+    host: str
+    port: int = DEFAULT_PORT
+    binary: str = ""
+    protocol: str = DEFAULT_PROTOCOL
+    access: str = DEFAULT_ACCESS
+    rule_name: str = ""
+    binaries: tuple[str, ...] = ()
+    status: str = "pending"
+    review_token: str = ""
+    hit_count: int = 0
+
+    def rule(self) -> dict[str, Any]:
+        """The proposed rule, as an event and a record show it."""
+        return {
+            "name": self.rule_name,
+            "host": self.host,
+            "port": self.port,
+            "protocol": self.protocol,
+            "access": self.access,
+            "binaries": list(self.binaries),
+        }
+
+
+class DraftWatch(Protocol):
+    """The draft updates of one sandbox. Iterating it gives a cursor at each
+    update (new chunks to read with ``drafts``); it ends when the stream ends
+    and raises when it fails. ``cursor`` is the last cursor of the stream, to
+    resume from. ``close`` (any thread) ends it with no error."""
+
+    cursor: str
+
+    def __iter__(self) -> Iterator[str]: ...
+
+    def close(self) -> None: ...
+
+
 class SandboxPolicyWriter(ABC):
-    """Where the composed policies go: the sandbox backend."""
+    """Where the composed policies go: the sandbox backend. It also gives the
+    rules a sandbox asks for (its pending draft chunks) and answers them."""
 
     @abstractmethod
     def base(self) -> PolicyBase:
@@ -593,6 +645,27 @@ class SandboxPolicyWriter(ABC):
     def bind_source(self, source: SandboxPolicySource) -> None:
         """Where the backend gets the policy of a sandbox it makes or starts
         (an adapter that makes sandboxes itself)."""
+
+    # -- drafts: the rules a sandbox asks for ----------------------------------------
+
+    @abstractmethod
+    def drafts(self, sandbox_id: str) -> list[DraftChunk]:
+        """The sandbox's pending draft chunks ([] when it is gone)."""
+
+    @abstractmethod
+    def approve_draft(self, sandbox_id: str, chunk: DraftChunk) -> None:
+        """Approve one chunk, with its ``review_token``: the sandbox's policy
+        gets its rule. ``DraftNotPending`` when it is not pending any more."""
+
+    @abstractmethod
+    def reject_draft(self, sandbox_id: str, chunk_id: str, reason: str) -> None:
+        """Reject one chunk: the connection stays denied. ``DraftNotPending``
+        when it is not pending any more."""
+
+    @abstractmethod
+    def watch_drafts(self, sandbox_id: str, after_cursor: str = "") -> DraftWatch:
+        """Follow the sandbox's draft updates from ``after_cursor`` (empty:
+        from now)."""
 
 
 class SandboxPolicySource(Protocol):

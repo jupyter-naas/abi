@@ -3,7 +3,8 @@ get, events, and ``follow`` (the events from a ``seq``, then live ones); the
 agent profiles of a workspace (``list_profiles``, ``get_profile``,
 ``create_profile``, ``update_profile``, ``delete_profile``); and the sandbox
 policy of the call's container (``get_sandbox_policy``,
-``update_sandbox_policy``, ``effective_sandbox_policy``).
+``update_sandbox_policy``, ``effective_sandbox_policy``); and the access
+requests of the sandboxes (``answer_access``, ``list_access_requests``).
 
 The serving engine runs the agents; every call goes to it over NATS. The
 caller is the module (or the user it acts for); a session is personal to it.
@@ -32,6 +33,8 @@ from naas_abi_sdk.services.errors import (
     domain_error,
 )
 from naas_abi_sdk.services.models import (
+    AccessRequestPage,
+    AccessRequestRecord,
     AgentProfile,
     AgentSession,
     AgentSessionEvent,
@@ -331,6 +334,49 @@ class AgentSessionService:
         why."""
         request = pb.EffectiveSandboxPolicyRequest()
         return decode((await self._call("effective_sandbox_policy", request)).effective)
+
+    # -- access requests ----------------------------------------------------------
+    # A connection that a session's sandbox denies: the session shows it as an
+    # ``access_request`` event, and an approver answers it.
+
+    async def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = "sandbox",
+    ) -> AccessRequestRecord:
+        """Approve or reject one access request of a session. ``scope`` of an
+        approval: ``sandbox`` (this sandbox only), ``workspace`` or
+        ``project`` (that level's allowed list). Needs ``ApproveAccess`` on
+        the session's container; the session's owner may reject without it.
+        ``ACCESS_REQUEST_NOT_OPEN`` when it is answered or closed already."""
+        request = pb.AnswerAccessRequest(
+            session_id=session_id, request_id=request_id, approve=approve, scope=scope
+        )
+        return decode((await self._call("answer_access", request)).request)
+
+    async def list_access_requests(
+        self,
+        *,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        """The access requests of the sandboxes of the call's container,
+        newest first (``ApproveAccess``). ``state``: ``pending``,
+        ``approved``, ``rejected``, ``refused`` or ``closed``."""
+        request = pb.ListAccessRequestsRequest(limit=limit)
+        if state is not None:
+            request.state = state
+        if cursor is not None:
+            request.cursor = cursor
+        response = await self._call("list_access_requests", request)
+        return AccessRequestPage(
+            items=[decode(r) for r in response.items],
+            cursor=response.cursor if response.HasField("cursor") else None,
+        )
 
     async def follow(
         self,

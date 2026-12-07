@@ -268,3 +268,110 @@ def test_the_gateway_refuses_a_change_of_the_fixed_part(setup):
             workspace, name, policy, expected_resource_version=0
         )
     assert refused.value.code == "FAILED_PRECONDITION"
+
+
+# -- drafts: the connections a sandbox denied --------------------------------------------
+
+
+def _wait(check: Any, timeout: float = 5.0) -> Any:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        value = check()
+        if value:
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Timed out waiting for {check}")
+        time.sleep(0.02)
+
+
+def test_the_pending_chunks_of_a_sandbox(setup):
+    env = setup.provision("dev")
+    names = setup.adapter.parse_environment(env)
+    setup.state.propose(*names, host="api.example.com", binary="/usr/bin/python3")
+    setup.state.propose(*names, host="db.example.com", port=5432, protocol="tcp")
+    setup.state.propose(*names, host="old.example.com", status="rejected")
+    (first, second) = setup.writer.drafts(env)
+    assert (first.host, first.port, first.protocol, first.access) == (
+        "api.example.com",
+        443,
+        "rest",
+        "read-write",
+    )
+    assert first.binary == "/usr/bin/python3"
+    assert first.binaries == ("/usr/bin/python3",)
+    assert first.rule_name == "allow_api_example_com_443"
+    assert first.review_token
+    assert (second.port, second.protocol, second.access) == (5432, "tcp", "full")
+    assert setup.writer.drafts("not-abis") == []
+    assert setup.writer.drafts("ws.gone") == []
+
+
+def test_an_approval_adds_the_rule_and_a_rejection_does_not(setup):
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        DraftNotPending,
+    )
+
+    env = setup.provision("dev")
+    names = setup.adapter.parse_environment(env)
+    setup.state.propose(*names, host="api.example.com")
+    setup.state.propose(*names, host="bad.example.com")
+    approve, reject = setup.writer.drafts(env)
+    stale = approve.__class__(**{**approve.__dict__, "review_token": "stale"})
+    with pytest.raises(DraftNotPending):
+        setup.writer.approve_draft(env, stale)
+    setup.writer.approve_draft(env, approve)
+    setup.writer.reject_draft(env, reject.id, "Rejected in ABI")
+    assert "api.example.com" in setup.hosts(env)
+    assert "bad.example.com" not in setup.hosts(env)
+    assert setup.state.draft_answers == [
+        ("approve", names[1], approve.id),
+        ("reject", names[1], reject.id),
+    ]
+    assert setup.writer.drafts(env) == []
+    # Answered already: not pending.
+    with pytest.raises(DraftNotPending):
+        setup.writer.reject_draft(env, approve.id, "again")
+    with pytest.raises(DraftNotPending):
+        setup.writer.approve_draft(env, approve)
+
+
+def test_a_watch_gives_the_draft_updates_and_resumes_after_its_cursor(setup):
+    import threading
+
+    env = setup.provision("dev")
+    names = setup.adapter.parse_environment(env)
+    seen: list[str] = []
+    errors: list[BaseException] = []
+    watch = setup.writer.watch_drafts(env)
+
+    def follow(w: Any) -> None:
+        try:
+            for cursor in w:
+                seen.append(cursor)
+        except BaseException as exc:  # noqa: BLE001 - checked below
+            errors.append(exc)
+
+    thread = threading.Thread(target=follow, args=(watch,), daemon=True)
+    thread.start()
+    _wait(lambda: setup.state.watching == 1)
+    setup.state.propose(*names, host="a.example.com")
+    _wait(lambda: len(seen) == 1)
+    # A dropped stream ends the iteration with an error.
+    setup.state.cut_watches = 1
+    thread.join(5)
+    assert errors and watch.cursor == seen[0]
+    # Two updates while it is down; the next watch resumes after the cursor.
+    setup.state.propose(*names, host="b.example.com")
+    setup.state.propose(*names, host="c.example.com")
+    again = setup.writer.watch_drafts(env, after_cursor=watch.cursor)
+    resumed: list[str] = []
+    for cursor in again:
+        resumed.append(cursor)
+        if len(resumed) == 2:
+            break
+    again.close()
+    assert len(resumed) == 2 and resumed[0] != seen[0]
+    with pytest.raises(ValueError):
+        setup.writer.watch_drafts("not-abis")

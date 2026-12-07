@@ -47,9 +47,7 @@ class InMemoryAdapter(ICodingEnvironmentAdapter):
         user = self._users.get(username)
         if user is not None and self._principals.get(external_id) != user:
             if user in self._principals.values() or not vouched_email:
-                raise AccessDeniedError(
-                    f"User {username} belongs to another principal"
-                )
+                raise AccessDeniedError(f"User {username} belongs to another principal")
         if user is None:
             user = self._users[username] = self._next_id("user")
         self._principals[external_id] = user

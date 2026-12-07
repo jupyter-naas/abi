@@ -21,6 +21,19 @@ from naas_abi_core.engine.call_context import (
     call_subject,
     current_call_context,
 )
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    SCOPE_SANDBOX,
+    AccessRequest,
+    AccessRequestInbox,
+    AccessRequestPage,
+    AccessRequestStore,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestService import (
+    AccessRequestService,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestWatchers import (
+    AccessRequestWatchers,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
     LIVE_STATES,
@@ -334,6 +347,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         sandbox_policy_reconcile_seconds: int | None = None,
         sandbox_policy_write_workers: int = 8,
         sandbox_policy_apply_seconds: float = 5.0,
+        access_requests: AccessRequestStore | None = None,
+        access_request_inbox: AccessRequestInbox | None = None,
+        access_request_scan_seconds: float = 30.0,
+        access_request_watchers: bool = True,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
@@ -352,7 +369,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         job (``AgentSessionJobs``; None: no job).
         ``sandbox_policy_write_workers``: the sandboxes a save writes at a
         time; ``sandbox_policy_apply_seconds``: how long a save waits for its
-        writes before it answers (below the NATS deadline of the call)."""
+        writes before it answers (below the NATS deadline of the call).
+        ``access_requests``: the access requests (in memory by default);
+        ``access_request_inbox``: the approvers' "Needs you" items (none by
+        default); ``access_request_scan_seconds``: the interval of the
+        watchers' scan; ``access_request_watchers=False``: the serving engine
+        follows no sandbox (tests drive ``access_watchers`` themselves)."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -407,11 +429,39 @@ class AgentSessionService(ServiceBase, AgentSessions):
             guard=self._guard,
             clock=self.clock,
             record=self._record_activity,
+            grants=lambda sandbox: self.access_ops.grants(sandbox),
             max_write_attempts=sandbox_policy_write_attempts,
             write_workers=sandbox_policy_write_workers,
             apply_seconds=sandbox_policy_apply_seconds,
         )
         sandbox_policy_writer.bind_source(self.policy_ops)
+        if access_requests is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+                AccessRequestStoreInMemoryAdapter,
+            )
+
+            access_requests = AccessRequestStoreInMemoryAdapter()
+        if access_request_inbox is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+                AccessRequestInboxNoopAdapter,
+            )
+
+            access_request_inbox = AccessRequestInboxNoopAdapter()
+        self.access_ops = AccessRequestService(
+            store=access_requests,
+            policy=self.policy_ops,
+            sessions=store,
+            inbox=access_request_inbox,
+            guard=self._guard,
+            note=self.runner.note_event,
+            record=self._record_activity,
+        )
+        self.access_watchers = AccessRequestWatchers(
+            ops=self.access_ops,
+            sessions=store,
+            scan_seconds=access_request_scan_seconds,
+        )
+        self.access_request_watchers = access_request_watchers
         self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds
         if machine_store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
@@ -468,6 +518,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.mcp_keys,
             self.policy_ops.store,
             self.policy_ops.writer,
+            self.access_ops.store,
+            self.access_ops.inbox,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
@@ -557,11 +609,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
     # -- the runner (the serving engine) ------------------------------------------------
 
     def start_runner(self, instance_id: str) -> None:
-        """This engine serves: run agents, and clean a crashed runner's sessions."""
+        """This engine serves: run agents, and clean a crashed runner's
+        sessions; follow the drafts of the sandboxes (access requests) when a
+        backend writes the policies."""
         self.runner.start(instance_id)
+        if self.access_request_watchers and getattr(
+            self.policy_ops.writer, "wired", True
+        ):
+            self.access_watchers.start()
 
     def stop_runner(self) -> None:
         """Before the lease goes: end running turns with ``interrupted``."""
+        self.access_watchers.stop()
         self.runner.stop()
 
     # -- enrolled machines: the transport to their nodes -------------------------
@@ -999,6 +1058,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if session.state in FINAL_STATES:
             return session
         closed = self.runner.close(session, principal)
+        self._close_access_requests(session_id)
         self._release_on_machine(closed)
         self._emit(AgentSessionClosed(user=principal, session_id=session_id))
         return closed
@@ -1217,6 +1277,46 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """What the sandboxes of the call's container get, with the entries
         left out and why (``GetSandboxPolicy``)."""
         return self.policy_ops.effective(container)
+
+    # -- access requests --------------------------------------------------------------
+
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = SCOPE_SANDBOX,
+    ) -> AccessRequest:
+        """Approve or reject one access request of a session
+        (``ApproveAccess`` on the session's container; its owner rejects with
+        ``Answer``). ``scope``: ``sandbox`` (a grant of this sandbox),
+        ``workspace`` or ``project`` (that level's ``allowed`` list; needs
+        ``UpdateSandboxPolicy`` there too). Not pending: 409."""
+        self.runner._require_loop()  # UNAVAILABLE: the events need the runner
+        return self.access_ops.answer(session_id, request_id, approve, scope)
+
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        """The access requests of the sandboxes of the call's container,
+        newest first (``ApproveAccess``)."""
+        return self.access_ops.list(container, state, cursor, limit)
+
+    def _close_access_requests(self, session_id: str) -> None:
+        try:
+            with as_service_account("engine"):
+                self.access_ops.close_session(session_id)
+        except Exception as exc:  # noqa: BLE001 - the scan closes them later
+            logger.warning(
+                f"agent_session {session_id}: access requests not closed "
+                f"({type(exc).__name__})"
+            )
 
     def sandbox_policy_reconcile_interval(self) -> int | None:
         """The interval of the reconcile job, or None for no job: none is

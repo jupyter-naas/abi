@@ -18,6 +18,9 @@ from typing import Any
 from naas_abi_core import logger
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     ComposedSandboxPolicy,
+    DraftChunk,
+    DraftNotPending,
+    DraftWatch,
     LiveSandbox,
     PolicyBase,
     PolicyWriteConflict,
@@ -86,3 +89,21 @@ class SandboxPolicyWriterCodingEnvironmentAdapter(SandboxPolicyWriter):
         self._source = source
         if self._writer is not None:
             self._writer.bind_source(source)
+
+    def drafts(self, sandbox_id: str) -> list[DraftChunk]:
+        return self._writer.drafts(sandbox_id) if self._writer is not None else []
+
+    def approve_draft(self, sandbox_id: str, chunk: DraftChunk) -> None:
+        if self._writer is None:
+            raise DraftNotPending(f"No backend holds sandbox {sandbox_id}")
+        self._writer.approve_draft(sandbox_id, chunk)
+
+    def reject_draft(self, sandbox_id: str, chunk_id: str, reason: str) -> None:
+        if self._writer is None:
+            raise DraftNotPending(f"No backend holds sandbox {sandbox_id}")
+        self._writer.reject_draft(sandbox_id, chunk_id, reason)
+
+    def watch_drafts(self, sandbox_id: str, after_cursor: str = "") -> DraftWatch:
+        if self._writer is None:
+            raise ValueError(f"No backend holds sandbox {sandbox_id}")
+        return self._writer.watch_drafts(sandbox_id, after_cursor)

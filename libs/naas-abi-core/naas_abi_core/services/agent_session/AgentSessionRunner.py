@@ -750,6 +750,45 @@ class AcpRunner:
         )
         return True
 
+    def note_event(
+        self, session_id: str, kind: EventKind, data: dict[str, Any]
+    ) -> bool:
+        """Write an event that is not the agent's (an access request, its
+        answer) in a session that is not final, on the loop thread as every
+        other write: through its live session here, else directly when no
+        runner holds it (a ``stopped`` session). It changes no state and
+        opens no request. False when it is not written: the session is final,
+        or another engine holds it. ``UNAVAILABLE`` when this process runs no
+        runner."""
+        self._require_loop()
+        return bool(self._call(self._note(session_id, kind, data)))
+
+    async def _note(
+        self, session_id: str, kind: EventKind, data: dict[str, Any]
+    ) -> bool:
+        with self._lock:
+            live = self._lives.get(session_id)
+        if live is not None and not live.fenced:
+            if live.session.state in FINAL_STATES:
+                return False
+            try:
+                self._emit(live, kind, data, turn_id=live.active_turn)
+            except _Fenced:
+                asyncio.ensure_future(self._drop(live))
+                return False
+            return True
+        current = self._fresh(session_id)
+        if current.state in FINAL_STATES or current.runner not in (
+            None,
+            self.instance_id,
+        ):
+            return False
+        try:
+            self._emit(_Live(session=current, context=_current_context()), kind, data)
+        except _Fenced:
+            return False
+        return True
+
     # -- writes (loop thread) -------------------------------------------------------
 
     def _emit(

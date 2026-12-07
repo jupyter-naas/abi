@@ -102,7 +102,9 @@ def test_list_all_environments_reads_every_persisted_workspace(tmp_path) -> None
             )
         )
 
-    adapter = LocalDirectoryAdapter(workspaces_root=str(root), single_user_development=True)
+    adapter = LocalDirectoryAdapter(
+        workspaces_root=str(root), single_user_development=True
+    )
     environments = {e.id: e for e in adapter.list_all_environments()}
 
     assert set(environments) == {"w1", "w2"}
@@ -131,7 +133,10 @@ def _terminal(adapter: LocalDirectoryAdapter, workspace_id: str, command: str) -
     request = urllib.request.Request(
         f"{base}/tools/run_terminal",
         data=json.dumps({"command": command}).encode(),
-        headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {secret}",
+            "Content-Type": "application/json",
+        },
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
@@ -160,7 +165,9 @@ def test_local_directory_keeps_to_a_single_user(
     assert [e.owner for e in workspace_adapter.list_all_environments()] == ["user-1"]
 
 
-@pytest.mark.parametrize("name", ["/abs/path", "../user-2/dev", "a/b", "..", "Dev", ".home"])
+@pytest.mark.parametrize(
+    "name", ["/abs/path", "../user-2/dev", "a/b", "..", "Dev", ".home"]
+)
 def test_local_directory_keeps_checkouts_under_the_users_root(
     workspace_adapter: LocalDirectoryAdapter, tmp_path, name: str
 ) -> None:
@@ -222,7 +229,9 @@ def test_local_directory_keeps_clones_to_the_platforms_forge(
                 _provision(adapter, params={"repo_url": url})
         assert adapter.list_all_environments() == []
         # The forge's own repository is cloned.
-        status = _provision(adapter, params={"repo_url": repo.clone_url, "branch": "main"})
+        status = _provision(
+            adapter, params={"repo_url": repo.clone_url, "branch": "main"}
+        )
         assert status.phase == "running"
     finally:
         for environment in adapter.list_all_environments():
@@ -273,7 +282,9 @@ def test_local_directory_harness_keeps_its_own_environment_and_credentials(
     assert not (tmp_path / "workspaces" / "user-1" / "dev").exists()
 
 
-@pytest.mark.parametrize("failing", ["_allocate_sidecar_port", "_start_sidecar", "_persist"])
+@pytest.mark.parametrize(
+    "failing", ["_allocate_sidecar_port", "_start_sidecar", "_persist"]
+)
 def test_local_directory_failed_provision_keeps_the_name_free(
     workspace_adapter: LocalDirectoryAdapter, tmp_path, monkeypatch, failing: str
 ) -> None:

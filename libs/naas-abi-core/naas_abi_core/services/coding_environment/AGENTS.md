@@ -8,7 +8,8 @@ Provision and manage coding workspaces through interchangeable providers.
 
 - `CodingEnvironmentPorts.py`: port, value types, and domain errors.
 - `adapters/secondary/OpenShellSandboxPolicyWriter.py`: the sandbox policy
-  writer of the OpenShell adapter (`UpdateConfig`).
+  writer of the OpenShell adapter (`UpdateConfig`), and the sandboxes'
+  draft policies (the access requests of `agent_session`).
 - `CodingEnvironmentService.py`: service orchestration and event publication.
 - `CodingEnvironmentFactory.py`: composition helpers.
 - `adapters/primary/`: NATS RPC server.
@@ -234,12 +235,31 @@ coding_environment_adapter:
   - **A start writes the policy**: the service calls the adapter's
     `sandbox_started` after a start and when it takes a running sandbox again
     (`_adopt_sandbox`). It never raises.
+  - **Drafts** (the connections a sandbox denied, for `agent_session`'s
+    access requests): `drafts(sandbox)` reads the pending chunks
+    (`GetDraftPolicy`, `status_filter: pending`) as `DraftChunk`s: the host,
+    port, protocol and access of the proposed rule's first endpoint (an
+    access preset `READ_ONLY`, `READ_WRITE`, `FULL`; `tcp` is `full`), its
+    binaries, the binary that tried, the review token. A sandbox that is gone
+    has none. `approve_draft(sandbox, chunk)` (`ApproveDraftChunk` with the
+    chunk's review token: OpenShell merges the rule) and
+    `reject_draft(sandbox, chunk_id, reason)` (`RejectDraftChunk`); a chunk
+    that is not pending (`NOT_FOUND`, `FAILED_PRECONDITION`) is
+    `DraftNotPending`. `watch_drafts(sandbox, after_cursor)` follows
+    `WatchSandbox` (`follow_events`, `resume_after_cursor`): it gives the
+    cursor of each `draft_policy_update`, and its `cursor` is the last event
+    read, to resume after a dropped stream.
   - The SDK's `OpenShellClient.update_policy` sends the request;
     `named_rules` and `policy_of` build the policy from named rules. The fake
     gateway (`naas_abi_sdk.openshell.fake_gateway`) has `UpdateConfig`: the
     compare-and-set (`ABORTED`), a change of the fixed part
     (`FAILED_PRECONDITION`), the reserved `_provider_` names
-    (`INVALID_ARGUMENT`), and `conflicts` and `failing_updates` for tests.
+    (`INVALID_ARGUMENT`), and `conflicts` and `failing_updates` for tests;
+    and the drafts: `propose` (a pending chunk and its
+    `draft_policy_update`), `GetDraftPolicy`, `ApproveDraftChunk` (the
+    review token checked, the rule merged), `RejectDraftChunk`,
+    `WatchSandbox` (resumes after a cursor; `cut_watches` drops the next
+    streams with `UNAVAILABLE`).
   - **Binaries in OpenShell 0.1.10** (read in its source and docs, not
     checked on a live gateway): each `network_policies` rule needs a
     `binaries` list, and only the listed binaries reach its endpoints. A rule
@@ -393,7 +413,9 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/coding_environment/ --im
 writer against the fake gateway: the composed policy and the `abi.project`
 label at create, a save that reaches only its container's sandboxes, a
 compare-and-set lost and written again, the reconcile of an old hash, a
-failing gateway recorded once, a start, and the fixed part refused. It runs
+failing gateway recorded once, a start, and the fixed part refused; the
+pending chunks, an approval (a stale review token refused, the rule merged)
+and a rejection, and a watch that drops and resumes after its cursor. It runs
 in CI with the kernel services over a real broker (`standalone_sdk.yml`).
 
 ## Adding a new adapter

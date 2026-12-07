@@ -45,6 +45,7 @@ services:
       max_write_attempts: 3    # writes of one sandbox that meet another writer
       write_workers: 8         # the sandboxes a save writes at a time
       apply_seconds: 5         # a save answers after this at most; the writes go on
+      access_request_scan_seconds: 30  # the watchers of the sandboxes' drafts: their scan
 ```
 
 ``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
@@ -53,7 +54,9 @@ service's ``AGENTS.md``, "Programs").
 Each open wait (a permission request, a question) goes to the owner's "Needs
 you" inbox when the engine has ``services.notification``; with no such
 service, waits send nothing. There is no key for it, and this service never
-makes the engine load ``notification``.
+makes the engine load ``notification``. The same goes for the access requests
+of the sandboxes: each pending one is a "Needs you" item for the users who
+hold ``ApproveAccess`` on the session's container.
 
 Agents in an OpenShell sandbox, one for each session (``AGENTS.md``,
 "Sandboxes"): ``transport.adapter: openshell`` and ``credentials: openshell``,
@@ -379,7 +382,10 @@ class SandboxPolicyConfiguration(BaseModel):
     ``write_workers``: the sandboxes a save writes at a time.
     ``apply_seconds``: how long a save waits for its writes before it
     answers; below the 10 s NATS deadline of the call, which also holds the
-    store's read and write."""
+    store's read and write. ``access_request_scan_seconds``: how often the
+    serving engine looks for new live sandboxes to follow, and closes the
+    access requests of the sessions and sandboxes that ended (no watcher
+    with the writer ``none``)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -388,6 +394,7 @@ class SandboxPolicyConfiguration(BaseModel):
     max_write_attempts: int = Field(default=3, ge=1, le=10)
     write_workers: int = Field(default=8, ge=1, le=64)
     apply_seconds: float = Field(default=5.0, gt=0, le=8)
+    access_request_scan_seconds: int = Field(default=30, ge=5, le=3600)
 
     def store(self, kind: str) -> Any:
         if kind == "document":
@@ -414,6 +421,29 @@ class SandboxPolicyConfiguration(BaseModel):
         )
 
         return SandboxPolicyWriterInMemoryAdapter()
+
+    def access_request_store(self, kind: str) -> Any:
+        if kind == "document":
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreDocumentAdapter import (
+                AccessRequestStoreDocumentAdapter,
+            )
+
+            return AccessRequestStoreDocumentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+            AccessRequestStoreInMemoryAdapter,
+        )
+
+        return AccessRequestStoreInMemoryAdapter()
+
+    def access_request_inbox(self) -> Any:
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+            AccessRequestInboxNotificationAdapter,
+        )
+        from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+            SandboxPolicyService,
+        )
+
+        return AccessRequestInboxNotificationAdapter(SandboxPolicyService.name)
 
 
 class AgentSessionServiceConfiguration(BaseModel):
@@ -616,6 +646,12 @@ class AgentSessionServiceConfiguration(BaseModel):
             sandbox_policy_reconcile_seconds=None
             if self.sandbox_policy.writer == "none"
             else self.sandbox_policy.reconcile_seconds,
+            access_requests=self.sandbox_policy.access_request_store(self.store),
+            access_request_inbox=self.sandbox_policy.access_request_inbox(),
+            access_request_scan_seconds=float(
+                self.sandbox_policy.access_request_scan_seconds
+            ),
+            access_request_watchers=self.sandbox_policy.writer != "none",
         )
 
     def _credentials(self) -> Any:

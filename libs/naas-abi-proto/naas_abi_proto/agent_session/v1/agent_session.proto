@@ -26,6 +26,8 @@
 //   abi.svc.agent_session.v1.get_sandbox_policy
 //   abi.svc.agent_session.v1.update_sandbox_policy
 //   abi.svc.agent_session.v1.effective_sandbox_policy
+//   abi.svc.agent_session.v1.answer_access
+//   abi.svc.agent_session.v1.list_access_requests
 //
 // Follow (stored events after a seq, then live ones): a transfer/v1 stream on
 // abi.svc.agent_session.v1.transfer, operation "follow". Its metadata is a
@@ -105,7 +107,7 @@ message AgentSessionEvent {
   google.protobuf.Timestamp at = 3;
   // status, user_message, text, tool_call, diff, plan, permission,
   // permission_answer, question, question_answer, usage, mode, turn_start,
-  // turn_end, error.
+  // turn_end, error, access_request, access_answer.
   string kind = 4;
   // One JSON object (UTF-8): the event's data. JSON keeps integers exact.
   bytes data = 5;
@@ -602,4 +604,78 @@ message EffectiveSandboxPolicyRequest {
 message EffectiveSandboxPolicyResponse {
   abi.common.v1.CallError error = 1;
   EffectiveSandboxPolicy effective = 2;
+}
+
+// -- Access requests ----------------------------------------------------------
+//
+// A connection that an agent's sandbox denies becomes an access request: one
+// for each pending chunk of the sandbox's draft policy. The floor refuses at
+// once what it refuses (state refused); else the session shows an
+// access_request event, and an approver allows the host for the sandbox, its
+// workspace or its project, or rejects it.
+
+message AccessRequestRecord {
+  string id = 1;
+  string session_id = 2;
+  string sandbox_id = 3;
+  // The session's IAM container (where ApproveAccess is checked).
+  string container = 4;
+  // The sandbox's organisation, workspace and project (ABI ids; empty: none).
+  string organization = 5;
+  string workspace = 6;
+  string project = 7;
+  string host = 8;
+  int32 port = 9;
+  // The process that tried (absolute path; empty: unknown).
+  string binary = 10;
+  // rest or tcp.
+  string protocol = 11;
+  // read-only, read-write or full.
+  string access = 12;
+  // The rule the sandbox proposed (source: empty).
+  SandboxPolicyRule rule = 13;
+  // pending, approved, rejected, refused or closed.
+  string state = 14;
+  // Why the floor refused it, or why it closed.
+  string reason = 15;
+  // The principal who answered (the engine for a refusal).
+  optional string decided_by = 16;
+  // An approval's: sandbox, workspace or project.
+  optional string scope = 17;
+  optional google.protobuf.Timestamp created_at = 18;
+  optional google.protobuf.Timestamp updated_at = 19;
+  optional google.protobuf.Timestamp decided_at = 20;
+  // The session's owner.
+  string owner = 21;
+}
+
+message AnswerAccessRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  string request_id = 3;
+  bool approve = 4;
+  // sandbox (empty: sandbox), workspace or project.
+  string scope = 5;
+}
+
+message AnswerAccessResponse {
+  abi.common.v1.CallError error = 1;
+  AccessRequestRecord request = 2;
+}
+
+// The access requests of the sandboxes of context.container, newest first.
+message ListAccessRequestsRequest {
+  abi.common.v1.CallContext context = 1;
+  string container = 2;
+  // pending, approved, rejected, refused or closed (none: every state).
+  optional string state = 3;
+  optional string cursor = 4;
+  // 0: 50.
+  int32 limit = 5;
+}
+
+message ListAccessRequestsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated AccessRequestRecord items = 2;
+  optional string cursor = 3;
 }

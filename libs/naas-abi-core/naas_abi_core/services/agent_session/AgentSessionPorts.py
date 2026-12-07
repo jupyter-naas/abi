@@ -24,6 +24,10 @@ from naas_abi_core.services.iam.IAMPorts import (
 )
 
 if TYPE_CHECKING:
+    from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+        AccessRequest,
+        AccessRequestPage,
+    )
     from naas_abi_core.services.agent_session.MachinePorts import Machines
     from naas_abi_core.services.agent_session.ProfilePorts import (
         AgentProfile,
@@ -80,6 +84,10 @@ class EventKind(StrEnum):
     TURN_START = "turn_start"
     TURN_END = "turn_end"
     ERROR = "error"
+    # A connection the session's sandbox denied, and its answer (not ACP's:
+    # the service writes them, see "Access requests" in AGENTS.md).
+    ACCESS_REQUEST = "access_request"
+    ACCESS_ANSWER = "access_answer"
 
 
 class StopReason(StrEnum):
@@ -385,6 +393,27 @@ class SandboxPolicyConflictError(AgentSessionError):
     status = 409
 
 
+class AccessRequestNotOpenError(AgentSessionError):
+    """An answer to an access request that is answered, refused or closed
+    already (its sandbox or its session ended)."""
+
+    code = "ACCESS_REQUEST_NOT_OPEN"
+    status = 409
+
+
+class AccessRequestNotFoundError(ResourceNotFoundError):
+    """No such access request in that session (404)."""
+
+    code = "NOT_FOUND"
+    status = 404
+
+    def __init__(self, request_id: str = "") -> None:
+        super().__init__(
+            f"agent_session:access_request/{request_id}",
+            message=f"Access request {request_id} not found",
+        )
+
+
 class ModelNotOfferedError(AgentSessionError):
     """A start with a profile whose model the workspace does not offer."""
 
@@ -471,6 +500,7 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         ProfileReadOnlyError,
         ProfileConflictError,
         SandboxPolicyConflictError,
+        AccessRequestNotOpenError,
         ModelNotOfferedError,
         FeatureNotOfferedError,
         McpKeyRefusedError,
@@ -653,6 +683,32 @@ class AgentSessions(ABC):
         self, *, container: str | None = None
     ) -> EffectiveSandboxPolicy:
         """What the sandboxes of the call's container get."""
+
+    # Access requests (``access_requests`` package): the connections the
+    # sandboxes deny.
+
+    @abstractmethod
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = "sandbox",
+    ) -> AccessRequest:
+        """Approve (for the sandbox, its workspace or its project) or reject
+        one access request of a session."""
+
+    @abstractmethod
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        """The access requests of the sandboxes of the call's container."""
 
 
 # ---------------------------------------------------------------------------

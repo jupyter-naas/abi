@@ -125,8 +125,12 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         checkout = Path(record["checkout"])
         meta = checkout / ".abi" / "workspace.json"
         meta.parent.mkdir(parents=True, exist_ok=True)
-        serializable = {key: value for key, value in record.items() if not key.startswith("_")}
-        meta.write_text(json.dumps(serializable, indent=2, sort_keys=True), encoding="utf-8")
+        serializable = {
+            key: value for key, value in record.items() if not key.startswith("_")
+        }
+        meta.write_text(
+            json.dumps(serializable, indent=2, sort_keys=True), encoding="utf-8"
+        )
 
     def _allocate_port(
         self,
@@ -192,7 +196,9 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         home.mkdir(parents=True, exist_ok=True)
         return home
 
-    def _start_sidecar(self, checkout: Path, port: int, secret: str) -> subprocess.Popen[str]:
+    def _start_sidecar(
+        self, checkout: Path, port: int, secret: str
+    ) -> subprocess.Popen[str]:
         env = allowed_environment(
             home=str(self._home(checkout)),
             extra={
@@ -414,7 +420,15 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         """Clone the repository into the new checkout, or start an empty one."""
         if repo_url:
             clone = subprocess.run(
-                [*_SAFE_GIT, "clone", "--branch", branch, "--", repo_url, str(checkout)],
+                [
+                    *_SAFE_GIT,
+                    "clone",
+                    "--branch",
+                    branch,
+                    "--",
+                    repo_url,
+                    str(checkout),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -454,8 +468,7 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         """One user's workspaces only: the runtime is the engine's own OS user,
         so a second user would share it with the first (and with the engine)."""
         others = {
-            str(record.get("user_id") or "")
-            for record in self._workspaces.values()
+            str(record.get("user_id") or "") for record in self._workspaces.values()
         } - {user_id}
         if others:
             raise AccessDeniedError(
@@ -480,7 +493,9 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         the local git root, or of ``forge_url``. Never another path on this
         host, another host, or another scheme."""
         if repo_url.startswith("-") or any(ord(c) < 32 for c in repo_url):
-            raise InvalidRequestError("Repositories are cloned from the platform's forge")
+            raise InvalidRequestError(
+                "Repositories are cloned from the platform's forge"
+            )
         parts = urllib.parse.urlsplit(repo_url)
         if parts.scheme == "file" and self._repos_root is not None:
             path = Path(urllib.parse.unquote(parts.path))

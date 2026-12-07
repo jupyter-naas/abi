@@ -29,7 +29,11 @@ workspace, a project): ``<container>/agent_session:sandbox_policy/-``.
 ``GetSandboxPolicy`` (read) reads it and its effective policy;
 ``UpdateSandboxPolicy`` (admin) changes it, so a workspace's admin changes the
 workspace's and not the organisation's (the floor). ``ApproveAccess`` (admin)
-answers the access requests of the sandboxes of its container.
+answers and lists the access requests of the sandboxes of its container
+(``answer_access``, ``list_access_requests``): checked on the sandbox policy of
+the session's container. The session's owner rejects one of their session's
+requests with ``Answer`` alone (so ``answer_access`` is a subject of both); an
+approval for a workspace or a project needs ``UpdateSandboxPolicy`` there too.
 """
 
 from __future__ import annotations
@@ -74,7 +78,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=5,
+    version=6,
     resource_types=(
         ResourceType(
             "session",
@@ -127,7 +131,7 @@ CATALOG = ActionCatalog(
         ),
         _action("StartSession", "write", ("session",), "start", creates=True),
         _action("Prompt", "write", ("session",), "prompt"),
-        _action("Answer", "write", ("session",), "answer"),
+        _action("Answer", "write", ("session",), "answer", "answer_access"),
         _action("Cancel", "write", ("session",), "cancel"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
@@ -238,6 +242,8 @@ CATALOG = ActionCatalog(
             "ApproveAccess",
             "admin",
             (SANDBOX_POLICY,),
+            "answer_access",
+            "list_access_requests",
             description=(
                 "Approve or reject the access requests of the sandboxes of a container."
             ),

@@ -14,6 +14,9 @@ from typing import Any
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 from naas_abi_proto.vector_store.values import decode_object, encode_object
 
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    AccessRequest,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentInfo,
     Answer,
@@ -37,6 +40,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     EffectiveSandboxPolicy,
     HostPattern,
     InactiveRule,
+    Placement,
     PolicyRule,
     SandboxPolicyDocument,
 )
@@ -491,4 +495,87 @@ def pb_to_effective(message: pb.EffectiveSandboxPolicy) -> EffectiveSandboxPolic
             ),
             hash=message.hash,
         ),
+    )
+
+
+# -- access requests --------------------------------------------------------------------
+
+
+def access_request_to_pb(request: AccessRequest) -> pb.AccessRequestRecord:
+    rule = request.rule
+    message = pb.AccessRequestRecord(
+        id=request.id,
+        session_id=request.session_id,
+        sandbox_id=request.sandbox_id,
+        container=request.container,
+        organization=request.placement.organization,
+        workspace=request.placement.workspace,
+        project=request.placement.project,
+        host=request.host,
+        port=request.port,
+        binary=request.binary,
+        protocol=request.protocol,
+        access=request.access,
+        rule=pb.SandboxPolicyRule(
+            name=str(rule.get("name") or ""),
+            host=str(rule.get("host") or ""),
+            port=int(rule.get("port") or 0),
+            binaries=[str(b) for b in rule.get("binaries") or ()],
+            protocol=str(rule.get("protocol") or ""),
+            access=str(rule.get("access") or ""),
+        ),
+        state=request.state,
+        reason=request.reason,
+        owner=request.owner,
+    )
+    if request.decided_by:
+        message.decided_by = request.decided_by
+    if request.scope:
+        message.scope = request.scope
+    for name in ("created_at", "updated_at", "decided_at"):
+        value = getattr(request, name)
+        if value is not None:
+            getattr(message, name).FromDatetime(value)
+    return message
+
+
+def pb_to_access_request(message: pb.AccessRequestRecord) -> AccessRequest:
+    def at(name: str) -> Any:
+        if not message.HasField(name):
+            return None
+        return getattr(message, name).ToDatetime(tzinfo=UTC)
+
+    rule = message.rule
+    return AccessRequest(
+        id=message.id,
+        chunk_id="",
+        sandbox_id=message.sandbox_id,
+        session_id=message.session_id,
+        owner=message.owner,
+        container=message.container,
+        placement=Placement(
+            organization=message.organization,
+            workspace=message.workspace,
+            project=message.project,
+        ),
+        host=message.host,
+        port=message.port,
+        binary=message.binary,
+        protocol=message.protocol,
+        access=message.access,
+        rule={
+            "name": rule.name,
+            "host": rule.host,
+            "port": rule.port,
+            "protocol": rule.protocol,
+            "access": rule.access,
+            "binaries": list(rule.binaries),
+        },
+        state=message.state,
+        reason=message.reason,
+        decided_by=_optional(message, "decided_by") or "",
+        scope=_optional(message, "scope") or "",
+        created_at=at("created_at"),
+        updated_at=at("updated_at"),
+        decided_at=at("decided_at"),
     )

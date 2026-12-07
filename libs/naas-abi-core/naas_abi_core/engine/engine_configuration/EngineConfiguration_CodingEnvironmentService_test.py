@@ -75,10 +75,15 @@ def test_the_local_directory_adapter_keeps_to_single_user_development(tmp_path):
     """Workspaces on the engine host are turned on explicitly, never by default."""
     for config in (
         {"workspaces_root": str(tmp_path / "workspaces")},
-        {"workspaces_root": str(tmp_path / "workspaces"), "single_user_development": False},
+        {
+            "workspaces_root": str(tmp_path / "workspaces"),
+            "single_user_development": False,
+        },
     ):
         with pytest.raises(ValueError, match="single-user development"):
-            CodingEnvironmentAdapterConfiguration(adapter="local_directory", config=config)
+            CodingEnvironmentAdapterConfiguration(
+                adapter="local_directory", config=config
+            )
     with pytest.raises(ValueError, match="single-user development"):
         LocalDirectoryAdapter(workspaces_root=str(tmp_path / "workspaces"))
 
@@ -161,7 +166,11 @@ def test_coding_environment_configuration_openshell_adapter():
 @pytest.mark.parametrize(
     "change",
     [
-        {"templates": [{"id": "agents", "image": "registry.example.com/agents:latest"}]},
+        {
+            "templates": [
+                {"id": "agents", "image": "registry.example.com/agents:latest"}
+            ]
+        },
         {"ca_cert_secret": "-----BEGIN CERTIFICATE-----\nMIIB\n"},
     ],
     ids=["image-without-digest", "pem-in-the-configuration"],

@@ -1,0 +1,280 @@
+"""The watchers of the sandboxes' drafts: the serving engine runs them, as it
+runs the session runner.
+
+One follower thread for each live sandbox of an agent session (a session in a
+live state, on ABI, with an environment id): it follows the sandbox's events
+(``SandboxPolicyWriter.watch_drafts``) and, at each draft update, reads the
+pending chunks (``drafts``) and gives each to ``AccessRequestService.on_chunk``
+(the same chunk again does nothing new). At its start and after each
+reconnect it reads the pending chunks again: a dropped watch loses nothing. A
+dropped watch reconnects after the last event it read, with a back-off.
+
+A scan, at the start and then each ``scan_seconds``: followers for the new
+live sandboxes, no follower for a session that is not live any more, and the
+close of each pending request whose session ended or whose sandbox is gone.
+Everything runs as the engine's service account.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from typing import Any
+
+from naas_abi_core import logger
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.agent_session.access_requests.AccessRequestService import (
+    ENGINE,
+    AccessRequestService,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    FINAL_STATES,
+    LIVE_STATES,
+    Session,
+    SessionStore,
+    StoredSessionNotFound,
+)
+
+SESSION_ENDED = "The session ended"
+SANDBOX_GONE = "The sandbox is gone"
+
+
+def _close(watch: Any) -> None:
+    """Close a watch; a failure is logged (it ends all the same)."""
+    try:
+        watch.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug(
+            f"agent_session: a draft watch did not close ({type(exc).__name__})"
+        )
+
+
+class _Follower:
+    def __init__(self, sandbox_id: str, session_id: str) -> None:
+        self.sandbox_id = sandbox_id
+        self.session_id = session_id
+        self.stop = threading.Event()
+        self.watch: Any = None
+        self.thread: threading.Thread | None = None
+
+    def end(self) -> None:
+        self.stop.set()
+        watch = self.watch
+        if watch is not None:
+            _close(watch)
+
+
+class AccessRequestWatchers:
+    """See the module docstring. ``follow=False``: a scan starts no thread
+    (tests call ``scan`` and ``drain``)."""
+
+    def __init__(
+        self,
+        *,
+        ops: AccessRequestService,
+        sessions: SessionStore,
+        scan_seconds: float = 30.0,
+        backoff: tuple[float, float] = (0.5, 30.0),
+        follow: bool = True,
+        wait: Callable[[threading.Event, float], bool] | None = None,
+    ) -> None:
+        self.ops = ops
+        self.sessions = sessions
+        self.scan_seconds = scan_seconds
+        self.backoff = backoff
+        self.follow = follow
+        self._wait = wait or (lambda event, seconds: event.wait(seconds))
+        self._lock = threading.Lock()
+        self._followers: dict[str, _Follower] = {}
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def writer(self) -> Any:
+        return self.ops.writer
+
+    @property
+    def followed(self) -> set[str]:
+        """The sandboxes with a follower."""
+        with self._lock:
+            return set(self._followers)
+
+    # -- start and stop --------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._scan_loop, name="access-request-watchers", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        with self._lock:
+            followers = list(self._followers.values())
+            self._followers.clear()
+        for follower in followers:
+            follower.end()
+        for follower in followers:
+            if follower.thread is not None:
+                follower.thread.join(timeout=5)
+        if thread is not None:
+            thread.join(timeout=5)
+
+    def _scan_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.scan()
+            except Exception as exc:  # noqa: BLE001 - the next scan tries again
+                logger.warning(
+                    f"agent_session: access request scan failed ({type(exc).__name__})"
+                )
+            if self._wait(self._stop, self.scan_seconds):
+                return
+
+    # -- a scan ----------------------------------------------------------------------
+
+    def scan(self) -> None:
+        with as_service_account(ENGINE):
+            live = self._live_sandboxes()
+            if self.follow and not self._stop.is_set():
+                with self._lock:
+                    gone = [f for s, f in self._followers.items() if s not in live]
+                    for follower in gone:
+                        del self._followers[follower.sandbox_id]
+                    new = [
+                        _Follower(sandbox_id, session_id)
+                        for sandbox_id, session_id in live.items()
+                        if sandbox_id not in self._followers
+                    ]
+                    for follower in new:
+                        self._followers[follower.sandbox_id] = follower
+                for follower in gone:
+                    follower.end()
+                for follower in new:
+                    follower.thread = threading.Thread(
+                        target=self._follow,
+                        args=(follower,),
+                        name=f"access-requests-{follower.sandbox_id}",
+                        daemon=True,
+                    )
+                    follower.thread.start()
+            self.sweep()
+
+    def _live_sandboxes(self) -> dict[str, str]:
+        """Sandbox id -> session id, for each live session on ABI with a
+        sandbox."""
+        live: dict[str, str] = {}
+        for session in self.sessions.sessions_in_states(LIVE_STATES):
+            if session.environment_id and session.machine_id is None:
+                live[session.environment_id] = session.id
+        return live
+
+    def sweep(self) -> int:
+        """Close each pending request whose session ended or whose sandbox is
+        gone; how many."""
+        closed = 0
+        sandboxes: dict[str, bool] = {}
+        for request in list(self.ops.store.pending()):
+            session = self._session(request.session_id)
+            if session is None or session.state in FINAL_STATES:
+                why = SESSION_ENDED
+            else:
+                there = sandboxes.get(request.sandbox_id)
+                if there is None:
+                    there = self._sandbox_there(request.sandbox_id)
+                    sandboxes[request.sandbox_id] = there
+                if there:
+                    continue
+                why = SANDBOX_GONE
+            if self.ops.close(request, why) is not None:
+                closed += 1
+        return closed
+
+    def _sandbox_there(self, sandbox_id: str) -> bool:
+        try:
+            return self.writer.sandbox(sandbox_id) is not None
+        except Exception:  # noqa: BLE001 - unknown: keep the request open
+            return True
+
+    def _session(self, session_id: str) -> Session | None:
+        try:
+            return self.sessions.get_session(session_id)
+        except StoredSessionNotFound:
+            return None
+
+    # -- one sandbox ----------------------------------------------------------------
+
+    def drain(self, sandbox_id: str, session_id: str) -> int:
+        """Give each pending chunk of a sandbox to the service; how many."""
+        session = self._session(session_id)
+        if session is None or session.state in FINAL_STATES:
+            return 0
+        sandbox = self.writer.sandbox(sandbox_id)
+        if sandbox is None:
+            return 0
+        chunks = self.writer.drafts(sandbox_id)
+        for chunk in chunks:
+            try:
+                self.ops.on_chunk(sandbox, session, chunk)
+            except Exception as exc:  # noqa: BLE001 - the next read tries again
+                logger.warning(
+                    f"agent_session: a draft chunk of sandbox {sandbox_id} "
+                    f"not taken ({type(exc).__name__})"
+                )
+        return len(chunks)
+
+    def _follow(self, follower: _Follower) -> None:
+        with as_service_account(ENGINE):
+            self._follow_loop(follower)
+
+    def _follow_loop(self, follower: _Follower) -> None:
+        low, high = self.backoff
+        delay = low
+        cursor = ""
+        while not follower.stop.is_set():
+            try:
+                watch = self.writer.watch_drafts(
+                    follower.sandbox_id, after_cursor=cursor
+                )
+            except Exception as exc:  # noqa: BLE001 - try again later
+                logger.info(
+                    f"agent_session: no watch of sandbox {follower.sandbox_id} "
+                    f"({type(exc).__name__})"
+                )
+                if self._wait(follower.stop, delay):
+                    return
+                delay = min(delay * 2, high)
+                continue
+            follower.watch = watch
+            if follower.stop.is_set():
+                watch.close()
+                return
+            try:
+                # The pending chunks first: those of the time with no watch.
+                self.drain(follower.sandbox_id, follower.session_id)
+                delay = low
+                for _ in watch:
+                    if follower.stop.is_set():
+                        return
+                    self.drain(follower.sandbox_id, follower.session_id)
+                cursor = watch.cursor or cursor
+                if follower.stop.is_set() or not self._sandbox_there(
+                    follower.sandbox_id
+                ):
+                    return  # the sandbox is gone: the scan closes what stays
+            except Exception as exc:  # noqa: BLE001 - reconnect after the cursor
+                cursor = getattr(watch, "cursor", "") or cursor
+                logger.info(
+                    f"agent_session: the watch of sandbox {follower.sandbox_id} "
+                    f"dropped ({type(exc).__name__}); it reconnects"
+                )
+            finally:
+                follower.watch = None
+                _close(watch)
+            if self._wait(follower.stop, delay):
+                return
+            delay = min(delay * 2, high)

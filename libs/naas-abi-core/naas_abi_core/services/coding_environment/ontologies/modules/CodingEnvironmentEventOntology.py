@@ -27,10 +27,29 @@ def _common_uris(extra: dict[str, str]) -> dict[str, str]:
 class _CodingEnvironmentEvent(LogProcess, RDFEntity):
     """Shared data properties for all coding-environment events."""
 
-    created_at: Annotated[datetime.datetime, Field(description="ISO 8601 timestamp at which the event occurred. " "Populated by EventService.publish() if not set by the caller.")] | None = None
+    created_at: (
+        Annotated[
+            datetime.datetime,
+            Field(
+                description="ISO 8601 timestamp at which the event occurred. "
+                "Populated by EventService.publish() if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
     label: Annotated[str, Field(description="Label of the resource.")] | None = None
-    created: Annotated[datetime.datetime, Field(description="Date of creation of the resource.")] | None = None
-    creator: Annotated[Any, Field(description="An entity responsible for making the resource.")] | None = None
+    created: (
+        Annotated[
+            datetime.datetime, Field(description="Date of creation of the resource.")
+        ]
+        | None
+    ) = None
+    creator: (
+        Annotated[
+            Any, Field(description="An entity responsible for making the resource.")
+        ]
+        | None
+    ) = None
 
 
 class WorkspaceProvisioned(_CodingEnvironmentEvent):
@@ -50,10 +69,17 @@ class WorkspaceProvisioned(_CodingEnvironmentEvent):
     _object_properties: ClassVar[set[str]] = set()
 
     user: Annotated[str, Field(description="Owner user id.")] | None = None
-    workspace_id: Annotated[str, Field(description="Provisioned workspace id.")] | None = None
+    workspace_id: (
+        Annotated[str, Field(description="Provisioned workspace id.")] | None
+    ) = None
     workspace_name: Annotated[str, Field(description="Workspace name.")] | None = None
-    template_id: Annotated[str, Field(description="Template the workspace was created from.")] | None = None
-    phase: Annotated[str, Field(description="Normalized lifecycle phase.")] | None = None
+    template_id: (
+        Annotated[str, Field(description="Template the workspace was created from.")]
+        | None
+    ) = None
+    phase: Annotated[str, Field(description="Normalized lifecycle phase.")] | None = (
+        None
+    )
 
 
 class WorkspaceStarted(_CodingEnvironmentEvent):
@@ -67,7 +93,9 @@ class WorkspaceStarted(_CodingEnvironmentEvent):
     _object_properties: ClassVar[set[str]] = set()
 
     workspace_id: Annotated[str, Field(description="Workspace id.")] | None = None
-    phase: Annotated[str, Field(description="Normalized lifecycle phase.")] | None = None
+    phase: Annotated[str, Field(description="Normalized lifecycle phase.")] | None = (
+        None
+    )
 
 
 class WorkspaceStopped(_CodingEnvironmentEvent):
@@ -81,7 +109,9 @@ class WorkspaceStopped(_CodingEnvironmentEvent):
     _object_properties: ClassVar[set[str]] = set()
 
     workspace_id: Annotated[str, Field(description="Workspace id.")] | None = None
-    phase: Annotated[str, Field(description="Normalized lifecycle phase.")] | None = None
+    phase: Annotated[str, Field(description="Normalized lifecycle phase.")] | None = (
+        None
+    )
 
 
 class WorkspaceDeleted(_CodingEnvironmentEvent):
@@ -89,9 +119,7 @@ class WorkspaceDeleted(_CodingEnvironmentEvent):
 
     _class_uri: ClassVar[str] = f"{_NS}WorkspaceDeleted"
     _name: ClassVar[str] = "WorkspaceDeleted"
-    _property_uris: ClassVar[dict] = _common_uris(
-        {"workspace_id": f"{_NS}workspaceId"}
-    )
+    _property_uris: ClassVar[dict] = _common_uris({"workspace_id": f"{_NS}workspaceId"})
     _object_properties: ClassVar[set[str]] = set()
 
     workspace_id: Annotated[str, Field(description="Workspace id.")] | None = None
@@ -114,8 +142,12 @@ class WorkspaceAccessGranted(_CodingEnvironmentEvent):
 
     user: Annotated[str, Field(description="User access was granted to.")] | None = None
     workspace_id: Annotated[str, Field(description="Workspace id.")] | None = None
-    app_slug: Annotated[str, Field(description="App slug the access targets.")] | None = None
-    token_expires_at: Annotated[str, Field(description="Token expiry, if known.")] | None = None
+    app_slug: (
+        Annotated[str, Field(description="App slug the access targets.")] | None
+    ) = None
+    token_expires_at: (
+        Annotated[str, Field(description="Token expiry, if known.")] | None
+    ) = None
 
 
 class WorkspaceProvisionFailed(_CodingEnvironmentEvent):
@@ -133,8 +165,18 @@ class WorkspaceProvisionFailed(_CodingEnvironmentEvent):
     _object_properties: ClassVar[set[str]] = set()
 
     user: Annotated[str, Field(description="Owner user id.")] | None = None
-    workspace_id: Annotated[str, Field(description="Workspace id if known, else the requested workspace name.")] | None = None
-    message: Annotated[str, Field(description="String representation of the error.")] | None = None
+    workspace_id: (
+        Annotated[
+            str,
+            Field(
+                description="Workspace id if known, else the requested workspace name."
+            ),
+        ]
+        | None
+    ) = None
+    message: (
+        Annotated[str, Field(description="String representation of the error.")] | None
+    ) = None
 
 
 # Rebuild models to resolve forward references

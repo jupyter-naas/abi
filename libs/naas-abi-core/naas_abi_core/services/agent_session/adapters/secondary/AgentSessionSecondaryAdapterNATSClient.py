@@ -55,9 +55,14 @@ from nats.errors import NoRespondersError
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    AccessRequest,
+    AccessRequestPage,
+)
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
     content_to_pb,
+    pb_to_access_request,
     pb_to_effective,
     pb_to_event,
     pb_to_machine,
@@ -448,6 +453,48 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             None,
         )
         return pb_to_effective(response.effective)
+
+    # -- access requests ------------------------------------------------------------
+
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = "sandbox",
+    ) -> AccessRequest:
+        request = pb.AnswerAccessRequest(
+            session_id=session_id,
+            request_id=request_id,
+            approve=approve,
+            scope=scope,
+        )
+        response = self._rpc.call(
+            "answer_access", request, pb.AnswerAccessResponse, None
+        )
+        return pb_to_access_request(response.request)
+
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        request = pb.ListAccessRequestsRequest(container=container or "", limit=limit)
+        if state is not None:
+            request.state = state
+        if cursor is not None:
+            request.cursor = cursor
+        response = self._rpc.call(
+            "list_access_requests", request, pb.ListAccessRequestsResponse, None
+        )
+        return AccessRequestPage(
+            items=[pb_to_access_request(r) for r in response.items],
+            cursor=response.cursor if response.HasField("cursor") else None,
+        )
 
 
 class MachinesNATSClient(Machines):

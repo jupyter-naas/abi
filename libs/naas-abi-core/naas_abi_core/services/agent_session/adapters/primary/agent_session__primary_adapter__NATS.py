@@ -71,6 +71,7 @@ from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
+    access_request_to_pb,
     effective_to_pb,
     event_to_pb,
     machine_to_pb,
@@ -373,6 +374,16 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.EffectiveSandboxPolicyRequest,
                 pb.EffectiveSandboxPolicyResponse,
                 self._effective_sandbox_policy,
+            ),
+            "answer_access": (
+                pb.AnswerAccessRequest,
+                pb.AnswerAccessResponse,
+                self._answer_access,
+            ),
+            "list_access_requests": (
+                pb.ListAccessRequestsRequest,
+                pb.ListAccessRequestsResponse,
+                self._list_access_requests,
             ),
         }
         self._heartbeats: Any = None
@@ -734,3 +745,30 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             container=req.container or None
         )
         return pb.EffectiveSandboxPolicyResponse(effective=effective_to_pb(effective))
+
+    # -- access requests -------------------------------------------------------------
+
+    def _answer_access(self, req: pb.AnswerAccessRequest) -> pb.AnswerAccessResponse:
+        request = self._sessions.answer_access(
+            req.session_id,
+            req.request_id,
+            approve=req.approve,
+            scope=req.scope or "sandbox",
+        )
+        return pb.AnswerAccessResponse(request=access_request_to_pb(request))
+
+    def _list_access_requests(
+        self, req: pb.ListAccessRequestsRequest
+    ) -> pb.ListAccessRequestsResponse:
+        page = self._sessions.list_access_requests(
+            container=req.container or None,
+            state=req.state if req.HasField("state") else None,
+            cursor=req.cursor if req.HasField("cursor") else None,
+            limit=req.limit or 50,
+        )
+        response = pb.ListAccessRequestsResponse(
+            items=[access_request_to_pb(r) for r in page.items]
+        )
+        if page.cursor:
+            response.cursor = page.cursor
+        return response
