@@ -16,6 +16,7 @@ class SandboxPolicyStoreInMemoryAdapter(SandboxPolicyStore):
     def __init__(self) -> None:
         self._documents: dict[str, SandboxPolicyDocument] = {}
         self._failures: set[tuple[str, str]] = set()
+        self._records: dict[str, datetime] = {}
         self._lock = threading.Lock()
 
     def get(self, container: str) -> SandboxPolicyDocument | None:
@@ -46,3 +47,21 @@ class SandboxPolicyStoreInMemoryAdapter(SandboxPolicyStore):
             gone = {f for f in self._failures if f[0] not in live}
             self._failures -= gone
             return len(gone)
+
+    def first_record(self, key: str, at: datetime) -> bool:
+        with self._lock:
+            if key in self._records:
+                return False
+            self._records[key] = at
+            return True
+
+    def unmark_record(self, key: str) -> None:
+        with self._lock:
+            self._records.pop(key, None)
+
+    def forget_records(self, before: datetime) -> int:
+        with self._lock:
+            old = [key for key, at in self._records.items() if at < before]
+            for key in old:
+                del self._records[key]
+            return len(old)

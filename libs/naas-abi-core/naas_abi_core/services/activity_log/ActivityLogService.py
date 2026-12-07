@@ -59,6 +59,12 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
         return self.__adapter
 
     def record(self, event: ActivityEvent) -> None:
+        self.record_checked(event)
+
+    def record_checked(self, event: ActivityEvent) -> bool:
+        """``record``, fail-open too, but it says whether the event was
+        written: False for an anonymous call, a refusal or a failed write
+        (for a caller that must try again later)."""
         try:
             if self._guard.enforcing:
                 actor = call_actor()
@@ -66,7 +72,7 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
                     from naas_abi_core import logger
 
                     logger.debug("activity_log.record: anonymous call, not recorded")
-                    return
+                    return False
                 event = event.model_copy(update={"actor_id": actor})
                 self._guard.require("Record", "actor", actor)
             self.__adapter.record(event)
@@ -74,6 +80,8 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
             from naas_abi_core import logger
 
             logger.warning(f"activity_log.record failed: {exc}")
+            return False
+        return True
 
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None

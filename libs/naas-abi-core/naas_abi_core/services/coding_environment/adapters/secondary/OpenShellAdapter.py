@@ -327,6 +327,7 @@ class OpenShellAdapter(ISandboxAdapter):
                     "The gateway's TLS material is named by secret keys, never given"
                 )
         self._tls_keys = (ca_cert_secret, client_cert_secret, client_key_secret)
+        self._operator_subject: str | None = None
         self._templates = _templates(templates)
         self._egress = _egress(egress)
         self._git = _git_target(git_url)
@@ -392,6 +393,31 @@ class OpenShellAdapter(ISandboxAdapter):
         adapter (the client keeps them: a new certificate needs a restart)."""
         ca, cert, key = (self._pem(name) for name in self._tls_keys)
         return ca, cert, key
+
+    def operator_subject(self) -> str:
+        """The subject (common name) of ABI's client certificate: the gateway
+        names an mTLS operator's calls with it in its records. '' when it
+        cannot be read (logged, without the certificate): read again at the
+        next call, as the secret service may not be wired yet. Only a subject
+        that was read is kept."""
+        if not self._operator_subject:
+            subject = ""
+            try:
+                from cryptography import x509
+                from cryptography.x509.oid import NameOID
+
+                certificate = x509.load_pem_x509_certificate(
+                    self._pem(self._tls_keys[1])
+                )
+                names = certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+                subject = str(names[0].value) if names else ""
+            except Exception as exc:  # noqa: BLE001 - the records name an unknown identity
+                logger.warning(
+                    "coding_environment: the subject of the OpenShell client "
+                    f"certificate was not read ({type(exc).__name__})"
+                )
+            self._operator_subject = subject
+        return self._operator_subject
 
     def close(self) -> None:
         self._client.close()
