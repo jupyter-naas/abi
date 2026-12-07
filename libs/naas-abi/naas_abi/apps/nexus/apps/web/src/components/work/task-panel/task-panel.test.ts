@@ -27,7 +27,7 @@ import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { Project, Task, TaskDetail } from '@/lib/work/types';
-import { fakeDetail, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/testing';
+import { fakeDetail, fakeEvent, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/testing';
 import { MAX_FILE_BYTES } from '@/lib/work/task-panel';
 import { TaskPanel, type TaskPanelProps } from './task-panel';
 
@@ -150,7 +150,10 @@ describe('TaskPanel: the stale-edit flow', () => {
     const mine = task({ description: 'My text', edits: { description: 4 }, version: 3, allowed: null });
     api.updateTask
       .mockImplementationOnce(async () => {
-        state.detail = fakeDetail(theirs);
+        // The 409 read names who saved it; the panel's own read (no history) is older.
+        state.detail = fakeDetail(theirs, {
+          history: [fakeEvent('e1', { kind: 'edited', field: 'description', by_name: 'Grace', at: new Date().toISOString() })],
+        });
         throw new WorkApiError('conflict', 409, 'Someone changed it', { version: 2, edits: { description: 3 } });
       })
       .mockImplementationOnce(async () => {
@@ -166,6 +169,7 @@ describe('TaskPanel: the stale-edit flow', () => {
 
     expect(api.updateTask).toHaveBeenNthCalledWith(1, 7, { description: 'My text', versions: { description: 2 } });
     expect($('work-stale-theirs')?.textContent).toContain('Their text');
+    expect(document.querySelector('.work-panel-stale')?.textContent).toContain('Grace changed the description');
     // The draft stays.
     expect(($('work-description-draft') as HTMLTextAreaElement).value).toBe('My text');
 
@@ -196,6 +200,21 @@ describe('TaskPanel: the stale-edit flow', () => {
     expect($('work-description-draft')).toBeNull();
     expect(document.body.textContent).toContain('Their text');
     expect(document.body.textContent).not.toContain('My text');
+  });
+});
+
+describe('TaskPanel: the title', () => {
+  it('Esc leaves an unchanged title, and keeps a changed one', async () => {
+    const { api } = fakeApi(fakeDetail(task()));
+    await render(api);
+    await mounted!.click($('work-title-edit'));
+    await press('Escape', $('work-title-input')!);
+    expect($('work-title-input')).toBeNull();
+
+    await mounted!.click($('work-title-edit'));
+    await mounted!.type($('work-title-input'), 'Ship it now');
+    await press('Escape', $('work-title-input')!);
+    expect(($('work-title-input') as HTMLInputElement | null)?.value).toBe('Ship it now');
   });
 });
 
@@ -335,6 +354,102 @@ describe('TaskPanel: what the caller may do', () => {
     await mounted!.click($('work-archive'));
     await mounted!.flush();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('The task was not archived: you may not do this.');
+  });
+});
+
+describe('TaskPanel: an archived task', () => {
+  it('shows Unarchive, Delete and Stop, and no other write action', async () => {
+    const { api } = fakeApi(
+      fakeDetail(task({ archived_at: '2026-12-05T10:00:00Z', stage: 'qa', allowed: [...MEMBER, 'ApproveStage', 'DeleteTask'] }), {
+        runs: [fakeRun('r', { status: 'running', column: 'qa' })],
+      }),
+    );
+    await render(api);
+    expect($('work-unarchive')).not.toBeNull();
+    expect($('work-task-menu')).not.toBeNull();
+    expect($('work-run-stop')).not.toBeNull();
+    for (const id of [
+      'work-description-edit',
+      'work-title-edit',
+      'work-move',
+      'work-archive',
+      'work-approve',
+      'work-note-add',
+      'work-file-input',
+      'work-after-add',
+      'work-run-start',
+    ]) {
+      expect($(id), id).toBeNull();
+    }
+    // Nor their keys.
+    await press('e');
+    expect($('work-description-draft')).toBeNull();
+  });
+});
+
+describe('TaskPanel: delete', () => {
+  it('closes the panel and does not read the deleted task again', async () => {
+    const { api } = fakeApi(fakeDetail(task({ allowed: [...MEMBER, 'DeleteTask'] })));
+    api.deleteTask.mockResolvedValue(undefined);
+    const { onClose } = await render(api);
+    const trigger = $('work-task-menu') as HTMLElement;
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await mounted!.flush();
+    const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) => el.textContent?.includes('Delete the task'));
+    await mounted!.click(item ?? null);
+    await mounted!.flush();
+    const dialog = document.querySelector('[role="dialog"]');
+    await mounted!.type(dialog?.querySelector('input') ?? null, '7');
+    const reads = api.task.mock.calls.length;
+    const confirm = Array.from(dialog?.querySelectorAll('button') ?? []).find((b) => b.textContent === 'Delete');
+    await mounted!.click(confirm ?? null);
+    await mounted!.flush();
+    expect(api.deleteTask).toHaveBeenCalledWith(7);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(api.task.mock.calls.length).toBe(reads);
+  });
+});
+
+describe('TaskPanel: comes after', () => {
+  const other = fakeTask(12, { project_id: 3, title: 'Other project task', stage: 'review' });
+
+  it("reads the workspace's tasks when it has none of the board's (a filtered board), and searches them", async () => {
+    const { api, state } = fakeApi(fakeDetail(task()));
+    api.board.mockImplementation(async () => ({ tasks: [state.detail.task, other], allowed: {} }));
+    await render(api, { tasks: null });
+    await mounted!.click($('work-after-add'));
+    await mounted!.flush();
+    await mounted!.type($('work-after-search'), 'other');
+    expect(api.board).toHaveBeenCalledWith('ws', {}, expect.anything());
+    expect($$('work-after-candidate').map((el) => el.textContent)).toEqual([expect.stringContaining('Other project task')]);
+  });
+
+  it('sends one link for two quick Enter presses', async () => {
+    const { api, state } = fakeApi(fakeDetail(task()));
+    api.board.mockImplementation(async () => ({ tasks: [state.detail.task, other], allowed: {} }));
+    let answer: (value: unknown) => void = () => undefined;
+    api.linkTasks.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await render(api);
+    await mounted!.click($('work-after-add'));
+    await mounted!.flush();
+    const search = $('work-after-search')!;
+    await mounted!.type(search, '12');
+    await press('Enter', search);
+    await press('Enter', search);
+    expect(api.linkTasks).toHaveBeenCalledTimes(1);
+    expect(api.linkTasks).toHaveBeenCalledWith(7, 12);
+    await act(async () => answer({}));
+  });
+});
+
+describe('TaskPanel: full size', () => {
+  it("goes back to the board's List view (the phone's board)", async () => {
+    const { api } = fakeApi(fakeDetail(task()));
+    await render(api, { size: 'full' });
+    expect(document.querySelector('.work-panel-back')?.getAttribute('href')).toBe('/workspace/ws/work?view=list');
   });
 });
 

@@ -15,7 +15,7 @@ import type { PanelState } from './panel-state';
 import type { TextEdit } from './use-text-edit';
 
 export function TaskDescription({ panel, edit }: { panel: PanelState; edit: TextEdit }) {
-  const { task, detail, definition, allowed } = panel;
+  const { task, definition, allowed } = panel;
   const canEdit = may(allowed, 'UpdateTask');
   return (
     <>
@@ -61,7 +61,6 @@ export function TaskDescription({ panel, edit }: { panel: PanelState; edit: Text
               <StaleEditNotice
                 field="description"
                 stale={edit.stale}
-                history={detail.history}
                 definition={definition}
                 saving={edit.saving}
                 onKeepMine={() => void edit.keepMine()}

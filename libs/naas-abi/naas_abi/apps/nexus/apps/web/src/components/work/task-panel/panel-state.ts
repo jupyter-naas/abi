@@ -10,7 +10,7 @@ export interface PanelState {
   detail: TaskDetail;
   /** The task's workflow, when the workspace's workflows are read. */
   definition: WorkflowDefinition | null;
-  /** The caller's actions on the task (its own read's). */
+  /** The caller's actions on the task (its own read's), less the writes an archived task refuses. */
   allowed: readonly string[] | null;
   /** The workspace's tasks (the board's), for subtasks and "comes after"; null until read. */
   tasks: TaskMap | null;

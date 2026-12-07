@@ -16,7 +16,7 @@ import { Menu, type MenuEntry } from '@/components/ui/menu';
 import { columnOf } from '@/lib/work/board-model';
 import { approvingEdges, canApprove, columnLabel, runsSummary } from '@/lib/work/task-panel';
 import { may, type Project } from '@/lib/work/types';
-import { workPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
+import { workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { StaleEditNotice } from './stale-edit-notice';
 import type { PanelState } from './panel-state';
 import type { TextEdit } from './use-text-edit';
@@ -51,11 +51,12 @@ export function TaskHeader({
   const column = columnOf(definition, task.stage);
   const runs = runsSummary(detail.runs);
 
-  const act = async (run: () => Promise<unknown>, refused: string) => {
+  /** Run a write; then the task is read again, unless `reread` is false (it is gone). */
+  const act = async (run: () => Promise<unknown>, refused: string, reread = true) => {
     setBusy(true);
     try {
       await run();
-      panel.done();
+      if (reread) panel.done();
       return true;
     } catch (error) {
       panel.report(error, refused);
@@ -80,7 +81,8 @@ export function TaskHeader({
   }));
 
   const remove = async () => {
-    if (await act(() => api.deleteTask(task.id), 'The task was not deleted')) {
+    // No read after: the task is gone, and the panel closes.
+    if (await act(() => api.deleteTask(task.id), 'The task was not deleted', false)) {
       setConfirmDelete(false);
       onDeleted();
     } else {
@@ -92,7 +94,7 @@ export function TaskHeader({
     <header className="work-panel-header">
       <div className="work-panel-header-bar">
         {size === 'full' ? (
-          <Link href={workPath(workspaceId)} className="work-panel-back work-panel-link-button">
+          <Link href={workTaskBackPath(workspaceId)} className="work-panel-back work-panel-link-button">
             <ArrowLeft size={12} aria-hidden="true" />
             Board
           </Link>
@@ -129,7 +131,8 @@ export function TaskHeader({
               maxLength={500}
               onChange={(event) => title.setDraft(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') {
+                if (event.key === 'Escape' && title.draft === task.title) {
+                  // Nothing changed: Esc leaves. With a changed title, Cancel does (no draft lost by a key).
                   event.stopPropagation();
                   title.cancel();
                 }
@@ -161,7 +164,6 @@ export function TaskHeader({
         <StaleEditNotice
           field="title"
           stale={title.stale}
-          history={detail.history}
           definition={definition}
           saving={title.saving}
           onKeepMine={() => void title.keepMine()}

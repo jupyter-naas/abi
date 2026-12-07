@@ -213,7 +213,7 @@ export function createWorkClient(fetchFn: FetchFn) {
       call<T>(path, { method: 'PATCH', body: json(body), signal }),
     put: <T>(path: string, body: unknown, signal?: AbortSignal) =>
       call<T>(path, { method: 'PUT', body: json(body), signal }),
-    del: (path: string, signal?: AbortSignal) => call<void>(path, { method: 'DELETE', signal }),
+    del: <T = void>(path: string, signal?: AbortSignal) => call<T>(path, { method: 'DELETE', signal }),
     /** A raw body (a file's bytes), its type in `Content-Type`. */
     upload: <T>(path: string, body: Blob, contentType: string, signal?: AbortSignal) =>
       call<T>(path, { method: 'POST', body, headers: { 'Content-Type': contentType || 'application/octet-stream' }, signal }),
@@ -261,7 +261,8 @@ export function createWorkApi(fetchFn: FetchFn) {
     addFile: (taskId: number, name: string, data: Blob, contentType: string) =>
       c.upload<TaskFile>(`${task(taskId)}/files${query({ name })}`, data, contentType),
     /** Remove a file: the answer is the file removed. */
-    removeFile: (taskId: number, fileId: number) => c.del(`${task(taskId)}/files/${seg(fileId)}`),
+    /** Remove a file of the task; the answer is the file as it was. */
+    removeFile: (taskId: number, fileId: number) => c.del<TaskFile>(`${task(taskId)}/files/${seg(fileId)}`),
     /** The path of a file's bytes, under the API's host. */
     filePath: (taskId: number, fileId: number) => `${WORK_API}${task(taskId)}/files/${seg(fileId)}`,
     links: (taskId: number, signal?: AbortSignal) => c.get<{ items: TaskLink[] }>(`${task(taskId)}/links`, signal),

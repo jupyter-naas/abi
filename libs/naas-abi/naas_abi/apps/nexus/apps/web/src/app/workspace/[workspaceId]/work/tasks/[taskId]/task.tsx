@@ -12,7 +12,7 @@ import { Header } from '@/components/shell/header';
 import { EmptyState } from '@/components/ui/empty-state';
 import { TaskPanel } from '@/components/work/task-panel/task-panel';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
-import { workPath, workTaskPath } from '../../lib/work-route';
+import { workTaskBackPath, workTaskPath } from '../../lib/work-route';
 import '../../work.css';
 import './task.css';
 
@@ -26,7 +26,7 @@ export default function WorkTaskRoute() {
   useEffect(() => setTitle(taskId === null ? undefined : `#${taskId}`), [taskId]);
 
   const back = useCallback(() => {
-    if (workspaceId) router.push(workPath(workspaceId));
+    if (workspaceId) router.push(workTaskBackPath(workspaceId));
   }, [router, workspaceId]);
   const open = useCallback(
     (id: number) => {

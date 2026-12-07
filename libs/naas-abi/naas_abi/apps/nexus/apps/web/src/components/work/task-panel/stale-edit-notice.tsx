@@ -23,22 +23,20 @@ export function lastEditOf(history: readonly TaskEvent[], field: TextField): Tas
 export function StaleEditNotice({
   field,
   stale,
-  history,
   definition,
   saving,
   onKeepMine,
   onTakeTheirs,
 }: {
   field: TextField;
+  /** The refusal, and the task's read after it: its history says who saved the field. */
   stale: StaleEdit;
-  /** The task's history, to say who saved it. */
-  history: readonly TaskEvent[];
   definition: WorkflowDefinition | null | undefined;
   saving: boolean;
   onKeepMine: () => void;
   onTakeTheirs: () => void;
 }) {
-  const edit = lastEditOf(history, field);
+  const edit = lastEditOf(stale.read.history, field);
   const who = edit ? authorLabel(edit, definition) : 'Someone';
   const when = edit ? ` ${timeAgo(edit.at)}` : '';
   const theirs = stale.stored[field];

@@ -14,11 +14,37 @@ import {
   manualAgents,
   MAX_FILE_BYTES,
   notesInOrder,
+  panelActions,
   runsSummary,
+  workspaceTasks,
 } from './task-panel';
 import { FAKE_DEFINITION, fakeEvent, fakeNote, fakeRun, fakeTask } from './testing';
 
 const MB = 1024 * 1024;
+
+describe('panelActions', () => {
+  it('keeps every action of a task on the board', () => {
+    expect(panelActions(['UpdateTask', 'DeleteTask'], fakeTask(1))).toEqual(['UpdateTask', 'DeleteTask']);
+  });
+
+  it('keeps only what an archived task takes: Unarchive, Delete, Stop and the reads', () => {
+    const all = ['GetTask', 'UpdateTask', 'MoveTask', 'ApproveStage', 'AddNote', 'AddFile', 'LinkTasks', 'StartRun', 'StopRun', 'ArchiveTask', 'DeleteTask'];
+    expect(panelActions(all, fakeTask(1, { archived_at: '2026-12-05T10:00:00Z' }))).toEqual(['GetTask', 'StopRun', 'ArchiveTask', 'DeleteTask']);
+  });
+
+  it('is null before the read', () => {
+    expect(panelActions(null, fakeTask(1))).toBeNull();
+  });
+});
+
+describe('workspaceTasks', () => {
+  const tasks = new Map([[1, fakeTask(1)]]);
+  it("gives the board's tasks only when the board read has no filter", () => {
+    expect(workspaceTasks(tasks, { project: null, archived: false })).toBe(tasks);
+    expect(workspaceTasks(tasks, { project: 2, archived: false })).toBeNull();
+    expect(workspaceTasks(tasks, { project: null, archived: true })).toBeNull();
+  });
+});
 
 describe('the file limits, before the upload', () => {
   it('refuses a file over 25 MB, and names it', () => {

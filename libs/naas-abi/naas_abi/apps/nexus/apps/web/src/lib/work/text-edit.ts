@@ -8,7 +8,7 @@
  * - take theirs: drop the draft, and show the stored text.
  */
 import { isWorkError, type WorkApi } from './api';
-import type { Task } from './types';
+import type { Task, TaskDetail } from './types';
 
 export type TextField = 'title' | 'description';
 
@@ -19,8 +19,11 @@ export function editBase(task: Pick<Task, 'edits'>, field: TextField): number {
 
 export type TextSave =
   | { kind: 'saved'; task: Task }
-  /** Someone saved the field since `base`: `stored` is the task as it is now. */
-  | { kind: 'stale'; stored: Task; base: number };
+  /**
+   * Someone saved the field since `base`: `read` is the task's read after the refusal (its
+   * history names who saved it), and `stored` its task.
+   */
+  | { kind: 'stale'; stored: Task; read: TaskDetail; base: number };
 
 /**
  * Save `text` into `field`, from the edit count `base`. A stale edit reads the stored task (its
@@ -38,10 +41,10 @@ export async function saveText(
     return { kind: 'saved', task };
   } catch (error) {
     if (!isWorkError(error, 'conflict')) throw error;
-    const { task } = await api.task(taskId);
+    const read = await api.task(taskId);
     // The refusal's count, if the read is older than the refusal.
-    const stored = Math.max(editBase(task, field), error.edits?.[field] ?? 0);
-    return { kind: 'stale', stored: task, base: stored };
+    const stored = Math.max(editBase(read.task, field), error.edits?.[field] ?? 0);
+    return { kind: 'stale', stored: read.task, read, base: stored };
   }
 }
 

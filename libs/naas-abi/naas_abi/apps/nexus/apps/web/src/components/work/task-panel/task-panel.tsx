@@ -12,7 +12,7 @@
  * Keys (`over` the board's while it is open): `e` edit the description, `m` Move to…, `[` and
  * `]` the previous and next task of the board's order, Esc back to the board.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileQuestion } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
@@ -23,8 +23,10 @@ import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-wor
 import { authFetch } from '@/stores/auth';
 import { createAgentSessionsApi, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { errorMessage, isWorkError } from '@/lib/work/api';
+import { readsOf } from '@/lib/work/changes';
 import { mergeTask, workflowIndex, workflowOfTask, type TaskMap } from '@/lib/work/board-model';
 import { columnOrder, neighbours, readBoardOrder } from '@/lib/work/board-order';
+import { panelActions } from '@/lib/work/task-panel';
 import { may, type Task } from '@/lib/work/types';
 import { TaskComesAfter } from './task-comes-after';
 import { TaskDescription } from './task-description';
@@ -41,6 +43,9 @@ import './task-panel.css';
 
 export type TaskPanelSize = 'side' | 'full';
 
+/** Changes of tasks within this time share one read of the workspace's tasks (when the panel reads them). */
+export const LOOKUP_READ_DELAY_MS = 1000;
+
 export interface TaskPanelProps {
   taskId: number;
   size: TaskPanelSize;
@@ -50,7 +55,7 @@ export interface TaskPanelProps {
   onOpen: (taskId: number) => void;
   /** The board's visible order of task ids, when the board is open (the side panel). */
   order?: readonly number[] | null;
-  /** The board's tasks, when the board is open: subtasks and "comes after" read them. */
+  /** The board's tasks, when the board read all of the workspace's (no filter): subtasks and "comes after" read them. Else the panel reads them. */
   tasks?: TaskMap | null;
   /** For tests: the agent session API (owner check, a run's session view). */
   sessionsApi?: AgentSessionsApi;
@@ -87,8 +92,23 @@ export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTa
     );
     return () => controller.abort();
   }, [api, boardTasks, lookupReads, wanted, workspaceId]);
+  // Read it again on a sync, and soon after a change of a task (a subtask or a linked task moved).
+  const lookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (lookupTimer.current) clearTimeout(lookupTimer.current);
+    },
+    [],
+  );
   useWorkEvents((event) => {
-    if (event.type === 'sync' && wanted && !boardTasks) setLookupReads((n) => n + 1);
+    if (!wanted || boardTasks) return;
+    if (event.type === 'sync') return setLookupReads((n) => n + 1);
+    const what = readsOf(event.change);
+    if ((what.tasks.size === 0 && what.project === null) || lookupTimer.current) return;
+    lookupTimer.current = setTimeout(() => {
+      lookupTimer.current = null;
+      setLookupReads((n) => n + 1);
+    }, LOOKUP_READ_DELAY_MS);
   });
   const tasks = boardTasks ?? lookup;
 
@@ -109,7 +129,8 @@ export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTa
   const definitionOf = useCallback((t: Task) => workflowOfTask(t, index, projectById)?.definition ?? null, [index, projectById]);
   const definition = task ? definitionOf(task) : null;
   const project = task ? projectById.get(task.project_id) ?? null : null;
-  const allowed = read?.allowed ?? null;
+  // The caller's actions (its own read's), less the writes an archived task refuses.
+  const allowed = task ? panelActions(read?.allowed, task) : null;
 
   const report = useCallback(
     (err: unknown, title: string) => {

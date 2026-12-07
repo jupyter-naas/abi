@@ -11,6 +11,7 @@ import type {
   WorkflowAgent,
   WorkflowDefinition,
   WorkflowEdge,
+  WorkAction,
 } from './types';
 import { columnOf } from './board-model';
 import { may } from './types';
@@ -49,6 +50,31 @@ export function fileRefusal(files: readonly { name: string; size: number }[], he
 }
 
 // -- the column and its actions ------------------------------------------------------------
+
+/**
+ * The task writes that the work service refuses on an archived task ("unarchive it first").
+ * `allowed` comes from IAM, which does not know the archived state. An archived task still takes
+ * Unarchive (`ArchiveTask`), Delete, and Stop (a run that is still live).
+ */
+const REFUSED_WHEN_ARCHIVED: ReadonlySet<string> = new Set<WorkAction>([
+  'UpdateTask',
+  'MoveTask',
+  'ApproveStage',
+  'AddNote',
+  'AddFile',
+  'LinkTasks',
+  'StartRun',
+]);
+
+/** The caller's actions that apply to `task` as it is now: an archived task takes few writes. */
+export function panelActions(
+  allowed: readonly string[] | null | undefined,
+  task: Pick<Task, 'archived_at'>,
+): readonly string[] | null {
+  if (!allowed) return null;
+  if (task.archived_at === null) return allowed;
+  return allowed.filter((action) => !REFUSED_WHEN_ARCHIVED.has(action));
+}
 
 /**
  * The approving edges out of `stage`: the ones that wait for a person (`by: you`, a gate), as
@@ -210,6 +236,18 @@ export function runsSummary(runs: readonly Run[]): { label: string; tone: RunTon
   if (live.length > 0) return { label: live.length === 1 ? '1 agent runs' : `${live.length} agents run`, tone: 'info' };
   const [last] = [...runs].sort((a, b) => at(b.started_at) - at(a.started_at));
   return { label: `Last run: ${runStateLabel(last.status).toLowerCase()}`, tone: runStateTone(last.status) };
+}
+
+// -- the workspace's tasks -----------------------------------------------------------------
+
+/**
+ * The board's tasks, when they are all the workspace's top-level tasks on the board: the panel
+ * searches them ("comes after") and shows their columns (subtasks, links). A board read with a
+ * filter (a project, or the archived tasks) holds only some: null, and the panel reads the
+ * workspace's itself.
+ */
+export function workspaceTasks<T>(tasks: T, read: { project: number | null; archived: boolean }): T | null {
+  return read.project === null && !read.archived ? tasks : null;
 }
 
 // -- "comes after" -------------------------------------------------------------------------

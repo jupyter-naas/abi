@@ -28,6 +28,8 @@ describe('the stale-edit flow', () => {
     expect(first.kind).toBe('stale');
     if (first.kind !== 'stale') return;
     expect(first.stored.description).toBe('theirs');
+    // The whole read of the refusal: its history names who saved it.
+    expect(first.read).toEqual(fakeDetail(theirs));
     expect(first.base).toBe(3);
 
     const second = await keepMine(api, 7, 'description', 'mine', first);

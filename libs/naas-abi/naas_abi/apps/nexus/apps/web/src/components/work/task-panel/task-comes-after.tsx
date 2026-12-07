@@ -4,7 +4,7 @@
  * The tasks this task comes after, with their column: add one (search the workspace's tasks)
  * and remove one. At most ten.
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link2, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,8 @@ export function TaskComesAfter({
   const [picking, setPicking] = useState(false);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState<number | null>(null);
+  // One write at a time: a second Enter before the first answer sends nothing (`busy` is a render late).
+  const writing = useRef(false);
   const searchId = useId();
 
   useEffect(() => {
@@ -36,6 +38,8 @@ export function TaskComesAfter({
   const candidates = picking && tasks ? afterCandidates(tasks.values(), task, links, q) : [];
 
   const link = async (otherId: number) => {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(otherId);
     try {
       await api.linkTasks(task.id, otherId);
@@ -45,11 +49,14 @@ export function TaskComesAfter({
     } catch (error) {
       panel.report(error, 'The link was not added');
     } finally {
+      writing.current = false;
       setBusy(null);
     }
   };
 
   const unlink = async (otherId: number) => {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(otherId);
     try {
       await api.unlinkTasks(task.id, otherId);
@@ -57,6 +64,7 @@ export function TaskComesAfter({
     } catch (error) {
       panel.report(error, 'The link was not removed');
     } finally {
+      writing.current = false;
       setBusy(null);
     }
   };
@@ -129,9 +137,9 @@ export function TaskComesAfter({
                 if (event.key === 'Escape') {
                   event.stopPropagation();
                   setPicking(false);
-                } else if (event.key === 'Enter' && candidates[0]) {
+                } else if (event.key === 'Enter') {
                   event.preventDefault();
-                  void link(candidates[0].id);
+                  if (busy === null && candidates[0]) void link(candidates[0].id);
                 }
               }}
               data-testid="work-after-search"

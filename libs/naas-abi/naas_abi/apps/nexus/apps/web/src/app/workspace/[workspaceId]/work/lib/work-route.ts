@@ -67,6 +67,15 @@ export function workTaskPath(workspaceId: string, taskId: number): string {
   return `/workspace/${workspaceId}/work/tasks/${taskId}`;
 }
 
+/**
+ * Back to the board from a task at full size: its List view, the phone's board (`/work` with no
+ * query is the phone's section list). The phone's back link (`workBack`), the panel's "Board"
+ * link and its Esc go there.
+ */
+export function workTaskBackPath(workspaceId: string): string {
+  return workPath(workspaceId, { view: 'list' });
+}
+
 export function workProjectsPath(workspaceId: string): string {
   return `/workspace/${workspaceId}/work/projects`;
 }
@@ -86,7 +95,7 @@ export function workWorkflowPath(workspaceId: string, workflowId: number): strin
  */
 export function workBack(route: WorkRoute, workspaceId: string): { href: string; label: string } | null {
   if (!route.isWorkRoute || !route.isDetail) return null;
-  if (route.page === 'task') return { href: workPath(workspaceId, { view: 'list' }), label: 'Back to the board' };
+  if (route.page === 'task') return { href: workTaskBackPath(workspaceId), label: 'Back to the board' };
   if (route.page === 'workflow') return { href: workWorkflowsPath(workspaceId), label: 'Back to workflows' };
   return { href: workPath(workspaceId), label: 'Back to Work' };
 }

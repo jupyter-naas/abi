@@ -76,7 +76,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
   const [stopping, setStopping] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
-  const startable = task.archived_at === null && may(allowed, 'StartRun') ? manualAgents(definition, task.stage) : [];
+  const startable = may(allowed, 'StartRun') ? manualAgents(definition, task.stage) : [];
   const canStop = may(allowed, 'StopRun');
 
   const stop = async () => {

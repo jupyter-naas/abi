@@ -24,6 +24,7 @@ import { useShortcuts } from '@/components/work/work-shortcuts';
 import { moveRowFocus } from '@/components/work/row-focus';
 import { BoardSidePanel } from '@/components/work/task-panel/board-side-panel';
 import { rememberBoardOrder } from '@/lib/work/board-order';
+import { workspaceTasks } from '@/lib/work/task-panel';
 import { useAuthStore } from '@/stores/auth';
 import {
   columnOf,
@@ -104,6 +105,8 @@ export default function WorkBoardRoute() {
                   <li key={task.id}>
                     <Link
                       href={workPath(shared.workspaceId, { ...query, task: task.id, newTask: false })}
+                      // The panel changes `task` in place (open, close, `[` and `]`): Back leaves the board.
+                      replace
                       scroll={false}
                       className="work-board-row"
                       data-work-row=""
@@ -120,7 +123,7 @@ export default function WorkBoardRoute() {
             </ul>
           )}
         </div>
-        <BoardSidePanel order={order} tasks={board.tasks} />
+        <BoardSidePanel order={order} tasks={workspaceTasks(board.tasks, query)} />
       </div>
     </div>
   );
