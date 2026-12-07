@@ -575,6 +575,27 @@ async def test_deleting_while_a_save_runs_never_saves_a_deleted_workflow():
     ]
 
 
+async def test_a_workflow_kept_for_a_project_s_change_is_deleted_only_after_it():
+    """A project's change puts it on the workflow in one write, while the workflow is kept: a delete waits for it,
+    then sees the project on it."""
+    setup = await seeded(projects=(10,))
+    lean = await setup.catalog.create("Lean")
+    deleting: asyncio.Task[None] | None = None
+
+    async with setup.catalog.kept(lean.id) as kept:
+        assert kept.id == lean.id
+        deleting = asyncio.create_task(setup.catalog.delete(lean.id))
+        await asyncio.sleep(0.01)
+        assert not deleting.done()
+        await setup.projects.assign(10, lean.id)  # the project's one write
+
+    with pytest.raises(WorkflowInUse):
+        await deleting
+    with pytest.raises(WorkflowNotFound):
+        async with setup.catalog.kept(999):
+            pass
+
+
 # Deleting
 
 

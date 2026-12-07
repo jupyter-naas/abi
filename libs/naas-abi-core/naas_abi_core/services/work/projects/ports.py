@@ -46,6 +46,11 @@ class ProjectRepository(Protocol):
         taken in the workspace."""
         ...
 
+    async def delete_project(self, project: Project) -> None:
+        """Deletes it, as read: raises ProjectNotFound for a project of no workspace or of another, ProjectChanged
+        when a project read at a version was saved since. Its name is free again."""
+        ...
+
     async def project(self, project_id: int) -> Project | None:
         """None for a project of another workspace."""
         ...

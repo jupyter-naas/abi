@@ -23,6 +23,14 @@ from naas_abi_core.services.work.store.documents import (
 
 pytestmark = pytest.mark.anyio
 
+
+@pytest.fixture
+def work_store(document_root) -> WorkStore:
+    """Without change events: these tests count the events their own batches give (`change_events_test.py` tests
+    the store's)."""
+    return WorkStore(document_root.for_namespace(NAMESPACE))
+
+
 BODIES = Collection("bodies", "project")
 CARDS = Collection("cards", "project")
 P = Partition.project(7)

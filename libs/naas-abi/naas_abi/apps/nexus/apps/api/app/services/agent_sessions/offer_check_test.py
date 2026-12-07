@@ -138,3 +138,39 @@ def test_a_nexus_that_is_a_nats_client_refuses_to_start_with_the_check_on(loop):
     with pytest.raises(RuntimeError, match="serving engine"):
         offer_check.install(object(), loop)
     offer_check.install(object(), loop, offer_check=False)  # development: nothing to do
+
+
+PROJECT = f"{WS}/work:project/7"
+
+
+def test_a_work_project_s_session_uses_the_offer_of_its_workspace(loop, offers):
+    """A work run's session starts in its project's container, inside the workspace:
+    the workspace's offer applies, read with the workspace's container."""
+    assert offer_check.workspace_container_of(PROJECT) == WS
+    assert offer_check.workspace_container_of(WS) == WS
+    check = WorkspaceOfferCheck(loop)
+    offers[WS] = Offer(
+        features=frozenset({FEATURE}), models=frozenset({"m-1"}), default_model="m-1"
+    )
+    assert check.feature_offered(PROJECT) is True
+    assert check.model_offered(PROJECT, "m-1") is True
+    assert check.model_offered(PROJECT, "m-2") is False
+    assert check.default_model(PROJECT) == "m-1"
+    offers[WS] = Offer(features=frozenset({"chat"}), models=frozenset({"*"}))
+    assert check.feature_offered(PROJECT) is False
+
+
+def test_no_other_container_in_a_workspace_takes_its_offer(loop, offers):
+    check = WorkspaceOfferCheck(loop)
+    for container in (
+        f"{WS}/*",  # a scope, not a container
+        f"{PROJECT}/*",
+        f"{WS}/nexus:folder/f-1",  # a type that is no work project
+        f"{WS}/work:project/7/work:project/8/other:thing/9",
+        "abi:work:project/7",  # a project in no workspace
+        "abi:nexus:organization/org-1",
+    ):
+        assert offer_check.workspace_container_of(container) is None, container
+        assert check.feature_offered(container) is False
+        assert check.model_offered(container, "m-1") is False
+        assert check.caller_may_use(container) is False

@@ -106,6 +106,12 @@ from naas_abi_core.services.vector_store.adapters.secondary.VectorStoreSecondary
     VectorStoreSecondaryAdapterNATSClient,
 )
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
+from naas_abi_core.services.work.adapters.primary.work__primary_adapter__NATS import (
+    WorkPrimaryAdapterNATS,
+)
+from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
+    WorkSecondaryAdapterNATSClient,
+)
 
 # (available_flag, primary_class, client_class, wraps_raw_adapter)
 # wraps_raw_adapter=True would mean the primary is constructed from
@@ -200,6 +206,10 @@ def _services(available: dict[str, object] | None = None) -> MagicMock:
     services.agent_session_available.return_value = "agent_session" in available
     if available.get("agent_session") not in (None, True):
         services.agent_session = available["agent_session"]
+    # Work: the service itself (or a client engine's NATS client).
+    services.work_available.return_value = "work" in available
+    if available.get("work") not in (None, True):
+        services.work = available["work"]
     return services
 
 
@@ -226,6 +236,32 @@ def test_expose_services_does_not_re_expose_the_agent_session_client(monkeypatch
 
     client = MagicMock(spec=AgentSessionSecondaryAdapterNATSClient)
     assert loader.expose_services(_services({"agent_session": client})) == []
+    run_coro.assert_not_called()
+
+
+def test_expose_services_serves_work_with_the_service_itself(monkeypatch):
+    config = SimpleNamespace(nats=NATSConfiguration(nats_url="nats://example:4222"))
+    loader = EngineNATSLoader(config)
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.get_connection", MagicMock())
+    run_coro = MagicMock(side_effect=lambda coro, *a, **k: coro.close())
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.run_coro", run_coro)
+
+    services = _services({"work": True})
+    (primary,) = loader.expose_services(services)
+
+    assert isinstance(primary, WorkPrimaryAdapterNATS)
+    assert primary._work is services.work
+
+
+def test_expose_services_does_not_re_expose_the_work_client(monkeypatch):
+    config = SimpleNamespace(nats=NATSConfiguration())
+    loader = EngineNATSLoader(config)
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.get_connection", MagicMock())
+    run_coro = MagicMock(side_effect=lambda coro, *a, **k: coro.close())
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.run_coro", run_coro)
+
+    client = MagicMock(spec=WorkSecondaryAdapterNATSClient)
+    assert loader.expose_services(_services({"work": client})) == []
     run_coro.assert_not_called()
 
 

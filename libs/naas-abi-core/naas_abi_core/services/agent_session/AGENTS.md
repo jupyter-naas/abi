@@ -114,7 +114,7 @@ does not change a session that runs, and a resume starts the same agent.
 | `idle` | agent live, no turn |
 | `running` | a turn runs |
 | `waiting` | a turn waits for a permission or a question |
-| `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again |
+| `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again. `get` reads `starting` from the resume or prompt on, in the engine that brings the agent up: the store says `stopped` until the agent comes up, and the session has not ended. Only `get` does it: `list`, `list_all` (whose `state` filter is the stored state) and the events give the stored `stopped` |
 | `closed` | read only |
 | `failed` | the first start failed; read only, with an `error` event |
 
@@ -524,6 +524,17 @@ session's container, never a request field):
 - **It fails closed.** No adapter registered, or an offer that cannot be
   read: refused. Only `offer_check: false`, which needs
   `single_user_development: true`, turns it off.
+- **The caller's own use of the feature** (`OfferCheck.caller_may_use`, in
+  the caller's call): a level or a Deny can keep a person from the feature
+  that the workspace offers. A start, a resume, a prompt and an answer ask it,
+  whoever calls the service (a route, a work run, a call over NATS), with the
+  session's container; a refusal is a `PermissionDeniedError` ("You may not
+  use agent sessions in this workspace"), and nothing is done. A check that
+  cannot be made refuses. The runner's own checks (at a resume and at each
+  prompt) read the offer only: they run for no caller. Without IAM, or with
+  `offer_check: false`, nothing is checked; the base class allows everyone (a
+  host with no grants of features). Nexus checks `nexus:UseFeature` on the
+  workspace's `nexus:feature/agent_session`.
 - **Its host registers it** (`register_offer_check`) on the in-process
   service. Nexus does it at its start, and only Nexus can read the offers. In
   NATS mode the **Nexus API must be the serving engine** (role `serve`), or
@@ -689,8 +700,16 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `service/-` is the platform singleton.
 - The owner is the call's (`call_subject`), never a request field.
 - **Only the owner acts.** A write by anyone else, a platform admin included,
-  is `PermissionDeniedError`; a platform admin lists every session and reads
-  it.
+  is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
+  `PermissionDeniedError`); a platform admin lists every session and reads
+  it. One exception: a `Cancel` by a built-in account of `CANCELS_FOR_OWNERS`
+  (the work service's `work`), in process and for no user, needs only its IAM
+  grant. In process, a built-in account's principal id is its name
+  (`as_service_account`); a token carries the stored account's id, so a
+  remote caller, or an account that only has the name, is not one of them. `builtin.work` gives that account `GetSession`,
+  `ReadEvents` and `Cancel` on the sessions under a `work:project` (a run's
+  session), so the work service stops a run and gives its events to whoever
+  may read the task; it never prompts, answers, resumes or closes a session.
 - A session the caller cannot see: `SessionNotFoundError` (404); one it sees
   but cannot act on: `PermissionDeniedError` (403).
 - `machine/<owner principal id>/<machine id>` is **personal** too, at the
@@ -830,6 +849,11 @@ the client:
 - `ReadEvents` grants the follow's transfer subjects
   (`abi.svc.agent_session.v1.transfer.open`, `*.start`, `*.read`, `*.close`).
 - A follow is one transfer span for as long as it lasts.
+- **Shared with the work service.** The producer is `follow_frames(open_events, draining)` (the primary's module):
+  the work service's `run_events` stream (a run's events, on its own transfer prefix) sends its frames with it. The
+  client's `FollowStream` takes options for such a stream (`opener`, `gaps`, `final`, `gone`): the work client opens
+  its own transfer, accepts a `seq` that skips (the serving engine keeps only the run's events), and raises the work
+  service's errors. A session's follow keeps the defaults: no gap.
 
 ## Nexus routes
 

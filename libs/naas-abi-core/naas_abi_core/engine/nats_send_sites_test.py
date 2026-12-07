@@ -152,6 +152,14 @@ REVIEWED = {
         1,
         "$SRV.STATS request: empty body",
     ),
+    "naas-abi-core/naas_abi_core/services/work/board/adapters/contracts/agent_task_link_contract.py": (
+        1,
+        "not a NATS send: a contract test's call of an agent's task link client",
+    ),
+    "naas-abi/naas_abi/apps/nexus/apps/api/app/services/work/testing.py": (
+        1,
+        "not a NATS send: the HTTP test client of the work routes",
+    ),
 }
 
 
