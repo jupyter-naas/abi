@@ -279,6 +279,24 @@ class Origin(StrEnum):
     LINKED = "linked"  # you linked an agent session you started yourself
 
 
+class StopKind(StrEnum):
+    """Why the work service stops a run by itself, and how it ends it."""
+
+    GONE = "gone"  # its task was deleted or archived: stopped
+    COLUMN = "column"  # its column's stay is over for it (the task left, changed workflow, approved, ...): stopped
+    BASE = "base"  # its session was cut from a base the task refuses: failed
+
+
+@dataclass(frozen=True)
+class StopDue:
+    """An automatic stop that could not be done (no agent ran where it was asked): the follow-up tries it again, if
+    it is still due then (`RunService._still_due`). `stamp`: the task as it was then (`task_stamp`)."""
+
+    kind: StopKind
+    reason: str
+    stamp: str = ""
+
+
 @dataclass(frozen=True)
 class Run:
     """One agent session on a task, by one agent of the task's workflow, for its column. Live, or kept as history once
@@ -320,6 +338,9 @@ class Run:
     reminded_at: datetime | None = (
         None  # when it was last reminded to move or approve its task; cleared on resume
     )
+    # An automatic stop that could not be done: the follow-up tries it again while it is due. Cleared by a stop, a
+    # resume, a refusal of the stop, or a follow-up that finds it no longer due.
+    stop_due: StopDue | None = None
     op: str | None = None  # the stage change it was written with, if any
     task_version: int | None = (
         None  # the task card's version that change was written on
@@ -1279,6 +1300,11 @@ class SessionFailed(RunError):
 
 class SessionBlocked(SessionFailed):
     """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
+
+
+class SessionUnavailable(SessionFailed):
+    """The agent session service does not serve the call here now (this process runs no agent): nothing was done, and
+    the same call may work shortly."""
 
 
 class NoChanges(RunRefused):

@@ -62,7 +62,10 @@ async def record_activity(
     *,
     label: str = "",
     actor_id: str | None = None,
+    once: bool = False,
 ) -> None:
+    """``once``: nothing is recorded for a resource that has a change already (a create
+    that may be a repeat, which gives back what the first one made)."""
     if not workspace_id or not resource_id:
         return
     try:
@@ -71,7 +74,14 @@ async def record_activity(
     except Exception:  # noqa: BLE001 - recording must never break a write
         return
     await service.record(
-        workspace_id, action, resource_type, resource_id, summary, label=label, actor_id=actor
+        workspace_id,
+        action,
+        resource_type,
+        resource_id,
+        summary,
+        label=label,
+        actor_id=actor,
+        once=once,
     )
 
 

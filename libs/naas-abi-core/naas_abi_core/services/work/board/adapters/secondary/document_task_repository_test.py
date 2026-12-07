@@ -185,6 +185,52 @@ async def test_a_change_of_the_body_writes_a_new_body_and_drops_the_old(work_sto
     assert (await repository.get(task.id)).description == "second"
 
 
+class SavesBeforeBodies(WorkStore):
+    """The store as a reader sees it when another process saves a task between the reader's read of its card and its
+    read of the body: `saves` runs before each of the first `times` reads of a body."""
+
+    def __init__(self, store: WorkStore, saves, times: int) -> None:
+        super().__init__(store.documents)
+        self._saves, self._left = saves, times
+
+    async def get(self, collection, document_id):
+        if collection is BODIES and self._left > 0:
+            self._left -= 1
+            await self._saves()
+        return await super().get(collection, document_id)
+
+
+@pytest.mark.parametrize("saves", [1, 2])
+async def test_a_read_during_a_change_of_the_body_gives_the_task(work_store, saves):
+    writer = DocumentTaskRepository(work_store)
+    task = await writer.add(7, "t", "first", (), "ready", 1.0, T0)
+    descriptions = iter(["second", "third"])
+
+    async def save() -> None:
+        [current] = [t for t in await writer.of_project(7) if t.id == task.id]
+        await writer.save_many(
+            [dataclasses.replace(current, description=next(descriptions))]
+        )
+
+    reader = DocumentTaskRepository(SavesBeforeBodies(work_store, save, saves))
+
+    read = await reader.get(task.id)
+
+    assert read is not None
+    assert read.description == ("second" if saves == 1 else "third")
+
+
+async def test_a_read_finds_no_task_when_its_body_is_gone_and_its_card_did_not_change(
+    work_store,
+):
+    repository = DocumentTaskRepository(work_store)
+    task = await repository.add(7, "t", "first", (), "ready", 1.0, T0)
+    card = work_store.documents.get(CARDS.name, str(task.id))
+    work_store.documents.delete(BODIES.name, card.data["body"])
+
+    assert await repository.get(task.id) is None
+
+
 @MODES
 @pytest.mark.parametrize("writes", range(3))
 async def test_a_save_stopped_half_way_leaves_the_task_as_it_was_or_as_saved(

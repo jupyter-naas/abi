@@ -84,3 +84,12 @@ class TestEngineConfiguration:
 
         assert "agent_session" not in EngineFeatureFlags().enabled_features
         assert not feature_enabled(FeatureFlagsConfig(), "agent_session")
+
+    def test_work_is_known_and_off_by_default(self) -> None:
+        from naas_abi import FeatureFlagsConfig as EngineFeatureFlags
+
+        assert "work" in KNOWN_FEATURE_KEYS
+        assert "work" not in EngineFeatureFlags().enabled_features
+        assert not feature_enabled(FeatureFlagsConfig(), "work")
+        # Workspace Tasks stays until it retires.
+        assert "tasks" in EngineFeatureFlags().enabled_features

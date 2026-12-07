@@ -113,8 +113,11 @@ class SseBody:
     started (the client went away before the first byte) calls it when it is
     collected."""
 
-    def __init__(self, stream: SessionEventStream) -> None:
+    def __init__(self, stream: SessionEventStream, last: str | None = None) -> None:
+        """``last``: a message sent once the stream ended (not when the client went
+        away), so that a client knows not to connect again."""
         self._stream = stream
+        self._last = last
         self._lock = threading.Lock()
         self._released = False
 
@@ -147,5 +150,7 @@ class SseBody:
                 elif not stream.ended and time.monotonic() - quiet_since >= KEEP_ALIVE_SECONDS:
                     yield ": keep-alive\n\n"
                     quiet_since = time.monotonic()
+            if self._last is not None:
+                yield self._last
         finally:
             self.release()

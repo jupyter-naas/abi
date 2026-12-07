@@ -558,6 +558,14 @@ class OfferCheck(ABC):
         """The workspace's default model (no profile switches to it in this
         version: a model that is not offered is refused)."""
 
+    def caller_may_use(self, container: str | None) -> bool:
+        """Whether the call's caller (its ``CallContext``) may use agent sessions
+        in the workspace of ``container``: a level or a Deny can keep a person
+        from the feature that the workspace offers. Asked at a start, a resume,
+        a prompt and an answer, in the caller's call. A host with no grants of
+        features keeps no one from it."""
+        return True
+
 
 class CredentialDelivery(ABC):
     """The credentials of a session's agent process.

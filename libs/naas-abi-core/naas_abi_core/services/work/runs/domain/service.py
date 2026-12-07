@@ -92,9 +92,12 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionStart,
     SessionStarted,
     SessionState,
+    SessionUnavailable,
     StageAgent,
     StageRecipe,
     Start,
+    StopDue,
+    StopKind,
     TaskInfo,
     TaskLanding,
     Workflow,
@@ -135,6 +138,11 @@ _NOT_READY = {
     Availability.BLOCKED: "Its agent waits for an answer to a request.",
     Availability.UNKNOWN: "Its agent session is still coming up.",
 }
+
+
+class _NotNow(RunRefused):
+    """A stop refused for now: the session is still starting, or another stop of it is in flight. An automatic stop
+    stays due (`stop_due`)."""
 
 
 class _LeftColumn(RunRefused):
@@ -213,6 +221,11 @@ class RunService:
         self._pending: set[asyncio.Task] = set()
         self._task_locks: dict[int, asyncio.Lock] = {}
         self._stopping: set[str] = set()
+        self._retrying: set[str] = (
+            set()
+        )  # runs whose automatic stop the follow-up tries again now
+        # One read and change of a session's state at a time (`report`), with how many wait for it.
+        self._reading: dict[str, tuple[asyncio.Lock, int]] = {}
         self._reminding: set[str] = set()
         self._leaving: dict[
             tuple[int, str], int
@@ -263,13 +276,20 @@ class RunService:
         *,
         lift_hold: bool = True,
         by: Actor | None = None,
+        expect_stage: str | None = None,
     ) -> Run:
         """Checks the session of `agent`, an agent of the task's workflow, can work, then starts it in the background.
         Raises RunRefused. Started by you, a held task is yours again; `lift_hold=False` (a coordinator) refuses a held
         task instead, since only the owner lifts a hold. `by`: who started it, whose move it is when the task leaves a
-        column waiting for you."""
+        column waiting for you. `expect_stage`: the stage the caller decided on; RunChanged when the task is in another
+        one now (the move the start makes leaves from the stage read here)."""
         return await self._start(
-            task_id, agent, manual=True, lift_hold=lift_hold, by=by
+            task_id,
+            agent,
+            manual=True,
+            lift_hold=lift_hold,
+            by=by,
+            expect_stage=expect_stage,
         )
 
     async def _start(
@@ -282,13 +302,19 @@ class RunService:
         lift_hold: bool = True,
         by: Actor | None = None,
         in_column: str | None = None,
+        expect_stage: str | None = None,
     ) -> Run:
         """`in_column`: a start the work service decided on as the task entered that column, which it no longer does
-        once the task left it (`_LeftColumn`)."""
+        once the task left it (`_LeftColumn`). `expect_stage`: see `start`."""
         async with self._task_lock(task_id):
             c = await self._checked_start(
                 task_id, agent_id, recipe, lift_hold=lift_hold
             )
+            if expect_stage is not None and c.task.stage != expect_stage:
+                raise RunChanged(
+                    f"#{task_id} is in {c.task.workflow.label(c.task.stage)} now, not "
+                    f"{c.task.workflow.label(expect_stage)}: read it again."
+                )
             if in_column is not None and c.task.stage != in_column:
                 raise _LeftColumn(
                     f"#{task_id} left {c.task.workflow.label(in_column)} before its agent started."
@@ -885,7 +911,17 @@ class RunService:
             ),
         )
         await self._went_live(live, asked, in_column)
+        await self._catch_up(live)
         return True
+
+    async def _catch_up(self, run: Run) -> None:
+        """What the agent session service reported while the run did not name its session yet (it was starting or
+        resuming) is read now, once."""
+        assert run.session_id is not None
+        try:
+            await self.report(run.task_id, run.session_id)
+        except Exception:
+            log.exception("could not read the state of %s", run.id)
 
     async def _record_base(
         self,
@@ -906,22 +942,47 @@ class RunService:
         except LookupError:
             pass  # the task was deleted while its agent was starting: stopping the agent follows
 
-    async def _reject_base(self, run_id: str, reason: str) -> None:
+    async def _reject_base(
+        self, run_id: str, reason: str, retried: StopDue | None = None
+    ) -> None:
+        """Stops the run and fails it with `reason`. `retried`: the follow-up's try of this stop (`stop_due`), which
+        does nothing once the run ended or holds another due."""
         run = await self._get(run_id)
+        if retried is not None and (not run.live or run.stop_due != retried):
+            return
+        stopped: Run | None = None
         if run.live and run.status is not RunStatus.STARTING and run.session_id:
             try:
-                await self._stop(run_id, reason)
-            except (RunRefused, RunNotFound) as error:
-                # Keep the live run tracked if its session can't be stopped.
+                stopped = await self._stop(run_id, reason)
+            except (RunRefused, RunNotFound, SessionUnavailable) as error:
+                # Keep the live run tracked if its session can't be stopped; one that no agent here could stop (or
+                # that is stopping now) fails once the follow-up stops it (`stop_due`). A refusal is not tried again.
                 why = f"{reason} {error}"
-                await self._update(run_id, lambda r: dataclasses.replace(r, error=why))
+                later = isinstance(error, (SessionUnavailable, _NotNow))
+                due = StopDue(StopKind.BASE, reason) if later else None
+
+                def kept(r: Run) -> Run:
+                    if not r.live or (retried is not None and r.stop_due != retried):
+                        return r  # it ended, or its due changed, meanwhile
+                    return dataclasses.replace(r, error=why, stop_due=due)
+
+                await self._update(run_id, kept)
                 return
-        await self._update(
-            run_id,
-            lambda r: dataclasses.replace(
-                r, status=RunStatus.FAILED, error=reason, ended_at=self._clock()
-            ),
-        )
+
+        def failed(r: Run) -> Run:
+            if stopped is not None and r.ended_at == stopped.ended_at:
+                return dataclasses.replace(r, status=RunStatus.FAILED, error=reason)
+            if not r.live:
+                return r  # it ended meanwhile: its own end stays
+            return dataclasses.replace(
+                r,
+                status=RunStatus.FAILED,
+                error=reason,
+                ended_at=self._clock(),
+                stop_due=None,
+            )
+
+        await self._update(run_id, failed)
 
     async def _went_live(
         self, run: Run, asked: datetime, in_column: str | None = None
@@ -936,7 +997,9 @@ class RunService:
             )
         except LookupError:
             # The task was deleted or archived while its agent was starting.
-            await self._stop_quietly(run.id, await self._why_gone(run.task_id))
+            await self._stop_quietly(
+                run.id, await self._why_gone(run.task_id), StopKind.GONE
+            )
             return
         except ValueError:
             log.warning("agent session %s is linked to another task", run.session_id)
@@ -1000,13 +1063,15 @@ class RunService:
         if not run.live:
             raise RunRefused("This session has already ended.")
         if run.status is RunStatus.STARTING or run.session_id is None:
-            raise RunRefused("This session is still starting: stop it once it runs.")
+            raise _NotNow("This session is still starting: stop it once it runs.")
         if run_id in self._stopping:
-            raise RunRefused("This session is already stopping.")
+            raise _NotNow("This session is already stopping.")
         self._stopping.add(run_id)
         try:
             try:
                 await self._sessions.stop(run.session_id)
+            except SessionUnavailable:
+                raise  # nothing was done: the caller tries again
             except SessionFailed as error:
                 problem = f"Couldn't stop it: {error}"
                 await self._update(
@@ -1021,6 +1086,7 @@ class RunService:
                     ended_at=self._clock(),
                     end_reason=reason,
                     error=None,
+                    stop_due=None,
                 ),
             )
         finally:
@@ -1028,12 +1094,135 @@ class RunService:
         await self._unlink(stopped)
         return stopped
 
-    async def _stop_quietly(self, run_id: str, reason: str) -> None:
-        """Automatic stops: a refusal is kept on the session, which stays live."""
+    async def _stop_quietly(
+        self,
+        run_id: str,
+        reason: str,
+        kind: StopKind = StopKind.COLUMN,
+        *,
+        stamp: str | None = None,
+        retried: StopDue | None = None,
+    ) -> None:
+        """Automatic stops: a refusal is kept on the session, which stays live, and is not tried again. A stop that
+        cannot be done now (no agent runs here, the session is still starting, another stop of it is in flight) keeps
+        the run as it is, and the follow-up tries it again while it is due (`stop_due`, with the task as it was when
+        the stop was decided: `stamp`, else as it is now). `retried`: the due that the follow-up tries again, the only
+        one a refusal clears."""
+
+        async def due() -> StopDue:
+            at = stamp if stamp is not None else await self._stamp_of(run_id)
+            return StopDue(kind, reason, at)
+
         try:
             await self._stop(run_id, reason)
+        except _NotNow as not_now:
+            log.info("did not stop %s yet (%s): %s", run_id, reason, not_now)
+            await self._keep_due(run_id, await due(), retried)
         except (RunRefused, RunNotFound) as refusal:
             log.info("did not stop %s: %s", run_id, refusal)
+            if retried is not None:
+                await self._forget_stop(run_id, retried)
+        except SessionUnavailable as unavailable:
+            log.warning("could not stop %s (%s): %s", run_id, reason, unavailable)
+            problem = f"Couldn't stop it: {unavailable}"
+            await self._keep_due(run_id, await due(), retried, problem)
+
+    async def _keep_due(
+        self,
+        run_id: str,
+        due: StopDue,
+        retried: StopDue | None,
+        problem: str | None = None,
+    ) -> None:
+        """The live run keeps `due` (and says `problem`), unless the due that was tried again (`retried`) changed."""
+
+        def kept(r: Run) -> Run:
+            if not r.live or (retried is not None and r.stop_due != retried):
+                return r  # it ended, or its due changed, meanwhile
+            return dataclasses.replace(
+                r, stop_due=due, error=r.error if problem is None else problem
+            )
+
+        try:
+            await self._update(run_id, kept)
+        except (RunNotFound, RunChanged):
+            pass  # gone, or changed past the attempts: the log keeps it
+
+    async def _forget_stop(self, run_id: str, due: StopDue) -> None:
+        """The run keeps going: `due` is no longer due (a newer one stays)."""
+        try:
+            await self._update(
+                run_id,
+                lambda r: (
+                    dataclasses.replace(r, stop_due=None) if r.stop_due == due else r
+                ),
+            )
+        except (RunNotFound, RunChanged):
+            pass
+
+    async def _task_exists(self, task_id: int) -> bool:
+        try:
+            await self._tasks.task(task_id)
+        except LookupError:
+            return False
+        return True
+
+    async def _stamp_of(self, run_id: str) -> str:
+        run = await self._runs.get(run_id)
+        if run is None:
+            return ""
+        try:
+            return task_stamp(await self._tasks.task(run.task_id))
+        except LookupError:
+            return ""
+
+    async def _still_due(self, run: Run, due: StopDue) -> bool:
+        """Whether the automatic stop that could not be done is due still: its task is gone, archived, or off the
+        run's board; a base refusal always is; a stop of a column's stay is, while the run is out of its task's column
+        (or its agent out of the column's agents), or the task has not changed since (`task_stamp`)."""
+        try:
+            task = await self._tasks.task(run.task_id)
+        except LookupError:
+            return True
+        if due.kind is StopKind.BASE:
+            return True
+        if due.kind is StopKind.GONE:
+            return task.archived or task.project_id != run.project_id
+        return _column_stop_due(run, due, task)
+
+    async def _retry_stop(self, run: Run, due: StopDue) -> None:
+        """The follow-up's try of an automatic stop that could not be done, ended as that stop ends it: a base
+        refusal fails the run, a column's stay waits for its agent's turn (`_stop_once_done`), and a deleted task's
+        run stops as the delete stops it."""
+        try:
+            if not await self._still_due(run, due):
+                log.info("%s no longer stops: %s", run.id, due.reason)
+                await self._forget_stop(run.id, due)
+            elif due.kind is StopKind.BASE:
+                await self._reject_base(run.id, due.reason, retried=due)
+            elif due.kind is StopKind.GONE:
+                await self._stop_quietly(run.id, due.reason, StopKind.GONE, retried=due)
+            elif not await self._task_exists(run.task_id):
+                await self._stop_quietly(
+                    run.id,
+                    await self._why_gone(run.task_id),
+                    StopKind.GONE,
+                    retried=due,
+                )
+            elif await self._stop_once_done(
+                run.id,
+                run.task_id,
+                due.reason,
+                lambda task: not _column_stop_due(run, due, task),
+                retried=due,
+            ):
+                await self._forget_stop(
+                    run.id, due
+                )  # the task changed while its agent finished
+        except Exception:
+            log.exception("could not stop %s again", run.id)
+        finally:
+            self._retrying.discard(run.id)
 
     async def _unlink(self, run: Run) -> None:
         if run.session_id is None:
@@ -1240,6 +1429,7 @@ class RunService:
                     end_reason=None,
                     error=None,
                     reminded_at=None,
+                    stop_due=None,
                 ),
             )
             if manual:
@@ -1315,7 +1505,9 @@ class RunService:
         asked = self._clock()
         assert run.session_id is not None
         try:
-            resumed = await self._sessions.resume(run.session_id, note)
+            resumed = await self._sessions.resume(
+                run.session_id, note, task_id=run.task_id
+            )
         except Exception as error:
             if not isinstance(error, SessionFailed):
                 log.exception("could not resume the agent session of %s", run.id)
@@ -1339,6 +1531,7 @@ class RunService:
             ),
         )
         await self._went_live(live, asked, in_column)
+        await self._catch_up(live)
         return True
 
     # Following the board
@@ -1596,7 +1789,12 @@ class RunService:
             current = await self._runs.get(run.id)
             if current is None or not current.live:
                 return
-            state = await self._sessions.state(run.session_id)
+            try:
+                state = await self._sessions.state(run.session_id)
+            except SessionUnavailable:
+                # No telling whether it took the note: it gets its time, as a busy agent does.
+                await asyncio.sleep(self._poll)
+                continue
             if state in (SessionState.RUNNING, SessionState.WAITING):
                 took_it = True
             elif took_it or loop.time() >= asked + self._wake_wait:
@@ -1627,30 +1825,40 @@ class RunService:
         task_id: int,
         reason: str,
         keep: Callable[[TaskInfo], bool] = lambda task: False,
-    ) -> None:
+        retried: StopDue | None = None,
+    ) -> bool:
         """An agent that moved or approved its own task is still writing its reply: let it finish, up to `stop_wait`.
-        It stays if `keep` says so of its task by then."""
+        It stays if `keep` says so of its task by then: whether it did. A stop that cannot be done then is due with the
+        task as it was when the stop was decided (now). `retried`: the follow-up's try of a due stop."""
+        try:
+            stamp = task_stamp(await self._tasks.task(task_id))
+        except LookupError:
+            stamp = ""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._stop_wait
         while loop.time() < deadline:
             run = await self._runs.get(run_id)
             if run is None or not run.live:
-                return
+                return False
             if not await self._busy(run):
                 break
             await asyncio.sleep(self._poll)
         try:
             task = await self._tasks.task(task_id)
         except LookupError:
-            return  # deleting the task stops it
+            return False  # deleting the task stops it
         if keep(task):
-            return  # you turned its landing back on meanwhile
-        await self._stop_quietly(run_id, reason)
+            return True  # you turned its landing back on meanwhile
+        await self._stop_quietly(run_id, reason, stamp=stamp, retried=retried)
+        return False
 
     async def _busy(self, run: Run) -> bool:
         if run.status is RunStatus.STARTING or run.session_id is None:
             return True
-        return await self._sessions.state(run.session_id) in BUSY
+        try:
+            return await self._sessions.state(run.session_id) in BUSY
+        except SessionUnavailable:
+            return True  # no telling: it gets its time, as a busy agent does
 
     def _back_note(
         self, stage: str, previous: str, since: datetime | None
@@ -1833,7 +2041,7 @@ class RunService:
             elif (
                 run.status is not RunStatus.STARTING
             ):  # a start in flight is stopped once it runs
-                await self._stop_quietly(run.id, reason)
+                await self._stop_quietly(run.id, reason, StopKind.GONE)
 
     async def _why_gone(self, task_id: int) -> str:
         try:
@@ -1893,14 +2101,56 @@ class RunService:
         self, task_id: int, session_id: str, state: SessionState
     ) -> None:
         """What the `agent_session` service reports about a session of the task: a request opened (it waits for you), a
-        turn started or ended (it runs), or the session ended (its run exited)."""
+        turn started or ended (it runs), or the session ended (its run exited). The same report twice gives the same
+        result. A run that starts or resumes takes its state from that call's answer, not from a report."""
         run = await self._live_in(task_id, session_id)
-        if run is None or run.id in self._stopping:
+        if run is None or run.id in self._stopping or run.status is RunStatus.STARTING:
             return
         if state.ended:
             await self._exited(run, state)
             return
         await self._update(run.id, lambda r: _as_reported(r, session_id, state))
+
+    async def report(self, task_id: int, session_id: str) -> None:
+        """The session's state changed: reads it now and acts on it (`session_changed`). One read and change of a
+        session at a time, so that a change is never made from a state older than the one the last change read."""
+        lock, waiting = self._reading.get(session_id, (asyncio.Lock(), 0))
+        self._reading[session_id] = (lock, waiting + 1)
+        try:
+            async with lock:
+                state = await self._sessions.state(session_id)
+                if state is not None:
+                    await self.session_changed(task_id, session_id, state)
+        finally:
+            lock, waiting = self._reading[session_id]
+            if waiting == 1:
+                del self._reading[session_id]
+            else:
+                self._reading[session_id] = (lock, waiting - 1)
+
+    async def follow_up(self, project_id: int) -> dict[str, int]:
+        """Reads again the state of each live session of the project's tasks, and acts on it as on a report
+        (`session_changed`): a report that never came is late, not lost. An automatic stop that could not be done
+        (`stop_due`) is tried again in the background, if it is still due (`_retry_stop`). The live sessions, by id,
+        with their task's id: all of them, also when the read or the change of one failed (logged; the next one tries
+        again)."""
+        live: dict[str, int] = {}
+        for task_id, runs in (await self.project_sessions(project_id)).items():
+            for run in runs:
+                if not run.live or run.session_id is None:
+                    continue
+                if run.status is RunStatus.STARTING:
+                    live[run.session_id] = task_id
+                    continue
+                live[run.session_id] = task_id
+                if run.stop_due is not None and run.id not in self._retrying:
+                    self._retrying.add(run.id)
+                    self._spawn(self._retry_stop(run, run.stop_due))
+                try:
+                    await self.report(task_id, run.session_id)
+                except Exception:
+                    log.exception("could not follow up the agent session of %s", run.id)
+        return live
 
     async def _exited(self, run: Run, state: SessionState) -> None:
         reason = (
@@ -2285,6 +2535,34 @@ def _on_family_branch(task: TaskInfo) -> bool:
 
 def _lands(run: Run) -> bool:
     return run.role is Role.LANDS
+
+
+def task_stamp(task: TaskInfo) -> str:
+    """What the automatic stops of a column's stay read of a task: one that differs later is a task that changed
+    since (moved, landing turned on or off, held, archived, another workflow)."""
+    since = task.stage_since.isoformat() if task.stage_since else ""
+    return "|".join(
+        (
+            task.stage,
+            since,
+            str(task.lands),
+            task.held or "",
+            str(task.archived),
+            str(task.workflow.id),
+        )
+    )
+
+
+def _column_stop_due(run: Run, due: StopDue, task: TaskInfo) -> bool:
+    """A stop of a column's stay is due while the run is out of its task's column, or its agent out of that column's
+    agents, or the task has not changed since the stop was asked (a task back in its column keeps its run)."""
+    if task.archived or task.stage != run.column:
+        return True
+    if run.agent and run.agent not in {
+        a.id for a in task.workflow.agents_in(task.stage)
+    }:
+        return True
+    return task_stamp(task) == due.stamp
 
 
 def _on_entry(workflow: Workflow, column: str) -> list[StageAgent]:

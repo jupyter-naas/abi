@@ -92,7 +92,9 @@ class InMemoryRuns:
             made_from=made_from,
         )
 
-    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+    async def resume(
+        self, session_id: str, prompt: str, task_id: int | None = None
+    ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
         session.state = (

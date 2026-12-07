@@ -165,6 +165,9 @@ message ResourceType {
   // A container type at which a built-in role attached at ${my workspaces} gives
   // nothing (Nexus's organization).
   bool no_membership_roles = 12;
+  // A container type that is a part of its parent: the built-in roles of its
+  // parent count at it and at what it holds (a work project in a workspace).
+  bool parent_roles = 13;
 }
 
 message ActionSpec {

@@ -307,6 +307,14 @@ class ProjectCatalog:
         self._updated(updated, current)
         return updated
 
+    async def delete_project(self, project_id: int) -> Project:
+        """Deletes the project as it is now: what it was. Its caller checks first that nothing of it is left (its
+        tasks, its schedules). Raises ProjectNotFound, or ProjectChanged when it was saved in between."""
+        project = await self.project(project_id)
+        await self._repository.delete_project(project)
+        self._changed()
+        return project
+
     async def detect_forge(self, project_id: int) -> Project:
         """Detects the forge the project's repository is on now, and keeps it, or why there is none. It never confirms
         the host: a forge found on another host than the one confirmed gets no token until you confirm it."""

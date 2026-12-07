@@ -60,6 +60,7 @@ def test_non_finite_numbers_and_non_objects_are_refused():
 
 def test_the_registry_names_every_json_object_field_of_the_contract():
     from naas_abi_proto.agent_session.v1 import agent_session_pb2
+    from naas_abi_proto.work.v1 import work_pb2
 
     named = set()
     for message in vector_store_pb2.DESCRIPTOR.message_types_by_name.values():
@@ -68,6 +69,11 @@ def test_the_registry_names_every_json_object_field_of_the_contract():
                 named.add((message.full_name, field.name))
     # Agent sessions: an event's data, a question's answer.
     for message in agent_session_pb2.DESCRIPTOR.message_types_by_name.values():
+        for field in message.fields:
+            if field.type == field.TYPE_BYTES:
+                named.add((message.full_name, field.name))
+    # Work: a workflow's definition (a file's bytes travel on the transfer stream).
+    for message in work_pb2.DESCRIPTOR.message_types_by_name.values():
         for field in message.fields:
             if field.type == field.TYPE_BYTES:
                 named.add((message.full_name, field.name))

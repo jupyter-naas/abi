@@ -57,6 +57,7 @@ def kernel_catalogs() -> tuple[ActionCatalog, ...]:
     from naas_abi_core.services.vector_store.iam_catalog import (
         CATALOG as VECTOR_STORE,
     )
+    from naas_abi_core.services.work.iam_catalog import CATALOG as WORK
 
     return (
         # Runtime services.
@@ -70,6 +71,7 @@ def kernel_catalogs() -> tuple[ActionCatalog, ...]:
         MODEL_REGISTRY,
         NOTIFICATION,
         SOURCE_CONTROL,
+        WORK,
         # Data services.
         CACHE,
         DATASET,

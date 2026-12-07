@@ -94,6 +94,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
     AgentSessions,
     InvalidContentError,
+    SessionEventStream,
     SessionState,
 )
 from naas_abi_core.services.agent_session.MachinePorts import NodeFacts
@@ -108,6 +109,7 @@ __all__ = [
     "SERVICE_VERSION",
     "SUBJECT_PREFIX",
     "AgentSessionPrimaryAdapterNATS",
+    "follow_frames",
 ]
 
 
@@ -176,6 +178,94 @@ def profile_workspace(workspace_id: str) -> str:
             "workspace_id is not the workspace of the call's container"
         )
     return workspace
+
+
+async def follow_frames(
+    open_events: Callable[[], SessionEventStream],
+    draining: threading.Event,
+    name: str = "agent-session-follow",
+) -> AsyncIterator[bytes]:
+    """The ``FollowFrame`` frames of one follow of ``open_events()``: events in
+    ``seq`` order, the last frame with ``end`` once the stream ended. A follow
+    ends without ``end`` when the reader leaves or ``draining`` is set (the
+    client opens it again, after the last ``seq`` it got, on the next engine).
+
+    Its producer runs on a thread of its own (named ``name``), as the opener
+    (its CallContext, its trace), and hands each frame to this loop
+    (``call_soon_threadsafe``): the loop waits on an ``asyncio.Queue``, so an
+    idle follow holds no worker of the default pool. At most ``FOLLOW_QUEUED``
+    frames wait unread."""
+    loop = asyncio.get_running_loop()
+    frames: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+    room = threading.Semaphore(FOLLOW_QUEUED)
+    left = threading.Event()  # the reader closed the transfer
+
+    def hand(kind: str, value: Any) -> None:
+        try:
+            loop.call_soon_threadsafe(frames.put_nowait, (kind, value))
+        except RuntimeError:  # the loop is closed: nobody reads
+            left.set()
+
+    def emit(frame: bytes) -> bool:
+        # Also on a drain or a stop: a loop that stopped without closing
+        # this generator never sets ``left``.
+        while not (left.is_set() or draining.is_set()):
+            if room.acquire(timeout=FOLLOW_POLL_SECONDS):
+                hand("frame", frame)
+                return True
+        return False
+
+    def run() -> None:
+        try:
+            _produce_follow(open_events, left, draining, emit)
+        except BaseException as exc:  # noqa: BLE001 - delivered to the reader
+            hand("error", exc)
+            return
+        hand("end", None)
+
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(run,), name=name, daemon=True).start()
+    try:
+        while True:
+            kind, value = await frames.get()
+            if kind == "frame":
+                room.release()
+                yield value
+            elif kind == "error":
+                raise value
+            else:
+                return
+    finally:
+        left.set()
+
+
+def _produce_follow(
+    open_events: Callable[[], SessionEventStream],
+    left: threading.Event,
+    draining: threading.Event,
+    emit: Callable[[bytes], bool],
+) -> None:
+    """On the follow's own thread, as its opener: frames until the stream ends
+    (the last one with ``end``), the reader leaves or the engine drains."""
+    with open_events() as events:
+        while not (left.is_set() or draining.is_set()):
+            event = events.read(timeout=FOLLOW_POLL_SECONDS)
+            if event is None:
+                if events.ended:
+                    emit(pb.FollowFrame(end=True).SerializeToString())
+                    return
+                continue
+            frame = pb.FollowFrame(events=[event_to_pb(event)])
+            size = frame.ByteSize()
+            while len(frame.events) < FRAME_EVENTS and size < FRAME_BYTES:
+                more = events.read(timeout=FOLLOW_BATCH_SECONDS)
+                if more is None:
+                    break
+                frame.events.append(event_to_pb(more))
+                size += frame.events[-1].ByteSize()
+            frame.end = events.ended
+            if not emit(frame.SerializeToString()) or frame.end:
+                return
 
 
 class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
@@ -488,86 +578,14 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
     ) -> AsyncIterator[bytes]:
         return self._follow(pb.Follow.FromString(metadata))
 
-    async def _follow(self, request: pb.Follow) -> AsyncIterator[bytes]:
-        """The frames of one follow. Its producer runs on a thread of its own
-        and hands each frame to this loop (``call_soon_threadsafe``): the loop
-        waits on an ``asyncio.Queue``, so an idle follow holds no worker of
-        the default pool. At most ``FOLLOW_QUEUED`` frames wait unread."""
-        loop = asyncio.get_running_loop()
-        frames: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
-        room = threading.Semaphore(FOLLOW_QUEUED)
-        left = threading.Event()  # the reader closed the transfer
-
-        def hand(kind: str, value: Any) -> None:
-            try:
-                loop.call_soon_threadsafe(frames.put_nowait, (kind, value))
-            except RuntimeError:  # the loop is closed: nobody reads
-                left.set()
-
-        def emit(frame: bytes) -> bool:
-            # Also on a drain or a stop: a loop that stopped without closing
-            # this generator never sets ``left``.
-            while not (left.is_set() or self._draining.is_set()):
-                if room.acquire(timeout=FOLLOW_POLL_SECONDS):
-                    hand("frame", frame)
-                    return True
-            return False
-
-        def run() -> None:
-            try:
-                self._produce_follow(request, left, emit)
-            except BaseException as exc:  # noqa: BLE001 - delivered to the reader
-                hand("error", exc)
-                return
-            hand("end", None)
-
-        # The producer runs as the opener (its CallContext, its trace).
-        context = contextvars.copy_context()
-        threading.Thread(
-            target=context.run, args=(run,), name="agent-session-follow", daemon=True
-        ).start()
-        try:
-            while True:
-                kind, value = await frames.get()
-                if kind == "frame":
-                    room.release()
-                    yield value
-                elif kind == "error":
-                    raise value
-                else:
-                    return
-        finally:
-            left.set()
-
-    def _produce_follow(
-        self,
-        request: pb.Follow,
-        left: threading.Event,
-        emit: Callable[[bytes], bool],
-    ) -> None:
-        """On the follow's own thread, as its opener: frames until the session
-        ends (the last one with ``end``), the reader leaves or the engine drains."""
-        with self._sessions.stream(
-            request.session_id, after_seq=max(0, request.after_seq)
-        ) as events:
-            while not (left.is_set() or self._draining.is_set()):
-                event = events.read(timeout=FOLLOW_POLL_SECONDS)
-                if event is None:
-                    if events.ended:
-                        emit(pb.FollowFrame(end=True).SerializeToString())
-                        return
-                    continue
-                frame = pb.FollowFrame(events=[event_to_pb(event)])
-                size = frame.ByteSize()
-                while len(frame.events) < FRAME_EVENTS and size < FRAME_BYTES:
-                    more = events.read(timeout=FOLLOW_BATCH_SECONDS)
-                    if more is None:
-                        break
-                    frame.events.append(event_to_pb(more))
-                    size += frame.events[-1].ByteSize()
-                frame.end = events.ended
-                if not emit(frame.SerializeToString()) or frame.end:
-                    return
+    def _follow(self, request: pb.Follow) -> AsyncIterator[bytes]:
+        """The frames of one follow (``follow_frames``), as its opener."""
+        return follow_frames(
+            lambda: self._sessions.stream(
+                request.session_id, after_seq=max(0, request.after_seq)
+            ),
+            self._draining,
+        )
 
     # -- machines ------------------------------------------------------------------
 

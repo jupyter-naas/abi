@@ -256,6 +256,7 @@ KERNEL_SERVICES = (
     "source_control",
     "triple_store",
     "vector_store",
+    "work",
 )
 # Bus topics may not start with these: their subjects belong to the platform.
 # ``triple_store`` is the topic the triple store broadcasts every graph's

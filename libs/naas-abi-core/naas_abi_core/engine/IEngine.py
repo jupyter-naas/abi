@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from naas_abi_core.services.agent_session.AgentSessionPorts import (
         AgentSessions,
     )
+    from naas_abi_core.services.work.WorkPorts import Work
 
 
 @runtime_checkable
@@ -66,6 +67,7 @@ class IEngine:
         __identity: IIdentityService | None
         __agent_session: AgentSessions | None
         __notification: INotificationDomain | None
+        __work: Work | None
 
         def __init__(
             self,
@@ -88,6 +90,7 @@ class IEngine:
             identity: IIdentityService | None = None,
             agent_session: AgentSessions | None = None,
             notification: INotificationDomain | None = None,
+            work: Work | None = None,
         ):
             self.__object_storage = object_storage
             self.__dataset = dataset
@@ -108,6 +111,7 @@ class IEngine:
             self.__identity = identity
             self.__agent_session = agent_session
             self.__notification = notification
+            self.__work = work
 
         @property
         def kv(self) -> KeyValueService:
@@ -256,6 +260,17 @@ class IEngine:
             return self.__agent_session is not None
 
         @property
+        def work(self) -> Work:
+            """The work service, when configured: the owner on the serving engine
+            (it serves in the process that holds the work lease), its NATS client
+            on a client engine."""
+            assert self.__work is not None, "Work service is not initialized"
+            return self.__work
+
+        def work_available(self) -> bool:
+            return self.__work is not None
+
+        @property
         def iam(self) -> IIAMService:
             """IAM: in process on the serving engine, over NATS on a client engine."""
             assert self.__iam is not None, "IAM service is not initialized"
@@ -320,6 +335,7 @@ class IEngine:
             | IIAMService
             | IIdentityService
             | INotificationDomain
+            | Work
         ]:
             return [
                 self.__iam,
@@ -340,6 +356,7 @@ class IEngine:
                 self.__coding_environment,
                 self.__source_control,
                 self.__agent_session,
+                self.__work,
                 # Last: it wires itself on the services above.
                 self.__notification,
             ]

@@ -29,6 +29,10 @@ that needs more names it in a manifest of its own, where the admin sees it.
 * ``agent_session``: every action on the platform, never ``ListAllSessions``
   (every user's sessions). A session starts in a workspace, a container: a
   module that starts sessions names that container's sessions in its manifest;
+* ``work``: every action on the platform, never ``ApproveStage`` nor
+  ``LandTask`` (a person's gate). Projects, tasks and workflows are in a
+  workspace, a container: a module that works on a board names that
+  workspace's work in its manifest;
 * any other service it declares (``event`` among them): every action of that
   service on what the platform holds, never on what a container holds;
 * the modules it depends on: their agents, models and apps, and the runs it
@@ -155,6 +159,8 @@ _NEVER = {
     "dataset": ("dataset:QueryUnchecked",),
     # Every user's sessions: a platform admin's list.
     "agent_session": ("agent_session:ListAllSessions",),
+    # A stage's approval and a landing: a person's gate.
+    "work": ("work:ApproveStage", "work:LandTask"),
 }
 
 
