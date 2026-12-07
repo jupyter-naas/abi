@@ -16,6 +16,9 @@ storage.
 - **The sweep rule** (`sweep`): copies of a move that stopped, and bytes no schedule names, once older than `LEASE`.
 - **The workspace.** `schedules` and `ids` read the workspace's projects one by one (`ProjectDirectory.ids`). A read
   by id, a schedule's or a file's, finds it in any project: the caller checks its access.
+- **Places** (`schedule_project`, `file_place`): the project a schedule's or a file's stored document names, for the
+  service's IAM check, from any workspace. `paused_for_owner` finds the schedules paused because their owner lost
+  their project (`paused_reason`, indexed), on the whole platform.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from naas_abi_core.services.work.schedules.domain.models import (
     StartChoice,
     Template,
 )
+from naas_abi_core.services.work.schedules.domain.schedules import OWNER_LOST
 from naas_abi_core.services.work.store.documents import (
     Collection,
     Delete,
@@ -61,6 +65,7 @@ SCHEDULES = Collection(
     (
         FieldSpec(name="number", type="int", indexed=True),
         FieldSpec(name="file_ids", type="json"),
+        FieldSpec(name="paused_reason", type="string", indexed=True),
     ),
 )
 COUNTER = "schedules"
@@ -198,6 +203,35 @@ def _schedule_of(stored: Stored) -> Schedule:
         data["paused_reason"],
         data["revision"],
     )
+
+
+async def schedule_project(store: WorkStore, schedule_id: int) -> int | None:
+    """The project of the schedule's document that counts, in any workspace; None for no schedule."""
+    real = _real(await store.all(SCHEDULES, [("number", "eq", schedule_id)]))
+    return None if real is None else int(real.data["project"])
+
+
+async def file_place(store: WorkStore, file_id: int) -> tuple[int, int] | None:
+    """The schedule that names the file and its project, in any workspace; None for no file."""
+    for stored in await store.all(SCHEDULES, [("file_ids", "contains", file_id)]):
+        real = _real(
+            await store.all(SCHEDULES, [("number", "eq", stored.data["number"])])
+        )
+        if real is not None and file_id in real.data["file_ids"]:
+            return int(real.data["number"]), int(real.data["project"])
+    return None
+
+
+async def paused_for_owner(store: WorkStore) -> list[tuple[int, int]]:
+    """Each schedule paused because its owner lost its project, and its project, on the whole platform: a find on the
+    indexed `paused_reason`."""
+    found: dict[int, int] = {}
+    for stored in await store.all(SCHEDULES, [("paused_reason", "eq", OWNER_LOST)]):
+        number = int(stored.data["number"])
+        real = _real(await store.all(SCHEDULES, [("number", "eq", number)]))
+        if real is not None and real.data["paused_reason"] == OWNER_LOST:
+            found[number] = int(real.data["project"])
+    return sorted(found.items())
 
 
 def _real(copies: Sequence[Stored]) -> Stored | None:

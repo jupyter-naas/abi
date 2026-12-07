@@ -26,6 +26,13 @@ the session's turn as the work service's account (`builtin.work`); in a process 
 `WorkUnavailable`, and nothing was done. A run's events (`run_events`) are those of its session while the run had it,
 read as that account for whoever may read the task (`GetTask`).
 
+A schedule is placed in its project (`<its project>/work:schedule/S`), of the project its stored document names; a
+schedule file is checked on its schedule's. Schedule and file ids count on the platform: each id is checked on the
+stored schedule's project, never on a request's. A move checks `UpdateSchedule` on the stored project and
+`CreateSchedule` on the target one, in the same workspace; a hand over checks that the new owner works on the project
+(`work:CreateTask`, `IAMOwnerAccess`). A schedule's runs make tasks that are its owner's, and pause it when its owner
+no longer works on its project (the same check).
+
 Without IAM (a service used on its own, in tests), nothing is checked. Each change is recorded in `History` (the
 activity log) after it is done.
 """
@@ -55,7 +62,9 @@ from naas_abi_core.services.work.board.domain import models as board_models
 from naas_abi_core.services.work.host.composition import WorkspaceWork
 from naas_abi_core.services.work.host.host import (
     SWEEP_SECONDS,
+    TICK_SECONDS,
     UNAVAILABLE,
+    Ticked,
     WorkHost,
 )
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS
@@ -63,18 +72,24 @@ from naas_abi_core.services.work.host.run_events import RunEventStream, replay_f
 from naas_abi_core.services.work.iam_catalog import (
     CATALOG,
     PROJECT,
+    SCHEDULE,
     SERVICE,
     TASK,
     WORKFLOW,
 )
 from naas_abi_core.services.work.projects.domain import models as project_models
 from naas_abi_core.services.work.runs.domain import models as run_models
+from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
+    IAMOwnerAccess,
+)
+from naas_abi_core.services.work.schedules.domain import models as schedule_models
 from naas_abi_core.services.work.workflows.adapters.workflow_codec import (
     decode,
     encode,
 )
 from naas_abi_core.services.work.workflows.domain import models as workflow_models
 from naas_abi_core.services.work.WorkPorts import (
+    CLEARABLE_SCHEDULE_FIELDS,
     Board,
     Event,
     File,
@@ -82,14 +97,22 @@ from naas_abi_core.services.work.WorkPorts import (
     History,
     Link,
     NewProject,
+    NewSchedule,
     NewTask,
     Note,
     Project,
     ProjectChanges,
     Run,
+    Schedule,
+    ScheduleChanges,
+    ScheduleChoice,
+    ScheduleFile,
+    ScheduleFileContent,
+    ScheduleRun,
     Task,
     TaskChanges,
     TaskDetail,
+    WorkBusy,
     WorkConflict,
     WorkError,
     WorkInvalid,
@@ -124,6 +147,7 @@ _CONFLICTS: tuple[type[BaseException], ...] = (
     project_models.SettingsChanged,
     workflow_models.WorkflowChanged,
     run_models.RunChanged,
+    schedule_models.ScheduleChanged,
     VersionConflict,
 )
 # The agent session service does not serve here now: nothing was done.
@@ -133,8 +157,11 @@ _INVALID: tuple[type[BaseException], ...] = (
     project_models.ProjectError,
     workflow_models.WorkflowError,
     run_models.RunError,
+    schedule_models.ScheduleError,
     ValueError,
 )
+# The most due times a preview gives.
+MAX_PREVIEW = 20
 
 
 class WorkService(ServiceBase):
@@ -164,14 +191,18 @@ class WorkService(ServiceBase):
             from naas_abi_core.services.work.host.history import ActivityLogHistory
 
             self._history = ActivityLogHistory(services.activity_log)
+        if self._host is not None:
+            self._host.bind_access(self.owner_access(), self._revision())
 
     # Life
 
-    def start(self, owner: str | None = None) -> None:
+    def start(self, owner: str | None = None, *, ticks_schedules: bool = True) -> None:
         """Serves from this process once it holds the work lease. `owner`: this engine's instance id, in the
-        lease. Without a host, it builds one on the engine's services."""
+        lease. `ticks_schedules`: the host's own loop ticks the schedules each minute; False when the engine's kernel
+        job `work_schedules` does (NATS mode with jobs). Without a host, it builds one on the engine's services."""
         if self._host is None:
             self._host = self._build_host(owner)
+        self._host.tick_in_loop(TICK_SECONDS if ticks_schedules else None)
         self._host.start()
 
     def stop(self, timeout: float = 30.0) -> None:
@@ -213,6 +244,8 @@ class WorkService(ServiceBase):
             owner=owner,
             lease_seconds=self._lease_seconds,
             sweep_seconds=self._sweep_seconds,
+            owners=self.owner_access(),
+            revision=self._revision(),
         )
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -221,6 +254,47 @@ class WorkService(ServiceBase):
 
             AgentSessionRunEvents(services.bus).follow(host.session_reported)
         return host
+
+    def owner_access(self) -> IAMOwnerAccess | None:
+        """Whether a schedule's owner works on a project: `work:CreateTask` there, asked of IAM's authorizer for the
+        owner. None without IAM, or with an IAM that has no authorizer here (a client's): owners always do."""
+        iam = self._iam()
+        authorizer = getattr(iam, "authorizer", None)
+        if iam is None or authorizer is None:
+            return None
+        from naas_abi_core.services.iam.roles import SERVICE_ACCOUNTS
+
+        return IAMOwnerAccess(
+            authorizer, self._new_task_name, frozenset(SERVICE_ACCOUNTS)
+        )
+
+    def _revision(self) -> Callable[[], int] | None:
+        """IAM's authorization revision, read in process: what tells the tick that sharing changed."""
+        iam = self._iam()
+        return getattr(iam, "authorization_revision", None) if iam is not None else None
+
+    def _new_task_name(self, project_id: int) -> str | None:
+        """`.../work:project/P/work:task/-`, the name a task's create is checked on; None for a project IAM does not
+        know."""
+        iam = self._iam()
+        container = (
+            iam.container(SERVICE, PROJECT, str(project_id))
+            if iam is not None
+            else None
+        )
+        if container is None:
+            return None
+        return resource_name(SERVICE, TASK, NEW_ID, container=container)
+
+    def tick_schedules(self, at: datetime | None = None) -> Ticked | None:
+        """Fires the due schedules (`WorkHost.tick`), on the host's loop. `at`: the time the tick was due. None when
+        this process does not serve the work service now (another holds the work lease): nothing was fired."""
+        if self._host is None or not self._host.serving:
+            return None
+        try:
+            return self._host.run_tick(at)
+        except WorkUnavailable:
+            return None
 
     def agent_sessions(self, sessions: Any) -> Any:
         """`Runs` on `sessions` (`AgentSessions`): the runs' sessions placed under their projects."""
@@ -920,6 +994,328 @@ class WorkService(ServiceBase):
         self._record("set_default_workflow", workspace_id, workflow=workflow_id)
         return _workflow(chosen, workspace_id)
 
+    # Schedules
+
+    def list_schedules(
+        self, workspace_id: str, project_id: int | None = None
+    ) -> list[Schedule]:
+        self._workspace_name(workspace_id)
+        if (
+            project_id is not None
+            and self._project_workspace(project_id) != workspace_id
+        ):
+            raise WorkNotFound(f"No project {project_id} in workspace {workspace_id}")
+
+        async def read(
+            work: WorkspaceWork,
+        ) -> list[tuple[schedule_models.Schedule, datetime | None]]:
+            return [
+                (s, work.schedules.next_run(s))
+                for s in await work.schedules.schedules()
+                if project_id is None or s.template.project_id == project_id
+            ]
+
+        found = self._in(workspace_id, read)
+        seen = self._filter(
+            "ListSchedules",
+            found,
+            lambda item: self._schedule_name(
+                item[0].id, item[0].template.project_id, workspace_id
+            ),
+        )
+        return [_schedule(s, workspace_id, next_run) for s, next_run in seen]
+
+    def get_schedule(self, schedule_id: int) -> Schedule:
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("GetSchedule", schedule_id, project, workspace)
+        return self._schedule_in(
+            workspace,
+            project,
+            schedule_id,
+            lambda work: work.schedules.schedule(schedule_id),
+        )
+
+    def create_schedule(self, project_id: int, new: NewSchedule) -> Schedule:
+        workspace = self._project_workspace(project_id)
+        self._require(
+            "CreateSchedule",
+            lambda: self._new_schedule_name(project_id, workspace),
+            f"No project {project_id}",
+        )
+        template = schedule_models.Template(
+            project_id,
+            new.workflow_id,
+            new.stage,
+            new.title,
+            new.description,
+            tuple(new.links),
+            new.target,
+            new.lands,
+            new.new_branch,
+            new.new_from,
+            _start_choice(new.choice),
+        )
+        owner = call_subject()
+
+        async def create(
+            work: WorkspaceWork,
+        ) -> tuple[schedule_models.Schedule, datetime | None]:
+            made = await work.schedules.create(
+                template, new.cron, new.timezone, paused=new.paused, owner_id=owner
+            )
+            return made, work.schedules.next_run(made)
+
+        created, next_run = self._in(workspace, create)
+        self._record(
+            "create_schedule", workspace, project=project_id, schedule=created.id
+        )
+        return _schedule(created, workspace, next_run)
+
+    def update_schedule(
+        self, schedule_id: int, changes: ScheduleChanges, version: int | None = None
+    ) -> Schedule:
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
+        edits = _schedule_edits(changes)
+        target = changes.project_id
+        if target is not None and target != project:
+            # A move: the target project is the only one a request names, and it is checked as a create there.
+            if self._project_workspace(target) != workspace:
+                raise WorkInvalid(
+                    f"Schedule {schedule_id} can move only to a project of its workspace."
+                )
+            self._require(
+                "CreateSchedule",
+                lambda: self._new_schedule_name(target, workspace),
+                f"No project {target}",
+            )
+        updated = self._stored(
+            lambda: self._schedule_in(
+                workspace,
+                project,
+                schedule_id,
+                lambda work: work.schedules.edit(
+                    schedule_id, edits, version=version, project_id=project
+                ),
+            ),
+            lambda: self._schedule_version(workspace, schedule_id),
+        )
+        self._record(
+            "update_schedule",
+            workspace,
+            project=updated.project_id,
+            schedule=schedule_id,
+            **({"source": project} if updated.project_id != project else {}),
+        )
+        return updated
+
+    def pause_schedule(self, schedule_id: int) -> Schedule:
+        return self._change_schedule(
+            schedule_id, "pause_schedule", lambda work: work.schedules.pause
+        )
+
+    def resume_schedule(self, schedule_id: int) -> Schedule:
+        return self._change_schedule(
+            schedule_id, "resume_schedule", lambda work: work.schedules.resume
+        )
+
+    def run_schedule(self, schedule_id: int) -> Schedule:
+        return self._change_schedule(
+            schedule_id, "run_schedule", lambda work: work.schedules.run_now
+        )
+
+    def hand_over_schedule(self, schedule_id: int, owner_id: str) -> Schedule:
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
+        owner_id = owner_id.strip()
+        if not owner_id:
+            raise WorkInvalid("Name the person to hand the schedule over to.")
+        owners = self.owner_access()
+        if owners is not None and not owners.works_on_now(owner_id, project):
+            raise WorkInvalid(
+                f"{owner_id} does not work on project {project}: a schedule's runs make tasks that are its owner's, "
+                "so its owner needs to create tasks there (work:CreateTask)."
+            )
+        handed = self._schedule_in(
+            workspace,
+            project,
+            schedule_id,
+            lambda work: work.schedules.hand_over(schedule_id, owner_id),
+        )
+        self._record(
+            "hand_over_schedule",
+            workspace,
+            project=project,
+            schedule=schedule_id,
+            owner=owner_id,
+        )
+        return handed
+
+    def delete_schedule(self, schedule_id: int) -> None:
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("DeleteSchedule", schedule_id, project, workspace)
+
+        async def delete(work: WorkspaceWork) -> None:
+            await self._same_project(work, schedule_id, project)
+            await work.schedules.delete(schedule_id)
+
+        self._in(workspace, delete)
+        self._record(
+            "delete_schedule", workspace, project=project, schedule=schedule_id
+        )
+
+    def add_schedule_file(
+        self, schedule_id: int, name: str, content_type: str, data: bytes
+    ) -> ScheduleFile:
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
+
+        async def add(work: WorkspaceWork) -> list[schedule_models.ScheduleFile]:
+            await self._same_project(work, schedule_id, project)
+            return await work.schedules.add_files(
+                schedule_id, [board_models.FileUpload(name, content_type, data)]
+            )
+
+        [added] = self._in(workspace, add)
+        self._record(
+            "add_schedule_file",
+            workspace,
+            project=project,
+            schedule=schedule_id,
+            file=added.id,
+        )
+        return _schedule_file(added)
+
+    def check_add_schedule_file(self, schedule_id: int) -> None:
+        """Refuses as `add_schedule_file` does, before its bytes arrive: no such schedule (or one the caller may not
+        see), or no `UpdateSchedule` on it."""
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
+
+    def remove_schedule_file(self, schedule_id: int, file_id: int) -> ScheduleFile:
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
+
+        async def remove(work: WorkspaceWork) -> schedule_models.ScheduleFile:
+            await self._same_project(work, schedule_id, project)
+            return await work.schedules.remove_file(schedule_id, file_id)
+
+        removed = self._in(workspace, remove)
+        self._record(
+            "remove_schedule_file",
+            workspace,
+            project=project,
+            schedule=schedule_id,
+            file=file_id,
+        )
+        return _schedule_file(removed)
+
+    def read_schedule_file(self, schedule_id: int, file_id: int) -> ScheduleFileContent:
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("GetSchedule", schedule_id, project, workspace)
+
+        async def read(
+            work: WorkspaceWork,
+        ) -> tuple[schedule_models.ScheduleFile, bytes]:
+            await self._same_project(work, schedule_id, project)
+            return await work.schedules.read_file(schedule_id, file_id)
+
+        found, data = self._in(workspace, read)
+        return ScheduleFileContent(_schedule_file(found), data)
+
+    def preview_schedule(
+        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+    ) -> list[datetime]:
+        self._require(
+            "ListSchedules",
+            lambda: resource_name(
+                SERVICE,
+                SCHEDULE,
+                NEW_ID,
+                container=self._workspace_name(workspace_id),
+            ),
+            f"No workspace {workspace_id}",
+        )
+        if not 1 <= count <= MAX_PREVIEW:
+            raise WorkInvalid(f"A preview gives 1 to {MAX_PREVIEW} due times.")
+
+        async def preview(work: WorkspaceWork) -> list[datetime]:
+            return work.schedules.preview(cron, timezone, count)
+
+        return self._in(workspace_id, preview)
+
+    def _change_schedule(
+        self,
+        schedule_id: int,
+        action: str,
+        change: Callable[
+            [WorkspaceWork], Callable[[int], Awaitable[schedule_models.Schedule]]
+        ],
+    ) -> Schedule:
+        """Pause, resume or run now: `UpdateSchedule` on the stored schedule's project."""
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
+        changed = self._schedule_in(
+            workspace,
+            project,
+            schedule_id,
+            lambda work: change(work)(schedule_id),
+        )
+        self._record(action, workspace, project=project, schedule=schedule_id)
+        return changed
+
+    def _schedule_in(
+        self,
+        workspace: str,
+        project: int,
+        schedule_id: int,
+        operation: Callable[[WorkspaceWork], Awaitable[schedule_models.Schedule]],
+    ) -> Schedule:
+        """`operation` on the schedule, in the same host operation as the check that it is still in the project its
+        IAM check named; the schedule it gives, with its next run."""
+
+        async def run(
+            work: WorkspaceWork,
+        ) -> tuple[schedule_models.Schedule, datetime | None]:
+            await self._same_project(work, schedule_id, project)
+            done = await operation(work)
+            return done, work.schedules.next_run(done)
+
+        done, next_run = self._in(workspace, run)
+        return _schedule(done, workspace, next_run)
+
+    @staticmethod
+    async def _same_project(
+        work: WorkspaceWork, schedule_id: int, project: int
+    ) -> None:
+        """WorkConflict for a schedule moved to another project since its IAM check: the caller tries again."""
+        stored = await work.schedules.schedule(schedule_id)
+        if stored.template.project_id != project:
+            raise WorkConflict(
+                f"Schedule {schedule_id} moved to another project meanwhile: try again.",
+                version=stored.version,
+            )
+
+    def _schedule_place(self, schedule_id: int) -> tuple[int, str]:
+        """The stored schedule's project and that project's workspace, from any workspace: what its IAM check is on.
+        WorkNotFound for no schedule."""
+
+        async def place() -> tuple[int | None, str | None]:
+            project = await self.host.schedule_project(schedule_id)
+            if project is None:
+                return None, None
+            return project, await self.host.project_workspace(project)
+
+        project, workspace = self._run(place)
+        if project is None or workspace is None:
+            raise WorkNotFound(f"No schedule {schedule_id}")
+        return project, workspace
+
+    def _schedule_version(self, workspace: str, schedule_id: int) -> int:
+        return self._in(
+            workspace, lambda work: work.schedules.schedule(schedule_id)
+        ).version
+
     # The host
 
     def _run(self, operation: Callable[[], Awaitable[T]]) -> T:
@@ -928,6 +1324,8 @@ class WorkService(ServiceBase):
             return self.host.run(operation)
         except (WorkError, IAMError):
             raise
+        except schedule_models.ScheduleBusy as busy:
+            raise WorkBusy(str(busy), task_id=busy.task_id) from busy
         except LookupError as missing:
             raise WorkNotFound(str(missing)) from missing
         except _CONFLICTS as changed:
@@ -1044,6 +1442,33 @@ class WorkService(ServiceBase):
             WORKFLOW,
             str(workflow_id),
             container=self._workspace_name(workspace_id),
+        )
+
+    def _schedule_name(
+        self, schedule_id: int, project_id: int, workspace_id: str
+    ) -> str:
+        return resource_name(
+            SERVICE,
+            SCHEDULE,
+            str(schedule_id),
+            container=self._project_name(project_id, workspace_id),
+        )
+
+    def _new_schedule_name(self, project_id: int, workspace_id: str) -> str:
+        return resource_name(
+            SERVICE,
+            SCHEDULE,
+            NEW_ID,
+            container=self._project_name(project_id, workspace_id),
+        )
+
+    def _require_schedule(
+        self, action: str, schedule_id: int, project_id: int, workspace: str
+    ) -> None:
+        self._require(
+            action,
+            lambda: self._schedule_name(schedule_id, project_id, workspace),
+            f"No schedule {schedule_id}",
         )
 
     def _require(self, action: str, name: Callable[[], str], missing: str) -> None:
@@ -1274,4 +1699,98 @@ def _workflow(workflow: workflow_models.Workflow, workspace: str) -> WorkflowMod
         encode(workflow),
         workflow.owner_id,
         workflow.version,
+    )
+
+
+def _start_choice(
+    choice: ScheduleChoice | None,
+) -> schedule_models.StartChoice | None:
+    if choice is None:
+        return None
+    return schedule_models.StartChoice(choice.provider, choice.model, choice.effort)
+
+
+def _schedule_edits(changes: ScheduleChanges) -> dict[str, Any]:
+    """The domain's edit: each field the change names, and None for each it clears. The project of a move is a template
+    field (`project_id`)."""
+    if unknown := sorted(set(changes.clear) - CLEARABLE_SCHEDULE_FIELDS):
+        raise WorkInvalid(
+            f"{', '.join(unknown)} can't be cleared: only "
+            f"{', '.join(sorted(CLEARABLE_SCHEDULE_FIELDS))} can."
+        )
+    edits: dict[str, Any] = {}
+    for name in (
+        "title",
+        "description",
+        "cron",
+        "timezone",
+        "project_id",
+        "workflow_id",
+        "stage",
+        "target",
+        "lands",
+        "new_branch",
+        "new_from",
+    ):
+        if (value := getattr(changes, name)) is not None:
+            edits[name] = value
+    if changes.links is not None:
+        edits["links"] = tuple(changes.links)
+    if changes.choice is not None:
+        edits["choice"] = _start_choice(changes.choice)
+    for name in changes.clear:
+        if name in edits:
+            raise WorkInvalid(f"{name} is both changed and cleared: choose one.")
+        edits[name] = None
+    return edits
+
+
+def _schedule_file(found: schedule_models.ScheduleFile) -> ScheduleFile:
+    return ScheduleFile(
+        found.id,
+        found.schedule_id,
+        found.name,
+        found.content_type,
+        found.size,
+        found.sha256,
+        found.added_at,
+    )
+
+
+def _schedule(
+    schedule: schedule_models.Schedule, workspace: str, next_run: datetime | None
+) -> Schedule:
+    template = schedule.template
+    choice = template.choice
+    last = schedule.last_run
+    return Schedule(
+        id=schedule.id,
+        project_id=template.project_id,
+        workspace_id=workspace,
+        title=template.title,
+        cron=schedule.cron,
+        timezone=schedule.timezone,
+        created_at=schedule.created_at,
+        updated_at=schedule.updated_at,
+        description=template.description,
+        workflow_id=template.workflow_id,
+        stage=template.stage,
+        links=tuple(template.links),
+        target=template.target,
+        lands=template.lands,
+        new_branch=template.new_branch,
+        new_from=template.new_from,
+        choice=None
+        if choice is None
+        else ScheduleChoice(choice.provider, choice.model, choice.effort),
+        paused=schedule.paused,
+        paused_reason=schedule.paused_reason,
+        owner_id=schedule.owner_id,
+        next_run=next_run,
+        last_run=None
+        if last is None
+        else ScheduleRun(last.due, last.at, last.outcome, last.task_id),
+        latest_task=schedule.latest_task,
+        files=tuple(_schedule_file(f) for f in schedule.files),
+        version=schedule.version,
     )

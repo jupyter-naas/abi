@@ -201,11 +201,18 @@ class Schedules:
         self._changed()
         return schedule
 
-    async def edit(self, schedule_id: int, changes: Mapping[str, Any]) -> Schedule:
+    async def edit(
+        self,
+        schedule_id: int,
+        changes: Mapping[str, Any],
+        version: int | None = None,
+        project_id: int | None = None,
+    ) -> Schedule:
         """Changes future runs only: any template field by its name, `cron` and `timezone`. New times start from now.
         Changing the project chooses its workflow again, and changing the workflow chooses the first column again,
-        unless the edit names them too. Raises ScheduleNotFound, InvalidSchedule or ScheduleChanged, and changes nothing
-        then."""
+        unless the edit names them too. `version`: the version the caller read; a schedule stored since is
+        ScheduleChanged. `project_id`: the project the caller's rights were checked on; a schedule moved since is
+        ScheduleChanged. Raises ScheduleNotFound, InvalidSchedule or ScheduleChanged, and changes nothing then."""
         unknown = sorted(set(changes) - TEMPLATE_FIELDS - {"cron", "timezone"})
         if unknown or not changes:
             raise InvalidSchedule(
@@ -215,6 +222,7 @@ class Schedules:
             )
         async with self._edits:
             schedule = await self.schedule(schedule_id)
+            _expect(schedule, version, project_id)
             changes = dict(changes)
             # A project has its own workflow and a workflow its own columns: what hangs on a field that changes is
             # chosen again (the project's workflow, its first column) unless the same edit says otherwise.
@@ -318,6 +326,14 @@ class Schedules:
                 return False
         log.info("schedule %d: its owner works on its project again", schedule_id)
         return True
+
+    async def owner_back(self, schedule_id: int) -> bool:
+        """Drops the reason of a schedule paused for its owner once the owner works on its project again (it stays
+        paused, for a person to resume): what `sync_jobs` does for each schedule, for one. Whether it did."""
+        back = await self._owner_back(schedule_id)
+        if back:
+            self._changed()
+        return back
 
     async def resume(self, schedule_id: int) -> Schedule:
         """Runs missed while paused are not caught up: the next one is the next due time after now. Refused while its
@@ -679,6 +695,18 @@ class Schedules:
         )
         return await self._tasks.create(
             schedule.template, title, schedule.id, due, files, schedule.owner_id
+        )
+
+
+def _expect(schedule: Schedule, version: int | None, project_id: int | None) -> None:
+    """Refuses a change of a schedule stored, or moved to another project, since the caller read it."""
+    if version is not None and schedule.version != version:
+        raise ScheduleChanged(
+            f"Schedule {schedule.id} changed since it was read: read it again."
+        )
+    if project_id is not None and schedule.template.project_id != project_id:
+        raise ScheduleChanged(
+            f"Schedule {schedule.id} moved to another project since it was read: read it again."
         )
 
 

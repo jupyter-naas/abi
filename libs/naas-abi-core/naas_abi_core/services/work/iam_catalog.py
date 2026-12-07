@@ -12,8 +12,10 @@ and a project by the workspace of its stored document (``WorkService``).
 Each action names the NATS subjects of its operations (``abi.svc.work.v1.<operation>``). A file's bytes travel on the
 transfer stream ``abi.svc.work.v1.transfer`` (operations ``add_file`` and ``read_file``): ``AddFile`` names its
 subjects with the upload's ``write``, ``GetTask`` without it. A run's events travel on the transfer stream
-``abi.svc.work.v1.events`` (operation ``run_events``), which ``GetTask`` names too. The schedules, coordinators, landing and import subjects
-are named now; their operations come with the tasks that serve them.
+``abi.svc.work.v1.events`` (operation ``run_events``), which ``GetTask`` names too. The schedules' subjects name the
+operations of ``WorkPorts.WorkSchedules``; ``UpdateSchedule`` covers a hand over and a run now (its task is the
+schedule owner's, not the caller's). The coordinators, landing and import subjects are named now; their operations come
+with the tasks that serve them.
 """
 
 from __future__ import annotations
@@ -161,7 +163,9 @@ CATALOG = ActionCatalog(
         ),
         _action("DeleteWorkflow", "admin", WORKFLOW, "delete_workflow"),
         # Schedules.
-        _action("ListSchedules", "list", SCHEDULE, "list_schedules"),
+        _action(
+            "ListSchedules", "list", SCHEDULE, "list_schedules", "preview_schedule"
+        ),
         _action("GetSchedule", "read", SCHEDULE, "get_schedule", "read_schedule_file"),
         _action("CreateSchedule", "admin", SCHEDULE, "create_schedule", creates=True),
         _action(
@@ -171,7 +175,11 @@ CATALOG = ActionCatalog(
             "update_schedule",
             "pause_schedule",
             "resume_schedule",
+            "run_schedule",
+            "hand_over_schedule",
             "add_schedule_file",
+            "remove_schedule_file",
+            description="Edit, move, pause, resume, run now or hand over a schedule, or add or remove its files.",
         ),
         _action("DeleteSchedule", "admin", SCHEDULE, "delete_schedule"),
         # Coordinators.

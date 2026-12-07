@@ -115,3 +115,25 @@ def test_agent_memory_jobs_are_hosted_when_documents_back_agent_memory(tmp_path)
 
 def test_no_agent_memory_jobs_without_the_document_checkpointer():
     assert memory_engine(object(), None).job_owners() == {"some.module": "module"}
+
+
+def test_the_work_schedules_tick_is_hosted_where_the_engine_owns_the_work_service():
+    from naas_abi_core.services.work.WorkScheduleJobs import (
+        WORK_JOBS_OWNER,
+        WorkScheduleJobs,
+    )
+    from naas_abi_core.services.work.WorkService import WorkService
+
+    service = WorkService()
+    engine = bare_engine(object(), service)
+
+    owner = engine.job_owners()[WORK_JOBS_OWNER]
+    assert isinstance(owner, WorkScheduleJobs) and owner.service is service
+
+
+def test_a_client_engine_s_work_client_hosts_no_schedules_tick():
+    from naas_abi_core.services.work.WorkScheduleJobs import WORK_JOBS_OWNER
+
+    client = MagicMock()  # the NATS client of a client engine: not the service
+    assert WORK_JOBS_OWNER not in bare_engine(object(), client).job_owners()
+    assert WORK_JOBS_OWNER not in bare_engine(None, client).job_owners()

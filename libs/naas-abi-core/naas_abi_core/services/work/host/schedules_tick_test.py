@@ -1,0 +1,369 @@
+"""The schedules' tick on the work host: what the kernel job and the loop without NATS call. One task per due time, none
+while the last one is open, only in the process that holds the work lease, and on the host's own event loop."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from naas_abi_core.services.work.host.history import InMemoryHistory
+from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
+    BoardTaskMaker,
+)
+from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
+    DocumentScheduleJobs,
+)
+from naas_abi_core.services.work.schedules.domain.models import ScheduleJob
+from naas_abi_core.services.work.WorkPorts import (
+    NewProject,
+    NewSchedule,
+    ScheduleChanges,
+    WorkUnavailable,
+)
+from naas_abi_core.services.work.WorkService import WorkService
+
+WS = "ws-1"
+# A schedule made at T0 runs hourly: its first due time is 09:00.
+T0 = datetime(2027, 3, 1, 8, 0, 30, tzinfo=UTC)
+NINE = datetime(2027, 3, 1, 9, 0, tzinfo=UTC)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = T0
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def at(self, moment: datetime) -> None:
+        self.now = moment
+
+
+def wait_for(condition, seconds: float = 20.0) -> None:
+    end = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.02)
+
+
+def serve(
+    work_store, object_storage, clock: Clock, tick_seconds: float | None = None
+) -> tuple[WorkService, WorkHost]:
+    host = WorkHost(
+        work_store,
+        object_storage,
+        lease_seconds=1.0,
+        clock=clock,
+        tick_seconds=tick_seconds,
+    )
+    return WorkService(host, InMemoryHistory()), host
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def world(work_store, object_storage, clock) -> Iterator[tuple[WorkService, WorkHost]]:
+    service, host = serve(work_store, object_storage, clock)
+    host.start()
+    wait_for(lambda: host.serving)
+    try:
+        yield service, host
+    finally:
+        host.stop()
+
+
+def made(service: WorkService, title: str = "Report") -> list[int]:
+    """The tasks of the workspace a schedule made, archived ones too, by id."""
+    tasks = (*service.board(WS).tasks, *service.board(WS, archived=True).tasks)
+    return sorted(t.id for t in tasks if t.title.startswith(title))
+
+
+def close(service: WorkService, task_id: int) -> None:
+    """The task in its workflow's final column (Done, on Standard): closed."""
+    service.move_task(task_id, "done")
+
+
+def hourly(service: WorkService, project_id: int) -> int:
+    return service.create_schedule(
+        project_id, NewSchedule("Report", "0 * * * *", "UTC")
+    ).id
+
+
+def redue(host: WorkHost, schedule_id: int) -> None:
+    """The entry of the schedule due again now, as a register does: a repeat of a due time it fired already."""
+    host.run(
+        lambda: DocumentScheduleJobs(host._store, WS).register(
+            ScheduleJob(schedule_id, "0 * * * *", "UTC")
+        )
+    )
+
+
+def test_a_due_schedule_makes_one_task_per_due_time_and_skips_while_it_is_open(
+    world, clock
+):
+    service, host = world
+    project = service.create_project(WS, NewProject("web"))
+    schedule = hourly(service, project.id)
+
+    host.run_tick()  # a new entry is checked at once: nothing is due before 09:00
+    assert made(service) == []
+    assert host.run_tick().fired == 0  # its next check is 09:00
+
+    clock.at(NINE + timedelta(seconds=5))
+    assert host.run_tick().fired == 1
+    [task] = made(service)
+    first = service.get_schedule(schedule)
+    assert first.last_run is not None and first.last_run.outcome == f"created #{task}"
+    assert first.next_run == NINE + timedelta(hours=1)
+
+    # The same due time again: a second tick, and a repeat of the job's fire.
+    assert host.run_tick().fired == 0
+    redue(host, schedule)
+    assert host.run_tick().fired == 1
+    assert made(service) == [task]
+
+    # The next due time, while its task is open: skipped.
+    clock.at(NINE + timedelta(hours=1, seconds=5))
+    host.run_tick()
+    skipped = service.get_schedule(schedule)
+    assert skipped.last_run is not None
+    assert skipped.last_run.outcome == f"skipped: #{task} still open"
+    assert made(service) == [task]
+
+    # Closed (in its final column): the next due time makes a new task.
+    close(service, task)
+    clock.at(NINE + timedelta(hours=2, seconds=5))
+    host.run_tick()
+    [_, second] = made(service)
+    assert second > task
+    assert service.get_schedule(schedule).last_run.outcome == f"created #{second}"
+
+
+def test_a_paused_or_deleted_schedule_leaves_the_due_index(world, clock):
+    service, host = world
+    project = service.create_project(WS, NewProject("web"))
+    paused = hourly(service, project.id)
+    deleted = hourly(service, project.id)
+    jobs = DocumentScheduleJobs(host._store, WS)
+    service.pause_schedule(paused)
+    service.delete_schedule(deleted)
+
+    assert host.run(jobs.jobs) == []
+
+    service.resume_schedule(paused)
+    assert [job.schedule_id for job in host.run(jobs.jobs)] == [paused]
+
+
+def test_an_entry_whose_schedule_went_meanwhile_is_removed_by_the_tick(world, clock):
+    service, host = world
+    project = service.create_project(WS, NewProject("web"))
+    schedule = hourly(service, project.id)
+    service.delete_schedule(schedule)
+    redue(host, schedule)  # an entry a stop left behind
+
+    clock.at(NINE + timedelta(seconds=5))
+    assert host.run_tick().removed == 1
+    assert host.run(DocumentScheduleJobs(host._store, WS).jobs) == []
+
+
+def test_a_fire_that_raises_keeps_its_entry_due_and_the_others_still_fire(
+    world, clock, monkeypatch
+):
+    service, host = world
+    project = service.create_project(WS, NewProject("web"))
+    broken = hourly(service, project.id)
+    fine = service.create_schedule(
+        project.id, NewSchedule("Digest", "0 * * * *", "UTC")
+    ).id
+    real = BoardTaskMaker.create
+    calls: list[int] = []
+
+    async def create(self, template, title, schedule_id, *args, **kwargs):
+        calls.append(schedule_id)
+        if schedule_id == broken:
+            raise ConnectionError("the board did not answer")
+        return await real(self, template, title, schedule_id, *args, **kwargs)
+
+    monkeypatch.setattr(BoardTaskMaker, "create", create)
+    clock.at(NINE + timedelta(seconds=5))
+    ticked = host.run_tick()
+
+    assert (ticked.fired, ticked.failed) == (1, 1)  # each entry is due now
+    assert made(service, "Digest") != []
+    assert made(service, "Report") == []
+    [entry] = host.run(lambda: DocumentScheduleJobs(host._store, WS).due(clock.now))
+    assert entry.schedule_id == broken
+
+    monkeypatch.setattr(BoardTaskMaker, "create", real)
+    assert host.run_tick().fired == 1
+    assert len(made(service, "Report")) == 1
+    assert fine in calls
+
+
+def test_the_tick_from_another_event_loop_thread_fires_on_the_host_s_loop(world, clock):
+    """The job host runs the handler in a thread of its own loop: the fire runs on the host's loop, whose locks the
+    schedules' domain objects hold, and gives no RuntimeError."""
+    service, host = world
+    project = service.create_project(WS, NewProject("web"))
+    schedule = hourly(service, project.id)
+    service.run_schedule(schedule)  # the schedule's locks are made on the host's loop
+    close(service, made(service)[0])
+    host.run_tick()  # its entry, due at once, now waits for 09:00
+    clock.at(NINE + timedelta(seconds=5))
+    results: list[object] = []
+
+    def other_loop() -> None:
+        async def job() -> None:
+            results.append(service.tick_schedules(NINE))
+            results.append(await asyncio.to_thread(service.tick_schedules, NINE))
+
+        asyncio.run(job())
+
+    thread = threading.Thread(target=other_loop)
+    thread.start()
+    thread.join(30)
+
+    first, again = results
+    assert getattr(first, "fired", None) == 1
+    assert getattr(again, "fired", None) == 0
+    assert len(made(service)) == 2
+
+
+def test_a_fire_during_a_move_to_another_project_makes_one_task(
+    world, clock, monkeypatch
+):
+    """The run lock holds a fire while the board makes its task: a fire of the same due time after the move, in the
+    new project, finds that task. With the work lease, two fires of one schedule never run at the same time."""
+    service, host = world
+    web = service.create_project(WS, NewProject("web"))
+    api = service.create_project(WS, NewProject("api"))
+    schedule = hourly(service, web.id)
+    real = BoardTaskMaker.create
+    creating, go_on = threading.Event(), threading.Event()
+
+    async def slow(self, *args, **kwargs):
+        creating.set()
+        await asyncio.to_thread(go_on.wait, 20)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(BoardTaskMaker, "create", slow)
+    clock.at(NINE + timedelta(seconds=5))
+    first = threading.Thread(target=host.run_tick)
+    first.start()
+    assert creating.wait(20)
+
+    moved = service.update_schedule(schedule, ScheduleChanges(project_id=api.id))
+    assert moved.project_id == api.id
+    # The same due time fired again, in the new project, while the first fire makes its task.
+    again = threading.Thread(
+        target=lambda: host.run(
+            lambda: _fire(host, schedule, NINE + timedelta(seconds=5))
+        )
+    )
+    again.start()
+    time.sleep(0.2)
+    go_on.set()
+    first.join(30)
+    again.join(30)
+
+    assert len(made(service)) == 1
+
+
+async def _fire(host: WorkHost, schedule_id: int, at: datetime):
+    work = await host.workspace(WS)
+    return await work.schedules.fire(schedule_id, at=at)
+
+
+def test_without_the_work_lease_a_process_fires_nothing_and_after_a_handover_the_new_holder_does(
+    work_store, object_storage, clock
+):
+    first, first_host = serve(work_store, object_storage, clock)
+    second, second_host = serve(work_store, object_storage, clock)
+    first_host.start()
+    wait_for(lambda: first_host.serving)
+    second_host.start()
+    try:
+        project = first.create_project(WS, NewProject("web"))
+        hourly(first, project.id)
+        clock.at(NINE + timedelta(seconds=5))
+
+        assert not second_host.serving
+        assert second.tick_schedules() is None
+        with pytest.raises(WorkUnavailable):
+            second_host.run_tick()
+        assert made(first) == []
+
+        first_host.stop()  # a deploy's handover: the lease is released
+        assert first.tick_schedules() is None
+        wait_for(lambda: second_host.serving)
+        ticked = second.tick_schedules()
+        assert ticked is not None and ticked.fired == 1
+        assert second.tick_schedules().fired == 0
+        assert len(made(second)) == 1
+    finally:
+        first_host.stop()
+        second_host.stop()
+
+
+def test_without_nats_the_lease_holder_s_loop_ticks_each_due_time(
+    work_store, object_storage, clock
+):
+    service, host = serve(work_store, object_storage, clock, tick_seconds=0.2)
+    host.start()
+    try:
+        wait_for(lambda: host.serving)
+        project = service.create_project(WS, NewProject("web"))
+        schedule = hourly(service, project.id)
+
+        clock.at(NINE + timedelta(seconds=5))
+        wait_for(lambda: len(made(service)) == 1)
+        [task] = made(service)
+
+        clock.at(NINE + timedelta(hours=1, seconds=5))
+        wait_for(
+            lambda: (
+                service.get_schedule(schedule).last_run.outcome
+                == f"skipped: #{task} still open"
+            )
+        )
+        close(service, task)
+        clock.at(NINE + timedelta(hours=2, seconds=5))
+        wait_for(lambda: len(made(service)) == 2)
+        time.sleep(0.6)  # more ticks of the same due time make nothing
+        assert len(made(service)) == 2
+    finally:
+        host.stop()
+
+
+def test_at_the_lease_start_the_due_index_is_put_right(
+    work_store, object_storage, clock
+):
+    """A stop between a schedule's save and its entry left the index wrong: the next holder syncs it after its
+    adoption."""
+    service, host = serve(work_store, object_storage, clock)
+    host.start()
+    wait_for(lambda: host.serving)
+    project = service.create_project(WS, NewProject("web"))
+    schedule = hourly(service, project.id)
+    jobs = DocumentScheduleJobs(host._store, WS)
+    host.run(lambda: jobs.remove(schedule))
+    host.run(lambda: jobs.register(ScheduleJob(404, "@daily", "UTC")))
+    host.stop()
+
+    _, again_host = serve(work_store, object_storage, clock)
+    again_host.start()
+    try:
+        wait_for(lambda: again_host.serving)
+        assert [job.schedule_id for job in again_host.run(jobs.jobs)] == [schedule]
+    finally:
+        again_host.stop()

@@ -323,7 +323,7 @@ def test_fencing_stops_serving_and_restoring_serves_again(parts):
 def with_work(engine, order: list[str]) -> MagicMock:
     """A work service on the loaded engine, recording its starts and stops."""
     work = MagicMock()
-    work.start.side_effect = lambda owner: order.append("start_work")
+    work.start.side_effect = lambda owner, **_: order.append("start_work")
     work.stop.side_effect = lambda **_: order.append("stop_work")
     engine._Engine__services._Services__work = work
     return work
@@ -352,6 +352,8 @@ def test_fencing_releases_the_work_lease_and_restoring_takes_it_again(parts):
     assert parts.order[-1] == "start_work"
     (owner,) = work.start.call_args.args
     assert owner == engine.instance_id
+    # With jobs, the kernel job ticks the schedules; else the work host's own loop does.
+    assert work.start.call_args.kwargs == {"ticks_schedules": not engine.hosts_jobs}
     engine.shutdown()
 
 

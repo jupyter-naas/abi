@@ -839,7 +839,8 @@ class Engine(IEngine):
         work = self.__services.work if self.__services.work_available() else None
         if work is not None and hasattr(work, "start"):
             with as_service_account("engine"):
-                work.start(self.__instance_id)
+                # With jobs, the kernel job `work_schedules` ticks the schedules; else the work host's loop does.
+                work.start(self.__instance_id, ticks_schedules=not self.hosts_jobs)
 
     def __stop_work(self, timeout: float | None = None) -> None:
         """Before the engine's lease goes: the work lease is released, and a
@@ -997,6 +998,17 @@ class Engine(IEngine):
 
                 # The owner's email and cleanup jobs (a facade has none).
                 owners[NOTIFICATION_JOBS_OWNER] = NotificationJobs(service)
+        from naas_abi_core.services.work.WorkService import WorkService
+
+        for service in self.__services.all:
+            if isinstance(service, WorkService):
+                from naas_abi_core.services.work.WorkScheduleJobs import (
+                    WORK_JOBS_OWNER,
+                    WorkScheduleJobs,
+                )
+
+                # The schedules' tick (a client engine's NATS client has none).
+                owners[WORK_JOBS_OWNER] = WorkScheduleJobs(service)
         # A service's adapter may host its own maintenance jobs (the PostgreSQL
         # event log archives itself into the Dataset Service).
         for service in self.__services.all:

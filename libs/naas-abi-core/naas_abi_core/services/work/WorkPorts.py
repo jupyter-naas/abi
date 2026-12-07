@@ -12,7 +12,7 @@ the stored documents, never from the request. A workspace id names a Nexus works
 Errors: `WorkUnavailable` (retriable: this process does not serve now, and did nothing), `WorkUnknown` (not
 retriable as is: the call began, and whether it was done is not known), `WorkNotFound`, `WorkInvalid` (the work rules
 refuse the request; the message says what to change), `WorkConflict` (the resource changed since it was read; its
-`version` is the stored one when known). A
+`version` is the stored one when known), `WorkBusy` (a schedule's run now, while the task of its last run is open). A
 refused action raises IAM's `PermissionDeniedError`, or `WorkNotFound` when the caller may not see the resource.
 """
 
@@ -63,6 +63,15 @@ class WorkConflict(WorkError):
     def __init__(self, message: str = "", *, version: int | None = None) -> None:
         super().__init__(message)
         self.version = version
+
+
+class WorkBusy(WorkError):
+    """A schedule's run now, refused: the task its last run made is still open (`task_id`). Run it again once that
+    task is in its final column or archived."""
+
+    def __init__(self, message: str = "", *, task_id: int | None = None) -> None:
+        super().__init__(message)
+        self.task_id = task_id
 
 
 # Projects
@@ -271,6 +280,130 @@ class Workflow:
     version: int = 0
 
 
+# Schedules
+
+
+@dataclass(frozen=True)
+class ScheduleChoice:
+    """The start agent's provider, model and effort for each run's task."""
+
+    provider: str
+    model: str | None = None
+    effort: str | None = None
+
+
+@dataclass(frozen=True)
+class ScheduleFile:
+    """A file of a schedule: each run's task gets a copy."""
+
+    id: int
+    schedule_id: int
+    name: str
+    content_type: str
+    size: int
+    sha256: str
+    added_at: datetime
+
+
+@dataclass(frozen=True)
+class ScheduleFileContent:
+    file: ScheduleFile
+    data: bytes
+
+
+@dataclass(frozen=True)
+class ScheduleRun:
+    """What the latest due time handled came to: `created #N`, `skipped: #N still open`, `failed: <reason>` or
+    `caught up`. `task_id`: the task it made or the open one it skipped for; None for a failure."""
+
+    due: datetime
+    at: datetime
+    outcome: str
+    task_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """A schedule of a project: a template for tasks, and the times (a 5-field cron expression in an IANA zone) to
+    make one from it. Each run's task belongs to `owner_id`. `paused_reason`: why the work service paused it (its owner
+    no longer works on its project), None for one paused by hand. `next_run`: None while paused."""
+
+    id: int
+    project_id: int
+    workspace_id: str
+    title: str
+    cron: str
+    timezone: str
+    created_at: datetime
+    updated_at: datetime
+    description: str = ""
+    workflow_id: int | None = None
+    stage: str | None = None
+    links: tuple[str, ...] = ()
+    target: str | None = None
+    lands: bool = True
+    new_branch: bool = False
+    new_from: str | None = None
+    choice: ScheduleChoice | None = None
+    paused: bool = False
+    paused_reason: str | None = None
+    owner_id: str | None = None
+    next_run: datetime | None = None
+    last_run: ScheduleRun | None = None
+    latest_task: int | None = None
+    files: tuple[ScheduleFile, ...] = ()
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class NewSchedule:
+    """`workflow_id`: None, its project's. `stage`: the column each run's task starts in; None, the workflow's first.
+    Nothing runs at once: the first run is the first due time after now."""
+
+    title: str
+    cron: str
+    timezone: str
+    description: str = ""
+    workflow_id: int | None = None
+    stage: str | None = None
+    links: tuple[str, ...] = ()
+    target: str | None = None
+    lands: bool = True
+    new_branch: bool = False
+    new_from: str | None = None
+    choice: ScheduleChoice | None = None
+    paused: bool = False
+
+
+# The fields of a schedule that `ScheduleChanges.clear` can empty.
+CLEARABLE_SCHEDULE_FIELDS = frozenset(
+    {"workflow_id", "stage", "target", "new_from", "choice"}
+)
+
+
+@dataclass(frozen=True)
+class ScheduleChanges:
+    """The fields to change; None keeps a field. `project_id` moves the schedule to another project of its workspace
+    (its workflow is chosen again, unless the change names one). `clear` names the fields to empty
+    (`CLEARABLE_SCHEDULE_FIELDS`): an empty workflow is the project's, an empty stage the workflow's first column.
+    New times (`cron`, `timezone`) start from now."""
+
+    title: str | None = None
+    description: str | None = None
+    cron: str | None = None
+    timezone: str | None = None
+    project_id: int | None = None
+    workflow_id: int | None = None
+    stage: str | None = None
+    links: tuple[str, ...] | None = None
+    target: str | None = None
+    lands: bool | None = None
+    new_branch: bool | None = None
+    new_from: str | None = None
+    choice: ScheduleChoice | None = None
+    clear: tuple[str, ...] = ()
+
+
 class Work(Protocol):
     """The work service's operations, for the caller of the call's `CallContext`."""
 
@@ -341,6 +474,64 @@ class Work(Protocol):
     ) -> Workflow: ...
     def delete_workflow(self, workspace_id: str, workflow_id: int) -> None: ...
     def set_default_workflow(self, workspace_id: str, workflow_id: int) -> Workflow: ...
+
+
+class WorkSchedules(Protocol):
+    """The schedules' operations of `Work`, for the caller of the call's `CallContext`. A schedule is named by its id
+    only: its project and its workspace come from its stored document. `ListSchedules` and `GetSchedule` read;
+    `CreateSchedule`, `UpdateSchedule` (edit, pause, resume, run now, hand over, add or remove a file) and
+    `DeleteSchedule` are admin."""
+
+    def list_schedules(
+        self, workspace_id: str, project_id: int | None = None
+    ) -> list[Schedule]:
+        """The schedules of the workspace's projects where the caller holds `ListSchedules` (of one project)."""
+        ...
+
+    def get_schedule(self, schedule_id: int) -> Schedule: ...
+    def create_schedule(self, project_id: int, new: NewSchedule) -> Schedule:
+        """Its owner is the caller: each run's task is theirs."""
+        ...
+
+    def update_schedule(
+        self, schedule_id: int, changes: ScheduleChanges, version: int | None = None
+    ) -> Schedule:
+        """`version`: the version the caller read; a schedule stored since is `WorkConflict`, with the stored
+        version. A move (`changes.project_id`) also needs `CreateSchedule` on the target project."""
+        ...
+
+    def pause_schedule(self, schedule_id: int) -> Schedule: ...
+    def resume_schedule(self, schedule_id: int) -> Schedule:
+        """Refused (`WorkInvalid`) while its owner does not work on its project."""
+        ...
+
+    def delete_schedule(self, schedule_id: int) -> None:
+        """The tasks it made stay."""
+        ...
+
+    def run_schedule(self, schedule_id: int) -> Schedule:
+        """Run now: a task, for its owner, under the rules of a due run. `WorkBusy` while the task of its last run is
+        open; `WorkInvalid` when the board refuses (the reason is recorded as its last run)."""
+        ...
+
+    def hand_over_schedule(self, schedule_id: int, owner_id: str) -> Schedule:
+        """It and the tasks its runs make from now on belong to `owner_id`, who must work on its project
+        (`work:CreateTask`)."""
+        ...
+
+    def add_schedule_file(
+        self, schedule_id: int, name: str, content_type: str, data: bytes
+    ) -> ScheduleFile: ...
+    def remove_schedule_file(self, schedule_id: int, file_id: int) -> ScheduleFile: ...
+    def read_schedule_file(
+        self, schedule_id: int, file_id: int
+    ) -> ScheduleFileContent: ...
+    def preview_schedule(
+        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+    ) -> list[datetime]:
+        """The next `count` due times of a cron expression in a zone (`ListSchedules` in the workspace).
+        `WorkInvalid`, with why, for one that is wrong."""
+        ...
 
 
 class History(Protocol):
