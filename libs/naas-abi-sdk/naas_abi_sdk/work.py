@@ -162,3 +162,82 @@ class WorkClient:
             request,
             pb.SetDefaultWorkflowResponse,
         )
+
+    async def list_schedules(
+        self, request: pb.ListSchedulesRequest
+    ) -> pb.ListSchedulesResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.list_schedules", request, pb.ListSchedulesResponse
+        )
+
+    async def get_schedule(
+        self, request: pb.GetScheduleRequest
+    ) -> pb.GetScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.get_schedule", request, pb.GetScheduleResponse
+        )
+
+    async def create_schedule(
+        self, request: pb.CreateScheduleRequest
+    ) -> pb.CreateScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.create_schedule", request, pb.CreateScheduleResponse
+        )
+
+    async def update_schedule(
+        self, request: pb.UpdateScheduleRequest
+    ) -> pb.UpdateScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.update_schedule", request, pb.UpdateScheduleResponse
+        )
+
+    async def pause_schedule(
+        self, request: pb.PauseScheduleRequest
+    ) -> pb.PauseScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.pause_schedule", request, pb.PauseScheduleResponse
+        )
+
+    async def resume_schedule(
+        self, request: pb.ResumeScheduleRequest
+    ) -> pb.ResumeScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.resume_schedule", request, pb.ResumeScheduleResponse
+        )
+
+    async def delete_schedule(
+        self, request: pb.DeleteScheduleRequest
+    ) -> pb.DeleteScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.delete_schedule", request, pb.DeleteScheduleResponse
+        )
+
+    async def run_schedule(
+        self, request: pb.RunScheduleRequest
+    ) -> pb.RunScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.run_schedule", request, pb.RunScheduleResponse
+        )
+
+    async def hand_over_schedule(
+        self, request: pb.HandOverScheduleRequest
+    ) -> pb.HandOverScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.hand_over_schedule", request, pb.HandOverScheduleResponse
+        )
+
+    async def remove_schedule_file(
+        self, request: pb.RemoveScheduleFileRequest
+    ) -> pb.RemoveScheduleFileResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.remove_schedule_file",
+            request,
+            pb.RemoveScheduleFileResponse,
+        )
+
+    async def preview_schedule(
+        self, request: pb.PreviewScheduleRequest
+    ) -> pb.PreviewScheduleResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.preview_schedule", request, pb.PreviewScheduleResponse
+        )

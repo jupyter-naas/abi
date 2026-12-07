@@ -13,12 +13,14 @@ Codes (``CallError.code``):
 - ``UNAVAILABLE`` (retryable): ``WorkUnavailable``, the engine that answered does not hold the work lease, and did
   nothing;
 - ``RESULT_UNKNOWN``: ``WorkUnknown``, the call began and its result is not known; so is any fault of the service
-  (``INTERNAL``).
+  (``INTERNAL``);
+- ``BUSY``: ``WorkBusy``, a schedule's run now while the task of its last run is open; ``busy_detail.task_id`` is
+  that task. No other code fits: the request is right, and the same request is right again once the task is closed.
 """
 
 from __future__ import annotations
 
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 from naas_abi_core.engine.nats_identity import WorkspaceIdRefusedError
 from naas_abi_core.services.iam.enforcement import authorization_error_code
@@ -29,6 +31,7 @@ from naas_abi_core.services.work.iam_catalog import (
     TRANSFER_PREFIX,
 )
 from naas_abi_core.services.work.WorkPorts import (
+    WorkBusy,
     WorkConflict,
     WorkInvalid,
     WorkNotFound,
@@ -38,15 +41,19 @@ from naas_abi_core.services.work.WorkPorts import (
 
 __all__ = [
     "ADD_FILE",
+    "ADD_SCHEDULE_FILE",
     "AUTH_HEADER",
     "EVENTS_PREFIX",
     "OPERATIONS",
     "READ_FILE",
+    "READ_SCHEDULE_FILE",
     "RUN_EVENTS",
     "SERVICE_NAME",
     "SERVICE_VERSION",
     "SUBJECT_PREFIX",
     "TRANSFER_PREFIX",
+    "UPLOADS",
+    "Refusal",
     "error_of",
     "raise_for_error",
 ]
@@ -57,13 +64,18 @@ SERVICE_VERSION = "1.0.0"
 # A file's bytes: transfer/v1 operations on ``TRANSFER_PREFIX``.
 ADD_FILE = "add_file"  # an upload; metadata ``AddFile``; one frame back, the ``File``
 READ_FILE = "read_file"  # metadata ``ReadFile``; frames: the ``File``, then its bytes
+# A schedule's file, on the same stream and with the same limits (25 MB a file).
+ADD_SCHEDULE_FILE = "add_schedule_file"  # an upload; metadata ``AddScheduleFile``; one frame back, the ``ScheduleFile``
+READ_SCHEDULE_FILE = "read_schedule_file"  # metadata ``ReadScheduleFile``; frames: the ``ScheduleFile``, then its bytes
+# The uploads of the transfer stream.
+UPLOADS = (ADD_FILE, ADD_SCHEDULE_FILE)
 
 # A run's events: a transfer/v1 operation on ``EVENTS_PREFIX``, metadata ``ReadRunEvents``; frames: agent_session's
 # ``FollowFrame`` (events in ``seq`` order, which can skip; ``end`` after the last one of the run's stay).
 RUN_EVENTS = "run_events"
 
-# The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``: every ``Work`` operation but the file
-# ones and the run's events.
+# The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``: every ``Work`` and ``WorkSchedules``
+# operation but the file ones (their bytes) and the run's events.
 OPERATIONS = (
     "list_projects",
     "get_project",
@@ -90,6 +102,17 @@ OPERATIONS = (
     "update_workflow",
     "delete_workflow",
     "set_default_workflow",
+    "list_schedules",
+    "get_schedule",
+    "create_schedule",
+    "update_schedule",
+    "pause_schedule",
+    "resume_schedule",
+    "delete_schedule",
+    "run_schedule",
+    "hand_over_schedule",
+    "remove_schedule_file",
+    "preview_schedule",
 )
 
 # The header that carries the caller's engine token (``engine.nats_auth``).
@@ -102,6 +125,7 @@ VERSION_CONFLICT = "VERSION_CONFLICT"
 UNAVAILABLE = "UNAVAILABLE"
 RESULT_UNKNOWN = "RESULT_UNKNOWN"
 INTERNAL = "INTERNAL"
+BUSY = "BUSY"
 
 # Refusals of the transport or of a transfer host, by what the call did: nothing (try again later), nothing (change
 # the request).
@@ -121,27 +145,43 @@ NOTHING_DONE_AFTER_START = frozenset(
 )
 
 
-def error_of(exc: BaseException) -> tuple[str, str, bool, int | None] | None:
-    """``(code, message, retryable, stored version)`` of a refusal; None for a fault of the service."""
+class Refusal(NamedTuple):
+    """A refusal on the wire: its code, its message, whether it is retryable, and its details (the stored version of
+    a conflict, the open task of a busy schedule)."""
+
+    code: str
+    message: str
+    retryable: bool = False
+    stored_version: int | None = None
+    task_id: int | None = None
+
+
+def error_of(exc: BaseException) -> Refusal | None:
+    """The refusal of an error; None for a fault of the service."""
     if isinstance(exc, WorkUnavailable):
-        return UNAVAILABLE, str(exc), True, None
+        return Refusal(UNAVAILABLE, str(exc), True)
     if isinstance(exc, WorkUnknown):
-        return RESULT_UNKNOWN, str(exc), False, None
+        return Refusal(RESULT_UNKNOWN, str(exc))
     if isinstance(exc, WorkNotFound):
-        return NOT_FOUND, str(exc), False, None
+        return Refusal(NOT_FOUND, str(exc))
     if isinstance(exc, (WorkInvalid, WorkspaceIdRefusedError)):
         # WorkspaceIdRefusedError: an SDK that names a workspace, not a container.
-        return INVALID_ARGUMENT, str(exc), False, None
+        return Refusal(INVALID_ARGUMENT, str(exc))
     if isinstance(exc, WorkConflict):
-        return VERSION_CONFLICT, str(exc), False, exc.version
+        return Refusal(VERSION_CONFLICT, str(exc), stored_version=exc.version)
+    if isinstance(exc, WorkBusy):
+        return Refusal(BUSY, str(exc), task_id=exc.task_id)
     code = authorization_error_code(exc)
     if code is not None:
-        return code, str(exc), False, None
+        return Refusal(code, str(exc))
     return None
 
 
 def raise_for_error(
-    code: str, message: str, stored_version: int | None = None
+    code: str,
+    message: str,
+    stored_version: int | None = None,
+    task_id: int | None = None,
 ) -> NoReturn:
     """Raise what the primary encoded, as the service raises it in process."""
     if code == NOT_FOUND:
@@ -152,6 +192,8 @@ def raise_for_error(
         raise WorkInvalid(message)
     if code == VERSION_CONFLICT:
         raise WorkConflict(message, version=stored_version)
+    if code == BUSY:
+        raise WorkBusy(message, task_id=task_id)
     if code in _DID_NOTHING:
         raise WorkUnavailable(message)
     # RESULT_UNKNOWN, a fault of the service (INTERNAL), a deadline, any other: the call may have been done.

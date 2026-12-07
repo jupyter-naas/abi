@@ -1,10 +1,10 @@
-"""NATS client of ``work``: ``Work`` on the serving engine (``WorkPrimaryAdapterNATS``).
+"""NATS client of ``work``: ``Work`` and ``WorkSchedules`` on the serving engine (``WorkPrimaryAdapterNATS``).
 
 A client engine's ``services.work``. Each operation is one request and reply (on a private
 ``nats_rpc.NatsRPCClient``), made for the current call's user; the service's refusals come back as the same
 exceptions (``work_nats_contract.raise_for_error``): ``WorkNotFound``, IAM's ``PermissionDeniedError``,
-``WorkInvalid``, ``WorkConflict`` (with the stored ``version`` when the service knows it), ``WorkUnavailable`` and
-``WorkUnknown``.
+``WorkInvalid``, ``WorkConflict`` (with the stored ``version`` when the service knows it), ``WorkBusy`` (with the
+open ``task_id``), ``WorkUnavailable`` and ``WorkUnknown``.
 
 **Again on "unavailable" only.** ``WorkUnavailable`` means that the engine that answered did nothing: it does not
 hold the work lease (during a deploy, two engines serve for a short time), or no engine serves. Such a call is sent
@@ -13,8 +13,8 @@ again, after 0.05 s doubled up to 1 s, for ``unavailable_seconds`` (by default t
 raises ``WorkUnknown``.
 
 **Files.** ``add_file`` uploads the bytes on the work transfer stream (``add_file``), in chunks; ``read_file`` reads
-them back in frames (``read_file``). A file over 25 MB is refused here, as the board refuses it, before a byte is
-sent.
+them back in frames (``read_file``). A schedule's files go the same way (``add_schedule_file``,
+``read_schedule_file``). A file over 25 MB is refused here, as the board refuses it, before a byte is sent.
 
 **A run's events.** ``run_events`` follows the ``run_events`` transfer stream (``EVENTS_PREFIX``) as ``agent_session``'s
 client follows a session (its ``FollowStream``: a reading thread, a bounded buffer, the same backoff): the events of
@@ -32,6 +32,7 @@ from __future__ import annotations
 import builtins
 import time
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from typing import Any, NoReturn, Self, TypeVar
 
 from google.protobuf.message import DecodeError, Message
@@ -57,13 +58,17 @@ from naas_abi_core.services.work.adapters.work_codec import (
     definition_bytes,
     file_from_pb,
     from_pb,
+    schedule_file_from_pb,
+    timestamp,
     to_pb,
 )
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
+    ADD_SCHEDULE_FILE,
     AUTH_HEADER,
     EVENTS_PREFIX,
     READ_FILE,
+    READ_SCHEDULE_FILE,
     RUN_EVENTS,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
@@ -78,11 +83,16 @@ from naas_abi_core.services.work.WorkPorts import (
     FileContent,
     Link,
     NewProject,
+    NewSchedule,
     NewTask,
     Note,
     Project,
     ProjectChanges,
     Run,
+    Schedule,
+    ScheduleChanges,
+    ScheduleFile,
+    ScheduleFileContent,
     Task,
     TaskChanges,
     TaskDetail,
@@ -91,6 +101,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Workflow,
     WorkInvalid,
     WorkNotFound,
+    WorkSchedules,
     WorkUnavailable,
     WorkUnknown,
 )
@@ -155,10 +166,12 @@ class _WorkRPC(NatsRPCClient):
         if response.HasField("error"):  # type: ignore[attr-defined]
             error = response.error  # type: ignore[attr-defined]
             detail = response.conflict_detail  # type: ignore[attr-defined]
+            busy = getattr(response, "busy_detail", None)
             raise_for_error(
                 error.code,
                 error.message,
                 detail.stored_version if detail.HasField("stored_version") else None,
+                busy.task_id if busy is not None and busy.HasField("task_id") else None,
             )
         return response
 
@@ -258,7 +271,7 @@ class _WorkRPC(NatsRPCClient):
             logger.debug(f"Work: an unstarted {operation} check was not closed")
 
 
-class WorkSecondaryAdapterNATSClient(Work):
+class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
     """Calls a remote ``WorkPrimaryAdapterNATS`` over NATS."""
 
     def __init__(
@@ -416,25 +429,11 @@ class WorkSecondaryAdapterNATSClient(Work):
         return from_pb(response.note)
 
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
-        try:
-            check_room(None, (), [board_models.FileUpload(name, content_type, data)])
-        except board_models.TaskError as refused:
-            raise WorkInvalid(str(refused)) from refused
+        _check_size(name, content_type, data)
         metadata = pb.AddFile(
             task_id=task_id, name=name, content_type=content_type, size=len(data)
         )
-
-        def added(frames: Iterator[bytes]) -> File:
-            first = next(frames, None)
-            if first is None:
-                raise WorkUnknown(
-                    "The work service gave no file back: it may be added."
-                )
-            return _file(first)
-
-        return self._again(
-            lambda: self._rpc.transfer(ADD_FILE, metadata, added, upload=[data])
-        )
+        return self._upload(ADD_FILE, metadata, data, _file)
 
     def check_add_file(self, task_id: int) -> None:
         """Refuses as ``add_file`` does, before any byte is read: no such task (or one the caller may not see), or
@@ -444,20 +443,52 @@ class WorkSecondaryAdapterNATSClient(Work):
 
     def read_file(self, task_id: int, file_id: int) -> FileContent:
         metadata = pb.ReadFile(task_id=task_id, file_id=file_id)
+        found, data = self._download(READ_FILE, metadata, file_id, _file)
+        return FileContent(found, data)
 
-        def content(frames: Iterator[bytes]) -> FileContent:
+    def _upload(
+        self,
+        operation: str,
+        metadata: Message,
+        data: bytes,
+        decode: Callable[[bytes], T],
+    ) -> T:
+        """An upload of ``data``; its one frame back, decoded."""
+
+        def added(frames: Iterator[bytes]) -> T:
+            first = next(frames, None)
+            if first is None:
+                raise WorkUnknown(
+                    "The work service gave no file back: it may be added."
+                )
+            return decode(first)
+
+        return self._again(
+            lambda: self._rpc.transfer(operation, metadata, added, upload=[data])
+        )
+
+    def _download(
+        self,
+        operation: str,
+        metadata: Message,
+        file_id: int,
+        decode: Callable[[bytes], Any],
+    ) -> tuple[Any, bytes]:
+        """A file read: its first frame decoded, and its bytes."""
+
+        def content(frames: Iterator[bytes]) -> tuple[Any, bytes]:
             first = next(frames, None)
             if first is None:
                 raise WorkUnknown("The work service gave no file back.")
-            found = _file(first)
+            found = decode(first)
             data = b"".join(frames)
             if len(data) != found.size:
                 raise WorkUnknown(
                     f"File {file_id} came with {len(data)} bytes, not {found.size}: read it again."
                 )
-            return FileContent(found, data)
+            return found, data
 
-        return self._again(lambda: self._rpc.transfer(READ_FILE, metadata, content))
+        return self._again(lambda: self._rpc.transfer(operation, metadata, content))
 
     def link_tasks(self, task_id: int, other_id: int, kind: str = "starts") -> Link:
         request = pb.LinkTasksRequest(task_id=task_id, other_id=other_id, kind=kind)
@@ -569,6 +600,141 @@ class WorkSecondaryAdapterNATSClient(Work):
             "set_default_workflow", request, pb.SetDefaultWorkflowResponse
         )
         return from_pb(response.workflow)
+
+    # -- schedules -----------------------------------------------------------------------
+
+    def list_schedules(
+        self, workspace_id: str, project_id: int | None = None
+    ) -> builtins.list[Schedule]:
+        request = pb.ListSchedulesRequest(
+            workspace_id=workspace_id, project_id=project_id
+        )
+        response = self._call("list_schedules", request, pb.ListSchedulesResponse)
+        return [from_pb(s) for s in response.schedules]
+
+    def get_schedule(self, schedule_id: int) -> Schedule:
+        response = self._call(
+            "get_schedule",
+            pb.GetScheduleRequest(schedule_id=schedule_id),
+            pb.GetScheduleResponse,
+        )
+        return from_pb(response.schedule)
+
+    def create_schedule(self, project_id: int, new: NewSchedule) -> Schedule:
+        request = pb.CreateScheduleRequest(
+            project_id=project_id, schedule=to_pb(new, pb.NewSchedule)
+        )
+        response = self._call("create_schedule", request, pb.CreateScheduleResponse)
+        return from_pb(response.schedule)
+
+    def update_schedule(
+        self, schedule_id: int, changes: ScheduleChanges, version: int | None = None
+    ) -> Schedule:
+        request = pb.UpdateScheduleRequest(
+            schedule_id=schedule_id,
+            changes=to_pb(changes, pb.ScheduleChanges),
+            version=version,
+        )
+        response = self._call("update_schedule", request, pb.UpdateScheduleResponse)
+        return from_pb(response.schedule)
+
+    def pause_schedule(self, schedule_id: int) -> Schedule:
+        response = self._call(
+            "pause_schedule",
+            pb.PauseScheduleRequest(schedule_id=schedule_id),
+            pb.PauseScheduleResponse,
+        )
+        return from_pb(response.schedule)
+
+    def resume_schedule(self, schedule_id: int) -> Schedule:
+        response = self._call(
+            "resume_schedule",
+            pb.ResumeScheduleRequest(schedule_id=schedule_id),
+            pb.ResumeScheduleResponse,
+        )
+        return from_pb(response.schedule)
+
+    def delete_schedule(self, schedule_id: int) -> None:
+        self._call(
+            "delete_schedule",
+            pb.DeleteScheduleRequest(schedule_id=schedule_id),
+            pb.DeleteScheduleResponse,
+        )
+
+    def run_schedule(self, schedule_id: int) -> Schedule:
+        response = self._call(
+            "run_schedule",
+            pb.RunScheduleRequest(schedule_id=schedule_id),
+            pb.RunScheduleResponse,
+        )
+        return from_pb(response.schedule)
+
+    def hand_over_schedule(self, schedule_id: int, owner_id: str) -> Schedule:
+        response = self._call(
+            "hand_over_schedule",
+            pb.HandOverScheduleRequest(schedule_id=schedule_id, owner_id=owner_id),
+            pb.HandOverScheduleResponse,
+        )
+        return from_pb(response.schedule)
+
+    def add_schedule_file(
+        self, schedule_id: int, name: str, content_type: str, data: bytes
+    ) -> ScheduleFile:
+        _check_size(name, content_type, data)
+        metadata = pb.AddScheduleFile(
+            schedule_id=schedule_id,
+            name=name,
+            content_type=content_type,
+            size=len(data),
+        )
+        return self._upload(ADD_SCHEDULE_FILE, metadata, data, _schedule_file)
+
+    def check_add_schedule_file(self, schedule_id: int) -> None:
+        """Refuses as ``add_schedule_file`` does, before any byte is read: no such schedule (or one the caller may not
+        see), or no ``UpdateSchedule`` on it. An upload's open, closed at once: nothing is added."""
+        metadata = pb.AddScheduleFile(schedule_id=schedule_id)
+        self._again(lambda: self._rpc.check_open(ADD_SCHEDULE_FILE, metadata))
+
+    def remove_schedule_file(self, schedule_id: int, file_id: int) -> ScheduleFile:
+        response = self._call(
+            "remove_schedule_file",
+            pb.RemoveScheduleFileRequest(schedule_id=schedule_id, file_id=file_id),
+            pb.RemoveScheduleFileResponse,
+        )
+        return from_pb(response.file)
+
+    def read_schedule_file(self, schedule_id: int, file_id: int) -> ScheduleFileContent:
+        metadata = pb.ReadScheduleFile(schedule_id=schedule_id, file_id=file_id)
+        found, data = self._download(
+            READ_SCHEDULE_FILE, metadata, file_id, _schedule_file
+        )
+        return ScheduleFileContent(found, data)
+
+    def preview_schedule(
+        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+    ) -> builtins.list[datetime]:
+        request = pb.PreviewScheduleRequest(
+            workspace_id=workspace_id, cron=cron, timezone=timezone, count=count
+        )
+        response = self._call("preview_schedule", request, pb.PreviewScheduleResponse)
+        return [timestamp(due) for due in response.due]
+
+
+def _check_size(name: str, content_type: str, data: bytes) -> None:
+    """A file over 25 MB, refused before a byte is sent (``WorkInvalid``), as the board refuses it."""
+    try:
+        check_room(None, (), [board_models.FileUpload(name, content_type, data)])
+    except board_models.TaskError as refused:
+        raise WorkInvalid(str(refused)) from refused
+
+
+def _schedule_file(frame: bytes) -> ScheduleFile:
+    try:
+        return schedule_file_from_pb(pb.ScheduleFile.FromString(frame))
+    except DecodeError:
+        raise WorkUnknown(
+            "The work service gave a file this client cannot read."
+        ) from None
 
 
 def _file(frame: bytes) -> File:

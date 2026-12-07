@@ -306,7 +306,6 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
 | Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
-| The schedules over NATS and in the SDK | `WorkSchedules` is served in process only: Nexus's schedule routes call it in the API process of the serving engine, and are a 404 in a client engine, whose NATS client does not have them | The schedules' NATS operations and SDK client |
 | The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
 | The routes | None | They call `Work` |
 
@@ -373,12 +372,25 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
 
 ## NATS
 
-**The contract.** `naas_abi_proto/work/v1/work.proto`: one request and one reply for each operation of `Work`, on
-`abi.svc.work.v1.<operation>` (`OPERATIONS` in `adapters/work_nats_contract.py`; the subjects of each action in
-`iam_catalog.py`). The caller is the call's `CallContext` (its token): never a field of the message. A file's bytes
-(at most 25 MB) travel on the transfer stream `abi.svc.work.v1.transfer`, operations `add_file` (an upload; the
-service checks `AddFile` at the open, before a byte is spooled) and `read_file` (the file, then its bytes in 1 MB
-frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): integers stay exact.
+**The contract.** `naas_abi_proto/work/v1/work.proto`: one request and one reply for each operation of `Work` and
+`WorkSchedules`, on `abi.svc.work.v1.<operation>` (`OPERATIONS` in `adapters/work_nats_contract.py`; the subjects of
+each action in `iam_catalog.py`). The caller is the call's `CallContext` (its token): never a field of the message.
+A file's bytes (at most 25 MB) travel on the transfer stream `abi.svc.work.v1.transfer`, operations `add_file` (an
+upload; the service checks `AddFile` at the open, before a byte is spooled) and `read_file` (the file, then its bytes
+in 1 MB frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): integers stay exact.
+
+**Schedules over NATS.** Each operation of `WorkSchedules` but the files' bytes is a request and a reply (`list_schedules`,
+`get_schedule`, `create_schedule`, `update_schedule`, `pause_schedule`, `resume_schedule`, `delete_schedule`,
+`run_schedule`, `hand_over_schedule`, `remove_schedule_file`, `preview_schedule`). A request names a schedule by its
+id; the service checks the action on the stored schedule's project, as in process. `ScheduleChanges.links` is wrapped
+(`LinkList`) so that "keep" and "clear" differ; `clear` is a list of field names; `UpdateScheduleRequest.version` unset
+is no check; `PreviewScheduleRequest.count` unset is 3. A schedule's files go on the same transfer stream, with the
+same limits (25 MB a file, 32 transfers on the engine, 8 for one caller): `add_schedule_file` (an upload, metadata
+`AddScheduleFile`; the open checks `UpdateSchedule` on the schedule, `check_add_schedule_file`, before a byte is
+spooled; one frame back, the `ScheduleFile`) and `read_schedule_file` (metadata `ReadScheduleFile`; frames: the
+`ScheduleFile`, then its bytes). In `iam_catalog.py`, `UpdateSchedule` names the stream's subjects with the upload's
+`write`, `GetSchedule` without it. The client's `check_add_schedule_file` opens an upload and closes it unstarted, as
+`check_add_file` does.
 
 **A run's events** travel on a transfer stream of their own, `abi.svc.work.v1.events` (`EVENTS_PREFIX`), operation
 `run_events` (metadata `ReadRunEvents`: the task, the run, `after_seq`). `GetTask` names its subjects (no `write`).
@@ -406,6 +418,7 @@ again after the last `seq` it got, on the next serving engine; a refusal then is
 | `VERSION_CONFLICT` | `WorkConflict`; its `version` is the stored version, when the service knows it. An edit conflict of `update_task` is a field's (`Task.edits`): no version | No |
 | `UNAVAILABLE` | `WorkUnavailable`: this engine does not hold the work lease, or no engine answers. Nothing was done | Yes |
 | `RESULT_UNKNOWN`, `INTERNAL` | `WorkUnknown`: it may have been done. An `INTERNAL` reply says "internal error" only; the log has the cause | No |
+| `BUSY` | `WorkBusy`: a schedule's run now while the task of its last run is open; `busy_detail.task_id` is that task. Nothing was done. No other code fits: the request is right, and it is right again once that task is closed | No |
 
 **The engine.** The engine that has `services.work` serves it: `EngineNATSLoader` starts
 `WorkPrimaryAdapterNATS` on it. Each engine answers, and only the holder of the work lease does the work: the others
@@ -744,7 +757,12 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
   and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
-  codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`.
+  codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`, its
+  schedules too. The contract has the schedules' operations (a run now and `WorkBusy`, a conflict with the stored
+  version, a file's bytes, a preview); `tests/work_schedules_nats_test.py` checks over NATS each schedule refusal's code
+  (`BUSY` with the open task), `UNAVAILABLE` from an engine without the work lease, a caller without the action, ids
+  of another workspace, the cap at `read` on each schedule write, a 25 MB schedule file, and a client engine's
+  `services.work`.
 - Schedules: `host/schedules_tick_test.py` (the tick: one task per due time, the same due time again, "skipped: #N
   still open", a new task once closed; the loop without NATS; no fire without the work lease, and after a handover;
   a fire during a move; a tick from another event loop's thread; `sync_jobs` at the lease start, other workspaces'

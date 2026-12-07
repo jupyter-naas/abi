@@ -5,8 +5,8 @@ A model and its message have the same field names, so one encoder and one decode
 - a datetime is a ``Timestamp`` (UTC); an unset one is None;
 - an ``optional`` scalar that is unset is None; a tuple is a repeated field; a dict of ints is a map;
 - a workflow's ``definition`` is one JSON object (``JSON_OBJECT_FIELDS``): integers stay exact;
-- ``TaskChanges.links`` and ``TaskChanges.versions`` are wrapped (``LinkList``, ``EditVersions``), so that "keep"
-  (unset) and "clear" (an empty list) differ.
+- ``TaskChanges.links``, ``TaskChanges.versions`` and ``ScheduleChanges.links`` are wrapped (``LinkList``,
+  ``EditVersions``), so that "keep" (unset) and "clear" (an empty list) differ.
 """
 
 from __future__ import annotations
@@ -28,11 +28,17 @@ from naas_abi_core.services.work.WorkPorts import (
     File,
     Link,
     NewProject,
+    NewSchedule,
     NewTask,
     Note,
     Project,
     ProjectChanges,
     Run,
+    Schedule,
+    ScheduleChanges,
+    ScheduleChoice,
+    ScheduleFile,
+    ScheduleRun,
     Task,
     TaskChanges,
     TaskDetail,
@@ -56,6 +62,12 @@ MODELS: dict[str, type] = {
     "TaskRun": Run,
     "TaskDetail": TaskDetail,
     "BoardWorkflow": Workflow,
+    "Schedule": Schedule,
+    "NewSchedule": NewSchedule,
+    "ScheduleChanges": ScheduleChanges,
+    "ScheduleChoice": ScheduleChoice,
+    "ScheduleFile": ScheduleFile,
+    "ScheduleRun": ScheduleRun,
 }
 _TIMESTAMP = "google.protobuf.Timestamp"
 # Fields wrapped in a message of their own: (wrapper field, model value).
@@ -148,6 +160,11 @@ def timestamp(value: Any) -> datetime:
 
 def file_from_pb(message: pb.TaskFile) -> File:
     model: File = from_pb(message)
+    return model
+
+
+def schedule_file_from_pb(message: pb.ScheduleFile) -> ScheduleFile:
+    model: ScheduleFile = from_pb(message)
     return model
 
 

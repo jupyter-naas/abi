@@ -16,6 +16,12 @@ class ConflictDetail(_message.Message):
     stored_version: int
     def __init__(self, stored_version: _Optional[int] = ...) -> None: ...
 
+class BusyDetail(_message.Message):
+    __slots__ = ("task_id",)
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    task_id: int
+    def __init__(self, task_id: _Optional[int] = ...) -> None: ...
+
 class Project(_message.Message):
     __slots__ = ("id", "workspace_id", "name", "instructions", "setup", "use_workspace", "use_organisation", "workflow_id", "pull_requests", "issues", "default_branch", "version")
     ID_FIELD_NUMBER: _ClassVar[int]
@@ -810,6 +816,398 @@ class SetDefaultWorkflowResponse(_message.Message):
     conflict_detail: ConflictDetail
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., workflow: _Optional[_Union[BoardWorkflow, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
+class ScheduleChoice(_message.Message):
+    __slots__ = ("provider", "model", "effort")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    EFFORT_FIELD_NUMBER: _ClassVar[int]
+    provider: str
+    model: str
+    effort: str
+    def __init__(self, provider: _Optional[str] = ..., model: _Optional[str] = ..., effort: _Optional[str] = ...) -> None: ...
+
+class ScheduleFile(_message.Message):
+    __slots__ = ("id", "schedule_id", "name", "content_type", "size", "sha256", "added_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    ADDED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    schedule_id: int
+    name: str
+    content_type: str
+    size: int
+    sha256: str
+    added_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[int] = ..., schedule_id: _Optional[int] = ..., name: _Optional[str] = ..., content_type: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ..., added_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ScheduleRun(_message.Message):
+    __slots__ = ("due", "at", "outcome", "task_id")
+    DUE_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    due: _timestamp_pb2.Timestamp
+    at: _timestamp_pb2.Timestamp
+    outcome: str
+    task_id: int
+    def __init__(self, due: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[str] = ..., task_id: _Optional[int] = ...) -> None: ...
+
+class Schedule(_message.Message):
+    __slots__ = ("id", "project_id", "workspace_id", "title", "cron", "timezone", "created_at", "updated_at", "description", "workflow_id", "stage", "links", "target", "lands", "new_branch", "new_from", "choice", "paused", "paused_reason", "owner_id", "next_run", "last_run", "latest_task", "files", "version")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    CRON_FIELD_NUMBER: _ClassVar[int]
+    TIMEZONE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
+    STAGE_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    LANDS_FIELD_NUMBER: _ClassVar[int]
+    NEW_BRANCH_FIELD_NUMBER: _ClassVar[int]
+    NEW_FROM_FIELD_NUMBER: _ClassVar[int]
+    CHOICE_FIELD_NUMBER: _ClassVar[int]
+    PAUSED_FIELD_NUMBER: _ClassVar[int]
+    PAUSED_REASON_FIELD_NUMBER: _ClassVar[int]
+    OWNER_ID_FIELD_NUMBER: _ClassVar[int]
+    NEXT_RUN_FIELD_NUMBER: _ClassVar[int]
+    LAST_RUN_FIELD_NUMBER: _ClassVar[int]
+    LATEST_TASK_FIELD_NUMBER: _ClassVar[int]
+    FILES_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    project_id: int
+    workspace_id: str
+    title: str
+    cron: str
+    timezone: str
+    created_at: _timestamp_pb2.Timestamp
+    updated_at: _timestamp_pb2.Timestamp
+    description: str
+    workflow_id: int
+    stage: str
+    links: _containers.RepeatedScalarFieldContainer[str]
+    target: str
+    lands: bool
+    new_branch: bool
+    new_from: str
+    choice: ScheduleChoice
+    paused: bool
+    paused_reason: str
+    owner_id: str
+    next_run: _timestamp_pb2.Timestamp
+    last_run: ScheduleRun
+    latest_task: int
+    files: _containers.RepeatedCompositeFieldContainer[ScheduleFile]
+    version: int
+    def __init__(self, id: _Optional[int] = ..., project_id: _Optional[int] = ..., workspace_id: _Optional[str] = ..., title: _Optional[str] = ..., cron: _Optional[str] = ..., timezone: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., description: _Optional[str] = ..., workflow_id: _Optional[int] = ..., stage: _Optional[str] = ..., links: _Optional[_Iterable[str]] = ..., target: _Optional[str] = ..., lands: bool = ..., new_branch: bool = ..., new_from: _Optional[str] = ..., choice: _Optional[_Union[ScheduleChoice, _Mapping]] = ..., paused: bool = ..., paused_reason: _Optional[str] = ..., owner_id: _Optional[str] = ..., next_run: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[ScheduleRun, _Mapping]] = ..., latest_task: _Optional[int] = ..., files: _Optional[_Iterable[_Union[ScheduleFile, _Mapping]]] = ..., version: _Optional[int] = ...) -> None: ...
+
+class NewSchedule(_message.Message):
+    __slots__ = ("title", "cron", "timezone", "description", "workflow_id", "stage", "links", "target", "lands", "new_branch", "new_from", "choice", "paused")
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    CRON_FIELD_NUMBER: _ClassVar[int]
+    TIMEZONE_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
+    STAGE_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    LANDS_FIELD_NUMBER: _ClassVar[int]
+    NEW_BRANCH_FIELD_NUMBER: _ClassVar[int]
+    NEW_FROM_FIELD_NUMBER: _ClassVar[int]
+    CHOICE_FIELD_NUMBER: _ClassVar[int]
+    PAUSED_FIELD_NUMBER: _ClassVar[int]
+    title: str
+    cron: str
+    timezone: str
+    description: str
+    workflow_id: int
+    stage: str
+    links: _containers.RepeatedScalarFieldContainer[str]
+    target: str
+    lands: bool
+    new_branch: bool
+    new_from: str
+    choice: ScheduleChoice
+    paused: bool
+    def __init__(self, title: _Optional[str] = ..., cron: _Optional[str] = ..., timezone: _Optional[str] = ..., description: _Optional[str] = ..., workflow_id: _Optional[int] = ..., stage: _Optional[str] = ..., links: _Optional[_Iterable[str]] = ..., target: _Optional[str] = ..., lands: bool = ..., new_branch: bool = ..., new_from: _Optional[str] = ..., choice: _Optional[_Union[ScheduleChoice, _Mapping]] = ..., paused: bool = ...) -> None: ...
+
+class ScheduleChanges(_message.Message):
+    __slots__ = ("title", "description", "cron", "timezone", "project_id", "workflow_id", "stage", "links", "target", "lands", "new_branch", "new_from", "choice", "clear")
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    CRON_FIELD_NUMBER: _ClassVar[int]
+    TIMEZONE_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
+    STAGE_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    LANDS_FIELD_NUMBER: _ClassVar[int]
+    NEW_BRANCH_FIELD_NUMBER: _ClassVar[int]
+    NEW_FROM_FIELD_NUMBER: _ClassVar[int]
+    CHOICE_FIELD_NUMBER: _ClassVar[int]
+    CLEAR_FIELD_NUMBER: _ClassVar[int]
+    title: str
+    description: str
+    cron: str
+    timezone: str
+    project_id: int
+    workflow_id: int
+    stage: str
+    links: LinkList
+    target: str
+    lands: bool
+    new_branch: bool
+    new_from: str
+    choice: ScheduleChoice
+    clear: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, title: _Optional[str] = ..., description: _Optional[str] = ..., cron: _Optional[str] = ..., timezone: _Optional[str] = ..., project_id: _Optional[int] = ..., workflow_id: _Optional[int] = ..., stage: _Optional[str] = ..., links: _Optional[_Union[LinkList, _Mapping]] = ..., target: _Optional[str] = ..., lands: bool = ..., new_branch: bool = ..., new_from: _Optional[str] = ..., choice: _Optional[_Union[ScheduleChoice, _Mapping]] = ..., clear: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ListSchedulesRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "project_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    project_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., project_id: _Optional[int] = ...) -> None: ...
+
+class ListSchedulesResponse(_message.Message):
+    __slots__ = ("error", "schedules", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULES_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedules: _containers.RepeatedCompositeFieldContainer[Schedule]
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedules: _Optional[_Iterable[_Union[Schedule, _Mapping]]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class GetScheduleRequest(_message.Message):
+    __slots__ = ("context", "schedule_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ...) -> None: ...
+
+class GetScheduleResponse(_message.Message):
+    __slots__ = ("error", "schedule", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedule: Schedule
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedule: _Optional[_Union[Schedule, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class CreateScheduleRequest(_message.Message):
+    __slots__ = ("context", "project_id", "schedule")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    project_id: int
+    schedule: NewSchedule
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., project_id: _Optional[int] = ..., schedule: _Optional[_Union[NewSchedule, _Mapping]] = ...) -> None: ...
+
+class CreateScheduleResponse(_message.Message):
+    __slots__ = ("error", "schedule", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedule: Schedule
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedule: _Optional[_Union[Schedule, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class UpdateScheduleRequest(_message.Message):
+    __slots__ = ("context", "schedule_id", "changes", "version")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    CHANGES_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    changes: ScheduleChanges
+    version: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ..., changes: _Optional[_Union[ScheduleChanges, _Mapping]] = ..., version: _Optional[int] = ...) -> None: ...
+
+class UpdateScheduleResponse(_message.Message):
+    __slots__ = ("error", "schedule", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedule: Schedule
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedule: _Optional[_Union[Schedule, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class PauseScheduleRequest(_message.Message):
+    __slots__ = ("context", "schedule_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ...) -> None: ...
+
+class PauseScheduleResponse(_message.Message):
+    __slots__ = ("error", "schedule", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedule: Schedule
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedule: _Optional[_Union[Schedule, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class ResumeScheduleRequest(_message.Message):
+    __slots__ = ("context", "schedule_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ...) -> None: ...
+
+class ResumeScheduleResponse(_message.Message):
+    __slots__ = ("error", "schedule", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedule: Schedule
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedule: _Optional[_Union[Schedule, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class DeleteScheduleRequest(_message.Message):
+    __slots__ = ("context", "schedule_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ...) -> None: ...
+
+class DeleteScheduleResponse(_message.Message):
+    __slots__ = ("error", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class RunScheduleRequest(_message.Message):
+    __slots__ = ("context", "schedule_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ...) -> None: ...
+
+class RunScheduleResponse(_message.Message):
+    __slots__ = ("error", "schedule", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedule: Schedule
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedule: _Optional[_Union[Schedule, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class HandOverScheduleRequest(_message.Message):
+    __slots__ = ("context", "schedule_id", "owner_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    OWNER_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    owner_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ..., owner_id: _Optional[str] = ...) -> None: ...
+
+class HandOverScheduleResponse(_message.Message):
+    __slots__ = ("error", "schedule", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    schedule: Schedule
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., schedule: _Optional[_Union[Schedule, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class RemoveScheduleFileRequest(_message.Message):
+    __slots__ = ("context", "schedule_id", "file_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    FILE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    schedule_id: int
+    file_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., schedule_id: _Optional[int] = ..., file_id: _Optional[int] = ...) -> None: ...
+
+class RemoveScheduleFileResponse(_message.Message):
+    __slots__ = ("error", "file", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    file: ScheduleFile
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., file: _Optional[_Union[ScheduleFile, _Mapping]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class PreviewScheduleRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "cron", "timezone", "count")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    CRON_FIELD_NUMBER: _ClassVar[int]
+    TIMEZONE_FIELD_NUMBER: _ClassVar[int]
+    COUNT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    cron: str
+    timezone: str
+    count: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., cron: _Optional[str] = ..., timezone: _Optional[str] = ..., count: _Optional[int] = ...) -> None: ...
+
+class PreviewScheduleResponse(_message.Message):
+    __slots__ = ("error", "due", "busy_detail", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    DUE_FIELD_NUMBER: _ClassVar[int]
+    BUSY_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    due: _containers.RepeatedCompositeFieldContainer[_timestamp_pb2.Timestamp]
+    busy_detail: BusyDetail
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., due: _Optional[_Iterable[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]]] = ..., busy_detail: _Optional[_Union[BusyDetail, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
 class AddFile(_message.Message):
     __slots__ = ("task_id", "name", "content_type", "size")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
@@ -829,6 +1227,26 @@ class ReadFile(_message.Message):
     task_id: int
     file_id: int
     def __init__(self, task_id: _Optional[int] = ..., file_id: _Optional[int] = ...) -> None: ...
+
+class AddScheduleFile(_message.Message):
+    __slots__ = ("schedule_id", "name", "content_type", "size")
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    schedule_id: int
+    name: str
+    content_type: str
+    size: int
+    def __init__(self, schedule_id: _Optional[int] = ..., name: _Optional[str] = ..., content_type: _Optional[str] = ..., size: _Optional[int] = ...) -> None: ...
+
+class ReadScheduleFile(_message.Message):
+    __slots__ = ("schedule_id", "file_id")
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    FILE_ID_FIELD_NUMBER: _ClassVar[int]
+    schedule_id: int
+    file_id: int
+    def __init__(self, schedule_id: _Optional[int] = ..., file_id: _Optional[int] = ...) -> None: ...
 
 class ReadRunEvents(_message.Message):
     __slots__ = ("task_id", "run_id", "after_seq")

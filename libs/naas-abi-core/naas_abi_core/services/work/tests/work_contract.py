@@ -6,14 +6,16 @@ A binding subclasses `WorkContract` and gives two fixtures:
 - `work`: the `Work` under test, which reaches `service`: the service itself, or a client.
 
 Each test acts through `work` only, as the engine (`as_service_account("engine")`), and checks what comes back: the
-values, and the errors (`WorkNotFound`, `WorkInvalid`, `WorkConflict` with the stored version). The IAM refusals are
-in `work_nats_test.py` (over NATS) and `WorkService_iam_test.py` (in process).
+values, and the errors (`WorkNotFound`, `WorkInvalid`, `WorkConflict` with the stored version, `WorkBusy` with the
+open task). The schedules' operations (`WorkSchedules`) are part of it. The IAM refusals are in `work_nats_test.py`
+(over NATS), `WorkService_iam_test.py` and `WorkService_schedules_test.py` (in process).
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -26,14 +28,19 @@ from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
 )
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
+    NewSchedule,
     NewTask,
     Project,
     ProjectChanges,
+    ScheduleChanges,
+    ScheduleChoice,
     TaskChanges,
     Work,
+    WorkBusy,
     WorkConflict,
     WorkInvalid,
     WorkNotFound,
+    WorkSchedules,
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
@@ -327,6 +334,241 @@ class WorkContract:
             work.update_workflow(
                 WS, standard.id, {"name": "Broken", "columns": []}, standard.version
             )
+
+    # Schedules
+
+    def test_a_schedule_is_created_read_listed_changed_and_deleted(
+        self, work: Any, project: Project
+    ):
+        schedules: WorkSchedules = work
+        made = schedules.create_schedule(
+            project.id,
+            NewSchedule(
+                "Nightly report",
+                "0 2 * * *",
+                "Europe/Paris",
+                description="Sum up the day.",
+                stage="ready",
+                links=("https://example.com/report",),
+                lands=False,
+                choice=ScheduleChoice("provider-a", model="model-a", effort="high"),
+            ),
+        )
+        assert (made.project_id, made.workspace_id, made.title) == (
+            project.id,
+            WS,
+            "Nightly report",
+        )
+        assert (made.cron, made.timezone, made.stage, made.lands) == (
+            "0 2 * * *",
+            "Europe/Paris",
+            "ready",
+            False,
+        )
+        assert made.links == ("https://example.com/report",)
+        assert made.choice == ScheduleChoice("provider-a", "model-a", "high")
+        # Its owner is the caller (the engine in process, the client's token over NATS).
+        assert made.owner_id in ("engine", "api") and made.paused is False
+        assert made.next_run is not None and made.next_run > datetime.now(UTC)
+        assert made.last_run is None and made.files == ()
+        assert schedules.get_schedule(made.id) == made
+        assert schedules.list_schedules(WS) == [made]
+        assert schedules.list_schedules(WS, project.id) == [made]
+        assert schedules.list_schedules("ws-2") == []
+
+        other = work.create_project(WS, NewProject("api"))
+        changed = schedules.update_schedule(
+            made.id,
+            ScheduleChanges(title="Weekly report", links=(), clear=("stage", "choice")),
+            made.version,
+        )
+        assert (changed.title, changed.links, changed.choice) == (
+            "Weekly report",
+            (),
+            None,
+        )
+        # A cleared stage is the workflow's first column.
+        assert changed.stage not in (None, "ready")
+        assert changed.description == "Sum up the day." and changed.lands is False
+        assert changed.version > made.version
+        moved = schedules.update_schedule(made.id, ScheduleChanges(project_id=other.id))
+        assert moved.project_id == other.id
+        assert schedules.list_schedules(WS, project.id) == []
+        assert [s.id for s in schedules.list_schedules(WS, other.id)] == [made.id]
+
+        schedules.delete_schedule(made.id)
+        with pytest.raises(WorkNotFound):
+            schedules.get_schedule(made.id)
+        assert schedules.list_schedules(WS) == []
+
+    def test_a_schedule_is_paused_resumed_and_handed_over(
+        self, work: Any, project: Project
+    ):
+        schedules: WorkSchedules = work
+        made = schedules.create_schedule(
+            project.id, NewSchedule("Report", "@daily", "UTC")
+        )
+        paused = schedules.pause_schedule(made.id)
+        assert paused.paused is True and paused.next_run is None
+        assert paused.paused_reason is None
+        resumed = schedules.resume_schedule(made.id)
+        assert resumed.paused is False and resumed.next_run is not None
+        handed = schedules.hand_over_schedule(made.id, "usr_bob")
+        assert handed.owner_id == "usr_bob"
+        with pytest.raises(WorkInvalid):
+            schedules.hand_over_schedule(made.id, "  ")
+
+    def test_a_run_now_makes_a_task_and_is_busy_while_it_is_open(
+        self, work: Any, project: Project
+    ):
+        schedules: WorkSchedules = work
+        made = schedules.create_schedule(
+            project.id,
+            NewSchedule("Report", "@daily", "UTC", description="Sum up the day."),
+        )
+        ran = schedules.run_schedule(made.id)
+        assert ran.latest_task is not None and ran.last_run is not None
+        assert ran.last_run.task_id == ran.latest_task
+        assert ran.last_run.outcome == f"created #{ran.latest_task}"
+        task = work.get_task(ran.latest_task).task
+        # The template's title, then the date of the run (`titles.run_title`).
+        assert task.title.startswith("Report")
+        assert (task.project_id, task.owner_id) == (project.id, made.owner_id)
+        with pytest.raises(WorkBusy) as busy:
+            schedules.run_schedule(made.id)
+        assert busy.value.task_id == ran.latest_task
+        # Once that task is closed (in its final column), a run makes the next one.
+        work.move_task(task.id, "done")
+        again = schedules.run_schedule(made.id)
+        assert again.latest_task not in (None, task.id)
+
+    def test_a_schedule_changed_since_it_was_read_is_a_conflict(
+        self, work: Any, project: Project
+    ):
+        schedules: WorkSchedules = work
+        made = schedules.create_schedule(
+            project.id, NewSchedule("Report", "@daily", "UTC")
+        )
+        changed = schedules.update_schedule(made.id, ScheduleChanges(title="Other"))
+        with pytest.raises(WorkConflict) as conflict:
+            schedules.update_schedule(
+                made.id, ScheduleChanges(title="Mine"), made.version
+            )
+        assert conflict.value.version == changed.version
+        assert schedules.get_schedule(made.id).title == "Other"
+
+    def test_an_invalid_schedule_says_why(self, work: Any, project: Project):
+        schedules: WorkSchedules = work
+        with pytest.raises(WorkInvalid, match="cron|field"):
+            schedules.create_schedule(
+                project.id, NewSchedule("Report", "every day", "UTC")
+            )
+        with pytest.raises(WorkInvalid):
+            schedules.create_schedule(
+                project.id, NewSchedule("Report", "@daily", "Mars/Olympus")
+            )
+        made = schedules.create_schedule(
+            project.id, NewSchedule("Report", "@daily", "UTC")
+        )
+        with pytest.raises(WorkInvalid):
+            schedules.update_schedule(made.id, ScheduleChanges(clear=("title",)))
+        with pytest.raises(WorkInvalid):
+            schedules.preview_schedule(WS, "61 * * * *", "UTC")
+        with pytest.raises(WorkInvalid):
+            schedules.preview_schedule(WS, "@daily", "UTC", 0)
+        assert schedules.list_schedules(WS) == [schedules.get_schedule(made.id)]
+
+    def test_a_preview_gives_the_next_due_times(self, work: Any, project: Project):
+        schedules: WorkSchedules = work
+        due = schedules.preview_schedule(WS, "30 8 * * *", "Europe/Paris")
+        assert len(due) == 3 and due == sorted(due)
+        assert all(at.tzinfo is not None and at > datetime.now(UTC) for at in due)
+        assert [at.astimezone(UTC).minute for at in due] == [30, 30, 30]
+        assert len(schedules.preview_schedule(WS, "@hourly", "UTC", 5)) == 5
+
+    def test_a_schedule_file_s_bytes_come_back_as_they_went(
+        self, work: Any, project: Project
+    ):
+        schedules: WorkSchedules = work
+        made = schedules.create_schedule(
+            project.id, NewSchedule("Report", "@daily", "UTC")
+        )
+        added = schedules.add_schedule_file(
+            made.id, "trace.bin", "application/octet-stream", FILE
+        )
+        assert (added.schedule_id, added.name, added.size) == (
+            made.id,
+            "trace.bin",
+            len(FILE),
+        )
+        empty = schedules.add_schedule_file(made.id, "empty.txt", "text/plain", b"")
+        read = schedules.read_schedule_file(made.id, added.id)
+        assert read.file == added and read.data == FILE
+        assert schedules.read_schedule_file(made.id, empty.id).data == b""
+        assert [f.id for f in schedules.get_schedule(made.id).files] == [
+            added.id,
+            empty.id,
+        ]
+        removed = schedules.remove_schedule_file(made.id, empty.id)
+        assert removed.id == empty.id
+        assert [f.id for f in schedules.get_schedule(made.id).files] == [added.id]
+        with pytest.raises(WorkNotFound):
+            schedules.read_schedule_file(made.id, empty.id)
+        with pytest.raises(WorkNotFound):
+            schedules.remove_schedule_file(made.id, empty.id)
+
+    def test_a_schedule_file_over_25_mb_is_refused(self, work: Any, project: Project):
+        schedules: WorkSchedules = work
+        made = schedules.create_schedule(
+            project.id, NewSchedule("Report", "@daily", "UTC")
+        )
+        with pytest.raises(WorkInvalid, match="at most 25 MB"):
+            schedules.add_schedule_file(
+                made.id, "big.bin", "", b"\0" * (25 * 1024 * 1024 + 1)
+            )
+        assert schedules.get_schedule(made.id).files == ()
+
+    def test_an_unknown_schedule_is_not_found(self, work: Any, project: Project):
+        schedules: WorkSchedules = work
+        for call in (
+            lambda: schedules.get_schedule(999_999),
+            lambda: schedules.update_schedule(999_999, ScheduleChanges(title="x")),
+            lambda: schedules.pause_schedule(999_999),
+            lambda: schedules.resume_schedule(999_999),
+            lambda: schedules.run_schedule(999_999),
+            lambda: schedules.hand_over_schedule(999_999, "usr_bob"),
+            lambda: schedules.delete_schedule(999_999),
+            lambda: schedules.add_schedule_file(999_999, "a.txt", "text/plain", b"a"),
+            lambda: schedules.remove_schedule_file(999_999, 1),
+            lambda: schedules.read_schedule_file(999_999, 1),
+            lambda: schedules.create_schedule(
+                999_999, NewSchedule("Lost", "@daily", "UTC")
+            ),
+            lambda: schedules.list_schedules("ws-2", project.id),
+        ):
+            with pytest.raises(WorkNotFound):
+                call()
+
+    def test_each_schedule_read_gives_what_the_service_reads(
+        self, work: Any, service: WorkService, project: Project
+    ):
+        schedules: WorkSchedules = work
+        made = schedules.create_schedule(
+            project.id,
+            NewSchedule("Report", "@daily", "UTC", choice=ScheduleChoice("p")),
+        )
+        schedules.add_schedule_file(made.id, "brief.md", "text/markdown", b"# Brief")
+        schedules.run_schedule(made.id)
+        reads: list[tuple[Any, Any]] = [
+            (schedules.list_schedules(WS), service.list_schedules(WS)),
+            (schedules.get_schedule(made.id), service.get_schedule(made.id)),
+            (
+                schedules.preview_schedule(WS, "@daily", "UTC"),
+                service.preview_schedule(WS, "@daily", "UTC"),
+            ),
+        ]
+        for through, local in reads:
+            assert through == local
 
     # What the binding gives is what the service gives
 
