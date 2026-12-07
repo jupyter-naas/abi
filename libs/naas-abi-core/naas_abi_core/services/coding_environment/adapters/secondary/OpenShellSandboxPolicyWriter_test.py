@@ -375,3 +375,60 @@ def test_a_watch_gives_the_draft_updates_and_resumes_after_its_cursor(setup):
     assert len(resumed) == 2 and resumed[0] != seen[0]
     with pytest.raises(ValueError):
         setup.writer.watch_drafts("not-abis")
+
+
+def _certificate(common_name: str) -> str:
+    """A self-signed certificate made for the test (PEM)."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    return certificate.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def test_a_live_sandbox_has_the_gateway_s_id(setup):
+    env = setup.provision("dev")
+    (live,) = setup.writer.live_sandboxes(WS_1)
+    assert live.id == env
+    assert live.backend_id == setup.sandbox(env).metadata.id
+    assert live.backend_id
+
+
+def test_abi_s_gateway_identity_is_its_certificate_s_subject():
+    pem = _certificate("abi-gateway-client")
+    adapter = _adapter(
+        "127.0.0.1:1",
+        secret_reader=lambda key: pem if key == "OPENSHELL_CLIENT_CERT" else None,
+    )
+    writer = adapter.sandbox_policy_writer()
+    assert writer.gateway_identities() == ("abi-gateway-client",)
+    # No certificate: no identity, and a warning without it.
+    unread = _adapter("127.0.0.1:1", secret_reader=lambda key: None)
+    assert unread.sandbox_policy_writer().gateway_identities() == ()
+
+
+def test_a_subject_that_was_not_read_is_read_again():
+    pem = _certificate("abi-gateway-client")
+    secrets: dict[str, str] = {}
+    adapter = _adapter("127.0.0.1:1", secret_reader=lambda key: secrets.get(key))
+    writer = adapter.sandbox_policy_writer()
+    # The secret is not there yet (or its read failed): no identity, not kept.
+    assert writer.gateway_identities() == ()
+    secrets["OPENSHELL_CLIENT_CERT"] = pem
+    assert writer.gateway_identities() == ("abi-gateway-client",)

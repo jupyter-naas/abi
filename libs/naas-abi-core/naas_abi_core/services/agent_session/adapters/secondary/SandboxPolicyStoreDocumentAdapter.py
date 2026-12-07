@@ -7,10 +7,17 @@ document per container, id = the container's path, written with
 ``sandbox_policy_failures``: one create-only document per sandbox and policy
 hash whose write failed, so a failure is recorded once; the reconcile run
 deletes those of the sandboxes that are gone (``forget_failures``).
+Collection ``sandbox_records``: one create-only mark per record of the
+sandbox backend that ABI recorded (OpenShell's OCSF ``metadata.uid``), id =
+the sha256 of the key, so a record that comes twice is recorded once; a mark
+whose event was not written is removed (``unmark_record``); marks older than
+a day are deleted by the receiver, at most once an hour, in a thread of its
+own (``forget_records``).
 """
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from typing import Any
 
@@ -29,6 +36,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     DocumentNotFound,
+    FieldSpec,
     VersionConflict,
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
@@ -36,6 +44,7 @@ from naas_abi_core.services.iam.enforcement import own_storage
 
 SANDBOX_POLICIES = "sandbox_policies"
 FAILURES = "sandbox_policy_failures"
+RECORDS = "sandbox_records"
 
 
 class SandboxPolicyStoreDocumentAdapter(SandboxPolicyStore):
@@ -58,6 +67,12 @@ class SandboxPolicyStoreDocumentAdapter(SandboxPolicyStore):
         if not self._ensured:
             documents.ensure_collection(CollectionSpec(name=SANDBOX_POLICIES))
             documents.ensure_collection(CollectionSpec(name=FAILURES))
+            documents.ensure_collection(
+                CollectionSpec(
+                    name=RECORDS,
+                    fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+                )
+            )
             self._ensured = True
         return documents
 
@@ -106,6 +121,37 @@ class SandboxPolicyStoreDocumentAdapter(SandboxPolicyStore):
         for id, version in gone:
             try:
                 store.delete(FAILURES, id, if_version=version)
+            except (DocumentNotFound, VersionConflict):
+                continue  # forgotten meanwhile by another run
+            forgotten += 1
+        return forgotten
+
+    def first_record(self, key: str, at: datetime) -> bool:
+        try:
+            self._store().put(
+                RECORDS,
+                hashlib.sha256(key.encode("utf-8")).hexdigest(),
+                {"_schema": 1, "key": key[:300], "at": at},
+                if_version=0,
+            )
+        except VersionConflict:
+            return False
+        return True
+
+    def unmark_record(self, key: str) -> None:
+        try:
+            self._store().delete(
+                RECORDS, hashlib.sha256(key.encode("utf-8")).hexdigest()
+            )
+        except DocumentNotFound:
+            return
+
+    def forget_records(self, before: datetime) -> int:
+        store = self._store()
+        forgotten = 0
+        for document in store.iterate(RECORDS, where=[("at", "lt", before)]):
+            try:
+                store.delete(RECORDS, document.id, if_version=document.version)
             except (DocumentNotFound, VersionConflict):
                 continue  # forgotten meanwhile by another run
             forgotten += 1

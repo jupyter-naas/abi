@@ -51,6 +51,10 @@ agent_session/
 │   ├── AccessRequestPorts.py       # AccessRequest, states, scopes, the store and inbox ports
 │   ├── AccessRequestService.py     # a chunk to a request, the floor, answers with IAM, lists, closes, the audit
 │   └── AccessRequestWatchers.py    # the serving engine's followers of the sandboxes' drafts, and the scan
+├── sandbox_audit/
+│   ├── OcsfRecords.py              # OpenShell's OCSF records: parse, the filter (decisions only), the attributes kept
+│   ├── OtlpLogs.py                 # OTLP/HTTP logs in protobuf: the request, the answer, google.rpc.Status
+│   └── SandboxAuditReceiver.py     # the receiver: token, body, dedupe, the sandbox's owner, the activity log
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── paste_files.py              # a person's files: clean names, the paste folder, resource_link blocks
 ├── iam_catalog.py              # the agent_session:* actions
@@ -91,6 +95,7 @@ agent_session/
 │   ├── StaticAdapters.py                   # no-op waits, a static offer, fake clock and ids
 │   └── WaitNotifierNotificationAdapter.py  # waits in the owner's "Needs you" inbox
 ├── testing/fake_acp_agent.py   # a fake ACP agent (python -m ...)
+├── testing/ocsf_samples.py     # synthetic OCSF 1.8.0 records of OpenShell's shapes (tests)
 └── tests/
     ├── agent_session__session_store__generic_test.py   # SessionStore contract
     ├── agent_session__profile_store__generic_test.py   # ProfileStore contract
@@ -99,6 +104,7 @@ agent_session/
     ├── agent_session_sandbox_policy_test.py  # the operations, IAM, the writes, the audit, the reconcile
     ├── agent_session__access_request_store__generic_test.py  # AccessRequestStore contract
     ├── agent_session_access_requests_test.py # chunks, the floor, answers, IAM, closes, the watchers, NATS
+    ├── agent_session_sandbox_audit_test.py   # OpenShell's records: 401, 413, the filter, dedupe, the owner
     ├── agent_session_mcp_keys_test.py        # session keys: mint, revoke, renew, the route's check, ask
     ├── agent_session_transport__generic_test.py        # AgentTransport contract
     ├── agent_session_files_test.py           # add_file, links in a prompt, close, IAM, over NATS
@@ -639,7 +645,9 @@ save):
 create-only): `SandboxPolicyStoreDocumentAdapter` (the default: collection
 `sandbox_policies`, id = the container's name, `if_version`, `_schema` 1,
 `sandbox_policy_codec.py`; the failures marked once in
-`sandbox_policy_failures`, deleted by `forget_failures`) and `SandboxPolicyStoreInMemoryAdapter`. Both pass
+`sandbox_policy_failures`, deleted by `forget_failures`; the marks of
+OpenShell's records in `sandbox_records`, see [OpenShell's records](#openshells-records))
+and `SandboxPolicyStoreInMemoryAdapter`. Both pass
 the generic contract
 (`tests/agent_session__sandbox_policy_store__generic_test.py`).
 
@@ -930,6 +938,168 @@ serving engine's own callers.
 a document of the workspace. Keeping it only in the sandbox gives one copy,
 deleted with the session, and no new storage to secure or to clean. The cost:
 no download, no preview, and a file is gone when its session closes.
+## OpenShell's records
+
+OpenShell's gateway and its sandbox supervisors export their audit records
+(OCSF 1.8.0) as OTLP logs. ABI receives them, keeps the **decisions**, and
+records each one in the activity log for the **sandbox's owner**
+(`sandbox_audit/`: `OcsfRecords.py` the filter, `OtlpLogs.py` the protobuf
+codec, `SandboxAuditReceiver.py` the receiver; Nexus serves it). Off unless
+`services.agent_session.ocsf_receiver` is set.
+
+**The receiver** (`SandboxAuditReceiver.receive`), served by Nexus at
+`POST <path>/v1/logs` (`agent_sessions__primary_adapter__OTLP.py`, a pure
+ASGI layer outside the user API: no sign-in, no `http.request` event, no
+CORS). The agent sessions' service must be in the Nexus process's engine
+(with the coding environment, as the sandbox policy writer needs): a NATS
+client of another engine has no receiver, and the path stays a 404.
+
+- OTLP/HTTP in binary protobuf only (`application/x-protobuf`;
+  OpenShell 0.1.10 has no HTTP/JSON), gzip or no encoding. The answer is an
+  `ExportLogsServiceResponse`; its partial success counts the log records
+  refused (a body that is not an OCSF record: no JSON object, no
+  `class_uid`, no `metadata.uid`). An error is a `google.rpc.Status`.
+- `Authorization: Bearer <token>`, compared in constant time
+  (`hmac.compare_digest`) with the value of the secret named `token_secret`,
+  read from the secret service as the engine (once a minute at most). No
+  secret, or another token: 401, before the body is read. The value is
+  never in the configuration, a log line or an answer; a missing secret is
+  logged by its name.
+- A body over `max_body_bytes` (4 MiB by default; after gzip too): 413.
+  Another content type or encoding: 415. Not an `ExportLogsServiceRequest`:
+  400.
+- 503, so the gateway sends the batch again (it retries four times): a store
+  that fails while it marks a record; no activity log (nothing is marked); an
+  event that the activity log did not write (`ActivityLogService.record_checked`
+  False: its mark is removed, `unmark_record`). The records written already
+  are not recorded twice. In Nexus, any other error of the receiver is a 503
+  too, and a client that goes away before the end of its body gets no answer
+  (nothing of the body is used).
+
+**Each record.** The body of an OTLP log record is the OCSF record (JSON);
+its attributes and its resource's add `ocsf.metadata.uid` and
+`openshell.sandbox.id`. `classify` reads `class_uid`, `activity_id`,
+`action`/`action_id`, `status_id`, `status_detail`, `state` and the actor:
+
+| OCSF class (`class_uid`) | Condition | Event type |
+|---|---|---|
+| Network Activity (4001) | `action` Denied | `sandbox.network.denied` |
+| Network Activity (4001) | otherwise (allowed, other) | dropped |
+| HTTP Activity (4002) | `action` Denied | `sandbox.http.denied` |
+| HTTP Activity (4002) | otherwise | dropped |
+| Device Config State Change (5019) | `status_id` 2 (Failure) | `sandbox.config.failed` |
+| Device Config State Change (5019) | `state` `loaded` with `unmapped.policy_hash` (a policy reload) | `sandbox.policy.loaded` |
+| Device Config State Change (5019) | `state` `updated`, `enabled` or `disabled` with `unmapped.key` (a setting) | `sandbox.setting.changed` |
+| Device Config State Change (5019) | otherwise (`detected`, Landlock, discovery) | dropped |
+| Authentication (3002) | `status_id` not 2 (a logon) | dropped |
+| Authentication (3002) | `status_detail` `stale_identity` of a `Sandbox` principal that ABI saw live (in the last day) and the gateway has no more (the short retries of a sandbox that ABI deleted) | dropped |
+| Authentication (3002) | other failures | `sandbox.authentication.failed` |
+| API Activity (6003), gateway | `actor.user` an `Admin` (mTLS operator) whose `uid` is ABI's identity | dropped (ABI records its own calls with the person) |
+| API Activity (6003), gateway | `status_id` 2 and an authorization reason (`not_workspace_member`, `cross_sandbox`, ...) | `sandbox.gateway.denied` |
+| API Activity (6003), gateway | `actor.user` a `Sandbox` principal (a supervisor's own call: its config, its status), not refused | dropped |
+| API Activity (6003), gateway | `activity_id` 2 (Read) | dropped |
+| API Activity (6003), gateway | `status_id` 1, not `no_op:...`; or `unknown:cancelled` (it may have applied) | `sandbox.gateway.change_outside_abi` |
+| API Activity (6003), gateway | `rejected:...`, `error:...`, `no_op:...` (no change) | dropped |
+| API Activity (6003), supervisor | `action` Denied | `sandbox.http.denied` |
+| API Activity (6003), supervisor | otherwise | dropped |
+| Other classes (0, 1007, 2004, 4007, 6002) | always (a Detection Finding comes with its denial, which is kept) | dropped |
+| OpenShell's gap record (`openshell.ocsf.gap`) | records lost by the gateway | `sandbox.audit.gap` (by the engine, once for each gap) |
+
+The rows are read in this order; the first that matches decides. A number
+that is not an integer (`"--1"`, `"²"`) is no number: a `class_uid` that is
+none refuses the record, a `port` that is none is not recorded.
+
+Draft approval and rejection (`ApproveDraftChunk`, `RejectDraftChunk`, ...)
+are gateway API calls: by ABI's identity they are dropped (ABI records the
+approval with the person), by another identity they are kept as
+`sandbox.gateway.change_outside_abi`, with the `operation`.
+
+ABI's identity: the subject (CN) of the coding environment's OpenShell
+client certificate (`SandboxPolicyWriter.gateway_identities`), and the
+configured `abi_identities`. The certificate's subject is kept once it is
+read; while it is not (no secret service yet, a failed read), it is read
+again after a minute. With none known, a warning says that ABI's own calls
+are recorded as changes outside ABI. A user (not an `Admin`) with the same
+name is not ABI.
+
+**Dedupe.** A kept record is marked once by its `metadata.uid`
+(`SandboxPolicyStore.first_record`, create-only; collection
+`sandbox_records` of this namespace, id = the sha256 of the uid): a record
+that comes twice, in one batch or in a retry, is recorded once. Dropped
+records are not marked. The mark is written before the event; when the
+activity log does not write the event, the mark is removed and the batch is
+answered 503. If that removal fails too, the record is lost (a warning names
+its `metadata.uid`). A gap is marked by its start and its count, or, when it
+has not both, by its time and its body. Marks older than a day are deleted,
+at most once an hour, after a request, in a thread of its own: the answer
+does not wait (`forget_records`).
+
+**The actor.** The sandbox is found by the gateway's sandbox id:
+`device.container.uid` (supervisor records), `unmapped.sandbox_id` (gateway
+records), the attribute `openshell.sandbox.id`, the `Sandbox` principal's
+`uid`, or the `sandbox` resource of a gateway API record (by `uid`, or by
+its name and the `workspace` resource). `SandboxDirectory` keeps the live
+sandboxes of the policy writer (`live_sandboxes(None)`: labels and
+annotations, `LiveSandbox.backend_id` = the gateway's id) for
+`sandbox_cache_seconds` (300), and lists them again on a miss when the list
+is older than `sandbox_refresh_seconds` (10). It remembers the gateway ids
+it saw live for a day: a sandbox is "deleted by ABI" only when it was seen
+live and is no more in the list. The event is recorded by the
+engine **on behalf of the owner** (`abi.owner`), so it is in the owner's
+log; with no owner found, by the engine alone. The platform admin reads both
+in Platform settings › Activity.
+
+**Attributes** (no credential, header, message, command line, URL path or
+query, or setting value): `ocsf_uid`, `ocsf_class`, `ocsf_class_name`,
+`ocsf_activity`, `severity`, `status_detail`, `correlation_uid`;
+`organization`, `workspace`, `project`, `sandbox` (the environment id),
+`sandbox_uid`, `owner_found` (or `sandbox_uid` and `sandbox_name` when no
+sandbox is found); for a denial `host`, `port`, `binary`, `rule`,
+`http_method`; for a configuration `state`, `policy_hash`,
+`global_policy_version`, `policy_version`, `setting` (its key); for an
+authentication or a gateway record `identity`, `identity_type`, and
+`auth_protocol` or `operation` and `resources` (8 at most). The event's
+time is the record's `time`.
+
+**Event types** (names can change; this list is the reference):
+`sandbox.network.denied`, `sandbox.http.denied`, `sandbox.policy.loaded`,
+`sandbox.setting.changed`, `sandbox.config.failed`,
+`sandbox.authentication.failed`, `sandbox.gateway.denied`,
+`sandbox.gateway.change_outside_abi`, `sandbox.audit.gap`
+(`OcsfRecords.EVENT_TYPES`). ABI's own: `sandbox_policy.updated`,
+`sandbox_policy.write_failed` (see [Sandbox policy](#sandbox-policy)).
+
+**The gateway's configuration** (`gateway.toml` of OpenShell 0.1.10; the
+token only in a file, never in the configuration):
+
+```toml
+[openshell.gateway.otlp]
+endpoint     = "https://abi.example.com/otlp/openshell"  # the base: OpenShell posts to /v1/logs under it
+protocol     = "http/protobuf"
+headers_file = "/etc/openshell/otlp/headers"  # one line: authorization=Bearer <the token>
+ca_file      = "/etc/openshell/otlp/ca.pem"   # with https:// when the network is not trusted
+
+[openshell.gateway.otlp.ocsf]
+enabled = true
+```
+
+- The headers file holds the value of the secret that ABI's configuration
+  names (`ocsf_receiver.token_secret`); write it from the secret store, not
+  by hand into a repository. Headers travel in clear text over `http://`:
+  use `https://` (and `ca_file` for a private CA) when the network between
+  the gateway, the supervisors and ABI is not trusted.
+- **Supervisors export to the same endpoint**, with the same headers: the
+  endpoint must be reachable from the supervisors' network. With the Docker
+  driver they use the host network, so a host name or address that the
+  host resolves; with Kubernetes, one that the sandbox pods reach.
+- A changed header file takes effect when the gateway restarts, and reaches
+  a running sandbox only after that sandbox restarts.
+- **Trust.** The gateway and every supervisor send the same token, and a
+  record names its sandbox itself: whoever holds the token can write
+  records about any sandbox. The workload of a sandbox does not get it
+  (OpenShell gives it to the supervisor with its launch credentials, not
+  through the sandbox's environment or files). The records are evidence of
+  what OpenShell reported, not of who asked.
 
 ## Programs and profiles
 
@@ -1631,6 +1801,13 @@ services:
       write_workers: 8           # the sandboxes a save writes at a time (1 to 64)
       apply_seconds: 5           # a save answers after this at most (above 0, 8 at most)
       access_request_scan_seconds: 30  # the watchers' scan (5 to 3600); no watcher with writer none
+    ocsf_receiver:               # OpenShell's OCSF records to the activity log: off unless set
+      path: /otlp/openshell      # Nexus serves POST <path>/v1/logs (outside /api and /idp)
+      token_secret: OPENSHELL_OTLP_TOKEN  # the NAME of the secret that holds the bearer token
+      max_body_bytes: 4194304    # 413 above (64 KiB to 64 MiB)
+      abi_identities: []         # more gateway subjects of ABI's own calls (the client certificate's CN is one)
+      sandbox_cache_seconds: 300 # the sandboxes' owners, listed again after this
+      sandbox_refresh_seconds: 10  # a miss lists them again when the list is older
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus
@@ -1782,6 +1959,21 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   of a drain); answers and lists over NATS.
   `agent_session_authorization_test.py` checks `answer_access` and
   `list_access_requests` in process and over NATS.
+- `agent_session_sandbox_audit_test.py` (a real IAM and activity log, the
+  synthetic records of `testing/ocsf_samples.py`): off unless configured,
+  401 (no token, another one, another scheme, no secret), the token read by
+  its name, no secret value in a log line, 413 (and after gzip), 400, 415,
+  the partial success, a denial kept for the owner with its attributes, an
+  allowed connection dropped, the retries of a deleted sandbox dropped, the
+  `stale_identity` of a live sandbox and of a sandbox ABI never had kept,
+  ABI's own gateway record dropped, ABI's identity read again after a failed
+  read, another identity's change kept, configuration records, a record that
+  comes twice recorded once, a 503 and its retry (store, no activity log, an
+  event not written and unmarked), a bad number refused, the owner as actor,
+  the engine with no owner, a new sandbox found, the gap record, gaps without
+  attributes, marks forgotten without delaying the answer.
+  `sandbox_audit/OcsfRecords_test.py`: the filter table (reads and a
+  supervisor's own calls included), bad numbers, and the attributes kept.
 - `agent_session_mcp_keys_test.py`: an agent with tools gets the server and
   a key (the agent without tools, or an engine with no route, none); the
   key's scope and resource; the key is revoked at a close, an idle stop, an

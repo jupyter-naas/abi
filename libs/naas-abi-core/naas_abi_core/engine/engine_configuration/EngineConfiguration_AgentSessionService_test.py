@@ -559,6 +559,63 @@ def test_sandbox_policy_settings(tmp_path):
         )
 
 
+def test_the_ocsf_receiver_is_off_unless_configured(tmp_path):
+    transport = {"adapter": "in_memory", "config": {"state_root": str(tmp_path)}}
+    assert (
+        AgentSessionServiceConfiguration(transport=transport).load().sandbox_audit
+        is None
+    )
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport=transport,
+        ocsf_receiver={
+            "token_secret": "OPENSHELL_OTLP_TOKEN",
+            "path": "/collector/openshell/",
+            "max_body_bytes": 1024 * 1024,
+            "abi_identities": ["abi-operator"],
+        },
+    ).load()
+    receiver = service.sandbox_audit
+    assert receiver is not None
+    assert receiver.logs_path == "/collector/openshell/v1/logs"
+    assert receiver.max_body_bytes == 1024 * 1024
+    assert receiver.settings.token_secret == "OPENSHELL_OTLP_TOKEN"
+    # The receiver's marks share the policies' store; its sandboxes, their writer.
+    assert receiver.abi_identities() == ("abi-operator",)
+
+
+def test_the_ocsf_receiver_names_its_token_secret_and_a_path_outside_the_api():
+    transport = {"adapter": "in_memory"}
+    for bad in (
+        {"token_secret": "Bearer a token value"},  # a value, not a name
+        {"token_secret": "T", "path": "/api/otlp"},
+        {"token_secret": "T", "path": "/idp/otlp"},
+        {"token_secret": "T", "path": "otlp"},
+        {"token_secret": "T", "path": "/a/../b"},
+        {"token_secret": "T", "max_body_bytes": 10},
+        {"path": "/otlp"},  # no secret
+    ):
+        with pytest.raises(ValueError):
+            AgentSessionServiceConfiguration(transport=transport, ocsf_receiver=bad)
+
+
+def test_the_ocsf_receiver_reads_its_token_from_the_secret_service(tmp_path):
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        ocsf_receiver={"token_secret": "OPENSHELL_OTLP_TOKEN"},
+    ).load()
+    services = MagicMock()
+    services.secret_available.return_value = True
+    services.secret.get.side_effect = lambda name: (
+        "made-for-this-test" if name == "OPENSHELL_OTLP_TOKEN" else None
+    )
+    service.set_services(services)
+    assert service.sandbox_audit is not None
+    assert service.sandbox_audit.authorized("Bearer made-for-this-test")
+    assert not service.sandbox_audit.authorized("Bearer other")
+
+
 def test_the_reconcile_job_runs_every_configured_interval(tmp_path):
     from naas_abi_core.services.agent_session.AgentSessionJobs import (
         RECONCILE_JOB,
