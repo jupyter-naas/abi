@@ -7,6 +7,9 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader
 from naas_abi_core.engine.engine_configuration.utils.PydanticModelValidator import (
     pydantic_model_validator,
 )
+from naas_abi_core.engine.engine_configuration.utils.RetiredKeys import (
+    warn_retired_key,
+)
 from naas_abi_core.engine.nats_credentials import rpc_client
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     ICodingEnvironmentAdapter,
@@ -54,12 +57,18 @@ class CodingEnvironmentAdapterLocalDirectoryConfiguration(BaseModel):
     forge_url: str | None = None
     sidecar_port_start: int = 18000
     sidecar_port_end: int = 18100
-    harness: Literal["none", "opencode"] = "none"
-    harness_port_start: int = 18200
-    harness_port_end: int = 18300
-    opencode_bin: str = "opencode"
-    opencode_model: str | None = None
-    opencode_startup_timeout: int = 15
+
+
+# The OpenCode harness's settings: agent sessions replaced it. Accepted and
+# ignored, with one warning each.
+RETIRED_LOCAL_DIRECTORY_KEYS = (
+    "harness",
+    "harness_port_start",
+    "harness_port_end",
+    "opencode_bin",
+    "opencode_model",
+    "opencode_startup_timeout",
+)
 
 
 class OpenShellTemplateConfiguration(BaseModel):
@@ -177,6 +186,15 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
                 "coding_environment_adapter 'in_memory' adapter",
             )
         elif self.adapter == "local_directory":
+            config = dict(self.config or {})
+            for key in RETIRED_LOCAL_DIRECTORY_KEYS:
+                if key in config:
+                    del config[key]
+                    warn_retired_key(
+                        "services.coding_environment.coding_environment_adapter"
+                        f".config.{key}"
+                    )
+            self.config = config
             pydantic_model_validator(
                 CodingEnvironmentAdapterLocalDirectoryConfiguration,
                 self.config,

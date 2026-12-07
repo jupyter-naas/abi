@@ -440,6 +440,15 @@ def test_sandbox_runtime_is_a_write_of_the_workspaces_repository(client: Client)
     resp = client.post("/sandbox/runtime", params=_query(repo_id=MONOREPO))
     assert resp.status_code == 200, resp.text
     assert resp.json()["ensured"] is True
+    # The sidecar only: no coding harness is reported.
+    assert set(resp.json()) == {
+        "ensured",
+        "sidecar_ready",
+        "environment_id",
+        "label",
+        "branch",
+        "detail",
+    }
 
 
 # --- write access only on a repository the caller may write ---------------

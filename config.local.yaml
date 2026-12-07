@@ -343,20 +343,7 @@ api:
     - "https://nexus.localhost" # local reverse proxy with TLS
     - "http://localhost"
 
-# 5. OPENCODE: dev tool, secondary
-# Q: How does the OpenCode coding assistant connect to AI providers?
-# A: Give it an API key per provider; it tries them in the order listed.
-opencode:
-  auth_file_path: "~/.local/share/opencode/auth.json"
-  providers:
-    - id: "openrouter"
-      key: "{{ secret.OPENROUTER_API_KEY }}"
-      type: "api"
-    - id: "openai"
-      key: "{{ secret.OPENAI_API_KEY }}"
-      type: "api"
-
-# 6. DEPLOY: cloud only, touch once
+# 5. DEPLOY: cloud only, touch once
 # Q: How do I deploy this stack to the Naas cloud?
 # A: Point it to your Naas workspace and pass the API keys the container needs.
 deploy:

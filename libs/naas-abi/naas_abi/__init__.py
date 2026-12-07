@@ -610,6 +610,14 @@ def nexus_settings_kwargs(nexus_config: NexusConfig) -> dict[str, Any]:
     return settings_kwargs
 
 
+# Module settings of removed features: still accepted (the configuration forbids unknown
+# keys), ignored, and warned about once by the process.
+REMOVED_MODULE_SETTINGS: dict[str, str] = {
+    "opencode_coding_agent": "the OpenCode coding agent was removed; agent sessions replace it.",
+}
+_warned_removed_settings: set[str] = set()
+
+
 class ABIModule(BaseModule):
     # ``api(app)`` mounts the Nexus API, which checks every caller itself
     # (sessions, personal keys, its public sign-in and branding pages).
@@ -779,13 +787,32 @@ class ABIModule(BaseModule):
         # leftover named graph so a reload does not keep stale catalog triples.
         run_nexus_platform_pipeline: bool = True
 
-        # The OpenCode Coding agent (agents/CodingAgent.py) is a module agent
-        # only when this is set. It runs in the caller's own coding sandbox,
-        # never on the API host.
-        opencode_coding_agent: bool = False
+        # Deprecated: the OpenCode coding agent was removed (agent sessions replace
+        # it). A configuration that still sets it starts, with a warning; it does
+        # nothing (``_drop_removed_settings``).
 
         # Canonical nexus runtime settings (passed to app.core.config.Settings).
         nexus_config: NexusConfig = Field(default_factory=NexusConfig)
+
+        @model_validator(mode="before")
+        @classmethod
+        def _drop_removed_settings(cls, data: Any) -> Any:
+            """Settings of removed features, accepted, dropped and warned about once."""
+            if not isinstance(data, dict):
+                return data
+            found = [key for key in REMOVED_MODULE_SETTINGS if key in data]
+            if not found:
+                return data
+            data = {key: value for key, value in data.items() if key not in found}
+            for key in found:
+                if key not in _warned_removed_settings:
+                    _warned_removed_settings.add(key)
+                    logger.warning(
+                        f"naas_abi configuration: {key} is deprecated: "
+                        f"{REMOVED_MODULE_SETTINGS[key]} It does nothing and can be "
+                        "removed from the configuration."
+                    )
+            return data
 
     def on_initialized(self):
         # Fail the boot, not the twentieth deck. Slides ignore the model the

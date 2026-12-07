@@ -1,6 +1,6 @@
 """Agents gated by a feature beyond the registry's office agents (#1726): the
-Orchestrations and Vectors agents as IAM grants their feature, CodingAgent bound to
-Code, and the Ontology Engineer, ungated by design."""
+Orchestrations and Vectors agents as IAM grants their feature, and the Ontology
+Engineer, ungated by design."""
 
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -24,7 +24,6 @@ class Row:
 
 
 ORCHESTRATIONS = "naas_abi.agents.OrchestrationsAgent/OrchestrationsAgent"
-CODING = "naas_abi.agents.CodingAgent/CodingAgent"
 ONTOLOGY_ENGINEER = "naas_abi.agents.OntologyEngineerAgent/OntologyEngineerAgent"
 
 
@@ -57,15 +56,6 @@ async def test_the_vectors_agent_is_listed_to_those_who_hold_the_feature(team) -
     assert feature_agent_visible(VECTORS, {"vectors": False}) is False
     # Only naas_abi's own: another module's VectorsAgent is not gated.
     assert feature_agent_visible("acme.agents.VectorsAgent/VectorsAgent", {}) is True
-
-
-def test_the_coding_agent_follows_code() -> None:
-    assert feature_agent_visible(CODING, {"code": True}) is True
-    assert feature_agent_visible(CODING, {"code": False}) is False
-    assert feature_agent_visible(CODING, {}) is False
-    assert feature_keys_of([Row("1", CODING)]) == {"code"}
-    # Only naas_abi's own: another module's CodingAgent is not gated.
-    assert feature_agent_visible("acme.agents.CodingAgent/CodingAgent", {}) is True
 
 
 def test_the_ontology_engineer_is_not_gated_by_ontology() -> None:

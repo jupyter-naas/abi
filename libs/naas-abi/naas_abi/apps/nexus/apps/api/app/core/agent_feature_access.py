@@ -2,9 +2,8 @@
 
 Office agents follow their Nexus feature, per caller, at list and chat time: a
 member without Ontology does not see OntologyAgent in the picker, and Abi drops
-that sub-agent for their turn. So does a naas_abi agent bound to one feature
-(``FEATURE_BOUND_AGENTS``: CodingAgent follows Code). Other agents (client
-modules, Abi itself) are not feature-gated.
+that sub-agent for their turn. Other agents (client modules, Abi itself) are
+not feature-gated.
 
 Every agent of a module, naas_abi's own included, also needs its module
 scope (``module:UseAgent`` in the workspace, ``services/agents/scopes.py``), and
@@ -25,24 +24,14 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
 
 AgentT = TypeVar("AgentT")
 
-# naas_abi agents that are no section's office agent (no pane, no registry row) but work
-# inside one feature alone, and follow it as an office agent does. CodingAgent talks to
-# the coding sandbox Code binds to the conversation: without Code there is none.
-# OntologyEngineerAgent is not here by design: it holds no tool over a workspace's
-# data, only BFO modeling advice, which any feature may need.
-FEATURE_BOUND_AGENTS: Mapping[str, tuple[str, ...]] = {"CodingAgent": ("code",)}
-
 
 def gating_feature_keys(class_name: str | None) -> tuple[str, ...] | None:
-    """The features a naas_abi agent follows (any one of them shows it), or None for
-    an agent no feature gates (Abi, another module's)."""
+    """The features a naas_abi office agent follows (any one of them shows it), or
+    None for an agent no feature gates (Abi, another module's). OntologyEngineerAgent
+    is not gated by design: it holds no tool over a workspace's data, only BFO
+    modeling advice, which any feature may need."""
     spec = spec_for_class_name(class_name)
-    if spec is not None:
-        return spec.feature_keys
-    module, separator, agent_class = (class_name or "").strip().partition("/")
-    if not separator or not module.startswith("naas_abi."):
-        return None
-    return FEATURE_BOUND_AGENTS.get(agent_class)
+    return spec.feature_keys if spec is not None else None
 
 
 def feature_keys_of(agents: Iterable[object]) -> set[str]:
@@ -108,8 +97,7 @@ def caller_usable_class_names(
 
 
 def feature_agent_visible(class_name: str | None, flags: Mapping[str, bool]) -> bool:
-    """True unless ``class_name`` is a naas_abi office agent (or an agent bound to one
-    feature, ``FEATURE_BOUND_AGENTS``) the caller cannot reach.
+    """True unless ``class_name`` is a naas_abi office agent the caller cannot reach.
 
     An agent that serves several features (Settings, Agent Catalog) stays
     visible while the caller holds any one of them.
