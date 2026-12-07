@@ -22,7 +22,8 @@ from naas_abi.tools.nexus_source_tools import PACKAGE_ROOT
 
 # Chat answers with the workspace default agent (Abi when the workspace sets none),
 # not an office agent. Home is no feature key (the default agent answers there too).
-WITHOUT_AGENT = frozenset({"chat"})
+# Agent sessions: each session is a conversation with an agent of its own (its profile's).
+WITHOUT_AGENT = frozenset({"chat", "agent_session"})
 # Web-only keys (sections of Settings) bound to the Settings agent, as ``settings``.
 SETTINGS_SUB_KEYS = ("settings.workspace", "settings.organization")
 

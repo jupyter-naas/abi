@@ -1,0 +1,389 @@
+'use client';
+
+/**
+ * One agent session: a header (title, profile, state, usage, Stop, ⋯), the timeline of its
+ * turns, live, and a composer. `readOnly` shows the same session with no write control (no
+ * composer, no buttons on the cards, no Stop, no menu): a page that shows another person's
+ * run uses it.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { ArrowDown, MoreHorizontal, Send, Square } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialogs';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Field } from '@/components/ui/field';
+import { Textarea } from '@/components/ui/input';
+import { Menu, type MenuEntry } from '@/components/ui/menu';
+import { Notice } from '@/components/ui/notice';
+import { Loading, Spinner } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
+import { useAuthStore } from '@/stores/auth';
+import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import { openRequests } from '@/lib/agent-sessions/reducer';
+import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
+import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
+import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
+import { useAgentSession } from './use-agent-session';
+import { SessionTimeline } from './session-timeline';
+import './agent-session.css';
+
+/** How near the bottom (px) still counts as "at the bottom": the timeline follows. */
+const FOLLOW_SLACK_PX = 48;
+
+const COMPOSER_OFF: readonly SessionState[] = ['starting', 'running', 'waiting'];
+const CAN_STOP: readonly SessionState[] = ['running', 'waiting'];
+const ENDED: readonly SessionState[] = ['closed', 'failed'];
+
+function UsageMeter({ used, size, cost }: { used: number; size: number; cost: { amount: number; currency: string } | null }) {
+  const ratio = size > 0 ? Math.min(1, used / size) : 0;
+  const percent = Math.round(ratio * 100);
+  const costText = cost ? formatCost(cost.amount, cost.currency) : null;
+  return (
+    <span className="agent-session-usage" title={`Context: ${used.toLocaleString('en-US')} of ${size.toLocaleString('en-US')} tokens (${percent}%)`}>
+      <span
+        className="agent-session-usage-bar"
+        role="meter"
+        aria-label="Context used"
+        aria-valuemin={0}
+        aria-valuemax={size}
+        aria-valuenow={used}
+      >
+        <span className={`agent-session-usage-fill${ratio > 0.9 ? ' is-high' : ''}`} style={{ width: `${percent}%` }} />
+      </span>
+      <span className="agent-session-usage-text">
+        {compact(used)} / {compact(size)}
+      </span>
+      {costText && <span className="agent-session-usage-cost">{costText}</span>}
+    </span>
+  );
+}
+
+export function AgentSessionView({
+  sessionId,
+  api,
+  readOnly = false,
+  profileName,
+  listHref,
+  onSessionChange,
+}: {
+  sessionId: string;
+  api: AgentSessionsApi;
+  /** No write control: no composer, no buttons on the cards, no Stop, no menu. */
+  readOnly?: boolean;
+  /** The name of the session's profile, when the caller knows it. */
+  profileName?: (profileId: string) => string | undefined;
+  /** Where "not found" leads back to. */
+  listHref?: string;
+  /** The session as read, after each change of its state. */
+  onSessionChange?: (session: AgentSession) => void;
+}) {
+  const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange);
+  const currentUserId = useAuthStore((s) => s.user?.id ?? null);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(true);
+  const [newBelow, setNewBelow] = useState(false);
+
+  const state: SessionState | null = view.state ?? session?.state ?? null;
+
+  // -- the timeline follows new events while the person is at the bottom ------------------
+  const onScroll = useCallback(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_SLACK_PX;
+    setFollowing(atBottom);
+    if (atBottom) setNewBelow(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    if (following) node.scrollTop = node.scrollHeight;
+    else if (view.lastSeq > 0) setNewBelow(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+
+  const toBottom = () => {
+    const node = scroller.current;
+    if (node) node.scrollTop = node.scrollHeight;
+    setFollowing(true);
+    setNewBelow(false);
+  };
+
+  // -- actions ------------------------------------------------------------------------
+  const report = useCallback(
+    (err: unknown, fallback: string) => {
+      if (isApiError(err, 'turn_running')) {
+        toast({ tone: 'error', title: 'A turn runs already', detail: 'Wait for it to end, or stop it.' });
+        void refresh();
+      } else if (isApiError(err, 'capacity')) {
+        toast({ tone: 'error', title: 'No free agent slot. Try again later.' });
+      } else if (isApiError(err)) {
+        toast({ tone: 'error', title: fallback, detail: err.message });
+      } else {
+        toast({ tone: 'error', title: fallback });
+      }
+    },
+    [refresh],
+  );
+
+  const sendAnswer = useCallback(
+    async (requestId: string, answer: AnswerInput): Promise<boolean> => {
+      try {
+        await api.answer(sessionId, requestId, answer);
+        return true;
+      } catch (err) {
+        if (isApiError(err, 'request_not_open')) {
+          // Answered or closed already: its answer event shows soon.
+          toast({ tone: 'info', title: 'This request is answered already' });
+          return true;
+        }
+        report(err, 'The answer was not sent');
+        return false;
+      }
+    },
+    [api, report, sessionId],
+  );
+
+  const sendPrompt = async () => {
+    const content = text.trim();
+    if (!content || sending) return;
+    setSending(true);
+    setPromptError(null);
+    try {
+      await api.prompt(sessionId, content);
+      setText('');
+      setFollowing(true);
+    } catch (err) {
+      if (isApiError(err, 'invalid')) setPromptError(err.message);
+      else report(err, 'The message was not sent');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const stop = async () => {
+    setStopping(true);
+    try {
+      await api.cancel(sessionId);
+    } catch (err) {
+      report(err, 'The turn was not stopped');
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  const resume = async () => {
+    try {
+      await api.resume(sessionId);
+    } catch (err) {
+      report(err, 'The session did not resume');
+    }
+  };
+
+  const close = async () => {
+    setClosing(true);
+    try {
+      await api.close(sessionId);
+      setConfirmClose(false);
+      void refresh();
+    } catch (err) {
+      report(err, 'The session was not closed');
+    } finally {
+      setClosing(false);
+    }
+  };
+
+  // The person's own turn in progress keeps "Stop" usable while the turn ends.
+  useEffect(() => {
+    if (state && !CAN_STOP.includes(state)) setStopping(false);
+  }, [state]);
+
+  const menu = useMemo<MenuEntry[]>(
+    () => [
+      { id: 'resume', label: 'Resume', disabled: state !== 'stopped', onSelect: () => void resume() },
+      { kind: 'separator', id: 'sep' },
+      { id: 'close', label: 'Close the session', destructive: true, disabled: state === 'closed', keepOpen: false, onSelect: () => setConfirmClose(true) },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state],
+  );
+
+  // -- what cannot be shown --------------------------------------------------------------
+  if (error?.kind === 'not_found') {
+    return (
+      <EmptyState
+        className="agent-session-missing"
+        title="This session was not found"
+        description="It does not exist, or it is not yours."
+        action={
+          listHref ? (
+            <Link href={listHref} className="agent-session-link">
+              Back to the sessions
+            </Link>
+          ) : undefined
+        }
+      />
+    );
+  }
+  if (error?.kind === 'forbidden') {
+    return (
+      <div className="agent-session-missing">
+        <Notice tone="error">You may not open this session.</Notice>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="agent-session-missing">
+        <Notice tone="error">{error.message}</Notice>
+      </div>
+    );
+  }
+  if (!session)
+    return <Loading label={follow === 'reconnecting' ? 'The session could not be read. Trying again…' : 'Loading the session…'} />;
+
+  const profile = profileName?.(session.profile_id) || session.profile_id;
+  const open = openRequests(view);
+  const composerOff = state !== null && COMPOSER_OFF.includes(state);
+  const canStop = !readOnly && state !== null && CAN_STOP.includes(state);
+  const ended = state !== null && ENDED.includes(state);
+
+  return (
+    <div className="agent-session-view" data-state={state ?? undefined} data-read-only={readOnly ? '' : undefined}>
+      <header className="agent-session-header">
+        <div className="agent-session-header-text">
+          <h1 className="agent-session-title">{session.title || profile}</h1>
+          <p className="agent-session-subtitle">
+            {profile}
+            {session.repository ? ` · ${session.repository}${session.branch ? `@${session.branch}` : ''}` : ''}
+          </p>
+        </div>
+        <div className="agent-session-header-actions">
+          {view.usage.context && <UsageMeter used={view.usage.context.used} size={view.usage.context.size} cost={view.usage.cost} />}
+          {state && (
+            <Badge variant={stateTone(state)} data-testid="agent-session-state">
+              {state === 'starting' && <Spinner size={10} />}
+              {stateLabel(state)}
+            </Badge>
+          )}
+          {follow === 'reconnecting' && (
+            <Badge variant="warning" title="The connection dropped: it connects again">
+              Reconnecting…
+            </Badge>
+          )}
+          {canStop && (
+            <Button size="sm" variant="secondary" onClick={() => void stop()} disabled={stopping} data-testid="agent-session-stop">
+              {stopping ? <Spinner size={12} /> : <Square size={12} aria-hidden="true" />}
+              Stop
+            </Button>
+          )}
+          {!readOnly && (
+            <Menu
+              align="end"
+              items={menu}
+              testId="agent-session-menu"
+              trigger={
+                <Button size="icon" variant="ghost" aria-label="More actions">
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </Button>
+              }
+            />
+          )}
+        </div>
+      </header>
+
+      <div className="agent-session-scroll" ref={scroller} onScroll={onScroll} data-testid="agent-session-timeline">
+        <div className="agent-session-timeline">
+          {view.turns.length === 0 && state === 'starting' && (
+            <p className="agent-session-status-line">The agent starts…</p>
+          )}
+          <SessionTimeline view={view} readOnly={readOnly} currentUserId={currentUserId} onAnswer={sendAnswer} />
+        </div>
+      </div>
+      {newBelow && (
+        <div className="agent-session-new-events">
+          <Button size="sm" variant="secondary" onClick={toBottom}>
+            New events <ArrowDown size={12} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+
+      {!readOnly && (
+        <footer className="agent-session-footer">
+          {ended ? (
+            <Notice tone={state === 'failed' ? 'error' : 'info'}>
+              {state === 'failed'
+                ? 'The session failed to start. It is read only: start a new session.'
+                : 'The session is closed. It is read only: start a new session.'}
+            </Notice>
+          ) : (
+            <>
+              {state === 'stopped' && (
+                <p className="agent-session-note">The agent stopped after a time with no work. A new message starts it again.</p>
+              )}
+              {open.length > 0 && (
+                <p className="agent-session-note">
+                  The agent waits for your answer above ({open.length} {open.length === 1 ? 'request' : 'requests'}).
+                </p>
+              )}
+              <form
+                className="agent-session-composer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendPrompt();
+                }}
+              >
+                <Field label={<span className="sr-only">Message</span>} error={promptError ?? undefined} className="agent-session-composer-field">
+                  <Textarea
+                    aria-label="Message to the agent"
+                    placeholder={composerOff ? 'The agent is working…' : 'Write to the agent (Ctrl+Enter sends)'}
+                    value={text}
+                    rows={3}
+                    disabled={composerOff || sending}
+                    onChange={(e) => setText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        void sendPrompt();
+                      }
+                    }}
+                    data-testid="agent-session-composer"
+                  />
+                </Field>
+                {canStop ? (
+                  <Button variant="secondary" onClick={() => void stop()} disabled={stopping}>
+                    {stopping ? <Spinner size={14} /> : <Square size={14} aria-hidden="true" />}
+                    Stop
+                  </Button>
+                ) : (
+                  <Button type="submit" disabled={composerOff || sending || !text.trim()} data-testid="agent-session-send">
+                    {sending ? <Spinner size={14} /> : <Send size={14} aria-hidden="true" />}
+                    Send
+                  </Button>
+                )}
+              </form>
+            </>
+          )}
+        </footer>
+      )}
+
+      <ConfirmDialog
+        open={confirmClose}
+        title="Close this session?"
+        description="The agent stops and the session becomes read only. You cannot open it again."
+        confirmLabel="Close"
+        busy={closing}
+        onConfirm={() => void close()}
+        onCancel={() => setConfirmClose(false)}
+      />
+    </div>
+  );
+}

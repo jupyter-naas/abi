@@ -4,6 +4,7 @@ import { Component, useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { WorkspaceLayout } from '@/components/shell/workspace-layout';
 import { CurrentWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
+import { CurrentWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
 import { ShellTitleProvider } from '@/components/shell/shell-title';
 import { TopNavProvider } from '@/components/shell/topnav-content';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -218,7 +219,10 @@ export default function WorkspaceShellLayout({
           <TopNavProvider>
             {/* The workspace's orchestrations, read once: the rail's badge, the panel, the page. */}
             <CurrentWorkspaceOrchestrations>
-              <WorkspaceLayout>{children}</WorkspaceLayout>
+              {/* The person's agent sessions, read once: the rail's badge, the section, the page. */}
+              <CurrentWorkspaceAgentSessions>
+                <WorkspaceLayout>{children}</WorkspaceLayout>
+              </CurrentWorkspaceAgentSessions>
             </CurrentWorkspaceOrchestrations>
           </TopNavProvider>
         </ShellTitleProvider>

@@ -150,6 +150,31 @@ describe('feature guards', () => {
     ).toBe(true);
   });
 
+  it('keeps agent sessions off by default and on where the workspace offers them', () => {
+    expect(getFeatureForWorkspacePath('/workspace/ws1/agent-sessions')).toBe('agent_session');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/agent-sessions/new')).toBe('agent_session');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/agent-sessions/s-1')).toBe('agent_session');
+    expect(FEATURE_KEYS).toContain('agent_session');
+    for (const role of ['owner', 'admin', 'member', 'viewer']) {
+      expect(mergeFeatureFlags(role).agent_session).toBe(false);
+      expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/agent-sessions/s-1', role })).toBe(false);
+    }
+    expect(
+      isWorkspacePathAllowed({
+        pathname: '/workspace/ws1/agent-sessions/s-1',
+        role: 'member',
+        workspaceFlags: { agent_session: true },
+      }),
+    ).toBe(true);
+    expect(
+      isWorkspacePathAllowed({
+        pathname: '/workspace/ws1/agent-sessions',
+        role: 'owner',
+        workspaceFlags: { agent_session: false },
+      }),
+    ).toBe(false);
+  });
+
   it('blocks disabled routes', () => {
     expect(
       isWorkspacePathAllowed({

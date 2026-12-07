@@ -1,0 +1,38 @@
+/* Agent sessions pages: the frame of each route. The session's own look is in
+   components/agent-session/agent-session.css. */
+
+.agent-sessions-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--background-hex, #ffffff);
+}
+
+.agent-sessions-page-empty {
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+}
+
+.agent-sessions-page-form {
+  overflow-y: auto;
+  padding: var(--space-6);
+}
+
+.agent-sessions-page-form > * {
+  width: 100%;
+  max-width: 720px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.agent-sessions-page-session {
+  overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  .agent-sessions-page-form {
+    padding: var(--space-4);
+  }
+}

@@ -190,7 +190,7 @@ export interface GitCommit {
 }
 
 // Sidebar expandable sections
-export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'search' | 'files' | 'datasets' | 'vectors' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings';
+export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'agent-sessions' | 'search' | 'files' | 'datasets' | 'vectors' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings';
 
 // Lab left the dock; Events moved to Platform Settings › System › Events.
 // `board` is the panel id Tasks had before its rename.

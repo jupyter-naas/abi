@@ -68,6 +68,10 @@ const OrchestrationsSection = dynamic(
   () => import('./orchestrations-section').then((m) => m.OrchestrationsSection),
   { ssr: false, loading: sectionLoading },
 );
+const AgentSessionsSection = dynamic(
+  () => import('./agent-sessions-section').then((m) => m.AgentSessionsSection),
+  { ssr: false, loading: sectionLoading },
+);
 const MarketplaceSection = dynamic(
   () => import('./marketplace-section').then((m) => m.MarketplaceSection),
   { ssr: false, loading: sectionLoading },
@@ -97,6 +101,7 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   sheets: () => import('./sheets-section'),
   tasks: () => import('./tasks-section'),
   orchestrations: () => import('./orchestrations-section'),
+  'agent-sessions': () => import('./agent-sessions-section'),
   marketplace: () => import('./marketplace-section'),
   apps: () => import('./apps-section'),
   workspaces: () => import('./workspaces-section'),
@@ -121,10 +126,12 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canSheets = useFeature('sheets');
   const canTasks = useFeature('tasks');
   const canOrchestrations = useFeature('orchestrations');
+  const canAgentSessions = useFeature('agent_session');
 
   if (section === 'maps' && canMaps) return <MapsSection collapsed={false} detailOnly />;
   if (section === 'search' && canSearch) return <SearchSection collapsed={false} detailOnly />;
   if (section === 'chat' && canChat) return <ChatSection collapsed={false} detailOnly />;
+  if (section === 'agent-sessions' && canAgentSessions) return <AgentSessionsSection />;
   if (section === 'ontology' && canOntology) return <OntologySection collapsed={false} detailOnly />;
   if (section === 'graph' && canGraph) return <KnowledgeGraphSection collapsed={false} detailOnly />;
   if (section === 'files' && canFiles) return <FilesSection collapsed={false} detailOnly />;
