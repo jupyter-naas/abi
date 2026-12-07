@@ -23,6 +23,13 @@ own profiles.
 ``AskUser`` (write, in process only) is a question of a session's agent to its
 owner, through ABI's MCP tool ``ask``: the MCP route calls it with the
 session's key.
+
+A sandbox policy is placed, one for each container (an organisation, a
+workspace, a project): ``<container>/agent_session:sandbox_policy/-``.
+``GetSandboxPolicy`` (read) reads it and its effective policy;
+``UpdateSandboxPolicy`` (admin) changes it, so a workspace's admin changes the
+workspace's and not the organisation's (the floor). ``ApproveAccess`` (admin)
+answers the access requests of the sandboxes of its container.
 """
 
 from __future__ import annotations
@@ -34,6 +41,7 @@ SUBJECT_PREFIX = "abi.svc.agent_session.v1"
 
 MACHINE = "machine"
 PROFILE = "profile"
+SANDBOX_POLICY = "sandbox_policy"
 # What every user may do on their own machines (``roles.PLATFORM_TYPES``).
 MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMachine")
 
@@ -66,7 +74,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=4,
+    version=5,
     resource_types=(
         ResourceType(
             "session",
@@ -93,6 +101,15 @@ CATALOG = ActionCatalog(
                 "profile/<id>: how a session starts one agent (a program, a model, "
                 "its tools, a prompt, where it runs), named in the container of "
                 "the call: built in, or a workspace's own."
+            ),
+        ),
+        ResourceType(
+            SANDBOX_POLICY,
+            id="singleton",
+            placement="placed",
+            description=(
+                "sandbox_policy/-: the hosts the agents' sandboxes of a container "
+                "(an organisation, a workspace, a project) may reach."
             ),
         ),
         ResourceType("service", id="singleton", placement="platform"),
@@ -201,6 +218,29 @@ CATALOG = ActionCatalog(
             (PROFILE,),
             "delete_profile",
             description="Delete a workspace profile.",
+        ),
+        _action(
+            "GetSandboxPolicy",
+            "read",
+            (SANDBOX_POLICY,),
+            "get_sandbox_policy",
+            "effective_sandbox_policy",
+            description="Read a container's sandbox policy and its effective policy.",
+        ),
+        _action(
+            "UpdateSandboxPolicy",
+            "admin",
+            (SANDBOX_POLICY,),
+            "update_sandbox_policy",
+            description="Change a container's sandbox policy.",
+        ),
+        _action(
+            "ApproveAccess",
+            "admin",
+            (SANDBOX_POLICY,),
+            description=(
+                "Approve or reject the access requests of the sandboxes of a container."
+            ),
         ),
         _action(
             "ListAllMachines",

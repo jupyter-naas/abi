@@ -30,6 +30,11 @@ if TYPE_CHECKING:
         ProfileSpec,
         ProfileView,
     )
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        EffectiveSandboxPolicy,
+        SandboxPolicyDocument,
+        SandboxPolicyUpdate,
+    )
 
 SCHEMA = 1  # ``_schema`` of the stored session and event documents
 
@@ -373,6 +378,13 @@ class ProfileConflictError(AgentSessionError):
     status = 409
 
 
+class SandboxPolicyConflictError(AgentSessionError):
+    """A change of a sandbox policy at another version than the caller read."""
+
+    code = "SANDBOX_POLICY_CONFLICT"
+    status = 409
+
+
 class ModelNotOfferedError(AgentSessionError):
     """A start with a profile whose model the workspace does not offer."""
 
@@ -458,6 +470,7 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         ProfileExistsError,
         ProfileReadOnlyError,
         ProfileConflictError,
+        SandboxPolicyConflictError,
         ModelNotOfferedError,
         FeatureNotOfferedError,
         McpKeyRefusedError,
@@ -616,6 +629,30 @@ class AgentSessions(ABC):
     def delete_profile(
         self, profile_id: str, *, workspace_id: str, version: int | None = None
     ) -> None: ...
+
+    # Sandbox policies (``sandbox_policy`` package): the call's container's.
+
+    @abstractmethod
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        """The document of the call's container (version 0: none stored)."""
+
+    @abstractmethod
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        """Replace it: the document stored, the sandboxes updated and failed."""
+
+    @abstractmethod
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        """What the sandboxes of the call's container get."""
 
 
 # ---------------------------------------------------------------------------

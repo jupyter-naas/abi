@@ -134,3 +134,30 @@ class AgentSessionClient:
         return await self._transport.call(
             "abi.svc.agent_session.v1.delete_profile", request, pb.DeleteProfileResponse
         )
+
+    async def get_sandbox_policy(
+        self, request: pb.GetSandboxPolicyRequest
+    ) -> pb.GetSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.get_sandbox_policy",
+            request,
+            pb.GetSandboxPolicyResponse,
+        )
+
+    async def update_sandbox_policy(
+        self, request: pb.UpdateSandboxPolicyRequest
+    ) -> pb.UpdateSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.update_sandbox_policy",
+            request,
+            pb.UpdateSandboxPolicyResponse,
+        )
+
+    async def effective_sandbox_policy(
+        self, request: pb.EffectiveSandboxPolicyRequest
+    ) -> pb.EffectiveSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.effective_sandbox_policy",
+            request,
+            pb.EffectiveSandboxPolicyResponse,
+        )

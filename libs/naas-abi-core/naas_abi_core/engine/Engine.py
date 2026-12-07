@@ -997,6 +997,20 @@ class Engine(IEngine):
 
                 # The owner's email and cleanup jobs (a facade has none).
                 owners[NOTIFICATION_JOBS_OWNER] = NotificationJobs(service)
+        from naas_abi_core.services.agent_session.AgentSessionService import (
+            AgentSessionService,
+        )
+
+        for service in self.__services.all:
+            reconcile = getattr(service, "sandbox_policy_reconcile_seconds", None)
+            if isinstance(service, AgentSessionService) and reconcile:
+                from naas_abi_core.services.agent_session.AgentSessionJobs import (
+                    AGENT_SESSION_JOBS_OWNER,
+                    AgentSessionJobs,
+                )
+
+                # The owner's sandbox policy reconcile (a facade has none).
+                owners[AGENT_SESSION_JOBS_OWNER] = AgentSessionJobs(service, reconcile)
         # A service's adapter may host its own maintenance jobs (the PostgreSQL
         # event log archives itself into the Dataset Service).
         for service in self.__services.all:

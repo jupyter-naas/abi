@@ -9,6 +9,14 @@ provider). A process "in a sandbox" is a local process of the test, with the
 request's environment and the placeholders of the attached providers; a
 ``tty`` process gets a pseudo-terminal. A command with the argument
 ``abi-clone`` is recorded and not run (``clone_exit_code`` is its answer).
+
+Each write of a sandbox moves its ``metadata.resource_version``.
+``UpdateConfig`` replaces a sandbox's policy only at the version the caller
+read (``expected_resource_version``; 0: no check), else ``ABORTED``; it
+refuses a change of the fixed part (files, landlock, process), as the gateway
+does, and merges the request's annotations into the sandbox's.
+``conflicts`` makes the next ``UpdateConfig`` calls of a sandbox meet another
+writer first (its version moves).
 """
 
 from __future__ import annotations
@@ -66,6 +74,13 @@ class FakeState:
     # The adapter's roles, as GetCurrentUser gives them: ["operator"] stands
     # for an mTLS operator on a gateway with OIDC.
     roles: list[str] = field(default_factory=list)
+    # (workspace, sandbox) of each policy that UpdateConfig wrote, in order.
+    policy_updates: list[tuple[str, str]] = field(default_factory=list)
+    # sandbox name -> how many of its next UpdateConfig calls meet another
+    # writer first.
+    conflicts: dict[str, int] = field(default_factory=dict)
+    # sandbox names whose UpdateConfig fails (UNAVAILABLE).
+    failing_updates: set[str] = field(default_factory=set)
 
 
 class FakeOpenShell(pb_grpc.OpenShellServicer):
@@ -273,6 +288,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
                 workspace=ws,
                 labels=request.labels,
                 annotations=request.annotations,
+                resource_version=1,
             ),
             spec=request.spec,
             status=pb.SandboxStatus(phase=pb.SandboxPhase.Value(phase)),
@@ -311,6 +327,45 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         self.s.attached.pop(key, None)
         return pb.DeleteSandboxResponse(
             outcome=pb.DeletionOutcome.Value("DELETION_OUTCOME_ACCEPTED")
+        )
+
+    async def UpdateConfig(self, request, context):
+        key = (_ws(request.workspace_scope), request.sandbox)
+        found = self.s.sandboxes.get(key)
+        if not request.sandbox or found is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "sandbox not found")
+        if request.sandbox in self.s.failing_updates:
+            await context.abort(grpc.StatusCode.UNAVAILABLE, "gateway unavailable")
+        if self.s.conflicts.get(request.sandbox, 0) > 0:
+            self.s.conflicts[request.sandbox] -= 1
+            found.metadata.resource_version += 1
+        expected = request.expected_resource_version
+        if expected and expected != found.metadata.resource_version:
+            await context.abort(
+                grpc.StatusCode.ABORTED,
+                "RESOURCE_VERSION_CONFLICT: the sandbox changed",
+            )
+        old, new = found.spec.policy, request.policy
+        for part in ("filesystem", "landlock", "process"):
+            if getattr(old, part) != getattr(new, part):
+                await context.abort(
+                    grpc.StatusCode.FAILED_PRECONDITION,
+                    f"policy field {part} cannot change on a live sandbox",
+                )
+        for name in new.network_policies:
+            if name.startswith("_provider_"):
+                await context.abort(
+                    grpc.StatusCode.INVALID_ARGUMENT,
+                    f"rule name {name} is reserved",
+                )
+        found.spec.policy.CopyFrom(new)
+        for k, v in request.annotations.items():
+            found.metadata.annotations[k] = v
+        found.metadata.resource_version += 1
+        self.s.policy_updates.append(key)
+        digest = hashlib.sha256(new.SerializeToString(deterministic=True)).hexdigest()
+        return pb.UpdateConfigResponse(
+            version=len(self.s.policy_updates), policy_hash=digest
         )
 
     async def GetSandboxLogs(self, request, context):

@@ -428,3 +428,67 @@ def test_in_a_sandbox_a_slots_provider_has_one_credential_the_slots_own():
             AgentSessionServiceConfiguration(
                 **sandboxed, programs=[{**OPENCODE, "secrets": [slot]}]
             )
+
+
+def test_sandbox_policies_take_the_coding_environment_writer_by_default(tmp_path):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreDocumentAdapter import (
+        SandboxPolicyStoreDocumentAdapter,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterCodingEnvironmentAdapter import (
+        SandboxPolicyWriterCodingEnvironmentAdapter,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+    ).load()
+    assert isinstance(service.policy_ops.store, SandboxPolicyStoreDocumentAdapter)
+    assert isinstance(
+        service.policy_ops.writer, SandboxPolicyWriterCodingEnvironmentAdapter
+    )
+    assert service.policy_ops.max_write_attempts == 3
+    assert service.sandbox_policy_reconcile_seconds == 300
+    # Not wired to a coding environment: no sandbox to write.
+    assert service.policy_ops.writer.live_sandboxes(None) == []
+
+
+def test_sandbox_policy_settings(tmp_path):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+        SandboxPolicyStoreInMemoryAdapter,
+    )
+
+    loaded = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        sandbox_policy={"writer": "none", "max_write_attempts": 5},
+    ).load()
+    assert isinstance(loaded.policy_ops.store, SandboxPolicyStoreInMemoryAdapter)
+    assert loaded.policy_ops.max_write_attempts == 5
+    assert loaded.sandbox_policy_reconcile_seconds is None  # no job
+    with pytest.raises(ValueError):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            sandbox_policy={"reconcile_seconds": 1},
+        )
+    with pytest.raises(ValueError):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, sandbox_policy={"writer": "openshell"}
+        )
+
+
+def test_the_reconcile_job_runs_every_configured_interval(tmp_path):
+    from naas_abi_core.services.agent_session.AgentSessionJobs import (
+        RECONCILE_JOB,
+        AgentSessionJobs,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        sandbox_policy={"writer": "in_memory", "reconcile_seconds": 120},
+    ).load()
+    jobs = AgentSessionJobs(service, service.sandbox_policy_reconcile_seconds)
+    (descriptor,) = jobs.jobs
+    assert descriptor.name == RECONCILE_JOB
+    assert [t.spec for t in descriptor.triggers] == ["120s"]
+    context = MagicMock()
+    assert jobs.reconcile(context) == {"checked": 0, "repaired": 0, "failed": 0}

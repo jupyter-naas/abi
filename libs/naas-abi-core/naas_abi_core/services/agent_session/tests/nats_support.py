@@ -34,6 +34,9 @@ OPERATIONS = frozenset(
         "get",
         "events",
         "stream",
+        "get_sandbox_policy",
+        "update_sandbox_policy",
+        "effective_sandbox_policy",
     }
 )
 

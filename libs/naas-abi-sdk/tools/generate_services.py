@@ -64,6 +64,12 @@ DOMAINS = {
             "ProfileSpec",
             "AgentProfile",
             "ProfileView",
+            "AllowedHost",
+            "HostPattern",
+            "SandboxPolicyDocument",
+            "SandboxPolicyRule",
+            "InactiveSandboxPolicyRule",
+            "EffectiveSandboxPolicy",
         ],
     ),
     "work": (

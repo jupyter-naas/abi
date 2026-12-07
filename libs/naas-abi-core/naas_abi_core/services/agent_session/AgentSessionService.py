@@ -96,6 +96,16 @@ from naas_abi_core.services.agent_session.ProfileService import (
     ProfileService,
     workspace_of,
 )
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    EffectiveSandboxPolicy,
+    SandboxPolicyDocument,
+    SandboxPolicyStore,
+    SandboxPolicyUpdate,
+    SandboxPolicyWriter,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+    SandboxPolicyService,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     branch_name_ok,
     repository_ok,
@@ -318,6 +328,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         mcp_url: str | None = None,
         sandboxes: SessionSandboxes | None = None,
         mcp_keys: McpSessionKey | None = None,
+        sandbox_policies: SandboxPolicyStore | None = None,
+        sandbox_policy_writer: SandboxPolicyWriter | None = None,
+        sandbox_policy_write_attempts: int = 3,
+        sandbox_policy_reconcile_seconds: int | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
@@ -328,7 +342,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         sandbox for each session that runs on ABI (``SessionSandboxes``).
         ``mcp_keys``: the session keys of the agents' ABI tools
         (``McpSessionKey``); with no ``mcp_url``, ``mcp_keys`` or
-        ``credentials``, an agent gets no ABI tools."""
+        ``credentials``, an agent gets no ABI tools. ``sandbox_policies``: the
+        sandbox policy documents (in memory by default);
+        ``sandbox_policy_writer``: where the composed policies go (none by
+        default: a save updates no sandbox).
+        ``sandbox_policy_reconcile_seconds``: the interval of the reconcile
+        job (``AgentSessionJobs``; None: no job)."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -365,6 +384,28 @@ class AgentSessionService(ServiceBase, AgentSessions):
             clock=self.clock,
             model_offered=self._model_offered,
         )
+        if sandbox_policies is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+                SandboxPolicyStoreInMemoryAdapter,
+            )
+
+            sandbox_policies = SandboxPolicyStoreInMemoryAdapter()
+        if sandbox_policy_writer is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+                SandboxPolicyWriterInMemoryAdapter,
+            )
+
+            sandbox_policy_writer = SandboxPolicyWriterInMemoryAdapter()
+        self.policy_ops = SandboxPolicyService(
+            store=sandbox_policies,
+            writer=sandbox_policy_writer,
+            guard=self._guard,
+            clock=self.clock,
+            record=self._record_activity,
+            max_write_attempts=sandbox_policy_write_attempts,
+        )
+        sandbox_policy_writer.bind_source(self.policy_ops)
+        self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds
         if machine_store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
                 MachineStoreInMemoryAdapter,
@@ -418,6 +459,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.credentials,
             self.sandboxes,
             self.mcp_keys,
+            self.policy_ops.store,
+            self.policy_ops.writer,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
@@ -543,6 +586,23 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
             self.services.events.emit(event)
+
+    def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
+        """One entry of the activity log, by the call's actor (fail-open)."""
+        if not (self.services_wired and self.services.activity_log_available()):
+            return
+        from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
+
+        try:
+            self.services.activity_log.record(
+                ActivityEvent(
+                    actor_id=self._principal(),
+                    event_type=event_type,
+                    attributes=attributes,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - the log is fail-open
+            logger.warning(f"agent_session: {event_type} not recorded ({exc})")
 
     def _check(self, action: str, session_id: str) -> Session:
         try:
@@ -1121,3 +1181,37 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """Delete a workspace profile (``DeleteProfile``). Its sessions keep
         their copies."""
         self.profile_ops.delete(profile_id, workspace_id, version)
+
+    # -- sandbox policies -------------------------------------------------------------
+
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        """The sandbox policy of the call's container (``GetSandboxPolicy``):
+        an organisation's (the floor), a workspace's or a project's. Version 0
+        with the defaults when none is stored."""
+        return self.policy_ops.get(container)
+
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        """Replace the sandbox policy of the call's container
+        (``UpdateSandboxPolicy``) at ``if_version`` (the version read), then
+        write the composed policy of each of its live sandboxes."""
+        return self.policy_ops.update(document, container, if_version)
+
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        """What the sandboxes of the call's container get, with the entries
+        left out and why (``GetSandboxPolicy``)."""
+        return self.policy_ops.effective(container)
+
+    def reconcile_sandbox_policies(self) -> dict[str, int]:
+        """Write the composed policy of each live sandbox whose policy hash is
+        not the composed one (the reconcile job; in process only)."""
+        return self.policy_ops.reconcile()

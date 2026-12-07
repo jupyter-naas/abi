@@ -50,6 +50,10 @@ OPERATIONS = (
     "create_profile",
     "update_profile",
     "delete_profile",
+    # Sandbox policies.
+    "get_sandbox_policy",
+    "update_sandbox_policy",
+    "effective_sandbox_policy",
 )
 
 # The header that carries the caller's engine token (``engine.nats_auth``).

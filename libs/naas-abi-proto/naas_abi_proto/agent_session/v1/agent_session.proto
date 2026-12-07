@@ -23,6 +23,9 @@
 //   abi.svc.agent_session.v1.create_profile
 //   abi.svc.agent_session.v1.update_profile
 //   abi.svc.agent_session.v1.delete_profile
+//   abi.svc.agent_session.v1.get_sandbox_policy
+//   abi.svc.agent_session.v1.update_sandbox_policy
+//   abi.svc.agent_session.v1.effective_sandbox_policy
 //
 // Follow (stored events after a seq, then live ones): a transfer/v1 stream on
 // abi.svc.agent_session.v1.transfer, operation "follow". Its metadata is a
@@ -34,7 +37,9 @@
 // header. A session is placed in the container of the start call
 // (context.container), which must be the workspace `workspace_id` names.
 // A profile call reads the workspace of context.container too: a
-// `workspace_id` that names another workspace is refused.
+// `workspace_id` that names another workspace is refused. A sandbox policy
+// call reads and changes the policy of context.container (an organisation, a
+// workspace or a project): a `container` that names another one is refused.
 syntax = "proto3";
 
 package abi.agent_session.v1;
@@ -484,4 +489,114 @@ message DeleteProfileRequest {
 
 message DeleteProfileResponse {
   abi.common.v1.CallError error = 1;
+}
+
+// -- sandbox policies ------------------------------------------------------------
+//
+// The hosts the agents' sandboxes may reach. One document per container: an
+// organisation's (the floor: `blocked`, `may_allow`, `access_requests`), a
+// workspace's or a project's (`allowed`, `blocked`). The composed policy of a
+// sandbox is the platform's base, plus the `allowed` entries of its
+// organisation, workspace and project, minus what any level blocks.
+
+// A host the sandboxes may reach, for the binaries named.
+message AllowedHost {
+  // A host name, or "*." and a domain (one label under it).
+  string host = 1;
+  // 0: 443.
+  int32 port = 2;
+  // Absolute paths; none: any binary.
+  repeated string binaries = 3;
+  // rest (inspected HTTP; empty: rest) or tcp.
+  string protocol = 4;
+  // read-only, read-write or full (empty: read-write; tcp: full).
+  string access = 5;
+  string note = 6;
+}
+
+// A host (or "*." and a domain: any depth under it) and a port (none: every port).
+message HostPattern {
+  string host = 1;
+  optional int32 port = 2;
+}
+
+message SandboxPolicyDocument {
+  // The IAM container it belongs to (the call's).
+  string container = 1;
+  repeated AllowedHost allowed = 2;
+  repeated HostPattern blocked = 3;
+  // The organisation's boundary (an organisation's document only): empty, none.
+  repeated HostPattern may_allow = 4;
+  // Whether a sandbox may ask for a host (an organisation's only; none: true).
+  optional bool access_requests = 5;
+  // The store's compare-and-set version (0: none stored).
+  int64 version = 6;
+  optional string updated_by = 7;
+  optional google.protobuf.Timestamp updated_at = 8;
+}
+
+// One rule of a composed policy.
+message SandboxPolicyRule {
+  string name = 1;
+  string host = 2;
+  int32 port = 3;
+  repeated string binaries = 4;
+  string protocol = 5;
+  string access = 6;
+  // platform, abi, organization, workspace, project or grant.
+  string source = 7;
+  string note = 8;
+}
+
+// A rule the composed policy leaves out, and why.
+message InactiveSandboxPolicyRule {
+  SandboxPolicyRule rule = 1;
+  // blocked or outside_boundary.
+  string reason = 2;
+  string detail = 3;
+}
+
+message EffectiveSandboxPolicy {
+  string container = 1;
+  repeated SandboxPolicyRule rules = 2;
+  repeated InactiveSandboxPolicyRule inactive = 3;
+  string hash = 4;
+}
+
+message GetSandboxPolicyRequest {
+  abi.common.v1.CallContext context = 1;
+  // context.container (empty: read from it).
+  string container = 2;
+}
+
+message GetSandboxPolicyResponse {
+  abi.common.v1.CallError error = 1;
+  SandboxPolicyDocument policy = 2;
+}
+
+message UpdateSandboxPolicyRequest {
+  abi.common.v1.CallContext context = 1;
+  string container = 2;
+  SandboxPolicyDocument policy = 3;
+  // Compare-and-set: the version read (0: none stored; none: the current one).
+  optional int64 if_version = 4;
+}
+
+message UpdateSandboxPolicyResponse {
+  abi.common.v1.CallError error = 1;
+  SandboxPolicyDocument policy = 2;
+  // The live sandboxes whose policy was written, and those whose write failed
+  // (the reconcile job writes them later).
+  int32 sandboxes_updated = 3;
+  int32 sandboxes_failed = 4;
+}
+
+message EffectiveSandboxPolicyRequest {
+  abi.common.v1.CallContext context = 1;
+  string container = 2;
+}
+
+message EffectiveSandboxPolicyResponse {
+  abi.common.v1.CallError error = 1;
+  EffectiveSandboxPolicy effective = 2;
 }

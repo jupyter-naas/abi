@@ -1,7 +1,9 @@
 """Agent sessions facade: start, prompt, answer, cancel, resume, close, list,
-get, events, and ``follow`` (the events from a ``seq``, then live ones); and the
+get, events, and ``follow`` (the events from a ``seq``, then live ones); the
 agent profiles of a workspace (``list_profiles``, ``get_profile``,
-``create_profile``, ``update_profile``, ``delete_profile``).
+``create_profile``, ``update_profile``, ``delete_profile``); and the sandbox
+policy of the call's container (``get_sandbox_policy``,
+``update_sandbox_policy``, ``effective_sandbox_policy``).
 
 The serving engine runs the agents; every call goes to it over NATS. The
 caller is the module (or the user it acts for); a session is personal to it.
@@ -16,6 +18,7 @@ import asyncio
 import builtins
 import time
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from typing import Any
 
 from google.protobuf.message import DecodeError
@@ -33,8 +36,10 @@ from naas_abi_sdk.services.models import (
     AgentSession,
     AgentSessionEvent,
     AgentSessionPage,
+    EffectiveSandboxPolicy,
     ProfileSpec,
     ProfileView,
+    SandboxPolicyDocument,
 )
 from naas_abi_sdk.transport import RPCError
 
@@ -53,6 +58,16 @@ _MAX_DELAY = 2.0
 _HEALTHY_SECONDS = 5.0
 
 Content = str | list[dict[str, Any]]
+
+
+@dataclass
+class SandboxPolicyUpdate:
+    """A saved sandbox policy, and the live sandboxes whose policy was written
+    (``sandboxes_failed``: the engine's reconcile job writes them later)."""
+
+    policy: SandboxPolicyDocument
+    sandboxes_updated: int = 0
+    sandboxes_failed: int = 0
 
 
 class FollowUnreadable(ServiceError):
@@ -277,6 +292,42 @@ class AgentSessionService:
         if version is not None:
             request.version = version
         await self._call("delete_profile", request)
+
+    # -- sandbox policies ---------------------------------------------------------
+    # The policy of the call's container (an organisation, a workspace, a
+    # project): make the call inside it (``call_context``'s ``container``).
+
+    async def get_sandbox_policy(self) -> SandboxPolicyDocument:
+        """The container's document (``version`` 0: none stored yet)."""
+        request = pb.GetSandboxPolicyRequest()
+        return decode((await self._call("get_sandbox_policy", request)).policy)
+
+    async def update_sandbox_policy(
+        self,
+        policy: SandboxPolicyDocument | dict[str, Any],
+        *,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        """Replace the container's document, at ``if_version`` (the version
+        read; ``SANDBOX_POLICY_CONFLICT`` when it changed since) or at the
+        current one. Each live sandbox of the container gets the new policy."""
+        request = pb.UpdateSandboxPolicyRequest(
+            policy=message(pb.SandboxPolicyDocument, policy)
+        )
+        if if_version is not None:
+            request.if_version = if_version
+        response = await self._call("update_sandbox_policy", request)
+        return SandboxPolicyUpdate(
+            policy=decode(response.policy),
+            sandboxes_updated=response.sandboxes_updated,
+            sandboxes_failed=response.sandboxes_failed,
+        )
+
+    async def effective_sandbox_policy(self) -> EffectiveSandboxPolicy:
+        """What the container's sandboxes get, with the entries left out and
+        why."""
+        request = pb.EffectiveSandboxPolicyRequest()
+        return decode((await self._call("effective_sandbox_policy", request)).effective)
 
     async def follow(
         self,

@@ -19,7 +19,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -230,16 +230,34 @@ def egress_rules(
     return rules
 
 
-def sandbox_policy(
+#: The name of the forge's rule (``sandbox_policy(git=...)``).
+GIT_RULE = "abi_git"
+GIT_BINARY = "/usr/bin/git"
+
+
+def named_rules(
     egress: Sequence[EgressRule], *, git: tuple[str, int] | None = None
-) -> Any:
-    """The whole policy of a new sandbox: files read-write on /sandbox and
-    /tmp, no network but ``egress`` and, with ``git`` (host, port), the forge
-    for ``/usr/bin/git``. The attached providers add their own endpoints for
-    their binaries."""
+) -> list[EgressRule]:
+    """``egress`` with their names (``abi_egress_<index>`` for a rule with
+    none), and with ``git`` (host, port) the forge's rule for
+    ``/usr/bin/git``."""
+    rules = [
+        rule if rule.name else replace(rule, name=f"abi_egress_{index}")
+        for index, rule in enumerate(egress)
+    ]
+    if git is not None:
+        rules.append(
+            EgressRule(host=git[0], port=git[1], binaries=(GIT_BINARY,), name=GIT_RULE)
+        )
+    return rules
+
+
+def network_rules(rules: Sequence[EgressRule]) -> dict[str, Any]:
+    """The network rules of a policy, one for each of ``rules`` (by its name;
+    a rule with none is ``abi_egress_<index>``)."""
     spb = stubs()[4]
-    rules: dict[str, Any] = {}
-    for index, rule in enumerate(egress):
+    found: dict[str, Any] = {}
+    for index, rule in enumerate(rules):
         name = rule.name or f"abi_egress_{index}"
         endpoint = spb.NetworkEndpoint(
             host=rule.host, port=rule.port, protocol=rule.protocol
@@ -251,30 +269,30 @@ def sandbox_policy(
             endpoint.enforcement = spb.NetworkEnforcementMode.Value(
                 "NETWORK_ENFORCEMENT_MODE_ENFORCE"
             )
-        rules[name] = spb.NetworkPolicyRule(
+        found[name] = spb.NetworkPolicyRule(
             name=name,
             endpoints=[endpoint],
             binaries=[spb.NetworkBinary(path=b) for b in rule.binaries],
         )
-    if git is not None:
-        host, port = git
-        rules["abi_git"] = spb.NetworkPolicyRule(
-            name="abi_git",
-            endpoints=[
-                spb.NetworkEndpoint(
-                    host=host,
-                    port=port,
-                    protocol="rest",
-                    access=spb.NetworkAccessPreset.Value(
-                        "NETWORK_ACCESS_PRESET_READ_WRITE"
-                    ),
-                    enforcement=spb.NetworkEnforcementMode.Value(
-                        "NETWORK_ENFORCEMENT_MODE_ENFORCE"
-                    ),
-                )
-            ],
-            binaries=[spb.NetworkBinary(path="/usr/bin/git")],
-        )
+    return found
+
+
+def sandbox_policy(
+    egress: Sequence[EgressRule], *, git: tuple[str, int] | None = None
+) -> Any:
+    """The whole policy of a new sandbox: files read-write on /sandbox and
+    /tmp, no network but ``egress`` and, with ``git`` (host, port), the forge
+    for ``/usr/bin/git``. The attached providers add their own endpoints for
+    their binaries."""
+    return policy_of(named_rules(egress, git=git))
+
+
+def policy_of(rules: Sequence[EgressRule]) -> Any:
+    """The whole policy of a sandbox with the network rules ``rules`` (each
+    by its name) and the fixed files and process settings of
+    ``sandbox_policy``. ``UpdateConfig`` takes it whole: the gateway refuses
+    a change of the fixed part."""
+    spb = stubs()[4]
     return spb.SandboxPolicy(
         version=1,
         filesystem=spb.FilesystemPolicy(
@@ -292,7 +310,7 @@ def sandbox_policy(
             read_write=[SANDBOX_HOME, "/tmp", "/dev/null"],  # nosec B108
         ),
         landlock=spb.LandlockPolicy(compatibility="best_effort"),
-        network_policies=rules,
+        network_policies=network_rules(rules),
     )
 
 
@@ -728,6 +746,32 @@ class OpenShellClient:
                     f"Sandbox {name} not deleted in time", "TIMEOUT_DELETE"
                 )
             self._sleep(0.5)
+
+    def update_policy(
+        self,
+        workspace: str,
+        name: str,
+        policy: Any,
+        *,
+        expected_resource_version: int,
+        annotations: Mapping[str, str] | None = None,
+    ) -> Any:
+        """Replace the sandbox's whole policy (``UpdateConfig``), only while its
+        ``metadata.resource_version`` is ``expected_resource_version`` (0: no
+        check); ``annotations`` go onto the sandbox's annotations. A sandbox
+        changed meanwhile is ``ABORTED``. The answer has the gateway's
+        ``version`` and ``policy_hash``."""
+        pb = stubs()[1]
+        return self.rpc(
+            "UpdateConfig",
+            pb.UpdateConfigRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                policy=policy,
+                expected_resource_version=expected_resource_version,
+                annotations=dict(annotations or {}),
+            ),
+        )
 
     def start_sandbox(self, workspace: str, name: str) -> None:
         pb = stubs()[1]

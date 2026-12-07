@@ -14,6 +14,7 @@ import pytest
 from naas_abi_core.engine.call_context import (
     CallContext,
     as_service_account,
+    current_call_context,
     service_account,
     use_call_context,
 )
@@ -26,9 +27,16 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSeconda
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
+    InvalidContentError,
+    SandboxPolicyConflictError,
     Session,
     SessionNotFoundError,
     SessionState,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    AllowedHost,
+    HostPattern,
+    SandboxPolicyDocument,
 )
 from naas_abi_core.services.agent_session.tests.nats_support import (
     RemoteService,
@@ -396,3 +404,109 @@ def test_over_nats_a_delegated_token_acts_for_its_user_only(remote_world):
         with pytest.raises(SessionNotFoundError):
             module.get(mine.id)
         assert module.list().items == []
+
+
+# -- sandbox policies -------------------------------------------------------------------
+
+
+class SandboxPolicyContract(AgentSessionContract):
+    """The policy of the call's container: the workspace ``ws-1``, which IAM
+    knows. A refused call names no session: IAM's not-found."""
+
+    NOT_FOUND = (ResourceNotFoundError,)
+
+    def prepare(self, owner):
+        owner.services.iam._register_catalog(NEXUS)
+        IAMHarness(owner.services.iam).register("ws-1")
+
+    def resource(self, owner):
+        return f"{workspace_container('ws-1')}/agent_session:sandbox_policy/-"
+
+    def call(self, service):
+        context = replace(current_call_context(), container=workspace_container("ws-1"))
+        with use_call_context(context):
+            return self.operation(service)
+
+    def operation(self, service):
+        raise NotImplementedError
+
+
+class TestGetSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:GetSandboxPolicy"
+
+    def operation(self, service):
+        document = service.get_sandbox_policy()
+        assert document.container == workspace_container("ws-1")
+        return document
+
+
+class TestEffectiveSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:GetSandboxPolicy"
+
+    def operation(self, service):
+        return service.effective_sandbox_policy()
+
+
+class TestUpdateSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:UpdateSandboxPolicy"
+
+    def operation(self, service):
+        saved = service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="",
+                allowed=(AllowedHost("pypi.org", binaries=("/usr/bin/python3",)),),
+                blocked=(HostPattern("*.bad.example", 443),),
+            ),
+            if_version=0,
+        )
+        assert saved.document.version == 1
+        assert saved.document.allowed[0].binaries == ("/usr/bin/python3",)
+        assert saved.document.blocked == (HostPattern("*.bad.example", 443),)
+        return saved
+
+
+def test_a_sandbox_policy_call_names_its_own_container_over_nats(tmp_path):
+    """Over NATS the container is the call's (the request's context): a
+    ``container`` that names another one is refused."""
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    iam._register_catalog(NEXUS)
+    ws_1, ws_2 = h.register("ws-1"), h.register("ws-2")
+    service = wire(build(tmp_path), iam)
+    admin = h.user("ada")
+    from naas_abi_core.services.iam.roles import ADMIN
+
+    h.attach(ADMIN, admin.id, scope=ws_1)
+    with nats_server() as url:
+        served = Served(service, url)
+        try:
+            client = served.client("api")
+            inside_1 = CallContext(
+                principal=service_account("api"),
+                on_behalf_of=h.context(admin).principal,
+                container=ws_1,
+            )
+            with use_call_context(inside_1):
+                with pytest.raises(InvalidContentError, match="container"):
+                    client.get_sandbox_policy(container=ws_2)
+                saved = client.update_sandbox_policy(
+                    SandboxPolicyDocument(
+                        container="", allowed=(AllowedHost("a.example.com"),)
+                    )
+                )
+                assert saved.document.container == ws_1
+                assert (saved.updated, saved.failed) == (0, 0)
+                with pytest.raises(SandboxPolicyConflictError):
+                    client.update_sandbox_policy(
+                        SandboxPolicyDocument(container=""), if_version=0
+                    )
+                effective = client.effective_sandbox_policy()
+                assert [r.host for r in effective.policy.rules] == ["a.example.com"]
+                assert effective.policy.hash
+            with (
+                use_call_context(replace(inside_1, container=ws_2)),
+                pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+            ):
+                client.get_sandbox_policy()
+        finally:
+            served.stop()

@@ -1,0 +1,255 @@
+"""The composer: a pure function of the base, the documents and the grants."""
+
+from __future__ import annotations
+
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
+    BLOCKED,
+    OUTSIDE_BOUNDARY,
+    compose,
+    policy_hash,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    ANY_BINARY,
+    SOURCE_ABI,
+    SOURCE_PLATFORM,
+    AllowedHost,
+    HostPattern,
+    PolicyBase,
+    PolicyRule,
+    SandboxPolicyDocument,
+)
+
+ORG = "abi:nexus:organization/org-1"
+WS = ORG + "/nexus:workspace/ws-1"
+PROJECT = WS + "/work:project/p-1"
+
+BASE = PolicyBase(
+    rules=(
+        PolicyRule(
+            name="abi_egress_0",
+            host="pypi.org",
+            port=443,
+            binaries=("/usr/bin/python3",),
+            source=SOURCE_PLATFORM,
+        ),
+        PolicyRule(
+            name="abi_mcp",
+            host="api.example.org",
+            port=443,
+            binaries=("/usr/local/bin/claude",),
+            source=SOURCE_ABI,
+        ),
+        PolicyRule(
+            name="abi_git",
+            host="forge.example.org",
+            port=443,
+            binaries=("/usr/bin/git",),
+            source=SOURCE_ABI,
+        ),
+    )
+)
+
+
+def hosts(policy) -> set[tuple[str, int]]:
+    return {(r.host, r.port) for r in policy.rules}
+
+
+def doc(container: str, **fields) -> SandboxPolicyDocument:
+    return SandboxPolicyDocument(container=container, **fields)
+
+
+def test_no_document_gives_the_base():
+    policy = compose(BASE)
+    assert policy.rules == tuple(sorted(BASE.rules, key=lambda r: r.name))
+    assert policy.inactive == ()
+    assert policy.hash == policy_hash(BASE.rules)
+    # Empty documents change nothing either.
+    empty = compose(BASE, [doc(ORG), doc(WS), doc(PROJECT)])
+    assert empty.rules == policy.rules and empty.hash == policy.hash
+
+
+def test_allowed_entries_of_each_level_are_added():
+    policy = compose(
+        BASE,
+        [
+            doc(ORG, allowed=(AllowedHost("a.example.com"),)),
+            doc(WS, allowed=(AllowedHost("b.example.com", port=8443),)),
+            doc(PROJECT, allowed=(AllowedHost("c.example.com"),)),
+        ],
+    )
+    assert {
+        ("a.example.com", 443),
+        ("b.example.com", 8443),
+        ("c.example.com", 443),
+    } <= hosts(policy)
+    sources = {r.host: r.source for r in policy.rules}
+    assert sources["a.example.com"] == "organization"
+    assert sources["b.example.com"] == "workspace"
+    assert sources["c.example.com"] == "project"
+    names = {r.host: r.name for r in policy.rules}
+    assert names["a.example.com"].startswith("abi_org_")
+    assert names["b.example.com"].startswith("abi_ws_")
+    assert names["c.example.com"].startswith("abi_project_")
+
+
+def test_an_entry_with_no_binaries_gets_the_default_list():
+    policy = compose(BASE, [doc(WS, allowed=(AllowedHost("a.example.com"),))])
+    rule = next(r for r in policy.rules if r.host == "a.example.com")
+    assert rule.binaries == (ANY_BINARY,)
+    narrow = PolicyBase(rules=(), default_binaries=("/usr/bin/curl",))
+    rule = compose(narrow, [doc(WS, allowed=(AllowedHost("a.example.com"),))]).rules[0]
+    assert rule.binaries == ("/usr/bin/curl",)
+
+
+def test_a_block_wins_at_each_level():
+    for level in (ORG, WS, PROJECT):
+        documents = [
+            doc(ORG, allowed=(AllowedHost("a.example.com"),)),
+            doc(WS, allowed=(AllowedHost("b.example.com"),)),
+            doc(PROJECT, allowed=(AllowedHost("c.example.com"),)),
+        ]
+        documents = [
+            d.but(blocked=(HostPattern("*.example.com"),))
+            if d.container == level
+            else d
+            for d in documents
+        ]
+        policy = compose(BASE, documents)
+        assert not {"a.example.com", "b.example.com", "c.example.com"} & {
+            h for h, _ in hosts(policy)
+        }, level
+        reasons = {i.rule.host: (i.reason, i.detail) for i in policy.inactive}
+        owner = {ORG: "organisation", WS: "workspace", PROJECT: "project"}[level]
+        assert reasons["a.example.com"] == (
+            BLOCKED,
+            f"Blocked by the {owner} (*.example.com)",
+        )
+
+
+def test_a_block_removes_a_platform_rule_but_never_abi_own():
+    policy = compose(
+        BASE,
+        [
+            doc(
+                WS,
+                blocked=(
+                    HostPattern("pypi.org"),
+                    HostPattern("forge.example.org"),
+                    HostPattern("*.example.org"),
+                ),
+            )
+        ],
+    )
+    assert ("pypi.org", 443) not in hosts(policy)
+    assert ("forge.example.org", 443) in hosts(policy)
+    assert ("api.example.org", 443) in hosts(policy)
+    assert [i.rule.name for i in policy.inactive] == ["abi_egress_0"]
+
+
+def test_port_matching():
+    documents = [
+        doc(
+            WS,
+            allowed=(
+                AllowedHost("a.example.com", port=443),
+                AllowedHost("a.example.com", port=8443),
+                AllowedHost("b.example.com", port=443),
+            ),
+            blocked=(HostPattern("a.example.com", 8443), HostPattern("b.example.com")),
+        )
+    ]
+    policy = compose(BASE, documents)
+    assert ("a.example.com", 443) in hosts(policy)
+    assert ("a.example.com", 8443) not in hosts(policy)
+    assert ("b.example.com", 443) not in hosts(policy)
+
+
+def test_star_patterns():
+    allowed = (
+        AllowedHost("deep.api.example.com"),
+        AllowedHost("example.com"),
+        AllowedHost("*.example.net"),
+        AllowedHost("*.other.com"),
+    )
+    policy = compose(
+        BASE,
+        [
+            doc(
+                WS,
+                allowed=allowed,
+                # Any depth under example.com, not example.com itself; one host
+                # under example.net, which the allowed *.example.net lets through.
+                blocked=(HostPattern("*.example.com"), HostPattern("x.example.net")),
+            )
+        ],
+    )
+    got = {h for h, _ in hosts(policy)}
+    assert "deep.api.example.com" not in got
+    assert "example.com" in got
+    assert "*.example.net" not in got
+    assert "*.other.com" in got
+
+
+def test_the_boundary_leaves_out_what_is_outside():
+    floor = doc(
+        ORG,
+        may_allow=(HostPattern("*.example.com"),),
+        allowed=(AllowedHost("a.example.com"),),
+    )
+    policy = compose(
+        BASE,
+        [floor, doc(WS, allowed=(AllowedHost("b.example.com"), AllowedHost("x.test")))],
+        grants=[AllowedHost("grant.test")],
+    )
+    got = {h for h, _ in hosts(policy)}
+    assert {"a.example.com", "b.example.com"} <= got
+    assert "x.test" not in got and "grant.test" not in got
+    # The base is not bounded.
+    assert "pypi.org" in got
+    outside = {i.rule.host: i for i in policy.inactive}
+    assert outside["x.test"].reason == OUTSIDE_BOUNDARY
+    assert "may_allow: *.example.com" in outside["x.test"].detail
+
+
+def test_an_empty_boundary_holds_everything():
+    policy = compose(BASE, [doc(ORG), doc(WS, allowed=(AllowedHost("x.test"),))])
+    assert ("x.test", 443) in hosts(policy)
+
+
+def test_grants_are_added_and_blocked_like_entries():
+    policy = compose(
+        BASE,
+        [doc(PROJECT, blocked=(HostPattern("no.example.com"),))],
+        grants=[AllowedHost("yes.example.com"), AllowedHost("no.example.com")],
+    )
+    got = {r.host: r for r in policy.rules}
+    assert got["yes.example.com"].source == "grant"
+    assert got["yes.example.com"].name.startswith("abi_grant_")
+    assert "no.example.com" not in got
+
+
+def test_deterministic_with_its_hash():
+    documents = [
+        doc(ORG, allowed=(AllowedHost("b.example.com"), AllowedHost("a.example.com"))),
+        doc(WS, allowed=(AllowedHost("c.example.com"),)),
+    ]
+    first = compose(BASE, documents)
+    again = compose(BASE, list(documents))
+    assert first == again
+    assert [r.name for r in first.rules] == sorted(r.name for r in first.rules)
+    changed = compose(
+        BASE, [documents[0], doc(WS, allowed=(AllowedHost("d.example.com"),))]
+    )
+    assert changed.hash != first.hash
+    # A note is not enforced: it does not change the hash.
+    noted = compose(
+        BASE,
+        [documents[0], doc(WS, allowed=(AllowedHost("c.example.com", note="Why"),))],
+    )
+    assert noted.hash == first.hash
+
+
+def test_the_same_entry_at_two_levels_is_one_rule():
+    entry = AllowedHost("a.example.com")
+    policy = compose(BASE, [doc(ORG, allowed=(entry,)), doc(WS, allowed=(entry,))])
+    assert [r.host for r in policy.rules].count("a.example.com") == 1

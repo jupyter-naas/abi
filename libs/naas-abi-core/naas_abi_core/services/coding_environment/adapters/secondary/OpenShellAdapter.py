@@ -35,6 +35,19 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from naas_abi_core import logger
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
+    compose,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    SOURCE_ABI,
+    SOURCE_PLATFORM,
+    ComposedSandboxPolicy,
+    Placement,
+    PolicyBase,
+    PolicyRule,
+    SandboxPolicySource,
+    SandboxPolicyWriter,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     DEFAULT_PROCESS_ENVIRONMENT,
     PHASE_ERROR,
@@ -75,8 +88,9 @@ from naas_abi_sdk.openshell.client import (
     image_reference_ok,
     label_value,
     load_profiles,
+    named_rules,
+    policy_of,
     random_name,
-    sandbox_policy,
     short_name,
     stubs,
 )
@@ -126,6 +140,7 @@ LABEL_ENVIRONMENT = "abi.environment"
 LABEL_SANDBOX = "abi.sandbox"
 LABEL_KIND = "abi.kind"
 LABEL_PURPOSE = "abi.purpose"
+LABEL_PROJECT = "abi.project"
 ANNOTATION_OWNER = "abi.owner"
 ANNOTATION_ORG = "abi.org"
 ANNOTATION_WORKSPACE = "abi.workspace"
@@ -136,6 +151,9 @@ ANNOTATION_GIT_TOKEN = "abi.git-token"
 ANNOTATION_SECRET = "abi.secret"
 ANNOTATION_PROFILE = "abi.profile"
 ANNOTATION_ENV_VAR = "abi.env-var"
+ANNOTATION_PROJECT = "abi.project"
+# The hash of the sandbox policy ABI wrote last (the reconcile job compares it).
+ANNOTATION_POLICY_HASH = "abi.policy-hash"
 
 # OpenShell names a workspace and a sandbox with a DNS label of at most 19
 # characters (``short_name``).
@@ -326,6 +344,8 @@ class OpenShellAdapter(ISandboxAdapter):
         )
         self._mcp: tuple[str, int] | None = None
         self._profiles = load_profiles(self._git[:2] if self._git else None)
+        self._policy_source: SandboxPolicySource | None = None
+        self._policy_writer: SandboxPolicyWriter | None = None
 
     def use_mcp_endpoint(self, url: str) -> None:
         """ABI's MCP endpoint: new sandboxes may reach it from the agent
@@ -376,6 +396,11 @@ class OpenShellAdapter(ISandboxAdapter):
     def close(self) -> None:
         self._client.close()
 
+    @property
+    def client(self) -> OpenShellClient:
+        """The gateway connection, shared with the sandbox policy writer."""
+        return self._client
+
     def _rpc(self, method: str, request: Any, *, scrub: str | None = None) -> Any:
         """One unary call, its gRPC error as a port error. ``scrub`` is a value
         that must not appear in the error."""
@@ -415,6 +440,12 @@ class OpenShellAdapter(ISandboxAdapter):
 
     # -- names ---------------------------------------------------------------------
 
+    @classmethod
+    def parse_environment(cls, workspace_id: str) -> tuple[str, str]:
+        """An environment id as its OpenShell workspace and sandbox names, or
+        ``WorkspaceNotFoundError``."""
+        return cls._parse(workspace_id)
+
     @staticmethod
     def _parse(workspace_id: str) -> tuple[str, str]:
         """An environment id: ``<OpenShell workspace>.<sandbox>``."""
@@ -433,21 +464,90 @@ class OpenShellAdapter(ISandboxAdapter):
 
     # -- the sandbox policy ------------------------------------------------------------
 
-    def policy(self) -> Any:
-        """The whole policy of a new sandbox: files read-write on /sandbox and
-        /tmp, no network but the allow-list and the forge for git. The
-        attached providers add their own endpoints for their binaries."""
-        egress = list(self._egress)
-        if self._mcp is not None:
-            egress.append(
+    def policy_base(self) -> PolicyBase:
+        """What every sandbox gets before the sandbox policy documents: the
+        configured ``egress`` (the platform's, which a ``blocked`` entry
+        removes), ABI's MCP endpoint for the agent binaries and the forge for
+        ``/usr/bin/git`` (ABI's own, which no entry removes)."""
+        mcp = (
+            [
                 EgressRule(
                     host=self._mcp[0],
                     port=self._mcp[1],
                     binaries=AGENT_BINARIES,
                     name="abi_mcp",
                 )
+            ]
+            if self._mcp is not None
+            else []
+        )
+        rules = named_rules(
+            [*self._egress, *mcp], git=self._git[:2] if self._git else None
+        )
+        platform = len(self._egress)
+        return PolicyBase(
+            rules=tuple(
+                PolicyRule(
+                    name=rule.name,
+                    host=rule.host,
+                    port=rule.port,
+                    binaries=rule.binaries,
+                    protocol=rule.protocol,
+                    access=rule.access,
+                    source=SOURCE_PLATFORM if index < platform else SOURCE_ABI,
+                )
+                for index, rule in enumerate(rules)
             )
-        return sandbox_policy(egress, git=self._git[:2] if self._git else None)
+        )
+
+    @staticmethod
+    def policy_message(policy: ComposedSandboxPolicy) -> Any:
+        """The whole OpenShell policy of a composed one: files read-write on
+        /sandbox and /tmp, the network rules of ``policy``. The attached
+        providers add their own endpoints for their binaries."""
+        return policy_of(
+            [
+                EgressRule(
+                    host=rule.host,
+                    port=rule.port,
+                    binaries=rule.binaries,
+                    protocol=rule.protocol,
+                    access=rule.access,
+                    name=rule.name,
+                )
+                for rule in policy.rules
+            ]
+        )
+
+    def composed_policy(self, placement: Placement) -> ComposedSandboxPolicy:
+        """The policy of a new sandbox at ``placement``: the sandbox policy
+        service's (``use_sandbox_policy``), else the base alone."""
+        if self._policy_source is not None:
+            return self._policy_source.policy_for(placement)
+        return compose(self.policy_base())
+
+    def policy(self) -> Any:
+        """The whole policy of a new sandbox with no sandbox policy document:
+        files read-write on /sandbox and /tmp, no network but the allow-list,
+        ABI's MCP endpoint and the forge for git."""
+        return self.policy_message(compose(self.policy_base()))
+
+    def use_sandbox_policy(self, source: SandboxPolicySource) -> None:
+        self._policy_source = source
+
+    def sandbox_policy_writer(self) -> SandboxPolicyWriter:
+        if self._policy_writer is None:
+            from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellSandboxPolicyWriter import (
+                OpenShellSandboxPolicyWriter,
+            )
+
+            self._policy_writer = OpenShellSandboxPolicyWriter(self)
+        return self._policy_writer
+
+    def sandbox_started(self, *, workspace_id: str) -> None:
+        source = self._policy_source
+        if source is not None:
+            source.sandbox_started(workspace_id)
 
     # -- the port: users and templates ------------------------------------------------
 
@@ -529,13 +629,27 @@ class OpenShellAdapter(ISandboxAdapter):
         }
         if request.purpose:
             labels[LABEL_PURPOSE] = label_value(request.purpose)
+        # A work project is in a workspace.
+        project = request.project if request.workspace else ""
+        if project:
+            labels[LABEL_PROJECT] = label_value(project)
+        composed = self.composed_policy(
+            Placement(
+                organization=request.organization,
+                workspace=request.workspace,
+                project=project,
+            )
+        )
         annotations = {
             ANNOTATION_OWNER: request.owner,
             ANNOTATION_ORG: request.organization,
             ANNOTATION_WORKSPACE: request.workspace,
             ANNOTATION_ENVIRONMENT: request.name,
             ANNOTATION_TEMPLATE: request.template_id,
+            ANNOTATION_POLICY_HASH: composed.hash,
         }
+        if project:
+            annotations[ANNOTATION_PROJECT] = project
         if request.repository:
             annotations[ANNOTATION_REPOSITORY] = request.repository
         made: list[str] = []  # the providers this call made
@@ -564,7 +678,7 @@ class OpenShellAdapter(ISandboxAdapter):
                     workspace,
                     sandbox,
                     image=image,
-                    policy=self.policy(),
+                    policy=self.policy_message(composed),
                     providers=providers,
                     labels=labels,
                     annotations=annotations,

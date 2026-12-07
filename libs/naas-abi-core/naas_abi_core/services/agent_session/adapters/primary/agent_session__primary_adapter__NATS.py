@@ -71,12 +71,15 @@ from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
+    effective_to_pb,
     event_to_pb,
     machine_to_pb,
     pb_to_answer,
     pb_to_content,
+    pb_to_sandbox_policy,
     pb_to_spec_input,
     profile_to_pb,
+    sandbox_policy_to_pb,
     session_to_pb,
     view_to_pb,
 )
@@ -355,6 +358,21 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.DeleteProfileRequest,
                 pb.DeleteProfileResponse,
                 self._delete_profile,
+            ),
+            "get_sandbox_policy": (
+                pb.GetSandboxPolicyRequest,
+                pb.GetSandboxPolicyResponse,
+                self._get_sandbox_policy,
+            ),
+            "update_sandbox_policy": (
+                pb.UpdateSandboxPolicyRequest,
+                pb.UpdateSandboxPolicyResponse,
+                self._update_sandbox_policy,
+            ),
+            "effective_sandbox_policy": (
+                pb.EffectiveSandboxPolicyRequest,
+                pb.EffectiveSandboxPolicyResponse,
+                self._effective_sandbox_policy,
             ),
         }
         self._heartbeats: Any = None
@@ -683,3 +701,35 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             version=req.version if req.HasField("version") else None,
         )
         return pb.DeleteProfileResponse()
+
+    # -- sandbox policies -------------------------------------------------------------
+    # The container is the call's (context.container): the service refuses a
+    # ``container`` that names another one.
+
+    def _get_sandbox_policy(
+        self, req: pb.GetSandboxPolicyRequest
+    ) -> pb.GetSandboxPolicyResponse:
+        document = self._sessions.get_sandbox_policy(container=req.container or None)
+        return pb.GetSandboxPolicyResponse(policy=sandbox_policy_to_pb(document))
+
+    def _update_sandbox_policy(
+        self, req: pb.UpdateSandboxPolicyRequest
+    ) -> pb.UpdateSandboxPolicyResponse:
+        update = self._sessions.update_sandbox_policy(
+            pb_to_sandbox_policy(req.policy),
+            container=req.container or None,
+            if_version=req.if_version if req.HasField("if_version") else None,
+        )
+        return pb.UpdateSandboxPolicyResponse(
+            policy=sandbox_policy_to_pb(update.document),
+            sandboxes_updated=update.updated,
+            sandboxes_failed=update.failed,
+        )
+
+    def _effective_sandbox_policy(
+        self, req: pb.EffectiveSandboxPolicyRequest
+    ) -> pb.EffectiveSandboxPolicyResponse:
+        effective = self._sessions.effective_sandbox_policy(
+            container=req.container or None
+        )
+        return pb.EffectiveSandboxPolicyResponse(effective=effective_to_pb(effective))

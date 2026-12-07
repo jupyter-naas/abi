@@ -1,0 +1,230 @@
+"""The OpenShell sandbox policy writer against a gateway in the test process:
+the composed policy at create, ``UpdateConfig`` after a save (with its
+compare-and-set), the reconcile run and a start."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+    SandboxPolicyStoreInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import SystemClock
+from naas_abi_core.services.agent_session.iam_catalog import CATALOG
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    AllowedHost,
+    HostPattern,
+    SandboxPolicyDocument,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+    SandboxPolicyService,
+)
+from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+    ANNOTATION_POLICY_HASH,
+    ANNOTATION_PROJECT,
+    LABEL_PROJECT,
+    OpenShellAdapter,
+)
+from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter_test import (
+    _adapter,
+    _request,
+)
+from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_sdk.openshell.client import OpenShellError
+from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
+
+ORG = "abi:nexus:organization/org-1"
+WS_1 = ORG + "/nexus:workspace/ws-1"
+WS_2 = ORG + "/nexus:workspace/ws-2"
+PROJECT = WS_1 + "/work:project/p-1"
+
+
+class Setup:
+    def __init__(self, address: str, state: FakeState) -> None:
+        self.state = state
+        self.adapter: OpenShellAdapter = _adapter(address)
+        self.store = SandboxPolicyStoreInMemoryAdapter()
+        self.records: list[tuple[str, dict[str, Any]]] = []
+        self.writer = self.adapter.sandbox_policy_writer()
+        self.policies = SandboxPolicyService(
+            store=self.store,
+            writer=self.writer,
+            # No IAM: the agent_session tests check who may call.
+            guard=ServiceGuard(CATALOG, lambda: None),
+            clock=SystemClock(),
+            record=lambda kind, data: self.records.append((kind, data)),
+        )
+        self.writer.bind_source(self.policies)
+
+    def provision(self, name: str, **kw: Any) -> str:
+        return self.adapter.provision_sandbox(_request(name, **kw)).id
+
+    def sandbox(self, environment_id: str) -> Any:
+        return self.state.sandboxes[self.adapter.parse_environment(environment_id)]
+
+    def rules(self, environment_id: str) -> dict[str, Any]:
+        return dict(self.sandbox(environment_id).spec.policy.network_policies)
+
+    def hosts(self, environment_id: str) -> set[str]:
+        return {
+            endpoint.host
+            for rule in self.rules(environment_id).values()
+            for endpoint in rule.endpoints
+        }
+
+    def save(self, container: str, **fields: Any):
+        current = self.store.get(container)
+        return self.policies.update(
+            SandboxPolicyDocument(container=container, **fields),
+            container,
+            current.version if current else 0,
+        )
+
+
+@pytest.fixture
+def setup() -> Iterator[Setup]:
+    with fake_gateway() as (address, state):
+        made = Setup(address, state)
+        yield made
+        made.adapter.close()
+
+
+def test_with_no_document_a_sandbox_gets_the_policy_it_had_before(setup):
+    env = setup.provision("dev")
+    sandbox = setup.sandbox(env)
+    assert sandbox.spec.policy == setup.adapter.policy()
+    assert set(setup.rules(env)) == {"abi_egress_0", "abi_git"}
+    assert sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] == (
+        setup.policies.effective(WS_1).policy.hash
+    )
+
+
+def test_a_new_sandbox_gets_its_composed_policy_and_project_label(setup):
+    setup.save(WS_1, allowed=(AllowedHost("ws.example.org"),))
+    setup.save(PROJECT, allowed=(AllowedHost("p.example.org", port=8443),))
+    in_project = setup.provision("in-project", project="p-1")
+    in_workspace = setup.provision("in-workspace")
+    sandbox = setup.sandbox(in_project)
+    assert sandbox.metadata.labels[LABEL_PROJECT] == "p-1"
+    assert sandbox.metadata.annotations[ANNOTATION_PROJECT] == "p-1"
+    assert {"ws.example.org", "p.example.org"} <= setup.hosts(in_project)
+    assert "p.example.org" not in setup.hosts(in_workspace)
+    assert LABEL_PROJECT not in setup.sandbox(in_workspace).metadata.labels
+    assert sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] == (
+        setup.policies.effective(PROJECT).policy.hash
+    )
+
+
+def test_a_save_reaches_the_live_sandboxes_of_its_container(setup):
+    ws_1 = setup.provision("a")
+    project = setup.provision("b", project="p-1")
+    ws_2 = setup.provision("c", workspace="ws-2")
+    elsewhere = setup.provision("d", organization="org-2", workspace="ws-9")
+    saved = setup.save(WS_1, allowed=(AllowedHost("new.example.org"),))
+    assert (saved.updated, saved.failed) == (2, 0)
+    assert "new.example.org" in setup.hosts(ws_1)
+    assert "new.example.org" in setup.hosts(project)
+    assert "new.example.org" not in setup.hosts(ws_2)
+    updated = {name for _ws, name in setup.state.policy_updates}
+    assert updated == {setup.adapter.parse_environment(e)[1] for e in (ws_1, project)}
+    hash_1 = setup.sandbox(ws_1).metadata.annotations[ANNOTATION_POLICY_HASH]
+    assert hash_1 == setup.policies.effective(WS_1).policy.hash
+    # The organisation's floor reaches each of its workspaces, no other.
+    saved = setup.save(ORG, blocked=(HostPattern("example.com"),))
+    assert (saved.updated, saved.failed) == (3, 0)
+    for env in (ws_1, project, ws_2):
+        assert "example.com" not in setup.hosts(env)
+        assert "forge.test" in setup.hosts(env)  # ABI's own forge stays
+    assert "example.com" in setup.hosts(elsewhere)
+
+
+def test_a_save_that_meets_another_writer_composes_and_writes_again(setup):
+    env = setup.provision("a")
+    name = setup.adapter.parse_environment(env)[1]
+    setup.state.conflicts[name] = 2
+    saved = setup.save(WS_1, allowed=(AllowedHost("new.example.org"),))
+    assert (saved.updated, saved.failed) == (1, 0)
+    assert "new.example.org" in setup.hosts(env)
+    setup.state.conflicts[name] = 50
+    saved = setup.save(WS_1, allowed=(AllowedHost("other.example.org"),))
+    assert (saved.updated, saved.failed) == (0, 1)
+    assert "other.example.org" not in setup.hosts(env)
+    # The reconcile writes it once the sandbox holds still.
+    setup.state.conflicts[name] = 0
+    assert setup.policies.reconcile()["repaired"] == 1
+    assert "other.example.org" in setup.hosts(env)
+
+
+def test_the_reconcile_repairs_an_old_hash(setup):
+    env = setup.provision("a")
+    sandbox = setup.sandbox(env)
+    sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] = "old"
+    assert setup.policies.reconcile() == {"checked": 1, "repaired": 1, "failed": 0}
+    assert sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] == (
+        setup.policies.effective(WS_1).policy.hash
+    )
+    assert setup.policies.reconcile() == {"checked": 1, "repaired": 0, "failed": 0}
+
+
+def test_a_gateway_that_fails_is_counted_and_recorded_once(setup):
+    env = setup.provision("a")
+    name = setup.adapter.parse_environment(env)[1]
+    setup.state.failing_updates.add(name)
+    saved = setup.save(WS_1, allowed=(AllowedHost("new.example.org"),))
+    assert (saved.updated, saved.failed) == (0, 1)
+    setup.policies.reconcile()
+    failures = [d for kind, d in setup.records if kind == "sandbox_policy.write_failed"]
+    assert len(failures) == 1 and failures[0]["sandbox"] == env
+
+
+def test_a_start_writes_the_composed_policy(setup):
+    env = setup.provision("a")
+    # A document saved while no writer reached the sandbox.
+    setup.store.put(
+        SandboxPolicyDocument(
+            container=WS_1, allowed=(AllowedHost("late.example.org"),)
+        )
+    )
+    setup.adapter.sandbox_started(workspace_id=env)
+    assert "late.example.org" in setup.hosts(env)
+
+
+def test_the_service_writes_the_policy_of_a_sandbox_it_takes_again(setup):
+    from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
+        CodingEnvironmentService,
+    )
+
+    env = setup.provision("a")
+    setup.store.put(
+        SandboxPolicyDocument(
+            container=WS_1, allowed=(AllowedHost("late.example.org"),)
+        )
+    )
+    service = CodingEnvironmentService(setup.adapter)
+    service._adopt_sandbox(setup.adapter.get_status(workspace_id=env))
+    assert "late.example.org" in setup.hosts(env)
+
+
+def test_the_writer_reads_only_abi_sandboxes(setup):
+    env = setup.provision("a")
+    assert [s.id for s in setup.writer.live_sandboxes(WS_1)] == [env]
+    assert setup.writer.live_sandboxes(ORG + "/nexus:workspace/ws-none") == []
+    assert setup.writer.sandbox("not-an-id") is None
+    sandbox = setup.sandbox(env)
+    sandbox.metadata.labels["abi.managed"] = "false"
+    assert setup.writer.live_sandboxes(WS_1) == []
+    assert setup.writer.sandbox(env) is None
+
+
+def test_the_gateway_refuses_a_change_of_the_fixed_part(setup):
+    env = setup.provision("a")
+    workspace, name = setup.adapter.parse_environment(env)
+    policy = setup.adapter.policy()
+    policy.filesystem.read_write.append("/etc")
+    with pytest.raises(OpenShellError) as refused:
+        setup.adapter.client.update_policy(
+            workspace, name, policy, expected_resource_version=0
+        )
+    assert refused.value.code == "FAILED_PRECONDITION"

@@ -298,3 +298,60 @@ def test_the_events_before_an_unreadable_one_are_given_first():
     with pytest.raises(FollowUnreadable):
         asyncio.run(drive())
     assert got == [1, 2]
+
+
+def test_sandbox_policy_calls_send_the_document_and_read_the_answers():
+    client = AsyncMock()
+    stored = pb.SandboxPolicyDocument(
+        container="abi:nexus:organization/org-1/nexus:workspace/ws-1",
+        allowed=[
+            pb.AllowedHost(host="pypi.org", port=443, binaries=["/usr/bin/python3"])
+        ],
+        blocked=[pb.HostPattern(host="*.bad.example")],
+        version=2,
+    )
+    client.get_sandbox_policy.return_value = pb.GetSandboxPolicyResponse(policy=stored)
+    client.update_sandbox_policy.return_value = pb.UpdateSandboxPolicyResponse(
+        policy=stored, sandboxes_updated=3, sandboxes_failed=1
+    )
+    client.effective_sandbox_policy.return_value = pb.EffectiveSandboxPolicyResponse(
+        effective=pb.EffectiveSandboxPolicy(
+            container=stored.container,
+            rules=[pb.SandboxPolicyRule(name="abi_git", host="forge.test", port=443)],
+            inactive=[
+                pb.InactiveSandboxPolicyRule(
+                    rule=pb.SandboxPolicyRule(name="abi_egress_0", host="pypi.org"),
+                    reason="blocked",
+                    detail="Blocked by the workspace (pypi.org)",
+                )
+            ],
+            hash="h",
+        )
+    )
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        got = await sessions.get_sandbox_policy()
+        saved = await sessions.update_sandbox_policy(
+            {
+                "allowed": [{"host": "pypi.org"}],
+                "blocked": [{"host": "x.test", "port": 22}],
+            },
+            if_version=1,
+        )
+        effective = await sessions.effective_sandbox_policy()
+        return got, saved, effective
+
+    got, saved, effective = asyncio.run(drive())
+    assert (got.version, got.allowed[0].binaries) == (2, ["/usr/bin/python3"])
+    assert got.blocked[0].port is None
+    assert got.access_requests is None
+    assert (saved.sandboxes_updated, saved.sandboxes_failed) == (3, 1)
+    assert saved.policy.container == stored.container
+    sent = client.update_sandbox_policy.call_args.args[0]
+    assert sent.if_version == 1
+    assert sent.policy.blocked[0].port == 22
+    assert sent.policy.allowed[0].host == "pypi.org"
+    assert not sent.policy.HasField("access_requests")
+    assert [r.name for r in effective.rules] == ["abi_git"]
+    assert effective.inactive[0].reason == "blocked"

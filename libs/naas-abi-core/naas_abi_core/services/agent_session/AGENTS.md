@@ -42,6 +42,11 @@ agent_session/
 ├── ProfilePorts.py             # programs, profiles, their checks; ProfileStore, OfferCheck, CredentialDelivery
 ├── ProfileService.py           # ProfileCatalog (the resolver) and the profile operations, with IAM
 ├── McpKeyPorts.py              # the session key of ABI's MCP tools: its resource, its scope, the McpSessionKey port
+├── AgentSessionJobs.py         # the sandbox policy reconcile job
+├── sandbox_policy/
+│   ├── SandboxPolicyPorts.py       # documents, checks, matching, the composed policy, the store and writer ports
+│   ├── SandboxPolicyComposer.py    # compose(): base + allowed + grants - blocked, its hash
+│   └── SandboxPolicyService.py     # the policy operations with IAM, the writes, the reconcile, the audit
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
@@ -60,6 +65,11 @@ agent_session/
 │   ├── session_codec.py                    # documents <-> domain, with _schema
 │   ├── ProfileStoreDocumentAdapter.py      # workspace profiles in the Document Service
 │   ├── ProfileStoreInMemoryAdapter.py
+│   ├── SandboxPolicyStoreDocumentAdapter.py  # sandbox policies in the Document Service
+│   ├── SandboxPolicyStoreInMemoryAdapter.py
+│   ├── sandbox_policy_codec.py             # policy documents <-> documents, with _schema
+│   ├── SandboxPolicyWriterCodingEnvironmentAdapter.py  # default writer: the coding environment's backend
+│   ├── SandboxPolicyWriterInMemoryAdapter.py           # tests
 │   ├── profile_codec.py                    # profiles, and a session's profile copy <-> documents
 │   ├── CredentialDeliveryAdapters.py       # in memory (tests), local (single-user development)
 │   ├── McpSessionKeyAdapters.py            # session keys: the engine's IAM (default), in memory (tests)
@@ -75,6 +85,8 @@ agent_session/
     ├── agent_session__session_store__generic_test.py   # SessionStore contract
     ├── agent_session__profile_store__generic_test.py   # ProfileStore contract
     ├── agent_session_profiles_test.py        # the offer check, the profile copy, prompts, credentials, CRUD
+    ├── agent_session__sandbox_policy_store__generic_test.py  # SandboxPolicyStore contract
+    ├── agent_session_sandbox_policy_test.py  # the operations, IAM, the writes, the audit, the reconcile
     ├── agent_session_mcp_keys_test.py        # session keys: mint, revoke, renew, the route's check, ask
     ├── agent_session_transport__generic_test.py        # AgentTransport contract
     ├── AgentSessionService_test.py
@@ -134,6 +146,7 @@ does not change a session that runs, and a resume starts the same agent.
 | `list_profiles(workspace_id)`, `get_profile(id, workspace_id)` | The built-in and workspace profiles the caller may list (`ProfileView`: the profile, `usable`, `model_offered`). |
 | `create_profile(id, spec, workspace_id)`, `update_profile(id, spec, workspace_id, version?)`, `delete_profile(id, workspace_id, version?)` | A workspace's own profiles (a workspace admin), with compare-and-set on `version`. A built-in profile is read-only. |
 | `mcp_session(resource)` | For ABI's MCP route, in process: the live session a session key is bound to (the `resource` of the verified key or token). It must be the session's **current** key; else `MCP_KEY_REFUSED` (401). See [ABI's tools](#abis-tools-mcp-and-the-session-key). |
+| `get_sandbox_policy`, `effective_sandbox_policy`, `update_sandbox_policy` | The sandbox policy of the call's container: see [Sandbox policy](#sandbox-policy). |
 | `ask(session, message, choices?)` | The MCP tool `ask`: checks `AskUser` (the owner only), writes a `question` event and opens its wait, as `elicitation/create` does; returns the request id at once. Only during a turn (`NO_TURN`). The owner answers with `answer`. |
 
 Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
@@ -146,7 +159,8 @@ built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 403,
 `UNAVAILABLE` 503 (this engine does not run the runner), `NO_TURN` 409 (`ask`
 with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
-current one), and
+current one), `SANDBOX_POLICY_CONFLICT` 409 (a stale `if_version`, or a
+sandbox policy saved meanwhile), and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
 session but cannot act on it gets `PermissionDeniedError` (403). On a
 machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409,
@@ -448,6 +462,130 @@ Code: mode `default` (its adapter starts in `auto`), `ANTHROPIC_MODEL`,
 path), `MCP_TOOL_TIMEOUT`. OpenCode: `OPENCODE_CONFIG_CONTENT` with its model
 and `experimental.mcp_timeout`.
 
+## Sandbox policy
+
+The hosts that the agents' sandboxes may reach, set by people for an
+organisation, a workspace and a project (`sandbox_policy/`, the domain, with
+no adapter import). Each of these containers holds at most one
+`SandboxPolicyDocument`:
+
+- **The organisation's is the floor**: `blocked` hosts, `may_allow` (the
+  boundary: when it is not empty, each host allowed below the organisation
+  must be inside it; empty means no boundary), `allowed` hosts and
+  `access_requests` (whether a sandbox may ask for more; on by default).
+- **A workspace's and a project's** hold `allowed` and `blocked` hosts only.
+  `may_allow` or `access_requests: false` there is `INVALID_REQUEST`.
+
+**Entries.** An `allowed` entry: `host`, `port` (443), `binaries` (absolute
+paths, a glob such as `/usr/bin/*` too, no `.` or `..` segment; none: any
+binary, `/**`), `protocol` (`rest` or `tcp`), `access` (`read-only`,
+`read-write`, `full`; `tcp` is always `full`: it is not inspected) and a
+`note`. A `blocked` or `may_allow` entry: `host` and an optional `port` (none:
+every port). A host is an exact lowercase name or `*.` and a domain of two
+labels at least (`*.com` is refused, as the sandbox refuses it); an address
+is not a host name. In an `allowed` entry `*.example.com` lets through one
+label under the domain, as the sandbox matches it; in a `blocked` or a
+`may_allow` entry it names every host under the domain, at any depth.
+
+**Checks at a save** (`check_document`, `InvalidContentError`, 422): the
+fields above, 200 entries a list at most, and for a workspace's or a
+project's document, each `allowed` entry against the floor. An entry that
+the organisation blocks is refused; an entry outside a non-empty boundary is
+refused, and the message names the boundary (`... is outside the
+organisation's boundary (may_allow: *.example.com)`). The organisation's own
+`allowed` entries must be inside its own boundary.
+
+**The composer** (`SandboxPolicyComposer.compose`, a pure function):
+
+```
+policy = base (the platform's rules and ABI's own)
+       + allowed (organisation, workspace, project)
+       + the approved grants of the sandbox (none until access requests exist)
+       - each rule that a blocked entry of any level blocks
+       - each allowed entry and grant outside the non-empty boundary
+```
+
+- **A block wins**, except over ABI's own rules (`SOURCE_ABI`): the forge for
+  `/usr/bin/git` (`abi_git`) and ABI's MCP endpoint (`abi_mcp`). The
+  configured `egress` list is the platform's (`SOURCE_PLATFORM`,
+  `abi_egress_<i>`): a block removes it.
+- **Names.** A document's rule is `abi_org_`, `abi_ws_`, `abi_project_` or
+  `abi_grant_` and 16 hex digits of what it allows: the same entry has the
+  same name in each composition. The same host, port, binaries, protocol and
+  access from two levels is one rule.
+- **Deterministic.** The rules are sorted by name; `hash` is the sha256 of
+  what the sandbox enforces (names, hosts, ports, binaries, protocols,
+  access). The same inputs give the same rules and the same hash.
+- **Inactive entries.** `inactive` gives each rule left out, with `reason`
+  `blocked` (`detail`: the level and the pattern) or `outside_boundary`
+  (`detail`: the boundary).
+- **No document and no grant**: the base's rules, which is the policy that a
+  sandbox got before sandbox policies existed.
+- **Limit.** The endpoints of the providers attached to a sandbox (a model
+  key, a grant, the MCP key) are added by OpenShell from the provider
+  profiles, not from this policy: no `blocked` entry removes them.
+
+**Operations** (`AgentSessionService`, in `SandboxPolicyService.py`). The
+document of a call is the one of the **call's container** (an organisation,
+a workspace, or a project: `abi:.../work:project/<id>`), named
+`<container>/agent_session:sandbox_policy/-`. A `container` argument that
+names another one is `INVALID_REQUEST` once IAM checks.
+
+| Operation | What it does |
+|---|---|
+| `get_sandbox_policy(container?)` | The document (`GetSandboxPolicy`); one at version 0 with the defaults when none is stored. |
+| `effective_sandbox_policy(container?)` | What the container's sandboxes get before their own grants: the rules, the inactive entries with their reason, the hash (`GetSandboxPolicy`). |
+| `update_sandbox_policy(document, container?, if_version?)` | Replaces the document (`UpdateSandboxPolicy`), at `if_version` (the version read; 0: none stored yet) or the current one. A stale version: `SANDBOX_POLICY_CONFLICT` (409). Then it writes the policy of each live sandbox of the container (an organisation's: of each of its workspaces) and returns the document with `sandboxes_updated` and `sandboxes_failed`. The save stands when a write fails. |
+
+**Writes to the sandboxes.** The port `SandboxPolicyWriter`
+(`SandboxPolicyPorts.py`): `base()`, `live_sandboxes(container)` (None:
+every sandbox), `sandbox(id)`, `write(sandbox, policy)` and
+`bind_source(source)`. Adapters: `SandboxPolicyWriterInMemoryAdapter`
+(tests), `SandboxPolicyWriterCodingEnvironmentAdapter` (the default: it asks
+the coding environment's backend for its writer; with no backend wired it
+has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
+(see its `AGENTS.md`).
+
+- A sandbox whose policy hash is the composed one is not written again.
+- A write that loses its compare-and-set (`PolicyWriteConflict`: another
+  writer changed the sandbox) reads the sandbox again, reads the documents
+  again, composes again and writes again: `max_write_attempts` (3) times at
+  most. A sandbox that is gone counts as neither updated nor failed.
+- One sandbox that fails never stops the others. A list of sandboxes that
+  fails counts as one failure: the reconcile job writes them later.
+- **A start writes the policy.** A new sandbox gets its composed policy at
+  create (`SandboxPolicySource.policy_for`), and the coding environment calls
+  `sandbox_started` when a sandbox starts or is taken again: a document saved
+  while no writer reached it is applied then. It never raises: a failure is
+  logged and recorded, the start goes on.
+- **The reconcile job** (`AgentSessionJobs.py`, owner
+  `naas_abi_core.agent_session`, job `sandbox_policy_reconcile`, trigger
+  `Every(reconcile_seconds)`, timeout 10 minutes) checks each live sandbox
+  and writes the ones whose policy hash is not the composed one (a write
+  that a save missed, a sandbox that was down). Its result counts
+  `checked`, `repaired` and `failed`. The engine hosts it in NATS mode only
+  (`Engine.job_owners`), and not with `writer: none`.
+
+**Audit** (the activity log, best effort: a failure to record never stops a
+save):
+
+- `sandbox_policy.updated`, by the person who saved (the actor is the
+  call's): `container`, `level`, `version`, `previous_version`, `summary`
+  (for each list, the entries added and removed; `access_requests` when it
+  changed), `sandboxes_updated`, `sandboxes_failed`.
+- `sandbox_policy.write_failed`, by the engine, **once for each sandbox and
+  policy hash** (`SandboxPolicyStore.first_failure`): `sandbox`, `container`,
+  `owner`, `policy_hash`, `error` (300 characters at most). Each failure is
+  logged.
+
+**Store** (`SandboxPolicyStore`, compare-and-set on `version`, 0:
+create-only): `SandboxPolicyStoreDocumentAdapter` (the default: collection
+`sandbox_policies`, id = the container's name, `if_version`, `_schema` 1,
+`sandbox_policy_codec.py`; the failures marked once in
+`sandbox_policy_failures`) and `SandboxPolicyStoreInMemoryAdapter`. Both pass
+the generic contract
+(`tests/agent_session__sandbox_policy_store__generic_test.py`).
+
 ## Programs and profiles
 
 A **program** (`ProfilePorts.Program`, engine configuration `programs`) is
@@ -694,6 +832,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | read | `GetProfile` (`get_profile`): `profile` |
 | write | `UseProfile`: `profile` (no subject: `start` checks it) |
 | admin | `CreateProfile` (creates, `create_profile`), `UpdateProfile` (`update_profile`), `DeleteProfile` (`delete_profile`): `profile` |
+| read | `GetSandboxPolicy` (`get_sandbox_policy`, `effective_sandbox_policy`): `sandbox_policy` |
+| admin | `UpdateSandboxPolicy` (`update_sandbox_policy`), `ApproveAccess` (no operation yet: access requests): `sandbox_policy` |
 
 - `session/<owner principal id>/<session id>` is **personal** and placed in
   the container of the start call; a role reaches it only through its owner.
@@ -722,6 +862,12 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   container of the call, so a viewer lists and reads the workspace's
   profiles, a member uses them, an admin creates, updates and deletes them.
   A built-in profile is named the same way in each workspace.
+- `<container>/agent_session:sandbox_policy/-` (placed, one for each
+  container: an organisation, a workspace, a project). A role reaches it as
+  it reaches its container: an organisation's admin changes the floor (and,
+  with a role attached below the organisation, the workspaces' documents); a
+  workspace's admin changes the workspace's and its projects' documents, not
+  the floor; a viewer reads them.
 - Audit events go through `EventService.emit`: `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
   `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`,
@@ -743,7 +889,10 @@ and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
 and for machines `create_enrol_code`, `enrol_machine`, `list_machines`,
 `list_all_machines`, `get_machine`, `remove_machine`, and for profiles
 `list_profiles`, `get_profile`, `create_profile`, `update_profile`,
-`delete_profile`. The primary also
+`delete_profile`, and for sandbox policies `get_sandbox_policy`,
+`update_sandbox_policy`, `effective_sandbox_policy` (the document of the
+call's container; a `container` field that names another one is
+`INVALID_REQUEST`). The primary also
 subscribes to the nodes' heartbeats, `abi.node.*.heartbeat`.
 `follow` (the `stream` operation) is a `transfer/v1` stream on
 `abi.svc.agent_session.v1.transfer`. `AgentSessions` (`AgentSessionPorts.py`)
@@ -1118,6 +1267,10 @@ services:
     max_event_bytes: 262144
     stream_poll_seconds: 15
     machines: false              # true: sessions may run on enrolled machines
+    sandbox_policy:              # the network policy of the agents' sandboxes
+      writer: coding_environment # the coding environment's backend (OpenShell), in_memory or none
+      reconcile_seconds: 300     # the reconcile job (10 to 86400); NATS mode only
+      max_write_attempts: 3      # writes of one sandbox that meet another writer (1 to 10)
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus
@@ -1211,6 +1364,17 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `first_prompt`; the profile copy outlives an update and a delete; secrets
   from `CredentialDelivery` and their revoke; a workspace admin manages
   profiles, a member lists and uses them; the workspace is the container's.
+- `agent_session_sandbox_policy_test.py` (a real IAM and activity log): the
+  floor, the boundary and blocks at a save (422 that names the boundary),
+  compare-and-set (409), the call's container, an organisation's, a
+  workspace's and a project's admin, a viewer, the writes after a save with
+  their counts, a write that meets another writer, a failure recorded once,
+  the reconcile, and `sandbox_policy.updated` by the person.
+  `sandbox_policy/SandboxPolicyComposer_test.py` and
+  `SandboxPolicyPorts_test.py`: the composer (blocks, ABI's rules, the
+  boundary, grants, names, the hash) and the checks and matching.
+  `agent_session_authorization_test.py` checks the three operations in
+  process and over NATS.
 - `agent_session_mcp_keys_test.py`: an agent with tools gets the server and
   a key (the agent without tools, or an engine with no route, none); the
   key's scope and resource; the key is revoked at a close, an idle stop, an

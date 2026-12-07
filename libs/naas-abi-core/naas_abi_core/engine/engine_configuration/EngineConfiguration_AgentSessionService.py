@@ -39,6 +39,10 @@ services:
     max_live_agents: 8
     idle_stop_seconds: 1800
     machines: false            # true: sessions may run on enrolled machines
+    sandbox_policy:            # the network policy of the sandboxes
+      writer: coding_environment  # the coding environment's backend (OpenShell), in_memory or none
+      reconcile_seconds: 300   # the job that writes the policies a save missed
+      max_write_attempts: 3    # writes of one sandbox that meet another writer
 ```
 
 ``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
@@ -363,6 +367,47 @@ OPENCODE: dict[str, Any] = {
 }
 
 
+class SandboxPolicyConfiguration(BaseModel):
+    """The sandbox policies (``agent_session/AGENTS.md``, "Sandbox policy").
+    ``writer``: where the composed policies go: the engine's coding
+    environment's backend (its OpenShell adapter; nothing with another
+    backend), ``in_memory`` (tests) or ``none`` (documents only).
+    ``reconcile_seconds``: how often the reconcile job writes the policy of
+    each sandbox whose policy hash is not the composed one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    writer: Literal["coding_environment", "in_memory", "none"] = "coding_environment"
+    reconcile_seconds: int = Field(default=300, ge=10, le=24 * 3600)
+    max_write_attempts: int = Field(default=3, ge=1, le=10)
+
+    def store(self, kind: str) -> Any:
+        if kind == "document":
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreDocumentAdapter import (
+                SandboxPolicyStoreDocumentAdapter,
+            )
+
+            return SandboxPolicyStoreDocumentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+            SandboxPolicyStoreInMemoryAdapter,
+        )
+
+        return SandboxPolicyStoreInMemoryAdapter()
+
+    def writer_adapter(self) -> Any:
+        if self.writer == "coding_environment":
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterCodingEnvironmentAdapter import (
+                SandboxPolicyWriterCodingEnvironmentAdapter,
+            )
+
+            return SandboxPolicyWriterCodingEnvironmentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+            SandboxPolicyWriterInMemoryAdapter,
+        )
+
+        return SandboxPolicyWriterInMemoryAdapter()
+
+
 class AgentSessionServiceConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -395,6 +440,9 @@ class AgentSessionServiceConfiguration(BaseModel):
     stream_poll_seconds: float = Field(default=15.0, gt=0)
     # Sessions on enrolled machines (their nodes, over NATS): off by default.
     machines: bool = False
+    sandbox_policy: SandboxPolicyConfiguration = Field(
+        default_factory=SandboxPolicyConfiguration
+    )
 
     @model_validator(mode="after")
     def valid_profiles(self) -> AgentSessionServiceConfiguration:
@@ -552,6 +600,12 @@ class AgentSessionServiceConfiguration(BaseModel):
             mcp_url=self.mcp_url,
             sandboxes=self.transport.sandboxes(),
             mcp_keys=self._mcp_keys(),
+            sandbox_policies=self.sandbox_policy.store(self.store),
+            sandbox_policy_writer=self.sandbox_policy.writer_adapter(),
+            sandbox_policy_write_attempts=self.sandbox_policy.max_write_attempts,
+            sandbox_policy_reconcile_seconds=None
+            if self.sandbox_policy.writer == "none"
+            else self.sandbox_policy.reconcile_seconds,
         )
 
     def _credentials(self) -> Any:

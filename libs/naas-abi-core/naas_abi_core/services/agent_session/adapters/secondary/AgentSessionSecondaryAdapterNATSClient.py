@@ -58,11 +58,14 @@ from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
     content_to_pb,
+    pb_to_effective,
     pb_to_event,
     pb_to_machine,
     pb_to_profile,
+    pb_to_sandbox_policy,
     pb_to_session,
     pb_to_view,
+    sandbox_policy_to_pb,
     spec_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
@@ -97,6 +100,11 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     AgentProfile,
     ProfileSpec,
     ProfileView,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    EffectiveSandboxPolicy,
+    SandboxPolicyDocument,
+    SandboxPolicyUpdate,
 )
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
@@ -394,6 +402,51 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         if version is not None:
             request.version = version
         self._rpc.call("delete_profile", request, pb.DeleteProfileResponse, None)
+
+    # -- sandbox policies -----------------------------------------------------------
+    # The policy of the call's container (``call_context.inside(container)``).
+
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        request = pb.GetSandboxPolicyRequest(container=container or "")
+        response = self._rpc.call(
+            "get_sandbox_policy", request, pb.GetSandboxPolicyResponse, None
+        )
+        return pb_to_sandbox_policy(response.policy)
+
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        request = pb.UpdateSandboxPolicyRequest(
+            container=container or "", policy=sandbox_policy_to_pb(document)
+        )
+        if if_version is not None:
+            request.if_version = if_version
+        response = self._rpc.call(
+            "update_sandbox_policy", request, pb.UpdateSandboxPolicyResponse, None
+        )
+        return SandboxPolicyUpdate(
+            document=pb_to_sandbox_policy(response.policy),
+            updated=response.sandboxes_updated,
+            failed=response.sandboxes_failed,
+        )
+
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        request = pb.EffectiveSandboxPolicyRequest(container=container or "")
+        response = self._rpc.call(
+            "effective_sandbox_policy",
+            request,
+            pb.EffectiveSandboxPolicyResponse,
+            None,
+        )
+        return pb_to_effective(response.effective)
 
 
 class MachinesNATSClient(Machines):
