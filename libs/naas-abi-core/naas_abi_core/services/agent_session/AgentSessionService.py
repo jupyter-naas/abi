@@ -967,6 +967,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         methods from the runner's own loop."""
         size = TerminalSize(cols, rows)
         session, _principal = self._act("TakeOver", session_id)
+        # Each line in the TUI is a model turn: the caller's use is checked.
+        self._require_use(session.container)
         tab = self.runner.attach_terminal(session.id, size)
         context = current_call_context()
 

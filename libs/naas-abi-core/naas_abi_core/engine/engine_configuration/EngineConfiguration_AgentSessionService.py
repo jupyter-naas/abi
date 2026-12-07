@@ -360,6 +360,10 @@ OPENCODE: dict[str, Any] = {
     # OpenCode's ``instructions`` key takes files only: the profile's prompt
     # goes in the first prompt.
     "prompt_method": "first_prompt",
+    # The TUI of a takeover, on the same session: checked live with
+    # opencode-ai 1.19.6 (no first-run question, the configuration above).
+    "terminal": ["/usr/local/bin/opencode", "--session", "{session_id}"],
+    "terminal_env": {"COLORTERM": "truecolor"},
     "models": {"claude-sonnet-5": "anthropic/claude-sonnet-5"},
     # Anthropic only: the key reaches api.anthropic.com alone (``abi-opencode``
     # has three vendors' keys and hosts, so a slot cannot use it).

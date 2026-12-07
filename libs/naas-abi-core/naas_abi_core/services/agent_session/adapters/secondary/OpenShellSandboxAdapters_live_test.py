@@ -22,6 +22,9 @@ What it checks:
   proxy: the server gets the real key, the agent holds only the placeholder;
 - ``env`` in each sandbox shows placeholders only, for the model key and the
   MCP key;
+- OpenCode is taken over: its TUI on a PTY in the same sandbox, one turn
+  there, a resize, a give-back; the TUI's turn is imported (``source:
+  terminal``) and the agent answers again on the same session;
 - a close deletes each sandbox.
 
 It prints what it checked, never a value.
@@ -234,6 +237,93 @@ async def _env_of(ce: Any, environment_id: str) -> str:
     return out.decode(errors="replace")
 
 
+def _quiet(
+    tab: Any, *, quiet: float, limit: float, first: bytes | None = None
+) -> bytes:
+    """The TUI's output until it is quiet for ``quiet`` s (at most ``limit``);
+    with ``first``, not before ``first`` is in it (case ignored)."""
+    seen = bytearray()
+    deadline = time.monotonic() + limit
+    last = time.monotonic()
+    while time.monotonic() < deadline and (
+        time.monotonic() - last < quiet
+        or (first is not None and first.lower() not in seen.lower())
+    ):
+        message = tab.receive(timeout=0.5)
+        if isinstance(message, bytes):
+            seen.extend(message)
+            last = time.monotonic()
+    return bytes(seen)
+
+
+def _take_over_and_give_back(service: Any, session_id: str, as_alice: Any) -> None:
+    """The owner takes the agent over in its TUI (a PTY in the same sandbox,
+    on the same ACP session), makes one turn there, resizes it, gives it back;
+    the TUI's turn is imported (``source: terminal``) and the agent goes on."""
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        EventKind,
+        TerminalStatus,
+    )
+
+    started = time.monotonic()
+    with use_call_context(as_alice):
+        taken = service.take_over(session_id)
+    took = time.monotonic() - started
+    assert taken.state.value == "taken_over", _errors(service, session_id)
+    assert taken.import_mark is not None
+    _say(f"take_over: {took:.1f} s; import mark: {taken.import_mark.count} updates")
+    with use_call_context(as_alice):
+        tab = service.attach_terminal(session_id, cols=100, rows=30)
+    try:
+        status = tab.receive(timeout=10)
+        assert isinstance(status, TerminalStatus) and status.writer
+        # The TUI is ready when it shows the history (the turn's "pong").
+        drawn = _quiet(tab, quiet=3, limit=120, first=b"pong")
+        assert b"pong" in drawn.lower(), "the TUI did not show the history"
+        # The words of the answer are not in the prompt as one word.
+        tab.send(b"Reply with TUI and PONG as one word, nothing else")
+        time.sleep(0.5)
+        tab.send(b"\r")
+        _quiet(tab, quiet=10, limit=TURN_SECONDS)
+        tab.resize(132, 43)
+        redrawn = _quiet(tab, quiet=3, limit=30)
+        _say(f"TUI: {len(drawn)} bytes drawn; {len(redrawn)} bytes after a resize")
+        assert redrawn, "the TUI did not draw again after a resize"
+        started = time.monotonic()
+        with use_call_context(as_alice):
+            back = service.give_back(session_id)
+        gave = time.monotonic() - started
+    finally:
+        tab.close()
+    assert back.lease is None, back
+    deadline = time.monotonic() + TURN_SECONDS
+    while service.store.get_session(session_id).state.value != "idle":
+        assert time.monotonic() < deadline, _errors(service, session_id)
+        time.sleep(1)
+    events = service.store.read_events(session_id, limit=1000)
+    give_back = [e for e in events if e.kind == EventKind.GIVE_BACK][-1]
+    imported = [e for e in events if e.data.get("source") == "terminal"]
+    said = "".join(
+        e.data.get("text", "")
+        for e in imported
+        if e.kind == EventKind.TEXT and e.data.get("role") == "agent"
+    )
+    _say(
+        f"give_back: {gave:.1f} s, then {back.state.value}; {give_back.data}; "
+        f"imported kinds {[e.kind.value for e in imported]}; said {said[-40:]!r}"
+    )
+    assert give_back.data["import"] == "done"
+    assert give_back.data["count"] == len(imported) >= 2
+    assert "TUIPONG" in said.upper().replace(" ", "")
+    # The agent goes on, on the same ACP session.
+    with use_call_context(as_alice):
+        turn = service.prompt(session_id, "Reply with the single word: again")
+    _wait_turn(service, session_id, turn)
+    assert "again" in _text(service, session_id).lower()
+    _say("after the give-back the agent answered on the same session")
+
+
 def test_live_claude_code_and_opencode_in_sandboxes() -> None:
     from naas_abi_core.engine.call_context import use_call_context
     from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
@@ -404,6 +494,8 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
                 f"opencode: turn ended {end.data.get('stop_reason')}; said {reply[-80:]!r}"
             )
             assert "pong" in reply.lower()
+
+            _take_over_and_give_back(service, sessions["opencode"].id, as_alice)
 
             with use_call_context(as_alice):
                 turn = service.prompt(

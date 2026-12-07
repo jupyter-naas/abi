@@ -32,6 +32,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
     TakenOverError,
     TakeoverUnsupportedError,
+    TerminalTimeoutError,
     TurnRunningError,
 )
 from naas_abi_core.services.agent_session.tests.agent_session_takeover_test import (  # noqa: F401 - the fixture
@@ -279,3 +280,44 @@ def test_no_terminal_byte_is_kept_anywhere_over_nats(served, remote, spans):
             assert marker not in text
     finally:
         logger.remove(sink)
+
+
+def _slowed(runner, name: str, seconds: float) -> None:
+    import asyncio
+
+    real = getattr(runner, name)
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(seconds)
+        return await real(*args, **kwargs)
+
+    setattr(runner, name, slow)
+
+
+def test_take_over_and_give_back_wait_more_than_the_client_s_deadline(served):
+    """They stop an agent and start a process in its sandbox: longer than a
+    client's deadline for one call (here 1 s)."""
+    service = served.service
+    client = served.client(ANONYMOUS_PRINCIPAL.id, timeout_seconds=1.0)
+    session = with_a_turn(service)
+    _slowed(service.runner, "_replay", 1.5)
+    assert client.take_over(session.id).state == SessionState.TAKEN_OVER
+    _slowed(service.runner, "_bring_up", 1.5)
+    assert client.give_back(session.id).state == SessionState.IDLE
+
+
+def test_the_engine_s_bound_answers_terminal_timeout_over_nats(
+    served, remote, monkeypatch
+):
+    from naas_abi_core.services.agent_session import AgentSessionRunner as runner
+
+    service = served.service
+    session = with_a_turn(service)
+    monkeypatch.setattr(runner, "TERMINAL_ENGINE_SECONDS", 0.3)
+    _slowed(service.runner, "_replay", 1.0)
+    with pytest.raises(TerminalTimeoutError, match="goes on"):
+        remote.take_over(session.id)
+    wait_state(service, session.id, "taken_over")  # it went on
+    monkeypatch.setattr(runner, "TERMINAL_ENGINE_SECONDS", 30.0)
+    remote.give_back(session.id)
+    wait_state(service, session.id, "idle")

@@ -266,6 +266,8 @@ class GenericAgentTransportTest:
                 seen = await read_until(tui, "> ")
                 await tui.write(b"/size\r")
                 seen = await read_until(tui, "30 100", seen)
+                await tui.write(b"/term\r")  # a TUI has a terminal type
+                seen = await read_until(tui, "term=xterm-256color", seen)
                 await tui.write(b"a turn in the terminal\r")
                 await read_until(tui, "echo: a turn in the terminal", seen)
                 await tui.write(b"/exit 4\r")

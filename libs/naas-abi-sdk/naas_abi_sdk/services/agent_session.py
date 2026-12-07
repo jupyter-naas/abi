@@ -67,6 +67,10 @@ Content = str | list[dict[str, Any]]
 
 # A terminal message, both ways, and a control message (agent_session.proto).
 TERMINAL_MESSAGE_BYTES = 1024 * 1024
+# How long ``take_over`` and ``give_back`` wait: more than the engine's own
+# bound (90 s, then ``TERMINAL_TIMEOUT``: the work goes on).
+TERMINAL_CALL_SECONDS = 120.0
+SUBJECT_PREFIX = "abi.svc.agent_session.v1"
 _CONTROL_BYTES = 4096
 
 
@@ -247,6 +251,18 @@ class AgentSessionService:
         except RPCError as exc:
             raise domain_error(exc) from exc
 
+    async def _long_call(self, operation: str, request: Any, response: Any) -> Any:
+        """A call with the ``TERMINAL_CALL_SECONDS`` deadline."""
+        try:
+            return await self._client._transport.call(
+                f"{SUBJECT_PREFIX}.{operation}",
+                request,
+                response,
+                timeout=TERMINAL_CALL_SECONDS,
+            )
+        except RPCError as exc:
+            raise domain_error(exc) from exc
+
     async def start(
         self,
         *,
@@ -374,15 +390,21 @@ class AgentSessionService:
         """Run the agent's own TUI on the same session, in its sandbox (the
         owner only; state ``taken_over``). A running turn refuses
         (``TURN_RUNNING``) unless ``cancel_turn``. ``TAKEOVER_UNSUPPORTED``:
-        the profile has no TUI, or the agent cannot load its session."""
+        the profile has no TUI, or the agent cannot load its session.
+        ``TERMINAL_TIMEOUT``: the engine did not end it in 90 s (it goes
+        on: read the session)."""
         request = pb.TakeOverRequest(session_id=session_id, cancel_turn=cancel_turn)
-        return decode((await self._call("take_over", request)).session)
+        response = await self._long_call("take_over", request, pb.TakeOverResponse)
+        return decode(response.session)
 
     async def give_back(self, session_id: str) -> AgentSession:
         """Give the agent back: the TUI stops, the turns made in it become
-        events (``source: terminal``), and the session is ``idle`` again."""
+        events (``source: terminal``), and the session is ``idle`` again;
+        ``starting`` when its agent is not up 90 s after the call (follow
+        the events)."""
         request = pb.GiveBackRequest(session_id=session_id)
-        return decode((await self._call("give_back", request)).session)
+        response = await self._long_call("give_back", request, pb.GiveBackResponse)
+        return decode(response.session)
 
     async def attach_terminal(
         self, session_id: str, *, cols: int, rows: int

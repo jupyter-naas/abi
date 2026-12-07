@@ -551,6 +551,15 @@ class NotTakenOverError(AgentSessionError):
     status = 409
 
 
+class TerminalTimeoutError(AgentSessionError):
+    """A takeover or a give-back that the engine did not end in
+    ``TERMINAL_ENGINE_SECONDS``. It goes on: read the session's state, or
+    follow its events."""
+
+    code = "TERMINAL_TIMEOUT"
+    status = 504
+
+
 # The service's refusals by wire code, for the clients that read them back.
 ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
     cls.code: cls
@@ -575,6 +584,7 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         TakenOverError,
         TakeoverUnsupportedError,
         NotTakenOverError,
+        TerminalTimeoutError,
     )
 }
 
@@ -643,6 +653,12 @@ TerminalMessage = bytes | TerminalStatus | TerminalEnded
 
 # The largest message of a terminal stream, both ways.
 TERMINAL_MESSAGE_BYTES = 1024 * 1024
+# How long the engine works on a ``take_over`` or a ``give_back`` call before
+# ``TERMINAL_TIMEOUT`` (the work goes on), and how long a client waits for
+# one: more, so that the engine's answer comes first. Both stop an agent and
+# start a process in its sandbox (the history's replay, the TUI, the agent).
+TERMINAL_ENGINE_SECONDS = 90.0
+TERMINAL_CALL_SECONDS = 120.0
 
 
 class TerminalStream(ABC):

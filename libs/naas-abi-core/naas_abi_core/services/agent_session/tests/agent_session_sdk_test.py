@@ -89,8 +89,8 @@ def test_a_module_starts_prompts_answers_and_follows_through_the_sdk(tmp_path):
             service.stop_runner()
 
 
-async def _take_over(url: str) -> None:
-    client = ABIClient(url, TEST_TOKENS.token(MODULE))
+async def _take_over(url: str, timeout: float = 10.0) -> None:
+    client = ABIClient(url, TEST_TOKENS.token(MODULE), timeout=timeout)
     sessions = ServicesProxy(
         client, ModuleDependencies(services=("agent_session",)), MODULE
     ).agent_session
@@ -145,6 +145,31 @@ def test_a_module_takes_a_session_over_through_the_sdk(tmp_path):
         served = Served(service, url)
         try:
             asyncio.run(_take_over(url))
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+def test_the_sdk_waits_for_a_slow_takeover_and_give_back(tmp_path):
+    """``take_over`` and ``give_back`` have their own deadline, longer than
+    the client's (here 2 s)."""
+    from naas_abi_core.services.agent_session.tests.support import FAKE, FAKE_TUI
+
+    with nats_server() as url:
+        service = build(tmp_path, profiles=(FAKE, FAKE_TUI))
+        service.start_runner("engine-1")
+        runner = service.runner
+        for name in ("_replay", "_bring_up"):
+            real = getattr(runner, name)
+
+            async def slow(*args, _real=real, **kwargs):
+                await asyncio.sleep(2.5)
+                return await _real(*args, **kwargs)
+
+            setattr(runner, name, slow)
+        served = Served(service, url)
+        try:
+            asyncio.run(_take_over(url, timeout=2.0))
         finally:
             served.stop()
             service.stop_runner()

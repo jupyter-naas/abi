@@ -39,7 +39,11 @@ A terminal takeover (the owner only): `take_over(session_id, cancel_turn=)`,
 (`bytes`), a `TerminalStatus` (`writer`: this tab has the keyboard) and last a
 `TerminalEnded`; `send` is input (False when the tab does not have the
 keyboard), with `resize`, `take_keyboard` and `give_back`. Its frames are
-app.v1 frames on stream inboxes (`app_frames`). Core's
+app.v1 frames on stream inboxes (`app_frames`). `take_over` and `give_back`
+wait `TERMINAL_CALL_SECONDS` (120), more than the client's deadline: the
+engine answers `TERMINAL_TIMEOUT` after 90 s while the work goes on, and a
+`give_back` returns the session `starting` when its agent is not up by then.
+`Transport.call(..., timeout=)` sets one call's deadline. Core's
 `services/agent_session/AGENTS.md`, "Terminal takeover", has the contract.
 
 `WorkService` (`work.py`, hand-written; DTOs `Project`, `Task`, `TaskNote`,

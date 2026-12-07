@@ -19,6 +19,7 @@ wake its tasks with ``call_soon_threadsafe``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 from collections import deque
@@ -163,19 +164,24 @@ class TerminalTab(TerminalStream):
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
         while True:
+            wait = None if deadline is None else deadline - loop.time()
             with self._cond:
                 message = self._take()
                 if message is not None:
                     return message
+                if wait is not None and wait <= 0:
+                    return None
                 future: asyncio.Future[None] = loop.create_future()
-                self._waiters.append((loop, future))
-            wait = None if deadline is None else deadline - loop.time()
-            if wait is not None and wait <= 0:
-                return None
+                waiter = (loop, future)
+                self._waiters.append(waiter)
             try:
                 await asyncio.wait_for(future, wait)
-            except TimeoutError:  # not the built-in one before 3.11
+            except TimeoutError:  # the built-in one from 3.11
                 return None
+            finally:
+                # Timed out or cancelled: ``_notify`` will not remove it.
+                with self._cond, contextlib.suppress(ValueError):
+                    self._waiters.remove(waiter)
 
     def send(self, data: bytes) -> bool:
         return self._hub.input(self, data)

@@ -15,8 +15,14 @@
   (`terminal_buffer_bytes`), 64 tabs an engine (`max_terminal_streams`). No
   terminal byte is stored, logged, audited or traced. Programs set `terminal`
   and `terminal_env`. Over NATS, a tab's frames are app.v1 frames on stream
-  inboxes. **Clients and the serving engine must know the new event kinds and
-  the state `taken_over`: update the clients first, or with the engine.**
+  inboxes. `take_over` and `give_back` take longer than one call's default
+  deadline: the engine answers `TERMINAL_TIMEOUT` (504) after 90 s while the
+  work goes on, and the clients wait 120 s for these two calls; `give_back`
+  returns the session `starting` when its agent is not up by then. A
+  terminal tab checks the caller's use of the feature, as a prompt does. Work
+  runs count a taken-over session as busy. **Clients and the serving engine
+  must know the new event kinds and the state `taken_over`: update the
+  clients first, or with the engine.**
 - **agent_session**: `AgentTransport.open(spec, terminal=)` and
   `AgentConnection.resize` (the local-process, in-memory and OpenShell
   adapters); the machine adapter refuses a terminal. The fake ACP agent has a

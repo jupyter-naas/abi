@@ -57,7 +57,7 @@ it reads is a prompt, with the words above (only those that need no client
 question): it writes the turn to the history, so the next ``session/load``
 sends it again, and shows the answer. Commands: ``/size`` shows the terminal
 size as ``stty size`` does (``<rows> <cols>``), ``/echo <text>`` shows the
-text and keeps nothing, ``/exit [status]`` stops (status 0 by default). After
+text and keeps nothing, ``/term`` shows ``term=<TERM>``, ``/exit [status]`` stops (status 0 by default). After
 a resize it draws its screen again: ``[redraw <rows> <cols>]``.
 """
 
@@ -80,6 +80,8 @@ from acp.schema import (
     AgentMessageChunk,
     AgentPlanUpdate,
     AgentThoughtChunk,
+    AvailableCommand,
+    AvailableCommandsUpdate,
     ClientCapabilities,
     ContentToolCallContent,
     Cost,
@@ -241,6 +243,15 @@ class FakeAcpAgent:
             if isinstance(update, CurrentModeUpdate):
                 self._modes[session_id] = update.current_mode_id
             await self._send(session_id, update, keep=False)
+        # As the real adapters do: state that is not history, after it.
+        await self._send(
+            session_id,
+            AvailableCommandsUpdate(
+                session_update="available_commands_update",
+                available_commands=[AvailableCommand(name="plan", description="Plan")],
+            ),
+            keep=False,
+        )
         return LoadSessionResponse(modes=self._mode_state(session_id))
 
     async def set_session_mode(
@@ -638,6 +649,8 @@ class FakeTui:
             self._show(f"{rows} {cols}\r\n")
         elif text.startswith("/echo "):
             self._show(text[len("/echo ") :] + "\r\n")
+        elif text == "/term":
+            self._show(f"term={os.environ.get('TERM', '')}\r\n")
         elif text:
             try:
                 await self.agent.prompt(self.session_id, [_text(text)])

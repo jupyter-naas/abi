@@ -83,6 +83,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.terminal_nats_strea
     NatsTerminalStream,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    TERMINAL_CALL_SECONDS,
     AgentSessionError,
     AgentSessions,
     Answer,
@@ -160,11 +161,17 @@ class _AgentSessionRPC(NatsRPCClient):
         session_id: str | None,
         *,
         raise_error: Callable[[str, str, str | None], None] = raise_for_error,
+        timeout_seconds: float | None = None,
     ) -> Any:
-        request.context.CopyFrom(self._context())
+        """``timeout_seconds``: this call's deadline (a long operation), or
+        the client's."""
+        request.context.CopyFrom(self._context(timeout_seconds))
         try:
             response = self._call(
-                f"{SUBJECT_PREFIX}.{operation}", request, response_cls
+                f"{SUBJECT_PREFIX}.{operation}",
+                request,
+                response_cls,
+                timeout_seconds=timeout_seconds,
             )
         except NoRespondersError:
             raise ServiceNotRunningError("No engine serves agent sessions") from None
@@ -359,13 +366,26 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
     # -- terminal takeover ---------------------------------------------------------
 
     def take_over(self, session_id: str, *, cancel_turn: bool = False) -> Session:
+        # Longer than the engine's own bound (``TERMINAL_TIMEOUT``).
         request = pb.TakeOverRequest(session_id=session_id, cancel_turn=cancel_turn)
-        response = self._rpc.call("take_over", request, pb.TakeOverResponse, session_id)
+        response = self._rpc.call(
+            "take_over",
+            request,
+            pb.TakeOverResponse,
+            session_id,
+            timeout_seconds=TERMINAL_CALL_SECONDS,
+        )
         return pb_to_session(response.session)
 
     def give_back(self, session_id: str) -> Session:
         request = pb.GiveBackRequest(session_id=session_id)
-        response = self._rpc.call("give_back", request, pb.GiveBackResponse, session_id)
+        response = self._rpc.call(
+            "give_back",
+            request,
+            pb.GiveBackResponse,
+            session_id,
+            timeout_seconds=TERMINAL_CALL_SECONDS,
+        )
         return pb_to_session(response.session)
 
     def attach_terminal(

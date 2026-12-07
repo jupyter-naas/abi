@@ -468,15 +468,18 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
             container=spec.container,
             trace_id=current_call_context().trace_id,
         )
+        env = dict(spec.env)
         on_pty = {}
         if terminal is not None:
-            # ``ExecSandboxInteractive`` with a PTY of that size.
+            # ``ExecSandboxInteractive`` with a PTY of that size; a TUI needs
+            # a terminal type (the program's ``terminal_env`` may set one).
             on_pty = {"tty": True, "cols": terminal.cols, "rows": terminal.rows}
+            env.setdefault("TERM", "xterm-256color")
         with use_call_context(context):
             process = await service.open_process(
                 workspace_id=environment,
                 argv=[spec.command, *spec.args],
-                env=dict(spec.env),
+                env=env,
                 workdir=workdir,
                 **on_pty,
             )

@@ -10,7 +10,9 @@ error text.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,6 +46,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TakeoverUnsupportedError,
     TerminalEnded,
     TerminalStatus,
+    TerminalTimeoutError,
     TurnRunningError,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
@@ -182,8 +185,8 @@ def test_a_takeover_from_idle_then_a_give_back_imports_the_tui_s_turns(service):
     taken = service.take_over(session.id)
     assert taken.state == SessionState.TAKEN_OVER
     assert taken.lease is not None and taken.lease.holder == session.owner
-    # The mode it was set to, the prompt and the answer.
-    assert taken.import_mark is not None and taken.import_mark.count == 3
+    # The prompt and the answer: the mode and the commands are not history.
+    assert taken.import_mark is not None and taken.import_mark.count == 2
     assert taken.import_mark.digest and taken.import_mark.reason is None
     assert taken.mcp_key is None and taken.runner == "engine-1"
     takeover = of_kind(service, session.id, EventKind.TAKEOVER)[-1]
@@ -229,7 +232,7 @@ def test_a_takeover_from_idle_then_a_give_back_imports_the_tui_s_turns(service):
         "reason": "button",
         "by": session.owner,
         "import": "done",
-        "count": 8,
+        "count": 6,  # the events written
     }
     assert later[-1].data["state"] == "idle"
 
@@ -342,7 +345,8 @@ def test_prompts_and_a_second_takeover_are_refused_while_taken_over(service):
     assert refused.value.code == "TAKEN_OVER" and refused.value.status == 409
     with pytest.raises(TakenOverError):
         service.take_over(session.id)
-    assert service.resume(session.id) == SessionState.TAKEN_OVER
+    with pytest.raises(TakenOverError):
+        service.resume(session.id)  # as with no TUI on this engine
     assert service.cancel(session.id) is False
     service.give_back(session.id)
     with pytest.raises(NotTakenOverError):
@@ -541,6 +545,98 @@ def test_a_close_while_taken_over(service):
     }
 
 
+def _exit_during_end(service, session_id: str) -> list[str]:
+    """The TUI exits while a close or an engine stop ends its hub: the hub's
+    ``on_exit`` runs in that ``end``, then the end goes on. The reasons of
+    the ends."""
+    hub = service.runner._lives[session_id].tui
+    real_end = hub.end
+    reasons: list[str] = []
+
+    async def end(reason: str) -> None:
+        reasons.append(reason)
+        if len(reasons) == 1:
+            hub._on_exit()  # the PTY's output ended now
+            for _ in range(5):
+                await asyncio.sleep(0)  # the exit's give-back runs
+        await real_end(reason)
+
+    hub.end = end
+    return reasons
+
+
+def test_the_tui_exits_during_a_close(service):
+    session = with_a_turn(service)
+    service.take_over(session.id)
+    reasons = _exit_during_end(service, session.id)
+    closed = service.close(session.id)
+    assert reasons[0] == "close"
+    assert closed.state == SessionState.CLOSED
+    wait_for(lambda: session.id not in service.runner._lives)
+    time.sleep(0.2)
+    assert session.id not in service.runner._lives  # no live entry stays
+    assert [
+        e.data["reason"] for e in of_kind(service, session.id, EventKind.GIVE_BACK)
+    ] == ["close"]
+    given = [a for a in service.audit if isinstance(a, AgentSessionGivenBack)]
+    assert [a.reason for a in given] == ["close"]
+
+
+def test_the_tui_exits_during_an_engine_stop(shared):
+    first = engine(shared)
+    first.start_runner("engine-1")
+    session = with_a_turn(first)
+    first.take_over(session.id)
+    reasons = _exit_during_end(first, session.id)
+    first.stop_runner()
+    assert reasons[0] == "engine_stop"
+    assert first.runner._lives == {}
+    stopped = first.store.get_session(session.id)
+    assert stopped.state == SessionState.STOPPED and stopped.lease is None
+    assert stopped.import_mark is not None
+    assert stopped.import_mark.reason == "engine_stop"
+
+
+def test_a_close_while_the_tui_s_exit_gives_the_agent_back(service):
+    """A close in the give-back window (the lease ended, no agent yet): the
+    give-back's reason stays, audited once; no live entry stays."""
+    session = with_a_turn(service)
+    service.take_over(session.id)
+    live = service.runner._lives[session.id]
+    hub = live.tui
+    real_end = hub.end
+    entered, release = threading.Event(), threading.Event()
+
+    async def end(reason: str) -> None:
+        entered.set()
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        await real_end(reason)
+
+    hub.end = end
+    service.runner._loop.call_soon_threadsafe(hub._on_exit)
+    assert entered.wait(TIMEOUT)
+    assert service.runner._lives[session.id] is not live  # the new live session
+    closing = threading.Thread(target=lambda: service.close(session.id))
+    closing.start()
+    time.sleep(0.2)  # the close waits for the give-back
+    release.set()
+    closing.join(TIMEOUT)
+    assert not closing.is_alive()
+    closed = service.store.get_session(session.id)
+    assert closed.state == SessionState.CLOSED
+    assert closed.lease is None and closed.import_mark is None
+    wait_for(lambda: session.id not in service.runner._lives)
+    assert of_kind(service, session.id, EventKind.GIVE_BACK)[-1].data == {
+        "reason": "tui_exit",
+        "by": session.owner,
+        "import": "none",
+        "count": 0,
+    }
+    given = [a for a in service.audit if isinstance(a, AgentSessionGivenBack)]
+    assert [a.reason for a in given] == ["tui_exit"]
+
+
 def test_a_close_with_an_import_that_waits(shared):
     first = engine(shared)
     first.start_runner("engine-1")
@@ -666,3 +762,221 @@ def test_no_terminal_byte_is_kept_anywhere(service, shared):
         assert all(marker not in line for line in lines)
     finally:
         logger.remove(sink)
+
+
+# -- slow calls, a lost mark, the import's events, a tab's waits ---------------------
+
+
+def _slowed(runner: Any, name: str, seconds: float) -> None:
+    """``runner.<name>`` waits ``seconds`` first."""
+    real = getattr(runner, name)
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(seconds)
+        return await real(*args, **kwargs)
+
+    setattr(runner, name, slow)
+
+
+def test_a_slow_takeover_answers_terminal_timeout_and_goes_on(service, monkeypatch):
+    from naas_abi_core.services.agent_session import AgentSessionRunner as runner
+
+    monkeypatch.setattr(runner, "TERMINAL_ENGINE_SECONDS", 0.3)
+    session = with_a_turn(service)
+    _slowed(service.runner, "_replay", 1.0)
+    with pytest.raises(TerminalTimeoutError, match="goes on") as late:
+        service.take_over(session.id)
+    assert late.value.code == "TERMINAL_TIMEOUT" and late.value.status == 504
+    wait_state(service, session.id, "taken_over")  # it went on
+    monkeypatch.setattr(runner, "TERMINAL_ENGINE_SECONDS", 30.0)
+    service.give_back(session.id)
+    wait_state(service, session.id, "idle")
+
+
+def test_a_slow_give_back_returns_starting(service, monkeypatch):
+    from naas_abi_core.services.agent_session import AgentSessionRunner as runner
+
+    session = with_a_turn(service)
+    service.take_over(session.id)
+    monkeypatch.setattr(runner, "TERMINAL_ENGINE_SECONDS", 0.3)
+    _slowed(service.runner, "_bring_up", 1.0)
+    back = service.give_back(session.id)
+    assert back.state == SessionState.STARTING and back.lease is None
+    wait_state(service, session.id, "idle")
+    # One ``starting`` status: the end of the lease's.
+    starting = [
+        e
+        for e in of_kind(service, session.id, EventKind.STATUS)
+        if e.data["state"] == "starting" and e.data["detail"] == "give back"
+    ]
+    assert len(starting) == 1
+    assert of_kind(service, session.id, EventKind.GIVE_BACK)[-1].data["import"] == (
+        "done"
+    )
+
+
+def test_a_resume_of_a_session_taken_over_on_another_engine(shared):
+    first = engine(shared)
+    first.start_runner("engine-1")
+    second = engine(shared)
+    second.start_runner("engine-2")
+    try:
+        session = with_a_turn(first)
+        first.take_over(session.id)
+        with pytest.raises(TakenOverError):
+            second.resume(session.id)
+        first.give_back(session.id)
+    finally:
+        second.stop_runner()
+        first.stop_runner()
+
+
+def test_a_lost_import_mark_imports_nothing(service):
+    session = with_a_turn(service)
+    service.take_over(session.id)
+    with service.attach_terminal(session.id, cols=80, rows=24) as tab:
+        screen = Reader(tab).until("> ")
+        tab.send(b"typed\r")
+        screen.until("echo: typed")
+    live = service.runner._lives[session.id]
+    wait_for(lambda: live.tui.tab_count == 0 and live.session.lease.browser_at)
+    time.sleep(0.2)  # the tab's lease write is done
+    # Its write was lost: in the store and in the live session.
+    live.session = service.store.put_session(live.session.but(import_mark=None))
+    service.give_back(session.id)
+    wait_state(service, session.id, "idle")
+    assert of_kind(service, session.id, EventKind.GIVE_BACK)[-1].data == {
+        "reason": "button",
+        "by": session.owner,
+        "import": "skipped",
+        "count": 0,
+    }
+    assert not [
+        e for e in events(service, session.id) if e.data.get("source") == "terminal"
+    ]
+
+
+def test_the_import_splits_prompts_and_counts_events(service, monkeypatch):
+    from acp.schema import AgentMessageChunk, TextContentBlock, UserMessageChunk
+
+    written: list[tuple[EventKind, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        service.runner,
+        "_emit",
+        lambda live, kind, data, **changes: written.append((kind, data)),
+    )
+
+    def user(text: str, message_id: str | None = None) -> Any:
+        return UserMessageChunk(
+            session_update="user_message_chunk",
+            content=TextContentBlock(type="text", text=text),
+            message_id=message_id,
+        )
+
+    def agent(text: str) -> Any:
+        return AgentMessageChunk(
+            session_update="agent_message_chunk",
+            content=TextContentBlock(type="text", text=text),
+        )
+
+    updates = [
+        user("one"),
+        user("two"),  # no stored update between two prompts
+        user(""),  # no empty block
+        agent("a"),
+        agent("b"),
+        user("x", "m-1"),
+        user("y", "m-1"),  # the same message
+        user("z", "m-2"),
+    ]
+    count = service.runner._write_imported(None, updates)
+
+    def shown(data: dict[str, Any]) -> Any:
+        if "content" in data:
+            return [block["text"] for block in data["content"]]
+        return data["text"]
+
+    assert [(kind.value, shown(data)) for kind, data in written] == [
+        ("user_message", ["one"]),
+        ("user_message", ["two"]),
+        ("text", "ab"),
+        ("user_message", ["x", "y"]),
+        ("user_message", ["z"]),
+    ]
+    assert all(data["source"] == "terminal" for _kind, data in written)
+    assert count == len(written) == 5  # the events written, not the updates
+
+
+def test_a_tab_that_waits_in_vain_leaves_no_waiter(service):
+    session = with_a_turn(service)
+    service.take_over(session.id)
+    with service.attach_terminal(session.id, cols=80, rows=24) as tab:
+        Reader(tab).until("> ")
+        while tab.receive(timeout=0.2) is not None:
+            pass  # nothing more to read
+
+        async def waits() -> None:
+            for _ in range(3):
+                assert await tab.areceive(timeout=0.01) is None
+            waiting = asyncio.ensure_future(tab.areceive())
+            await asyncio.sleep(0.01)
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+
+        asyncio.run(waits())
+        assert tab._waiters == []
+    service.give_back(session.id)
+
+
+def test_the_mark_counts_history_only():
+    """An adapter's replay adds state that is not history (its commands, the
+    session's title or usage, its mode), at its start or its end, and it
+    changes between two loads: the mark skips it."""
+    from acp.schema import (
+        AgentMessageChunk,
+        AvailableCommand,
+        AvailableCommandsUpdate,
+        CurrentModeUpdate,
+        TextContentBlock,
+        UserMessageChunk,
+    )
+
+    from naas_abi_core.services.agent_session.AgentSessionRunner import (
+        import_mark_of,
+        replay_matches,
+    )
+
+    def said(cls: Any, text: str) -> Any:
+        kind = "user" if cls is UserMessageChunk else "agent"
+        return cls(
+            session_update=f"{kind}_message_chunk",
+            content=TextContentBlock(type="text", text=text),
+        )
+
+    def commands(*names: str) -> Any:
+        return AvailableCommandsUpdate(
+            session_update="available_commands_update",
+            available_commands=[AvailableCommand(name=n, description=n) for n in names],
+        )
+
+    mode = CurrentModeUpdate(session_update="current_mode_update", current_mode_id="m")
+    first = [
+        mode,
+        said(UserMessageChunk, "hi"),
+        said(AgentMessageChunk, "yo"),
+        commands("a"),
+    ]
+    mark = import_mark_of(first)
+    assert mark.count == 2
+    later = [
+        mode,
+        said(UserMessageChunk, "hi"),
+        said(AgentMessageChunk, "yo"),
+        said(UserMessageChunk, "in the tui"),
+        commands("a", "b"),
+    ]
+    assert replay_matches(later, mark)
+    # Update N0 is not the one the mark hashed: another history.
+    changed = [said(UserMessageChunk, "hi"), said(AgentMessageChunk, "other")]
+    assert not replay_matches(changed, mark)

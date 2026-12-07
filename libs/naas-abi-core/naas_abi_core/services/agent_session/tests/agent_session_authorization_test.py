@@ -24,6 +24,9 @@ from naas_abi_core.services.agent_session.adapters.primary.agent_session__primar
 from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
     AgentSessionSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    OfferCheckStaticAdapter,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
     NotTakenOverError,
@@ -542,6 +545,82 @@ def test_over_nats_only_the_owner_takes_over_and_holds_a_terminal(tmp_path):
                 while not tab.ended:
                     tab.receive(timeout=10)
             wait_state(service, session.id, "idle")
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+class _PerCaller(OfferCheckStaticAdapter):
+    """The workspace offers the feature; only the callers in ``users`` may use it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.users: set[str] = set()
+
+    def caller_may_use(self, container: str | None) -> bool:
+        from naas_abi_core.engine.call_context import current_call_context
+
+        caller = current_call_context().on_behalf_of
+        return caller is not None and caller.id in self.users
+
+
+def test_a_caller_kept_from_the_feature_holds_no_terminal_and_gives_back(tmp_path):
+    """Each line in the TUI is a model turn: ``attach_terminal`` checks the
+    caller's use of the feature, as a prompt does. ``give_back`` stays: it
+    gives the agent back."""
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    service = _terminal_world(tmp_path, iam)
+    offers = _PerCaller()
+    service.register_offer_check(offers)
+    try:
+        alice = h.user("alice")
+        _own_sessions(h, alice.id)
+        offers.users.add(alice.id)
+        session = _with_a_tui(service, h, alice)
+        with h.as_(actor="api", on_behalf_of=alice):
+            service.take_over(session.id)
+        offers.users.clear()
+        with h.as_(actor="api", on_behalf_of=alice):
+            with pytest.raises(
+                PermissionDeniedError, match="may not use agent sessions"
+            ):
+                service.attach_terminal(session.id, cols=80, rows=24)
+            assert service.give_back(session.id).state == SessionState.IDLE
+    finally:
+        service.stop_runner()
+
+
+def test_over_nats_a_caller_kept_from_the_feature_holds_no_terminal(tmp_path):
+    with nats_server() as url:
+        iam = contract_iam()
+        h = IAMHarness(iam)
+        iam._register_catalog(NEXUS)
+        ws = h.register("ws-1")
+        service = _terminal_world(tmp_path, iam)
+        offers = _PerCaller()
+        service.register_offer_check(offers)
+        served = Served(service, url)
+        try:
+            client = served.client("api")
+            alice = h.user("alice")
+            _own_sessions(h, alice.id)
+            offers.users.add(alice.id)
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                session = client.start(
+                    workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+                )
+            wait_state(service, session.id, "idle")
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                client.take_over(session.id)
+            offers.users.clear()
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                with pytest.raises(
+                    PermissionDeniedError, match="may not use agent sessions"
+                ):
+                    client.attach_terminal(session.id, cols=80, rows=24)
+                assert service.runner._lives[session.id].tui.tab_count == 0
+                assert client.give_back(session.id).state == SessionState.IDLE
         finally:
             served.stop()
             service.stop_runner()

@@ -38,6 +38,7 @@ import json
 import math
 import re
 import threading
+import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -84,6 +85,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
     SOURCE_TERMINAL,
+    TERMINAL_ENGINE_SECONDS,
     TERMINAL_SESSION_ID,
     AgentConnection,
     AgentInfo,
@@ -122,6 +124,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TakeoverUnsupportedError,
     TerminalLease,
     TerminalSize,
+    TerminalTimeoutError,
     TurnRunningError,
     WaitNotifier,
 )
@@ -250,6 +253,9 @@ class _Live:
     # The detail of the ``starting`` status of a bring-up that loads the
     # session (None: ``resume``).
     bring_up_detail: str | None = None
+    # A give-back's end of lease wrote ``starting`` already: the bring-up
+    # does not write it again.
+    starting_written: bool = False
     # A takeover's live session (``terminal``, from its reservation: a prompt
     # gets ``TAKEN_OVER``), who holds it, and its TUI's hub once it runs.
     terminal: bool = False
@@ -505,19 +511,47 @@ def update_digest(update: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+# The ``count`` of an import mark whose history is not known (its write was
+# lost): no replay matches it, the import is ``skipped``.
+UNKNOWN_HISTORY = -1
+
+
+# The updates of a replay that are history: the turns. An adapter adds state
+# that is not (its commands, the session's title or usage, its mode) and that
+# changes between two loads; the import mark counts the history only.
+HISTORY_UPDATES = (
+    UserMessageChunk,
+    AgentMessageChunk,
+    AgentThoughtChunk,
+    ToolCallStart,
+    ToolCallProgress,
+    AgentPlanUpdate,
+)
+
+
+def history_of(updates: list[Any]) -> list[Any]:
+    """The history updates of a replay, in order (``HISTORY_UPDATES``)."""
+    return [u for u in updates if isinstance(u, HISTORY_UPDATES)]
+
+
 def import_mark_of(updates: list[Any]) -> ImportMark:
-    """The mark of a history as ``session/load`` replayed it."""
+    """The mark of a history as ``session/load`` replayed it (its history
+    updates only)."""
+    history = history_of(updates)
     return ImportMark(
-        count=len(updates), digest=update_digest(updates[-1]) if updates else None
+        count=len(history), digest=update_digest(history[-1]) if history else None
     )
 
 
 def replay_matches(updates: list[Any], mark: ImportMark) -> bool:
     """The replay starts with the history the mark counted: at least
-    ``count`` updates, and update ``count`` has the mark's hash."""
-    if len(updates) < mark.count:
+    ``count`` updates, and update ``count`` has the mark's hash. A mark of an
+    unknown history (``UNKNOWN_HISTORY``) matches none. History updates only
+    (``history_of``)."""
+    history = history_of(updates)
+    if mark.count < 0 or len(history) < mark.count:
         return False
-    return mark.count == 0 or update_digest(updates[mark.count - 1]) == mark.digest
+    return mark.count == 0 or update_digest(history[mark.count - 1]) == mark.digest
 
 
 def _update_events(
@@ -822,9 +856,10 @@ class AcpRunner:
         self._require_loop()
         with self._lock:
             held = self._usable(session.id)
-            if held is not None:
-                return SessionState.TAKEN_OVER if held.terminal else held.session.state
-            if session.state == SessionState.TAKEN_OVER:
+            if held is not None and not held.terminal:
+                return held.session.state
+            # A TUI here (or a takeover that starts), or one elsewhere.
+            if held is not None or session.state == SessionState.TAKEN_OVER:
                 raise TakenOverError(
                     f"The owner of session {session.id} holds its agent in a terminal"
                 )
@@ -927,25 +962,54 @@ class AcpRunner:
             live = self._reserve(session, _current_context())
             live.terminal, live.holder = True, by
         try:
-            return cast(Session, self._call(self._take_over(live, by, cancel_turn)))
+            return cast(
+                Session,
+                self._call(
+                    self._take_over(live, by, cancel_turn),
+                    timeout=TERMINAL_ENGINE_SECONDS,
+                ),
+            )
         except concurrent.futures.CancelledError:
             raise SessionClosedError(
                 f"Session {session.id} closed, or its engine stopped, during the takeover"
+            ) from None
+        except concurrent.futures.TimeoutError:
+            raise TerminalTimeoutError(
+                f"The takeover of session {session.id} did not end in "
+                f"{TERMINAL_ENGINE_SECONDS:g} s: it goes on, read the session"
             ) from None
 
     def give_back(self, session: Session, by: str) -> Session:
         """End the TUI and start the ACP agent again with ``session/load``:
         the TUI's turns are imported. Returns once the agent is up (or its
-        start failed)."""
+        start failed), or ``starting`` when it is not up in
+        ``TERMINAL_ENGINE_SECONDS`` (the events follow). A TUI that did not
+        end in that time: ``TERMINAL_TIMEOUT``."""
         self._require_loop()
         with self._lock:
             live = self._lives.get(session.id)
             if live is None or live.tui is None or live.stopping:
                 raise NotTakenOverError(f"Session {session.id} is not taken over")
-        fresh = self._call(self._end_tui(live, GiveBackReason.BUTTON, by))
+        deadline = time.monotonic() + TERMINAL_ENGINE_SECONDS
+        try:
+            fresh = self._call(
+                self._end_tui(live, GiveBackReason.BUTTON, by),
+                timeout=TERMINAL_ENGINE_SECONDS,
+            )
+        except concurrent.futures.TimeoutError:
+            raise TerminalTimeoutError(
+                f"The terminal of session {session.id} did not end in "
+                f"{TERMINAL_ENGINE_SECONDS:g} s: it goes on, read the session"
+            ) from None
         if fresh is None:
             raise NotTakenOverError(f"Session {session.id} is not taken over")
-        self._call(fresh.up.wait())
+        left = max(0.0, deadline - time.monotonic())
+
+        async def up() -> None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(fresh.up.wait(), left)
+
+        self._call(up(), timeout=left + CLOSE_TIMEOUT)
         return self._fresh(session.id)
 
     def attach_terminal(self, session_id: str, size: TerminalSize) -> TerminalTab:
@@ -1461,15 +1525,17 @@ class AcpRunner:
                 }
                 if placement.get("direct_refused"):
                     extra["direct_refused"] = list(placement["direct_refused"])
-            self._status(
-                live,
-                SessionState.STARTING,
-                (live.bring_up_detail or "resume")
-                if load
-                else (placement or {}).get("detail"),
-                extra=extra,
-                runner=self.instance_id,
-            )
+            if not live.starting_written:
+                self._status(
+                    live,
+                    SessionState.STARTING,
+                    (live.bring_up_detail or "resume")
+                    if load
+                    else (placement or {}).get("detail"),
+                    extra=extra,
+                    runner=self.instance_id,
+                )
+            live.starting_written = False
             # The session's copy of its profile, from its start: a change of
             # the profile does not change it. A session stored before copies
             # resolves it again.
@@ -2420,6 +2486,10 @@ class AcpRunner:
     async def _close_session(self, session: Session, by: str) -> Session:
         with self._lock:
             live = self._lives.get(session.id)
+            if live is not None:
+                # In the same hold: no give-back of its TUI (its exit, a
+                # button) starts a new live session after this.
+                live.stopping = True
         if live is None:
             current = self._fresh(session.id)
             if current.state in FINAL_STATES:
@@ -2476,10 +2546,12 @@ class AcpRunner:
     def _close_lease(self, live: _Live, by: str) -> None:
         """Before a close: a TUI's lease ends (``give_back``, reason
         ``close``, nothing imported), and so does an import that waits (its
-        own reason). A takeover that did not finish leaves no event."""
+        own reason and ``by``: a give-back that ended the lease already, or an
+        engine stop). The session is taken over only while it has a lease. A
+        takeover that did not finish leaves no event."""
         session = live.session
         mark = session.import_mark
-        taken = session.state == SessionState.TAKEN_OVER
+        taken = session.state == SessionState.TAKEN_OVER and session.lease is not None
         if taken or (mark is not None and mark.reason is not None):
             self._emit(
                 live,
@@ -2560,6 +2632,8 @@ class AcpRunner:
     async def _interrupt_all(self, detail: str) -> None:
         with self._lock:
             lives = list(self._lives.values())
+            for live in lives:
+                live.stopping = True  # no give-back starts a new live session
         await asyncio.gather(*(self._interrupt(live, detail) for live in lives))
 
         # An agent that still opens has no live session to stop it: stop it here.
@@ -3196,33 +3270,59 @@ class AcpRunner:
             fresh.bring_up_detail = "give back"
             if self._lives.get(live.session.id) is live:
                 self._lives[live.session.id] = fresh
+        submitted = False
         try:
-            await live.tui.end(reason.value)
-            await self._halt(live)
-            self._end_lease(live, reason, by)
-        except _Fenced:
-            pass
-        except Exception as exc:  # noqa: BLE001 - the bring-up still runs
-            logger.warning(
-                f"agent_session {live.session.id}: the end of its terminal lease "
-                f"was not written ({type(exc).__name__})"
-            )
+            try:
+                await live.tui.end(reason.value)
+                await self._halt(live)
+                fresh.starting_written = self._end_lease(live, reason, by)
+            except _Fenced:
+                pass
+            except Exception as exc:  # noqa: BLE001 - the bring-up still runs
+                logger.warning(
+                    f"agent_session {live.session.id}: the end of its terminal "
+                    f"lease was not written ({type(exc).__name__})"
+                )
+            finally:
+                self._forget(live)
+            with self._lock:
+                # A close or an engine stop that holds ``fresh`` stops it: no
+                # bring-up then.
+                submitted = not fresh.stopping
+            if submitted:
+                self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
         finally:
-            self._forget(live)
-        self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
-        return fresh
+            if not submitted:
+                # Cancelled (a close or an engine stop halted ``live``), or
+                # stopped: ``fresh`` never stays in the live sessions.
+                self._forget(fresh)
+        return fresh if submitted else None
 
-    def _end_lease(self, live: _Live, reason: GiveBackReason, by: str) -> None:
-        """No lease any more; the import mark says how it ended (the next
-        ``session/load`` imports and writes ``give_back``). Audited."""
+    def _end_lease(self, live: _Live, reason: GiveBackReason, by: str) -> bool:
+        """No lease any more, and the state is ``starting`` (the agent of the
+        give-back); the import mark says how it ended (the next
+        ``session/load`` imports and writes ``give_back``). Audited. True when
+        it wrote."""
+        written = False
         if not live.fenced and live.session.state not in FINAL_STATES:
-            mark = live.session.import_mark or ImportMark(count=0)
-            self._save(
+            mark = live.session.import_mark
+            if mark is None:  # its write was lost: no replay matches it
+                logger.info(
+                    f"agent_session {live.session.id}: no import mark: the "
+                    "terminal's turns will not be imported"
+                )
+                mark = ImportMark(count=UNKNOWN_HISTORY)
+            self._status(
                 live,
+                SessionState.STARTING,
+                "give back",
+                runner=self.instance_id,
                 lease=None,
                 import_mark=replace(mark, reason=reason.value, by=by),
             )
+            written = True
         self._audit_terminal("given_back", live, reason=reason.value, by=by)
+        return written
 
     def _lease_end(
         self, live: _Live, reason: GiveBackReason, by: str
@@ -3252,12 +3352,13 @@ class AcpRunner:
         matched = replay_matches(updates, mark)
         count = 0
         if matched:
-            count = self._write_imported(live, updates[mark.count :])
+            count = self._write_imported(live, history_of(updates)[mark.count :])
         else:
             logger.info(
-                f"agent_session {live.session.id}: the replay ({len(updates)} "
-                f"updates) does not match the import mark ({mark.count}): the "
-                "terminal's turns are not imported"
+                f"agent_session {live.session.id}: the replay "
+                f"({len(history_of(updates))} history updates) does not match "
+                f"the import mark ({mark.count}): the terminal's turns are not "
+                "imported"
             )
         self._emit(
             live,
@@ -3275,21 +3376,28 @@ class AcpRunner:
 
     def _write_imported(self, live: _Live, updates: list[Any]) -> int:
         """Write a TUI's updates as events with ``source: terminal`` and no
-        turn: user messages, merged text, tool calls, diffs, plans, usage,
-        modes. The number of updates read."""
+        turn (history updates only): user messages, merged text, tool calls,
+        diffs, plans. A user message ends where another starts: a new ACP
+        ``messageId``, or, with no ids, a second text block (a TUI prompt is
+        one). The number of events written."""
         source = {"source": SOURCE_TERMINAL}
         text: tuple[str, str] | None = None
         user: list[dict[str, Any]] = []
+        user_id: str | None = None
+        written = 0
+
+        def emit(kind: EventKind, data: dict[str, Any], **changes: Any) -> None:
+            nonlocal written
+            self._emit(live, kind, {**data, **source}, **changes)
+            written += 1
 
         def flush() -> None:
-            nonlocal text, user
+            nonlocal text, user, user_id
             if text is not None and text[1]:
-                self._emit(
-                    live, EventKind.TEXT, {"role": text[0], "text": text[1], **source}
-                )
+                emit(EventKind.TEXT, {"role": text[0], "text": text[1]})
             if user:
-                self._emit(live, EventKind.USER_MESSAGE, {"content": user, **source})
-            text, user = None, []
+                emit(EventKind.USER_MESSAGE, {"content": user})
+            text, user, user_id = None, [], None
 
         for update in updates:
             if isinstance(update, AgentMessageChunk | AgentThoughtChunk):
@@ -3303,17 +3411,23 @@ class AcpRunner:
                 if len(text[1].encode()) >= self.settings.text_merge_bytes:
                     flush()
             elif isinstance(update, UserMessageChunk):
-                if text is not None:
-                    flush()
                 piece = _text_of(update.content)
-                if piece is not None:
-                    user.append({"type": "text", "text": piece})
+                if not piece:
+                    continue
+                message_id = update.message_id
+                # The same ``messageId`` goes on; no id: a second text block.
+                if text is not None or (
+                    user and (message_id is None or message_id != user_id)
+                ):
+                    flush()
+                user.append({"type": "text", "text": piece})
+                user_id = message_id
             else:
                 flush()
                 for kind, data, changes in _update_events(update):
-                    self._emit(live, kind, {**data, **source}, **changes)
+                    emit(kind, data, **changes)
         flush()
-        return len(updates)
+        return written
 
     # -- the hub's callbacks (loop thread) --
 

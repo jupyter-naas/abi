@@ -146,9 +146,9 @@ import of the TUI's turns. Neither holds a terminal byte.
 | `list_profiles(workspace_id)`, `get_profile(id, workspace_id)` | The built-in and workspace profiles the caller may list (`ProfileView`: the profile, `usable`, `model_offered`). |
 | `create_profile(id, spec, workspace_id)`, `update_profile(id, spec, workspace_id, version?)`, `delete_profile(id, workspace_id, version?)` | A workspace's own profiles (a workspace admin), with compare-and-set on `version`. A built-in profile is read-only. |
 | `mcp_session(resource)` | For ABI's MCP route, in process: the live session a session key is bound to (the `resource` of the verified key or token). It must be the session's **current** key; else `MCP_KEY_REFUSED` (401). See [ABI's tools](#abis-tools-mcp-and-the-session-key). |
-| `take_over(session, cancel_turn?)` | The owner runs the agent's own TUI on a PTY, in the same sandbox and on the same ACP session; state `taken_over`. A running turn refuses (`TURN_RUNNING`) unless `cancel_turn`. See [Terminal takeover](#terminal-takeover). |
-| `give_back(session)` | Stops the TUI, starts the agent again with `session/load`, and imports the TUI's turns as events (`source: terminal`). Not taken over: `NOT_TAKEN_OVER`. |
-| `attach_terminal(session, cols, rows)` | One browser tab on the TUI (`TerminalStream`): the output, the status, input from the writer only. Not taken over: `NOT_TAKEN_OVER`. |
+| `take_over(session, cancel_turn?)` | The owner runs the agent's own TUI on a PTY, in the same sandbox and on the same ACP session; returns the session `taken_over`. A running turn refuses (`TURN_RUNNING`) unless `cancel_turn`. Not done in 90 s: `TERMINAL_TIMEOUT` (it goes on). See [Terminal takeover](#terminal-takeover). |
+| `give_back(session)` | Stops the TUI, starts the agent again with `session/load`, and imports the TUI's turns as events (`source: terminal`). Returns the session once the agent is up, or `starting` when it is not up 90 s after the call (the events follow). Not taken over: `NOT_TAKEN_OVER`. |
+| `attach_terminal(session, cols, rows)` | One browser tab on the TUI (`TerminalStream`): the output, the status, input from the writer only. Checks the caller's use of the feature, as a prompt does. Not taken over: `NOT_TAKEN_OVER`. |
 | `ask(session, message, choices?)` | The MCP tool `ask`: checks `AskUser` (the owner only), writes a `question` event and opens its wait, as `elicitation/create` does; returns the request id at once. Only during a turn (`NO_TURN`). The owner answers with `answer`. |
 
 Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
@@ -164,7 +164,9 @@ with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
 current one), `TAKEN_OVER` 409 (a prompt, a resume or a second takeover of a
 taken-over session), `TAKEOVER_UNSUPPORTED` 409 (no TUI in the profile's
 program, an agent that cannot load its session, a session on a machine),
-`NOT_TAKEN_OVER` 409, and
+`NOT_TAKEN_OVER` 409, `TERMINAL_TIMEOUT` 504 (a takeover or a give-back that
+the engine did not end in `TERMINAL_ENGINE_SECONDS`, 90: it goes on, read the
+session), and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
 session but cannot act on it gets `PermissionDeniedError` (403). On a
 machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409,
@@ -508,29 +510,51 @@ profile's program has one. Check the flags live for each CLI version.
    turn ends `cancelled`.
 3. The agent process stops. A short `session/load` (no MCP server) counts
    the history (`import_mark`: the count and the sha256 of the canonical
-   JSON of the last update), written with `if_version`.
+   JSON of the last update), written with `if_version`. History updates
+   only: user and agent messages, thoughts, tool calls and plans. The state
+   that an adapter adds to a replay (its commands, the session's title and
+   usage, the mode) is not history, and it changes between two loads.
 4. The TUI starts on a PTY (80×24 until a tab sets its size). The live-agent
    limit counts it.
 5. Status `taken_over` (detail `taken over by <principal>`), the `lease`,
    then the `takeover` event and the audit event.
+
+**How long.** Steps 2 to 4 stop an agent and start two processes in its
+sandbox; a give-back stops the TUI and starts the agent. The engine works on
+a `take_over` or a `give_back` call for at most `TERMINAL_ENGINE_SECONDS`
+(90), then answers `TERMINAL_TIMEOUT` while the work goes on: read the
+session, or follow its events. The clients (the core NATS client, the SDK)
+wait `TERMINAL_CALL_SECONDS` (120) for these two calls, more than their
+default deadline, so that the engine's answer comes first. A `give_back`
+returns once the agent is up, or the session `starting` at the end of the 90
+s.
 
 **The lease ends** with a **give-back** (`button`), the **TUI's exit**
 (`tui_exit`), **no browser tab** for `no_browser_seconds` (600; counted from
 the last time a tab came or left, checked with the idle check), an **engine
 stop** or a **crash** of the engine (`engine_stop`), a **close** (`close`),
 or a TUI that cannot go on (`error`). At each end the TUI stops (and every
-process it started).
+process it started). A give-back (or the TUI's exit, or no browser) writes
+the end of the lease and status `starting` (detail `give back`) in one
+write; the session is taken over only while it has a lease. A close, or an
+engine stop, that comes while the TUI exits by itself wins: no new agent
+starts after it.
 
 **The import.** After a give-back (or the TUI's exit, or no browser), the
 agent starts again with `session/load`. The runner keeps the replayed
-updates; when update N0 (the mark's count) has the mark's digest, the
-updates after it are the TUI's turns: they become events with `source:
+history updates; when history update N0 (the mark's count) has the mark's
+digest, the history updates after it are the TUI's turns: they become events with `source:
 "terminal"` (`done`). Else nothing is imported (`skipped`, logged): the
-history changed in a way the mark does not know. Then the `give_back` event
-(`reason`, `by`, `import`, `count`), and the mark goes. After an engine stop
-or a crash, the mark stays with its reason, and the next start of the agent
-(a resume, a prompt, a takeover) imports first. A close with a pending mark
-writes `give_back` with `import: none`.
+history changed in a way the mark does not know, or the mark's write was
+lost. Then the `give_back` event (`reason`, `by`, `import`, `count`: the
+events written), and the mark goes. Text chunks merge as a turn's do; a user
+message ends where another starts (a new ACP `messageId`, or, with no ids, a
+second text block: a TUI prompt is one); empty blocks are dropped. After an
+engine stop or a crash, the mark stays with its reason, and the next start of
+the agent (a resume, a prompt, a takeover) imports first. A close with a
+pending mark (an engine stop's, or a give-back's whose agent is not up yet)
+writes `give_back` with the mark's reason and `by`, and `import: none`; the
+lease's end was audited already.
 
 **The terminal stream** (`TerminalHub`, `terminal.py`). One PTY, many tabs:
 
@@ -649,8 +673,9 @@ session's container, never a request field):
   `single_user_development: true`, turns it off.
 - **The caller's own use of the feature** (`OfferCheck.caller_may_use`, in
   the caller's call): a level or a Deny can keep a person from the feature
-  that the workspace offers. A start, a resume, a prompt and an answer ask it,
-  whoever calls the service (a route, a work run, a call over NATS), with the
+  that the workspace offers. A start, a resume, a prompt, an answer, a
+  takeover and a terminal tab (each line in the TUI is a model turn) ask it;
+  a give-back does not (it gives the agent back). It is asked whoever calls the service (a route, a work run, a call over NATS), with the
   session's container; a refusal is a `PermissionDeniedError` ("You may not
   use agent sessions in this workspace"), and nothing is done. A check that
   cannot be made refuses. The runner's own checks (at a resume and at each
@@ -1284,7 +1309,8 @@ points to `programs:`: declare the program there, then set the profile's
 `python -m naas_abi_core.services.agent_session.testing.fake_acp_agent
 [--state-dir DIR]` (default `$FAKE_ACP_STATE_DIR`, else `.fake_acp_agent`).
 It keeps each session's history in `DIR`, so `session/load` works after a
-restart (`loadSession: true`). It declares `loadSession` and HTTP MCP
+restart (`loadSession: true`); a load replays it, then sends its commands
+(`available_commands_update`, not history), as the real adapters do. It declares `loadSession` and HTTP MCP
 servers; its environment can take them away: `FAKE_ACP_NO_LOAD=1`,
 `FAKE_ACP_NO_HTTP_MCP=1` (a profile's `env`). Words in the prompt choose what it does: `text`,
 `tool`, `diff`, `plan`, `permission`, `question` (only with form elicitation),
@@ -1300,7 +1326,7 @@ it as a coroutine (`serve`).
 **TUI mode** (`--tui SESSION_ID`): the fake agent's own TUI on a terminal,
 on the same ACP session (its history must exist). Each line is a prompt: it
 goes through the agent, so the turn is in the history, and its answer is
-shown. Commands: `/size` shows `rows cols`; `/echo TEXT` shows the text and
+shown. Commands: `/size` shows `rows cols`; `/term` shows `term=<TERM>` (each transport sets `xterm-256color` unless the program does); `/echo TEXT` shows the text and
 records nothing; `/exit [n]` exits. A resize (`SIGWINCH`) shows
 `[redraw rows cols]`. On the in-memory transport it runs in process
 (`serve_tui`) and echoes its input as a terminal does.
