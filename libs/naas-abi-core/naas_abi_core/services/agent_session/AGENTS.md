@@ -679,6 +679,11 @@ its attributes and its resource's add `ocsf.metadata.uid` and
 | Other classes (0, 1007, 2004, 4007, 6002) | always (a Detection Finding comes with its denial, which is kept) | dropped |
 | OpenShell's gap record (`openshell.ocsf.gap`) | records lost by the gateway | `sandbox.audit.gap` (by the engine, once for each gap) |
 
+Draft approval and rejection (`ApproveDraftChunk`, `RejectDraftChunk`, ...)
+are gateway API calls: by ABI's identity they are dropped (ABI records the
+approval with the person), by another identity they are kept as
+`sandbox.gateway.change_outside_abi`, with the `operation`.
+
 ABI's identity: the subject (CN) of the coding environment's OpenShell
 client certificate (`SandboxPolicyWriter.gateway_identities`), and the
 configured `abi_identities`. With none known, a warning says that ABI's own

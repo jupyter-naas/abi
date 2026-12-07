@@ -85,6 +85,16 @@ def decide(data: dict) -> OcsfRecords.Decision:
             "",
         ),
         (
+            samples.api_call("operator-2", operation="RejectDraftChunk"),
+            GATEWAY_CHANGE,
+            "",
+        ),
+        (
+            samples.api_call(ABI, operation="ApproveDraftChunk"),
+            None,
+            ABI_IDENTITY,
+        ),
+        (
             samples.api_call(
                 "operator-2", status_id=0, status_detail="unknown:cancelled"
             ),
