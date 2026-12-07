@@ -619,6 +619,7 @@ class FakeTui:
     ) -> None:
         self.session_id = session_id
         self._show, self._size = show, size
+        self._env = os.environ if env is None else env
         self.agent = FakeAcpAgent(state_dir, in_process=in_process, env=env)
         self.agent.client = cast(Any, _TerminalClient(show))
 
@@ -650,7 +651,7 @@ class FakeTui:
         elif text.startswith("/echo "):
             self._show(text[len("/echo ") :] + "\r\n")
         elif text == "/term":
-            self._show(f"term={os.environ.get('TERM', '')}\r\n")
+            self._show(f"term={self._env.get('TERM', '')}\r\n")
         elif text:
             try:
                 await self.agent.prompt(self.session_id, [_text(text)])

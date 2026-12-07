@@ -186,7 +186,9 @@ def fake_agent(state_root: str) -> AgentFactory:
 
         state = Path(state_root) / (spec.owner or "-") / (spec.session_id or "-")
         if end.terminal is not None:
-            await serve_tui(end, state_dir=str(state), args=spec.args, env=spec.env)
+            # A TUI has a terminal type, as on the other transports.
+            env = {"TERM": "xterm-256color", **spec.env}
+            await serve_tui(end, state_dir=str(state), args=spec.args, env=env)
             return
         await serve(end, state_dir=str(state), in_process=True, env=dict(spec.env))
 
