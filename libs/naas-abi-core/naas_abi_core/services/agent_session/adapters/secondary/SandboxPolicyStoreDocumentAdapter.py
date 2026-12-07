@@ -5,7 +5,8 @@ as the service (``own_storage``). Collection ``sandbox_policies``: one
 document per container, id = the container's path, written with
 ``if_version`` (compare-and-set; 0: create-only). Collection
 ``sandbox_policy_failures``: one create-only document per sandbox and policy
-hash whose write failed, so a failure is recorded once.
+hash whose write failed, so a failure is recorded once; the reconcile run
+deletes those of the sandboxes that are gone (``forget_failures``).
 """
 
 from __future__ import annotations
@@ -93,3 +94,19 @@ class SandboxPolicyStoreDocumentAdapter(SandboxPolicyStore):
         except VersionConflict:
             return False
         return True
+
+    def forget_failures(self, live: set[str]) -> int:
+        store = self._store()
+        gone = [
+            (document.id, document.version)
+            for document in store.iterate(FAILURES)
+            if document.data.get("sandbox") not in live
+        ]
+        forgotten = 0
+        for id, version in gone:
+            try:
+                store.delete(FAILURES, id, if_version=version)
+            except (DocumentNotFound, VersionConflict):
+                continue  # forgotten meanwhile by another run
+            forgotten += 1
+        return forgotten

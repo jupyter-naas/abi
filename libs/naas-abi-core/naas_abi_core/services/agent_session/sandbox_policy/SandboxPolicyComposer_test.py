@@ -146,6 +146,42 @@ def test_a_block_removes_a_platform_rule_but_never_abi_own():
     assert [i.rule.name for i in policy.inactive] == ["abi_egress_0"]
 
 
+def test_a_block_matches_a_platform_host_with_capital_letters():
+    base = PolicyBase(
+        rules=(
+            PolicyRule(
+                name="abi_egress_0",
+                host="API.GitHub.com",
+                port=443,
+                binaries=("/usr/bin/curl",),
+                source=SOURCE_PLATFORM,
+            ),
+            PolicyRule(
+                name="abi_egress_1",
+                host="Files.Example.Net",
+                port=443,
+                binaries=("/usr/bin/curl",),
+                source=SOURCE_PLATFORM,
+            ),
+        )
+    )
+    policy = compose(
+        base,
+        [
+            doc(
+                ORG,
+                blocked=(HostPattern("api.github.com"), HostPattern("*.example.net")),
+            )
+        ],
+    )
+    assert policy.rules == ()
+    assert sorted(i.rule.name for i in policy.inactive) == [
+        "abi_egress_0",
+        "abi_egress_1",
+    ]
+    assert all(i.reason == BLOCKED for i in policy.inactive)
+
+
 def test_port_matching():
     documents = [
         doc(
@@ -209,6 +245,12 @@ def test_the_boundary_leaves_out_what_is_outside():
     outside = {i.rule.host: i for i in policy.inactive}
     assert outside["x.test"].reason == OUTSIDE_BOUNDARY
     assert "may_allow: *.example.com" in outside["x.test"].detail
+
+
+def test_the_boundary_holds_a_grant_with_capital_letters():
+    floor = doc(ORG, may_allow=(HostPattern("*.example.com"),))
+    policy = compose(BASE, [floor], grants=[AllowedHost("Docs.Example.com")])
+    assert policy.inactive == ()
 
 
 def test_an_empty_boundary_holds_everything():

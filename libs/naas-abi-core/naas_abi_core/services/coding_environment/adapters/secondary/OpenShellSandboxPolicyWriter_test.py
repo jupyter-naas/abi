@@ -31,6 +31,9 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
     _adapter,
     _request,
 )
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    ProvisionFailedError,
+)
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_sdk.openshell.client import OpenShellError
 from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
@@ -115,6 +118,43 @@ def test_a_new_sandbox_gets_its_composed_policy_and_project_label(setup):
     assert sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] == (
         setup.policies.effective(PROJECT).policy.hash
     )
+
+
+def test_a_sandbox_of_one_project_is_never_taken_again_in_another(setup):
+    """The same owner and name in project A, in project B and at workspace
+    level: three sandboxes, each with its own policy. Project B's block
+    applies, and project A's allowed host stays out of B."""
+    other = WS_1 + "/work:project/p-2"
+    setup.save(PROJECT, allowed=(AllowedHost("a-only.example.org"),))
+    setup.save(WS_1, allowed=(AllowedHost("ws.example.org"),))
+    setup.save(
+        other,
+        blocked=(HostPattern("a-only.example.org"), HostPattern("ws.example.org")),
+    )
+    in_a = setup.provision("dev", project="p-1")
+    assert setup.adapter.find_sandbox(_request("dev", project="p-2")) is None
+    assert setup.adapter.find_sandbox(_request("dev")) is None
+    assert setup.adapter.find_sandbox(_request("dev", project="p-1")).id == in_a
+    in_b = setup.provision("dev", project="p-2")
+    at_workspace = setup.provision("dev")
+    assert len({in_a, in_b, at_workspace}) == 3
+    assert {"a-only.example.org", "ws.example.org"} <= setup.hosts(in_a)
+    assert "a-only.example.org" not in setup.hosts(in_b)
+    assert "ws.example.org" not in setup.hosts(in_b)
+    assert setup.sandbox(in_b).metadata.annotations[ANNOTATION_PROJECT] == "p-2"
+    assert "a-only.example.org" not in setup.hosts(at_workspace)
+    assert setup.adapter.find_sandbox(_request("dev", project="p-2")).id == in_b
+
+
+def test_a_store_error_at_create_is_a_provision_error(setup):
+    class Broken(SandboxPolicyStoreInMemoryAdapter):
+        def get(self, container):
+            raise OSError("the document store is down")
+
+    setup.policies.store = Broken()
+    with pytest.raises(ProvisionFailedError, match="not composed"):
+        setup.provision("dev")
+    assert setup.state.sandboxes == {}
 
 
 def test_a_save_reaches_the_live_sandboxes_of_its_container(setup):

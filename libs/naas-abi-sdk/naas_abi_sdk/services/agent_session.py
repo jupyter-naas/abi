@@ -63,11 +63,13 @@ Content = str | list[dict[str, Any]]
 @dataclass
 class SandboxPolicyUpdate:
     """A saved sandbox policy, and the live sandboxes whose policy was written
-    (``sandboxes_failed``: the engine's reconcile job writes them later)."""
+    (``sandboxes_failed``: the engine's reconcile job writes them later;
+    ``sandboxes_pending``: still being written when the answer went)."""
 
     policy: SandboxPolicyDocument
     sandboxes_updated: int = 0
     sandboxes_failed: int = 0
+    sandboxes_pending: int = 0
 
 
 class FollowUnreadable(ServiceError):
@@ -321,6 +323,7 @@ class AgentSessionService:
             policy=decode(response.policy),
             sandboxes_updated=response.sandboxes_updated,
             sandboxes_failed=response.sandboxes_failed,
+            sandboxes_pending=response.sandboxes_pending,
         )
 
     async def effective_sandbox_policy(self) -> EffectiveSandboxPolicy:

@@ -172,8 +172,12 @@ coding_environment_adapter:
   `find_user` return the principal id (no accounts in the gateway);
   `get_access` raises `NotImplementedError` (no editor URL).
 - **A second provision** of the same name, by the same owner, in the same ABI
-  workspace, gives the existing sandbox (`find_sandbox`), started if it was
-  stopped. A sandbox of another workspace is never adopted. The existing
+  workspace and work project, gives the existing sandbox (`find_sandbox`),
+  started if it was stopped. A sandbox of another workspace, or of another
+  project (or none), is never adopted: the project is part of the sandbox's
+  name when the request names one, and `find_sandbox` checks the
+  `abi.project` annotation too. So each sandbox keeps its own project's
+  policy, and a block of one project always applies to its sandboxes. The existing
   sandbox keeps its clone: a `repository` asked again is not cloned, and no
   token is minted.
 - **A purpose** (`provision(purpose=...)`, in process only: no NATS field sets
@@ -212,6 +216,9 @@ coding_environment_adapter:
   (`SandboxRequest.project`, set by the service from a `work:project` step of
   the call's container) has the label and annotation `abi.project`, besides
   `abi.org` and `abi.workspace`. A sandbox outside a workspace has none.
+- **A policy that is not composed** at create (the Document Service is down,
+  for example) is a `ProvisionFailedError` that names the sandbox: nothing is
+  made.
 - **Policy writer** (`OpenShellSandboxPolicyWriter.py`, the adapter's
   `sandbox_policy_writer()`; `agent_session` binds its source to it):
   - `live_sandboxes(container)` selects by labels: `abi.managed=true` and

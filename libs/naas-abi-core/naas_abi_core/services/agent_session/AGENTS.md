@@ -516,6 +516,10 @@ policy = base (the platform's rules and ABI's own)
 - **Deterministic.** The rules are sorted by name; `hash` is the sha256 of
   what the sandbox enforces (names, hosts, ports, binaries, protocols,
   access). The same inputs give the same rules and the same hash.
+- **Case.** A host name has no case: the composer matches each rule's host
+  in lower case, so a block or a boundary also matches a configured egress
+  host such as `API.Example.com`. The written rule keeps the host as
+  configured.
 - **Inactive entries.** `inactive` gives each rule left out, with `reason`
   `blocked` (`detail`: the level and the pattern) or `outside_boundary`
   (`detail`: the boundary).
@@ -528,14 +532,16 @@ policy = base (the platform's rules and ABI's own)
 **Operations** (`AgentSessionService`, in `SandboxPolicyService.py`). The
 document of a call is the one of the **call's container** (an organisation,
 a workspace, or a project: `abi:.../work:project/<id>`), named
-`<container>/agent_session:sandbox_policy/-`. A `container` argument that
-names another one is `INVALID_REQUEST` once IAM checks.
+`<container>/agent_session:sandbox_policy/-`. IAM checks first, on the
+call's container: a caller with no right gets a permission error, whatever
+it names. Then a `container` argument (or a document's `container`) that
+names another one is `INVALID_REQUEST`.
 
 | Operation | What it does |
 |---|---|
 | `get_sandbox_policy(container?)` | The document (`GetSandboxPolicy`); one at version 0 with the defaults when none is stored. |
 | `effective_sandbox_policy(container?)` | What the container's sandboxes get before their own grants: the rules, the inactive entries with their reason, the hash (`GetSandboxPolicy`). |
-| `update_sandbox_policy(document, container?, if_version?)` | Replaces the document (`UpdateSandboxPolicy`), at `if_version` (the version read; 0: none stored yet) or the current one. A stale version: `SANDBOX_POLICY_CONFLICT` (409). Then it writes the policy of each live sandbox of the container (an organisation's: of each of its workspaces) and returns the document with `sandboxes_updated` and `sandboxes_failed`. The save stands when a write fails. |
+| `update_sandbox_policy(document, container?, if_version?)` | Replaces the document (`UpdateSandboxPolicy`), at `if_version` (the version read; 0: none stored yet) or the current one. A stale version: `SANDBOX_POLICY_CONFLICT` (409). Then it writes the policy of each live sandbox of the container (an organisation's: of each of its workspaces) and returns the document with `sandboxes_updated`, `sandboxes_failed` and `sandboxes_pending`, after `apply_seconds` at most. The save stands when a write fails. |
 
 **Writes to the sandboxes.** The port `SandboxPolicyWriter`
 (`SandboxPolicyPorts.py`): `base()`, `live_sandboxes(container)` (None:
@@ -546,6 +552,13 @@ the coding environment's backend for its writer; with no backend wired it
 has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
 (see its `AGENTS.md`).
 
+- **Time budget.** A save writes `write_workers` (8) sandboxes at a time and
+  answers after `apply_seconds` (5 s) at most, below the 10 s NATS deadline
+  of the call (which also holds the store's read and write). The writes not
+  done by then are `pending` in the answer: they go on after it, and the
+  reconcile job repairs one that fails. So a save of an organisation with
+  many live sandboxes never times out after it stored the document. Each
+  write runs in a copy of the call's context.
 - A sandbox whose policy hash is the composed one is not written again.
 - A write that loses its compare-and-set (`PolicyWriteConflict`: another
   writer changed the sandbox) reads the sandbox again, reads the documents
@@ -563,8 +576,15 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   `Every(reconcile_seconds)`, timeout 10 minutes) checks each live sandbox
   and writes the ones whose policy hash is not the composed one (a write
   that a save missed, a sandbox that was down). Its result counts
-  `checked`, `repaired` and `failed`. The engine hosts it in NATS mode only
-  (`Engine.job_owners`), and not with `writer: none`.
+  `checked`, `repaired` and `failed`. Then it forgets the recorded write
+  failures of the sandboxes that are gone (`forget_failures`). The engine
+  hosts it in NATS mode only (`Engine.job_owners`), and not with `writer:
+  none`, nor when the writer found no backend at the wiring.
+- **A writer with no backend.** `writer: coding_environment` needs the
+  coding environment in the same engine, with a backend that writes
+  policies (OpenShell). Without it, the wiring logs a warning once
+  (`sandbox policies are stored but not enforced`), a save stores the
+  document and updates no sandbox, and the engine hosts no reconcile job.
 
 **Audit** (the activity log, best effort: a failure to record never stops a
 save):
@@ -572,17 +592,21 @@ save):
 - `sandbox_policy.updated`, by the person who saved (the actor is the
   call's): `container`, `level`, `version`, `previous_version`, `summary`
   (for each list, the entries added and removed; `access_requests` when it
-  changed), `sandboxes_updated`, `sandboxes_failed`.
+  changed), `sandboxes_updated`, `sandboxes_failed`, `sandboxes_pending`.
 - `sandbox_policy.write_failed`, by the engine, **once for each sandbox and
   policy hash** (`SandboxPolicyStore.first_failure`): `sandbox`, `container`,
-  `owner`, `policy_hash`, `error` (300 characters at most). Each failure is
-  logged.
+  `owner`, `policy_hash`, `error` (300 characters at most). A policy that was
+  not composed has no hash (`policy_hash` is empty): its key is
+  `compose:<error type>`, so a later failure of another type is recorded
+  too. Each failure is logged. The marks of a sandbox that is gone are
+  deleted by the reconcile run; the marks of a live sandbox stay (one for
+  each policy hash that failed on it).
 
 **Store** (`SandboxPolicyStore`, compare-and-set on `version`, 0:
 create-only): `SandboxPolicyStoreDocumentAdapter` (the default: collection
 `sandbox_policies`, id = the container's name, `if_version`, `_schema` 1,
 `sandbox_policy_codec.py`; the failures marked once in
-`sandbox_policy_failures`) and `SandboxPolicyStoreInMemoryAdapter`. Both pass
+`sandbox_policy_failures`, deleted by `forget_failures`) and `SandboxPolicyStoreInMemoryAdapter`. Both pass
 the generic contract
 (`tests/agent_session__sandbox_policy_store__generic_test.py`).
 
@@ -1271,6 +1295,8 @@ services:
       writer: coding_environment # the coding environment's backend (OpenShell), in_memory or none
       reconcile_seconds: 300     # the reconcile job (10 to 86400); NATS mode only
       max_write_attempts: 3      # writes of one sandbox that meet another writer (1 to 10)
+      write_workers: 8           # the sandboxes a save writes at a time (1 to 64)
+      apply_seconds: 5           # a save answers after this at most (above 0, 8 at most)
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus

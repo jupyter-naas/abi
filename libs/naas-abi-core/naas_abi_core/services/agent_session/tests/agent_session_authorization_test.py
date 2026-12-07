@@ -5,6 +5,7 @@ verified token's: a delegated token acts for its user only."""
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import ClassVar
@@ -36,6 +37,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     AllowedHost,
     HostPattern,
+    Placement,
     SandboxPolicyDocument,
 )
 from naas_abi_core.services.agent_session.tests.nats_support import (
@@ -495,7 +497,25 @@ def test_a_sandbox_policy_call_names_its_own_container_over_nats(tmp_path):
                     )
                 )
                 assert saved.document.container == ws_1
-                assert (saved.updated, saved.failed) == (0, 0)
+                assert (saved.updated, saved.failed, saved.pending) == (0, 0, 0)
+                # A write still going on when the answer goes is pending.
+                release = threading.Event()
+                writer = service.policy_ops.writer
+                write = writer.write
+                writer.write = lambda *a: (release.wait(10), write(*a))[1]
+                writer.add("w1.a", Placement("org-1", "ws-1"))
+                service.policy_ops.apply_seconds = 0.2
+                try:
+                    saved = client.update_sandbox_policy(
+                        SandboxPolicyDocument(
+                            container="",
+                            allowed=(AllowedHost("a.example.com"),),
+                            blocked=(HostPattern("b.example.com"),),
+                        )
+                    )
+                finally:
+                    release.set()
+                assert (saved.updated, saved.failed, saved.pending) == (0, 0, 1)
                 with pytest.raises(SandboxPolicyConflictError):
                     client.update_sandbox_policy(
                         SandboxPolicyDocument(container=""), if_version=0

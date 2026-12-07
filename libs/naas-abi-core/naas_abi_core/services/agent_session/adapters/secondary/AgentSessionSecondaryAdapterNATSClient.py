@@ -434,6 +434,7 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             document=pb_to_sandbox_policy(response.policy),
             updated=response.sandboxes_updated,
             failed=response.sandboxes_failed,
+            pending=response.sandboxes_pending,
         )
 
     def effective_sandbox_policy(

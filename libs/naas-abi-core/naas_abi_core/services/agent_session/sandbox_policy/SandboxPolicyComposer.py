@@ -95,10 +95,16 @@ def policy_hash(rules: Iterable[PolicyRule]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _matched(rule: PolicyRule) -> AllowedHost:
+    """A rule as the patterns match it: a host name has no case (the
+    patterns are lower case; a configured egress host may not be)."""
+    return AllowedHost(host=rule.host.lower(), port=rule.port)
+
+
 def _blocking(
     blocks: Sequence[tuple[str, HostPattern]], rule: PolicyRule
 ) -> tuple[str, HostPattern] | None:
-    entry = AllowedHost(host=rule.host, port=rule.port)
+    entry = _matched(rule)
     for level, pattern in blocks:
         if blocked_by((pattern,), entry) is not None:
             return level, pattern
@@ -150,9 +156,7 @@ def compose(
                     )
                 )
                 continue
-        if bounded and not inside_boundary(
-            boundary, AllowedHost(host=rule.host, port=rule.port)
-        ):
+        if bounded and not inside_boundary(boundary, _matched(rule)):
             inactive.append(
                 InactiveRule(
                     rule=rule,

@@ -613,9 +613,7 @@ class OpenShellAdapter(ISandboxAdapter):
         ):
             raise InvalidRequestError("A branch is a valid name, with a repository")
         workspace = self._ensure_workspace(request.organization, request.workspace)
-        sandbox = short_name(
-            "e", request.organization, request.workspace, request.owner, request.name
-        )
+        sandbox = self._sandbox_name(request)
         if self._sandbox(workspace, sandbox) is not None:
             raise WorkspaceNameConflictError(
                 f"Workspace '{request.name}' already exists"
@@ -629,17 +627,24 @@ class OpenShellAdapter(ISandboxAdapter):
         }
         if request.purpose:
             labels[LABEL_PURPOSE] = label_value(request.purpose)
-        # A work project is in a workspace.
-        project = request.project if request.workspace else ""
+        project = self._project(request)
         if project:
             labels[LABEL_PROJECT] = label_value(project)
-        composed = self.composed_policy(
-            Placement(
-                organization=request.organization,
-                workspace=request.workspace,
-                project=project,
+        try:
+            composed = self.composed_policy(
+                Placement(
+                    organization=request.organization,
+                    workspace=request.workspace,
+                    project=project,
+                )
             )
-        )
+        except CodingEnvironmentError:
+            raise
+        except Exception as exc:  # the store's error, as the port's
+            raise ProvisionFailedError(
+                f"The sandbox policy of {sandbox} was not composed "
+                f"({type(exc).__name__}): try again"
+            ) from exc
         annotations = {
             ANNOTATION_OWNER: request.owner,
             ANNOTATION_ORG: request.organization,
@@ -707,15 +712,31 @@ class OpenShellAdapter(ISandboxAdapter):
             raise ProvisionFailedError(f"Sandbox {sandbox} disappeared")
         return self._status(workspace, found)
 
+    @staticmethod
+    def _project(request: SandboxRequest) -> str:
+        """The work project of a request: a project is in a workspace."""
+        return request.project if request.workspace else ""
+
+    @classmethod
+    def _sandbox_name(cls, request: SandboxRequest) -> str:
+        """The sandbox of an owner's environment name in its ABI workspace,
+        and in its work project when the request names one: the same name in
+        two projects is two sandboxes, each with its project's policy."""
+        parts = [request.organization, request.workspace, request.owner, request.name]
+        project = cls._project(request)
+        if project:
+            parts.append(f"project:{project}")
+        return short_name("e", *parts)
+
     def find_sandbox(self, request: SandboxRequest) -> WorkspaceStatus | None:
         workspace = short_name("w", request.organization, request.workspace)
-        sandbox = short_name(
-            "e", request.organization, request.workspace, request.owner, request.name
-        )
-        found = self._sandbox(workspace, sandbox)
+        found = self._sandbox(workspace, self._sandbox_name(request))
+        annotations = found.metadata.annotations if found is not None else {}
         if (
             found is None
-            or found.metadata.annotations.get(ANNOTATION_OWNER) != request.owner
+            or annotations.get(ANNOTATION_OWNER) != request.owner
+            # Never another project's sandbox: its policy is that project's.
+            or annotations.get(ANNOTATION_PROJECT, "") != self._project(request)
         ):
             return None
         return self._status(workspace, found)

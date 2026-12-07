@@ -1002,8 +1002,10 @@ class Engine(IEngine):
         )
 
         for service in self.__services.all:
-            reconcile = getattr(service, "sandbox_policy_reconcile_seconds", None)
-            if isinstance(service, AgentSessionService) and reconcile:
+            if not isinstance(service, AgentSessionService):
+                continue
+            reconcile = service.sandbox_policy_reconcile_interval()
+            if reconcile:
                 from naas_abi_core.services.agent_session.AgentSessionJobs import (
                     AGENT_SESSION_JOBS_OWNER,
                     AgentSessionJobs,

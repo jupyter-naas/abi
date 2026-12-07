@@ -589,6 +589,9 @@ message UpdateSandboxPolicyResponse {
   // (the reconcile job writes them later).
   int32 sandboxes_updated = 3;
   int32 sandboxes_failed = 4;
+  // The writes still going on when the answer went (the call answers within
+  // its time budget; the reconcile job repairs one that fails).
+  int32 sandboxes_pending = 5;
 }
 
 message EffectiveSandboxPolicyRequest {

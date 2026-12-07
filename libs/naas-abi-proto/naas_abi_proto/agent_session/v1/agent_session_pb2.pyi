@@ -757,16 +757,18 @@ class UpdateSandboxPolicyRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., container: _Optional[str] = ..., policy: _Optional[_Union[SandboxPolicyDocument, _Mapping]] = ..., if_version: _Optional[int] = ...) -> None: ...
 
 class UpdateSandboxPolicyResponse(_message.Message):
-    __slots__ = ("error", "policy", "sandboxes_updated", "sandboxes_failed")
+    __slots__ = ("error", "policy", "sandboxes_updated", "sandboxes_failed", "sandboxes_pending")
     ERROR_FIELD_NUMBER: _ClassVar[int]
     POLICY_FIELD_NUMBER: _ClassVar[int]
     SANDBOXES_UPDATED_FIELD_NUMBER: _ClassVar[int]
     SANDBOXES_FAILED_FIELD_NUMBER: _ClassVar[int]
+    SANDBOXES_PENDING_FIELD_NUMBER: _ClassVar[int]
     error: _common_pb2.CallError
     policy: SandboxPolicyDocument
     sandboxes_updated: int
     sandboxes_failed: int
-    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., policy: _Optional[_Union[SandboxPolicyDocument, _Mapping]] = ..., sandboxes_updated: _Optional[int] = ..., sandboxes_failed: _Optional[int] = ...) -> None: ...
+    sandboxes_pending: int
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., policy: _Optional[_Union[SandboxPolicyDocument, _Mapping]] = ..., sandboxes_updated: _Optional[int] = ..., sandboxes_failed: _Optional[int] = ..., sandboxes_pending: _Optional[int] = ...) -> None: ...
 
 class EffectiveSandboxPolicyRequest(_message.Message):
     __slots__ = ("context", "container")

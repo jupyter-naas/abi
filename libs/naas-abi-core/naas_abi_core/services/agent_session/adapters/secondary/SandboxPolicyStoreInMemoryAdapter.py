@@ -40,3 +40,9 @@ class SandboxPolicyStoreInMemoryAdapter(SandboxPolicyStore):
                 return False
             self._failures.add((sandbox_id, policy_hash))
             return True
+
+    def forget_failures(self, live: set[str]) -> int:
+        with self._lock:
+            gone = {f for f in self._failures if f[0] not in live}
+            self._failures -= gone
+            return len(gone)

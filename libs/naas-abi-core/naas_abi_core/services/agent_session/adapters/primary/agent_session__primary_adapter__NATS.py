@@ -724,6 +724,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             policy=sandbox_policy_to_pb(update.document),
             sandboxes_updated=update.updated,
             sandboxes_failed=update.failed,
+            sandboxes_pending=update.pending,
         )
 
     def _effective_sandbox_policy(

@@ -312,7 +312,7 @@ def test_sandbox_policy_calls_send_the_document_and_read_the_answers():
     )
     client.get_sandbox_policy.return_value = pb.GetSandboxPolicyResponse(policy=stored)
     client.update_sandbox_policy.return_value = pb.UpdateSandboxPolicyResponse(
-        policy=stored, sandboxes_updated=3, sandboxes_failed=1
+        policy=stored, sandboxes_updated=3, sandboxes_failed=1, sandboxes_pending=2
     )
     client.effective_sandbox_policy.return_value = pb.EffectiveSandboxPolicyResponse(
         effective=pb.EffectiveSandboxPolicy(
@@ -346,7 +346,11 @@ def test_sandbox_policy_calls_send_the_document_and_read_the_answers():
     assert (got.version, got.allowed[0].binaries) == (2, ["/usr/bin/python3"])
     assert got.blocked[0].port is None
     assert got.access_requests is None
-    assert (saved.sandboxes_updated, saved.sandboxes_failed) == (3, 1)
+    assert (
+        saved.sandboxes_updated,
+        saved.sandboxes_failed,
+        saved.sandboxes_pending,
+    ) == (3, 1, 2)
     assert saved.policy.container == stored.container
     sent = client.update_sandbox_policy.call_args.args[0]
     assert sent.if_version == 1

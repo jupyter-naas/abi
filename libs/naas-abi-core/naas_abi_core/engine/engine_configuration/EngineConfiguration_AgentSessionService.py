@@ -43,6 +43,8 @@ services:
       writer: coding_environment  # the coding environment's backend (OpenShell), in_memory or none
       reconcile_seconds: 300   # the job that writes the policies a save missed
       max_write_attempts: 3    # writes of one sandbox that meet another writer
+      write_workers: 8         # the sandboxes a save writes at a time
+      apply_seconds: 5         # a save answers after this at most; the writes go on
 ```
 
 ``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
@@ -373,13 +375,19 @@ class SandboxPolicyConfiguration(BaseModel):
     environment's backend (its OpenShell adapter; nothing with another
     backend), ``in_memory`` (tests) or ``none`` (documents only).
     ``reconcile_seconds``: how often the reconcile job writes the policy of
-    each sandbox whose policy hash is not the composed one."""
+    each sandbox whose policy hash is not the composed one.
+    ``write_workers``: the sandboxes a save writes at a time.
+    ``apply_seconds``: how long a save waits for its writes before it
+    answers; below the 10 s NATS deadline of the call, which also holds the
+    store's read and write."""
 
     model_config = ConfigDict(extra="forbid")
 
     writer: Literal["coding_environment", "in_memory", "none"] = "coding_environment"
     reconcile_seconds: int = Field(default=300, ge=10, le=24 * 3600)
     max_write_attempts: int = Field(default=3, ge=1, le=10)
+    write_workers: int = Field(default=8, ge=1, le=64)
+    apply_seconds: float = Field(default=5.0, gt=0, le=8)
 
     def store(self, kind: str) -> Any:
         if kind == "document":
@@ -603,6 +611,8 @@ class AgentSessionServiceConfiguration(BaseModel):
             sandbox_policies=self.sandbox_policy.store(self.store),
             sandbox_policy_writer=self.sandbox_policy.writer_adapter(),
             sandbox_policy_write_attempts=self.sandbox_policy.max_write_attempts,
+            sandbox_policy_write_workers=self.sandbox_policy.write_workers,
+            sandbox_policy_apply_seconds=self.sandbox_policy.apply_seconds,
             sandbox_policy_reconcile_seconds=None
             if self.sandbox_policy.writer == "none"
             else self.sandbox_policy.reconcile_seconds,

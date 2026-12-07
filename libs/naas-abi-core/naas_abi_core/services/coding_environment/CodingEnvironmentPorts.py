@@ -415,7 +415,9 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
     @abstractmethod
     def find_sandbox(self, request: SandboxRequest) -> WorkspaceStatus | None:
         """The sandbox that ``provision_sandbox(request)`` would make, when it
-        exists: the same owner, ABI workspace and name. None otherwise."""
+        exists: the same owner, ABI workspace, work project (none when the
+        request names none) and name. None otherwise: a sandbox of another
+        project is never taken again, since its policy is that project's."""
 
     @abstractmethod
     def grant_credential(

@@ -332,6 +332,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         sandbox_policy_writer: SandboxPolicyWriter | None = None,
         sandbox_policy_write_attempts: int = 3,
         sandbox_policy_reconcile_seconds: int | None = None,
+        sandbox_policy_write_workers: int = 8,
+        sandbox_policy_apply_seconds: float = 5.0,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
@@ -347,7 +349,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         ``sandbox_policy_writer``: where the composed policies go (none by
         default: a save updates no sandbox).
         ``sandbox_policy_reconcile_seconds``: the interval of the reconcile
-        job (``AgentSessionJobs``; None: no job)."""
+        job (``AgentSessionJobs``; None: no job).
+        ``sandbox_policy_write_workers``: the sandboxes a save writes at a
+        time; ``sandbox_policy_apply_seconds``: how long a save waits for its
+        writes before it answers (below the NATS deadline of the call)."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -403,6 +408,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
             clock=self.clock,
             record=self._record_activity,
             max_write_attempts=sandbox_policy_write_attempts,
+            write_workers=sandbox_policy_write_workers,
+            apply_seconds=sandbox_policy_apply_seconds,
         )
         sandbox_policy_writer.bind_source(self.policy_ops)
         self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds
@@ -1210,6 +1217,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """What the sandboxes of the call's container get, with the entries
         left out and why (``GetSandboxPolicy``)."""
         return self.policy_ops.effective(container)
+
+    def sandbox_policy_reconcile_interval(self) -> int | None:
+        """The interval of the reconcile job, or None for no job: none is
+        configured, or no backend writes the policies (the writer's
+        ``wired`` is False once the engine wired it)."""
+        if not self.sandbox_policy_reconcile_seconds:
+            return None
+        if not getattr(self.policy_ops.writer, "wired", True):
+            return None
+        return self.sandbox_policy_reconcile_seconds
 
     def reconcile_sandbox_policies(self) -> dict[str, int]:
         """Write the composed policy of each live sandbox whose policy hash is

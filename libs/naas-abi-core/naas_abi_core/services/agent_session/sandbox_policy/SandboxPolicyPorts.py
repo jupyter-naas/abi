@@ -541,11 +541,14 @@ class EffectiveSandboxPolicy:
 @dataclass(frozen=True)
 class SandboxPolicyUpdate:
     """A saved document, and its sandboxes: ``updated`` hold the new policy,
-    ``failed`` could not be written (the reconcile job tries them again)."""
+    ``failed`` could not be written (the reconcile job tries them again),
+    ``pending`` were still being written when the answer went (the writes go
+    on; the reconcile job repairs one that fails)."""
 
     document: SandboxPolicyDocument
     updated: int = 0
     failed: int = 0
+    pending: int = 0
 
 
 # -- the sandboxes ----------------------------------------------------------------------
@@ -616,3 +619,8 @@ class SandboxPolicyStore(ABC):
     def first_failure(self, sandbox_id: str, policy_hash: str, at: datetime) -> bool:
         """True the first time a write of ``policy_hash`` to the sandbox
         failed, then False: a failure is recorded once."""
+
+    @abstractmethod
+    def forget_failures(self, live: set[str]) -> int:
+        """Forget the failures of each sandbox that is not in ``live`` (the
+        reconcile run: the sandbox is gone). The number forgotten."""

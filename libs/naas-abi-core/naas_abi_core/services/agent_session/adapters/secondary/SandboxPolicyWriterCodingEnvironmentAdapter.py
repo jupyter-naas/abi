@@ -6,7 +6,9 @@ on the same gateway connection) and gives it the policy service as its source
 (``bind_source``), so a new sandbox gets the composed policy and a start
 writes it again. With no coding environment, or a backend that writes no
 policy (the NATS client of another engine, Coder, a local directory), there
-are no sandboxes to write: a save stores the document and updates none.
+are no sandboxes to write: a save stores the document and updates none. The
+wiring then logs a warning once, and the engine hosts no reconcile job
+(``wired`` is False).
 """
 
 from __future__ import annotations
@@ -28,26 +30,41 @@ class SandboxPolicyWriterCodingEnvironmentAdapter(SandboxPolicyWriter):
     def __init__(self) -> None:
         self._writer: SandboxPolicyWriter | None = None
         self._source: SandboxPolicySource | None = None
+        self._wired_once = False
 
     def wire_services(self, services: Any) -> None:
+        self._wired_once = True
         if not services.coding_environment_available():
+            self._unwired("this engine has no coding environment")
             return
         try:
             writer = services.coding_environment.sandbox_policy_writer()
         except Exception as exc:  # noqa: BLE001 - no writer: nothing is written
-            logger.warning(
-                f"agent_session: the coding environment gives no sandbox policy "
-                f"writer ({type(exc).__name__})"
+            self._unwired(f"its writer failed ({type(exc).__name__})")
+            return
+        if writer is None:
+            self._unwired(
+                "the coding environment's backend writes no policy (another "
+                "engine's, or not OpenShell)"
             )
             return
         self._writer = writer
-        if writer is not None and self._source is not None:
+        if self._source is not None:
             writer.bind_source(self._source)
+
+    @staticmethod
+    def _unwired(why: str) -> None:
+        logger.warning(
+            f"agent_session: sandbox policies are stored but not enforced: {why}. "
+            "Run agent_session on the engine that runs coding_environment with "
+            "OpenShell, or set services.agent_session.sandbox_policy.writer to none"
+        )
 
     @property
     def wired(self) -> bool:
-        """Whether a backend writes the policies."""
-        return self._writer is not None
+        """Whether a backend writes the policies: True before the engine
+        wires this adapter, then whether the wiring found a writer."""
+        return self._writer is not None or not self._wired_once
 
     def base(self) -> PolicyBase:
         return self._writer.base() if self._writer is not None else PolicyBase()

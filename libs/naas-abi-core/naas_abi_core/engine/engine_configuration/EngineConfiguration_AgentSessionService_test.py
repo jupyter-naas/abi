@@ -447,8 +447,62 @@ def test_sandbox_policies_take_the_coding_environment_writer_by_default(tmp_path
     )
     assert service.policy_ops.max_write_attempts == 3
     assert service.sandbox_policy_reconcile_seconds == 300
+    assert service.policy_ops.write_workers == 8
+    assert service.policy_ops.apply_seconds == 5.0
     # Not wired to a coding environment: no sandbox to write.
     assert service.policy_ops.writer.live_sandboxes(None) == []
+
+
+@pytest.mark.parametrize("backend", ["none", "no_writer", "raises"])
+def test_an_unwired_writer_warns_once_and_has_no_reconcile_job(tmp_path, backend):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterCodingEnvironmentAdapter import (
+        SandboxPolicyWriterCodingEnvironmentAdapter,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+    ).load()
+    writer = service.policy_ops.writer
+    assert isinstance(writer, SandboxPolicyWriterCodingEnvironmentAdapter)
+    # Before the wiring, the job list is the configured one.
+    assert service.sandbox_policy_reconcile_interval() == 300
+    services = MagicMock()
+    services.coding_environment_available.return_value = backend != "none"
+    if backend == "no_writer":
+        services.coding_environment.sandbox_policy_writer.return_value = None
+    if backend == "raises":
+        services.coding_environment.sandbox_policy_writer.side_effect = RuntimeError
+    warnings: list[str] = []
+    from naas_abi_core import logger
+
+    sink = logger.add(lambda m: warnings.append(str(m)), level="WARNING")
+    try:
+        writer.wire_services(services)
+    finally:
+        logger.remove(sink)
+    assert [w for w in warnings if "stored but not enforced" in w]
+    assert len(warnings) == 1
+    assert writer.wired is False
+    assert service.sandbox_policy_reconcile_interval() is None
+
+
+def test_a_wired_writer_keeps_its_reconcile_job(tmp_path):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+        SandboxPolicyWriterInMemoryAdapter,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+    ).load()
+    backend = SandboxPolicyWriterInMemoryAdapter()
+    services = MagicMock()
+    services.coding_environment.sandbox_policy_writer.return_value = backend
+    service.policy_ops.writer.wire_services(services)
+    assert service.policy_ops.writer.wired is True
+    assert backend.source is service.policy_ops
+    assert service.sandbox_policy_reconcile_interval() == 300
 
 
 def test_sandbox_policy_settings(tmp_path):
@@ -459,10 +513,17 @@ def test_sandbox_policy_settings(tmp_path):
     loaded = AgentSessionServiceConfiguration(
         store="in_memory",
         transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
-        sandbox_policy={"writer": "none", "max_write_attempts": 5},
+        sandbox_policy={
+            "writer": "none",
+            "max_write_attempts": 5,
+            "write_workers": 2,
+            "apply_seconds": 3.5,
+        },
     ).load()
     assert isinstance(loaded.policy_ops.store, SandboxPolicyStoreInMemoryAdapter)
     assert loaded.policy_ops.max_write_attempts == 5
+    assert loaded.policy_ops.write_workers == 2
+    assert loaded.policy_ops.apply_seconds == 3.5
     assert loaded.sandbox_policy_reconcile_seconds is None  # no job
     with pytest.raises(ValueError):
         AgentSessionServiceConfiguration(
@@ -472,6 +533,10 @@ def test_sandbox_policy_settings(tmp_path):
     with pytest.raises(ValueError):
         AgentSessionServiceConfiguration(
             transport={"adapter": "in_memory"}, sandbox_policy={"writer": "openshell"}
+        )
+    with pytest.raises(ValueError):  # not below the NATS deadline of a save
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, sandbox_policy={"apply_seconds": 10}
         )
 
 

@@ -97,6 +97,20 @@ class GenericSandboxPolicyStoreTest:
         assert store.first_failure("w1.e1", "hash-b", T0) is True
         assert store.first_failure("w1.e2", "hash-a", T0) is True
 
+    def test_the_failures_of_gone_sandboxes_are_forgotten(self, store):
+        for sandbox, policy_hash in (
+            ("w1.e1", "hash-a"),
+            ("w1.e1", "compose:KeyError"),
+            ("w1.e2", "hash-a"),
+            ("w1.e3", "hash-a"),
+        ):
+            store.first_failure(sandbox, policy_hash, T0)
+        assert store.forget_failures({"w1.e2"}) == 3
+        assert store.forget_failures({"w1.e2"}) == 0
+        # A live sandbox keeps its failure; a gone one's is first again.
+        assert store.first_failure("w1.e2", "hash-a", T0) is False
+        assert store.first_failure("w1.e1", "hash-a", T0) is True
+
 
 class TestSandboxPolicyStoreInMemory(GenericSandboxPolicyStoreTest):
     @pytest.fixture

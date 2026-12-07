@@ -5,6 +5,8 @@ activity log."""
 
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -197,6 +199,36 @@ def test_a_member_reads_and_does_not_write(world):
     assert world.store.get(world.ws_1) is None
 
 
+def test_iam_checks_before_the_arguments(world):
+    """A caller with no right gets a permission error, not the answer about
+    a container it names."""
+    member = world.h.user("cora")
+    world.h.attach(MEMBER, member.id, scope=world.ws_1)
+    with world.call(world.ws_1, member):
+        with pytest.raises(PermissionDeniedError):
+            world.service.update_sandbox_policy(
+                SandboxPolicyDocument(container=world.ws_2)
+            )
+        with pytest.raises(PermissionDeniedError):
+            world.service.update_sandbox_policy(floor(), container=world.org)
+    outsider = world.h.user("eve")
+    with world.call(world.ws_1, outsider):
+        with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+            world.service.get_sandbox_policy(container=world.ws_2)
+        with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+            world.service.effective_sandbox_policy(container=world.ws_2)
+    # With the right, the other container is a bad request.
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with world.call(world.ws_1, admin):
+        with pytest.raises(InvalidContentError, match="container"):
+            world.service.update_sandbox_policy(
+                SandboxPolicyDocument(container=world.ws_2)
+            )
+        with pytest.raises(InvalidContentError, match="container"):
+            world.service.get_sandbox_policy(container=world.ws_2)
+
+
 def test_someone_of_another_workspace_sees_nothing(world):
     outsider = world.h.user("eve")
     world.h.attach(ADMIN, outsider.id, scope=world.ws_2)
@@ -349,6 +381,104 @@ def test_a_failing_backend_does_not_stop_the_save(world):
     assert world.store.get(world.ws_1).version == 1
 
 
+class SlowWriter(SandboxPolicyWriterInMemoryAdapter):
+    """Writes ``slow`` sandboxes only once ``release`` is set; counts the
+    writes at the same time."""
+
+    def __init__(self, base: PolicyBase, slow: set[str]) -> None:
+        super().__init__(base)
+        self.slow = slow
+        self.release = threading.Event()
+        self.running = self.most = 0
+        self._count = threading.Lock()
+
+    def write(self, sandbox, policy):
+        with self._count:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        try:
+            if sandbox.id in self.slow:
+                assert self.release.wait(10)
+            else:
+                time.sleep(0.01)
+            return super().write(sandbox, policy)
+        finally:
+            with self._count:
+                self.running -= 1
+
+
+def test_a_save_answers_within_its_budget_and_the_slow_writes_go_on(tmp_path):
+    world = World(tmp_path)
+    writer = SlowWriter(BASE, slow={"w1.s0", "w1.s1"})
+    world.writer = writer
+    world.service.policy_ops.writer = writer
+    writer.bind_source(world.service.policy_ops)
+    world.service.policy_ops.apply_seconds = 0.5
+    world.service.policy_ops.write_workers = 3
+    for n in range(2):
+        writer.add(f"w1.s{n}", Placement("org-1", "ws-1"))
+    for n in range(6):
+        writer.add(f"w1.f{n}", Placement("org-1", "ws-1"))
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    began = time.monotonic()
+    try:
+        with world.call(world.ws_1, admin):
+            saved = world.service.update_sandbox_policy(
+                floor(allowed=(AllowedHost("a.example.com"),))
+            )
+        took = time.monotonic() - began
+    finally:
+        writer.release.set()
+    assert took < 2
+    # Two writers wait; the third writes the six others, one at a time.
+    assert (saved.updated, saved.failed, saved.pending) == (6, 0, 2)
+    assert writer.most <= 3
+    (entry,) = world.entries(admin.id, UPDATED_EVENT)
+    assert entry.attributes["sandboxes_pending"] == 2
+    # The pending writes go on after the answer.
+    deadline = time.monotonic() + 5
+    while len(writer.policies) < 8 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert set(writer.policies) == set(writer.sandboxes)
+    want = world.service.policy_ops.policy_for(Placement("org-1", "ws-1")).hash
+    assert {s.policy_hash for s in writer.sandboxes.values()} == {want}
+
+
+def test_a_compose_failure_is_recorded_once_for_each_error_type(world):
+    world.writer.add("w1.a", Placement("org-1", "ws-1"))
+    errors: list[Exception] = [KeyError("k"), KeyError("k"), ValueError("v")]
+
+    def grants(sandbox):
+        raise errors.pop(0)
+
+    world.service.policy_ops._grants = grants
+    for _ in range(3):
+        assert world.service.reconcile_sandbox_policies()["failed"] == 1
+    failures = world.entries("engine", WRITE_FAILED_EVENT)
+    assert [f.attributes["error"].split(":")[0] for f in failures] == [
+        "KeyError",
+        "ValueError",
+    ]
+    assert {f.attributes["policy_hash"] for f in failures} == {""}
+
+
+def test_the_reconcile_forgets_the_failures_of_gone_sandboxes(world):
+    world.writer.add("w1.a", Placement("org-1", "ws-1"))
+    world.writer.add("w1.b", Placement("org-1", "ws-1"))
+    world.writer.failing.update({"w1.a", "w1.b"})
+    world.service.reconcile_sandbox_policies()
+    assert len(world.entries("engine", WRITE_FAILED_EVENT)) == 2
+    world.writer.remove("w1.a")
+    world.service.reconcile_sandbox_policies()
+    # w1.b's failure is kept (no second record); w1.a's is forgotten.
+    assert len(world.entries("engine", WRITE_FAILED_EVENT)) == 2
+    assert world.store.forget_failures({"w1.b"}) == 0
+    world.writer.add("w1.a", Placement("org-1", "ws-1"))
+    world.service.reconcile_sandbox_policies()
+    assert len(world.entries("engine", WRITE_FAILED_EVENT)) == 3
+
+
 def test_the_reconcile_repairs_an_old_hash(world):
     world.writer.add("w1.a", Placement("org-1", "ws-1"), policy_hash="old")
     world.writer.add("w2.b", Placement("org-1", "ws-2"))
@@ -411,4 +541,8 @@ def test_a_save_is_in_the_activity_log_by_the_admin(world):
         "allowed": {"added": ["b.example.com:443"], "removed": ["a.example.com:443"]},
         "blocked": {"added": ["c.example.com"], "removed": []},
     }
-    assert (last["sandboxes_updated"], last["sandboxes_failed"]) == (2, 0)
+    assert (
+        last["sandboxes_updated"],
+        last["sandboxes_failed"],
+        last["sandboxes_pending"],
+    ) == (2, 0, 0)
