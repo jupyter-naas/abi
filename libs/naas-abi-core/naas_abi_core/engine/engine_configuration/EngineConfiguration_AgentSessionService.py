@@ -45,6 +45,7 @@ services:
       max_write_attempts: 3    # writes of one sandbox that meet another writer
       write_workers: 8         # the sandboxes a save writes at a time
       apply_seconds: 5         # a save answers after this at most; the writes go on
+      access_request_scan_seconds: 30  # the watchers of the sandboxes' drafts: their scan
     ocsf_receiver:             # OpenShell's OCSF records to the activity log (off unless set)
       path: /otlp/openshell    # Nexus serves POST <path>/v1/logs (OTLP/HTTP, protobuf)
       token_secret: OPENSHELL_OTLP_TOKEN  # the name of the secret that holds the bearer token
@@ -58,7 +59,9 @@ service's ``AGENTS.md``, "Programs").
 Each open wait (a permission request, a question) goes to the owner's "Needs
 you" inbox when the engine has ``services.notification``; with no such
 service, waits send nothing. There is no key for it, and this service never
-makes the engine load ``notification``.
+makes the engine load ``notification``. The same goes for the access requests
+of the sandboxes: each pending one is a "Needs you" item for the users who
+hold ``ApproveAccess`` on the session's container.
 
 Agents in an OpenShell sandbox, one for each session (``AGENTS.md``,
 "Sandboxes"): ``transport.adapter: openshell`` and ``credentials: openshell``,
@@ -385,7 +388,10 @@ class SandboxPolicyConfiguration(BaseModel):
     ``write_workers``: the sandboxes a save writes at a time.
     ``apply_seconds``: how long a save waits for its writes before it
     answers; below the 10 s NATS deadline of the call, which also holds the
-    store's read and write."""
+    store's read and write. ``access_request_scan_seconds``: how often the
+    serving engine looks for new live sandboxes to follow, and closes the
+    access requests of the sessions and sandboxes that ended (no watcher
+    with the writer ``none``)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -394,6 +400,7 @@ class SandboxPolicyConfiguration(BaseModel):
     max_write_attempts: int = Field(default=3, ge=1, le=10)
     write_workers: int = Field(default=8, ge=1, le=64)
     apply_seconds: float = Field(default=5.0, gt=0, le=8)
+    access_request_scan_seconds: int = Field(default=30, ge=5, le=3600)
 
     def store(self, kind: str) -> Any:
         if kind == "document":
@@ -420,6 +427,29 @@ class SandboxPolicyConfiguration(BaseModel):
         )
 
         return SandboxPolicyWriterInMemoryAdapter()
+
+    def access_request_store(self, kind: str) -> Any:
+        if kind == "document":
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreDocumentAdapter import (
+                AccessRequestStoreDocumentAdapter,
+            )
+
+            return AccessRequestStoreDocumentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+            AccessRequestStoreInMemoryAdapter,
+        )
+
+        return AccessRequestStoreInMemoryAdapter()
+
+    def access_request_inbox(self) -> Any:
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+            AccessRequestInboxNotificationAdapter,
+        )
+        from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+            SandboxPolicyService,
+        )
+
+        return AccessRequestInboxNotificationAdapter(SandboxPolicyService.name)
 
 
 #: The receiver's path: absolute, of plain segments.
@@ -520,6 +550,10 @@ class AgentSessionServiceConfiguration(BaseModel):
     text_merge_bytes: int = Field(default=4096, ge=1)
     max_event_bytes: int = Field(default=256 * 1024, ge=4096)
     stream_poll_seconds: float = Field(default=15.0, gt=0)
+    # A person's files in a session's sandbox: the size of one (25 MB), and
+    # the links of one prompt.
+    max_file_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
+    max_prompt_files: int = Field(default=10, ge=0, le=100)
     # Sessions on enrolled machines (their nodes, over NATS): off by default.
     machines: bool = False
     sandbox_policy: SandboxPolicyConfiguration = Field(
@@ -674,6 +708,8 @@ class AgentSessionServiceConfiguration(BaseModel):
                 text_merge_bytes=self.text_merge_bytes,
                 max_event_bytes=self.max_event_bytes,
                 mcp_key_seconds=float(self.mcp_key_seconds),
+                max_file_bytes=self.max_file_bytes,
+                max_prompt_files=self.max_prompt_files,
             ),
             stream_poll_seconds=self.stream_poll_seconds,
             machine_store=MachineStoreDocumentAdapter()
@@ -692,6 +728,12 @@ class AgentSessionServiceConfiguration(BaseModel):
             sandbox_policy_reconcile_seconds=None
             if self.sandbox_policy.writer == "none"
             else self.sandbox_policy.reconcile_seconds,
+            access_requests=self.sandbox_policy.access_request_store(self.store),
+            access_request_inbox=self.sandbox_policy.access_request_inbox(),
+            access_request_scan_seconds=float(
+                self.sandbox_policy.access_request_scan_seconds
+            ),
+            access_request_watchers=self.sandbox_policy.writer != "none",
             sandbox_audit=self.ocsf_receiver.settings()
             if self.ocsf_receiver is not None
             else None,

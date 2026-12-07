@@ -10,6 +10,10 @@
   reconnect of the NATS connection. Limits: 256 sockets per process
   (`AppHost(max_sockets=)`), 1 MiB per message (`AppHost(max_message_bytes=)`,
   1009 past it). A drain closes the sockets with 1012, a close with 1001.
+- **agent_session**: `add_file(session_id, name=, data=, content_type=)` writes a
+  file into the session's sandbox and returns its ACP `resource_link` block. A
+  prompt's content takes that block next to its text blocks: the agent reads the
+  file with its own tools.
 
 <!-- version list -->
 

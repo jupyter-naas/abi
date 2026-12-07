@@ -29,7 +29,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     realtime,
     search,
     settings,
-    tasks,
     users,
     vectors,
     workflows,
@@ -84,7 +83,11 @@ SERVICE = "nexus"
 #     ``DeleteVectorCollection``) and their writes from a workspace (``vector_collection_write``:
 #     ``CreateVectorCollection``, ``DeleteCollectionVectors``, ``SetVectorCollectionModel``,
 #     admin).
-VERSION = 24
+# 25: Workspace Tasks removed: the ``task`` type and ``ListTasks``, ``UpdateTasks``,
+#     ``ManageTasks`` (the ``tasks`` feature). Before it registers, the start removes them
+#     from the policies that name them (``retired_actions``): IAM refuses a catalog that
+#     drops an action a policy still names.
+VERSION = 25
 
 _MODULES = (
     organizations,
@@ -101,7 +104,6 @@ _MODULES = (
     apps,
     workflows,
     code,
-    tasks,
     settings,
     platform,
     users,

@@ -21,9 +21,11 @@ from naas_abi_core.services.iam.guard import raise_authorization_error
 SERVICE_NAME = "agent_session"
 SERVICE_VERSION = "1.0.0"
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
-# Follow: a transfer/v1 stream, operation ``follow`` (``FOLLOW``).
+# Follow: a transfer/v1 stream, operation ``follow`` (``FOLLOW``). Add a file:
+# an upload on the same subject, operation ``add_file`` (``ADD_FILE``).
 TRANSFER_PREFIX = f"{SUBJECT_PREFIX}.transfer"
 FOLLOW = "follow"
+ADD_FILE = "add_file"
 
 # The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``.
 OPERATIONS = (
@@ -54,6 +56,9 @@ OPERATIONS = (
     "get_sandbox_policy",
     "update_sandbox_policy",
     "effective_sandbox_policy",
+    # Access requests.
+    "answer_access",
+    "list_access_requests",
 )
 
 # The header that carries the caller's engine token (``engine.nats_auth``).

@@ -29,7 +29,14 @@ workspace, a project): ``<container>/agent_session:sandbox_policy/-``.
 ``GetSandboxPolicy`` (read) reads it and its effective policy;
 ``UpdateSandboxPolicy`` (admin) changes it, so a workspace's admin changes the
 workspace's and not the organisation's (the floor). ``ApproveAccess`` (admin)
-answers the access requests of the sandboxes of its container.
+answers and lists the access requests of the sandboxes of its container
+(``answer_access``, ``list_access_requests``): checked on the sandbox policy of
+the session's container. The session's owner rejects one of their session's
+requests with ``Answer`` alone (so ``answer_access`` is a subject of both); an
+approval for a workspace or a project needs ``UpdateSandboxPolicy`` there too.
+
+``AddFile`` (write) puts a person's file into the session's sandbox (an upload
+on the transfer stream, ``add_file``); only the owner does it, as ``Prompt``.
 """
 
 from __future__ import annotations
@@ -49,6 +56,11 @@ MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMac
 FOLLOW = tuple(
     f"{SUBJECT_PREFIX}.transfer.{operation}"
     for operation in ("open", "*.start", "*.read", "*.close")
+)
+# The subjects of an ``add_file`` upload: its bytes, then the link to the file.
+ADD_FILE = tuple(
+    f"{SUBJECT_PREFIX}.transfer.{operation}"
+    for operation in ("open", "*.write", "*.start", "*.read", "*.close")
 )
 
 
@@ -74,7 +86,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=5,
+    version=6,
     resource_types=(
         ResourceType(
             "session",
@@ -127,10 +139,17 @@ CATALOG = ActionCatalog(
         ),
         _action("StartSession", "write", ("session",), "start", creates=True),
         _action("Prompt", "write", ("session",), "prompt"),
-        _action("Answer", "write", ("session",), "answer"),
+        _action("Answer", "write", ("session",), "answer", "answer_access"),
         _action("Cancel", "write", ("session",), "cancel"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
+        _action(
+            "AddFile",
+            "write",
+            ("session",),
+            *ADD_FILE,
+            description="Put a file into a session's sandbox, for its next prompt.",
+        ),
         _action(
             "AskUser",
             "write",
@@ -238,6 +257,8 @@ CATALOG = ActionCatalog(
             "ApproveAccess",
             "admin",
             (SANDBOX_POLICY,),
+            "answer_access",
+            "list_access_requests",
             description=(
                 "Approve or reject the access requests of the sandboxes of a container."
             ),

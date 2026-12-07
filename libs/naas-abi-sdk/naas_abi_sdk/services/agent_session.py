@@ -1,9 +1,11 @@
 """Agent sessions facade: start, prompt, answer, cancel, resume, close, list,
-get, events, and ``follow`` (the events from a ``seq``, then live ones); the
+get, events, ``follow`` (the events from a ``seq``, then live ones) and
+``add_file`` (a file in the session's sandbox, for a next prompt); and the
 agent profiles of a workspace (``list_profiles``, ``get_profile``,
 ``create_profile``, ``update_profile``, ``delete_profile``); and the sandbox
 policy of the call's container (``get_sandbox_policy``,
-``update_sandbox_policy``, ``effective_sandbox_policy``).
+``update_sandbox_policy``, ``effective_sandbox_policy``); and the access
+requests of the sandboxes (``answer_access``, ``list_access_requests``).
 
 The serving engine runs the agents; every call goes to it over NATS. The
 caller is the module (or the user it acts for); a session is personal to it.
@@ -32,6 +34,8 @@ from naas_abi_sdk.services.errors import (
     domain_error,
 )
 from naas_abi_sdk.services.models import (
+    AccessRequestPage,
+    AccessRequestRecord,
     AgentProfile,
     AgentSession,
     AgentSessionEvent,
@@ -45,6 +49,7 @@ from naas_abi_sdk.transport import RPCError
 
 TRANSFER_PREFIX = "abi.svc.agent_session.v1.transfer"
 FOLLOW = "follow"
+ADD_FILE = "add_file"
 
 # Refusals that opening a follow again can outlive: no engine for a moment (a
 # handover), no room for a stream, a fault.
@@ -77,13 +82,37 @@ class FollowUnreadable(ServiceError):
     ``seq``: raised at once, never retried."""
 
 
+# The keys of an ACP block, and their fields in a ContentBlock.
+_BLOCK_FIELDS = (
+    ("text", "text"),
+    ("uri", "uri"),
+    ("name", "name"),
+    ("mimeType", "mime_type"),
+    ("size", "size"),
+)
+
+
 def _blocks(content: Content) -> list[dict[str, Any]]:
+    """A prompt's blocks: text, and ``resource_link`` blocks that ``add_file``
+    gave."""
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
     return [
-        {"type": str(block.get("type", "text")), "text": block.get("text")}
+        {
+            "type": str(block.get("type", "text")),
+            **{field: block.get(key) for key, field in _BLOCK_FIELDS},
+        }
         for block in content
     ]
+
+
+def _content(block: pb.ContentBlock) -> dict[str, Any]:
+    """A ContentBlock as an ACP block."""
+    value: dict[str, Any] = {"type": block.type}
+    for key, field in _BLOCK_FIELDS:
+        if block.HasField(field):
+            value[key] = getattr(block, field)
+    return value
 
 
 def _filter(
@@ -193,6 +222,53 @@ class AgentSessionService:
     async def close(self, session_id: str) -> AgentSession:
         request = pb.CloseRequest(session_id=session_id)
         return decode((await self._call("close", request)).session)
+
+    async def add_file(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        data: bytes,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Write ``data`` into the session's sandbox, in its paste folder, with
+        a clean ``name``; the ACP ``resource_link`` block of the file. Give it
+        in a next prompt's content: the agent reads the file with its own
+        tools. A file has at most the engine's ``max_file_bytes`` (25 MB by
+        default): more is refused before any byte is sent. Not sent again: an
+        engine lost after the upload's start may have written the file."""
+        metadata = pb.AddFile(
+            session_id=session_id,
+            name=name,
+            content_type=content_type or "",
+            size=len(data),
+        )
+        first: bytes | None = None
+        async with open_stream(
+            self._client,
+            TRANSFER_PREFIX,
+            ADD_FILE,
+            metadata.SerializeToString(),
+            upload=[data],
+        ) as frames:
+            if frames is None:
+                raise ProviderUnavailable(
+                    "UNAVAILABLE", "No engine serves agent sessions"
+                )
+            async for frame in frames:
+                first = frame
+                break
+        if first is None:
+            raise ServiceError(
+                "FILE_WRITE_FAILED",
+                "The engine gave no link back: the file may be written",
+            )
+        try:
+            return _content(pb.ContentBlock.FromString(first))
+        except DecodeError as exc:
+            raise ServiceError(
+                "FILE_WRITE_FAILED", f"An unreadable link: {exc}"
+            ) from exc
 
     async def list(
         self,
@@ -331,6 +407,49 @@ class AgentSessionService:
         why."""
         request = pb.EffectiveSandboxPolicyRequest()
         return decode((await self._call("effective_sandbox_policy", request)).effective)
+
+    # -- access requests ----------------------------------------------------------
+    # A connection that a session's sandbox denies: the session shows it as an
+    # ``access_request`` event, and an approver answers it.
+
+    async def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = "sandbox",
+    ) -> AccessRequestRecord:
+        """Approve or reject one access request of a session. ``scope`` of an
+        approval: ``sandbox`` (this sandbox only), ``workspace`` or
+        ``project`` (that level's allowed list). Needs ``ApproveAccess`` on
+        the session's container; the session's owner may reject without it.
+        ``ACCESS_REQUEST_NOT_OPEN`` when it is answered or closed already."""
+        request = pb.AnswerAccessRequest(
+            session_id=session_id, request_id=request_id, approve=approve, scope=scope
+        )
+        return decode((await self._call("answer_access", request)).request)
+
+    async def list_access_requests(
+        self,
+        *,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        """The access requests of the sandboxes of the call's container,
+        newest first (``ApproveAccess``). ``state``: ``pending``,
+        ``approved``, ``rejected``, ``refused`` or ``closed``."""
+        request = pb.ListAccessRequestsRequest(limit=limit)
+        if state is not None:
+            request.state = state
+        if cursor is not None:
+            request.cursor = cursor
+        response = await self._call("list_access_requests", request)
+        return AccessRequestPage(
+            items=[decode(r) for r in response.items],
+            cursor=response.cursor if response.HasField("cursor") else None,
+        )
 
     async def follow(
         self,

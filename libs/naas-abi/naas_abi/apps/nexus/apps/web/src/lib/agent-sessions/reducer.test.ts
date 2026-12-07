@@ -185,4 +185,27 @@ describe('stopReasonLabel', () => {
       'Refused',
     ]);
   });
+
+  it('keeps the file links of a message, once each, after a replay', () => {
+    fresh();
+    const report = { type: 'resource_link', uri: 'file:///sandbox/.pastes/s1/0123456789ab/report.pdf', name: 'report.pdf', mimeType: 'application/pdf', size: 2048 };
+    const shot = { type: 'resource_link', uri: 'file:///sandbox/.pastes/s1/abcdef012345/pasted.png', name: 'pasted.png' };
+    const events = [
+      ev('user_message', { content: [{ type: 'text', text: 'files' }, report, shot, { type: 'resource_link', name: 'no uri' }] }),
+      ev('user_message', { content: [report] }, 't2'),
+    ];
+    const view = reduceEvents(emptyView(), events);
+    expect(items(view)[0]).toMatchObject({
+      type: 'user',
+      text: 'files',
+      files: [
+        { uri: report.uri, name: 'report.pdf', mimeType: 'application/pdf', size: 2048 },
+        { uri: shot.uri, name: 'pasted.png', mimeType: null, size: null },
+      ],
+    });
+    expect(items(view, 1)[0]).toMatchObject({ type: 'user', text: '', files: [{ name: 'report.pdf' }] });
+    // The stream gives the stored events again after a reconnect: nothing doubles.
+    const replayed = reduceEvents(view, events);
+    expect(replayed).toBe(view);
+  });
 });

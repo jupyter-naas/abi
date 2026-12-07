@@ -455,7 +455,6 @@ def test_stop_without_start_is_a_noop():
         "wait_until_ready",
         "get_workspace_ui_url",
         "get_runtime_binding",
-        "get_harness_binding",
     ],
 )
 def test_optional_local_only_methods_are_not_wired_to_any_endpoint(method_name):

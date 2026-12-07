@@ -798,6 +798,92 @@ class OpenShellClient:
             ).logs
         )
 
+    # -- drafts: the rules a sandbox asks for -----------------------------------------
+
+    def draft_chunks(
+        self, workspace: str, name: str, status: str = "pending"
+    ) -> list[Any]:
+        """The ``PolicyChunk``s of the sandbox's draft policy (``GetDraftPolicy``):
+        a denied connection becomes a chunk that proposes a rule. ``status``:
+        ``pending``, ``approved``, ``rejected``, or empty for all of them."""
+        pb = stubs()[1]
+        return list(
+            self.rpc(
+                "GetDraftPolicy",
+                pb.GetDraftPolicyRequest(
+                    workspace_scope=self.selector(workspace),
+                    sandbox=name,
+                    status_filter=status,
+                ),
+            ).chunks
+        )
+
+    def approve_draft(
+        self,
+        workspace: str,
+        name: str,
+        chunk_id: str,
+        review_token: str,
+        *,
+        request_id: str = "",
+    ) -> Any:
+        """Approve one chunk (``ApproveDraftChunk``) with the ``review_token`` the
+        gateway gave with it: the sandbox's policy gets its rule. The answer has
+        the gateway's ``policy_version`` and ``policy_hash``. The token is never
+        in an error's text."""
+        pb = stubs()[1]
+        return self.rpc(
+            "ApproveDraftChunk",
+            pb.ApproveDraftChunkRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                chunk_id=chunk_id,
+                review_token=review_token,
+                request_id=request_id,
+            ),
+            scrub=review_token or None,
+        )
+
+    def reject_draft(
+        self,
+        workspace: str,
+        name: str,
+        chunk_id: str,
+        reason: str,
+        *,
+        request_id: str = "",
+    ) -> None:
+        """Reject one chunk (``RejectDraftChunk``): the connection stays denied."""
+        pb = stubs()[1]
+        self.rpc(
+            "RejectDraftChunk",
+            pb.RejectDraftChunkRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                chunk_id=chunk_id,
+                reason=reason,
+                request_id=request_id,
+            ),
+        )
+
+    def watch_drafts(
+        self, workspace: str, name: str, *, after_cursor: str = ""
+    ) -> DraftWatch:
+        """Follow the sandbox's events (``WatchSandbox`` with ``follow_events``)
+        from ``after_cursor`` (empty: from now): a ``DraftWatch``, whose
+        iteration gives the cursor of each draft update. A stream has no
+        deadline: ``close`` ends it."""
+        pb = stubs()[1]
+        call = self.stub().WatchSandbox(
+            pb.WatchSandboxRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                follow_events=True,
+                resume_after_cursor=after_cursor,
+            )
+        )
+        return DraftWatch(call, after_cursor)
+
     # -- providers --------------------------------------------------------------------
 
     def create_provider(
@@ -1062,6 +1148,38 @@ class OpenShellClient:
         return OpenShellProcess(
             pb_grpc.OpenShellStub(channel), channel, pb, start, stop, self.timeout
         )
+
+
+class DraftWatch:
+    """The draft updates of one sandbox: a ``WatchSandbox`` stream with
+    ``follow_events``. Iterating it gives the stream's cursor at each
+    ``draft_policy_update`` (new chunks to read with ``draft_chunks``);
+    ``cursor`` is the last cursor of any event, to resume from
+    (``resume_after_cursor``). The iteration ends when the stream ends, and
+    raises ``OpenShellError`` when it fails. ``close`` (from any thread) ends
+    it with no error."""
+
+    def __init__(self, call: Any, cursor: str = "") -> None:
+        self._call = call
+        self._closed = False
+        self.cursor = cursor
+
+    def __iter__(self) -> Iterator[str]:
+        grpc = stubs()[0]
+        try:
+            for event in self._call:
+                if event.cursor:
+                    self.cursor = event.cursor
+                if event.WhichOneof("payload") == "draft_policy_update":
+                    yield self.cursor
+        except grpc.RpcError as exc:
+            if self._closed:
+                return
+            raise call_error("WatchSandbox", exc) from None
+
+    def close(self) -> None:
+        self._closed = True
+        self._call.cancel()
 
 
 @dataclass(frozen=True)

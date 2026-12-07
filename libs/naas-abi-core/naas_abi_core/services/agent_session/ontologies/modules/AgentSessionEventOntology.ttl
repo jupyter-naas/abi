@@ -78,6 +78,11 @@ as:AgentSessionMcpKeyRevoked a owl:Class ;
     rdfs:label "Agent Session MCP Key Revoked"@en ;
     rdfs:comment "The runner revoked the session key of an agent's ABI tools: the agent stopped, or the key was renewed."@en .
 
+as:AgentSessionFileAdded a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session File Added"@en ;
+    rdfs:comment "A person added a file to the sandbox of an agent session: its name and size, never its content."@en .
+
 #################################################################
 #    Data properties
 #################################################################
@@ -99,3 +104,5 @@ as:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@e
 as:refusedAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "refused at"@en .
 as:keyId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "key id"@en .
 as:expiresAt a owl:DatatypeProperty ; rdfs:range xsd:dateTime ; rdfs:label "expires at"@en .
+as:fileName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "file name"@en .
+as:size a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "size"@en .

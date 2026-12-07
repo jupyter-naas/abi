@@ -83,6 +83,23 @@ export interface BranchItem {
   protected: boolean;
 }
 
+/** A link to a file of the session (`POST /{id}/files` gives it), for a prompt. */
+export interface ResourceLink {
+  type: 'resource_link';
+  uri: string;
+  name: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface TextBlock {
+  type: 'text';
+  text: string;
+}
+
+/** A prompt's content: text, and links to the session's files. */
+export type ContentBlock = TextBlock | ResourceLink;
+
 export interface StartInput {
   workspace_id: string;
   profile_id: string;

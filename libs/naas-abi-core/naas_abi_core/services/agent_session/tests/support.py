@@ -123,12 +123,16 @@ def build(
     sandbox_policy_writer: Any = None,
     sandbox_policy_write_attempts: int = 3,
     sandbox_audit: Any = None,
+    **options: Any,
 ) -> AgentSessionService:
-    """``offers``: every workspace offers everything unless given."""
+    """``offers``: every workspace offers everything unless given;
+    ``options``: the service's other arguments (the access requests')."""
     return AgentSessionService(
         store=store or SessionStoreInMemoryAdapter(),
         transport=transport
-        or AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents")),
+        or AgentTransportInMemoryAdapter(
+            state_root=str(tmp_path / "agents"), files_root=str(tmp_path / "files")
+        ),
         publisher=publisher or LivePublisherInMemoryAdapter(),
         waits=waits or WaitNotifierRecordingAdapter(),
         profiles=profiles
@@ -147,6 +151,7 @@ def build(
         sandbox_policy_writer=sandbox_policy_writer,
         sandbox_policy_write_attempts=sandbox_policy_write_attempts,
         sandbox_audit=sandbox_audit,
+        **options,
     )
 
 

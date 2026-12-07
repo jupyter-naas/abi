@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Map as MapIcon, Search, MessageSquare, Bot, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  Map as MapIcon, Search, MessageSquare, Bot, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
   GraphStar,
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
@@ -43,7 +43,7 @@ type SectionDef = {
   label: string;
   description: string;
   href: string;
-  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'vectors' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations' | 'agent_session';
+  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'vectors' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'orchestrations' | 'agent_session';
   extraHref?: string;
 };
 
@@ -62,7 +62,6 @@ const SECTIONS: SectionDef[] = [
   { id: 'slides',      icon: <Presentation size={18} />,  label: 'Slides',      description: 'Create and edit presentation decks',    href: '/slides',      feature: 'slides' },
   { id: 'documents',   icon: <FileText size={18} />,      label: 'Documents',   description: 'Create and edit rich documents',        href: '/documents',   feature: 'documents' },
   { id: 'sheets',      icon: <Table2 size={18} />,        label: 'Sheets',      description: 'Spreadsheets with HTML source and XLSX export', href: '/sheets', feature: 'sheets' },
-  { id: 'tasks',       icon: <SquareKanban size={18} />,  label: 'Tasks',       description: 'Project tasks in weekly iterations',    href: '/tasks',       feature: 'tasks' },
   { id: 'orchestrations', icon: <Network size={18} />,  label: 'Orchestrations', description: 'Jobs and workflows: schedules, runs and failures', href: '/orchestrations', feature: 'orchestrations' },
   { id: 'code',        icon: <Code size={18} />,          label: 'Code',        description: 'Code editor and repositories',          href: '/code',        feature: 'code' },
   { id: 'marketplace', icon: <Store size={18} />,        label: 'Marketplace', description: 'Discover and install new apps',          href: '/marketplace', feature: 'marketplace' },
@@ -153,7 +152,6 @@ export function Sidebar() {
   const canSlides = useFeature('slides');
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
-  const canTasks = useFeature('tasks');
   const canOrchestrations = useFeature('orchestrations');
   const canAgentSessions = useFeature('agent_session');
   // What needs looking at, on its item (Orchestrations: failed runs not seen yet).
@@ -267,7 +265,6 @@ export function Sidebar() {
     if (feature === 'slides') return !!canSlides;
     if (feature === 'documents') return !!canDocuments;
     if (feature === 'sheets') return !!canSheets;
-    if (feature === 'tasks') return !!canTasks;
     if (feature === 'orchestrations') return !!canOrchestrations;
     if (feature === 'agent_session') return !!canAgentSessions;
     return true;
@@ -294,7 +291,7 @@ export function Sidebar() {
       .filter((s) => isFeatureEnabled(s.feature))
       .sort((a, b) => (index.get(a.id) ?? 999) - (index.get(b.id) ?? 999));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canVectors, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks, canOrchestrations, canAgentSessions]);
+  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canVectors, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canOrchestrations, canAgentSessions]);
 
   const dockLayout = layoutDockNav(
     navMeasure?.available ?? Number.POSITIVE_INFINITY,
@@ -328,7 +325,6 @@ export function Sidebar() {
       case 'slides':   return getWorkspacePath(currentWorkspaceId, '/slides');
       case 'documents': return getWorkspacePath(currentWorkspaceId, '/documents');
       case 'sheets':    return getWorkspacePath(currentWorkspaceId, '/sheets');
-      case 'tasks':     return getWorkspacePath(currentWorkspaceId, '/tasks');
       case 'orchestrations': return getWorkspacePath(currentWorkspaceId, '/orchestrations');
       case 'apps':         return getWorkspacePath(currentWorkspaceId, '/apps');
       case 'marketplace':  return getWorkspacePath(currentWorkspaceId, '/marketplace');

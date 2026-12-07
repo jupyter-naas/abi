@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Notice } from '@/components/ui/notice';
+import { FileChip } from './file-chip';
 import {
   stopReasonLabel,
   type PlanEntry,
@@ -223,7 +224,15 @@ function Item({ item, view, readOnly, currentUserId, onAnswer }: ItemProps): Rea
     case 'user':
       return (
         <div className="agent-session-user" data-seq={item.seq}>
-          <p>{item.text}</p>
+          {item.text && <p>{item.text}</p>}
+          {item.files.length > 0 && (
+            <div className="agent-session-files" aria-label="Files">
+              {item.files.map((file, index) => (
+                // The same link may come twice from an SDK caller: the index keeps each key one.
+                <FileChip key={`${index}:${file.uri}`} name={file.name} size={file.size} mimeType={file.mimeType} />
+              ))}
+            </div>
+          )}
           {item.truncated && <CutNote />}
         </div>
       );

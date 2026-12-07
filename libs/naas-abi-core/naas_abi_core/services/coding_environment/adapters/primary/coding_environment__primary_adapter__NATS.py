@@ -12,10 +12,10 @@ must carry an engine token, verified against the JWKS, in the ``Nats-Auth-Token`
 that's a neutral module neither adapter owns, so this file and the client's
 don't depend on each other; see that module's docstring for why).
 
-``wait_until_ready``/``get_workspace_ui_url``/``get_runtime_binding``/
-``get_harness_binding`` are explicitly out of scope for this v1 contract
-(see the ``.proto`` file's header comment): they have no endpoint here at
-all, so a call to any of them simply cannot reach this adapter.
+``wait_until_ready``/``get_workspace_ui_url``/``get_runtime_binding`` are
+explicitly out of scope for this v1 contract (see the ``.proto`` file's
+header comment): they have no endpoint here at all, so a call to any of
+them simply cannot reach this adapter.
 """
 
 from __future__ import annotations

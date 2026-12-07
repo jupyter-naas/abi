@@ -161,3 +161,19 @@ class AgentSessionClient:
             request,
             pb.EffectiveSandboxPolicyResponse,
         )
+
+    async def answer_access(
+        self, request: pb.AnswerAccessRequest
+    ) -> pb.AnswerAccessResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.answer_access", request, pb.AnswerAccessResponse
+        )
+
+    async def list_access_requests(
+        self, request: pb.ListAccessRequestsRequest
+    ) -> pb.ListAccessRequestsResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_access_requests",
+            request,
+            pb.ListAccessRequestsResponse,
+        )

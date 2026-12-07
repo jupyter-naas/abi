@@ -463,6 +463,31 @@ class EffectiveSandboxPolicy:
 
 
 @dataclass
+class AccessRequestRecord:
+    id: str = ""
+    session_id: str = ""
+    sandbox_id: str = ""
+    container: str = ""
+    organization: str = ""
+    workspace: str = ""
+    project: str = ""
+    host: str = ""
+    port: int = 0
+    binary: str = ""
+    protocol: str = ""
+    access: str = ""
+    rule: SandboxPolicyRule | None = None
+    state: str = ""
+    reason: str = ""
+    decided_by: str | None = None
+    scope: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    decided_at: datetime | None = None
+    owner: str = ""
+
+
+@dataclass
 class Project:
     id: int = 0
     workspace_id: str = ""
@@ -666,6 +691,12 @@ class AgentSessionPage:
 
 
 @dataclass
+class AccessRequestPage:
+    items: list[AccessRequestRecord]
+    cursor: str | None = None
+
+
+@dataclass
 class TaskFileContent:
     # A file of a task with its bytes (services.work.read_file).
     file: TaskFile
@@ -721,6 +752,7 @@ DTO_TYPES = {
     "abi.agent_session.v1.SandboxPolicyRule": SandboxPolicyRule,
     "abi.agent_session.v1.InactiveSandboxPolicyRule": InactiveSandboxPolicyRule,
     "abi.agent_session.v1.EffectiveSandboxPolicy": EffectiveSandboxPolicy,
+    "abi.agent_session.v1.AccessRequestRecord": AccessRequestRecord,
     "abi.work.v1.Project": Project,
     "abi.work.v1.Task": Task,
     "abi.work.v1.TaskNote": TaskNote,

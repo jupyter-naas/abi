@@ -16,6 +16,14 @@
   as an annotation. A sandbox changed meanwhile (``ABORTED``) or gone
   (``NOT_FOUND``) is a ``PolicyWriteConflict``: the service reads it again,
   composes again and writes again.
+- Drafts (the rules a sandbox asks for): ``drafts`` reads the pending
+  ``PolicyChunk``s (``GetDraftPolicy``), each as a ``DraftChunk`` (the host,
+  port, protocol and access of its proposed rule's first endpoint, its
+  binaries, the binary that tried). ``approve_draft`` and ``reject_draft``
+  answer one (``ApproveDraftChunk`` with its ``review_token``,
+  ``RejectDraftChunk``); a chunk not pending any more (``NOT_FOUND``,
+  ``FAILED_PRECONDITION``) is ``DraftNotPending``. ``watch_drafts`` follows
+  ``WatchSandbox`` with ``follow_events`` from a cursor.
 """
 
 from __future__ import annotations
@@ -23,7 +31,12 @@ from __future__ import annotations
 from typing import Any
 
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    DEFAULT_ACCESS,
+    DEFAULT_PORT,
     ComposedSandboxPolicy,
+    DraftChunk,
+    DraftNotPending,
+    DraftWatch,
     LiveSandbox,
     Placement,
     PolicyBase,
@@ -57,6 +70,44 @@ from naas_abi_sdk.openshell.client import (
 
 #: Codes of an ``UpdateConfig`` that met another writer, or no sandbox.
 _CONFLICT_CODES = frozenset({"ABORTED", "NOT_FOUND"})
+#: Codes of a draft answer whose chunk is not pending any more, or is gone.
+_NOT_PENDING_CODES = frozenset({"NOT_FOUND", "FAILED_PRECONDITION"})
+_ACCESS = {
+    "NETWORK_ACCESS_PRESET_READ_ONLY": "read-only",
+    "NETWORK_ACCESS_PRESET_READ_WRITE": "read-write",
+    "NETWORK_ACCESS_PRESET_FULL": "full",
+}
+
+
+def draft_of(chunk: Any) -> DraftChunk:
+    """An OpenShell ``PolicyChunk`` as a ``DraftChunk``: its proposed rule's
+    first endpoint (a rule with none, or one of addresses only, has no host:
+    the service refuses it)."""
+    rule = chunk.proposed_rule
+    endpoint = rule.endpoints[0] if len(rule.endpoints) else None
+    binaries = tuple(b.path for b in rule.binaries if b.path)
+    host, port, protocol, access = "", DEFAULT_PORT, "tcp", "full"
+    if endpoint is not None:
+        host = endpoint.host
+        port = endpoint.port or (endpoint.ports[0] if len(endpoint.ports) else 0)
+        port = port or DEFAULT_PORT
+        if endpoint.protocol == "rest":
+            protocol = "rest"
+            preset = stubs()[4].NetworkAccessPreset.Name(endpoint.access)
+            access = _ACCESS.get(preset, DEFAULT_ACCESS)
+    return DraftChunk(
+        id=chunk.id,
+        host=host,
+        port=int(port),
+        binary=chunk.binary or (binaries[0] if binaries else ""),
+        protocol=protocol,
+        access=access,
+        rule_name=chunk.rule_name or rule.name,
+        binaries=binaries,
+        status=chunk.status,
+        review_token=chunk.review_token,
+        hit_count=int(chunk.hit_count),
+    )
 
 
 class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
@@ -168,3 +219,51 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
             policy_hash=policy.hash,
             resource_version=sandbox.resource_version + 1,
         )
+
+    # -- drafts -----------------------------------------------------------------------
+
+    def _names(self, sandbox_id: str) -> tuple[str, str] | None:
+        try:
+            return self._adapter.parse_environment(sandbox_id)
+        except WorkspaceNotFoundError:
+            return None
+
+    def drafts(self, sandbox_id: str) -> list[DraftChunk]:
+        names = self._names(sandbox_id)
+        if names is None:
+            return []
+        try:
+            chunks = self._client.draft_chunks(*names, "pending")
+        except OpenShellError as exc:
+            if exc.code == "NOT_FOUND":
+                return []  # the sandbox is gone
+            raise
+        return [draft_of(chunk) for chunk in chunks if chunk.status == "pending"]
+
+    def approve_draft(self, sandbox_id: str, chunk: DraftChunk) -> None:
+        names = self._names(sandbox_id)
+        if names is None:
+            raise DraftNotPending(f"Sandbox {sandbox_id} is not ABI's")
+        try:
+            self._client.approve_draft(*names, chunk.id, chunk.review_token)
+        except OpenShellError as exc:
+            if exc.code in _NOT_PENDING_CODES:
+                raise DraftNotPending(str(exc)) from None
+            raise
+
+    def reject_draft(self, sandbox_id: str, chunk_id: str, reason: str) -> None:
+        names = self._names(sandbox_id)
+        if names is None:
+            raise DraftNotPending(f"Sandbox {sandbox_id} is not ABI's")
+        try:
+            self._client.reject_draft(*names, chunk_id, reason)
+        except OpenShellError as exc:
+            if exc.code in _NOT_PENDING_CODES:
+                raise DraftNotPending(str(exc)) from None
+            raise
+
+    def watch_drafts(self, sandbox_id: str, after_cursor: str = "") -> DraftWatch:
+        names = self._names(sandbox_id)
+        if names is None:
+            raise ValueError(f"Sandbox {sandbox_id} is not ABI's")
+        return self._client.watch_drafts(*names, after_cursor=after_cursor)

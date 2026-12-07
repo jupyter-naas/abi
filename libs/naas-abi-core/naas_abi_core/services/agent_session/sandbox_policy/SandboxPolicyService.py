@@ -271,18 +271,30 @@ class SandboxPolicyService:
             raise SandboxPolicyConflictError(
                 "The sandbox policy changed meanwhile: read it again"
             ) from None
+        return self._saved(where, current, stored)
+
+    def _saved(
+        self,
+        where: str,
+        before: SandboxPolicyDocument | None,
+        stored: SandboxPolicyDocument,
+        **extra: Any,
+    ) -> SandboxPolicyUpdate:
+        """After a save: write the policy of the container's sandboxes, and
+        record the change (``extra``: more attributes)."""
         counts = self.apply(where)
         self._record(
             UPDATED_EVENT,
             {
                 "container": where,
-                "level": placement.level,
+                "level": placement_of(where).level,
                 "version": stored.version,
-                "previous_version": version,
-                "summary": change_summary(current, stored),
+                "previous_version": before.version if before is not None else 0,
+                "summary": change_summary(before, stored),
                 "sandboxes_updated": counts.updated,
                 "sandboxes_failed": counts.failed,
                 "sandboxes_pending": counts.pending,
+                **extra,
             },
         )
         return SandboxPolicyUpdate(
@@ -290,6 +302,50 @@ class SandboxPolicyService:
             updated=counts.updated,
             failed=counts.failed,
             pending=counts.pending,
+        )
+
+    def require_update(self, container: str) -> str:
+        """``UpdateSandboxPolicy`` on the document of ``container`` (named,
+        not the call's: an approval's scope); its canonical name."""
+        where = canonical_container(container)
+        self._require("UpdateSandboxPolicy", where)
+        return where
+
+    def allow(
+        self, container: str, entry: AllowedHost, **extra: Any
+    ) -> SandboxPolicyUpdate | None:
+        """Add ``entry`` to the ``allowed`` list of ``container`` (an approval
+        with the scope of a workspace or a project), checked against the floor
+        as a save is (``InvalidContentError``), then write the policy of its
+        sandboxes. The caller holds ``UpdateSandboxPolicy`` there (checked
+        here). A list that holds the entry already is not saved again (None).
+        A save that meets another one reads the document again, up to
+        ``max_write_attempts`` times. Recorded as ``sandbox_policy.updated``,
+        by the caller, with ``extra``."""
+        where = self.require_update(container)
+        placement = placement_of(where)
+        floor = None
+        for _attempt in range(self.max_write_attempts):
+            current = self.store.get(where)
+            held = current or SandboxPolicyDocument(container=where)
+            if placement.level != ORGANIZATION and placement.organization:
+                floor = self.store.get(placement.organization_container() or "")
+            checked = check_document(held.but(allowed=(*held.allowed, entry)), floor)
+            if current is not None and checked.allowed == current.allowed:
+                return None
+            try:
+                stored = self.store.put(
+                    checked.but(
+                        version=held.version,
+                        updated_by=call_subject() or ANONYMOUS_PRINCIPAL.id,
+                        updated_at=self._clock.now(),
+                    )
+                )
+            except StoreConflict:
+                continue
+            return self._saved(where, current, stored, **extra)
+        raise SandboxPolicyConflictError(
+            "The sandbox policy kept changing meanwhile: try again"
         )
 
     # -- writes -------------------------------------------------------------------
