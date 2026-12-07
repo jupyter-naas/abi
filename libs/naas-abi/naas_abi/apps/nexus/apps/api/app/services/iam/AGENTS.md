@@ -183,8 +183,12 @@ Catalog 25 dropped Workspace Tasks (the `task` type, `ListTasks`, `UpdateTasks`,
 `retired_actions.py` removes them, any pattern that matched only them, and the `nexus:feature/tasks` and
 `nexus:task/...` resources from every customer policy, as the engine, just before `bootstrap.register_catalog`
 registers the catalog. It runs while the registered catalog still declares one of them: once. A statement left
-empty goes; a policy left empty is deleted. Otherwise an action stays declared, deprecated, as `ReadAnalytics`
-does (catalog 15).
+empty goes. A policy left empty is not deleted (IAM refuses to delete a policy that is attached, invited or a
+parent, and a container's record names its access policy): it gets a statement that grants nothing, an Allow on
+`%00`. An access policy (`workspace_offer.in_offer_form`) becomes the empty offer, `nothing_document()`; another
+policy gets the same Allow under the sid `WorkspaceTasksRemoved`, from `${scope}` or, when it is attached
+unscoped, on `abi:module:agent/%00`. Otherwise an action stays declared, deprecated, as `ReadAnalytics` does
+(catalog 15).
 
 The kernel services have catalogs of their own (core's `iam_catalog.py` of each service); a route that
 only forwards to the kernel declares the kernel action. Choices that differ from "viewers read, members

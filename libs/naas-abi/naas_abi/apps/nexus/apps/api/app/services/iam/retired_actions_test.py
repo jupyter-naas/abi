@@ -11,6 +11,13 @@ import pytest
 from naas_abi.apps.nexus.apps.api.app.services.iam import retired_actions
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import NEXUS_CATALOG
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import nothing_document
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    Offer,
+    in_offer_form,
+    offer_document,
+    offer_of,
+)
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMPorts import IAMConflictError
@@ -113,8 +120,8 @@ def test_the_strip_lets_the_new_catalog_register(iam, held) -> None:
     assert catalog.resource_type("task") is None
     assert not any(a.name.endswith("Tasks") for a in catalog.actions)
 
-    assert sorted(report.updated) == sorted([held["offer"], held["mixed"]])
-    assert report.deleted == [held["board"]]
+    assert sorted(report.updated) == sorted([held["offer"], held["mixed"], held["board"]])
+    assert report.emptied == [held["board"]]
     assert report.failed == {}
 
     # The offer keeps its other features.
@@ -130,8 +137,15 @@ def test_the_strip_lets_the_new_catalog_register(iam, held) -> None:
         {"effect": "Allow", "actions": ["nexus:SendMessage"], "resources": ["*"]},
         {"effect": "Allow", "actions": ["*:ListTasks"], "resources": ["*"]},
     ]
-    with as_service_account("engine"):
-        assert held["board"] not in {p.id for p in iam.list_policies(limit=500).items}
+    # Nothing is left of the board: the policy stays, and grants nothing.
+    assert _statements(iam, held["board"]) == [
+        {
+            "sid": retired_actions.RETIRED_SID,
+            "effect": "Allow",
+            "actions": ["module:UseAgent"],
+            "resources": ["${scope}/module:agent/%00"],
+        }
+    ]
     assert _statements(iam, held["other"]) == [
         {"effect": "Allow", "actions": ["nexus:SendMessage"], "resources": ["*"]}
     ]
@@ -203,3 +217,103 @@ def test_a_pattern_goes_when_it_matches_only_retired_actions(pattern, retired) -
     assert changed is retired
     assert stripped is not None
     assert (pattern in stripped.statements[0].actions) is not retired
+
+
+def _board_only(iam: IAMService, name: str, **kwargs) -> str:
+    with as_service_account("engine"):
+        return iam.create_policy(
+            name, _document(("Allow", ["nexus:ListTasks"], ["*"])), **kwargs
+        ).id
+
+
+def _register(iam: IAMService) -> retired_actions.Report:
+    """The start: the strip, then the new catalog, which must register."""
+    with as_service_account("engine"):
+        report = retired_actions.strip(iam, NEXUS_CATALOG)
+        assert iam.register_catalog(NEXUS_CATALOG)
+    assert report.failed == {}
+    return report
+
+
+def _ids(iam: IAMService) -> set[str]:
+    with as_service_account("engine"):
+        return {p.id for p in iam.list_policies(limit=500).items}
+
+
+def test_an_attached_policy_left_with_nothing_stays_attached_and_grants_nothing(iam) -> None:
+    """Attached unscoped (to a group): IAM refuses to delete it, and refuses ``${scope}``
+    in it. It stays, on the platform's absolute name of nothing."""
+    board = _board_only(iam, "Tasks members")
+    with as_service_account("engine"):
+        group = iam.create_group("Tasks members")
+        iam.attach_policy(board, group.id)
+
+    report = _register(iam)
+
+    assert report.emptied == [board]
+    assert board in _ids(iam)
+    assert _statements(iam, board) == [
+        {
+            "sid": retired_actions.RETIRED_SID,
+            "effect": "Allow",
+            "actions": ["module:UseAgent"],
+            "resources": ["abi:module:agent/%00"],
+        }
+    ]
+    with as_service_account("engine"):
+        assert [a.principal_id for a in iam.list_attachments(policy_id=board)] == [group.id]
+
+
+def test_a_policy_waiting_in_an_invitation_stays(iam) -> None:
+    board = _board_only(iam, "Invited to the board")
+    with as_service_account("engine"):
+        grant = iam.create_pending_grant("builtin", "ada@example.com", board)
+
+    report = _register(iam)
+
+    assert report.emptied == [board]
+    assert board in _ids(iam)
+    with as_service_account("engine"):
+        assert [g.id for g in iam.list_pending_grants(policy_id=board)] == [grant.id]
+
+
+def test_a_parent_and_its_sub_policy_left_with_nothing_both_stay(iam) -> None:
+    parent = _board_only(iam, "Board")
+    child = _board_only(iam, "Board, read", parent=parent)
+
+    report = _register(iam)
+
+    assert sorted(report.emptied) == sorted([parent, child])
+    assert {parent, child} <= _ids(iam)
+    with as_service_account("engine"):
+        assert iam.get_policy(child).parent_id == parent
+
+
+def test_an_offer_of_tasks_only_stays_an_offer_of_nothing(iam) -> None:
+    """An access policy (an offer) is named by its container's record: it stays, as the
+    empty offer, and reads back as an offer."""
+    with as_service_account("engine"):
+        offer = iam.create_policy("Acme access", offer_document(Offer.of(features=["tasks"]))).id
+        workspace = iam.create_policy(
+            "Alpha access", offer_document(Offer.of(features=["tasks"])), parent=offer
+        ).id
+
+    report = _register(iam)
+
+    assert sorted(report.emptied) == sorted([offer, workspace])
+    for policy_id in (offer, workspace):
+        with as_service_account("engine"):
+            document = iam.get_policy(policy_id).document
+        assert document.to_dict() == PolicyDocument.from_dict(nothing_document()).to_dict()
+        assert in_offer_form(document)
+        assert offer_of(document).is_empty()
+
+
+def test_nothing_left_keeps_an_offer_an_offer() -> None:
+    offer = PolicyDocument.from_dict(offer_document(Offer.of(features=["tasks"])))
+    assert retired_actions.nothing_left(offer) == [nothing_document()]
+    other = PolicyDocument.from_dict(_document(("Allow", ["nexus:ListTasks"], ["*"])))
+    assert [d["statements"][0]["resources"] for d in retired_actions.nothing_left(other)] == [
+        ["${scope}/module:agent/%00"],
+        ["abi:module:agent/%00"],
+    ]

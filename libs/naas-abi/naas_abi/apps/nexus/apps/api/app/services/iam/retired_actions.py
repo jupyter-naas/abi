@@ -12,8 +12,13 @@ Tasks removed), every customer policy loses, in each statement:
 - the resources of the ``tasks`` feature (``.../nexus:feature/tasks``, in offers and level
   policies) and of the ``task`` type (``.../nexus:task/...``).
 
-A statement left with no action or no resource goes; a policy left with no statement is
-deleted (it granted nothing that still exists). Managed policies are IAM's: it rewrites them.
+A statement left with no action or no resource goes. A policy left with no statement is
+not deleted: it may be attached, waiting in an invitation, a parent, or a container's access
+policy (its offer), which IAM or the container's record still names. It gets a document
+that grants nothing (an Allow on ``%00``, a name nothing has): an offer the empty offer
+``container_defaults.nothing_document()``, another policy the same statement under
+``RETIRED_SID``, written from ``${scope}`` or, where IAM refuses that (attached unscoped),
+on the platform's absolute name. Managed policies are IAM's: it rewrites them.
 
 It runs while the registered ``nexus`` catalog still declares a retired action: once the
 new catalog is registered, never again. A policy it could not change is logged; the
@@ -31,8 +36,8 @@ from typing import Any
 
 from naas_abi_core.services.iam.catalog import ActionCatalog
 from naas_abi_core.services.iam.IAMPorts import RevisionConflictError
-from naas_abi_core.services.iam.names import matches
-from naas_abi_core.services.iam.policy import PolicyDocument, Statement
+from naas_abi_core.services.iam.names import PLATFORM, matches
+from naas_abi_core.services.iam.policy import POLICY_VERSION, PolicyDocument, Statement
 
 logger = logging.getLogger(__name__)
 
@@ -48,17 +53,20 @@ _RETIRED_RESOURCES = (
     re.compile(r"(?:^|/)nexus:task(?:/|$)"),
 )
 _ATTEMPTS = 3
+# The statement of a policy that kept nothing else.
+RETIRED_SID = "WorkspaceTasksRemoved"
+_NOTHING = "module:agent/%00"
 
 
 @dataclass
 class Report:
-    # Policies rewritten, and those deleted (nothing left), by id.
+    # Policies rewritten, and those of them left granting nothing, by id.
     updated: list[str] = field(default_factory=list)
-    deleted: list[str] = field(default_factory=list)
+    emptied: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
-        return bool(self.updated or self.deleted or self.failed)
+        return bool(self.updated or self.failed)
 
 
 def _retired_action(pattern: str, declared: Sequence[str]) -> bool:
@@ -102,6 +110,38 @@ def without_retired(
     return PolicyDocument(statements=tuple(statements), version=document.version), True
 
 
+def _grants_nothing(sid: str, resource: str) -> dict[str, Any]:
+    return {
+        "version": POLICY_VERSION,
+        "statements": [
+            {
+                "sid": sid,
+                "effect": "Allow",
+                "actions": ["module:UseAgent"],
+                "resources": [resource],
+            }
+        ],
+    }
+
+
+def nothing_left(document: PolicyDocument) -> list[dict[str, Any]]:
+    """What a policy that kept no statement is written as, in the order to try: each
+    grants nothing. An offer stays an offer (the empty one). Written from ``${scope}``
+    first (a policy owned by a container, or attached at a scope, must be), then on the
+    platform's absolute name (a policy attached unscoped may not name ``${scope}``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+        nothing_document,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import in_offer_form
+
+    if in_offer_form(document):
+        return [nothing_document()]
+    return [
+        _grants_nothing(RETIRED_SID, "${scope}/" + _NOTHING),
+        _grants_nothing(RETIRED_SID, PLATFORM + _NOTHING),
+    ]
+
+
 def _declares_retired(catalogs: Iterable[ActionCatalog]) -> bool:
     for catalog in catalogs:
         if catalog.service == SERVICE:
@@ -125,6 +165,20 @@ def _customer_policies(iam: Any) -> list[Any]:
             return found
 
 
+def _write(iam: Any, policy: Any, candidates: Sequence[Any]) -> None:
+    """The first of ``candidates`` IAM takes. A ``ValueError`` (the scope rules of where
+    the policy is attached) tries the next; the last one's is raised."""
+    for index, document in enumerate(candidates):
+        try:
+            iam.update_policy(policy.id, expected_revision=policy.revision, document=document)
+            return
+        except RevisionConflictError:
+            raise
+        except ValueError:
+            if index == len(candidates) - 1:
+                raise
+
+
 def _strip_one(iam: Any, policy_id: str, declared: Sequence[str], report: Report) -> None:
     for _ in range(_ATTEMPTS):
         policy = iam.get_policy(policy_id)
@@ -132,15 +186,17 @@ def _strip_one(iam: Any, policy_id: str, declared: Sequence[str], report: Report
         if not changed:
             return
         try:
-            if document is None:
-                iam.delete_policy(policy.id)
-                report.deleted.append(policy.id)
-            else:
-                iam.update_policy(policy.id, expected_revision=policy.revision, document=document)
-                report.updated.append(policy.id)
-            return
+            _write(
+                iam,
+                policy,
+                [document] if document is not None else nothing_left(policy.document),
+            )
         except RevisionConflictError:
             continue  # another start changed it: read it again
+        report.updated.append(policy.id)
+        if document is None:
+            report.emptied.append(policy.id)
+        return
     raise RevisionConflictError(f"{policy_id} kept changing")
 
 
@@ -148,11 +204,16 @@ def strip(iam: Any, new: ActionCatalog) -> Report:
     """Remove the retired actions and resources from every customer policy, while the
     registered ``nexus`` catalog still declares a retired action. In the caller's
     context (the engine, before it registers ``new``)."""
-    report = Report()
     catalogs = iam.list_catalogs()
     if not _declares_retired(catalogs):
-        return report
-    declared = _declared(catalogs, new)
+        return Report()
+    return strip_policies(iam, _declared(catalogs, new))
+
+
+def strip_policies(iam: Any, declared: Sequence[str]) -> Report:
+    """``strip`` with no check of the registered catalog: every customer policy, against
+    the qualified actions ``declared``."""
+    report = Report()
     for policy in _customer_policies(iam):
         if without_retired(policy.document, declared)[1]:
             try:
@@ -166,15 +227,23 @@ def strip(iam: Any, new: ActionCatalog) -> Report:
             len(report.failed),
             report.failed,
         )
-    if report.updated or report.deleted:
+    if report.updated:
         logger.info(
             "Workspace Tasks' actions and resources removed from %d policies; "
-            "%d policies granted nothing else and were deleted (%s)",
+            "%d of them granted nothing else and now grant nothing (%s)",
             len(report.updated),
-            len(report.deleted),
-            ", ".join(report.deleted) or "none",
+            len(report.emptied),
+            ", ".join(report.emptied) or "none",
         )
     return report
 
 
-__all__ = ["RETIRED_ACTIONS", "Report", "strip", "without_retired"]
+__all__ = [
+    "RETIRED_ACTIONS",
+    "RETIRED_SID",
+    "Report",
+    "nothing_left",
+    "strip",
+    "strip_policies",
+    "without_retired",
+]
