@@ -12,7 +12,9 @@ reason), the request is ``refused``, the activity log gets
 Else the session gets an ``access_request`` event and the approvers a "Needs
 you" item.
 
-**An answer** (``answer``): ``ApproveAccess`` on the session's container; the
+**An answer** (``answer``): a call made in an organisation, a workspace or a
+project answers only a request of a sandbox in it (else ``NOT_FOUND``).
+``ApproveAccess`` on the session's container; the
 session's owner rejects without it (``Answer`` on the session). An approval
 with the scope of a workspace or a project needs ``UpdateSandboxPolicy``
 there too. An approval checks the floor again, then: scope ``sandbox``,
@@ -111,6 +113,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     canonical_container,
     check_binaries,
     check_host,
+    holds,
     inside_boundary,
     placement_of,
 )
@@ -404,7 +407,11 @@ class AccessRequestService:
         if scope not in SCOPES:
             raise InvalidContentError("scope is sandbox, workspace or project")
         request = self.store.get(request_id)
-        if request is None or request.session_id != session_id:
+        if (
+            request is None
+            or request.session_id != session_id
+            or not self._in_call_container(request)
+        ):
             raise AccessRequestNotFoundError(request_id)
         try:
             session = self.sessions.get_session(session_id)
@@ -418,6 +425,19 @@ class AccessRequestService:
             )
         self._answered(claimed)
         return claimed
+
+    def _in_call_container(self, request: AccessRequest) -> bool:
+        """Whether the request's sandbox is in the call's container, when the
+        call is made in an organisation, a workspace or a project (a caller
+        that checks its own rules there, such as a feature, answers only the
+        requests of that container). A call made elsewhere: IAM decides alone."""
+        container = self.policy._call_container()
+        if not container:
+            return True
+        try:
+            return holds(container, request.placement)
+        except InvalidContentError:
+            return True
 
     def _decide(
         self,

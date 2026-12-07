@@ -104,7 +104,35 @@ export interface QuestionProperty {
   default?: unknown;
 }
 
-export type AgentRequest = PermissionRequest | QuestionRequest;
+/** The answer of an access request: who allowed the host (in the sandbox or the workspace), or
+ *  rejected it. */
+export interface AccessAnswer {
+  outcome: 'approved' | 'rejected' | string;
+  scope: string | null;
+  by: string | null;
+}
+
+/** A connection that the session's sandbox denied, and the rule the sandbox proposes for it
+ *  (`access_request`). An approver answers it (`access_answer`); it stays open across turns
+ *  and a stop of the agent, and closes with the session. */
+export interface AccessRequestView {
+  kind: 'access';
+  requestId: string;
+  seq: number;
+  turnId: string | null;
+  toolCallId: null;
+  host: string;
+  port: number | null;
+  binary: string;
+  rule: { name: string | null; protocol: string | null; access: string | null; binaries: string[] };
+  container: string | null;
+  sandbox: string | null;
+  answer: AccessAnswer | null;
+  closed: boolean;
+  truncated: boolean;
+}
+
+export type AgentRequest = PermissionRequest | QuestionRequest | AccessRequestView;
 
 export interface PlanEntry {
   content: string;
@@ -394,12 +422,63 @@ function addRequest(view: SessionView, event: SessionEvent): SessionView {
   return addItem(next, event.turn_id, { type: 'request', seq: event.seq, requestId });
 }
 
+function addAccessRequest(view: SessionView, event: SessionEvent): SessionView {
+  const data = event.data;
+  const requestId = str(data.request_id);
+  if (!requestId) return unknownRow(view, event);
+  const rule = isRecord(data.rule) ? data.rule : {};
+  const request: AccessRequestView = {
+    kind: 'access',
+    requestId,
+    seq: event.seq,
+    turnId: event.turn_id,
+    toolCallId: null,
+    host: str(data.host, str(rule.host)),
+    port: num(data.port) ?? num(rule.port),
+    binary: str(data.binary),
+    rule: {
+      name: strOrNull(rule.name),
+      protocol: strOrNull(rule.protocol),
+      access: strOrNull(rule.access),
+      binaries: Array.isArray(rule.binaries) ? rule.binaries.filter((b): b is string => typeof b === 'string') : [],
+    },
+    container: strOrNull(data.container),
+    sandbox: strOrNull(data.sandbox),
+    answer: null,
+    closed: false,
+    truncated: data.truncated === true,
+  };
+  const next: SessionView = {
+    ...view,
+    requests: { ...view.requests, [requestId]: request },
+    openRequests: [...view.openRequests.filter((id) => id !== requestId), requestId],
+  };
+  return addItem(next, event.turn_id, { type: 'request', seq: event.seq, requestId });
+}
+
+function addAccessAnswer(view: SessionView, event: SessionEvent): SessionView {
+  const data = event.data;
+  const requestId = str(data.request_id);
+  const request = view.requests[requestId];
+  if (!request || request.kind !== 'access') return unknownRow(view, event);
+  const answered: AccessRequestView = {
+    ...request,
+    answer: { outcome: str(data.outcome, 'rejected'), scope: strOrNull(data.scope), by: strOrNull(data.by) },
+  };
+  return {
+    ...view,
+    requests: { ...view.requests, [requestId]: answered },
+    openRequests: view.openRequests.filter((id) => id !== requestId),
+  };
+}
+
 function addAnswer(view: SessionView, event: SessionEvent): SessionView {
   const data = event.data;
   const requestId = str(data.request_id);
   const request = view.requests[requestId];
   if (!request) return unknownRow(view, event);
   const by = strOrNull(data.by);
+  if (request.kind === 'access') return unknownRow(view, event);
   const answered: AgentRequest =
     request.kind === 'permission'
       ? { ...request, answer: { outcome: str(data.outcome, 'cancelled'), optionId: strOrNull(data.option_id), by } }
@@ -414,9 +493,14 @@ function addAnswer(view: SessionView, event: SessionEvent): SessionView {
   };
 }
 
-/** The open requests of `turnId` (every one when null) end with no answer. */
-function closeRequests(view: SessionView, turnId: string | null): SessionView {
-  const closing = view.openRequests.filter((id) => turnId === null || view.requests[id]?.turnId === turnId);
+/** The open requests of `turnId` (every one when null) end with no answer. An access request
+ *  belongs to the sandbox, not to a turn: only `withAccess` (a close, a failure) ends it. */
+function closeRequests(view: SessionView, turnId: string | null, withAccess = false): SessionView {
+  const closing = view.openRequests.filter((id) => {
+    const request = view.requests[id];
+    if (request?.kind === 'access' && !withAccess) return false;
+    return turnId === null || request?.turnId === turnId;
+  });
   if (closing.length === 0) return view;
   const requests = { ...view.requests };
   for (const id of closing) requests[id] = { ...requests[id], closed: true };
@@ -428,7 +512,8 @@ function addStatus(view: SessionView, event: SessionEvent): SessionView {
   const detail = strOrNull(event.data.detail);
   let next: SessionView = STATES.has(state) ? { ...view, state: state as SessionState } : view;
   if (state === 'stopped' || state === 'closed' || state === 'failed') {
-    next = closeRequests(next, null);
+    // A stopped session keeps its sandbox: its access requests stay open.
+    next = closeRequests(next, null, state !== 'stopped');
     // A stop, a close or a failure says so in the timeline; the other moves show in the header.
     next = addItem(next, event.turn_id, { type: 'status', seq: event.seq, state, detail });
   }
@@ -491,6 +576,10 @@ function apply(view: SessionView, event: SessionEvent): SessionView {
     case 'permission_answer':
     case 'question_answer':
       return addAnswer(view, event);
+    case 'access_request':
+      return addAccessRequest(view, event);
+    case 'access_answer':
+      return addAccessAnswer(view, event);
     case 'usage':
       return addUsage(view, event);
     case 'mode': {

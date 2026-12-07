@@ -43,6 +43,7 @@ import { openRequests } from '@/lib/agent-sessions/reducer';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
+import type { AccessScope, SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 import { FileChip } from './file-chip';
 import { useAgentSession } from './use-agent-session';
 import { SessionTimeline } from './session-timeline';
@@ -182,6 +183,45 @@ export function AgentSessionView({
       }
     },
     [api, report, sessionId],
+  );
+
+  // -- access requests: what the caller may answer, read once the session has one ----------
+  const hasAccessRequest = useMemo(
+    () => Object.values(view.requests).some((request) => request.kind === 'access'),
+    [view.requests],
+  );
+  const [accessRights, setAccessRights] = useState<SessionAccessRights | null>(null);
+  useEffect(() => {
+    if (!hasAccessRequest || readOnly || accessRights !== null) return;
+    let live = true;
+    api
+      .accessRights(sessionId)
+      .then((rights) => live && setAccessRights(rights))
+      // Not read: the owner may still reject.
+      .catch(() => live && setAccessRights({ approve: false, allow_in_workspace: false }));
+    return () => {
+      live = false;
+    };
+  }, [api, sessionId, hasAccessRequest, readOnly, accessRights]);
+
+  const workspaceId = session?.workspace_id ?? null;
+  const sendAccessAnswer = useCallback(
+    async (requestId: string, decision: 'approve' | 'reject', scope?: AccessScope): Promise<boolean> => {
+      if (!workspaceId) return false;
+      try {
+        await api.answerAccess(workspaceId, requestId, { session_id: sessionId, decision, scope: scope ?? 'sandbox' });
+        return true;
+      } catch (err) {
+        if (isApiError(err, 'conflict')) {
+          // Answered or closed already: its answer event shows soon.
+          toast({ tone: 'info', title: 'This request is answered already' });
+          return true;
+        }
+        report(err, 'The answer was not sent');
+        return false;
+      }
+    },
+    [api, report, sessionId, workspaceId],
   );
 
   // -- files: each one uploads at once and shows as a chip ----------------------------------
@@ -384,7 +424,14 @@ export function AgentSessionView({
           {view.turns.length === 0 && state === 'starting' && (
             <p className="agent-session-status-line">The agent starts…</p>
           )}
-          <SessionTimeline view={view} readOnly={readOnly} currentUserId={currentUserId} onAnswer={sendAnswer} />
+          <SessionTimeline
+            view={view}
+            readOnly={readOnly}
+            currentUserId={currentUserId}
+            onAnswer={sendAnswer}
+            accessRights={accessRights}
+            onAccessAnswer={sendAccessAnswer}
+          />
         </div>
       </div>
       {newBelow && (

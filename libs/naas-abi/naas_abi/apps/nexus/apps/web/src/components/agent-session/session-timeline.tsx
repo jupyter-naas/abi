@@ -34,7 +34,14 @@ import {
 } from '@/lib/agent-sessions/reducer';
 import { DiffView } from './diff-view';
 import { CutNote } from './cut-note';
-import { PermissionCard, QuestionCard, type SendAnswer } from './request-cards';
+import {
+  AccessRequestCard,
+  PermissionCard,
+  QuestionCard,
+  type SendAccessAnswer,
+  type SendAnswer,
+} from './request-cards';
+import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 
 const markdownComponents: Components = {
   a: ({ href, children }) => (
@@ -217,9 +224,14 @@ interface ItemProps {
   readOnly: boolean;
   currentUserId: string | null;
   onAnswer: SendAnswer;
+  /** What the caller may answer of the access requests (null: not read yet). */
+  accessRights?: SessionAccessRights | null;
+  onAccessAnswer?: SendAccessAnswer;
 }
 
-function Item({ item, view, readOnly, currentUserId, onAnswer }: ItemProps): ReactNode {
+const NO_ACCESS_ANSWER: SendAccessAnswer = async () => false;
+
+function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = null, onAccessAnswer }: ItemProps): ReactNode {
   switch (item.type) {
     case 'user':
       return (
@@ -252,6 +264,17 @@ function Item({ item, view, readOnly, currentUserId, onAnswer }: ItemProps): Rea
     case 'request': {
       const request = view.requests[item.requestId];
       if (!request) return null;
+      if (request.kind === 'access') {
+        return (
+          <AccessRequestCard
+            request={request}
+            readOnly={readOnly || !onAccessAnswer}
+            currentUserId={currentUserId}
+            rights={accessRights}
+            onAnswer={onAccessAnswer ?? NO_ACCESS_ANSWER}
+          />
+        );
+      }
       return request.kind === 'permission' ? (
         <PermissionCard request={request} readOnly={readOnly} currentUserId={currentUserId} onAnswer={onAnswer} />
       ) : (
@@ -310,11 +333,15 @@ export function SessionTimeline({
   readOnly,
   currentUserId,
   onAnswer,
+  accessRights = null,
+  onAccessAnswer,
 }: {
   view: SessionView;
   readOnly: boolean;
   currentUserId: string | null;
   onAnswer: SendAnswer;
+  accessRights?: SessionAccessRights | null;
+  onAccessAnswer?: SendAccessAnswer;
 }) {
   return (
     <>
@@ -326,6 +353,8 @@ export function SessionTimeline({
           readOnly={readOnly}
           currentUserId={currentUserId}
           onAnswer={onAnswer}
+          accessRights={accessRights}
+          onAccessAnswer={onAccessAnswer}
         />
       ))}
     </>

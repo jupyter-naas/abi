@@ -13,6 +13,7 @@ import {
   Boxes,
   SlidersHorizontal,
   Package,
+  ShieldCheck,
 } from 'lucide-react';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
@@ -29,6 +30,9 @@ export type OrgSettingsNavItem = {
   needs?: AccessSection | 'analytics';
   /** The heading it sits under, after the organization's own pages. */
   group?: 'Access';
+  /** The feature the page manages: shown only once the organization is known to offer it
+   *  (``offered``). */
+  feature?: string;
   /** Kept for deep-link labels; omitted from the settings sidebar. */
   hidden?: boolean;
 };
@@ -50,6 +54,16 @@ export const orgSettingsNav: OrgSettingsNavItem[] = [
   { slug: 'features', label: 'Features', icon: SlidersHorizontal, adminOnly: true, group: 'Access' },
   { slug: 'core-services', label: 'Core Services', icon: ServerCog, adminOnly: true, group: 'Access' },
   { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
+  // The hosts the agents' sandboxes may reach (the floor of every workspace): shown when the
+  // organization offers agent sessions (`useOrgFeatureOffered`).
+  {
+    slug: 'sandbox-policy',
+    label: 'Sandbox policy',
+    icon: ShieldCheck,
+    adminOnly: true,
+    group: 'Access',
+    feature: 'agent_session',
+  },
   { slug: 'domains', label: 'Domains', icon: Globe, adminOnly: true, hidden: true },
   { slug: 'servers', label: 'Servers', icon: Server, adminOnly: true, hidden: true },
   { slug: 'services', label: 'Services', icon: Boxes, adminOnly: true, hidden: true },
@@ -94,6 +108,7 @@ export function orgSettingsNavForRole(
     readsAnalytics = false,
     accessKnown = true,
     analyticsKnown = true,
+    offered,
   }: {
     access?: AccessView | null;
     readsAnalytics?: boolean;
@@ -101,11 +116,14 @@ export function orgSettingsNavForRole(
     accessKnown?: boolean;
     /** False while the analytics read has not answered: an owner or admin keeps Analytics listed. */
     analyticsKnown?: boolean;
+    /** The features the organization is known to offer: an entry of a feature shows only then. */
+    offered?: Partial<Record<string, boolean>>;
   } = {}
 ): OrgSettingsNavItem[] {
   const admin = isOrgAdminRole(role);
   return orgSettingsNav.filter((item) => {
     if (item.hidden) return false;
+    if (item.feature && offered?.[item.feature] !== true) return false;
     // An owner or admin sees the entry at once. A read that then says no takes it off.
     if (item.needs === 'analytics') return (admin && readsAnalytics) || (admin && !analyticsKnown);
     if (item.needs) return opensSection(access, item.needs) || (admin && !accessKnown);

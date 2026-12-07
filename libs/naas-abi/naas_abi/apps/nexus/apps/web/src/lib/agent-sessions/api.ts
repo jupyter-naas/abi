@@ -16,6 +16,7 @@ import type {
   SessionState,
   StartInput,
 } from './types';
+import type { AccessAnswerInput, AccessRequestRecord, SessionAccessRights } from './sandbox-policy';
 
 export const AGENT_SESSIONS_API = '/api/agent-sessions';
 
@@ -149,6 +150,15 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
     },
     answer: (sessionId: string, requestId: string, answer: AnswerInput) =>
       post<void>(`${AGENT_SESSIONS_API}/${id(sessionId)}/answers/${id(requestId)}`, answer),
+    /** What the caller may answer of the session's access requests. */
+    accessRights: (sessionId: string, signal?: AbortSignal) =>
+      call<SessionAccessRights>(`${AGENT_SESSIONS_API}/${id(sessionId)}/access-rights`, { signal }),
+    /** Approve (in the sandbox, or in the workspace) or reject an access request of the session. */
+    answerAccess: (workspaceId: string, requestId: string, input: AccessAnswerInput) =>
+      post<AccessRequestRecord>(
+        `${AGENT_SESSIONS_API}/access-requests/${id(requestId)}/answer${query({ workspace_id: workspaceId })}`,
+        input,
+      ),
     cancel: (sessionId: string) => post<{ cancelled: boolean }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/cancel`),
     resume: (sessionId: string) => post<{ state: SessionState }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/resume`),
     close: (sessionId: string) => post<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}/close`),

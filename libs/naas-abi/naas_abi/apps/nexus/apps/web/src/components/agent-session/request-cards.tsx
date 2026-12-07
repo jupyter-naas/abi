@@ -1,19 +1,21 @@
 'use client';
 
 /**
- * The cards of what the agent asks: a permission (one button for each option) and a question
- * (a form, or a link). A click sends the answer; the card then waits for the answer's event,
- * which shows the answer and who gave it.
+ * The cards of what the agent asks: a permission (one button for each option), a question
+ * (a form, or a link), and an access request (a host that the session's sandbox denied). A
+ * click sends the answer; the card then waits for the answer's event, which shows the answer
+ * and who gave it.
  */
 import { useId, useState } from 'react';
-import { ExternalLink, HelpCircle, ShieldQuestion } from 'lucide-react';
+import { ExternalLink, Globe, HelpCircle, ShieldQuestion } from 'lucide-react';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
 import { Input, Select } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import type { AnswerInput } from '@/lib/agent-sessions/types';
-import type { PermissionRequest, QuestionRequest } from '@/lib/agent-sessions/reducer';
+import type { AccessRequestView, PermissionRequest, QuestionRequest } from '@/lib/agent-sessions/reducer';
+import type { AccessScope, SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 import {
   contentSummary,
   initialValues,
@@ -251,6 +253,107 @@ export function QuestionCard({
         </p>
       )}
       {!answer && request.closed && <p className="agent-session-card-answer">Closed with no answer</p>}
+    </div>
+  );
+}
+
+/** Sends the answer of an access request; resolves false when it was refused (the card can be
+ *  used again). */
+export type SendAccessAnswer = (requestId: string, decision: 'approve' | 'reject', scope?: AccessScope) => Promise<boolean>;
+
+/** An access request's answer, in words: "Allowed in this sandbox (by you)". */
+export function accessAnswerLabel(request: AccessRequestView, currentUserId: string | null): string {
+  const answer = request.answer;
+  if (!answer) return '';
+  const text =
+    answer.outcome === 'approved'
+      ? answer.scope === 'workspace'
+        ? 'Allowed in this workspace'
+        : answer.scope === 'project'
+          ? 'Allowed in the project'
+          : 'Allowed in this sandbox'
+      : 'Rejected';
+  return withBy(text, answer.by, currentUserId);
+}
+
+export function AccessRequestCard({
+  request,
+  readOnly,
+  currentUserId,
+  rights,
+  onAnswer,
+}: {
+  request: AccessRequestView;
+  readOnly: boolean;
+  currentUserId: string | null;
+  /** What the caller may answer; null while it is read. */
+  rights: SessionAccessRights | null;
+  onAnswer: SendAccessAnswer;
+}) {
+  const [sending, setSending] = useState<string | null>(null);
+  const open = !request.answer && !request.closed;
+  const where = request.port === null ? request.host : `${request.host}:${request.port}`;
+  const rule = [request.rule.protocol === 'tcp' ? 'TCP' : 'HTTP', request.rule.access].filter(Boolean).join(', ');
+
+  const send = async (key: string, decision: 'approve' | 'reject', scope?: AccessScope) => {
+    setSending(key);
+    const sent = await onAnswer(request.requestId, decision, scope);
+    if (!sent) setSending(null);
+  };
+
+  return (
+    <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="access">
+      <div className="agent-session-card-head">
+        <Globe size={14} aria-hidden="true" />
+        <span className="agent-session-card-title">The agent&apos;s sandbox asks for network access</span>
+      </div>
+      <dl className="agent-session-card-facts">
+        <dt>Host</dt>
+        <dd>
+          <code>{where}</code>
+        </dd>
+        <dt>Process</dt>
+        <dd>
+          <code>{request.binary || 'not named'}</code>
+        </dd>
+        <dt>Rule</dt>
+        <dd>{rule}</dd>
+      </dl>
+      {open && !readOnly && (
+        <div className="agent-session-card-actions">
+          {rights?.approve && (
+            <Button size="sm" disabled={sending !== null} onClick={() => void send('sandbox', 'approve', 'sandbox')}>
+              {sending === 'sandbox' && <Spinner size={12} />}
+              Allow in this sandbox
+            </Button>
+          )}
+          {rights?.approve && rights.allow_in_workspace && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sending !== null}
+              onClick={() => void send('workspace', 'approve', 'workspace')}
+            >
+              {sending === 'workspace' && <Spinner size={12} />}
+              Allow in this workspace
+            </Button>
+          )}
+          <Button size="sm" variant="destructive-ghost" disabled={sending !== null} onClick={() => void send('reject', 'reject')}>
+            {sending === 'reject' && <Spinner size={12} />}
+            Reject
+          </Button>
+        </div>
+      )}
+      {open && !readOnly && rights !== null && !rights.approve && (
+        <p className="agent-session-card-note">A workspace admin must approve it. You can reject it.</p>
+      )}
+      {open && readOnly && <p className="agent-session-card-note">Waits for an answer</p>}
+      {request.answer && (
+        <p className="agent-session-card-answer" data-answer="">
+          {accessAnswerLabel(request, currentUserId)}
+        </p>
+      )}
+      {!request.answer && request.closed && <p className="agent-session-card-answer">Closed with no answer</p>}
     </div>
   );
 }
