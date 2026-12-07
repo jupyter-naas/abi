@@ -413,7 +413,7 @@ class Work(Protocol):
     def create_project(self, workspace_id: str, new: NewProject) -> Project: ...
     def update_project(self, project_id: int, changes: ProjectChanges) -> Project: ...
     def delete_project(self, project_id: int) -> None:
-        """Refused while the project has tasks, archived ones included."""
+        """Refused while the project has tasks, archived ones included, or schedules, paused ones included."""
         ...
 
     # Tasks
@@ -527,10 +527,15 @@ class WorkSchedules(Protocol):
         self, schedule_id: int, file_id: int
     ) -> ScheduleFileContent: ...
     def preview_schedule(
-        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+        self,
+        workspace_id: str,
+        cron: str,
+        timezone: str,
+        count: int = 3,
+        project_id: int | None = None,
     ) -> list[datetime]:
-        """The next `count` due times of a cron expression in a zone (`ListSchedules` in the workspace).
-        `WorkInvalid`, with why, for one that is wrong."""
+        """The next `count` due times of a cron expression in a zone (`ListSchedules` in the workspace, or in
+        `project_id`, a project of the workspace, when given). `WorkInvalid`, with why, for one that is wrong."""
         ...
 
 

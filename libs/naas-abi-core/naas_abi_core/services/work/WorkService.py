@@ -280,9 +280,12 @@ class WorkService(ServiceBase):
     def _new_task_name(self, project_id: int, workspace_id: str | None) -> str | None:
         """`.../work:project/P/work:task/-`, the name a task's create is checked on, with the project's name as the
         caller's checks build it (`_project_name`). None for a project IAM does not know, when the workspace is not
-        known either."""
+        known either: no one works on it."""
         if workspace_id is not None:
-            container: str | None = self._project_name(project_id, workspace_id)
+            try:
+                container: str | None = self._project_name(project_id, workspace_id)
+            except WorkNotFound:
+                container = None
         else:
             iam = self._iam()
             container = (
@@ -439,10 +442,20 @@ class WorkService(ServiceBase):
         )
 
         async def delete(work: WorkspaceWork) -> None:
-            async with work.project_lock(project_id):
+            # The schedules' changes are held too: no schedule is made in the project, or moved to it, between the
+            # check that it has none and the delete.
+            async with work.project_lock(project_id), work.schedules.still():
                 if await work.tasks.of_project(project_id):
                     raise WorkInvalid(
                         f"Project {project_id} has tasks: delete them first, archived ones included."
+                    )
+                if any(
+                    s.template.project_id == project_id
+                    for s in await work.schedules.schedules()
+                ):
+                    raise WorkInvalid(
+                        f"Project {project_id} has schedules: delete them or move them to another project first, "
+                        "paused ones included."
                     )
                 await work.projects.delete_project(project_id)
 
@@ -1036,12 +1049,17 @@ class WorkService(ServiceBase):
     def get_schedule(self, schedule_id: int) -> Schedule:
         project, workspace = self._schedule_place(schedule_id)
         self._require_schedule("GetSchedule", schedule_id, project, workspace)
-        return self._schedule_in(
-            workspace,
-            project,
-            schedule_id,
-            lambda work: work.schedules.schedule(schedule_id),
-        )
+
+        async def read(work: WorkspaceWork) -> schedule_models.Schedule:
+            found = await work.schedules.schedule(schedule_id)
+            if found.template.project_id != project:
+                raise WorkConflict(
+                    f"Schedule {schedule_id} moved to another project meanwhile: try again.",
+                    version=found.version,
+                )
+            return found
+
+        return self._schedule_in(workspace, project, schedule_id, read)
 
     def create_schedule(self, project_id: int, new: NewSchedule) -> Schedule:
         workspace = self._project_workspace(project_id)
@@ -1088,10 +1106,9 @@ class WorkService(ServiceBase):
         target = changes.project_id
         if target is not None and target != project:
             # A move: the target project is the only one a request names, and it is checked as a create there.
+            # A project of another workspace is not found, as one that does not exist: a move tells nothing of it.
             if self._project_workspace(target) != workspace:
-                raise WorkInvalid(
-                    f"Schedule {schedule_id} can move only to a project of its workspace."
-                )
+                raise WorkNotFound(f"No project {target}")
             self._require(
                 "CreateSchedule",
                 lambda: self._new_schedule_name(target, workspace),
@@ -1136,9 +1153,31 @@ class WorkService(ServiceBase):
         )
 
     def run_schedule(self, schedule_id: int) -> Schedule:
-        return self._change_schedule(
-            schedule_id, "run_schedule", lambda work: work.schedules.run_now
-        )
+        """Run now. A run the board refuses is recorded on the schedule (its last run) and in the history, then
+        `WorkInvalid` says why."""
+        project, workspace = self._schedule_place(schedule_id)
+        self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
+        refused: list[schedule_models.RunFailed] = []
+
+        async def run(work: WorkspaceWork) -> schedule_models.Schedule:
+            try:
+                return await work.schedules.run_now(schedule_id, project_id=project)
+            except schedule_models.RunFailed as failed:
+                refused.append(failed)
+                return await work.schedules.schedule(schedule_id)
+
+        ran = self._schedule_in(workspace, project, schedule_id, run)
+        if refused:
+            self._record(
+                "run_schedule",
+                workspace,
+                project=project,
+                schedule=schedule_id,
+                failed=str(refused[0]),
+            )
+            raise WorkInvalid(str(refused[0])) from refused[0]
+        self._record("run_schedule", workspace, project=project, schedule=schedule_id)
+        return ran
 
     def hand_over_schedule(self, schedule_id: int, owner_id: str) -> Schedule:
         project, workspace = self._schedule_place(schedule_id)
@@ -1156,7 +1195,9 @@ class WorkService(ServiceBase):
             workspace,
             project,
             schedule_id,
-            lambda work: work.schedules.hand_over(schedule_id, owner_id),
+            lambda work: work.schedules.hand_over(
+                schedule_id, owner_id, project_id=project
+            ),
         )
         self._record(
             "hand_over_schedule",
@@ -1173,7 +1214,7 @@ class WorkService(ServiceBase):
 
         async def delete(work: WorkspaceWork) -> None:
             await self._same_project(work, schedule_id, project)
-            await work.schedules.delete(schedule_id)
+            await work.schedules.delete(schedule_id, project_id=project)
 
         self._in(workspace, delete)
         self._record(
@@ -1189,7 +1230,9 @@ class WorkService(ServiceBase):
         async def add(work: WorkspaceWork) -> list[schedule_models.ScheduleFile]:
             await self._same_project(work, schedule_id, project)
             return await work.schedules.add_files(
-                schedule_id, [board_models.FileUpload(name, content_type, data)]
+                schedule_id,
+                [board_models.FileUpload(name, content_type, data)],
+                project_id=project,
             )
 
         [added] = self._in(workspace, add)
@@ -1214,7 +1257,9 @@ class WorkService(ServiceBase):
 
         async def remove(work: WorkspaceWork) -> schedule_models.ScheduleFile:
             await self._same_project(work, schedule_id, project)
-            return await work.schedules.remove_file(schedule_id, file_id)
+            return await work.schedules.remove_file(
+                schedule_id, file_id, project_id=project
+            )
 
         removed = self._in(workspace, remove)
         self._record(
@@ -1234,24 +1279,42 @@ class WorkService(ServiceBase):
             work: WorkspaceWork,
         ) -> tuple[schedule_models.ScheduleFile, bytes]:
             await self._same_project(work, schedule_id, project)
-            return await work.schedules.read_file(schedule_id, file_id)
+            return await work.schedules.read_file(
+                schedule_id, file_id, project_id=project
+            )
 
         found, data = self._in(workspace, read)
         return ScheduleFileContent(_schedule_file(found), data)
 
     def preview_schedule(
-        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+        self,
+        workspace_id: str,
+        cron: str,
+        timezone: str,
+        count: int = 3,
+        project_id: int | None = None,
     ) -> list[datetime]:
-        self._require(
-            "ListSchedules",
-            lambda: resource_name(
-                SERVICE,
-                SCHEDULE,
-                NEW_ID,
-                container=self._workspace_name(workspace_id),
-            ),
-            f"No workspace {workspace_id}",
-        )
+        """`ListSchedules` on `.../work:project/P/work:schedule/-` with `project_id` (a project of the workspace),
+        else on `.../nexus:workspace/W/work:schedule/-`."""
+        if project_id is not None:
+            if self._project_workspace(project_id) != workspace_id:
+                raise WorkNotFound(f"No project {project_id}")
+            self._require(
+                "ListSchedules",
+                lambda: self._new_schedule_name(project_id, workspace_id),
+                f"No project {project_id}",
+            )
+        else:
+            self._require(
+                "ListSchedules",
+                lambda: resource_name(
+                    SERVICE,
+                    SCHEDULE,
+                    NEW_ID,
+                    container=self._workspace_name(workspace_id),
+                ),
+                f"No workspace {workspace_id}",
+            )
         if not 1 <= count <= MAX_PREVIEW:
             raise WorkInvalid(f"A preview gives 1 to {MAX_PREVIEW} due times.")
 
@@ -1265,17 +1328,18 @@ class WorkService(ServiceBase):
         schedule_id: int,
         action: str,
         change: Callable[
-            [WorkspaceWork], Callable[[int], Awaitable[schedule_models.Schedule]]
+            [WorkspaceWork], Callable[..., Awaitable[schedule_models.Schedule]]
         ],
     ) -> Schedule:
-        """Pause, resume or run now: `UpdateSchedule` on the stored schedule's project."""
+        """Pause or resume: `UpdateSchedule` on the stored schedule's project, which the domain checks again while it
+        holds the schedules' changes."""
         project, workspace = self._schedule_place(schedule_id)
         self._require_schedule("UpdateSchedule", schedule_id, project, workspace)
         changed = self._schedule_in(
             workspace,
             project,
             schedule_id,
-            lambda work: change(work)(schedule_id),
+            lambda work: change(work)(schedule_id, project_id=project),
         )
         self._record(action, workspace, project=project, schedule=schedule_id)
         return changed
@@ -1304,7 +1368,9 @@ class WorkService(ServiceBase):
     async def _same_project(
         work: WorkspaceWork, schedule_id: int, project: int
     ) -> None:
-        """WorkConflict for a schedule moved to another project since its IAM check: the caller tries again."""
+        """WorkConflict, with the stored version, for a schedule moved to another project since its IAM check: the
+        caller tries again. Only a first look: a move can still save before the operation takes its lock, so each
+        domain operation checks the project again under it (`project_id=`)."""
         stored = await work.schedules.schedule(schedule_id)
         if stored.template.project_id != project:
             raise WorkConflict(

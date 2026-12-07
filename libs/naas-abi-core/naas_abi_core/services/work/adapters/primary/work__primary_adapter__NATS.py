@@ -606,6 +606,7 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             req.cron,
             req.timezone,
             req.count if req.HasField("count") else 3,
+            req.project_id if req.HasField("project_id") else None,
         )
         response = pb.PreviewScheduleResponse()
         for at in due:

@@ -485,6 +485,15 @@ class WorkContract:
         assert all(at.tzinfo is not None and at > datetime.now(UTC) for at in due)
         assert [at.astimezone(UTC).minute for at in due] == [30, 30, 30]
         assert len(schedules.preview_schedule(WS, "@hourly", "UTC", 5)) == 5
+        # For a project of the workspace: the same times.
+        assert [
+            at.astimezone(UTC).minute
+            for at in schedules.preview_schedule(
+                WS, "30 8 * * *", "Europe/Paris", project_id=project.id
+            )
+        ] == [30, 30, 30]
+        with pytest.raises(WorkNotFound):
+            schedules.preview_schedule(WS, "@daily", "UTC", project_id=999_999)
 
     def test_a_schedule_file_s_bytes_come_back_as_they_went(
         self, work: Any, project: Project

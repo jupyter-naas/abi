@@ -11,7 +11,7 @@ import socket
 import subprocess
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -77,17 +77,33 @@ def test_the_job_ticks_each_minute_once_at_a_time():
     assert WORK_JOBS_OWNER == "naas_abi_core.work"
 
 
-def test_the_job_is_due_at_its_minute_never_a_later_one():
+def test_the_job_is_due_at_the_minute_its_trigger_fired_never_a_later_one():
     def at(minute: int, second: int, micro: int = 0) -> datetime:
         return datetime(2027, 3, 1, 8, minute, second, micro, tzinfo=UTC)
 
-    # A clock a little behind the broker's.
-    assert due_minute(at(59, 59, 800000)) == datetime(2027, 3, 1, 9, 0, tzinfo=UTC)
-    assert due_minute(at(59, 56)) == datetime(2027, 3, 1, 9, 0, tzinfo=UTC)
-    # A run that starts late keeps its minute.
-    assert due_minute(at(0, 12)) == at(0, 0)
-    assert due_minute(at(0, 45)) == at(0, 0)
+    assert due_minute(at(0, 0, 200000)) == at(0, 0)
+    # Never the next minute, however close: a run is never due before its trigger fired.
+    assert due_minute(at(59, 59, 800000)) == at(59, 0)
+    assert due_minute(at(59, 56)) == at(59, 0)
     assert due_minute(at(0, 54)) == at(0, 0)
+    assert due_minute(
+        datetime(2027, 3, 1, 10, 0, 3, tzinfo=timezone(timedelta(hours=2)))
+    ) == at(0, 0)
+
+
+def test_the_minute_comes_from_the_trigger_not_from_this_clock():
+    """A run that starts late (a busy host, a retry), or on a clock behind the broker's, names the minute its trigger
+    was stored in."""
+    service = _Service(Ticked())
+    jobs = WorkScheduleJobs(service)  # type: ignore[arg-type]
+    for stored in ("2027-03-01T09:00:00.004000+00:00", "2027-03-01T09:00:00"):
+        jobs.schedules(context(fired_at=stored))
+    assert service.asked == [datetime(2027, 3, 1, 9, 0, tzinfo=UTC)] * 2
+
+    # Without it, this clock's minute: one that has begun.
+    jobs.schedules(context())
+    asked = service.asked[-1]
+    assert asked is not None and asked.second == 0 and asked <= datetime.now(UTC)
 
 
 class _Service:
@@ -100,9 +116,14 @@ class _Service:
         return self.ticked
 
 
-def context() -> JobContext:
+def context(fired_at: str = "") -> JobContext:
     return JobContext(
-        run_id="r1", job="work_schedules", attempt=1, trigger={}, payload={}
+        run_id="r1",
+        job="work_schedules",
+        attempt=1,
+        trigger={},
+        payload={},
+        fired_at=fired_at,
     )
 
 

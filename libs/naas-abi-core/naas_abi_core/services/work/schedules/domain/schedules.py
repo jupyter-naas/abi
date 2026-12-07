@@ -186,17 +186,17 @@ class Schedules:
             if s.owner_id is not None
         }
 
-    async def hand_over(self, schedule_id: int, owner_id: str) -> Schedule:
+    async def hand_over(
+        self, schedule_id: int, owner_id: str, project_id: int | None = None
+    ) -> Schedule:
         """It and the tasks its runs make from now on belong to `owner_id`. Raises ScheduleNotFound, or ScheduleChanged
-        when another process changed it meanwhile. Why the work service paused it (its owner lost its project) was about
-        the owner before: it goes, and the next fire says it again if it holds."""
+        when another process changed it meanwhile, or when it is no longer in `project_id` (see `edit`). Why the work
+        service paused it (its owner lost its project) was about the owner before: it goes, and the next fire says it
+        again if it holds."""
         async with self._edits:
+            stored = await self._in_project(schedule_id, project_id)
             schedule = await self._repository.save(
-                dataclasses.replace(
-                    await self.schedule(schedule_id),
-                    owner_id=owner_id,
-                    paused_reason=None,
-                )
+                dataclasses.replace(stored, owner_id=owner_id, paused_reason=None)
             )
         self._changed()
         return schedule
@@ -264,9 +264,10 @@ class Schedules:
         self._changed()
         return edited
 
-    async def pause(self, schedule_id: int) -> Schedule:
+    async def pause(self, schedule_id: int, project_id: int | None = None) -> Schedule:
+        """`project_id`: as for `edit`."""
         async with self._edits:
-            schedule = await self.schedule(schedule_id)
+            schedule = await self._in_project(schedule_id, project_id)
             if schedule.paused:
                 return schedule
             paused = await self._repository.save(
@@ -335,11 +336,11 @@ class Schedules:
             self._changed()
         return back
 
-    async def resume(self, schedule_id: int) -> Schedule:
+    async def resume(self, schedule_id: int, project_id: int | None = None) -> Schedule:
         """Runs missed while paused are not caught up: the next one is the next due time after now. Refused while its
-        owner doesn't work on its project."""
+        owner doesn't work on its project. `project_id`: as for `edit`."""
         async with self._edits:
-            schedule = await self.schedule(schedule_id)
+            schedule = await self._in_project(schedule_id, project_id)
             if not schedule.paused:
                 return schedule
             if not await self._owner_works_on(schedule):
@@ -358,14 +359,21 @@ class Schedules:
         self._changed()
         return resumed
 
-    async def delete(self, schedule_id: int) -> None:
-        """The tasks it made stay: they remember its id, and the board says it is gone."""
+    async def delete(self, schedule_id: int, project_id: int | None = None) -> None:
+        """The tasks it made stay: they remember its id, and the board says it is gone. `project_id`: as for `edit`."""
         async with self._edits:
-            await self.schedule(schedule_id)
+            await self._in_project(schedule_id, project_id)
             await self._repository.delete(schedule_id)
             await self._job(schedule_id)
         self._forget_lock(schedule_id)
         self._changed()
+
+    async def _in_project(self, schedule_id: int, project_id: int | None) -> Schedule:
+        """The schedule, read while its change's lock is held: ScheduleChanged when it is no longer in `project_id`,
+        the project its caller's rights were checked on (a move saved first)."""
+        schedule = await self.schedule(schedule_id)
+        _expect(schedule, None, project_id)
+        return schedule
 
     async def _checked(self, template: Template, cron: str, timezone: str) -> Template:
         self._cron.check(cron, timezone)
@@ -442,13 +450,16 @@ class Schedules:
     # Files: they follow a task's rules, and runs copy them to their task
 
     async def add_files(
-        self, schedule_id: int, uploads: Sequence[FileUpload]
+        self,
+        schedule_id: int,
+        uploads: Sequence[FileUpload],
+        project_id: int | None = None,
     ) -> list[ScheduleFile]:
-        """All of them or none, for the runs to come."""
+        """All of them or none, for the runs to come. `project_id`: as for `edit`."""
         if not uploads:
             raise InvalidSchedule("Choose at least one file to attach.")
         async with self._edits:
-            schedule = await self.schedule(schedule_id)
+            schedule = await self._in_project(schedule_id, project_id)
             try:
                 added = await self._repository.add_files(
                     schedule_id,
@@ -460,37 +471,53 @@ class Schedules:
         self._changed()
         return added
 
-    async def remove_file(self, schedule_id: int, file_id: int) -> ScheduleFile:
+    async def remove_file(
+        self, schedule_id: int, file_id: int, project_id: int | None = None
+    ) -> ScheduleFile:
+        """`project_id`: as for `edit`."""
         async with self._edits:
-            file = await self._file_of(schedule_id, file_id)
+            file = await self._file_of(schedule_id, file_id, project_id)
             await self._repository.delete_file(file.id)
         self._changed()
         return file
 
     async def read_file(
-        self, schedule_id: int, file_id: int, offset: int = 0, size: int | None = None
+        self,
+        schedule_id: int,
+        file_id: int,
+        offset: int = 0,
+        size: int | None = None,
+        project_id: int | None = None,
     ) -> tuple[ScheduleFile, bytes]:
-        """A file of the schedule and its contents from `offset`: `size` bytes at most, all without it."""
-        file = await self._file_of(schedule_id, file_id)
+        """A file of the schedule and its contents from `offset`: `size` bytes at most, all without it. `project_id`:
+        the project the caller's rights were checked on; a schedule read in another one is ScheduleChanged."""
+        file = await self._file_of(schedule_id, file_id, project_id)
         data = await self._repository.read_file(file.id, offset, size)
         if data is None:
             raise ScheduleFileNotFound("No such file.")
         return file, data
 
-    async def _file_of(self, schedule_id: int, file_id: int) -> ScheduleFile:
-        schedule = await self.schedule(schedule_id)  # an unknown schedule says so
+    async def _file_of(
+        self, schedule_id: int, file_id: int, project_id: int | None = None
+    ) -> ScheduleFile:
+        # An unknown schedule says so.
+        schedule = await self._in_project(schedule_id, project_id)
         if (file := next((f for f in schedule.files if f.id == file_id), None)) is None:
             raise ScheduleFileNotFound("No such file.")
         return file
 
     # Runs
 
-    async def run_now(self, schedule_id: int) -> Schedule:
+    async def run_now(
+        self, schedule_id: int, project_id: int | None = None
+    ) -> Schedule:
         """Creates a task now, under the rules of a due run, and leaves the next due time alone. Raises ScheduleBusy
         naming the open task of the last run, and RunFailed, with the reason, when the board refuses (recorded too).
-        When the board or the store did not answer, its error goes out and nothing is recorded."""
+        When the board or the store did not answer, its error goes out and nothing is recorded. `project_id`: the
+        project the caller's rights were checked on; a schedule read in another one is ScheduleChanged, and the task is
+        made in the project of the schedule this run read."""
         async with self._run_lock(schedule_id):
-            schedule = await self.schedule(schedule_id)
+            schedule = await self._in_project(schedule_id, project_id)
             if not await self._owner_works_on(schedule):
                 raise InvalidSchedule(NOT_THEIRS)
             if schedule.latest_task is not None and await self._tasks.open(

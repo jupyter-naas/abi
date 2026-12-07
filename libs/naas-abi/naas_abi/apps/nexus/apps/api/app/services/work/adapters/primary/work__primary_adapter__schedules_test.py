@@ -43,6 +43,10 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.service import
     WorkspaceActivityService,
 )
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
+    ObjectStorageSecondaryAdapterFS,
+)
+from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
 from naas_abi_core.services.work.WorkPorts import (
     CLEARABLE_SCHEDULE_FIELDS,
@@ -392,11 +396,21 @@ def test_an_id_of_another_workspace_is_not_found_or_refused(world):
     # A file of another workspace's schedule, through a schedule of one's own: not found.
     assert ada.get(f"/schedules/{ours.schedule}/files/{theirs.file}").status_code == 404
     assert ada.delete(f"/schedules/{ours.schedule}/files/{theirs.file}").status_code == 404
-    # A move to a project of another workspace is refused, both ways.
+    # A move to a project of another workspace is not found, both ways, as a project that
+    # does not exist: it tells nothing of the other workspace.
     to_theirs = ada.patch(f"/schedules/{ours.schedule}", json={"project_id": theirs.project})
-    assert to_theirs.status_code in (403, 404, 422), to_theirs.text
+    assert to_theirs.status_code == 404, to_theirs.text
     to_ours = carol.patch(f"/schedules/{theirs.schedule}", json={"project_id": ours.project})
-    assert to_ours.status_code in (403, 404, 422), to_ours.text
+    assert to_ours.status_code == 404, to_ours.text
+    to_none = ada.patch(f"/schedules/{ours.schedule}", json={"project_id": 999_999})
+    assert to_none.status_code == 404, to_none.text
+    assert to_theirs.json() == to_none.json()
+    # Nor does a preview for a project of another workspace tell anything.
+    for project in (theirs.project, 999_999):
+        preview = ada.get(
+            "/workspaces/ws-1/schedules/preview", params={**PREVIEW, "project_id": project}
+        )
+        assert preview.status_code == 404, preview.text
     # A hand over to someone of another workspace is refused.
     away = ada.post(
         f"/schedules/{ours.schedule}/owner", json={"owner_id": world.nexus.principal("carol")}
@@ -692,3 +706,91 @@ def test_the_routes_have_typed_request_and_response_models(world):
     assert ref(upload["responses"]["413"]) == "ErrorResponse"
     detail = schema["components"]["schemas"]["ErrorDetail"]["properties"]
     assert {"task_id", "field", "version"} <= set(detail)
+
+
+# -- a project with schedules, a refused run now, a preview of a project --------------
+
+
+def test_a_project_with_schedules_is_not_deleted_paused_ones_included(world):
+    seeded = seed(world.as_)
+    ada = world.as_("ada")
+    assert ada.post(f"/schedules/{seeded.schedule}/pause").status_code == 200
+    refused = ada.delete(f"/projects/{seeded.project}")
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "INVALID"
+    assert "schedules" in refused.json()["detail"]["message"]
+    stored = ada.get(f"/schedules/{seeded.schedule}")
+    assert stored.status_code == 200 and stored.json()["project_id"] == seeded.project
+    assert ada.delete(f"/schedules/{seeded.schedule}").status_code == 204
+    assert ada.delete(f"/projects/{seeded.project}").status_code == 204
+    assert ada.get(f"/projects/{seeded.project}").status_code == 404
+
+
+def test_a_run_now_the_board_refuses_is_recorded_before_its_422(world, tmp_path, monkeypatch):
+    seeded = seed(world.as_)
+    calls: list[tuple[Any, ...]] = []
+
+    async def record(workspace_id, action, resource_type, resource_id, summary="", **kw):
+        calls.append((workspace_id, action, resource_type, resource_id, summary))
+
+    monkeypatch.setattr(schedule_routes, "record_activity", record)
+    # The bytes of its file are gone: the board refuses the run's task.
+    objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
+    with as_service_account("engine"):
+        objects.delete_object(f"work/schedules/{seeded.schedule}", str(seeded.file))
+    ada = world.as_("ada")
+
+    refused = ada.post(f"/schedules/{seeded.schedule}/run")
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["message"] == "brief.md can't be read."
+    last_run = ada.get(f"/schedules/{seeded.schedule}").json()["last_run"]
+    assert last_run["task_id"] is None
+    assert last_run["outcome"] == "failed: brief.md can't be read."
+    assert calls == [
+        (
+            "ws-1",
+            "run",
+            WORK_SCHEDULE,
+            f"{seeded.project}/{seeded.schedule}",
+            "Ran now: failed: brief.md can't be read.",
+        )
+    ]
+    # A 422 that made no run (an owner who no longer works on the project) records nothing.
+    world.nexus.deny(
+        "ada",
+        ["work:CreateTask"],
+        [f"${{scope}}/work:project/{seeded.project}/*"],
+        world.nexus.workspace("org-1", "ws-1"),
+    )
+    not_theirs = ada.post(f"/schedules/{seeded.schedule}/run")
+    assert not_theirs.status_code == 422, not_theirs.text
+    assert len(calls) == 1
+
+
+def test_a_preview_with_a_project_is_checked_on_that_project(world):
+    """A person who may list the schedules of a project, and not those of the workspace
+    (here: denied on the workspace's own schedules), gets the preview of that project."""
+    seeded = seed(world.as_)
+    one = world.nexus.workspace("org-1", "ws-1")
+    world.nexus.deny("vera", ["work:ListSchedules"], ["${scope}/work:schedule/*"], one)
+    vera = world.as_("vera")
+    on_workspace = vera.get("/workspaces/ws-1/schedules/preview", params=PREVIEW)
+    assert on_workspace.status_code == 403, on_workspace.text
+    on_project = vera.get(
+        "/workspaces/ws-1/schedules/preview",
+        params={**PREVIEW, "project_id": seeded.project, "count": 2},
+    )
+    assert on_project.status_code == 200, on_project.text
+    assert len(on_project.json()["due"]) == 2
+    # Denied on the project too: refused there as well.
+    world.nexus.deny(
+        "vera",
+        ["work:ListSchedules"],
+        [f"${{scope}}/work:project/{seeded.project}/*"],
+        one,
+    )
+    again = vera.get(
+        "/workspaces/ws-1/schedules/preview", params={**PREVIEW, "project_id": seeded.project}
+    )
+    assert again.status_code == 403, again.text

@@ -1778,3 +1778,62 @@ async def test_syncing_the_jobs_drops_the_reason_of_a_schedule_whose_owner_is_ba
 async def test_a_fire_of_a_schedule_that_is_gone_keeps_no_lock(fired):
     assert await fired.fire(404) is None
     assert 404 not in fired._running
+
+
+# The project a change was checked on
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "pause",
+        "resume",
+        "run_now",
+        "hand_over",
+        "delete",
+        "add_files",
+        "remove_file",
+        "read_file",
+    ],
+)
+async def test_a_change_checked_on_a_project_is_refused_once_the_schedule_moved(
+    schedules, tasks, operation
+):
+    """The caller's rights were checked on project 1; a move to project 2 saved before the change took its lock:
+    the change is refused, and the schedule stays as the move left it."""
+    schedule = await schedules.create(
+        TEMPLATE, "@daily", "UTC", [FileUpload("brief.md", "text/markdown", b"# Brief")]
+    )
+    if operation == "resume":
+        await schedules.pause(schedule.id)
+    [file] = schedule.files
+    moved = await schedules.edit(schedule.id, {"project_id": 2})
+    changes = {
+        "pause": lambda: schedules.pause(schedule.id, project_id=1),
+        "resume": lambda: schedules.resume(schedule.id, project_id=1),
+        "run_now": lambda: schedules.run_now(schedule.id, project_id=1),
+        "hand_over": lambda: schedules.hand_over(schedule.id, "bob", project_id=1),
+        "delete": lambda: schedules.delete(schedule.id, project_id=1),
+        "add_files": lambda: schedules.add_files(
+            schedule.id, [FileUpload("more.md", "text/markdown", b"more")], project_id=1
+        ),
+        "remove_file": lambda: schedules.remove_file(
+            schedule.id, file.id, project_id=1
+        ),
+        "read_file": lambda: schedules.read_file(schedule.id, file.id, project_id=1),
+    }
+
+    with pytest.raises(ScheduleChanged, match="moved to another project"):
+        await changes[operation]()
+
+    assert await schedules.schedule(schedule.id) == moved
+    assert tasks.made == []
+
+
+async def test_a_change_checked_on_the_schedule_s_project_goes_through(schedules):
+    schedule = await schedules.create(TEMPLATE, "@daily", "UTC")
+
+    assert (await schedules.pause(schedule.id, project_id=1)).paused
+    assert not (await schedules.resume(schedule.id, project_id=1)).paused
+    await schedules.delete(schedule.id, project_id=1)
+    assert await schedules.schedules() == []

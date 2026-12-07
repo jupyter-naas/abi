@@ -12,7 +12,9 @@ Paths (under ``/api/work``):
 
 * ``/workspaces/{workspace_id}/schedules`` (list) and
   ``/workspaces/{workspace_id}/schedules/preview`` (the next due times of
-  ``cron`` in ``timezone``: a read, so a ``GET`` with query parameters);
+  ``cron`` in ``timezone``: a read, so a ``GET`` with query parameters;
+  ``ListSchedules`` in the workspace, or in ``project_id`` when it is given, so
+  that a person with a role on one project only gets a preview there);
 * ``/projects/{project_id}/schedules`` (list, create);
 * ``/schedules/{schedule_id}`` (read, change, delete), with ``/pause``,
   ``/resume``, ``/run`` (run now), ``/owner`` (hand over), ``/files`` (add) and
@@ -37,14 +39,15 @@ route reads them with the domain's rules (``NativeCron``) before it calls the
 service, which reads them again.
 
 Each write records one change in the workspace's activity (``work_schedule``, as
-``<project id>/<schedule id>`` of the project it is in after the write).
+``<project id>/<schedule id>`` of the project it is in after the write). A run now
+that the board refuses is recorded too (its last run says why), before its 422.
 """
 
 from __future__ import annotations
 
 from typing import Protocol, cast
 
-from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
@@ -174,6 +177,17 @@ async def _changed(schedule: Schedule, action: str, summary: str = "") -> None:
     )
 
 
+async def _refused_run(service: ScheduleWork, before: Schedule) -> None:
+    """The activity of a run now that the board refused: its last run, when the run
+    recorded one (a 422 for an owner who no longer works on the project records none)."""
+    try:
+        after = await _call(service.get_schedule, before.id)
+    except HTTPException:
+        return  # the refusal goes out as it is
+    if after.last_run is not None and after.last_run != before.last_run:
+        await _changed(after, "run", f"Ran now: {after.last_run.outcome}")
+
+
 def _stored(service: ScheduleWork, schedule_id: int):
     return lambda: service.get_schedule(schedule_id)
 
@@ -207,14 +221,23 @@ async def preview_schedule(
     cron: str = Query(min_length=1, max_length=CRON, description="A 5-field cron expression"),
     timezone: str = Query(min_length=1, max_length=ZONE, description="An IANA zone"),
     count: int = Query(default=3, ge=1, le=MAX_PREVIEW),
+    project_id: int | None = Query(
+        default=None,
+        ge=1,
+        le=MAX_ID,
+        description="A project of the workspace: checked on it, not on the workspace",
+    ),
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
 ) -> SchedulePreviewResponse:
     """The next ``count`` due times of ``cron`` in ``timezone``, from now; a 422 on
-    the field says what is wrong with one."""
+    the field says what is wrong with one. With ``project_id``, ``ListSchedules`` is
+    checked on that project (404 for one that is not in the workspace)."""
     await _require_feature(user, workspace_id)
     _check_fields(cron=cron, timezone=timezone)
-    due = await _call(service.preview_schedule, workspace_id, cron, timezone, count)
+    due = await _call(
+        service.preview_schedule, workspace_id, cron, timezone, count, project_id=project_id
+    )
     return SchedulePreviewResponse(due=due)
 
 
@@ -403,9 +426,14 @@ async def run_schedule(
 ) -> ScheduleResponse:
     """Run now: a task for its owner, under the rules of a due run. A 409 ``BUSY``
     (with ``task_id``) while the task of its last run is open; a 422 when the board
-    refuses (the reason is its last run)."""
-    await _schedule(service, user, schedule_id)
-    ran = await _call(service.run_schedule, schedule_id, stored=_stored(service, schedule_id))
+    refuses (the reason is its last run, and the run is in the activity)."""
+    before = await _schedule(service, user, schedule_id)
+    try:
+        ran = await _call(service.run_schedule, schedule_id, stored=_stored(service, schedule_id))
+    except HTTPException as refused:
+        if refused.status_code == 422:
+            await _refused_run(service, before)
+        raise
     outcome = ran.last_run.outcome if ran.last_run is not None else ""
     await _changed(ran, "run", f"Ran now: {outcome}" if outcome else "Ran now")
     return ScheduleResponse.model_validate(ran)

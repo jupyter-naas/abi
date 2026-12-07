@@ -5,6 +5,8 @@ it paused at its next fire, and the reason goes once IAM gives the right back.""
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -339,10 +341,10 @@ def test_a_move_checks_the_target_project(world):
         with pytest.raises(PermissionDeniedError):
             work.update_schedule(schedule, ScheduleChanges(project_id=world.api.id))
         assert work.get_schedule(schedule).project_id == world.web.id
-        with pytest.raises((WorkInvalid, WorkNotFound)):
-            work.update_schedule(
-                schedule, ScheduleChanges(project_id=world.elsewhere.id)
-            )
+        # A project of another workspace is not found, as one that does not exist: a move tells nothing of it.
+        for elsewhere in (world.elsewhere.id, 999_999):
+            with pytest.raises(WorkNotFound):
+                work.update_schedule(schedule, ScheduleChanges(project_id=elsewhere))
     h.admin("detach_policy", *_last_grant(h, admin.id))
     with h.as_(admin):
         moved = work.update_schedule(schedule, ScheduleChanges(project_id=world.api.id))
@@ -468,3 +470,262 @@ def test_an_owner_who_loses_their_project_has_it_paused_until_iam_gives_it_back(
         assert back.paused and back.paused_reason is None
         resumed = work.resume_schedule(schedule)
         assert not resumed.paused
+
+
+# A project's delete while it has schedules
+
+
+def test_a_project_with_schedules_is_not_deleted_paused_ones_included(world):
+    h, work, schedule = world.h, world.work, world.schedule.id
+    with h.as_(world.people["admin"]):
+        work.pause_schedule(schedule)
+        with pytest.raises(WorkInvalid, match="has schedules"):
+            work.delete_project(world.web.id)
+        # Its schedule is still there, and so is its project's IAM container.
+        assert work.get_schedule(schedule).project_id == world.web.id
+        assert h.iam.container("work", "project", str(world.web.id)) is not None
+        # Moved away, it no longer holds the project back; deleted, it no longer holds its new one.
+        work.update_schedule(schedule, ScheduleChanges(project_id=world.api.id))
+        work.delete_project(world.web.id)
+        with pytest.raises(WorkInvalid, match="has schedules"):
+            work.delete_project(world.api.id)
+        work.delete_schedule(schedule)
+        work.delete_project(world.api.id)
+        assert work.list_projects(WS) == []
+        assert work.list_schedules(WS) == []
+
+
+def test_a_schedule_made_while_its_project_is_deleted_is_refused_or_holds_it_back(
+    world,
+):
+    """The delete holds the schedules' changes while it checks and deletes: a create waits for it, then finds no
+    project; or the delete finds the schedule. Never a schedule in a project that is gone."""
+    h, work = world.h, world.work
+    admin = world.people["admin"]
+    with h.as_(admin):
+        bare = work.create_project(WS, NewProject("bare"))
+    host = work.host
+    loop = host._loop
+    assert loop is not None
+    schedules = host.run(lambda: _schedules_of(work)).schedules
+    held = asyncio.Event()
+    release = asyncio.Event()
+    holding = threading.Event()
+
+    async def hold() -> None:
+        async with schedules.still():
+            holding.set()
+            held.set()
+            await release.wait()
+
+    holder = asyncio.run_coroutine_threadsafe(hold(), loop)
+    assert holding.wait(10)
+    outcomes: dict[str, Any] = {}
+
+    def create() -> None:
+        with h.as_(admin):
+            try:
+                outcomes["create"] = work.create_schedule(
+                    bare.id, NewSchedule("Late", "@daily", "UTC")
+                )
+            except Exception as refused:  # noqa: BLE001 - the outcome is checked below
+                outcomes["create"] = refused
+
+    def delete() -> None:
+        with h.as_(admin):
+            try:
+                work.delete_project(bare.id)
+                outcomes["delete"] = "deleted"
+            except Exception as refused:  # noqa: BLE001 - the outcome is checked below
+                outcomes["delete"] = refused
+
+    threads = [threading.Thread(target=delete), threading.Thread(target=create)]
+    for thread in threads:
+        thread.start()
+    wait_for(lambda: len(schedules._edits._waiters or ()) >= 2)
+    loop.call_soon_threadsafe(release.set)
+    holder.result(10)
+    for thread in threads:
+        thread.join(30)
+
+    with h.as_(admin):
+        listed = work.list_schedules(WS)
+        projects = {p.id for p in work.list_projects(WS)}
+    if outcomes["delete"] == "deleted":
+        assert bare.id not in projects
+        assert isinstance(outcomes["create"], (WorkInvalid, WorkNotFound))
+        assert all(s.project_id != bare.id for s in listed)
+    else:
+        assert isinstance(outcomes["delete"], WorkInvalid), outcomes
+        assert bare.id in projects
+        assert [s.id for s in listed if s.project_id == bare.id] == [
+            outcomes["create"].id
+        ]
+
+
+async def _schedules_of(work: WorkService) -> Any:
+    return await work.host.workspace(WS)
+
+
+# The owner check for a workspace that IAM does not know
+
+
+def test_an_owner_in_a_workspace_iam_does_not_know_works_on_nothing(world):
+    owners = world.work.owner_access()
+    assert owners is not None
+    admin = world.people["admin"].id
+    assert owners.in_workspace(WS).works_on_now(admin, world.web.id)
+    # No container for the project, nor for its workspace: no one works on it, and nothing raises.
+    assert not owners.in_workspace("ws-gone").works_on_now(admin, 999_999)
+    assert not asyncio.run(owners.in_workspace("ws-gone").works_on(admin, 999_999))
+
+
+def test_a_schedule_whose_workspace_iam_forgot_is_paused_for_its_owner(world, clock):
+    """IAM no longer knows the project nor its workspace: the fire pauses the schedule ("owner lost"), and does not
+    raise at each tick."""
+    h, work = world.h, world.work
+    admin = world.people["admin"]
+    gone = h.register("ws-gone")
+    h.attach("builtin.admin", admin.id, gone)
+    with h.as_(admin):
+        project = work.create_project("ws-gone", NewProject("old"))
+        schedule = work.create_schedule(
+            project.id, NewSchedule("Old report", "0 * * * *", "UTC")
+        ).id
+    work.host.run_tick()  # its entry, due at once, waits for 09:00
+    with as_service_account("engine"):
+        assert h.iam.delete_container("work", "project", str(project.id))
+    with as_service_account("api"):
+        assert h.iam.delete_container("nexus", "workspace", "ws-gone")
+    assert h.iam.container("nexus", "workspace", "ws-gone") is None
+
+    clock.now = NINE + timedelta(seconds=5)
+    ticked = work.host.run_tick()
+
+    assert ticked.failed == 0
+    paused = work.host.run(lambda: _schedule_in("ws-gone", work, schedule))
+    assert paused.paused and paused.paused_reason == OWNER_LOST
+    assert paused.last_run is None
+
+
+async def _schedule_in(workspace: str, work: WorkService, schedule_id: int) -> Any:
+    return await (await work.host.workspace(workspace)).schedules.schedule(schedule_id)
+
+
+# A move that saves while another change of the schedule waits for the lock
+
+
+def test_a_delete_that_waited_for_a_move_does_not_delete_the_moved_schedule(world):
+    """The delete's caller may delete schedules of `web` only. Its check and its first look at the schedule are on
+    `web`; a move to `api` holds the schedules' changes and saves meanwhile. The delete, once it has the lock, finds
+    the schedule in `api` and is refused (WorkConflict): it never deletes in a project its caller was not checked on."""
+    h, work, schedule = world.h, world.work, world.schedule.id
+    admin, member = world.people["admin"], world.people["member"]
+    web = h.iam.container("work", "project", str(world.web.id))
+    h.grant(member.id, statement("Allow", ["work:DeleteSchedule"], [f"{web}/*"]))
+    host = work.host
+    loop = host._loop
+    assert loop is not None
+    schedules = host.run(lambda: _schedules_of(work)).schedules
+    repository = schedules._repository
+    save = repository.save
+    saving = threading.Event()
+    release = asyncio.Event()
+
+    async def held_save(changed):
+        if changed.template.project_id == world.api.id and not release.is_set():
+            saving.set()  # the move holds the schedules' changes now
+            await release.wait()
+        return await save(changed)
+
+    repository.save = held_save
+    outcomes: dict[str, Any] = {}
+
+    def move() -> None:
+        with h.as_(admin):
+            outcomes["move"] = work.update_schedule(
+                schedule, ScheduleChanges(project_id=world.api.id)
+            )
+
+    def delete() -> None:
+        with h.as_(member):
+            try:
+                work.delete_schedule(schedule)
+                outcomes["delete"] = "deleted"
+            except Exception as refused:  # noqa: BLE001 - the outcome is checked below
+                outcomes["delete"] = refused
+
+    mover = threading.Thread(target=move)
+    mover.start()
+    assert saving.wait(10)
+    deleter = threading.Thread(target=delete)
+    deleter.start()
+    # The delete passed its IAM check and its first look (still in `web`), and waits for the lock.
+    wait_for(lambda: len(schedules._edits._waiters or ()) == 1)
+    loop.call_soon_threadsafe(release.set)
+    mover.join(30)
+    deleter.join(30)
+    repository.save = save
+
+    assert outcomes["move"].project_id == world.api.id
+    assert isinstance(outcomes["delete"], WorkConflict), outcomes["delete"]
+    with h.as_(admin):
+        assert work.get_schedule(schedule).project_id == world.api.id
+    # In `api`, the member may not delete it.
+    with h.as_(member), pytest.raises(PermissionDeniedError):
+        work.delete_schedule(schedule)
+
+
+# A run now that the board refuses
+
+
+def test_a_run_now_the_board_refuses_is_recorded_before_it_is_refused(
+    world, object_storage
+):
+    h, work, schedule = world.h, world.work, world.schedule.id
+    history = work._history
+    with as_service_account("engine"):
+        object_storage.delete_object(f"work/schedules/{schedule}", str(world.file.id))
+    with h.as_(world.people["admin"]):
+        with pytest.raises(WorkInvalid, match="brief.md can't be read"):
+            work.run_schedule(schedule)
+        stored = work.get_schedule(schedule)
+    assert stored.last_run is not None and stored.last_run.task_id is None
+    assert stored.last_run.outcome == "failed: brief.md can't be read."
+    actor, action, attributes = history.records[-1]
+    assert (actor, action) == (world.people["admin"].id, "run_schedule")
+    assert attributes == {
+        "workspace": WS,
+        "project": world.web.id,
+        "schedule": schedule,
+        "failed": "brief.md can't be read.",
+    }
+
+
+# A preview checked on a project
+
+
+def test_a_preview_for_a_project_is_checked_on_that_project(world):
+    """A person with a role on one project only makes schedules there, and gets the preview there too."""
+    h, work = world.h, world.work
+    one = h.user("one-project")
+    web = h.iam.container("work", "project", str(world.web.id))
+    h.attach("builtin.admin", one.id, web)
+    with h.as_(one):
+        due = work.preview_schedule(WS, "0 8 * * 1", "UTC", 2, project_id=world.web.id)
+        assert len(due) == 2 and due[0] > T0
+        assert work.create_schedule(
+            world.web.id, NewSchedule("Mine", "0 8 * * 1", "UTC")
+        )
+        # On the workspace, where they have no role: refused (not found, as they do not see it).
+        with pytest.raises((PermissionDeniedError, WorkNotFound)):
+            work.preview_schedule(WS, "0 8 * * 1", "UTC")
+        with pytest.raises((PermissionDeniedError, WorkNotFound)):
+            work.preview_schedule(WS, "0 8 * * 1", "UTC", project_id=world.api.id)
+    with h.as_(world.people["admin"]):
+        # A project of another workspace, or none: not found.
+        for elsewhere in (world.elsewhere.id, 999_999):
+            with pytest.raises(WorkNotFound):
+                work.preview_schedule(WS, "@daily", "UTC", project_id=elsewhere)
+    with h.as_(world.people["viewer"]):
+        assert work.preview_schedule(WS, "@daily", "UTC", project_id=world.api.id)

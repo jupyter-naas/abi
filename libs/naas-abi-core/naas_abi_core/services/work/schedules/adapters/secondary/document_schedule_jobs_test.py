@@ -114,3 +114,33 @@ async def test_a_dropped_entry_goes(work_store):
 
     assert await jobs.drop(read)
     assert await jobs.jobs() == []
+
+
+async def test_a_failed_fire_moves_the_next_check_and_counts_until_a_check_or_a_register(
+    work_store,
+):
+    clock = Clock()
+    jobs = DocumentScheduleJobs(work_store, "ws-1", clock)
+    await jobs.register(ScheduleJob(7, "@hourly", "UTC"))
+    [read] = await jobs.due(T0)
+    assert read.failures == 0
+
+    assert await jobs.failed(read, T0 + timedelta(minutes=1))
+    assert await jobs.due(T0) == []
+    [once] = await jobs.due(T0 + timedelta(minutes=1))
+    assert (once.next_check, once.failures) == (T0 + timedelta(minutes=1), 1)
+    assert await jobs.failed(once, T0 + timedelta(minutes=3))
+    [twice] = await jobs.due(T0 + timedelta(minutes=3))
+    assert twice.failures == 2
+    # A stale read writes nothing.
+    assert not await jobs.failed(once, T0 + timedelta(hours=9))
+
+    assert await jobs.checked(twice, T0 + timedelta(hours=1))
+    [checked] = await jobs.due(T0 + timedelta(hours=1))
+    assert checked.failures == 0
+    assert await jobs.failed(checked, T0 + timedelta(hours=2))
+    clock.now = T0 + timedelta(hours=1, minutes=5)
+    await jobs.register(ScheduleJob(7, "*/5 * * * *", "UTC"))
+    [registered] = await jobs.due(clock.now)
+    assert (registered.cron, registered.failures) == ("*/5 * * * *", 0)
+    assert await jobs.jobs() == [ScheduleJob(7, "*/5 * * * *", "UTC")]

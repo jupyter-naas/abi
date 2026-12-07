@@ -721,9 +721,16 @@ class WorkService:
         return decode(response.schedule)
 
     async def preview_schedule(
-        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+        self,
+        workspace_id: str,
+        cron: str,
+        timezone: str,
+        count: int = 3,
+        project_id: int | None = None,
     ) -> builtins.list[datetime]:
-        """The next ``count`` due times of a cron expression in a zone.
+        """The next ``count`` due times of a cron expression in a zone, for a
+        caller who may list the schedules of the workspace, or of
+        ``project_id`` (a project of the workspace) when given.
         ``WorkInvalid``, with why, for one that is wrong."""
         response = await self._call(
             "preview_schedule",
@@ -732,6 +739,7 @@ class WorkService:
                 "cron": cron,
                 "timezone": timezone,
                 "count": count,
+                "project_id": project_id,
             },
         )
         return [decode(due) for due in response.due]

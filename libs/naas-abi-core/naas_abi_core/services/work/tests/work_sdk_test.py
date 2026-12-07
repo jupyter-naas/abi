@@ -180,6 +180,12 @@ async def _drive_schedules(url: str) -> None:
         assert len(due) == 2 and due[0] < due[1] and due[0].minute == 30
         with pytest.raises(WorkInvalid):
             await work.preview_schedule(WS, "61 * * * *", "UTC")
+        for_project = await work.preview_schedule(
+            WS, "30 8 * * *", "UTC", 2, project_id=project.id
+        )
+        assert for_project == due
+        with pytest.raises(NotFound):
+            await work.preview_schedule(WS, "@daily", "UTC", project_id=999_999)
 
         handed = await work.hand_over_schedule(schedule.id, "usr_bob")
         assert handed.owner_id == "usr_bob"

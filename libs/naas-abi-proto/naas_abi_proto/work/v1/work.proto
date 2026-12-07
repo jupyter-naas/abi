@@ -768,14 +768,16 @@ message RemoveScheduleFileResponse {
 }
 
 // The next count due times (unset: 3) of a cron expression in a zone
-// (ListSchedules in the workspace). INVALID_ARGUMENT, with why, for one that
-// is wrong.
+// (ListSchedules in the workspace, or in project_id when set: a project of the
+// workspace, else NOT_FOUND). INVALID_ARGUMENT, with why, for one that is
+// wrong.
 message PreviewScheduleRequest {
   abi.common.v1.CallContext context = 1;
   string workspace_id = 2;
   string cron = 3;
   string timezone = 4;
   optional int32 count = 5;
+  optional int64 project_id = 6;
 }
 
 message PreviewScheduleResponse {

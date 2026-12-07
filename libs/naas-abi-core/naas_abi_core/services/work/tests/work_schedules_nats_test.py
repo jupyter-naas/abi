@@ -432,10 +432,15 @@ def test_over_nats_ids_of_another_workspace_s_schedules_are_not_found(
         # A file id of another schedule, named under this workspace's schedule.
         with pytest.raises(WorkNotFound):
             work.read_schedule_file(schedules.schedule.id, their_file)
-        with pytest.raises((WorkNotFound, WorkInvalid)):
+        # A move to a project of another workspace: not found, as one that does not exist.
+        with pytest.raises(WorkNotFound):
             work.update_schedule(
                 schedules.schedule.id,
                 ScheduleChanges(project_id=schedules.theirs.project_id),
+            )
+        with pytest.raises(WorkNotFound):
+            work.preview_schedule(
+                WS, "@daily", "UTC", project_id=schedules.theirs.project_id
             )
     assert uploads == []
     with as_service_account("engine"):
@@ -444,6 +449,27 @@ def test_over_nats_ids_of_another_workspace_s_schedules_are_not_found(
     assert (kept.title, kept.paused, kept.latest_task) == ("Theirs", False, None)
     assert [f.id for f in kept.files] == [their_file]
     assert moved.project_id == schedules.project.id
+
+
+def test_over_nats_a_preview_for_a_project_is_checked_on_that_project(
+    world: World,  # noqa: F811 - the fixture
+    schedules: Schedules,
+):
+    """A person with a role on one project only gets the preview there, not on the workspace."""
+    work = world.served.client("api")
+    h = world.h
+    world.people["one"] = one = h.user("one-project")
+    project = h.iam.container("work", "project", str(schedules.project.id))
+    h.attach("builtin.admin", one.id, project)
+    with world.as_("one"):
+        due = work.preview_schedule(
+            WS, "@daily", "UTC", 2, project_id=schedules.project.id
+        )
+        assert len(due) == 2
+        with pytest.raises((PermissionDeniedError, WorkNotFound)):
+            work.preview_schedule(WS, "@daily", "UTC")
+        with pytest.raises((PermissionDeniedError, WorkNotFound)):
+            work.preview_schedule(WS, "@daily", "UTC", project_id=schedules.other.id)
 
 
 def test_over_nats_a_workspace_that_caps_work_at_read_refuses_each_schedule_write(

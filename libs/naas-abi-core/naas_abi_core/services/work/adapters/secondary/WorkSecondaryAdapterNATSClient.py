@@ -711,10 +711,19 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
         return ScheduleFileContent(found, data)
 
     def preview_schedule(
-        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+        self,
+        workspace_id: str,
+        cron: str,
+        timezone: str,
+        count: int = 3,
+        project_id: int | None = None,
     ) -> builtins.list[datetime]:
         request = pb.PreviewScheduleRequest(
-            workspace_id=workspace_id, cron=cron, timezone=timezone, count=count
+            workspace_id=workspace_id,
+            cron=cron,
+            timezone=timezone,
+            count=count,
+            project_id=project_id,
         )
         response = self._call("preview_schedule", request, pb.PreviewScheduleResponse)
         return [timestamp(due) for due in response.due]

@@ -13,7 +13,7 @@ import pytest
 
 from naas_abi_core.services.work.host.composition import WorkspaceWork
 from naas_abi_core.services.work.host.history import InMemoryHistory
-from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.host.host import WorkHost, failed_retry
 from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
     BoardTaskMaker,
 )
@@ -181,9 +181,11 @@ def test_an_entry_whose_schedule_went_meanwhile_is_removed_by_the_tick(world, cl
     assert host.run(DocumentScheduleJobs(host._store, WS).jobs) == []
 
 
-def test_a_fire_that_raises_keeps_its_entry_due_and_the_others_still_fire(
+def test_a_fire_that_raises_is_tried_again_later_and_the_others_still_fire(
     world, clock, monkeypatch
 ):
+    """A fire that raises keeps its due time, and its entry's next check moves back (1 minute, then 2, doubled at each
+    failure in a row): entries that fail each time never take the places of the others in a tick."""
     service, host = world
     project = service.create_project(WS, NewProject("web"))
     broken = hourly(service, project.id)
@@ -199,20 +201,47 @@ def test_a_fire_that_raises_keeps_its_entry_due_and_the_others_still_fire(
             raise ConnectionError("the board did not answer")
         return await real(self, template, title, schedule_id, *args, **kwargs)
 
+    def due(at: datetime) -> list[tuple[int, datetime, int]]:
+        found = host.run(lambda: DocumentScheduleJobs(host._store, WS).due(at))
+        return [(e.schedule_id, e.next_check, e.failures) for e in found]
+
     monkeypatch.setattr(BoardTaskMaker, "create", create)
     clock.at(NINE + timedelta(seconds=5))
-    ticked = host.run_tick()
-
-    assert (ticked.fired, ticked.failed) == (1, 1)  # each entry is due now
+    # One place in the tick: the broken schedule, due first (made first), takes it and fails.
+    first = host.run(lambda: host.tick(limit=1))
+    assert (first.fired, first.failed) == (0, 1)
+    assert due(clock.now) == [(fine, T0, 0)]
+    # The next tick's place goes to the other one.
+    second = host.run(lambda: host.tick(limit=1))
+    assert (second.fired, second.failed) == (1, 0)
     assert made(service, "Digest") != []
     assert made(service, "Report") == []
-    [entry] = host.run(lambda: DocumentScheduleJobs(host._store, WS).due(clock.now))
-    assert entry.schedule_id == broken
+    retry = NINE + timedelta(minutes=1, seconds=5)
+    assert due(retry) == [(broken, retry, 1)]
 
+    clock.at(retry)
+    assert host.run_tick().failed == 1
+    again = retry + timedelta(minutes=2)  # doubled
+    assert due(again - timedelta(seconds=1)) == []
+    assert due(again) == [(broken, again, 2)]
+
+    # The board answers again: the due time it kept makes its task, and the count starts again.
     monkeypatch.setattr(BoardTaskMaker, "create", real)
+    clock.at(again)
     assert host.run_tick().fired == 1
     assert len(made(service, "Report")) == 1
     assert fine in calls
+    assert due(datetime(2027, 3, 1, 10, 0, tzinfo=UTC)) == [
+        (broken, datetime(2027, 3, 1, 10, 0, tzinfo=UTC), 0),
+        (fine, datetime(2027, 3, 1, 10, 0, tzinfo=UTC), 0),
+    ]
+
+
+def test_the_retry_of_a_failed_fire_doubles_up_to_an_hour():
+    assert [failed_retry(n) for n in range(8)] == [
+        timedelta(minutes=m) for m in (1, 2, 4, 8, 16, 32, 60, 60)
+    ]
+    assert failed_retry(10_000) == timedelta(hours=1)
 
 
 def test_the_tick_from_another_event_loop_thread_fires_on_the_host_s_loop(world, clock):

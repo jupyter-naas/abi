@@ -6,12 +6,15 @@ service. Its handler is sync and runs in a worker thread, as the engine.
 - ``work_schedules`` runs each minute: it fires the due schedules of the due index (``WorkService.tick_schedules``) on
   the work host's own event loop, which owns the schedules' locks, never on the job host's. Only the engine that holds
   the work lease fires; in another, the run ends SKIPPED. The tasks a fire makes belong to each schedule's owner.
+- A run is due at the minute its trigger was stored in (``JobContext.fired_at``, the broker's clock): a run that
+  starts late, a retry, or a clock behind the broker's names that minute, and a run is never due before it fired.
 - ``skip_if_running``: a tick still running when the next one is due makes the next one SKIPPED, with
   ``max_concurrency`` 2 so that the skip has a slot. The tick is safe to repeat anyway: one task per due time.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -25,15 +28,28 @@ NOT_SERVED = (
     "this engine does not hold the work lease: the one that does fires the schedules"
 )
 BUSY = "another tick of the schedules still runs"
-# A clock this far behind the broker's still names the minute the trigger was due at.
-CLOCK_SKEW = timedelta(seconds=5)
+
+log = logging.getLogger(__name__)
 
 
-def due_minute(now: datetime) -> datetime:
-    """The minute a tick was due at: the trigger fires at second 0, so the minute now is in, or the next one on a
-    clock a few seconds behind the broker's (`CLOCK_SKEW`). Never a later minute: a run that starts late (a busy host,
-    a retry, a run by hand) makes no task before its due time."""
-    return (now + CLOCK_SKEW).replace(second=0, microsecond=0)
+def due_minute(fired: datetime) -> datetime:
+    """The minute a tick was due at: the minute its trigger was stored in (the trigger fires at second 0). Never a
+    later minute, so a run makes no task before its due time: a trigger stored at 08:59:59.9 names 08:59."""
+    return fired.astimezone(UTC).replace(second=0, microsecond=0)
+
+
+def fired_at(ctx: JobContext) -> datetime:
+    """When the run's trigger was stored, on the broker's clock (`JobContext.fired_at`); this clock's now when the job
+    host does not say (an older SDK, a run without a stream timestamp): a minute that has begun here."""
+    stamp = getattr(ctx, "fired_at", "")  # an SDK older than the field
+    if stamp:
+        try:
+            fired = datetime.fromisoformat(stamp)
+        except ValueError:
+            log.warning("work_schedules: unreadable fired_at %r", stamp)
+        else:
+            return fired if fired.tzinfo is not None else fired.replace(tzinfo=UTC)
+    return datetime.now(UTC)
 
 
 class WorkScheduleJobs(JobsMixin):
@@ -51,7 +67,7 @@ class WorkScheduleJobs(JobsMixin):
     )
     def schedules(self, ctx: JobContext) -> dict[str, Any]:
         """Fire the work service's due schedules."""
-        ticked = self.service.tick_schedules(due_minute(datetime.now(UTC)))
+        ticked = self.service.tick_schedules(due_minute(fired_at(ctx)))
         if ticked is None:
             ctx.skip(NOT_SERVED)
             return {}

@@ -9,7 +9,9 @@
   missing entry does nothing.
 - **For the tick:** `due(now, limit)` gives the entries whose `next_check` is not after now, oldest first, with the
   version read; `checked(entry, next_check)` writes the next one by CAS on that version, and `drop(entry)` deletes it by
-  CAS. A `register` (an edit, a resume) that came in between wins: the entry stays as it is, due now.
+  CAS. `failed(entry, next_check)` writes the next check of a fire that raised, by CAS too, and counts it (`failures`,
+  for the tick's backoff); `checked` and `register` start the count again. A `register` (an edit, a resume) that came
+  in between wins: the entry stays as it is, due now.
 - **Portable values** (the document port's rules): `next_check` is a declared `datetime`, so it sorts and takes ranges
   on every adapter; the schedule id is a declared `int`.
 """
@@ -23,6 +25,7 @@ from datetime import UTC, datetime
 from naas_abi_core.services.document.DocumentPort import (
     DocumentNotFound,
     FieldSpec,
+    Value,
     VersionConflict,
 )
 from naas_abi_core.services.work.schedules.domain.models import ScheduleJob
@@ -55,6 +58,7 @@ class DueJob:
     timezone: str
     next_check: datetime
     version: int
+    failures: int = 0
 
 
 def _job_of(stored: Stored) -> ScheduleJob:
@@ -71,6 +75,7 @@ def _due_of(stored: Stored) -> DueJob:
         data["timezone"],
         data["next_check"],
         stored.version,
+        int(data.get("failures") or 0),
     )
 
 
@@ -129,18 +134,29 @@ class DocumentScheduleJobs:
     async def checked(self, entry: DueJob, next_check: datetime) -> bool:
         """Writes the entry's next check, by CAS on the version read. False when it changed or went meanwhile (a
         `register` or a `remove` came in between): it stays as it is."""
+        return await self._next(entry, next_check, 0)
+
+    async def failed(self, entry: DueJob, next_check: datetime) -> bool:
+        """Writes the next check of an entry whose fire raised, by CAS on the version read, with one more failure
+        counted. False when it changed or went meanwhile: it stays as it is."""
+        return await self._next(entry, next_check, entry.failures + 1)
+
+    async def _next(self, entry: DueJob, next_check: datetime, failures: int) -> bool:
+        data: dict[str, Value] = {
+            "schedule_id": entry.schedule_id,
+            "cron": entry.cron,
+            "timezone": entry.timezone,
+            "workspace": entry.workspace,
+            "next_check": next_check,
+        }
+        if failures:
+            data["failures"] = failures
         try:
             await self._store.put(
                 SCHEDULE_JOBS,
                 str(entry.schedule_id),
                 Partition.platform(),
-                {
-                    "schedule_id": entry.schedule_id,
-                    "cron": entry.cron,
-                    "timezone": entry.timezone,
-                    "workspace": entry.workspace,
-                    "next_check": next_check,
-                },
+                data,
                 if_version=entry.version,
             )
         except (VersionConflict, DocumentNotFound):

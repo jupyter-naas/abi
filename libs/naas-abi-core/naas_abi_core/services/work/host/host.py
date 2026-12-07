@@ -109,6 +109,10 @@ TICK_CALL_SECONDS = (
 TICK_FIRES = 8  # fires of one tick at the same time
 # A schedule whose next due time can't be read (a zone the machine's data lost) is looked at again after this.
 UNREADABLE_RETRY = timedelta(hours=1)
+# A fire that raised is tried again after this, doubled at each failure in a row, at most FAILED_RETRY_MAX: due
+# entries that fail each time never take the places of the others in a tick (TICK_LIMIT).
+FAILED_RETRY = timedelta(minutes=1)
+FAILED_RETRY_MAX = timedelta(hours=1)
 # When IAM gives no revision, or a check failed, the schedules paused for their owner are checked again this often.
 OWNER_CHECK_SECONDS = 600.0
 OWNER_SCAN_SECONDS = 120.0  # a check of the owners that takes longer is given up on, and tried again later
@@ -120,10 +124,16 @@ NOT_KNOWN_FENCED = (
 )
 
 
+def failed_retry(failures: int) -> timedelta:
+    """How long after a failed fire its schedule is tried again, when it failed `failures` times in a row before:
+    FAILED_RETRY, doubled at each failure, at most FAILED_RETRY_MAX."""
+    return min(FAILED_RETRY * 2 ** min(failures, 16), FAILED_RETRY_MAX)
+
+
 @dataclass(frozen=True)
 class Ticked:
     """What one tick did: the due entries whose schedule it fired (a fire makes a task only for a due time that
-    passed), the fires that raised (kept due, tried again at the next tick), the entries it removed (a schedule gone or
+    passed), the fires that raised (tried again later: `failed_retry`), the entries it removed (a schedule gone or
     paused), and whether it started a check of the schedules paused for their owner (`owners_checking`). `busy`:
     another tick still ran, and this one did nothing."""
 
@@ -379,10 +389,11 @@ class WorkHost:
         """Fires the due schedules, on the loop: at most `limit` entries of the due index whose next check is not
         after now (or `at`, the time the job was due, when this clock is behind it), oldest first. Each one's
         `Schedules.fire(at=)` runs in its workspace; then its next check is its next due time (`Schedules.next_run`),
-        written by CAS, or the entry goes for a schedule gone or paused. A fire that raises keeps its entry due: the
-        next tick fires it again; one schedule that fails never stops the others. After them, it starts the check of
-        the schedules paused for their owner when one is due (`_start_owner_scan`), in a task of its own: the tick does
-        not wait for it. One tick at a time: a tick while one runs does nothing (`busy`)."""
+        written by CAS, or the entry goes for a schedule gone or paused. A fire that raises keeps its due time (the
+        domain records nothing): its entry's next check moves back by `failed_retry` (by CAS), so that entries that
+        fail each time never fill a tick; one schedule that fails never stops the others. After them, it starts the
+        check of the schedules paused for their owner when one is due (`_start_owner_scan`), in a task of its own: the
+        tick does not wait for it. One tick at a time: a tick while one runs does nothing (`busy`)."""
         if self._ticking is None:
             self._ticking = asyncio.Lock()
         if self._ticking.locked():
@@ -420,10 +431,22 @@ class WorkHost:
         except asyncio.CancelledError:
             raise
         except Exception:
+            retry = failed_retry(entry.failures)
             log.exception(
-                "work: schedule %d did not fire; it is tried again at the next tick",
+                "work: schedule %d did not fire (%d times in a row); it is tried again in %s",
                 entry.schedule_id,
+                entry.failures + 1,
+                retry,
             )
+            try:
+                await self._due.failed(entry, max(at, self._clock()) + retry)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # the store fails too: the entry stays due, and the next tick tries again
+                log.exception(
+                    "work: the next check of schedule %d was not written",
+                    entry.schedule_id,
+                )
             return "failed"
 
     async def _start_owner_scan(self) -> bool:
