@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_tasks_archive import (
     TABLES,
     retire_workspace_tasks,
 )
+from naas_abi_core import logger
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
     ObjectStorageSecondaryAdapterFS,
 )
@@ -252,6 +252,27 @@ async def database(request, tmp_path) -> AsyncIterator[Callable[[], AsyncEngine]
         await admin.dispose()
 
 
+@pytest.fixture
+def logged() -> Iterator[list[tuple[str, str, str]]]:
+    """What the step logs through the core logger (as the API's other start steps: the
+    API's standard logging keeps WARNING and above only): (level, module, message)."""
+    lines: list[tuple[str, str, str]] = []
+    sink = logger.add(
+        lambda message: lines.append(
+            (message.record["level"].name, message.record["name"], message.record["message"])
+        ),
+        level="DEBUG",
+    )
+    try:
+        yield lines
+    finally:
+        logger.remove(sink)
+
+
+def _warned(logged: list[tuple[str, str, str]]) -> list[str]:
+    return [message for level, _name, message in logged if level == "WARNING"]
+
+
 @pytest_asyncio.fixture
 async def filled(database) -> AsyncEngine:
     engine = database()
@@ -259,8 +280,7 @@ async def filled(database) -> AsyncEngine:
     return engine
 
 
-async def test_rows_are_archived_then_every_table_is_dropped(filled, caplog) -> None:
-    caplog.set_level(logging.INFO)
+async def test_rows_are_archived_then_every_table_is_dropped(filled, logged) -> None:
     storage = Storage()
 
     outcome = await retire_workspace_tasks(filled, _given(storage), now=lambda: NOW)
@@ -299,8 +319,9 @@ async def test_rows_are_archived_then_every_table_is_dropped(filled, caplog) -> 
     gone = next(row for row in storage.lines("task_activity.jsonl") if row["id"] == "a-2")
     assert gone["task_title"] == "A deleted task"
 
-    finished = [r.getMessage() for r in caplog.records if r.name == archive.__name__]
-    assert len(finished) == 1
+    # One line at the end, at INFO, through the core logger.
+    assert [level for level, name, _ in logged if name == archive.__name__] == ["INFO"]
+    finished = [message for _, name, message in logged if name == archive.__name__]
     assert PREFIX in finished[0] and "9 rows" in finished[0] and "tasks 3" in finished[0]
 
 
@@ -315,8 +336,7 @@ async def test_a_second_start_does_nothing(filled) -> None:
     assert storage.objects == objects
 
 
-async def test_empty_tables_are_dropped_with_no_archive(database, caplog) -> None:
-    caplog.set_level(logging.INFO)
+async def test_empty_tables_are_dropped_with_no_archive(database, logged) -> None:
     engine = database()
     await _run(engine, SCHEMA)
 
@@ -325,7 +345,9 @@ async def test_empty_tables_are_dropped_with_no_archive(database, caplog) -> Non
     assert outcome.dropped == list(TABLES)
     assert outcome.archive is None and outcome.error is None
     assert await _tables(engine) == {"users", "workspaces"}
-    assert any("no archive" in r.getMessage() for r in caplog.records)
+    assert [(level, "no archive" in message) for level, _name, message in logged] == [
+        ("INFO", True)
+    ]
 
 
 async def test_no_table_no_work(database) -> None:
@@ -370,8 +392,7 @@ async def test_an_empty_table_among_full_ones_is_archived_empty(database) -> Non
     ],
     ids=["refused", "check-fails", "no-storage"],
 )
-async def test_a_failed_archive_keeps_every_table_and_row(filled, caplog, storage, error) -> None:
-    caplog.set_level(logging.INFO)
+async def test_a_failed_archive_keeps_every_table_and_row(filled, logged, storage, error) -> None:
 
     outcome = await retire_workspace_tasks(filled, _given(storage), now=lambda: NOW)
 
@@ -380,8 +401,7 @@ async def test_a_failed_archive_keeps_every_table_and_row(filled, caplog, storag
     assert _task_tables(await _tables(filled)) == set(TABLES)
     for table, count in COUNTS.items():
         assert await _count(filled, table) == count
-    warned = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert any(error in r.getMessage() and "next start" in r.getMessage() for r in warned)
+    assert any(error in m and "next start" in m for m in _warned(logged))
     # What was written of the archive is deleted: no folder without its manifest.
     if storage is not None:
         assert storage.objects == {}
@@ -471,7 +491,7 @@ def _statements(engine: AsyncEngine) -> list[str]:
 
 
 async def test_a_commit_that_fails_after_the_server_committed_keeps_the_archive(
-    filled, monkeypatch, caplog
+    filled, monkeypatch, logged
 ) -> None:
     """The connection is lost after the server committed: the tables are gone, and the
     archive is the only copy of the rows. It stays."""
@@ -490,11 +510,7 @@ async def test_a_commit_that_fails_after_the_server_committed_keeps_the_archive(
     assert (outcome.archive, outcome.rows, outcome.dropped) == (PREFIX, COUNTS, list(TABLES))
     assert _task_tables(await _tables(filled)) == set()
     assert {key for _, key in storage.objects} == {f"{t}.jsonl" for t in TABLES} | {MANIFEST}
-    assert any(
-        "connection lost" in r.getMessage() and PREFIX in r.getMessage()
-        for r in caplog.records
-        if r.levelno == logging.WARNING
-    )
+    assert any("connection lost" in m and PREFIX in m for m in _warned(logged))
 
 
 async def test_a_commit_that_fails_before_it_lands_keeps_the_rows_and_frees_the_tables(

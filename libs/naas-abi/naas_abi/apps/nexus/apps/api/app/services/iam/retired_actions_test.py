@@ -18,6 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_document,
     offer_of,
 )
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMPorts import IAMConflictError
@@ -317,3 +318,22 @@ def test_nothing_left_keeps_an_offer_an_offer() -> None:
         ["${scope}/module:agent/%00"],
         ["abi:module:agent/%00"],
     ]
+
+
+def test_the_start_says_in_one_info_line_what_it_changed(iam, held) -> None:
+    """Through the core logger, as the other start steps: the API's standard logging
+    keeps WARNING and above only."""
+    lines: list[tuple[str, str]] = []
+    sink = logger.add(
+        lambda message: lines.append((message.record["level"].name, message.record["message"])),
+        level="DEBUG",
+        filter=retired_actions.__name__,
+    )
+    try:
+        _register(iam)
+    finally:
+        logger.remove(sink)
+
+    assert [level for level, _ in lines] == ["INFO"]
+    assert "removed from 3 policies; 1 of them granted nothing else" in lines[0][1]
+    assert held["board"] in lines[0][1]

@@ -30,17 +30,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Any, Protocol
 
+from naas_abi_core import logger
 from sqlalchemy import Date, DateTime, Time, inspect, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransaction
-
-_log = logging.getLogger(__name__)
 
 # In an order the foreign keys allow to drop them.
 TABLES: tuple[str, ...] = (
@@ -303,7 +301,7 @@ def _delete(storage: Callable[[], ArchiveStorage | None], prefix: str, keys: lis
         try:
             store.delete_object(prefix, key)
         except Exception:  # noqa: BLE001 - an incomplete archive has no manifest
-            _log.warning("Could not delete %s/%s of an incomplete archive", prefix, key)
+            logger.warning(f"Could not delete {prefix}/{key} of an incomplete archive")
 
 
 async def retire_workspace_tasks(
@@ -335,24 +333,23 @@ async def retire_workspace_tasks(
             return await _after_failed_commit(engine, storage, outcome, written, error)
         if outcome.archive and written:
             await asyncio.to_thread(_delete, storage, outcome.archive, written)
-        _log.warning(
-            "Workspace Tasks' tables were not archived and stay as they are (%s). "
-            "The next start tries again.",
-            error,
+        logger.warning(
+            f"Workspace Tasks' tables were not archived and stay as they are ({error}). "
+            "The next start tries again."
         )
         return Outcome(error=error)
+    # One line at the end, through the core logger (as the other start steps): the API's
+    # standard logging keeps WARNING and above only.
     if outcome.archive:
-        _log.info(
-            "Workspace Tasks retired: %d rows archived to %s (%s), tables dropped: %s",
-            sum(outcome.rows.values()),
-            outcome.archive,
-            ", ".join(f"{table} {count}" for table, count in outcome.rows.items()),
-            ", ".join(outcome.dropped),
+        counts = ", ".join(f"{table} {count}" for table, count in outcome.rows.items())
+        logger.info(
+            f"Workspace Tasks retired: {sum(outcome.rows.values())} rows archived to "
+            f"{outcome.archive} ({counts}), tables dropped: {', '.join(outcome.dropped)}"
         )
     elif outcome.dropped:
-        _log.info(
-            "Workspace Tasks retired: its tables had no rows, dropped with no archive: %s",
-            ", ".join(outcome.dropped),
+        logger.info(
+            "Workspace Tasks retired: its tables had no rows, dropped with no archive: "
+            + ", ".join(outcome.dropped)
         )
     return outcome
 
@@ -368,27 +365,24 @@ async def _after_failed_commit(
     copy of the rows then, so it is deleted only when every table is still there."""
     there = await _still_there(engine, outcome.dropped)
     if there is False:
-        _log.warning(
-            "Workspace Tasks retired, though the COMMIT reported an error (%s): the tables "
-            "are dropped%s",
-            error,
-            f"; their rows are archived to {outcome.archive}" if outcome.archive else "",
+        archived = f"; their rows are archived to {outcome.archive}" if outcome.archive else ""
+        logger.warning(
+            f"Workspace Tasks retired, though the COMMIT reported an error ({error}): the "
+            f"tables are dropped{archived}"
         )
         return outcome
     if there is True:
         if outcome.archive and written:
             await asyncio.to_thread(_delete, storage, outcome.archive, written)
-        _log.warning(
+        logger.warning(
             "Workspace Tasks' tables were not archived and stay as they are (the COMMIT "
-            "failed: %s). The next start tries again.",
-            error,
+            f"failed: {error}). The next start tries again."
         )
         return Outcome(error=error)
-    _log.warning(
-        "Workspace Tasks: the COMMIT failed (%s) and whether the tables were dropped is "
-        "not known.%s The next start archives what is left again.",
-        error,
-        f" The archive stays at {outcome.archive}." if outcome.archive else "",
+    kept = f" The archive stays at {outcome.archive}." if outcome.archive else ""
+    logger.warning(
+        f"Workspace Tasks: the COMMIT failed ({error}) and whether the tables were dropped "
+        f"is not known.{kept} The next start archives what is left again."
     )
     return Outcome(error=error, archive=outcome.archive, rows=outcome.rows)
 

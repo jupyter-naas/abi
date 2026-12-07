@@ -28,18 +28,16 @@ account that registers the catalog.
 
 from __future__ import annotations
 
-import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from naas_abi_core import logger
 from naas_abi_core.services.iam.catalog import ActionCatalog
 from naas_abi_core.services.iam.IAMPorts import RevisionConflictError
 from naas_abi_core.services.iam.names import PLATFORM, matches
 from naas_abi_core.services.iam.policy import POLICY_VERSION, PolicyDocument, Statement
-
-logger = logging.getLogger(__name__)
 
 SERVICE = "nexus"
 # Catalog 25: Workspace Tasks removed.
@@ -222,18 +220,16 @@ def strip_policies(iam: Any, declared: Sequence[str]) -> Report:
                 report.failed[policy.id] = f"{type(exc).__name__}: {exc}"
     if report.failed:
         logger.warning(
-            "Workspace Tasks' actions are still in %d policies (%s): the nexus catalog "
-            "will not register until they are removed",
-            len(report.failed),
-            report.failed,
+            f"Workspace Tasks' actions are still in {len(report.failed)} policies "
+            f"({report.failed}): the nexus catalog will not register until they are removed"
         )
     if report.updated:
+        # Through the core logger (as the other start steps): the API's standard logging
+        # keeps WARNING and above only.
         logger.info(
-            "Workspace Tasks' actions and resources removed from %d policies; "
-            "%d of them granted nothing else and now grant nothing (%s)",
-            len(report.updated),
-            len(report.emptied),
-            ", ".join(report.emptied) or "none",
+            f"Workspace Tasks' actions and resources removed from {len(report.updated)} "
+            f"policies; {len(report.emptied)} of them granted nothing else and now grant "
+            f"nothing ({', '.join(report.emptied) or 'none'})"
         )
     return report
 
