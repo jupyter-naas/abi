@@ -44,6 +44,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionSandbox,
     SessionSandboxes,
+    TerminalSize,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
 
@@ -331,9 +332,11 @@ class _SandboxConnection(AgentConnection):
     """An agent process in a sandbox: one pump task reads the process's
     stream, puts stdout in a queue, keeps a tail of stderr and the exit code."""
 
-    def __init__(self, process: Any, cwd: str) -> None:
+    def __init__(self, process: Any, cwd: str, *, terminal: bool = False) -> None:
         self._process = process
         self._cwd = cwd
+        # On a PTY, all output is the terminal's (no stderr tail is kept).
+        self._terminal = terminal
         self._stdout: asyncio.Queue[bytes] = asyncio.Queue()
         self._stderr: deque[bytes] = deque()
         self._stderr_size = 0
@@ -349,7 +352,9 @@ class _SandboxConnection(AgentConnection):
     async def _read_all(self) -> None:
         try:
             while (item := await self._process.read()) is not None:
-                if item.stream == "stdout":
+                if item.stream == "stdout" or (
+                    self._terminal and item.stream == "stderr"
+                ):
                     if item.data:
                         self._stdout.put_nowait(item.data)
                 elif item.stream == "stderr":
@@ -392,6 +397,13 @@ class _SandboxConnection(AgentConnection):
             "utf-8", errors="replace"
         )
 
+    async def resize(self, cols: int, rows: int) -> None:
+        if not self._terminal:
+            raise NotImplementedError("This agent process has no terminal")
+        if self._closed or self._ended.is_set():
+            raise ConnectionError("The agent process has stopped")
+        await self._process.resize(cols, rows)
+
     @property
     def exit_status(self) -> int | None:
         return self._exit if self._ended.is_set() else None
@@ -426,7 +438,9 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
     of the engine's environment goes in. A launch spec that holds a secret
     value is refused: the sandbox's credentials are placeholders."""
 
-    async def open(self, spec: LaunchSpec) -> AgentConnection:
+    async def open(
+        self, spec: LaunchSpec, *, terminal: TerminalSize | None = None
+    ) -> AgentConnection:
         if any(spec.secret_env.values()):
             raise ValueError(
                 "A sandbox agent gets its secrets as the sandbox's placeholders, "
@@ -454,11 +468,16 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
             container=spec.container,
             trace_id=current_call_context().trace_id,
         )
+        on_pty = {}
+        if terminal is not None:
+            # ``ExecSandboxInteractive`` with a PTY of that size.
+            on_pty = {"tty": True, "cols": terminal.cols, "rows": terminal.rows}
         with use_call_context(context):
             process = await service.open_process(
                 workspace_id=environment,
                 argv=[spec.command, *spec.args],
                 env=dict(spec.env),
                 workdir=workdir,
+                **on_pty,
             )
-        return _SandboxConnection(process, workdir)
+        return _SandboxConnection(process, workdir, terminal=terminal is not None)

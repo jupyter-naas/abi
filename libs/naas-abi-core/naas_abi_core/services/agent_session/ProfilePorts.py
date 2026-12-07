@@ -29,6 +29,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    TERMINAL_SESSION_ID,
     InvalidProfileError,
     Profile,
     Session,
@@ -160,6 +161,13 @@ class Program:
     # (``abi-node credential add NAME``): these, and the variable of each
     # secret slot the profile fills. No secret value goes to a machine.
     machine_credentials: tuple[str, ...] = ()
+    # The program's own terminal screen (TUI) for one session, for a takeover:
+    # the argument list (command first) with ``{session_id}``, the ACP session
+    # id. It runs with the program's environment plus ``terminal_env``: the
+    # settings that start it with no first-run question (onboarding, folder
+    # trust) and in the same mode rules. Empty: no takeover.
+    terminal: tuple[str, ...] = ()
+    terminal_env: Mapping[str, str] = field(default_factory=dict)
 
     def slot(self, name: str) -> SecretSlot | None:
         return next((s for s in self.secrets if s.name == name), None)
@@ -219,6 +227,31 @@ def check_program(program: Program) -> None:
         raise ValueError(f"{where}: its mode {program.mode!r} is not in its modes")
     if program.mcp_timeout_ms is not None and program.mcp_timeout_ms < 1:
         raise ValueError(f"{where}: mcp_timeout_ms is positive")
+    check_terminal(program.terminal, program.terminal_env, where)
+
+
+def check_terminal(
+    terminal: Sequence[str], terminal_env: Mapping[str, str], where: str
+) -> None:
+    """A program's TUI command: a command, then arguments, with the ACP
+    session id once as ``{session_id}``; no secret in an argument or in its
+    environment."""
+    if not terminal:
+        if terminal_env:
+            raise ValueError(f"{where}: terminal_env needs a terminal command")
+        return
+    if not terminal[0] or TERMINAL_SESSION_ID in terminal[0]:
+        raise ValueError(f"{where}: terminal starts with its command")
+    if sum(arg.count(TERMINAL_SESSION_ID) for arg in terminal) != 1:
+        raise ValueError(f"{where}: terminal names {TERMINAL_SESSION_ID} once")
+    for arg in terminal:
+        if SECRET_VALUE.search(arg):
+            raise ValueError(f"{where}: an argument of terminal looks like a secret")
+    for name, value in terminal_env.items():
+        if not ENV_NAME.fullmatch(name):
+            raise ValueError(f"{where}: {name!r} is not an environment name")
+        if SECRET_NAME.search(name) or SECRET_VALUE.search(value):
+            raise ValueError(f"{where}: terminal_env {name} looks like a secret")
 
 
 # ---------------------------------------------------------------------------
@@ -501,6 +534,8 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
         ),
         builtin=profile.builtin,
         version=profile.version,
+        terminal=tuple(program.terminal),
+        terminal_env=dict(program.terminal_env),
     )
 
 

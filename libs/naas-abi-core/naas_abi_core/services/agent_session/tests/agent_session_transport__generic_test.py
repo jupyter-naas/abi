@@ -7,7 +7,9 @@ An adapter's test subclasses ``GenericAgentTransportTest`` and gives:
   (``python -m naas_abi_core.services.agent_session.testing.fake_acp_agent``,
   or the adapter's way to run it);
 * ``HAS_PROCESSES``: whether agents are processes, whose children ``close``
-  must stop too.
+  must stop too;
+* ``HAS_PTY``: whether ``open`` takes a terminal size (a process on a PTY:
+  the fake agent's TUI mode, ``tui_spec``).
 
 Each test runs one event loop (``asyncio.run``): the adapter's streams belong
 to the loop that opened them.
@@ -19,6 +21,7 @@ import asyncio
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -29,6 +32,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentConnection,
     AgentTransport,
     LaunchSpec,
+    TerminalSize,
 )
 
 TIMEOUT = 20
@@ -92,8 +96,25 @@ def _alive(pid: int) -> bool:
     return True
 
 
+async def read_until(
+    connection: AgentConnection, text: str, seen: bytearray | None = None
+) -> bytearray:
+    """Read a terminal's output until ``text`` is in it (``seen`` keeps what
+    was read before)."""
+    seen = bytearray() if seen is None else seen
+    deadline = time.monotonic() + TIMEOUT
+    while text.encode() not in seen:
+        left = deadline - time.monotonic()
+        assert left > 0, f"{text!r} not in the terminal's output: {bytes(seen)!r}"
+        data = await asyncio.wait_for(connection.read(), left)
+        assert data, f"the terminal ended before {text!r}: {bytes(seen)!r}"
+        seen.extend(data)
+    return seen
+
+
 class GenericAgentTransportTest:
     HAS_PROCESSES: ClassVar[bool] = True
+    HAS_PTY: ClassVar[bool] = True
 
     @pytest.fixture
     def transport(self, tmp_path: Path) -> AgentTransport:
@@ -107,6 +128,26 @@ class GenericAgentTransportTest:
     ) -> Path | None:
         """Where the fake agent keeps its files, when the test can see them."""
         return None
+
+    def tui_spec(self, owner: str, session_id: str, acp_session_id: str) -> LaunchSpec:
+        """The fake agent's TUI on the ACP session ``acp_session_id``."""
+        spec = self.spec(owner, session_id)
+        return replace(spec, args=(*spec.args, "--tui", acp_session_id))
+
+    async def _acp_session(self, transport: AgentTransport, session_id: str) -> str:
+        """An ACP session with one turn (``hello``); its agent stopped."""
+        connection = await transport.open(self.spec(session_id=session_id))
+        try:
+            rpc = Rpc(connection)
+            acp_id = await rpc.open_session()
+            await rpc.prompt(acp_id, "hello")
+            return acp_id
+        finally:
+            await connection.close()
+
+    def _needs_pty(self) -> None:
+        if not self.HAS_PTY:
+            pytest.skip("This transport opens no terminal")
 
     def test_open_gives_a_duplex_byte_stream(self, transport):
         async def run() -> None:
@@ -206,6 +247,113 @@ class GenericAgentTransportTest:
                 assert rpc.said() == ["echo: hello"]  # the history, sent again
             finally:
                 await second.close()
+
+        asyncio.run(run())
+
+    # -- a process on a PTY (``open(spec, terminal=...)``) -------------------------
+
+    def test_a_terminal_runs_the_tui_on_the_same_session(self, transport):
+        """Output, input, the size, the exit status; the TUI's turn is in the
+        history that the next ``session/load`` sends."""
+        self._needs_pty()
+
+        async def run() -> None:
+            acp_id = await self._acp_session(transport, "t1")
+            tui = await transport.open(
+                self.tui_spec("alice", "t1", acp_id), terminal=TerminalSize(100, 30)
+            )
+            try:
+                seen = await read_until(tui, "> ")
+                await tui.write(b"/size\r")
+                seen = await read_until(tui, "30 100", seen)
+                await tui.write(b"a turn in the terminal\r")
+                await read_until(tui, "echo: a turn in the terminal", seen)
+                await tui.write(b"/exit 4\r")
+                assert await asyncio.wait_for(tui.wait(), TIMEOUT) == 4
+                assert tui.exit_status == 4
+                while await asyncio.wait_for(tui.read(), TIMEOUT):
+                    pass
+            finally:
+                await tui.close()
+            again = await transport.open(self.spec(session_id="t1"))
+            try:
+                rpc = Rpc(again)
+                await rpc.call(
+                    "initialize", {"protocolVersion": 1, "clientCapabilities": {}}
+                )
+                await rpc.call(
+                    "session/load",
+                    {"cwd": again.cwd, "sessionId": acp_id, "mcpServers": []},
+                )
+                assert rpc.said() == ["echo: hello", "echo: a turn in the terminal"]
+            finally:
+                await again.close()
+
+        asyncio.run(run())
+
+    def test_resize_changes_the_terminal_size_and_the_tui_draws_again(
+        self, transport
+    ):
+        self._needs_pty()
+
+        async def run() -> None:
+            acp_id = await self._acp_session(transport, "t2")
+            tui = await transport.open(
+                self.tui_spec("alice", "t2", acp_id), terminal=TerminalSize(80, 24)
+            )
+            try:
+                seen = await read_until(tui, "> ")
+                await tui.resize(120, 40)
+                seen = await read_until(tui, "[redraw 40 120]", seen)
+                await tui.write(b"/size\r")
+                await read_until(tui, "40 120", seen)
+            finally:
+                await tui.close()
+            assert tui.exit_status is not None
+
+        asyncio.run(run())
+
+    def test_close_stops_the_tui_and_its_children(self, transport):
+        self._needs_pty()
+
+        async def run() -> None:
+            acp_id = await self._acp_session(transport, "t3")
+            tui = await transport.open(
+                self.tui_spec("alice", "t3", acp_id), terminal=TerminalSize(80, 24)
+            )
+            await read_until(tui, "> ")
+            child = None
+            if self.HAS_PROCESSES:
+                await tui.write(b"spawn\r")
+                await read_until(tui, "\r\n> ")
+                state = self.state_dir(transport, "alice", "t3")
+                assert state is not None
+                pid_file = state / "child.pid"
+                deadline = time.monotonic() + TIMEOUT
+                while not pid_file.exists() and time.monotonic() < deadline:
+                    await asyncio.sleep(0.02)
+                child = int(pid_file.read_text())
+                assert _alive(child)
+            await tui.close()
+            assert tui.exit_status is not None
+            await tui.close()  # can be done again
+            assert await asyncio.wait_for(tui.read(), TIMEOUT) == b""
+            if child is not None:
+                deadline = time.monotonic() + 5
+                while _alive(child) and time.monotonic() < deadline:
+                    await asyncio.sleep(0.05)
+                assert not _alive(child)
+
+        asyncio.run(run())
+
+    def test_a_process_with_no_terminal_takes_no_resize(self, transport):
+        async def run() -> None:
+            connection = await transport.open(self.spec(session_id="t4"))
+            try:
+                with pytest.raises(NotImplementedError):
+                    await connection.resize(100, 30)
+            finally:
+                await connection.close()
 
         asyncio.run(run())
 

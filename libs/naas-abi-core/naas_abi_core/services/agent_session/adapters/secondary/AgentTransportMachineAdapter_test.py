@@ -34,7 +34,10 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachi
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     MachineNetworkPolicyStaticAdapter,
 )
-from naas_abi_core.services.agent_session.AgentSessionPorts import LaunchSpec
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    LaunchSpec,
+    TerminalSize,
+)
 from naas_abi_core.services.agent_session.MachinePorts import (
     Machine,
     StoredMachineNotFound,
@@ -130,6 +133,7 @@ def rig(tmp_path):
 
 class TestMachineTransport(GenericAgentTransportTest):
     HAS_PROCESSES = True
+    HAS_PTY = False  # a node runs ACP processes only: no takeover on a machine
 
     @pytest.fixture
     def transport(self, rig):
@@ -283,6 +287,15 @@ def test_no_open_reaches_the_node_with_a_secret(rig):
     async def run() -> None:
         with pytest.raises(ValueError):
             await rig.transport.open(fake_spec(env={"OPENAI_API_KEY": "x"}))
+
+    asyncio.run(run())
+    assert rig.node.opens == []
+
+
+def test_a_terminal_is_refused_before_the_node(rig):
+    async def run() -> None:
+        with pytest.raises(ValueError, match="no terminal"):
+            await rig.transport.open(fake_spec(), terminal=TerminalSize(80, 24))
 
     asyncio.run(run())
     assert rig.node.opens == []

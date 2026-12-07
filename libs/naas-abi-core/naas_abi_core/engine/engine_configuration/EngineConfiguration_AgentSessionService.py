@@ -220,6 +220,11 @@ class AgentProgramConfiguration(BaseModel):
     # On an enrolled machine: the node's credentials (``abi-node credential add
     # NAME``) its agent gets, besides the filled secret slots' variables.
     machine_credentials: list[str] = Field(default_factory=list)
+    # The program's own TUI for a takeover: the argument list with
+    # ``{session_id}``, and its first-run settings (environment). None: the
+    # sessions of its profiles cannot be taken over.
+    terminal: list[str] = Field(default_factory=list)
+    terminal_env: dict[str, str] = Field(default_factory=dict)
     name: str = ""
 
     def program(self) -> Program:
@@ -248,6 +253,8 @@ class AgentProgramConfiguration(BaseModel):
             ),
             allowed_env=tuple(self.allowed_env),
             machine_credentials=tuple(self.machine_credentials),
+            terminal=tuple(self.terminal),
+            terminal_env=dict(self.terminal_env),
             name=self.name or self.id,
         )
 
