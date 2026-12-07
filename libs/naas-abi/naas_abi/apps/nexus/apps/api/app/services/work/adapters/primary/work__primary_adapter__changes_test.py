@@ -307,6 +307,36 @@ def test_a_change_made_through_the_routes_reaches_the_stream_of_its_workspace(li
     assert all(h.data["workspace"] == "ws-2" for h in theirs.heard)
 
 
+def test_a_schedule_changed_through_the_routes_reaches_the_streams_of_who_may_list_it(live):
+    ada = live.client("ada")
+    vera = live.reader("vera")  # a Viewer lists the schedules
+    pid = created(ada, "/workspaces/ws-1/projects", {"name": "web"})["id"]
+    made = created(
+        ada,
+        f"/projects/{pid}/schedules",
+        {"title": "Nightly checks", "cron": "0 3 * * *", "timezone": "Europe/Paris"},
+    )
+    key = f"{pid}:{made['id']}"
+    vera.wait(
+        lambda h: h.data["project"] == pid and key in names(h.data, "schedules"),
+        what="the new schedule",
+    )
+    paused = ada.post(f"/schedules/{made['id']}/pause")
+    assert paused.status_code == 200, paused.text
+    vera.wait(
+        lambda h: (
+            {"collection": "schedules", "id": key, "version": paused.json()["version"]}
+            in h.data["documents"]
+        ),
+        what="the pause, with the schedule's new version",
+    )
+    assert ada.delete(f"/schedules/{made['id']}").status_code == 204
+    vera.wait(
+        lambda h: {"collection": "schedules", "id": key, "deleted": True} in h.data["documents"],
+        what="the delete",
+    )
+
+
 def test_a_change_of_a_project_goes_only_to_who_may_list_its_tasks(live):
     ada = live.client("ada")
     seen = created(ada, "/workspaces/ws-1/projects", {"name": "web"})["id"]
@@ -563,7 +593,6 @@ def test_each_task_of_a_change_is_checked_with_its_own_name_in_one_call(monkeypa
         doc("runs", "4b3c9d0e1f2a4b5c8d7e6f5a4b3c2d1e"),
         doc("task_files", "12"),
         doc("task_notes", "5:3"),
-        doc("schedules", "5:2"),
         doc("coordinator_proposals", "org-1:4"),
     )
     found = asyncio.run(rights.visible(change))
@@ -581,6 +610,42 @@ def test_each_task_of_a_change_is_checked_with_its_own_name_in_one_call(monkeypa
     # Only denied tasks, or nothing the board reads: nothing is sent.
     assert asyncio.run(rights.visible(a_change(5, doc("task_cards", "8")))) is None
     assert asyncio.run(rights.visible(a_change(5, doc("task_files", "12")))) is None
+
+
+def test_each_schedule_of_a_change_is_checked_with_its_own_name(monkeypatch):
+    """A project's schedules go to who may list each one (``ListSchedules`` on its own
+    name), with its tasks, in one call for each action; a schedule document of another
+    project's id, or one whose id names no schedule, is not sent."""
+    project = f"{WS}/work:project/5"
+    iam = CountingIam(denied={f"{project}/work:schedule/3"})
+    monkeypatch.setattr(changes, "_iam", lambda: iam)
+    rights = changes.StreamRights(ANONYMOUS, WS, _yes)
+    change = a_change(
+        5,
+        doc("schedules", "5:2", 4),
+        doc("schedules", "5:3"),
+        doc("task_cards", "7"),
+        doc("schedules", "6:2"),
+        doc("schedules", "5"),
+        doc("schedules", "5:x"),
+    )
+    found = asyncio.run(rights.visible(change))
+    assert found is not None
+    assert [(d.collection, d.id) for d in found.documents] == [
+        ("schedules", "5:2"),
+        ("task_cards", "7"),
+    ]
+    assert found.documents[0].version == 4
+    assert iam.calls == 2
+    assert sorted(iam.asked) == [
+        ("work:ListSchedules", f"{project}/work:schedule/2"),
+        ("work:ListSchedules", f"{project}/work:schedule/3"),
+        ("work:ListTasks", f"{project}/work:task/7"),
+    ]
+    # A deleted schedule goes too, to who may list it.
+    gone = a_change(5, changes.ChangedDocument("schedules", "5:2", deleted=True))
+    assert asyncio.run(rights.visible(gone)) == gone
+    assert asyncio.run(rights.visible(a_change(5, doc("schedules", "5:3")))) is None
 
 
 def test_all_of_a_project_goes_to_who_may_list_the_project_whatever_tasks_they_may_list(
