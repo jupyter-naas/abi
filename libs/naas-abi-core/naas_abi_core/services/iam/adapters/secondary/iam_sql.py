@@ -18,6 +18,7 @@ from typing import Any
 from naas_abi_core import logger
 from naas_abi_core.services.iam.catalog import ActionCatalog
 from naas_abi_core.services.iam.IAMPorts import (
+    MOVE_COUNTS,
     Attachment,
     ContainerRecord,
     GroupMapping,
@@ -40,6 +41,8 @@ from naas_abi_core.services.iam.IAMPorts import (
     RevisionConflictError,
     ScopedRow,
     SigningKeyRecord,
+    container_move,
+    moved_manifest,
     plan_scope_rewrite,
 )
 from naas_abi_core.services.iam.names import (
@@ -47,6 +50,9 @@ from naas_abi_core.services.iam.names import (
     UNRESOLVED,
     as_container,
     matches,
+    parse_container,
+    rebased,
+    rebased_json,
     within,
 )
 from naas_abi_core.services.iam.policy import PolicyDocument
@@ -423,6 +429,12 @@ def _placed_in(row: Row) -> str:
 
 def _container(row: Row) -> ContainerRecord:
     return ContainerRecord(row.service, row.type, row.id, row.parent)
+
+
+def _at_or_below(column: Any, name: str) -> Any:
+    """``column`` holds ``name`` or a name below it (``name/...``). Names hold
+    ``%`` (percent-encoding) and ``_``: the prefix is matched escaped."""
+    return or_(column == name, column.startswith(name + "/", autoescape=True))
 
 
 def _rewrite_scopes(
@@ -1788,6 +1800,178 @@ class IAMStoreSQL(IAMStore):
                         )
                     )
         return len(records)
+
+    def move_container(self, record: ContainerRecord, parent: str) -> dict[str, int]:
+        counts = dict.fromkeys(MOVE_COUNTS, 0)
+        before, after = container_move(record, parent)
+        key = (
+            (containers.c.service == record.service)
+            & (containers.c.type == record.type)
+            & (containers.c.id == record.id)
+        )
+
+        def registered(conn: Connection) -> None:
+            row = conn.execute(select(containers.c.parent).where(key)).first()
+            if row is None:
+                raise IAMNotFoundError(f"No container {before}")
+            if row.parent != record.parent:
+                raise IAMConflictError(
+                    f"{record.service}:{record.type}/{record.id} is in {row.parent}"
+                )
+
+        if parent == record.parent:
+            with self._read() as conn:
+                registered(conn)
+            return counts
+        with self._change() as conn:
+            registered(conn)
+            if parent != PLATFORM_SCOPE:
+                last = parse_container(parent)[-1]
+                found = conn.execute(
+                    select(containers).where(
+                        containers.c.service == last.service,
+                        containers.c.type == last.type,
+                        containers.c.id == last.value,
+                    )
+                ).first()
+                if found is None or _container(found).name != parent:
+                    raise IAMNotFoundError(f"No container {parent}")
+            for table, column in (
+                (containers, containers.c.parent),
+                (policies, policies.c.owner_scope),
+                (principals, principals.c.owner_scope),
+                (principals, principals.c.membership_of),
+                (attachments, attachments.c.scope),
+                (pending_grants, pending_grants.c.scope),
+                (placements, placements.c.container),
+            ):
+                taken = conn.execute(
+                    select(column).where(_at_or_below(column, after)).limit(1)
+                ).first()
+                if taken is not None:
+                    raise IAMConflictError(
+                        f"{after} is taken: {table.name} names {taken[0]}"
+                    )
+            # The container, then what sits below it: its rows first, the
+            # policies' documents (validated) last.
+            conn.execute(update(containers).where(key).values(parent=parent))
+            counts["containers"] += 1
+            for row in conn.execute(
+                select(containers).where(_at_or_below(containers.c.parent, before))
+            ).all():
+                conn.execute(
+                    update(containers)
+                    .where(
+                        containers.c.service == row.service,
+                        containers.c.type == row.type,
+                        containers.c.id == row.id,
+                    )
+                    .values(parent=rebased(row.parent, before, after))
+                )
+                counts["containers"] += 1
+            for row in conn.execute(
+                select(placements).where(_at_or_below(placements.c.container, before))
+            ).all():
+                conn.execute(
+                    update(placements)
+                    .where(
+                        placements.c.service == row.service,
+                        placements.c.id_key == row.id_key,
+                    )
+                    .values(container=rebased(row.container, before, after))
+                )
+                counts["placements"] += 1
+            for table, name in (
+                (attachments, "attachments"),
+                (pending_grants, "pending_grants"),
+            ):
+                for row in conn.execute(
+                    select(table.c.id, table.c.scope).where(
+                        _at_or_below(table.c.scope, before)
+                    )
+                ).all():
+                    conn.execute(
+                        update(table)
+                        .where(table.c.id == row.id)
+                        .values(scope=rebased(row.scope, before, after))
+                    )
+                    counts[name] += 1
+            for row in conn.execute(
+                select(
+                    principals.c.id,
+                    principals.c.owner_scope,
+                    principals.c.membership_of,
+                ).where(
+                    or_(
+                        _at_or_below(principals.c.owner_scope, before),
+                        _at_or_below(principals.c.membership_of, before),
+                    )
+                )
+            ).all():
+                owner = rebased(row.owner_scope, before, after)
+                marker = (
+                    rebased(row.membership_of, before, after)
+                    if row.membership_of is not None
+                    else None
+                )
+                conn.execute(
+                    update(principals)
+                    .where(principals.c.id == row.id)
+                    .values(owner_scope=owner, membership_of=marker)
+                )
+                counts["principals"] += owner != row.owner_scope
+                counts["memberships"] += marker != row.membership_of
+            for row in conn.execute(select(key_narrowing)).all():
+                narrowing = json.loads(row.scope) if row.scope is not None else None
+                moved = rebased_json(narrowing, before, after)
+                resource = (
+                    rebased(row.resource, before, after)
+                    if row.resource is not None
+                    else None
+                )
+                if moved == narrowing and resource == row.resource:
+                    continue
+                conn.execute(
+                    update(key_narrowing)
+                    .where(key_narrowing.c.key_id == row.key_id)
+                    .values(
+                        scope=json.dumps(moved) if moved is not None else None,
+                        resource=resource,
+                    )
+                )
+                counts["keys"] += 1
+            for row in conn.execute(select(manifests)).all():
+                written = json.loads(row.document)
+                document = moved_manifest(written, before, after)
+                if document == written:
+                    continue
+                conn.execute(
+                    update(manifests)
+                    .where(
+                        manifests.c.principal_id == row.principal_id,
+                        manifests.c.sha256 == row.sha256,
+                    )
+                    .values(document=json.dumps(document, sort_keys=True))
+                )
+                counts["manifests"] += 1
+            # Only the policies owned at or below it: a policy owned elsewhere
+            # that names it is its owner's to change.
+            for row in conn.execute(
+                select(policies).where(_at_or_below(policies.c.owner_scope, before))
+            ).all():
+                document = rebased_json(json.loads(row.document), before, after)
+                conn.execute(
+                    update(policies)
+                    .where(policies.c.id == row.id)
+                    .values(
+                        document=PolicyDocument.from_dict(document).to_json(),
+                        owner_scope=rebased(row.owner_scope, before, after),
+                        revision=policies.c.revision + 1,
+                        updated_at=_now(),
+                    )
+                )
+                counts["policies"] += 1
+        return counts
 
     # -- the names before container paths -------------------------------------------
 
