@@ -29,6 +29,8 @@ export type AttachmentAction =
   | { type: 'ready'; id: string; link: ResourceLink }
   | { type: 'failed'; id: string; error: string }
   | { type: 'remove'; id: string }
+  /** The chips of a sent message go; one added while it was sent stays. */
+  | { type: 'sent'; ids: string[] }
   | { type: 'clear' };
 
 export function attachmentsReducer(state: Attachment[], action: AttachmentAction): Attachment[] {
@@ -45,6 +47,10 @@ export function attachmentsReducer(state: Attachment[], action: AttachmentAction
       return state.map((a) => (a.id === action.id && a.status === 'uploading' ? { ...a, status: 'failed', error: action.error } : a));
     case 'remove':
       return state.filter((a) => a.id !== action.id);
+    case 'sent': {
+      const sent = new Set(action.ids);
+      return state.filter((a) => !sent.has(a.id));
+    }
     case 'clear':
       return [];
   }
@@ -71,12 +77,13 @@ export function filesOfPaste(data: Pick<DataTransfer, 'files'> | null): File[] {
   return Array.from(data.files);
 }
 
-/** The files a person may add now, and the names of those refused for their size or count. */
+/** The files a person may add now, and the names of those refused for their size or count.
+ *  A failed chip takes no room: only an uploading or a ready one goes with the message. */
 export function admit(files: File[], current: Attachment[], maxBytes = MAX_FILE_BYTES, maxFiles = MAX_PROMPT_FILES) {
   const accepted: File[] = [];
   const tooBig: string[] = [];
   const tooMany: string[] = [];
-  let room = maxFiles - current.length;
+  let room = maxFiles - current.filter((a) => a.status !== 'failed').length;
   for (const file of files) {
     if (file.size > maxBytes) tooBig.push(file.name || 'file');
     else if (room <= 0) tooMany.push(file.name || 'file');
@@ -89,6 +96,9 @@ export function admit(files: File[], current: Attachment[], maxBytes = MAX_FILE_
 }
 
 export const uploading = (attachments: Attachment[]) => attachments.some((a) => a.status === 'uploading');
+
+/** The ids of the chips whose link goes with a message. */
+export const readyIds = (attachments: Attachment[]) => attachments.filter((a) => a.status === 'ready' && a.link).map((a) => a.id);
 
 /** The content of a prompt: the text, then the link of each ready file. */
 export function promptContent(text: string, attachments: Attachment[]): string | ContentBlock[] {

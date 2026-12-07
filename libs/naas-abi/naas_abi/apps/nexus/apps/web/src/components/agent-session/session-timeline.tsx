@@ -227,8 +227,9 @@ function Item({ item, view, readOnly, currentUserId, onAnswer }: ItemProps): Rea
           {item.text && <p>{item.text}</p>}
           {item.files.length > 0 && (
             <div className="agent-session-files" aria-label="Files">
-              {item.files.map((file) => (
-                <FileChip key={file.uri} name={file.name} size={file.size} mimeType={file.mimeType} />
+              {item.files.map((file, index) => (
+                // The same link may come twice from an SDK caller: the index keeps each key one.
+                <FileChip key={`${index}:${file.uri}`} name={file.name} size={file.size} mimeType={file.mimeType} />
               ))}
             </div>
           )}

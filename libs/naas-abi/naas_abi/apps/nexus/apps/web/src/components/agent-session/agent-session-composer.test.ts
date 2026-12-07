@@ -195,4 +195,54 @@ describe('AgentSessionView: files in the composer', () => {
     expect((api.addFile as ReturnType<typeof vi.fn>).mock.calls[0][1].name).toBe('small.txt');
     expect(chips()).toHaveLength(1);
   });
+  it('holds ten files at most, also for two adds before a render; a failed chip takes no room', async () => {
+    await open();
+    const textarea = q('[data-testid="agent-session-composer"]')!;
+    const form = q('.agent-session-composer')!;
+    const many = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => fileOf(`${prefix}-${i}.txt`, 4));
+    // A paste and a drop in one batch: no render between them.
+    await act(async () => {
+      for (const [target, kind, files] of [
+        [textarea, 'paste', many('a', 6)],
+        [form, 'drop', many('b', 6)],
+      ] as const) {
+        const event = new Event(kind, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', {
+          value: { files, types: ['Files'], getData: () => '' },
+        });
+        target.dispatchEvent(event);
+      }
+    });
+    expect(api.addFile).toHaveBeenCalledTimes(10);
+    expect(chips()).toHaveLength(10);
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'A message has at most 10 files' }));
+
+    // A failed chip frees its room.
+    await act(async () => uploads[0].settle.reject(errorFromBody(502, { detail: { code: 'FILE_WRITE_FAILED', message: 'No' } })));
+    await pick([fileOf('c.txt', 4)]);
+    expect(api.addFile).toHaveBeenCalledTimes(11);
+  });
+
+  it('takes no file while a message is sent, and clears only the chips it sent', async () => {
+    await open();
+    await pick([fileOf('a.txt', 1)]);
+    await act(async () => uploads[0].settle.resolve(link('a.txt', 1)));
+    const sent = deferred<{ turn_id: string }>();
+    (api.prompt as ReturnType<typeof vi.fn>).mockImplementationOnce(() => sent.promise);
+    await mounted!.click(send());
+    expect(q<HTMLButtonElement>('[data-testid="agent-session-attach"]')!.disabled).toBe(true);
+
+    await drop(q('.agent-session-composer')!, [fileOf('late.txt', 1)]);
+    await pick([fileOf('late-2.txt', 1)]);
+    expect(api.addFile).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Add files when the agent waits for your message' }));
+
+    await act(async () => sent.resolve({ turn_id: 't1' }));
+    await mounted!.flush();
+    expect(api.prompt).toHaveBeenCalledWith('s1', [link('a.txt', 1)]);
+    expect(chips()).toHaveLength(0);
+    // After the send, files are taken again.
+    await pick([fileOf('next.txt', 1)]);
+    expect(api.addFile).toHaveBeenCalledTimes(2);
+  });
 });

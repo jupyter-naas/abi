@@ -35,6 +35,9 @@ import {
   MAX_PROMPT_FILES,
   newAttachment,
   promptContent,
+  readyIds,
+  type Attachment,
+  type AttachmentAction,
 } from '@/lib/agent-sessions/attachments';
 import { openRequests } from '@/lib/agent-sessions/reducer';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
@@ -100,7 +103,17 @@ export function AgentSessionView({
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [promptError, setPromptError] = useState<string | null>(null);
-  const [files, dispatchFiles] = useReducer(attachmentsReducer, []);
+  const [files, dispatchToFiles] = useReducer(attachmentsReducer, []);
+  // The chips as they are after every action, also those not rendered yet: two
+  // adds before a render (a paste, then a drop) both count the first one.
+  const filesNow = useRef<Attachment[]>([]);
+  const dispatchFiles = useCallback((action: AttachmentAction) => {
+    filesNow.current = attachmentsReducer(filesNow.current, action);
+    dispatchToFiles(action);
+  }, []);
+  // No file while a message is sent or the composer is off (set after each render,
+  // and at once when a send starts).
+  const filesBlocked = useRef(false);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const [stopping, setStopping] = useState(false);
@@ -175,7 +188,11 @@ export function AgentSessionView({
   const addFiles = useCallback(
     (list: File[]) => {
       if (list.length === 0) return;
-      const { accepted, tooBig, tooMany } = admit(list, files);
+      if (filesBlocked.current) {
+        toast({ tone: 'error', title: 'Add files when the agent waits for your message' });
+        return;
+      }
+      const { accepted, tooBig, tooMany } = admit(list, filesNow.current);
       if (tooBig.length > 0) {
         toast({
           tone: 'error',
@@ -201,18 +218,21 @@ export function AgentSessionView({
         );
       }
     },
-    [api, files, sessionId],
+    [api, dispatchFiles, sessionId],
   );
 
   const sendPrompt = async () => {
-    if (sending || !canSend(text, files)) return;
-    const content = promptContent(text, files);
+    const current = filesNow.current;
+    if (sending || !canSend(text, current)) return;
+    const content = promptContent(text, current);
+    const sent = readyIds(current);
+    filesBlocked.current = true;
     setSending(true);
     setPromptError(null);
     try {
       await api.prompt(sessionId, content);
       setText('');
-      dispatchFiles({ type: 'clear' });
+      dispatchFiles({ type: 'sent', ids: sent });
       setFollowing(true);
     } catch (err) {
       if (isApiError(err, 'invalid')) setPromptError(err.message);
@@ -258,6 +278,12 @@ export function AgentSessionView({
   useEffect(() => {
     if (state && !CAN_STOP.includes(state)) setStopping(false);
   }, [state]);
+
+  // No file while the agent works or a message is sent (a send sets it at once too).
+  const filesOff = state !== null && COMPOSER_OFF.includes(state);
+  useEffect(() => {
+    filesBlocked.current = filesOff || sending;
+  }, [filesOff, sending]);
 
   const menu = useMemo<MenuEntry[]>(
     () => [
@@ -305,7 +331,7 @@ export function AgentSessionView({
 
   const profile = profileName?.(session.profile_id) || session.profile_id;
   const open = openRequests(view);
-  const composerOff = state !== null && COMPOSER_OFF.includes(state);
+  const composerOff = filesOff;
   const canStop = !readOnly && state !== null && CAN_STOP.includes(state);
   const ended = state !== null && ENDED.includes(state);
 
@@ -466,7 +492,7 @@ export function AgentSessionView({
                     variant="ghost"
                     aria-label="Add files"
                     title="Add files (or paste, or drop them here)"
-                    disabled={sending}
+                    disabled={composerOff || sending}
                     onClick={() => picker.current?.click()}
                     data-testid="agent-session-attach"
                   >

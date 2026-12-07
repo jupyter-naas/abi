@@ -8,6 +8,7 @@ import {
   formatBytes,
   newAttachment,
   promptContent,
+  readyIds,
   type Attachment,
 } from './attachments';
 import type { ResourceLink } from './types';
@@ -65,5 +66,20 @@ describe('attachments', () => {
     expect(fileKind('application/pdf', 'x')).toBe('text');
     expect(fileKind(null, 'notes.md')).toBe('text');
     expect(fileKind('application/zip', 'a.zip')).toBe('other');
+  });
+  it('removes only the chips of a sent message, and a failed chip takes no room', () => {
+    const a = newAttachment(file('a.txt'));
+    const b = newAttachment(file('b.txt'));
+    const c = newAttachment(file('c.txt'));
+    let state: Attachment[] = attachmentsReducer([], { type: 'add', attachments: [a, b] });
+    state = attachmentsReducer(state, { type: 'ready', id: a.id, link: link('a.txt') });
+    state = attachmentsReducer(state, { type: 'failed', id: b.id, error: 'no' });
+    const sent = readyIds(state);
+    expect(sent).toEqual([a.id]);
+    state = attachmentsReducer(state, { type: 'add', attachments: [c] }); // added during the send
+    state = attachmentsReducer(state, { type: 'sent', ids: sent });
+    expect(state.map((x) => x.id)).toEqual([b.id, c.id]);
+    // One uploading and one failed: room for 1 of a limit of 2.
+    expect(admit([file('d.txt'), file('e.txt')], state, 100, 2).accepted.map((f) => f.name)).toEqual(['d.txt']);
   });
 });
