@@ -1,0 +1,157 @@
+/**
+ * Typed calls to the agent session routes. A refusal becomes an `AgentSessionApiError`
+ * whose `kind` the page acts on (a 409 `TURN_RUNNING` reads the session again, a 503
+ * `CAPACITY` says that no agent slot is free, ...).
+ */
+import type {
+  AgentProfile,
+  AgentSession,
+  AnswerInput,
+  BranchItem,
+  RepoItem,
+  SessionEvent,
+  SessionPage,
+  SessionState,
+  StartInput,
+} from './types';
+
+export const AGENT_SESSIONS_API = '/api/agent-sessions';
+
+export type AgentSessionErrorKind =
+  | 'not_found'
+  | 'forbidden'
+  | 'turn_running'
+  | 'request_not_open'
+  | 'conflict'
+  | 'invalid'
+  | 'capacity'
+  | 'unavailable'
+  | 'other';
+
+export class AgentSessionApiError extends Error {
+  readonly kind: AgentSessionErrorKind;
+  readonly status: number;
+  /** The service's code (`TURN_RUNNING`, `MODEL_NOT_OFFERED`, ...), when it gave one. */
+  readonly code: string | null;
+  /** The body field a 422 names, when it names one. */
+  readonly field: string | null;
+
+  constructor(kind: AgentSessionErrorKind, status: number, message: string, code: string | null = null, field: string | null = null) {
+    super(message);
+    this.name = 'AgentSessionApiError';
+    this.kind = kind;
+    this.status = status;
+    this.code = code;
+    this.field = field;
+  }
+}
+
+export function isApiError(error: unknown, kind?: AgentSessionErrorKind): error is AgentSessionApiError {
+  return error instanceof AgentSessionApiError && (kind === undefined || error.kind === kind);
+}
+
+/** The kind of a refusal, from its status and the service's code. */
+export function errorKind(status: number, code: string | null): AgentSessionErrorKind {
+  if (status === 404) return 'not_found';
+  if (status === 403) return 'forbidden';
+  if (status === 409 && code === 'TURN_RUNNING') return 'turn_running';
+  if (status === 409 && code === 'REQUEST_NOT_OPEN') return 'request_not_open';
+  if (status === 409) return 'conflict';
+  if (status === 422) return 'invalid';
+  if (status === 503 && code === 'CAPACITY') return 'capacity';
+  if (status === 503) return 'unavailable';
+  return 'other';
+}
+
+const FALLBACK_MESSAGE: Partial<Record<AgentSessionErrorKind, string>> = {
+  not_found: 'Not found',
+  forbidden: 'You may not do this',
+  capacity: 'No free agent slot. Try again later.',
+  unavailable: 'The agent service is not available here',
+};
+
+/** The error of a refused answer: `{detail: {code, message}}`, `{detail: "..."}` or FastAPI's 422 list. */
+export function errorFromBody(status: number, body: unknown): AgentSessionApiError {
+  let code: string | null = null;
+  let message = '';
+  let field: string | null = null;
+  const detail = body && typeof body === 'object' ? (body as { detail?: unknown }).detail : undefined;
+  if (typeof detail === 'string') {
+    message = detail;
+  } else if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: unknown; loc?: unknown };
+    message = typeof first.msg === 'string' ? first.msg : '';
+    if (Array.isArray(first.loc)) {
+      // ["body", "prompt", "str"]: the field is the first part after the location; the
+      // parts after it name a type of a union, or an index.
+      const part = first.loc.filter((p) => p !== 'body' && p !== 'query' && p !== 'path')[0];
+      field = part === undefined ? null : String(part);
+    }
+  } else if (detail && typeof detail === 'object') {
+    const value = detail as { code?: unknown; message?: unknown };
+    code = typeof value.code === 'string' ? value.code : null;
+    message = typeof value.message === 'string' ? value.message : '';
+  }
+  const kind = errorKind(status, code);
+  if (kind === 'capacity') message = FALLBACK_MESSAGE.capacity ?? message;
+  return new AgentSessionApiError(kind, status, message || FALLBACK_MESSAGE[kind] || `HTTP ${status}`, code, field);
+}
+
+export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+
+function query(params: Record<string, string | number | null | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== null && value !== undefined && value !== '') search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+const id = (value: string) => encodeURIComponent(value);
+
+export function createAgentSessionsApi(fetchFn: FetchFn) {
+  async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+    const res = await fetchFn(url, { ...init, headers });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw errorFromBody(res.status, body);
+    }
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+  const post = <T>(url: string, body?: unknown, signal?: AbortSignal) =>
+    call<T>(url, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body), signal });
+
+  return {
+    list: (params: { workspaceId: string; state?: SessionState; cursor?: string | null; limit?: number; signal?: AbortSignal }) =>
+      call<SessionPage>(
+        `${AGENT_SESSIONS_API}${query({ workspace_id: params.workspaceId, state: params.state, cursor: params.cursor, limit: params.limit })}`,
+        { signal: params.signal },
+      ),
+    get: (sessionId: string, signal?: AbortSignal) => call<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}`, { signal }),
+    start: (input: StartInput) => post<AgentSession>(AGENT_SESSIONS_API, input),
+    prompt: (sessionId: string, content: string) =>
+      post<{ turn_id: string }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/prompt`, { content }),
+    answer: (sessionId: string, requestId: string, answer: AnswerInput) =>
+      post<void>(`${AGENT_SESSIONS_API}/${id(sessionId)}/answers/${id(requestId)}`, answer),
+    cancel: (sessionId: string) => post<{ cancelled: boolean }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/cancel`),
+    resume: (sessionId: string) => post<{ state: SessionState }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/resume`),
+    close: (sessionId: string) => post<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}/close`),
+    events: (sessionId: string, afterSeq = 0, limit = 100, signal?: AbortSignal) =>
+      call<{ items: SessionEvent[] }>(
+        `${AGENT_SESSIONS_API}/${id(sessionId)}/events${query({ after_seq: afterSeq, limit })}`,
+        { signal },
+      ),
+    profiles: (workspaceId: string, signal?: AbortSignal) =>
+      call<{ items: AgentProfile[] }>(`${AGENT_SESSIONS_API}/profiles${query({ workspace_id: workspaceId })}`, { signal }),
+    repos: (workspaceId: string, signal?: AbortSignal) =>
+      call<RepoItem[]>(`/api/coding-environments/repos${query({ workspace_id: workspaceId })}`, { signal }),
+    branches: (workspaceId: string, repoId: string, signal?: AbortSignal) =>
+      call<BranchItem[]>(`/api/coding-environments/branches${query({ workspace_id: workspaceId, repo_id: repoId })}`, { signal }),
+  };
+}
+
+export type AgentSessionsApi = ReturnType<typeof createAgentSessionsApi>;

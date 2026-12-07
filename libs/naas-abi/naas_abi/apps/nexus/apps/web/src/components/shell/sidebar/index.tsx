@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  Map as MapIcon, Search, MessageSquare, Bot, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
   GraphStar,
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
@@ -43,7 +43,7 @@ type SectionDef = {
   label: string;
   description: string;
   href: string;
-  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'vectors' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'orchestrations';
+  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'vectors' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'orchestrations' | 'agent_session';
   extraHref?: string;
 };
 
@@ -53,6 +53,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'apps',        icon: <LayoutGrid size={18} />,    label: 'Apps',        description: 'Installed and available apps',          href: '/apps' },
   { id: 'files',       icon: <Files size={18} />,         label: 'Files',       description: 'Browse and manage workspace files',     href: '/files',       feature: 'files' },
   { id: 'chat',        icon: <MessageSquare size={18} />, label: 'Chat',        description: 'Conversations with Abi and your team',  href: '/chat',        feature: 'chat' },
+  { id: 'agent-sessions', icon: <Bot size={18} />,     label: 'Agent sessions', description: 'Your sessions with agents that work in a sandbox', href: '/agent-sessions', feature: 'agent_session' },
   { id: 'maps',        icon: <MapIcon size={18} />,       label: 'Maps',        description: 'Geographic and network presence maps',  href: '/maps',        feature: 'maps' },
   { id: 'ontology',    icon: <BrainCircuit size={18} />,  label: 'Ontology',    description: 'Explore ontology classes and relations', href: '/ontology',    feature: 'ontology' },
   { id: 'graph',       icon: <GraphStar size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
@@ -152,6 +153,7 @@ export function Sidebar() {
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
   const canOrchestrations = useFeature('orchestrations');
+  const canAgentSessions = useFeature('agent_session');
   // What needs looking at, on its item (Orchestrations: failed runs not seen yet).
   const railBadges = useRailBadges();
   const settingsHref = useSettingsHref();
@@ -264,6 +266,7 @@ export function Sidebar() {
     if (feature === 'documents') return !!canDocuments;
     if (feature === 'sheets') return !!canSheets;
     if (feature === 'orchestrations') return !!canOrchestrations;
+    if (feature === 'agent_session') return !!canAgentSessions;
     return true;
   };
 
@@ -288,7 +291,7 @@ export function Sidebar() {
       .filter((s) => isFeatureEnabled(s.feature))
       .sort((a, b) => (index.get(a.id) ?? 999) - (index.get(b.id) ?? 999));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canVectors, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canOrchestrations]);
+  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canVectors, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canOrchestrations, canAgentSessions]);
 
   const dockLayout = layoutDockNav(
     navMeasure?.available ?? Number.POSITIVE_INFINITY,
@@ -309,6 +312,7 @@ export function Sidebar() {
       case 'maps':     return getWorkspacePath(currentWorkspaceId, '/maps');
       case 'search':   return getWorkspacePath(currentWorkspaceId, '/search');
       case 'chat':     return getWorkspacePath(currentWorkspaceId, '/chat');
+      case 'agent-sessions': return getWorkspacePath(currentWorkspaceId, '/agent-sessions');
       case 'ontology': {
         const params = lastOntologyRoute(currentWorkspaceId);
         return getWorkspacePath(currentWorkspaceId, `/ontology?${params.toString()}`);

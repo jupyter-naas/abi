@@ -923,6 +923,73 @@ The optional catch-all `[[...slug]]/page.tsx` re-exports the thread module so al
 
 - Migrate `chat-interface.tsx` to semantic CSS
 
+## Agent sessions UI module
+
+The page of one agent session, and the sidebar section of the person's sessions. The API is "Agent sessions (`/api/agent-sessions`)" above. The feature key is `agent_session`: it is opt-in (`OPT_IN_FEATURES` in `lib/feature-access.ts`), so the rail item shows only when the workspace offers it and the person holds it. The rail item comes after Chat (`DEFAULT_NAV_ORDER` in `lib/sidebar-nav.ts`).
+
+### Structure
+
+```
+src/app/workspace/[workspaceId]/agent-sessions/
+├── page.tsx, agent-sessions.tsx      # /agent-sessions: an empty state (desktop); the list (phone, from the shell)
+├── agent-sessions.css                # The page frames
+├── new/new.tsx                       # /agent-sessions/new: StartSessionForm, then the session page
+├── [sessionId]/session.tsx           # /agent-sessions/<id>: AgentSessionView
+└── lib/agent-sessions-route.ts       # parseAgentSessionsRoute, agentSessionPath, newAgentSessionPath (mobile list-detail)
+
+src/lib/agent-sessions/               # No React: the data layer, with vitest tests
+├── types.ts                          # The session, its events, profiles, the start and answer inputs
+├── api.ts                            # createAgentSessionsApi(fetch); AgentSessionApiError (kind, status, code, field)
+├── stream.ts                         # parseSseFrames, followSession (SSE with Last-Event-ID, retries)
+├── reducer.ts                        # reduceSession: the events → the turns and their timeline items
+├── diff.ts                           # fileDiff (jsdiff structuredPatch, 3 lines of context), diffCounts
+├── list-model.ts                     # The Waiting / Running / Recent groups, the state labels, the badge
+└── question-form.ts                  # A question's schema → form fields, and the values → its content
+
+src/components/agent-session/
+├── workspace-agent-sessions.tsx      # The provider (shell): the waiting count, the list, the profiles
+├── use-agent-session.ts              # One session: read it, then follow its stream into the reducer
+├── agent-session-view.tsx            # The page: header, timeline, cards, composer (`readOnly`)
+├── session-timeline.tsx              # Text (Markdown), thoughts, tool steps, plans, mode, status, errors
+├── request-cards.tsx                 # PermissionCard, QuestionCard
+├── diff-view.tsx, cut-note.tsx       # A file's diff (closed until a click); the note of a cut field
+├── start-session-form.tsx            # Profile, repository and branch (optional), title, first prompt
+└── agent-session.css                 # agent-session-* semantic classes
+
+src/components/shell/sidebar/agent-sessions-section.tsx   # New session, then the three groups (more pages on scroll)
+```
+
+### Shared state
+
+`CurrentWorkspaceAgentSessions` (in `app/workspace/layout.tsx`) gives one state to the rail badge, the sidebar section and the pages. It reads nothing when the feature is off.
+
+- The waiting count (`state=waiting`) is read every minute while the tab is visible (`usePoll`). The rail badge shows it ("50+" past one page).
+- The first page of the list is read every minute only while something shows it (`useAgentSessionsList`). Its new read keeps each session of the list that it does not have. Later pages come with `loadMore` (the cursor): one read at a time, aborted when the workspace changes. The section reads the next page when "Show more" comes into view; after a failed read, only a click reads it again.
+- The profiles are read once for each workspace: a session with no title shows its profile's name.
+- A page that sees a session change calls `noteSession`: its row changes at once, then the count and the list are read again.
+
+### Stream and resume
+
+`useAgentSession` reads the session (again after a 5xx or a network error, with the stream's waits: `readWithRetry`), then calls `followSession` from seq 0. The stream sends the stored events after `after_seq`, then the live ones.
+
+- The client keeps the last `seq` it got and sends it as `Last-Event-ID` when it connects again. The reducer drops an event with a `seq` at or below the last one, so an event shows one time only.
+- A dropped connection retries after 1 s, 2 s, 4 s … up to 30 s; the delay goes back to 1 s after a connection that got an event. The header shows "Reconnecting…" meanwhile. A 403, 404 or 422 stops the retries.
+- The stream ends after the `status` event of `closed` or `failed`.
+- A `status` event makes the page read the session again (the state, the header).
+- A new message to a `stopped` session resumes it (the API does it). The composer says so.
+- Stop cancels the turn. Resume and Close are in the header menu; Close asks first.
+
+### `readOnly`
+
+`AgentSessionView readOnly` shows a session and hides what changes it: the composer, Stop, the menu and the card buttons. An open card then says "Waits for an answer". This is for a view of a session by a person who does not own it.
+
+### Limits
+
+- Paging back in a long session is not in P1: the page reads all the events from seq 0 when it opens.
+- A cut field (`truncated: true`) shows "Cut: the full text is too long to show". The page cannot get the full value.
+- A diff with more than 200 lines shows the first 200 lines and "Show all".
+- The list shows only the person's own sessions.
+
 ## Settings
 
 One place, one door, four tabs: **Platform**, **Organization**, **Workspace**, **Account**, from the widest level to the narrowest, as what a change there touches (the instance, all of an organization's workspaces, this workspace, you).
@@ -1115,6 +1182,7 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 |---|---|---|---|---|
 | Maps | `/workspace/{id}/maps` | `/workspace/{id}/maps/{datasetId}` | `MapsSection` (Public / Private; Custom when populated) | Dataset canvas (Public SA layers, presence) |
 | Chat | `/workspace/{id}/chat` | `/workspace/{id}/chat/{id\|new}` | `ChatSection` (conversations) | Chat thread page |
+| Agent sessions | `/workspace/{id}/agent-sessions` | `/workspace/{id}/agent-sessions/{id\|new}` | `AgentSessionsSection` (New session, then Waiting, Running, Recent) | Session page, or the start form |
 | Settings (any level) | `/settings`, `/organizations/{orgId}/settings`, `/workspace/{id}/settings`, `/account` | The level's page | Header (back, Settings, Help and Log out icons), the tabs of the levels the caller opens (scrolling sideways), then `SettingsLevelsNav`: the active level's pages | Section page under the header (back, its title, Help and Log out icons), no tabs; back to the level's list URL |
 | Account | `/account` | `/account/{section}` | Settings nav (`lib/nav.ts`) | Section page; the top bar's avatar opens the account menu (Account → `/account/profile`) |
 | Files | `/workspace/{id}/files` | `/workspace/{id}/files/browse` | `FilesSection` (Drive and View pickers, search, Starred, then the views' tree) | File browser page |
@@ -1125,13 +1193,14 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 - `src/app/workspace/[workspaceId]/maps/lib/maps-route.ts` → `parseMapsRoute`
 - `src/app/workspace/[workspaceId]/chat/lib/chat-route.ts` → `parseChatRoute`
+- `src/app/workspace/[workspaceId]/agent-sessions/lib/agent-sessions-route.ts` → `parseAgentSessionsRoute`
 - `src/app/account/lib/account-route.ts` → `parseAccountRoute`
 - `src/app/workspace/[workspaceId]/files/lib/files-route.ts` → `parseFilesRoute`
 - `src/app/organizations/[orgId]/settings/lib/org-settings-route.ts` → `parseOrgSettingsRoute`
 
 **Shell ownership:** On mobile, `workspace-layout.tsx` (workspace sections), `account/layout.tsx` (account), or `organizations/[orgId]/settings/layout.tsx` (org admin settings) decides list vs detail from the URL + `useIsMobile()`. List screens render the sidebar section component with `detailOnly` (workspace) or the module nav (account / org settings); detail screens render `{children}` and use back to the list URL.
 
-**Immersive detail:** Bottom nav hides on detail views (chat thread, files browse). List screens show `MobileBottomNav`.
+**Immersive detail:** Bottom nav hides on detail views (chat thread, files browse, agent session). List screens show `MobileBottomNav`.
 
 ### Adding the pattern to a new sidebar section
 

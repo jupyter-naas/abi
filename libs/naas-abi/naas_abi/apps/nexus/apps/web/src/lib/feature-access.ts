@@ -15,6 +15,7 @@ export type FeatureKey =
   | 'documents'
   | 'sheets'
   | 'orchestrations'
+  | 'agent_session'
   | 'vectors'
   | 'settings'
   | 'settings.workspace'
@@ -39,6 +40,7 @@ export const FEATURE_KEYS: FeatureKey[] = [
   'documents',
   'sheets',
   'orchestrations',
+  'agent_session',
   'vectors',
   'settings',
   'settings.workspace',
@@ -48,7 +50,9 @@ export const FEATURE_KEYS: FeatureKey[] = [
 // Features that are OFF by default for every role and only turn on when a
 // deployment enables them in nexus_config.feature_flags. Kept out of the
 // owner/admin "everything" baseline so the default state is disabled.
-const OPT_IN_FEATURES: FeatureKey[] = ['code'];
+// `agent_session` is the API's key of the same name: it ships off, and the platform admin
+// offers it (Platform settings › Access › Features); the workspace's flags then turn it on.
+const OPT_IN_FEATURES: FeatureKey[] = ['code', 'agent_session'];
 
 const DEFAULT_ROLE_BASELINE: Record<string, FeatureKey[]> = {
   owner: FEATURE_KEYS.filter((f) => !OPT_IN_FEATURES.includes(f)),
@@ -74,6 +78,7 @@ const FEATURE_FALLBACK_ROUTE: Record<FeatureKey, string> = {
   documents: '/documents',
   sheets: '/sheets',
   orchestrations: '/orchestrations',
+  agent_session: '/agent-sessions',
   vectors: '/vectors',
   settings: '/settings',
   'settings.workspace': '/settings',
@@ -160,6 +165,9 @@ export function getFeatureForWorkspacePath(pathname: string): FeatureKey | null 
   }
   if (firstSegment === 'orchestrations') {
     return 'orchestrations';
+  }
+  if (firstSegment === 'agent-sessions') {
+    return 'agent_session';
   }
   if (firstSegment === 'apps') {
     return 'apps';

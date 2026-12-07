@@ -1,0 +1,80 @@
+'use client';
+
+/**
+ * One session, followed live: `GET /{id}` (tried again after a 5xx or a network error, as the
+ * stream is), then the stream from `seq` 0 (the stored events,
+ * then the live ones) into the view model. A `status` event reads the session again, so its
+ * state, its title and its open requests stay right in the header and in the sidebar.
+ */
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { AgentSessionApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import { emptyView, reduceSession } from '@/lib/agent-sessions/reducer';
+import { followSession, readWithRetry, type FollowState } from '@/lib/agent-sessions/stream';
+import type { AgentSession } from '@/lib/agent-sessions/types';
+
+const STATUS_READ_DELAY_MS = 250;
+
+export function useAgentSession(
+  sessionId: string,
+  api: AgentSessionsApi,
+  onSessionChange?: (session: AgentSession) => void,
+) {
+  const [session, setSession] = useState<AgentSession | null>(null);
+  const [error, setError] = useState<AgentSessionApiError | null>(null);
+  const [view, dispatch] = useReducer(reduceSession, null, () => emptyView());
+  const [follow, setFollow] = useState<FollowState>('connecting');
+  const changed = useRef(onSessionChange);
+  changed.current = onSessionChange;
+  const readTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await api.get(sessionId);
+      setSession(next);
+      changed.current?.(next);
+      return next;
+    } catch (err) {
+      if (err instanceof AgentSessionApiError && (err.kind === 'not_found' || err.kind === 'forbidden')) setError(err);
+      return null;
+    }
+  }, [api, sessionId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    (async () => {
+      try {
+        // The API may restart while the page opens ("Needs you" links): try the read again.
+        const first = await readWithRetry((s) => api.get(sessionId, s), {
+          signal,
+          onRetry: () => setFollow('reconnecting'),
+        });
+        if (!first || signal.aborted) return;
+        setSession(first);
+        changed.current?.(first);
+        await followSession({
+          sessionId,
+          afterSeq: 0,
+          signal,
+          onState: setFollow,
+          onEvent: (event) => {
+            dispatch(event);
+            if (event.kind === 'status') {
+              if (readTimer.current) clearTimeout(readTimer.current);
+              readTimer.current = setTimeout(() => void refresh(), STATUS_READ_DELAY_MS);
+            }
+          },
+        });
+      } catch (err) {
+        if (signal.aborted) return;
+        setError(err instanceof AgentSessionApiError ? err : new AgentSessionApiError('other', 0, 'The session could not be read'));
+      }
+    })();
+    return () => {
+      controller.abort();
+      if (readTimer.current) clearTimeout(readTimer.current);
+    };
+  }, [api, refresh, sessionId]);
+
+  return { session, view, error, follow, refresh };
+}
