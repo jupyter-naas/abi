@@ -195,6 +195,16 @@ describe('VectorCollectionPage', () => {
     expect(m.host.querySelector('[data-model-required]')?.textContent).toContain('owners and admins');
   });
 
+  it('sends a platform collection without a model to Platform Settings, read-only in a workspace', async () => {
+    const api = fakeApi({}, { ...NOTES, workspace_id: null });
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    expect(m.host.querySelector('[data-model-form]')).toBeNull();
+    const hint = m.host.querySelector('[data-model-required]')!;
+    expect(hint.textContent).toContain('A platform collection');
+    expect(hint.querySelector('a')?.getAttribute('href')).toBe('/settings/data/vector-store?collection=notes&tab=info');
+  });
+
   it('changes or clears the model of an empty collection', async () => {
     const api = fakeApi({}, { ...NOTES, vectors: 0, embedding_model: 'acme-embed', text_search: true });
     const m = await render({ api, canWrite: true, tab: 'info' });

@@ -484,8 +484,17 @@ export function VectorCollectionPage({
               />
             ) : collection && !collection.embedding_model ? (
               <p className="text-xs text-muted-foreground" data-model-required="">
-                The owners and admins of the workspace it is placed in set its model (Platform
-                Settings › Vectors for the platform&apos;s).
+                {!collection.workspace_id ? (
+                  <>
+                    A platform collection: a platform admin sets its model in{' '}
+                    <a className="underline" href={`/settings/data/vector-store?collection=${encodeURIComponent(name)}&tab=info`}>
+                      Platform Settings › Vectors
+                    </a>
+                    .
+                  </>
+                ) : (
+                  'The owners and admins of the workspace it is placed in set its model.'
+                )}
               </p>
             ) : null}
           </dd>
