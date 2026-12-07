@@ -20,6 +20,7 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
     call_subject,
     current_call_context,
+    use_call_context,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
@@ -50,6 +51,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionStore,
     StoredSessionNotFound,
     SystemClock,
+    TerminalSize,
+    TerminalStream,
     WaitNotifier,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import (
@@ -935,6 +938,44 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._release_on_machine(closed)
         self._emit(AgentSessionClosed(user=principal, session_id=session_id))
         return closed
+
+    # -- terminal takeover ------------------------------------------------------------
+
+    def take_over(self, session_id: str, *, cancel_turn: bool = False) -> Session:
+        """The owner takes the agent over in its own TUI, on a PTY in the same
+        sandbox and on the same ACP session (state ``taken_over``). During a
+        turn only with ``cancel_turn`` (else ``TURN_RUNNING``). A profile with
+        no ``terminal``, an agent that cannot load its session, or a session
+        on a machine: ``TAKEOVER_UNSUPPORTED``."""
+        session, principal = self._act("TakeOver", session_id)
+        self._require_use(session.container)
+        return self.runner.take_over(session, principal, cancel_turn=cancel_turn)
+
+    def give_back(self, session_id: str) -> Session:
+        """End the TUI and start the agent again with ``session/load``; the
+        TUI's turns become events (``source: terminal``). Not taken over:
+        ``NOT_TAKEN_OVER``."""
+        session, principal = self._act("TakeOver", session_id)
+        return self.runner.give_back(session, principal)
+
+    def attach_terminal(
+        self, session_id: str, *, cols: int, rows: int
+    ) -> TerminalStream:
+        """A terminal stream of the session's TUI for one browser tab (in
+        process; over NATS, the same through the primary). Its ``give_back``
+        is the caller's ``give_back``, checked again. Never call a stream's
+        methods from the runner's own loop."""
+        size = TerminalSize(cols, rows)
+        session, _principal = self._act("TakeOver", session_id)
+        tab = self.runner.attach_terminal(session.id, size)
+        context = current_call_context()
+
+        def give_back() -> None:
+            with use_call_context(context):
+                self.give_back(session_id)
+
+        tab.on_give_back = give_back
+        return tab
 
     def list(
         self,

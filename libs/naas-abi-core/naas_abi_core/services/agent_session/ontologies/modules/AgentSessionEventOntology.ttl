@@ -78,6 +78,21 @@ as:AgentSessionMcpKeyRevoked a owl:Class ;
     rdfs:label "Agent Session MCP Key Revoked"@en ;
     rdfs:comment "The runner revoked the session key of an agent's ABI tools: the agent stopped, or the key was renewed."@en .
 
+as:AgentSessionTakenOver a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Taken Over"@en ;
+    rdfs:comment "The owner took the agent of a session over in the agent's own terminal screen."@en .
+
+as:AgentSessionGivenBack a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Given Back"@en ;
+    rdfs:comment "A terminal lease ended and the agent went back to its session, with the reason."@en .
+
+as:AgentSessionTerminalWriterChanged a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Terminal Writer Changed"@en ;
+    rdfs:comment "The browser tab that has the keyboard of a taken-over session changed (tab ids only)."@en .
+
 #################################################################
 #    Data properties
 #################################################################
@@ -99,3 +114,7 @@ as:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@e
 as:refusedAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "refused at"@en .
 as:keyId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "key id"@en .
 as:expiresAt a owl:DatatypeProperty ; rdfs:range xsd:dateTime ; rdfs:label "expires at"@en .
+as:by a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "by"@en .
+as:turnCancelled a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "turn cancelled"@en .
+as:writer a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "writer"@en .
+as:previousWriter a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "previous writer"@en .

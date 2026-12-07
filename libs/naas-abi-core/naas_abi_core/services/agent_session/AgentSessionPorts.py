@@ -1034,7 +1034,7 @@ class Clock(ABC):
     def now(self) -> datetime: ...
 
 
-IdKind = Literal["session", "turn", "request", "machine", "mcp_key"]
+IdKind = Literal["session", "turn", "request", "machine", "mcp_key", "tab"]
 
 
 class Ids(ABC):

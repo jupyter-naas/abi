@@ -16,6 +16,11 @@ the library refuses that method unless ``use_unstable_protocol`` is on).
 No turn deadline and no "no event" limit. An idle agent (no turn, no open
 request) stops after ``idle_stop_seconds``.
 
+Terminal takeover: the owner takes the agent over in the program's own TUI,
+on a PTY in the same sandbox and on the same ACP session (``take_over``), and
+gives it back (``give_back``); the updates of the TUI's turns that the next
+``session/load`` replays become events with ``source: terminal``.
+
 ABI tools: an agent whose profile has tools gets ABI's MCP server in
 ``session/new`` and ``session/load``, with a session key minted at each start
 of the agent (``McpSessionKey``), renewed at half its life and revoked when
@@ -25,10 +30,13 @@ the agent stops.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import contextvars
+import hashlib
 import json
 import math
+import re
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -60,6 +68,7 @@ from acp.schema import (
     ToolCallProgress,
     ToolCallStart,
     UsageUpdate,
+    UserMessageChunk,
 )
 
 from naas_abi_core import logger
@@ -74,6 +83,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     LIVE_STATES,
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
+    SOURCE_TERMINAL,
+    TERMINAL_SESSION_ID,
     AgentConnection,
     AgentInfo,
     AgentSessionError,
@@ -82,11 +93,15 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     CapacityError,
     Clock,
     EventKind,
+    GiveBackReason,
     Ids,
+    ImportMark,
+    ImportResult,
     InvalidAnswerError,
     LaunchSpec,
     LivePublisher,
     McpKeyRef,
+    NotTakenOverError,
     NoTurnError,
     Profile,
     ProfileResolver,
@@ -103,6 +118,10 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     StopReason,
     StoreConflict,
     StoredSessionNotFound,
+    TakenOverError,
+    TakeoverUnsupportedError,
+    TerminalLease,
+    TerminalSize,
     TurnRunningError,
     WaitNotifier,
 )
@@ -112,6 +131,11 @@ from naas_abi_core.services.agent_session.McpKeyPorts import (
     McpSessionKey,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.terminal import (
+    TerminalHub,
+    TerminalLimits,
+    TerminalTab,
+)
 
 # ``(container, model) -> the refusal, or None``: the session's workspace offer.
 OfferRefusal = Callable[[str | None, str | None], AgentSessionError | None]
@@ -129,6 +153,10 @@ RENEW_RETRY_MAX_SECONDS = 1800.0
 SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
 # The status detail of a session whose machine went offline under its agent.
 MACHINE_LOST = "machine offline"
+# A TUI starts at this size; the first tab with the keyboard sets its own.
+TERMINAL_SIZE = TerminalSize(80, 24)
+# An ACP session id that goes into the TUI's command line.
+_ACP_SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 
 @dataclass(frozen=True)
@@ -143,6 +171,14 @@ class RunnerSettings:
     mcp_key_seconds: float = 8 * 3600.0
     # After a rotation, the old key is still taken this long, then revoked.
     mcp_key_grace_seconds: float = 60.0
+    # Terminal takeover: a TUI with no tab attached for this long is given
+    # back (``no_browser``); the output kept for a tab that attaches (memory
+    # only); the terminal streams (tabs) of this engine; how long a takeover
+    # waits for a cancelled turn to end before it stops the agent.
+    no_browser_seconds: float = 600.0
+    terminal_buffer_bytes: int = 256 * 1024
+    max_terminal_streams: int = 64
+    takeover_cancel_seconds: float = 10.0
 
 
 class _Fenced(Exception):
@@ -214,6 +250,14 @@ class _Live:
     # The detail of the ``starting`` status of a bring-up that loads the
     # session (None: ``resume``).
     bring_up_detail: str | None = None
+    # A takeover's live session (``terminal``, from its reservation: a prompt
+    # gets ``TAKEN_OVER``), who holds it, and its TUI's hub once it runs.
+    terminal: bool = False
+    holder: str | None = None
+    tui: TerminalHub | None = None
+    # The updates that ``session/load`` replays, kept for the import of a
+    # TUI's turns (None: dropped).
+    capture: list[Any] | None = None
 
 
 def _core_version() -> str:
@@ -424,6 +468,114 @@ CLIENT_CAPABILITIES = ClientCapabilities(
     terminal=False,
     elicitation=ElicitationCapabilities(form=ElicitationFormCapabilities()),
 )
+
+
+class _ReplayClient:
+    """The client of a takeover's short ``session/load``: it keeps the
+    replayed updates and asks nothing."""
+
+    def __init__(self, updates: list[Any]) -> None:
+        self._updates = updates
+
+    async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+        self._updates.append(update)
+
+    async def request_permission(self, **kwargs: Any) -> RequestPermissionResponse:
+        return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+
+    async def create_elicitation(self, **kwargs: Any) -> Any:
+        return CancelElicitationResponse(action="cancel")
+
+    async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        raise RequestError.method_not_found(method)
+
+    async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+        return None
+
+
+def update_digest(update: Any) -> str:
+    """The sha256 of an ACP update's canonical JSON (by alias, no nulls,
+    sorted keys, no spaces): the import mark's ``digest``."""
+    data = (
+        update.model_dump(mode="json", by_alias=True, exclude_none=True)
+        if hasattr(update, "model_dump")
+        else update
+    )
+    text = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def import_mark_of(updates: list[Any]) -> ImportMark:
+    """The mark of a history as ``session/load`` replayed it."""
+    return ImportMark(
+        count=len(updates), digest=update_digest(updates[-1]) if updates else None
+    )
+
+
+def replay_matches(updates: list[Any], mark: ImportMark) -> bool:
+    """The replay starts with the history the mark counted: at least
+    ``count`` updates, and update ``count`` has the mark's hash."""
+    if len(updates) < mark.count:
+        return False
+    return mark.count == 0 or update_digest(updates[mark.count - 1]) == mark.digest
+
+
+def _update_events(
+    update: Any,
+) -> list[tuple[EventKind, dict[str, Any], dict[str, Any]]]:
+    """The events of an ACP update other than text: ``(kind, data, session
+    changes)``. Updates that are not stored give none."""
+    if isinstance(update, ToolCallStart | ToolCallProgress):
+        data, diffs = _tool_call_data(update)
+        events = [(EventKind.TOOL_CALL, data, {})]
+        for diff in diffs:
+            events.append(
+                (
+                    EventKind.DIFF,
+                    {
+                        "tool_call_id": update.tool_call_id,
+                        "path": diff.path,
+                        "old_text": diff.old_text,
+                        "new_text": diff.new_text,
+                    },
+                    {},
+                )
+            )
+        return events
+    if isinstance(update, AgentPlanUpdate):
+        return [
+            (
+                EventKind.PLAN,
+                {
+                    "entries": [
+                        {
+                            "content": e.content,
+                            "priority": e.priority,
+                            "status": e.status,
+                        }
+                        for e in update.entries
+                    ]
+                },
+                {},
+            )
+        ]
+    if isinstance(update, UsageUpdate):
+        usage: dict[str, Any] = {"context": {"used": update.used, "size": update.size}}
+        if update.cost is not None:
+            usage["cost"] = {
+                "amount": update.cost.amount,
+                "currency": update.cost.currency,
+            }
+        return [(EventKind.USAGE, usage, {})]
+    if isinstance(update, CurrentModeUpdate):
+        return [
+            (
+                EventKind.MODE,
+                {"mode": update.current_mode_id},
+                {"mode": update.current_mode_id},
+            )
+        ]
+    return []  # available commands, ...
 
 
 class AcpRunner:
@@ -645,6 +797,12 @@ class AcpRunner:
         self._require_loop()
         with self._lock:
             live = self._usable(session.id)
+            if (live is not None and live.terminal) or (
+                live is None and session.state == SessionState.TAKEN_OVER
+            ):
+                raise TakenOverError(
+                    f"The owner of session {session.id} holds its agent in a terminal"
+                )
             if live is not None and live.turn_id is not None:
                 raise TurnRunningError(f"A turn runs in session {session.id}")
             bring_up = live is None
@@ -663,7 +821,11 @@ class AcpRunner:
         with self._lock:
             held = self._usable(session.id)
             if held is not None:
-                return held.session.state
+                return SessionState.TAKEN_OVER if held.terminal else held.session.state
+            if session.state == SessionState.TAKEN_OVER:
+                raise TakenOverError(
+                    f"The owner of session {session.id} holds its agent in a terminal"
+                )
             self.check_can_run(session)
             live = self._reserve(session, _current_context())
         self._submit(live, lambda: self._run_bring_up(live, load=True))
@@ -709,8 +871,104 @@ class AcpRunner:
         return self._call(self._close(session, by))
 
     def check_idle(self) -> list[str]:
-        """Stop the idle agents now (the periodic check does it too); their ids."""
+        """Stop the idle agents now, and give back each TUI with no tab for
+        ``no_browser_seconds`` (the periodic check does it too); their ids."""
         return self._call(self._stop_idle())
+
+    # -- terminal takeover (any thread) ---------------------------------------------
+
+    def take_over(
+        self, session: Session, by: str, *, cancel_turn: bool = False
+    ) -> Session:
+        """Stop the ACP agent and run the program's TUI on a PTY, on the same
+        ACP session (state ``taken_over``). During a turn only with
+        ``cancel_turn``: the turn ends ``cancelled``. The checks are the
+        caller's (the service: IAM, the owner)."""
+        self._require_loop()
+        profile = session.profile
+        if session.machine_id or profile is None or not profile.terminal:
+            raise TakeoverUnsupportedError(
+                f"The agent of session {session.id} has no terminal to take over"
+            )
+        with self._lock:
+            held = self._lives.get(session.id)
+            usable = None if held is None or held.stopping else held
+            if usable is not None and usable.terminal:
+                raise TakenOverError(
+                    f"The owner of session {session.id} holds its agent in a terminal"
+                )
+            if usable is not None:
+                if not usable.ready:
+                    raise TurnRunningError(f"The agent of session {session.id} starts")
+                if usable.turn_id is not None and not cancel_turn:
+                    raise TurnRunningError(f"A turn runs in session {session.id}")
+                current = usable.session
+            else:
+                current = held.session if held is not None else session
+                if session.state in FINAL_STATES:
+                    raise SessionClosedError(
+                        f"Session {session.id} is {session.state.value}"
+                    )
+                if session.state == SessionState.TAKEN_OVER:
+                    raise TakenOverError(
+                        f"The owner of session {session.id} holds its agent in a terminal"
+                    )
+                if held is None and session.state != SessionState.STOPPED:
+                    raise TurnRunningError(
+                        f"The agent of session {session.id} starts, or runs elsewhere"
+                    )
+            agent = current.agent
+            if not (agent and agent.load_session and current.acp_session_id):
+                raise TakeoverUnsupportedError(
+                    f"The agent of session {session.id} cannot load its session again"
+                )
+            live = self._reserve(session, _current_context())
+            live.terminal, live.holder = True, by
+        try:
+            return cast(Session, self._call(self._take_over(live, by, cancel_turn)))
+        except concurrent.futures.CancelledError:
+            raise SessionClosedError(
+                f"Session {session.id} closed, or its engine stopped, during the takeover"
+            ) from None
+
+    def give_back(self, session: Session, by: str) -> Session:
+        """End the TUI and start the ACP agent again with ``session/load``:
+        the TUI's turns are imported. Returns once the agent is up (or its
+        start failed)."""
+        self._require_loop()
+        with self._lock:
+            live = self._lives.get(session.id)
+            if live is None or live.tui is None or live.stopping:
+                raise NotTakenOverError(f"Session {session.id} is not taken over")
+        fresh = self._call(self._end_tui(live, GiveBackReason.BUTTON, by))
+        if fresh is None:
+            raise NotTakenOverError(f"Session {session.id} is not taken over")
+        self._call(fresh.up.wait())
+        return self._fresh(session.id)
+
+    def attach_terminal(self, session_id: str, size: TerminalSize) -> TerminalTab:
+        """A tab of the session's TUI: its status, the current screen, then
+        the output. The first tab, or one when no tab has the keyboard, gets
+        it. At most ``max_terminal_streams`` tabs on this engine."""
+        with self._lock:
+            live = self._lives.get(session_id)
+            hub = live.tui if live is not None and not live.stopping else None
+            if hub is None or hub.ended is not None:
+                raise NotTakenOverError(f"Session {session_id} is not taken over")
+            streams = sum(
+                held.tui.tab_count for held in self._lives.values() if held.tui
+            )
+            if streams >= self.settings.max_terminal_streams:
+                raise CapacityError(
+                    f"This engine has {self.settings.max_terminal_streams} terminal "
+                    "streams already"
+                )
+            try:
+                return hub.attach(size)
+            except RuntimeError:  # it ended meanwhile
+                raise NotTakenOverError(
+                    f"Session {session_id} is not taken over"
+                ) from None
 
     def renew_keys(self) -> list[str]:
         """Renew the session keys past half their life now (the periodic check
@@ -943,63 +1201,20 @@ class AcpRunner:
 
     def _on_update(self, live: _Live, update: Any) -> None:
         if live.replaying or live.fenced:
-            return  # session/load sends again what is stored already
+            # session/load sends again what is stored already; kept only for
+            # the import of a TUI's turns.
+            if live.replaying and live.capture is not None and not live.fenced:
+                live.capture.append(update)
+            return
         turn = live.active_turn
         if isinstance(update, AgentMessageChunk | AgentThoughtChunk):
             text = _text_of(update.content)
             if text:
                 role = "agent" if isinstance(update, AgentMessageChunk) else "thought"
                 self._add_text(live, role, text)
-        elif isinstance(update, ToolCallStart | ToolCallProgress):
-            data, diffs = _tool_call_data(update)
-            self._emit(live, EventKind.TOOL_CALL, data, turn_id=turn)
-            for diff in diffs:
-                self._emit(
-                    live,
-                    EventKind.DIFF,
-                    {
-                        "tool_call_id": update.tool_call_id,
-                        "path": diff.path,
-                        "old_text": diff.old_text,
-                        "new_text": diff.new_text,
-                    },
-                    turn_id=turn,
-                )
-        elif isinstance(update, AgentPlanUpdate):
-            self._emit(
-                live,
-                EventKind.PLAN,
-                {
-                    "entries": [
-                        {
-                            "content": e.content,
-                            "priority": e.priority,
-                            "status": e.status,
-                        }
-                        for e in update.entries
-                    ]
-                },
-                turn_id=turn,
-            )
-        elif isinstance(update, UsageUpdate):
-            usage: dict[str, Any] = {
-                "context": {"used": update.used, "size": update.size}
-            }
-            if update.cost is not None:
-                usage["cost"] = {
-                    "amount": update.cost.amount,
-                    "currency": update.cost.currency,
-                }
-            self._emit(live, EventKind.USAGE, usage, turn_id=turn)
-        elif isinstance(update, CurrentModeUpdate):
-            self._emit(
-                live,
-                EventKind.MODE,
-                {"mode": update.current_mode_id},
-                turn_id=turn,
-                mode=update.current_mode_id,
-            )
-        # Other updates (available commands, ...) are not stored.
+            return
+        for kind, data, changes in _update_events(update):
+            self._emit(live, kind, data, turn_id=turn, **changes)
 
     async def _ask(
         self,
@@ -1317,6 +1532,9 @@ class AcpRunner:
                     raise ResumeUnsupportedError(
                         "The agent cannot load its session again"
                     )
+                # A give-back's import waits for this load (the TUI's turns).
+                mark = live.session.import_mark
+                live.capture = [] if mark is not None else None
                 live.replaying = True
                 loaded = await client.load_session(
                     cwd=connection.cwd,
@@ -1326,6 +1544,9 @@ class AcpRunner:
                 )
                 await _updates_handled(client, session.acp_session_id)
                 live.replaying = False  # what comes now is new
+                captured, live.capture = live.capture, None
+                if mark is not None and captured is not None:
+                    self._import(live, captured, mark)
                 mode = (
                     loaded.modes.current_mode_id
                     if loaded and loaded.modes
@@ -1366,12 +1587,20 @@ class AcpRunner:
         except Exception as exc:  # noqa: BLE001 - written as an error event
             await self._fail_bring_up(live, exc, load=load)
             live.replaying = False  # the agent is stopped: nothing more comes
+            live.capture = None
             return False
 
-    async def _open(self, spec: LaunchSpec) -> AgentConnection:
+    async def _open(
+        self, spec: LaunchSpec, terminal: TerminalSize | None = None
+    ) -> AgentConnection:
         """``transport.open``, safe to cancel: an agent that starts after a
-        cancel (a close, an interruption) is stopped when it is there."""
-        opening = asyncio.ensure_future(self.transport.open(spec))
+        cancel (a close, an interruption) is stopped when it is there.
+        ``terminal``: on a PTY of that size (a TUI)."""
+        opening = asyncio.ensure_future(
+            self.transport.open(spec, terminal=terminal)
+            if terminal is not None
+            else self.transport.open(spec)
+        )
         self._opening.add(opening)
         opening.add_done_callback(self._opening.discard)
         try:
@@ -1810,6 +2039,9 @@ class AcpRunner:
     async def _stop_connection(self, live: _Live) -> None:
         live.stopping = True
         live.ready = False
+        hub = live.tui
+        if hub is not None and hub.ended is None:
+            await hub.end(GiveBackReason.ERROR)  # each tab's stream ends
         client, live.client = live.client, None
         connection, live.connection = live.connection, None
         closing = [
@@ -2193,6 +2425,7 @@ class AcpRunner:
             if current.runner not in (None, self.instance_id):
                 raise SessionClosedError(f"Session {session.id} runs on another engine")
             live = _Live(session=current, context=_current_context())
+            self._close_lease(live, by)
             # No agent answers its requests: they close with the session.
             with self._waits_closed_after(current):
                 self._status(
@@ -2205,10 +2438,15 @@ class AcpRunner:
                 )
             return live.session
         try:
+            if live.tui is not None:
+                await live.tui.end(GiveBackReason.CLOSE.value)
             await self._halt(live)
             await self._settle(live)
             if live.session.state in FINAL_STATES:
                 return live.session
+            if live.terminal:
+                live.holder = live.holder or by
+            self._close_lease(live, by)
             turn_id = live.turn_id
             if turn_id is not None and live.active_turn == turn_id:
                 self._end_turn(
@@ -2233,13 +2471,64 @@ class AcpRunner:
         finally:
             self._forget(live)
 
+    def _close_lease(self, live: _Live, by: str) -> None:
+        """Before a close: a TUI's lease ends (``give_back``, reason
+        ``close``, nothing imported), and so does an import that waits (its
+        own reason). A takeover that did not finish leaves no event."""
+        session = live.session
+        mark = session.import_mark
+        taken = session.state == SessionState.TAKEN_OVER
+        if taken or (mark is not None and mark.reason is not None):
+            self._emit(
+                live,
+                EventKind.GIVE_BACK,
+                {
+                    "reason": GiveBackReason.CLOSE.value
+                    if taken or mark is None
+                    else mark.reason,
+                    "by": by if taken or mark is None else (mark.by or by),
+                    "import": ImportResult.NONE.value,
+                    "count": 0,
+                },
+                lease=None,
+                import_mark=None,
+            )
+            if taken:
+                self._audit_terminal(
+                    "given_back", live, reason=GiveBackReason.CLOSE.value, by=by
+                )
+        elif mark is not None or session.lease is not None:
+            self._save(live, lease=None, import_mark=None)
+
     async def _interrupt(self, live: _Live, detail: str) -> None:
         try:
+            if live.tui is not None:
+                await live.tui.end(GiveBackReason.ENGINE_STOP.value)
             await self._halt(live)
             if live.fenced:
                 return
             await self._settle(live)
             if live.session.state in FINAL_STATES:
+                return
+            if live.terminal:
+                # A TUI, or a takeover not done: no turn runs. The import of
+                # the TUI's turns waits for the next ``session/load``.
+                taken = live.session.state == SessionState.TAKEN_OVER
+                self._status(
+                    live,
+                    SessionState.STOPPED,
+                    detail,
+                    runner=None,
+                    current_turn_id=None,
+                    **self._lease_end(live, GiveBackReason.ENGINE_STOP, SERVICE_ACTOR),
+                )
+                if taken:
+                    self._audit_terminal(
+                        "given_back",
+                        live,
+                        reason=GiveBackReason.ENGINE_STOP.value,
+                        by=SERVICE_ACTOR,
+                    )
                 return
             final = self._without_agent(live)
             turn_id = live.turn_id
@@ -2304,6 +2593,13 @@ class AcpRunner:
                     session=claimed.but(last_seq=newest), context=_current_context()
                 )
                 final = self._without_agent(live)
+                # A TUI that ran there ended with its engine: the import of its
+                # turns waits for the next ``session/load``.
+                taken = claimed.state == SessionState.TAKEN_OVER
+                live.holder = claimed.lease.holder if claimed.lease else None
+                lease_end = self._lease_end(
+                    live, GiveBackReason.ENGINE_STOP, SERVICE_ACTOR
+                )
                 left = session.current_turn_id
                 if left is not None and self._turn_end_stored(live.session, left):
                     # Its end is stored (a session write failed after it).
@@ -2315,6 +2611,7 @@ class AcpRunner:
                             runner=None,
                             current_turn_id=None,
                             open_requests=(),
+                            **lease_end,
                         )
                 elif left is not None:
                     live.turn_id = live.active_turn = left
@@ -2325,12 +2622,25 @@ class AcpRunner:
                         state=final,
                         detail="engine restart",
                         runner=None,
+                        **lease_end,
                     )
                 else:
                     self._close_requests(live, SERVICE_ACTOR)
                 if live.session.state != final or live.session.runner is not None:
                     self._status(
-                        live, final, "engine restart", runner=None, current_turn_id=None
+                        live,
+                        final,
+                        "engine restart",
+                        runner=None,
+                        current_turn_id=None,
+                        **lease_end,
+                    )
+                if taken:
+                    self._audit_terminal(
+                        "given_back",
+                        live,
+                        reason=GiveBackReason.ENGINE_STOP.value,
+                        by=SERVICE_ACTOR,
                     )
                 if (
                     self.credentials is not None
@@ -2373,8 +2683,19 @@ class AcpRunner:
     async def _stop_idle(self) -> list[str]:
         now = self.clock.now()
         stopping: list[_Live] = []
+        unwatched: list[_Live] = []  # TUIs with no tab for too long
         with self._lock:
             for live in self._lives.values():
+                if live.tui is not None:
+                    lease = live.session.lease
+                    if live.stopping or lease is None or live.tui.tab_count:
+                        continue
+                    since = lease.browser_at or lease.since
+                    if (
+                        now - since
+                    ).total_seconds() >= self.settings.no_browser_seconds:
+                        unwatched.append(live)
+                    continue
                 if (
                     live.stopping
                     or not live.ready
@@ -2396,7 +2717,16 @@ class AcpRunner:
                 logger.warning(f"agent_session {live.session.id}: idle stop: {exc}")
             finally:
                 self._forget(live)
-        return [live.session.id for live in stopping]
+        for live in unwatched:
+            try:
+                with use_call_context(live.context):
+                    await self._end_tui(live, GiveBackReason.NO_BROWSER, SERVICE_ACTOR)
+            except Exception as exc:  # noqa: BLE001 - the other ones still end
+                logger.warning(
+                    f"agent_session {live.session.id}: no-browser give-back failed "
+                    f"({type(exc).__name__})"
+                )
+        return [live.session.id for live in (*stopping, *unwatched)]
 
     # -- session keys ----------------------------------------------------------------
 
@@ -2589,6 +2919,485 @@ class AcpRunner:
             self._forget(live)  # ``fresh`` stays held
         self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
         return True
+
+    # -- terminal takeover (loop thread) ---------------------------------------------
+
+    async def _take_over(self, live: _Live, by: str, cancel_turn: bool) -> Session:
+        """The takeover, as a task of the TUI's live session (a close or an
+        engine stop cancels it): stop the ACP agent (its turn cancelled), count
+        the history with a short ``session/load`` (the import mark), open the
+        TUI, write ``taken_over`` and the ``takeover`` event."""
+        task = asyncio.current_task()
+        assert task is not None
+        live.tasks.add(task)
+        old = live.predecessor
+        turn_cancelled = False
+        pending: ImportMark | None = None  # a give-back's import that waits
+        try:
+            if old is not None and not old.stopping:
+                turn_cancelled = await self._stop_for_takeover(old, by)
+            await self._settle(live)
+            session = live.session
+            if session.state in FINAL_STATES:
+                raise SessionClosedError(
+                    f"Session {session.id} is {session.state.value}"
+                )
+            pending = session.import_mark
+            profile = session.profile
+            assert profile is not None  # checked by take_over
+            placement = dict(profile.placement)
+            placement.update(await self._sandbox_for(live))
+            secret_env = await self._credentials_for(live, profile)
+            updates = await self._replay(live, profile, placement, secret_env)
+            if pending is not None:
+                # The TUI of an earlier takeover, given back by an engine stop:
+                # its turns first, from the same replay.
+                self._import(live, updates, pending)
+                pending = None
+            self._save(live, import_mark=import_mark_of(updates))
+            connection = await self._open(
+                self._terminal_spec(live.session, profile, placement, secret_env),
+                terminal=TERMINAL_SIZE,
+            )
+            live.connection = connection
+            if live.stopping:  # closed or interrupted while it opened
+                live.connection = None
+                await asyncio.shield(connection.close())
+                raise asyncio.CancelledError()
+            hub = TerminalHub(
+                session_id=session.id,
+                holder=by,
+                connection=connection,
+                loop=asyncio.get_running_loop(),
+                size=TERMINAL_SIZE,
+                limits=TerminalLimits(buffer_bytes=self.settings.terminal_buffer_bytes),
+                new_id=lambda: self.ids.new("tab"),
+                on_writer=lambda writer, previous: self._on_writer(
+                    live, writer, previous
+                ),
+                on_tabs=lambda count: self._on_tabs(live),
+                on_exit=lambda: self._on_tui_exit(live),
+                on_give_back=lambda tab: self._give_back_for(live),
+                state=SessionState.TAKEN_OVER.value,
+            )
+            live.tui = hub
+            now = self.clock.now()
+            self._status(
+                live,
+                SessionState.TAKEN_OVER,
+                f"taken over by {by}",
+                runner=self.instance_id,
+                current_turn_id=None,
+                open_requests=(),
+                mcp_key=None,
+                lease=TerminalLease(holder=by, since=now, browser_at=now),
+            )
+            self._emit(
+                live, EventKind.TAKEOVER, {"by": by, "turn_cancelled": turn_cancelled}
+            )
+            hub.start()
+            self._audit_terminal("taken_over", live, turn_cancelled=turn_cancelled)
+            return live.session
+        except asyncio.CancelledError:
+            raise  # a close or an engine stop: it writes the state
+        except _Fenced:
+            await self._drop(live)
+            raise SessionClosedError(
+                f"Session {live.session.id} is closed, or held by another engine"
+            ) from None
+        except Exception as exc:
+            await self._fail_takeover(live, exc, pending)
+            if isinstance(exc, AgentSessionError):
+                raise
+            raise TakeoverUnsupportedError(
+                f"The agent's terminal did not start: {_message(exc)}"
+            ) from None
+        finally:
+            live.tasks.discard(task)
+
+    async def _stop_for_takeover(self, old: _Live, by: str) -> bool:
+        """Stop the ACP agent of a takeover. A turn is cancelled first (ACP
+        ``session/cancel``; open requests answer ``cancelled``), so the
+        agent's own history has its end; one that does not end in
+        ``takeover_cancel_seconds`` ends ``cancelled`` here. True when a turn
+        was cancelled."""
+        try:
+            turn_id = old.turn_id
+            cancelled = turn_id is not None
+            if cancelled:
+                await self._cancel_turn(old, by)
+                turn = old.turn_task
+                if turn is not None and not turn.done():
+                    await asyncio.wait(
+                        {turn}, timeout=self.settings.takeover_cancel_seconds
+                    )
+            await self._halt(old)
+            await self._settle(old)
+            if old.session.state not in FINAL_STATES:
+                left = old.turn_id
+                if left is not None and old.active_turn == left:
+                    self._end_turn(
+                        old,
+                        left,
+                        StopReason.CANCELLED,
+                        state=SessionState.STOPPED,
+                        detail="taken over",
+                    )
+                elif left is not None:
+                    self._end_unstarted_turn(old, StopReason.CANCELLED)
+                if old.session.open_requests:
+                    self._close_requests(old, SERVICE_ACTOR)
+            return cancelled
+        finally:
+            self._forget(old)
+
+    async def _replay(
+        self,
+        live: _Live,
+        profile: Profile,
+        placement: dict[str, str],
+        secret_env: dict[str, str],
+    ) -> list[Any]:
+        """The history as ``session/load`` replays it, from a short ACP
+        process of the program (no ABI tools, nothing written)."""
+        session = live.session
+        acp_session_id = session.acp_session_id
+        assert acp_session_id is not None
+        updates: list[Any] = []
+        connection = await self._open(
+            LaunchSpec(
+                command=profile.command,
+                args=profile.args,
+                env=dict(profile.env),
+                cwd=profile.cwd,
+                placement=placement,
+                owner=session.owner,
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+                container=session.container,
+                secret_env=secret_env,
+            )
+        )
+        client: ClientSideConnection | None = None
+        try:
+            client = ClientSideConnection(
+                cast(Any, _ReplayClient(updates)),
+                ByteStreamTransport(connection),
+                use_unstable_protocol=True,
+            )
+            init = await client.initialize(
+                protocol_version=PROTOCOL_VERSION,
+                client_capabilities=CLIENT_CAPABILITIES,
+                client_info=Implementation(name=CLIENT_NAME, version=_core_version()),
+            )
+            capabilities = init.agent_capabilities
+            if not (capabilities and capabilities.load_session):
+                raise TakeoverUnsupportedError(
+                    f"The agent of session {session.id} cannot load its session again"
+                )
+            await client.load_session(
+                cwd=connection.cwd,
+                session_id=acp_session_id,
+                mcp_servers=[],
+                **_prompt_meta(profile),
+            )
+            await _updates_handled(client, acp_session_id)
+            return list(updates)
+        finally:
+            closing = [
+                asyncio.ensure_future(target.close())
+                for target in (client, connection)
+                if target is not None
+            ]
+            await asyncio.shield(asyncio.gather(*closing, return_exceptions=True))
+
+    @staticmethod
+    def _terminal_spec(
+        session: Session,
+        profile: Profile,
+        placement: dict[str, str],
+        secret_env: dict[str, str],
+    ) -> LaunchSpec:
+        """The TUI's launch: the profile's ``terminal`` with the ACP session
+        id, the program's environment and the TUI's first-run settings."""
+        acp_session_id = session.acp_session_id or ""
+        if not _ACP_SESSION_ID.match(acp_session_id):
+            raise TakeoverUnsupportedError(
+                f"The ACP session id of session {session.id} cannot go in a command"
+            )
+        argv = [
+            part.replace(TERMINAL_SESSION_ID, acp_session_id)
+            for part in profile.terminal
+        ]
+        return LaunchSpec(
+            command=argv[0],
+            args=tuple(argv[1:]),
+            env={**profile.env, **profile.terminal_env},
+            cwd=profile.cwd,
+            placement=placement,
+            owner=session.owner,
+            session_id=session.id,
+            workspace_id=session.workspace_id,
+            container=session.container,
+            secret_env=secret_env,
+        )
+
+    async def _fail_takeover(
+        self, live: _Live, exc: BaseException, pending: ImportMark | None
+    ) -> None:
+        """A takeover that failed after the ACP agent stopped: an ``error``
+        event (``takeover_failed``), state ``stopped``; a resume or a prompt
+        starts the ACP agent again. ``pending``: an import that still waits."""
+        with self._lock:
+            live.stopping = True
+        try:
+            await self._stop_connection(live)
+            if live.fenced or live.session.state in FINAL_STATES:
+                return
+            self._emit(
+                live,
+                EventKind.ERROR,
+                {"code": "takeover_failed", "message": _message(exc)},
+            )
+            self._status(
+                live,
+                SessionState.STOPPED,
+                "takeover failed",
+                runner=None,
+                current_turn_id=None,
+                lease=None,
+                import_mark=pending,
+            )
+        except _Fenced:
+            pass
+        except Exception as again:  # noqa: BLE001 - the store may be down too
+            logger.warning(
+                f"agent_session {live.session.id}: a failed takeover was not "
+                f"written ({type(again).__name__})"
+            )
+        finally:
+            self._forget(live)
+
+    async def _end_tui(
+        self, live: _Live, reason: GiveBackReason, by: str
+    ) -> _Live | None:
+        """End a TUI (a give-back, its exit, no browser): the tabs' streams
+        end, the PTY closes, the lease goes and the import mark gets the
+        reason; then a new live session brings the ACP agent up with
+        ``session/load``, which imports the TUI's turns. The new live session,
+        or None when the TUI was ending already."""
+        with self._lock:
+            if live.stopping or live.tui is None:
+                return None
+            live.stopping = True
+            fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh.bring_up_detail = "give back"
+            if self._lives.get(live.session.id) is live:
+                self._lives[live.session.id] = fresh
+        try:
+            await live.tui.end(reason.value)
+            await self._halt(live)
+            self._end_lease(live, reason, by)
+        except _Fenced:
+            pass
+        except Exception as exc:  # noqa: BLE001 - the bring-up still runs
+            logger.warning(
+                f"agent_session {live.session.id}: the end of its terminal lease "
+                f"was not written ({type(exc).__name__})"
+            )
+        finally:
+            self._forget(live)
+        self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
+        return fresh
+
+    def _end_lease(self, live: _Live, reason: GiveBackReason, by: str) -> None:
+        """No lease any more; the import mark says how it ended (the next
+        ``session/load`` imports and writes ``give_back``). Audited."""
+        if not live.fenced and live.session.state not in FINAL_STATES:
+            mark = live.session.import_mark or ImportMark(count=0)
+            self._save(
+                live,
+                lease=None,
+                import_mark=replace(mark, reason=reason.value, by=by),
+            )
+        self._audit_terminal("given_back", live, reason=reason.value, by=by)
+
+    def _lease_end(
+        self, live: _Live, reason: GiveBackReason, by: str
+    ) -> dict[str, Any]:
+        """The session changes of a lease that ends with the agent stopped
+        (an engine stop, an adoption): the import waits for the next
+        ``session/load``. A takeover that did not finish (no ``taken_over``)
+        leaves no mark of its own."""
+        session = live.session
+        mark = session.import_mark
+        changes: dict[str, Any] = {}
+        if session.lease is not None:
+            changes["lease"] = None
+        if mark is None or mark.reason is not None:
+            return changes  # none, or an import that waits already
+        if session.state == SessionState.TAKEN_OVER:
+            changes["import_mark"] = replace(mark, reason=reason.value, by=by)
+        else:
+            changes["import_mark"] = None
+        return changes
+
+    def _import(self, live: _Live, updates: list[Any], mark: ImportMark) -> None:
+        """The TUI's turns: the replayed updates after the mark become events
+        (``source: terminal``) when the replay starts with the history the
+        mark counted (``done``), else none (``skipped``). Then ``give_back``,
+        and the mark goes."""
+        matched = replay_matches(updates, mark)
+        count = 0
+        if matched:
+            count = self._write_imported(live, updates[mark.count :])
+        else:
+            logger.info(
+                f"agent_session {live.session.id}: the replay ({len(updates)} "
+                f"updates) does not match the import mark ({mark.count}): the "
+                "terminal's turns are not imported"
+            )
+        self._emit(
+            live,
+            EventKind.GIVE_BACK,
+            {
+                "reason": mark.reason or GiveBackReason.ERROR.value,
+                "by": mark.by or SERVICE_ACTOR,
+                "import": (
+                    ImportResult.DONE if matched else ImportResult.SKIPPED
+                ).value,
+                "count": count,
+            },
+            import_mark=None,
+        )
+
+    def _write_imported(self, live: _Live, updates: list[Any]) -> int:
+        """Write a TUI's updates as events with ``source: terminal`` and no
+        turn: user messages, merged text, tool calls, diffs, plans, usage,
+        modes. The number of updates read."""
+        source = {"source": SOURCE_TERMINAL}
+        text: tuple[str, str] | None = None
+        user: list[dict[str, Any]] = []
+
+        def flush() -> None:
+            nonlocal text, user
+            if text is not None and text[1]:
+                self._emit(
+                    live, EventKind.TEXT, {"role": text[0], "text": text[1], **source}
+                )
+            if user:
+                self._emit(live, EventKind.USER_MESSAGE, {"content": user, **source})
+            text, user = None, []
+
+        for update in updates:
+            if isinstance(update, AgentMessageChunk | AgentThoughtChunk):
+                piece = _text_of(update.content)
+                if not piece:
+                    continue
+                role = "agent" if isinstance(update, AgentMessageChunk) else "thought"
+                if user or (text is not None and text[0] != role):
+                    flush()
+                text = (role, (text[1] if text else "") + piece)
+                if len(text[1].encode()) >= self.settings.text_merge_bytes:
+                    flush()
+            elif isinstance(update, UserMessageChunk):
+                if text is not None:
+                    flush()
+                piece = _text_of(update.content)
+                if piece is not None:
+                    user.append({"type": "text", "text": piece})
+            else:
+                flush()
+                for kind, data, changes in _update_events(update):
+                    self._emit(live, kind, {**data, **source}, **changes)
+        flush()
+        return len(updates)
+
+    # -- the hub's callbacks (loop thread) --
+
+    def _on_writer(self, live: _Live, writer: str | None, previous: str | None) -> None:
+        """The tab with the keyboard changed: the lease says which (tab ids
+        only), audited."""
+        lease = live.session.lease
+        if live.stopping or live.fenced or lease is None:
+            return
+        try:
+            with use_call_context(live.context):
+                self._save(live, lease=replace(lease, writer=writer))
+        except _Fenced:
+            asyncio.ensure_future(self._drop(live))
+            return
+        except Exception as exc:  # noqa: BLE001 - the terminal goes on
+            logger.warning(
+                f"agent_session {live.session.id}: the terminal lease was not "
+                f"written ({type(exc).__name__})"
+            )
+        self._audit_terminal(
+            "writer", live, writer=writer or None, previous_writer=previous or None
+        )
+
+    def _on_tabs(self, live: _Live) -> None:
+        """A tab attached or left: the lease's ``browser_at`` is now (the
+        no-browser time counts from the last tab)."""
+        lease = live.session.lease
+        if live.stopping or live.fenced or lease is None:
+            return
+        try:
+            with use_call_context(live.context):
+                self._save(live, lease=replace(lease, browser_at=self.clock.now()))
+        except _Fenced:
+            asyncio.ensure_future(self._drop(live))
+        except Exception as exc:  # noqa: BLE001 - the terminal goes on
+            logger.warning(
+                f"agent_session {live.session.id}: the terminal lease was not "
+                f"written ({type(exc).__name__})"
+            )
+
+    def _on_tui_exit(self, live: _Live) -> None:
+        """The TUI exited by itself: give the agent back."""
+
+        async def exited() -> None:
+            with use_call_context(live.context):
+                await self._end_tui(
+                    live, GiveBackReason.TUI_EXIT, live.holder or SERVICE_ACTOR
+                )
+
+        self._spawn(live, exited())
+
+    def _give_back_for(self, live: _Live) -> None:
+        """A tab's give-back with no handler of the service (in process): as
+        the holder (any thread but the loop's)."""
+        self.give_back(live.session, live.holder or SERVICE_ACTOR)
+
+    def _audit_terminal(self, what: str, live: _Live, **fields: Any) -> None:
+        """The audit events of a takeover, a give-back and a writer change:
+        metadata only, never a terminal byte."""
+        if self.audit is None:
+            return
+        from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+            AgentSessionGivenBack,
+            AgentSessionTakenOver,
+            AgentSessionTerminalWriterChanged,
+        )
+
+        kinds = {
+            "taken_over": AgentSessionTakenOver,
+            "given_back": AgentSessionGivenBack,
+            "writer": AgentSessionTerminalWriterChanged,
+        }
+        try:
+            self.audit(
+                kinds[what](
+                    user=live.holder or live.session.owner,
+                    session_id=live.session.id,
+                    **fields,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - an audit never stops an agent
+            logger.warning(
+                f"agent_session {live.session.id}: terminal audit failed "
+                f"({type(exc).__name__})"
+            )
 
 
 def _declares_http_mcp(capabilities: Any) -> bool:

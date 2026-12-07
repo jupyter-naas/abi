@@ -578,10 +578,10 @@ class _TerminalClient:
         self._show = show
 
     async def session_update(self, session_id: str, update: Any) -> None:
-        if isinstance(update, (AgentMessageChunk, AgentThoughtChunk)):
-            text = getattr(update.content, "text", "")
-            prefix = "(thought) " if isinstance(update, AgentThoughtChunk) else ""
-            self._show(f"{prefix}{text}\r\n")
+        if isinstance(update, AgentMessageChunk):
+            self._show(getattr(update.content, "text", ""))  # chunks of one line
+        elif isinstance(update, AgentThoughtChunk):
+            self._show(f"(thought) {getattr(update.content, 'text', '')}\r\n")
         elif isinstance(update, ToolCallStart):
             self._show(f"[tool] {update.title}\r\n")
 
@@ -642,7 +642,8 @@ class FakeTui:
             try:
                 await self.agent.prompt(self.session_id, [_text(text)])
             except RequestError as exc:
-                self._show(f"error: {exc}\r\n")
+                self._show(f"error: {exc}")
+            self._show("\r\n")
         self._show(TUI_PROMPT)
         return None
 

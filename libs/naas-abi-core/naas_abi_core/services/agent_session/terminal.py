@@ -96,6 +96,9 @@ class TerminalTab(TerminalStream):
         self._queued = 0  # output bytes in the queue
         self._end: TerminalEnded | None = None
         self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
+        # The owner's ``give_back`` for this tab (the service sets it, so IAM
+        # checks the caller again); None: the hub's ``on_give_back``.
+        self.on_give_back: Callable[[], None] | None = None
 
     # -- the hub's side ---------------------------------------------------------
 
@@ -233,6 +236,7 @@ class TerminalHub:
         self._input_bytes = 0
         self._input_dropped = False  # one log line for each overflow
         self._input_ready = asyncio.Event()
+        self._resizing = asyncio.Lock()  # one resize at a time, in order
         self._tasks: set[asyncio.Task[Any]] = set()
         self.ended: str | None = None  # the reason, once the hub ended
 
@@ -406,7 +410,11 @@ class TerminalHub:
     def give_back(self, tab: TerminalTab) -> None:
         with self._lock:
             known = tab.id in self._tabs and self.ended is None
-        if known:
+        if not known:
+            return
+        if tab.on_give_back is not None:
+            tab.on_give_back()
+        else:
             self._on_give_back(tab)
 
     def detach(self, tab: TerminalTab, reason: str) -> None:
@@ -444,12 +452,13 @@ class TerminalHub:
     def _schedule_resize(self, size: TerminalSize, *, redraw: bool = False) -> None:
         async def resize() -> None:
             try:
-                if redraw and size.rows > 1:
-                    # A size that does not change sends no SIGWINCH: one row
-                    # less first, so the TUI draws its screen again.
-                    await self.connection.resize(size.cols, size.rows - 1)
-                await self.connection.resize(size.cols, size.rows)
-                self.size = size
+                async with self._resizing:
+                    if redraw and size.rows > 1:
+                        # A size that does not change sends no SIGWINCH: one
+                        # row less first, so the TUI draws its screen again.
+                        await self.connection.resize(size.cols, size.rows - 1)
+                    await self.connection.resize(size.cols, size.rows)
+                    self.size = size
             except Exception as exc:  # noqa: BLE001 - by type only
                 logger.info(
                     f"agent_session {self.session_id}: terminal resize failed "

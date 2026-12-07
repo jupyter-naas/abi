@@ -291,9 +291,7 @@ class GenericAgentTransportTest:
 
         asyncio.run(run())
 
-    def test_resize_changes_the_terminal_size_and_the_tui_draws_again(
-        self, transport
-    ):
+    def test_resize_changes_the_terminal_size_and_the_tui_draws_again(self, transport):
         self._needs_pty()
 
         async def run() -> None:

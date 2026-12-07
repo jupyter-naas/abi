@@ -38,6 +38,9 @@ services:
         secrets: {model_key: ANTHROPIC_API_KEY}
     max_live_agents: 8
     idle_stop_seconds: 1800
+    no_browser_seconds: 600    # a taken-over TUI with no browser tab is given back
+    terminal_buffer_bytes: 262144  # the last TUI output kept in memory for a new tab
+    max_terminal_streams: 64   # browser tabs on taken-over TUIs, per engine
     machines: false            # true: sessions may run on enrolled machines
 ```
 
@@ -400,6 +403,12 @@ class AgentSessionServiceConfiguration(BaseModel):
     text_merge_bytes: int = Field(default=4096, ge=1)
     max_event_bytes: int = Field(default=256 * 1024, ge=4096)
     stream_poll_seconds: float = Field(default=15.0, gt=0)
+    # Terminal takeover: a TUI with no browser tab for this long is given back;
+    # the output kept in memory for a tab that attaches; the terminal streams
+    # (tabs) of one engine.
+    no_browser_seconds: float = Field(default=600.0, gt=0)
+    terminal_buffer_bytes: int = Field(default=256 * 1024, ge=0, le=4 * 1024 * 1024)
+    max_terminal_streams: int = Field(default=64, ge=1)
     # Sessions on enrolled machines (their nodes, over NATS): off by default.
     machines: bool = False
 
@@ -549,6 +558,9 @@ class AgentSessionServiceConfiguration(BaseModel):
                 text_merge_bytes=self.text_merge_bytes,
                 max_event_bytes=self.max_event_bytes,
                 mcp_key_seconds=float(self.mcp_key_seconds),
+                no_browser_seconds=self.no_browser_seconds,
+                terminal_buffer_bytes=self.terminal_buffer_bytes,
+                max_terminal_streams=self.max_terminal_streams,
             ),
             stream_poll_seconds=self.stream_poll_seconds,
             machine_store=MachineStoreDocumentAdapter()
