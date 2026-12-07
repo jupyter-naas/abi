@@ -952,13 +952,13 @@ src/components/shell/sidebar/agent-sessions-section.tsx   # New session, then th
 `CurrentWorkspaceAgentSessions` (in `app/workspace/layout.tsx`) gives one state to the rail badge, the sidebar section and the pages. It reads nothing when the feature is off.
 
 - The waiting count (`state=waiting`) is read every minute while the tab is visible (`usePoll`). The rail badge shows it ("50+" past one page).
-- The first page of the list is read every minute only while something shows it (`useAgentSessionsList`). Later pages come with `loadMore` (the cursor).
+- The first page of the list is read every minute only while something shows it (`useAgentSessionsList`). Its new read keeps each session of the list that it does not have. Later pages come with `loadMore` (the cursor): one read at a time, aborted when the workspace changes. The section reads the next page when "Show more" comes into view; after a failed read, only a click reads it again.
 - The profiles are read once for each workspace: a session with no title shows its profile's name.
 - A page that sees a session change calls `noteSession`: its row changes at once, then the count and the list are read again.
 
 ### Stream and resume
 
-`useAgentSession` reads the session, then calls `followSession` from seq 0. The stream sends the stored events after `after_seq`, then the live ones.
+`useAgentSession` reads the session (again after a 5xx or a network error, with the stream's waits: `readWithRetry`), then calls `followSession` from seq 0. The stream sends the stored events after `after_seq`, then the live ones.
 
 - The client keeps the last `seq` it got and sends it as `Last-Event-ID` when it connects again. The reducer drops an event with a `seq` at or below the last one, so an event shows one time only.
 - A dropped connection retries after 1 s, 2 s, 4 s … up to 30 s; the delay goes back to 1 s after a connection that got an event. The header shows "Reconnecting…" meanwhile. A 403, 404 or 422 stops the retries.
