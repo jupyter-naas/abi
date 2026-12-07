@@ -354,43 +354,6 @@ async def cursor_position(sid, data):
     )
 
 
-@sio.event
-async def join_admin_events(sid, data=None):
-    """Subscribe a connected client to the platform admin event stream.
-
-    Membership is the platform administrator's (``nexus:ManageSystem``, decided
-    by IAM on every join, so a role granted or taken away after the socket
-    connected counts; managed with PATCH /api/admin/users/{id}, bootstrapped from
-    config ``users``); anyone else receives an error and is not added to the
-    room. Once joined, the client receives every ``platform_event`` emitted by
-    the EventService relay.
-    """
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    async with sio.session(sid) as session:
-        user_id = session.get("user_id")
-
-    if not user_id or not await authz.allowed("ManageSystem", user=user_id):
-        logger.warning("[WS] admin events join denied sid=%s user=%s", sid, user_id)
-        return {"error": "superadmin required"}
-
-    await sio.enter_room(sid, ADMIN_EVENTS_ROOM)
-    logger.info("[WS] admin events join sid=%s user=%s room=%s", sid, user_id, ADMIN_EVENTS_ROOM)
-    return {"status": "joined", "room": ADMIN_EVENTS_ROOM}
-
-
-@sio.event
-async def leave_admin_events(sid, data=None):
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    await sio.leave_room(sid, ADMIN_EVENTS_ROOM)
-    return {"status": "left", "room": ADMIN_EVENTS_ROOM}
-
-
 def get_workspace_presence(workspace_id: str) -> list[str]:
     """Get list of users currently in a workspace."""
     return list(workspace_presence.get(workspace_id, set()))
