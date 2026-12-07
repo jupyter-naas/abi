@@ -5,8 +5,12 @@
 # reverse proxy (`reverse_proxy abi:9879`) and every client of `abi:9879` stay as
 # they are. Copy this file next to the stack's compose file, then:
 #
-#   ABI_API_WORKERS=2 docker compose -f docker-compose.yml -f compose.api-workers.yml up -d engine abi
+#   export ABI_API_IMAGE=$(docker inspect -f '{{.Config.Image}}' <project>-abi-1)
+#   ABI_API_WORKERS=2 docker compose -f docker-compose.yml -f compose.api-workers.yml \
+#     up -d --no-deps --pull never engine abi
 #
+# --no-deps --pull never: without them, `up` also recreates every dependency whose
+# image a `pull_policy: always` finds newer (the database, NATS, ...).
 # Needs Docker Compose 2.24 or later (`!reset`). Runbook: docs/perf/multi-worker-load.md.
 services:
   # The serving engine: the lease, the kernel services on NATS, the auth callout,
@@ -16,6 +20,10 @@ services:
     extends:
       file: docker-compose.yml     # the stack's compose file
       service: abi                 # same image, volumes (.env, .env.sidecar), env, networks
+    # The API's own image: extending a service that builds would otherwise build
+    # a second image, `<project>-engine`, from the same Dockerfile.
+    image: ${ABI_API_IMAGE:?set ABI_API_IMAGE to the image of the API service}
+    pull_policy: never
     command: ["uv", "run", "--no-dev", "python", "-m", "naas_abi_core.apps.engine"]
     ports: !reset []               # nothing published: the API is the only entry
     environment:
@@ -37,6 +45,14 @@ services:
       ABI_API_WORKERS: ${ABI_API_WORKERS:-2}
       # Optional: the connections the pools may open in all, checked at start.
       ABI_DB_MAX_CONNECTIONS: ${ABI_DB_MAX_CONNECTIONS:-}
+      # Optional: IAM's store pool in each worker (empty: the configuration's,
+      # else 5 + 5 per worker). Runbook section 4.
+      ABI_IAM_POOL_SIZE: ${ABI_IAM_POOL_SIZE:-}
+      ABI_IAM_MAX_OVERFLOW: ${ABI_IAM_MAX_OVERFLOW:-}
+      # Nexus's pool in each worker: an empty value is refused, so uncomment to
+      # set it (else 5 + 5 per worker with several workers).
+      # DATABASE_POOL_SIZE: "5"
+      # DATABASE_MAX_OVERFLOW: "5"
     depends_on:
       engine:
         condition: service_healthy

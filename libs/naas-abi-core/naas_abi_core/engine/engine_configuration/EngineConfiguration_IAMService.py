@@ -7,6 +7,8 @@ services:
       adapter: sqlite              # sqlite | postgres | memory
       path: storage/iam/iam.sqlite
       # dsn: "{{ secret.IAM_POSTGRES_DSN }}"
+      # pool_size: 5               # postgres; ABI_IAM_POOL_SIZE wins (#1797)
+      # max_overflow: 10           # postgres; ABI_IAM_MAX_OVERFLOW wins (#1797)
     authorizer: policy             # policy (default) | allow_all (explicit opt-out; warns at boot)
     modules:
       auto_approve: false          # true only in the abi dev overlay
@@ -24,11 +26,37 @@ engine warns at every boot that runs with it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal, Self
 
 from naas_abi_core.services.iam.IAMPorts import IAMSecrets, IAMStore
 from naas_abi_core.services.iam.IAMService import IAMService
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# The IAM store's pool from the environment, winning over ``pool_size`` /
+# ``max_overflow`` (#1797): what a Compose override sets per service, without a
+# configuration file of its own. Empty: not set.
+POOL_SIZE_ENV = "ABI_IAM_POOL_SIZE"
+MAX_OVERFLOW_ENV = "ABI_IAM_MAX_OVERFLOW"
+
+
+def _pool_setting(
+    environ: Mapping[str, str], name: str, low: int, high: int
+) -> int | None:
+    """``name`` from ``environ`` as an int in [low, high]; None when unset or empty.
+    Anything else is refused: a pool must not silently fall back to a default."""
+    value = environ.get(name, "").strip()
+    if not value:
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        number = low - 1
+    if not low <= number <= high:
+        raise ValueError(
+            f"{name} must be an integer from {low} to {high}, got {value!r}"
+        )
+    return number
 
 
 class IAMStoreConfiguration(BaseModel):
@@ -55,19 +83,29 @@ class IAMStoreConfiguration(BaseModel):
             raise ValueError("services.iam.store: the postgres adapter needs a dsn")
         return self
 
-    def pool_limits(self, workers: int) -> tuple[int, int]:
+    def pool_limits(
+        self, workers: int, environ: Mapping[str, str] | None = None
+    ) -> tuple[int, int]:
         """The PostgreSQL pool's size and overflow in one process of ``workers``
-        API workers: what is set explicitly, else per worker (#1797)."""
+        API workers: what is set explicitly, else per worker (#1797).
+
+        With ``environ`` (the process's own), ``ABI_IAM_POOL_SIZE`` and
+        ``ABI_IAM_MAX_OVERFLOW`` win over the configuration and count as set."""
         from naas_abi_core.engine.api_workers import per_process_pool
         from naas_abi_core.engine.pool_budget import SQLALCHEMY_DEFAULT_OVERFLOW
 
+        size: int | None = None
+        overflow = self.max_overflow
+        if environ is not None:
+            size = _pool_setting(environ, POOL_SIZE_ENV, 1, 50)
+            from_env = _pool_setting(environ, MAX_OVERFLOW_ENV, 0, 100)
+            if from_env is not None:
+                overflow = from_env
         return per_process_pool(
-            self.pool_size,
-            SQLALCHEMY_DEFAULT_OVERFLOW
-            if self.max_overflow is None
-            else self.max_overflow,
-            size_set="pool_size" in self.model_fields_set,
-            overflow_set=self.max_overflow is not None,
+            self.pool_size if size is None else size,
+            SQLALCHEMY_DEFAULT_OVERFLOW if overflow is None else overflow,
+            size_set=size is not None or "pool_size" in self.model_fields_set,
+            overflow_set=overflow is not None,
             workers=workers,
         )
 
@@ -87,7 +125,9 @@ class IAMStoreConfiguration(BaseModel):
             )
 
             assert self.dsn is not None
-            pool_size, max_overflow = self.pool_limits(current_api_workers(os.environ))
+            pool_size, max_overflow = self.pool_limits(
+                current_api_workers(os.environ), os.environ
+            )
             return IAMStorePostgreSQL(
                 self.dsn,
                 self.schema_name,

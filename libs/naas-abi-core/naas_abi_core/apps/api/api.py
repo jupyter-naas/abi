@@ -646,6 +646,7 @@ def _report_database_pools() -> None:
             runtime_engine.configuration.services,
             mode=_process_mode(),
             workers=workers,
+            environ=os.environ,
         )
         for module in runtime_engine.modules.values():
             shares.extend(module.database_pools(workers))

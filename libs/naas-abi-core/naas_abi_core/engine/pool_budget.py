@@ -76,24 +76,31 @@ def _psycopg_share(name: str, adapter_configuration: Any) -> PoolShare | None:
 
 
 def kernel_pool_shares(
-    services_configuration: Any, *, mode: str, workers: int
+    services_configuration: Any,
+    *,
+    mode: str,
+    workers: int,
+    environ: Mapping[str, str] | None = None,
 ) -> list[PoolShare]:
     """The kernel services' PostgreSQL pools, from ``services:``.
 
     ``mode``/``workers`` are those of the API: in ``api`` the API workers hold
     IAM's store in process (and the engine one more); the document and event
-    stores are the engine's alone, the API reaches them over NATS.
+    stores are the engine's alone, the API reaches them over NATS. ``environ``
+    is the API process's: its ``ABI_IAM_*`` pool settings count for the API
+    workers (and the single process of ``all``); the engine's share is read
+    from the configuration, the engine's environment being its own.
     """
     shares: list[PoolShare] = []
     iam = getattr(getattr(services_configuration, "iam", None), "store", None)
     if iam is not None and getattr(iam, "adapter", None) == "postgres":
         if mode == "api":
-            size, overflow = iam.pool_limits(workers)
+            size, overflow = iam.pool_limits(workers, environ)
             shares.append(PoolShare("IAM store (API workers)", size, overflow, workers))
             size, overflow = iam.pool_limits(1)
             shares.append(PoolShare("IAM store (engine)", size, overflow, 1))
         else:
-            size, overflow = iam.pool_limits(1)
+            size, overflow = iam.pool_limits(1, environ)
             shares.append(PoolShare("IAM store", size, overflow, 1))
     document = getattr(services_configuration, "document", None)
     share = _psycopg_share(

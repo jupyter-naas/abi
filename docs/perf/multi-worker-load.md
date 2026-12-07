@@ -52,6 +52,13 @@ Check each item. The API refuses to start when one is missing, with a message th
   `proxy_set_header Connection "upgrade"` on the API's location (see the Nexus
   `docs/DEPLOYMENT.md`). No sticky sessions are needed.
 - **Docker Compose 2.24 or later** (the override uses `!reset`): `docker compose version`.
+- **Every `up` of this runbook passes `--no-deps --pull never`.** Without them, Compose also
+  recreates the dependencies of `engine` and `abi` (the database, NATS, the vector store, the
+  cache...) as soon as a `pull_policy: always` finds a newer image for one of them. On a stack
+  that serves anything else, that is an outage of the database.
+- **`ABI_API_IMAGE` names the API's image**, which the `engine` service reuses (it would
+  otherwise build a second image from the same Dockerfile):
+  `export ABI_API_IMAGE=$(docker inspect -f '{{.Config.Image}}' <project>-abi-1)`.
 - **PostgreSQL has room for the pools** (section 4): `docker compose exec postgres psql -U
   "$POSTGRES_USER" -Atc 'show max_connections'`.
 
@@ -62,7 +69,8 @@ Check each item. The API refuses to start when one is missing, with a message th
 | `ABI_PROCESS_MODE` | environment (wins), `api.process_mode` | `all` | `engine` for the engine, `api` for the API apart |
 | `ABI_API_WORKERS` | environment (wins), `api.workers` | `1` | Worker processes of the API. More than 1 needs `ABI_PROCESS_MODE=api`, and no auto-reload |
 | `ABI_DB_MAX_CONNECTIONS` | environment | unset | The connections the pools may open in all. Above it, a warning at start |
-| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | environment or `.env` (Nexus) | 10 / 20 in one worker; 5 / 5 each with several | Nexus's pool, per worker. A value set explicitly is kept for every worker |
+| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | environment or `.env` (Nexus) | 10 / 20 in one worker; 5 / 5 each with several | Nexus's pool, per worker. A value set explicitly is kept for every worker. An empty value is refused: the override has them commented out |
+| `ABI_IAM_POOL_SIZE` / `ABI_IAM_MAX_OVERFLOW` | environment (wins; empty is unset) | – | IAM's store pool in the process that reads them, explicit for every worker |
 | `services.iam.store.pool_size` / `max_overflow` | `config.yaml` | 5 / 10 in one worker; 5 / 5 each with several | IAM's store pool, per process |
 | `services.document.document_adapter.config.pool_max_size`, `services.event.event_adapter.config.pool_max_size` | `config.yaml` | 10 | The engine's document and event stores (engine process only) |
 
@@ -89,9 +97,13 @@ With the defaults, without the document and event stores:
 
 Add 10 for each store on PostgreSQL, and what other clients hold (the identity provider,
 Dagster, `psql` sessions). PostgreSQL's default `max_connections` is 100, so **4 workers with
-both stores on PostgreSQL (115) do not fit by default**. Either raise `max_connections` (for
-example `command: postgres -c max_connections=200` on the `postgres` service), or lower the
-overflow (`DATABASE_MAX_OVERFLOW=0`: 4 workers then hold 20 for Nexus).
+both stores on PostgreSQL (115) do not fit by default**. **Raise `max_connections`** (for
+example `command: postgres -c max_connections=200` on the `postgres` service).
+
+Lowering the overflow instead (`DATABASE_MAX_OVERFLOW=0`: 4 workers then hold 20 for Nexus)
+fits the budget but starves the workers under load: measured at 150 users (#1797), each worker
+waited on its 5 connections (`QueuePool limit of size 5 overflow 0 reached, connection timed
+out`) and errors rose from 1.3 % (2 workers, default pools) to 11.7 %.
 
 These are ceilings: the pools open lazily and reach them only under a burst. Each API worker
 logs the total at start:
@@ -111,16 +123,22 @@ has another name, change `extends.file` in the override.
 
 ```bash
 cp <abi checkout>/docs/perf/compose.api-workers.yml .
+# List every compose file the stack starts with (an auto-loaded docker-compose.override.yml
+# included), then this override last.
 alias dc='docker compose -f docker-compose.yml -f compose.api-workers.yml'
+export ABI_API_IMAGE=$(docker inspect -f '{{.Config.Image}}' <project>-abi-1)
 dc config --quiet && echo "override OK"
+dc up -d --dry-run --no-deps --pull never engine abi   # must touch engine and abi only
 
 # 1 worker first. Stop the single process before the engine starts: two serving engines
 # would wait on the same lease.
 docker compose stop abi
-ABI_API_WORKERS=1 dc up -d engine abi
+ABI_API_WORKERS=1 dc up -d --wait --no-deps --pull never engine abi
 dc ps engine abi                       # both "healthy" after a minute or two
 dc logs abi | grep -E 'workers on|PostgreSQL pools|Engine role is api'
 curl -fsS https://<api host>/readyz    # {"status":"ready","mode":"api"} through the proxy
+# A proxy with an active health check (Caddy's health_uri) reports the API down until its
+# next passes: about 30 s after each recreation with 2 passes every 15 s.
 ```
 
 With 1 worker the API serves as before, on the engine apart. With 2 or more, the logs show
@@ -135,8 +153,8 @@ container. Read `dc logs abi` for the reason.
 To change the number of workers:
 
 ```bash
-ABI_API_WORKERS=2 dc up -d abi         # recreates the API only; the engine stays
-ABI_API_WORKERS=4 dc up -d abi
+ABI_API_WORKERS=2 dc up -d --wait --no-deps --pull never abi   # the API only; the engine stays
+ABI_API_WORKERS=4 dc up -d --wait --no-deps --pull never abi
 ```
 
 ## 6. Measure at 1, 2 and 4 workers
@@ -157,7 +175,7 @@ export NEXUS_PERF_ALLOW_LOAD=1
 uv run nexus_perf.py signin            # once
 
 for n in 1 2 4; do
-  (cd <stack dir> && ABI_API_WORKERS=$n docker compose -f docker-compose.yml -f compose.api-workers.yml up -d --wait abi)
+  (cd <stack dir> && ABI_API_WORKERS=$n docker compose -f docker-compose.yml -f compose.api-workers.yml up -d --wait --no-deps --pull never abi)
   sleep 60                             # caches warm, the boot section done in every worker
   NEXUS_PERF_OUT=results/workers-$n uv run nexus_perf.py load --users 150 --duration 300 --ramp-up 60
 done
@@ -202,5 +220,13 @@ Stop the engine first: the single process takes the lease the engine held.
 ```bash
 dc stop abi engine
 dc rm -f engine
-docker compose up -d abi               # the stack's own file: one process, mode all
+docker compose up -d --wait --no-deps --pull never abi   # the stack's own files: one process, mode all
 ```
+
+## 9. Measured (2026-12-07)
+
+The 150-user load of section 6 on a single node (#1797): one process 14.9 rps and 10.55 %
+errors; engine apart with 1 worker 23.0 rps and 2.22 %; 2 workers 23.3 rps and 1.26 %; 4 workers
+with `DATABASE_MAX_OVERFLOW=0` 16.9 rps and 11.7 %. The API stayed under one core: the engine is
+the ceiling (the activity log of every request, the agents list's discovery reads, IAM store
+reads), followed up in #1817, #1818 and #1819. Details: the #1797 comments.

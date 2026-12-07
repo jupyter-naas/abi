@@ -90,6 +90,57 @@ class TestIAMStorePool:
         assert (seen["pool_size"], seen["max_overflow"]) == (5, 10)
 
 
+class TestIAMStorePoolFromTheEnvironment:
+    def test_the_environment_wins_and_counts_as_set(self):
+        store = IAMStoreConfiguration(pool_size=8, max_overflow=2)
+        environ = {"ABI_IAM_POOL_SIZE": "3", "ABI_IAM_MAX_OVERFLOW": "0"}
+        assert store.pool_limits(1, environ) == (3, 0)
+        # Set explicitly: kept for each of several workers.
+        assert IAMStoreConfiguration().pool_limits(4, environ) == (3, 0)
+
+    def test_empty_or_missing_values_are_not_set(self):
+        environ = {"ABI_IAM_POOL_SIZE": "", "ABI_IAM_MAX_OVERFLOW": " "}
+        assert IAMStoreConfiguration().pool_limits(1, environ) == (5, 10)
+        assert IAMStoreConfiguration().pool_limits(4, {}) == (5, 5)
+
+    def test_only_one_of_the_two(self):
+        assert IAMStoreConfiguration().pool_limits(
+            4, {"ABI_IAM_MAX_OVERFLOW": "1"}
+        ) == (5, 1)
+
+    def test_without_environ_the_configuration_alone_counts(self):
+        assert IAMStoreConfiguration(max_overflow=2).pool_limits(1) == (5, 2)
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("ABI_IAM_POOL_SIZE", "0"),
+            ("ABI_IAM_POOL_SIZE", "51"),
+            ("ABI_IAM_POOL_SIZE", "five"),
+            ("ABI_IAM_MAX_OVERFLOW", "-1"),
+            ("ABI_IAM_MAX_OVERFLOW", "101"),
+        ],
+    )
+    def test_a_bad_value_is_refused_and_named(self, name, value):
+        with pytest.raises(ValueError, match=name):
+            IAMStoreConfiguration().pool_limits(1, {name: value})
+
+    def test_the_store_is_built_with_the_environment(self, monkeypatch):
+        seen: dict = {}
+
+        class Store:
+            def __init__(self, dsn, schema, **options):
+                seen.update(options)
+
+        import naas_abi_core.services.iam.adapters.secondary.IAMStorePostgreSQL as module
+
+        monkeypatch.setattr(module, "IAMStorePostgreSQL", Store)
+        monkeypatch.setenv("ABI_API_WORKERS", "4")
+        monkeypatch.setenv("ABI_IAM_MAX_OVERFLOW", "0")
+        IAMStoreConfiguration(adapter="postgres", dsn="postgresql://x/y").load()
+        assert (seen["pool_size"], seen["max_overflow"]) == (5, 0)
+
+
 class TestKernelShares:
     def test_sqlite_stores_open_no_postgres_pool(self):
         assert kernel_pool_shares(_services(""), mode="all", workers=1) == []
@@ -111,6 +162,16 @@ class TestKernelShares:
             PoolShare("event store", 10, 0, 1),
         ]
         assert sum(share.connections for share in shares) == 40 + 15 + 8 + 10
+
+    def test_the_api_environment_sizes_the_workers_not_the_engine(self):
+        environ = {"ABI_IAM_MAX_OVERFLOW": "0"}
+        shares = kernel_pool_shares(
+            _services(POSTGRES), mode="api", workers=4, environ=environ
+        )
+        assert shares[:2] == [
+            PoolShare("IAM store (API workers)", 5, 0, 4),
+            PoolShare("IAM store (engine)", 5, 10, 1),
+        ]
 
 
 class TestBudget:
