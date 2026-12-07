@@ -465,8 +465,8 @@ async def add_schedule_file(
     has already gets a number."""
     stored = await _schedule(service, user, schedule_id)
     # ``UpdateSchedule`` before a byte is read: a caller who may only read the schedule
-    # gets a 403, not a 25 MB upload refused at its end. A ``Work`` without this check
-    # (a NATS client) refuses in ``add_schedule_file``.
+    # gets a 403, not a 25 MB upload refused at its end. The service and its NATS client
+    # both have it; a ``Work`` without it refuses in ``add_schedule_file``.
     check = getattr(service, "check_add_schedule_file", None)
     if check is not None:
         await _call(check, schedule_id)
