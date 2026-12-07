@@ -235,6 +235,49 @@ def test_pb_to_query_result_reconstructs_select_with_typed_bindings():
     assert row.label == rdflib.Literal("bonjour", lang="fr")
 
 
+def test_pb_to_query_result_decodes_rows_as_from_n3_does():
+    """Terms decoded once per distinct value, shared by rows, equal to from_n3's (#1849)."""
+    from naas_abi_core.services.triple_store.adapters.triple_store_n3_terms_test import (
+        assert_same,
+    )
+    from rdflib.util import from_n3
+
+    terms = [
+        URIRef("http://x/s"),
+        rdflib.Literal("Sales"),
+        rdflib.Literal('say "hi"', lang="en"),
+        rdflib.Literal("multi\nline"),
+        rdflib.Literal(42),
+        rdflib.Literal("2026-12-07", datatype=rdflib.XSD.date),
+        rdflib.BNode("b0"),
+    ]
+    rows = []
+    for n in range(60):
+        bindings = {"s": terms[n % len(terms)].n3(), "role": '"admin"'}
+        if n % 3:
+            bindings["o"] = terms[(n * 5) % len(terms)].n3()
+        rows.append(triple_store_pb2.Row(bindings=bindings))
+    pb = triple_store_pb2.QueryResult(
+        result_type="SELECT",
+        select=triple_store_pb2.SelectResult(vars=["s", "o", "role"], rows=rows),
+    )
+
+    result = _client_module._pb_to_query_result(pb)
+
+    assert result.vars == [
+        rdflib.Variable("s"),
+        rdflib.Variable("o"),
+        rdflib.Variable("role"),
+    ]
+    assert len(result.bindings) == len(rows)
+    for decoded, row in zip(result.bindings, rows):
+        assert {str(name) for name in decoded} == set(row.bindings)
+        for name, value in row.bindings.items():
+            assert_same(decoded[rdflib.Variable(name)], from_n3(value), value)
+    roles = {id(decoded[rdflib.Variable("role")]) for decoded in result.bindings}
+    assert len(roles) == 1  # one decode for a repeated value
+
+
 def test_pb_to_query_result_reconstructs_ask():
     pb = triple_store_pb2.QueryResult(result_type="ASK", ask_answer=True)
     result = _client_module._pb_to_query_result(pb)
