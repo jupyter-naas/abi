@@ -24,6 +24,17 @@ PASTES_FOLDER = ".pastes"
 FILE_CHUNK_BYTES = 512 * 1024
 # The defaults of the engine configuration.
 DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024
+
+
+def max_file_bytes_of(sessions: object) -> int:
+    """The ``max_file_bytes`` of an ``AgentSessions`` (the service or its NATS
+    client), else the default: a facade without the attribute has the default."""
+    limit = getattr(sessions, "max_file_bytes", None)
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+        return limit
+    return DEFAULT_MAX_FILE_BYTES
+
+
 DEFAULT_MAX_PROMPT_FILES = 10
 
 FILE_ID_HEX = 12

@@ -102,8 +102,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 )
 from naas_abi_core.services.agent_session.MachinePorts import MachineNotFoundError
 from naas_abi_core.services.agent_session.paste_files import (
-    DEFAULT_MAX_FILE_BYTES,
     FILE_CHUNK_BYTES,
+    max_file_bytes_of,
 )
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
@@ -492,7 +492,7 @@ async def add_file(
     for a next prompt. Every state but ``closed`` and ``failed``: on ``stopped``,
     no agent starts."""
     await _session(service, user, session_id)
-    limit = int(getattr(service, "max_file_bytes", DEFAULT_MAX_FILE_BYTES))
+    limit = max_file_bytes_of(service)
     source = file.file
     size = file.size
     if size is None:  # a parser that did not count it: count it here

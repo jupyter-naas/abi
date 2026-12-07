@@ -110,8 +110,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 )
 from naas_abi_core.services.agent_session.MachinePorts import NodeFacts
 from naas_abi_core.services.agent_session.paste_files import (
-    DEFAULT_MAX_FILE_BYTES,
     FILE_CHUNK_BYTES,
+    max_file_bytes_of,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import spec_from_input
 from naas_abi_core.services.agent_session.ProfileService import workspace_of
@@ -304,9 +304,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             chunk_bytes=1024 * 1024,
             max_sessions=FOLLOW_MAX_SESSIONS,
             max_caller_sessions=FOLLOW_MAX_CALLER_SESSIONS,
-            max_upload_bytes=getattr(
-                sessions, "max_file_bytes", DEFAULT_MAX_FILE_BYTES
-            ),
+            max_upload_bytes=max_file_bytes_of(sessions),
             error_mapper=_transfer_error,
         )
         self._calls: dict[str, tuple[Any, Any, Callable[[Any], Any]]] = {

@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
 from naas_abi_core.services.agent_session.paste_files import (
+    DEFAULT_MAX_FILE_BYTES,
     clean_name,
     content_type_ok,
     file_uri,
     link_in_folder,
+    max_file_bytes_of,
     new_file_id,
     resource_link,
 )
@@ -83,7 +87,18 @@ def test_a_link_is_kept_only_in_its_folder():
 
 
 def test_a_folder_with_a_character_to_escape():
-    assert file_uri("/tmp/a b/.pastes") == "file:///tmp/a%20b/.pastes"
-    link = resource_link("/tmp/a b/.pastes/0123456789ab/x.txt", "x.txt", None, 1)
+    assert file_uri("/srv/a b/.pastes") == "file:///srv/a%20b/.pastes"
+    link = resource_link("/srv/a b/.pastes/0123456789ab/x.txt", "x.txt", None, 1)
     assert "mimeType" not in link
-    assert link_in_folder(link, "/tmp/a b/.pastes", 10) == link
+    assert link_in_folder(link, "/srv/a b/.pastes", 10) == link
+
+
+def test_the_file_limit_of_a_service():
+    assert max_file_bytes_of(SimpleNamespace(max_file_bytes=1024)) == 1024
+    for odd in (
+        SimpleNamespace(),
+        SimpleNamespace(max_file_bytes=True),
+        SimpleNamespace(max_file_bytes=0),
+        MagicMock(),
+    ):
+        assert max_file_bytes_of(odd) == DEFAULT_MAX_FILE_BYTES
