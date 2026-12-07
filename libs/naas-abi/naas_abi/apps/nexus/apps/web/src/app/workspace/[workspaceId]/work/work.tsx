@@ -9,7 +9,7 @@
  * On a phone, `/work` with no query is the Work list (`workspace-layout.tsx`); with a query it
  * is this page.
  */
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Kanban } from 'lucide-react';
@@ -22,6 +22,8 @@ import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { useBoard } from '@/components/work/use-board';
 import { useShortcuts } from '@/components/work/work-shortcuts';
 import { moveRowFocus } from '@/components/work/row-focus';
+import { BoardSidePanel } from '@/components/work/task-panel/board-side-panel';
+import { rememberBoardOrder } from '@/lib/work/board-order';
 import { useAuthStore } from '@/stores/auth';
 import {
   columnOf,
@@ -31,7 +33,7 @@ import {
   workflowIndex,
   workflowOfTask,
 } from '@/lib/work/board-model';
-import { workTaskPath } from './lib/work-route';
+import { workPath } from './lib/work-route';
 import './work.css';
 
 export default function WorkBoardRoute() {
@@ -57,6 +59,13 @@ export default function WorkBoardRoute() {
     [board.tasks, me, workflowOf, query.project, query.mine, query.needs, query.hideDone, query.archived, query.q],
   );
 
+  // The board's visible order: the task panel's `[` and `]` (here and at full size).
+  const order = useMemo(() => tasks.map((task) => task.id), [tasks]);
+  const workspaceId = shared?.workspaceId ?? null;
+  useEffect(() => {
+    if (workspaceId && !board.loading) rememberBoardOrder(workspaceId, order);
+  }, [board.loading, order, workspaceId]);
+
   useShortcuts([
     { keys: ['j'], label: 'Next task', group: 'Board', run: () => moveRowFocus(list.current, 1, document.activeElement) },
     { keys: ['k'], label: 'Previous task', group: 'Board', run: () => moveRowFocus(list.current, -1, document.activeElement) },
@@ -74,40 +83,44 @@ export default function WorkBoardRoute() {
         badge={board.loading ? undefined : `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}`}
         description={query.archived ? 'Archived tasks' : undefined}
       />
-      <div className="work-page-body">
-        {board.error && <Notice tone="error">{board.error}</Notice>}
-        {board.loading && !board.error && <Loading label="Loading the board…" />}
-        {!board.loading && !board.error && tasks.length === 0 && (
-          <EmptyState
-            framed
-            icon={<Kanban size={28} aria-hidden="true" />}
-            title={board.tasks.size === 0 ? 'No task yet' : 'No task matches the filters'}
-            description={board.tasks.size === 0 ? 'A task starts in its workflow’s first column.' : undefined}
-          />
-        )}
-        {tasks.length > 0 && (
-          <ul ref={list} className="work-board-list" aria-label="Tasks">
-            {tasks.map((task) => {
-              const definition = workflowOf(task)?.definition;
-              const waits = needsYou(task, definition);
-              return (
-                <li key={task.id}>
-                  <Link
-                    href={workTaskPath(shared.workspaceId, task.id)}
-                    className="work-board-row"
-                    data-work-row=""
-                    data-task-id={task.id}
-                  >
-                    <span className="work-board-row-id">#{task.id}</span>
-                    <span className="work-board-row-title">{task.title}</span>
-                    {waits && <span className="work-board-row-waits">{waits.text}</span>}
-                    <span className="work-board-row-stage">{columnOf(definition, task.stage)?.label ?? task.stage}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+      <div className="work-board-split">
+        <div className="work-page-body">
+          {board.error && <Notice tone="error">{board.error}</Notice>}
+          {board.loading && !board.error && <Loading label="Loading the board…" />}
+          {!board.loading && !board.error && tasks.length === 0 && (
+            <EmptyState
+              framed
+              icon={<Kanban size={28} aria-hidden="true" />}
+              title={board.tasks.size === 0 ? 'No task yet' : 'No task matches the filters'}
+              description={board.tasks.size === 0 ? 'A task starts in its workflow’s first column.' : undefined}
+            />
+          )}
+          {tasks.length > 0 && (
+            <ul ref={list} className="work-board-list" aria-label="Tasks">
+              {tasks.map((task) => {
+                const definition = workflowOf(task)?.definition;
+                const waits = needsYou(task, definition);
+                return (
+                  <li key={task.id}>
+                    <Link
+                      href={workPath(shared.workspaceId, { ...query, task: task.id, newTask: false })}
+                      scroll={false}
+                      className="work-board-row"
+                      data-work-row=""
+                      data-task-id={task.id}
+                    >
+                      <span className="work-board-row-id">#{task.id}</span>
+                      <span className="work-board-row-title">{task.title}</span>
+                      {waits && <span className="work-board-row-waits">{waits.text}</span>}
+                      <span className="work-board-row-stage">{columnOf(definition, task.stage)?.label ?? task.stage}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        <BoardSidePanel order={order} tasks={board.tasks} />
       </div>
     </div>
   );

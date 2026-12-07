@@ -1,0 +1,240 @@
+'use client';
+
+/**
+ * The task panel: the whole task and its runs, and the actions the caller may do on it. One
+ * component in two sizes: `side` (the board's side panel, `?task=<n>`) and `full`
+ * (`/work/tasks/<n>`, and the phone's task screen, with back to the board).
+ *
+ * It reads the task with `GET /tasks/{id}` (the caller's `allowed` on it hides what they may
+ * not do; the API still decides each write, and a 403 shows as a notice), and reads it again
+ * when the workspace's changes name it. A draft being written stays through those reads.
+ *
+ * Keys (`over` the board's while it is open): `e` edit the description, `m` Move to…, `[` and
+ * `]` the previous and next task of the board's order, Esc back to the board.
+ */
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { FileQuestion } from 'lucide-react';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Notice } from '@/components/ui/notice';
+import { Loading } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
+import { useShortcuts } from '@/components/work/work-shortcuts';
+import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-work';
+import { authFetch } from '@/stores/auth';
+import { createAgentSessionsApi, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import { errorMessage, isWorkError } from '@/lib/work/api';
+import { mergeTask, workflowIndex, workflowOfTask, type TaskMap } from '@/lib/work/board-model';
+import { columnOrder, neighbours, readBoardOrder } from '@/lib/work/board-order';
+import { may, type Task } from '@/lib/work/types';
+import { TaskComesAfter } from './task-comes-after';
+import { TaskDescription } from './task-description';
+import { TaskFiles, type DownloadFetch } from './task-files';
+import { TaskHeader } from './task-header';
+import { TaskHistory } from './task-history';
+import { TaskNotes } from './task-notes';
+import { TaskRuns } from './task-runs';
+import { TaskSubtasks } from './task-subtasks';
+import { useTaskDetail } from './use-task-detail';
+import { useTextEdit } from './use-text-edit';
+import type { PanelState } from './panel-state';
+import './task-panel.css';
+
+export type TaskPanelSize = 'side' | 'full';
+
+export interface TaskPanelProps {
+  taskId: number;
+  size: TaskPanelSize;
+  /** Esc: close the side panel, or go back to the board. Also after the task is deleted. */
+  onClose: () => void;
+  /** Open another task in the same size (`[`, `]`, a subtask, a task it comes after). */
+  onOpen: (taskId: number) => void;
+  /** The board's visible order of task ids, when the board is open (the side panel). */
+  order?: readonly number[] | null;
+  /** The board's tasks, when the board is open: subtasks and "comes after" read them. */
+  tasks?: TaskMap | null;
+  /** For tests: the agent session API (owner check, a run's session view). */
+  sessionsApi?: AgentSessionsApi;
+  /** For tests: the fetch of a file's bytes. */
+  fetchFile?: DownloadFetch;
+}
+
+export function TaskPanel({ taskId, size, onClose, onOpen, order, tasks: boardTasks, sessionsApi, fetchFile }: TaskPanelProps) {
+  const shared = useWorkspaceWork();
+  const api = shared?.api ?? null;
+  const workspaceId = shared?.workspaceId ?? '';
+  const defaultSessions = useMemo(() => createAgentSessionsApi(authFetch), []);
+  const sessions = sessionsApi ?? defaultSessions;
+  const { detail, error, reload } = useTaskDetail(api, taskId);
+  const [written, setWritten] = useState<Task | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+
+  // The workspace's tasks, for subtasks and "comes after": the board's, else read once on demand.
+  const [lookup, setLookup] = useState<TaskMap | null>(null);
+  const [wanted, setWanted] = useState(false);
+  const [lookupReads, setLookupReads] = useState(0);
+  const needTasks = useCallback(() => setWanted(true), []);
+  useEffect(() => {
+    if (boardTasks || !wanted || !api || !workspaceId) return;
+    const controller = new AbortController();
+    api.board(workspaceId, {}, controller.signal).then(
+      (board) => {
+        if (!controller.signal.aborted) setLookup(new Map(board.tasks.map((t) => [t.id, t])));
+      },
+      () => {
+        // The panel's own read says what is wrong; the lookup only adds titles and columns.
+      },
+    );
+    return () => controller.abort();
+  }, [api, boardTasks, lookupReads, wanted, workspaceId]);
+  useWorkEvents((event) => {
+    if (event.type === 'sync' && wanted && !boardTasks) setLookupReads((n) => n + 1);
+  });
+  const tasks = boardTasks ?? lookup;
+
+  useEffect(() => {
+    setRefusal(null);
+    setWritten(null);
+    setMoveOpen(false);
+  }, [taskId]);
+
+  // The task as read, or as a write gave it back when that is newer (a write's answer has no `allowed`).
+  const read = detail?.task.id === taskId ? detail.task : null;
+  const task = read && written?.id === taskId ? mergeTask(read, written) : read;
+
+  const projects = shared?.projects;
+  const workflows = shared?.workflows;
+  const index = useMemo(() => workflowIndex(workflows ?? []), [workflows]);
+  const projectById = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p])), [projects]);
+  const definitionOf = useCallback((t: Task) => workflowOfTask(t, index, projectById)?.definition ?? null, [index, projectById]);
+  const definition = task ? definitionOf(task) : null;
+  const project = task ? projectById.get(task.project_id) ?? null : null;
+  const allowed = read?.allowed ?? null;
+
+  const report = useCallback(
+    (err: unknown, title: string) => {
+      if (isWorkError(err, 'forbidden')) {
+        setRefusal(`${title}: you may not do this. ${errorMessage(err)}`);
+        reload();
+      } else {
+        if (isWorkError(err, 'conflict') || isWorkError(err, 'not_found')) reload();
+        toast({ tone: 'error', title, detail: errorMessage(err) });
+      }
+    },
+    [reload],
+  );
+  const done = useCallback(() => {
+    setRefusal(null);
+    reload();
+  }, [reload]);
+  const onSaved = useCallback(
+    (saved: Task) => {
+      setWritten(saved);
+      done();
+    },
+    [done],
+  );
+
+  const title = useTextEdit(api, task, 'title', { onSaved, onError: (err) => report(err, 'The title was not saved') });
+  const description = useTextEdit(api, task, 'description', {
+    onSaved,
+    onError: (err) => report(err, 'The description was not saved'),
+  });
+
+  // `[` and `]`: the board's order; else the one it saved in this tab; else the project's.
+  const remembered = useMemo(() => (workspaceId ? readBoardOrder(workspaceId) : null), [workspaceId, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const projectOrder = useMemo(() => {
+    if (!tasks || !task) return null;
+    return columnOrder([...tasks.values()].filter((t) => t.project_id === task.project_id), definitionOf);
+  }, [definitionOf, task, tasks]);
+  const steps = useMemo(() => {
+    for (const list of [order ?? null, remembered, projectOrder]) {
+      if (list && list.includes(taskId)) return neighbours(list, taskId);
+    }
+    return { previous: null, next: null };
+  }, [order, projectOrder, remembered, taskId]);
+  const fromBoard = Boolean((order && order.includes(taskId)) || (remembered && remembered.includes(taskId)));
+  useEffect(() => {
+    if (!fromBoard && task) needTasks();
+  }, [fromBoard, needTasks, task]);
+
+  const canEdit = may(allowed, 'UpdateTask');
+  const canMove = may(allowed, 'MoveTask');
+  useShortcuts(
+    [
+      ...(canEdit
+        ? [{ keys: ['e'], label: 'Edit the description', group: 'Task', run: () => description.editing || description.start() }]
+        : []),
+      ...(canMove ? [{ keys: ['m'], label: 'Move to…', group: 'Task', run: () => setMoveOpen(true) }] : []),
+      { keys: ['['], label: 'Previous task', group: 'Task', run: () => steps.previous !== null && onOpen(steps.previous) },
+      { keys: [']'], label: 'Next task', group: 'Task', run: () => steps.next !== null && onOpen(steps.next) },
+      { keys: ['Escape'], label: size === 'side' ? 'Close the panel' : 'Back to the board', group: 'Task', run: onClose },
+    ],
+    { over: true },
+  );
+
+  if (!shared) return null;
+  const frame = (body: ReactNode) => (
+    <div className={`work-panel work-panel-${size}`} data-testid="work-task-panel" data-size={size}>
+      {body}
+    </div>
+  );
+  if (error?.gone) {
+    return frame(
+      <EmptyState
+        className="work-panel-gone"
+        icon={<FileQuestion size={28} aria-hidden="true" />}
+        title="This task is not here"
+        description="It was deleted, or you may not see it."
+      />,
+    );
+  }
+  if (!task || !detail) {
+    return frame(error ? <Notice tone="error">{error.text}</Notice> : <Loading label="Loading the task…" />);
+  }
+
+  const panel: PanelState = {
+    api: shared.api,
+    workspaceId,
+    task,
+    detail,
+    definition,
+    allowed,
+    tasks,
+    needTasks,
+    reload,
+    report,
+    done,
+    onOpen,
+  };
+
+  return frame(
+    <>
+      <TaskHeader
+        panel={panel}
+        size={size}
+        project={project}
+        title={title}
+        moveOpen={moveOpen}
+        onMoveOpen={setMoveOpen}
+        onClose={onClose}
+        onDeleted={onClose}
+      />
+      <div className="work-panel-body">
+        {error && <Notice tone="error">{error.text}</Notice>}
+        {refusal && (
+          <Notice tone="error" className="work-panel-notice">
+            {refusal}
+          </Notice>
+        )}
+        <TaskDescription panel={panel} edit={description} />
+        <TaskRuns panel={panel} sessionsApi={sessions} />
+        <TaskNotes panel={panel} />
+        <TaskFiles panel={panel} fetchFile={fetchFile} />
+        <TaskComesAfter panel={panel} definitionOf={definitionOf} />
+        <TaskSubtasks panel={panel} definitionOf={definitionOf} />
+        <TaskHistory panel={panel} />
+      </div>
+    </>,
+  );
+}

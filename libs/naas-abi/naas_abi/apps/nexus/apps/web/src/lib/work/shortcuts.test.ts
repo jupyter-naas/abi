@@ -161,6 +161,37 @@ describe('the registry', () => {
     expect(registry.list()).toEqual([]);
     expect(() => registry.register([{ keys: ['n'], label: 'Other', run: vi.fn() }])).not.toThrow();
   });
+
+  it("lets a layer's key act in place of the page's while it is registered", () => {
+    const registry = createShortcutRegistry();
+    const page = vi.fn();
+    const panel = vi.fn();
+    registry.register([
+      { keys: ['m'], label: 'Move the card', run: page },
+      { keys: ['j', 'ArrowDown'], label: 'Next card', run: vi.fn() },
+    ]);
+    const remove = registry.register([{ keys: ['m'], label: 'Move the task', run: panel }], { over: true });
+    registry.handle(press('m'));
+    expect(panel).toHaveBeenCalledOnce();
+    expect(page).not.toHaveBeenCalled();
+    // "?" lists the key that acts, once.
+    expect(registry.list().map((s) => s.label)).toEqual(['Next card', 'Move the task']);
+    // The page may register its key again meanwhile (a new render); two layers may not.
+    expect(() => registry.register([{ keys: ['m'], label: 'Move again', run: vi.fn() }])).toThrow(/Move the card/);
+    expect(() => registry.register([{ keys: ['m'], label: 'Other layer', run: vi.fn() }], { over: true })).toThrow(/Move the task/);
+    remove();
+    registry.handle(press('m'));
+    expect(page).toHaveBeenCalledOnce();
+    expect(registry.list().map((s) => s.label)).toEqual(['Move the card', 'Next card']);
+  });
+
+  it("keeps a layer's key out of fields too", () => {
+    const registry = createShortcutRegistry();
+    const panel = vi.fn();
+    registry.register([{ keys: ['e'], label: 'Edit', run: panel }], { over: true });
+    expect(registry.handle(press('e', {}, element('<textarea></textarea>')))).toBe(false);
+    expect(panel).not.toHaveBeenCalled();
+  });
 });
 
 describe('the "?" dialog', () => {

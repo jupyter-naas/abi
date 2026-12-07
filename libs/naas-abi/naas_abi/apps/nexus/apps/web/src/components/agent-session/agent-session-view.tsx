@@ -5,6 +5,9 @@
  * turns, live, and a composer. `readOnly` shows the same session with no write control (no
  * composer, no buttons on the cards, no Stop, no menu): a page that shows another person's
  * run uses it.
+ *
+ * `events` follows another stream of the session's events (a work run's), with no read of the
+ * session: the view is then read only, with the source's title.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -25,7 +28,7 @@ import { openRequests } from '@/lib/agent-sessions/reducer';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
-import { useAgentSession } from './use-agent-session';
+import { useAgentSession, type SessionEventSource } from './use-agent-session';
 import { SessionTimeline } from './session-timeline';
 import './agent-session.css';
 
@@ -67,6 +70,7 @@ export function AgentSessionView({
   profileName,
   listHref,
   onSessionChange,
+  events,
 }: {
   sessionId: string;
   api: AgentSessionsApi;
@@ -78,8 +82,11 @@ export function AgentSessionView({
   listHref?: string;
   /** The session as read, after each change of its state. */
   onSessionChange?: (session: AgentSession) => void;
+  /** Another stream of its events (a work run's): read only, and the session is not read. */
+  events?: SessionEventSource;
 }) {
-  const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange);
+  const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange, events);
+  const viewOnly = readOnly || events !== undefined;
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -247,24 +254,25 @@ export function AgentSessionView({
       </div>
     );
   }
-  if (!session)
+  if (!session && !events)
     return <Loading label={follow === 'reconnecting' ? 'The session could not be read. Trying again…' : 'Loading the session…'} />;
 
-  const profile = profileName?.(session.profile_id) || session.profile_id;
+  const profile = session ? profileName?.(session.profile_id) || session.profile_id : '';
+  const title = session ? session.title || profile : (events?.title ?? '');
+  const subtitle = session
+    ? `${profile}${session.repository ? ` · ${session.repository}${session.branch ? `@${session.branch}` : ''}` : ''}`
+    : (events?.subtitle ?? '');
   const open = openRequests(view);
   const composerOff = state !== null && COMPOSER_OFF.includes(state);
-  const canStop = !readOnly && state !== null && CAN_STOP.includes(state);
+  const canStop = !viewOnly && state !== null && CAN_STOP.includes(state);
   const ended = state !== null && ENDED.includes(state);
 
   return (
-    <div className="agent-session-view" data-state={state ?? undefined} data-read-only={readOnly ? '' : undefined}>
+    <div className="agent-session-view" data-state={state ?? undefined} data-read-only={viewOnly ? '' : undefined}>
       <header className="agent-session-header">
         <div className="agent-session-header-text">
-          <h1 className="agent-session-title">{session.title || profile}</h1>
-          <p className="agent-session-subtitle">
-            {profile}
-            {session.repository ? ` · ${session.repository}${session.branch ? `@${session.branch}` : ''}` : ''}
-          </p>
+          <h1 className="agent-session-title">{title}</h1>
+          {subtitle && <p className="agent-session-subtitle">{subtitle}</p>}
         </div>
         <div className="agent-session-header-actions">
           {view.usage.context && <UsageMeter used={view.usage.context.used} size={view.usage.context.size} cost={view.usage.cost} />}
@@ -285,7 +293,7 @@ export function AgentSessionView({
               Stop
             </Button>
           )}
-          {!readOnly && (
+          {!viewOnly && (
             <Menu
               align="end"
               items={menu}
@@ -305,7 +313,7 @@ export function AgentSessionView({
           {view.turns.length === 0 && state === 'starting' && (
             <p className="agent-session-status-line">The agent starts…</p>
           )}
-          <SessionTimeline view={view} readOnly={readOnly} currentUserId={currentUserId} onAnswer={sendAnswer} />
+          <SessionTimeline view={view} readOnly={viewOnly} currentUserId={currentUserId} onAnswer={sendAnswer} />
         </div>
       </div>
       {newBelow && (
@@ -316,7 +324,7 @@ export function AgentSessionView({
         </div>
       )}
 
-      {!readOnly && (
+      {!viewOnly && (
         <footer className="agent-session-footer">
           {ended ? (
             <Notice tone={state === 'failed' ? 'error' : 'info'}>

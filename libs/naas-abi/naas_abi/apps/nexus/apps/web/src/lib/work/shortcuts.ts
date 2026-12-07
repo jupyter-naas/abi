@@ -10,6 +10,10 @@
  * - for ⌘P / Ctrl+P (Quick open), which no page may take: `register` refuses it;
  * - for any other ⌘/Ctrl, Alt or browser combination that no shortcut names: the browser keeps it.
  *
+ * A layer on top of a page (the board's side panel) registers its keys with `over`: while it
+ * is mounted, each of its keys acts in place of the page's same key, and the "?" dialog lists
+ * only the one that acts. Two layers may not take the same key.
+ *
  * Key names are `KeyboardEvent.key` values (`j`, `ArrowDown`, `Enter`, `Escape`, `?`, `/`,
  * `[`), with `Shift+`, `Alt+` and `Mod+` (⌘ on a Mac, Ctrl elsewhere) in front. A letter is
  * written lower case: `Shift+n` is the capital. A symbol (`?`, `/`, `[`) matches whatever
@@ -104,27 +108,37 @@ export function overlayOpen(root: Pick<Document, 'querySelector'> | null | undef
   return Boolean(root?.querySelector(OVERLAY_SELECTOR));
 }
 
+export interface RegisterOptions {
+  /** A layer on top of the page: its keys act in place of the page's same keys while registered. */
+  over?: boolean;
+}
+
 export interface ShortcutRegistry {
-  /** Add shortcuts; returns their removal. Throws for a reserved key or a key taken twice. */
-  register(shortcuts: Shortcut[]): () => void;
+  /**
+   * Add shortcuts; returns their removal. Throws for a reserved key or a key taken twice (at the
+   * same level: a page's key and a layer's key `over` it may be the same).
+   */
+  register(shortcuts: Shortcut[], options?: RegisterOptions): () => void;
   /**
    * Run the shortcut of `event`, if any may run now. Returns whether one ran (then the
    * event's default is prevented).
    */
   handle(event: KeyboardEvent, root?: Pick<Document, 'querySelector'> | null): boolean;
-  /** The shortcuts now registered, in their order: what the "?" dialog lists. */
+  /** The shortcuts that act now, in their order: what the "?" dialog lists (one a layer hides is left out). */
   list(): Shortcut[];
   /** Called after each register and removal. Returns the unsubscribe. */
   subscribe(listener: () => void): () => void;
 }
 
 export function createShortcutRegistry(): ShortcutRegistry {
-  const entries: { shortcut: Shortcut; specs: KeySpec[] }[] = [];
+  const entries: { shortcut: Shortcut; specs: KeySpec[]; over: boolean }[] = [];
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((listener) => listener());
+  const layered = (spec: KeySpec) => entries.some((entry) => entry.over && entry.specs.some((other) => sameSpec(other, spec)));
 
   return {
-    register(shortcuts) {
+    register(shortcuts, options = {}) {
+      const over = options.over ?? false;
       const added = shortcuts.map((shortcut) => {
         const specs = shortcut.keys.map(parseKey);
         for (const spec of specs) {
@@ -134,10 +148,10 @@ export function createShortcutRegistry(): ShortcutRegistry {
           if (shortcut.inFields && !spec.mod) {
             throw new Error(`${shortcut.label}: only a ⌘/Ctrl combination may act in a field`);
           }
-          const taken = entries.find((entry) => entry.specs.some((other) => sameSpec(other, spec)));
+          const taken = entries.find((entry) => entry.over === over && entry.specs.some((other) => sameSpec(other, spec)));
           if (taken) throw new Error(`${shortcut.label}: its key is ${taken.shortcut.label}'s`);
         }
-        return { shortcut, specs };
+        return { shortcut, specs, over };
       });
       entries.push(...added);
       changed();
@@ -153,18 +167,19 @@ export function createShortcutRegistry(): ShortcutRegistry {
       if (event.defaultPrevented || event.isComposing) return false;
       if (isReservedKey(event)) return false;
       if (overlayOpen(root)) return false;
-      const typing = isTypingTarget(event.target);
-      for (const { shortcut, specs } of entries) {
-        if (!specs.some((spec) => keyMatches(spec, event))) continue;
-        if (typing && !shortcut.inFields) return false;
-        event.preventDefault();
-        shortcut.run(event);
-        return true;
-      }
-      return false;
+      const matching = entries.filter((entry) => entry.specs.some((spec) => keyMatches(spec, event)));
+      // A layer's key acts in place of the page's.
+      const found = matching.find((entry) => entry.over) ?? matching[0];
+      if (!found) return false;
+      if (isTypingTarget(event.target) && !found.shortcut.inFields) return false;
+      event.preventDefault();
+      found.shortcut.run(event);
+      return true;
     },
     list() {
-      return entries.map((entry) => entry.shortcut);
+      return entries
+        .filter((entry) => entry.over || !entry.specs.every(layered))
+        .map((entry) => entry.shortcut);
     },
     subscribe(listener) {
       listeners.add(listener);

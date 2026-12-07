@@ -1,22 +1,6 @@
-/* A task at full size. The page frame (.work-page) is in ../../work.css. */
+/* A task at full size. The page frame (.work-page) is in ../../work.css; the panel's own
+   styles are in components/work/task-panel/task-panel.css. */
 
 .work-task-gone {
   flex: 1;
-}
-
-.work-task-description {
-  max-width: 760px;
-}
-
-.work-task-text {
-  font-size: var(--font-size-sm);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--foreground-hex);
-}
-
-.work-task-none {
-  font-size: var(--font-size-sm);
-  color: var(--muted-foreground-hex);
 }

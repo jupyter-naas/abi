@@ -96,3 +96,37 @@
     flex-wrap: wrap;
   }
 }
+
+/* The board and the task's side panel (?task=<n>), side by side. */
+.work-board-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.work-board-split > .work-page-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-board-aside {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 45%);
+  min-width: 360px;
+  min-height: 0;
+  border-left: 1px solid var(--border-hex);
+  background: var(--background-hex, #ffffff);
+}
+
+/* A phone: the task covers the board (the task at full screen). */
+@media (max-width: 768px) {
+  .work-board-aside {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    width: auto;
+    min-width: 0;
+    border-left: 0;
+  }
+}

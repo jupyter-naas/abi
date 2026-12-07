@@ -1,0 +1,145 @@
+/** Fixtures for the Work tests: a task, a workflow like Standard, runs, notes. */
+import type {
+  Note,
+  Run,
+  Task,
+  TaskDetail,
+  TaskEvent,
+  Workflow,
+  WorkflowAgent,
+  WorkflowColumn,
+  WorkflowDefinition,
+  WorkflowEdge,
+} from './types';
+
+export function fakeTask(id: number, extra: Partial<Task> = {}): Task {
+  return {
+    id,
+    project_id: 1,
+    workspace_id: 'ws',
+    title: `Task ${id}`,
+    description: '',
+    stage: 'incoming',
+    rank: id,
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+    workflow_id: null,
+    parent_id: null,
+    subtask_ids: [],
+    agents: [],
+    archived_at: null,
+    owner_id: null,
+    summary: '',
+    links: [],
+    idempotency_key: null,
+    version: 1,
+    edits: {},
+    allowed: null,
+    ...extra,
+  };
+}
+
+export function fakeAgent(id: string, start: WorkflowAgent['start'] = 'on_entry', label = id): WorkflowAgent {
+  return { id, label, role: 'builds', start, recipe: { provider: 'claude-code', model: null, effort: null, prompt: '' } };
+}
+
+function column(id: string, label: string, extra: Partial<WorkflowColumn> = {}): WorkflowColumn {
+  return {
+    id,
+    label,
+    agents: [],
+    lands: false,
+    final: false,
+    split: false,
+    landing_refusal_limit: 3,
+    pull_request: false,
+    incoming: false,
+    ...extra,
+  };
+}
+
+function edge(from: string, to: string, extra: Partial<WorkflowEdge> = {}): WorkflowEdge {
+  return { from, to, by: 'agents', note: false, approves: false, limit: null, ...extra };
+}
+
+/** A small workflow like Standard: Incoming → Scoping → Review → QA → Done, with its gates. */
+export const FAKE_DEFINITION: WorkflowDefinition = {
+  columns: [
+    column('incoming', 'Incoming', { incoming: true }),
+    column('scoping', 'Scoping', { agents: [fakeAgent('scoping', 'on_entry', 'Scoping agent')] }),
+    column('review', 'Review', { agents: [fakeAgent('review', 'on_entry', 'Reviewer'), fakeAgent('helper', 'by_hand', 'Helper')] }),
+    column('qa', 'QA', { agents: [fakeAgent('qa', 'on_entry', 'QA agent')] }),
+    column('done', 'Done', { final: true }),
+  ],
+  edges: [
+    edge('incoming', 'scoping', { by: 'you' }),
+    edge('scoping', 'review'),
+    // An agent's approval: not a person's gate.
+    edge('review', 'qa', { approves: true }),
+    edge('qa', 'done', { by: 'you' }),
+  ],
+};
+
+export function fakeWorkflow(extra: Partial<Workflow> = {}): Workflow {
+  return {
+    id: 1,
+    workspace_id: 'ws',
+    name: 'Standard',
+    default: true,
+    definition: FAKE_DEFINITION,
+    owner_id: null,
+    version: 1,
+    allowed: [],
+    ...extra,
+  };
+}
+
+export function fakeRun(id: string, extra: Partial<Run> = {}): Run {
+  return {
+    id,
+    task_id: 7,
+    agent: 'scoping',
+    column: 'scoping',
+    status: 'exited',
+    started_at: '2026-12-01T10:00:00Z',
+    session_id: `session-${id}`,
+    ended_at: null,
+    error: null,
+    asked_at: null,
+    ...extra,
+  };
+}
+
+export function fakeNote(id: number, extra: Partial<Note> = {}): Note {
+  return {
+    id,
+    task_id: 7,
+    author: 'you',
+    kind: 'note',
+    body: `Note ${id}`,
+    created_at: '2026-12-01T10:00:00Z',
+    by_id: 'u1',
+    by_name: 'Ada',
+    ...extra,
+  };
+}
+
+export function fakeEvent(id: string, extra: Partial<TaskEvent> = {}): TaskEvent {
+  return {
+    id,
+    task_id: 7,
+    kind: 'moved',
+    author: 'you',
+    at: '2026-12-01T10:00:00Z',
+    by_id: 'u1',
+    by_name: 'Ada',
+    source: 'incoming',
+    target: 'scoping',
+    field: null,
+    ...extra,
+  };
+}
+
+export function fakeDetail(task: Task, extra: Partial<Omit<TaskDetail, 'task'>> = {}): TaskDetail {
+  return { task, notes: [], files: [], links: [], history: [], runs: [], ...extra };
+}

@@ -21,6 +21,7 @@ import {
   createShortcutRegistry,
   isMacPlatform,
   keyLabel,
+  type RegisterOptions,
   type Shortcut,
   type ShortcutRegistry,
 } from '@/lib/work/shortcuts';
@@ -58,12 +59,14 @@ export function WorkShortcutsProvider({ children }: { children: ReactNode }) {
 
 /**
  * Register a page's keys while it is mounted. The handlers may change on each render; the
- * keys and labels register again only when they change.
+ * keys and labels register again only when they change. `over`: a layer on top of the page
+ * (the board's side panel), whose keys act in place of the page's same keys.
  */
-export function useShortcuts(shortcuts: Shortcut[]): void {
+export function useShortcuts(shortcuts: Shortcut[], options: RegisterOptions = {}): void {
   const registry = useContext(Context);
   const latest = useRef(shortcuts);
   latest.current = shortcuts;
+  const over = options.over ?? false;
   const signature = shortcuts
     .map((s) => `${s.keys.join(' ')}|${s.label}|${s.group ?? ''}|${s.inFields ? 1 : 0}`)
     .join('\n');
@@ -74,9 +77,10 @@ export function useShortcuts(shortcuts: Shortcut[]): void {
         ...shortcut,
         run: (event: KeyboardEvent) => latest.current[index]?.run(event),
       })),
+      { over },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registry, signature]);
+  }, [registry, signature, over]);
 }
 
 function useRegistered(registry: ShortcutRegistry): Shortcut[] {

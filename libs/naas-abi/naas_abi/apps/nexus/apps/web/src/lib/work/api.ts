@@ -260,6 +260,8 @@ export function createWorkApi(fetchFn: FetchFn) {
     files: (taskId: number, signal?: AbortSignal) => c.get<{ items: TaskFile[] }>(`${task(taskId)}/files`, signal),
     addFile: (taskId: number, name: string, data: Blob, contentType: string) =>
       c.upload<TaskFile>(`${task(taskId)}/files${query({ name })}`, data, contentType),
+    /** Remove a file: the answer is the file removed. */
+    removeFile: (taskId: number, fileId: number) => c.del(`${task(taskId)}/files/${seg(fileId)}`),
     /** The path of a file's bytes, under the API's host. */
     filePath: (taskId: number, fileId: number) => `${WORK_API}${task(taskId)}/files/${seg(fileId)}`,
     links: (taskId: number, signal?: AbortSignal) => c.get<{ items: TaskLink[] }>(`${task(taskId)}/links`, signal),

@@ -260,6 +260,7 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 | `POST /api/work/tasks/{task_id}/notes` (`body`) | `AddNote` | 201, the note |
 | `POST /api/work/tasks/{task_id}/files?name=` (the bytes; the type in `Content-Type`) | `AddFile` | 201, the file; 413 over 25 MB |
 | `GET /api/work/tasks/{task_id}/files/{file_id}` | `GetTask` | the bytes, in pieces, in a sandbox (`user_content_headers`) |
+| `DELETE /api/work/tasks/{task_id}/files/{file_id}` | `AddFile` | the file removed; 404 for a file of another task |
 | `POST /api/work/tasks/{task_id}/links` (`other_id`, `kind`: `starts` or `lands`) | `LinkTasks` | 201, the link |
 | `DELETE /api/work/tasks/{task_id}/links/{other_id}` | `LinkTasks` | 204 |
 | `POST /api/work/tasks/{task_id}/move` (`stage`, `before?`) | `MoveTask` (and `ApproveStage` for a move that approves a stage) | the task |
@@ -990,7 +991,7 @@ The pages of the work service: the board, a task, the projects and the workflows
 src/app/workspace/[workspaceId]/work/
 ├── layout.tsx                        # WorkShortcutsProvider: the keys of the page open, "?" lists them
 ├── page.tsx, work.tsx, work.css      # /work: the board (its query: view, project, filters); the frame of every Work page
-├── tasks/[taskId]/task.tsx           # /work/tasks/<task>: a task at full size (shared link, the phone's task screen)
+├── tasks/[taskId]/task.tsx           # /work/tasks/<task>: the task panel at full size (shared link, the phone's task screen)
 ├── projects/projects.tsx             # /work/projects: the projects, New project, Rename, the workflow of each
 ├── workflows/workflows.tsx           # /work/workflows: the workflows, the default first
 ├── workflows/[workflowId]/workflow.tsx  # /work/workflows/<workflow>: its columns (the editor comes on top)
@@ -1003,14 +1004,19 @@ src/lib/work/                         # No React: the data layer, with vitest te
 ├── api.ts                            # createWorkApi(fetch): every route; WorkApiError (kind, status, code, version, edits, field, element, retryAfter)
 ├── changes.ts                        # followChanges (SSE with fetch + withAuth), readChange, readsOf, retryDelay
 ├── board-model.ts                    # The board query, the merge by version, columns, the workflow of a task, needsYou, filters
-└── shortcuts.ts                      # The key registry: parseKey, keyMatches, createShortcutRegistry, keyLabel
+├── shortcuts.ts                      # The key registry: parseKey, keyMatches, createShortcutRegistry, keyLabel
+├── task-panel.ts                     # The task panel's model: file limits, approving edges, runs by column, history and notes order
+├── text-edit.ts                      # A title or description save from its edit count; the stale-edit flow (keep mine, take theirs)
+├── board-order.ts                    # The board's visible order in session storage, for [ and ] at full size
+└── testing.ts                        # Test fixtures (a task, a workflow like Standard, runs, notes)
 
 src/components/work/
 ├── workspace-work.tsx                # The provider (shell): projects, workflows, one changes stream; useWorkspaceWork, useWorkEvents
 ├── use-board.ts                      # The board's tasks: one read, then the changes (merge by version)
 ├── work-shortcuts.tsx                # WorkShortcutsProvider, useShortcuts, ShortcutsDialog (the kit's Dialog)
 ├── row-focus.ts                      # j / k between the rows of a list ([data-work-row])
-└── work.css                          # work-section-* and work-shortcuts-* classes
+├── work.css                          # work-section-* and work-shortcuts-* classes
+└── task-panel/                       # TaskPanel (size side | full), BoardSidePanel (?task=<n>), its parts, task-panel.css (work-panel-*)
 
 src/components/shell/sidebar/work-section.tsx   # New task (who may), the views, then the projects (a click filters the board)
 ```
@@ -1037,6 +1043,18 @@ The pages show only the buttons that work, from `allowed` (`may(allowed, action)
 
 The routes still decide each write: a 403 shows a toast or a notice, never a broken page. A 409 reads again and says so; a 422 shows the server's words at the field it names (`field`, else `element`).
 
+### Task panel
+
+`TaskPanel` (`components/work/task-panel/`) is one component in two sizes: `side`, the board's side panel (`BoardSidePanel`, from the board's `task=<n>`; closing it removes `task`), and `full`, at `/work/tasks/<task>`. On a phone the side panel covers the board, and the full size is the task screen with the shell's back link.
+
+- **The read.** `GET /tasks/{id}` gives the task with the caller's exact `allowed`, its notes, files, links, history and runs (`useTaskDetail`). A change that names the task (or its whole project) reads it again (one read for the changes within 150 ms), and so does each `sync`. An older read never replaces a newer one. The drafts (description, title, note) are the parts' own state: a read never drops them.
+- **Header.** Number, title (edited in place), project, column, the state of its runs, Move to…, Approve, Archive or Unarchive, and Delete (the ⋯ menu, with a typed confirmation). Approve shows when the column has an approving edge and the caller holds `ApproveStage`. An approving edge is an edge out of the column that waits for a person (`by: you`), as `POST /tasks/{id}/approve` reads it; an agents' edge marked `approves` records the agent's approval and is not a person's to take. With two gates, Approve is a menu of their targets.
+- **Text edits.** A save sends the edit count it started from (`versions: {field: edits[field]}`). A 409 keeps the draft, reads the task, and shows the stored text with two choices: keep mine (save again from the stored count) or take theirs (drop the draft).
+- **Files.** 25 MB a file and 100 MB a task, checked before a byte is sent (`fileRefusal`), and again by the API. A download goes through `authFetch` (never a bare link: it needs the sign-in). Remove needs `AddFile` (`DELETE /tasks/{id}/files/{file_id}`).
+- **Comes after.** At most 10 (`MAX_COMES_AFTER`); the picker searches the workspace's tasks (top-level, not archived), from the board's tasks when the board is open, else one read of `GET /board` on demand. Subtasks show read only, each with its column; a click opens it.
+- **Runs.** By column, newest first (`groupRuns`): agent, state, start time. A run opens its agent session in place with `AgentSessionView` (`readOnly`, and `events`: its stream is `GET /tasks/{id}/runs/{run}/events`, which anyone who may read the task reads; the session itself is not read). The stream's `event: end` stops it; the run, live again, opens it again. "Open the session" (`/workspace/<id>/agent-sessions/<session>`) shows only to the session's owner: each session is read once as the caller (`GET /api/agent-sessions/{id}`, which only its owner or a platform admin may read) and its `owner` compared with the signed-in person. Stop (`StopRun`, with a confirmation) says the true result: a refusal (a process that does not run the agent answers 503) shows as it is, and a run that is still live after the stop is never called stopped. Start lists the agents of the task's column that start by hand (`StartRun`).
+- **What the caller may do.** Each write action shows only with its `allowed` action (`UpdateTask`, `MoveTask`, `ApproveStage`, `ArchiveTask`, `DeleteTask`, `AddNote`, `AddFile`, `LinkTasks`, `StartRun`, `StopRun`): a Viewer sees the whole panel and no write action. A 403 shows a notice in the panel; other refusals a toast.
+
 ### "Needs you"
 
 From what the board reads (the task and its workflow), `needsYou(task, definition)`:
@@ -1051,9 +1069,11 @@ A wait that needs a run's state (an agent that asks a permission or a question) 
 
 `useShortcuts` registers a page's keys while it is mounted; "?" opens `ShortcutsDialog`, which lists them. No key acts while the focus is in an input, a textarea, a select or a contenteditable (only a ⌘/Ctrl key that says `inFields` may), or while a dialog or a menu is open. ⌘P / Ctrl+P is Quick open's: `register` refuses it. A combination that no shortcut names stays the browser's. Today: j / k move between the rows of the board, the projects and the workflows; n makes a project (who may).
 
+A layer on top of a page registers its keys with `useShortcuts(list, { over: true })`: while it is mounted, each of its keys acts in place of the page's same key, and "?" lists only the one that acts (two layers may not share a key). The task panel is one: `e` edits the description (with `UpdateTask`), `m` opens Move to… (with `MoveTask`), `[` and `]` open the previous and next task of the board's order, Esc closes the side panel or goes back to the board. The order is the board's visible one; at full size, the one the board saved in this tab (`rememberBoardOrder`), else the task's project in column, then rank order.
+
 ### Mobile
 
-`/work` with no board query is the Work list (`WorkSection`, from the shell); each other Work URL is a detail with a back link (`workBack`): a task goes back to the board's List view, a workflow to the workflows, the others to `/work`. The section's Board link names `?view=columns`, so it opens the board, not the list.
+`/work` with no board query is the Work list (`WorkSection`, from the shell); each other Work URL is a detail with a back link (`workBack`): a task goes back to the board's List view, a workflow to the workflows, the others to `/work`. The board's side panel (`task=<n>`) covers the board on a phone; its close button and Esc go back to the board. The section's Board link names `?view=columns`, so it opens the board, not the list.
 
 ## Settings
 

@@ -125,13 +125,21 @@ export async function readWithRetry<T>(
   return undefined;
 }
 
+/** The message of a stream that ended for good (a work run's events, once the run is not live). */
+export const END_EVENT = 'end';
+
 /**
  * Follow the events after `afterSeq` until `signal` aborts, or until the last event of a
- * closed (or failed) session. Each event goes to `onEvent` once, in `seq` order. Resolves
- * when it ends; rejects with an `AgentSessionApiError` on a 404 or a 403 (no new try).
+ * closed (or failed) session, or an `end` message. Each event goes to `onEvent` once, in `seq`
+ * order. Resolves when it ends; rejects with an `AgentSessionApiError` on a 404 or a 403 (no
+ * new try).
+ *
+ * `path`: another stream of the same events, under the API's host (a work run's events,
+ * which a person who does not own the session may read); the session's own by default.
  */
 export async function followSession({
   sessionId,
+  path,
   afterSeq = 0,
   signal,
   onEvent,
@@ -139,12 +147,15 @@ export async function followSession({
   deps = DEFAULT_DEPS,
 }: {
   sessionId: string;
+  path?: string;
   afterSeq?: number;
   signal: AbortSignal;
   onEvent: (event: SessionEvent) => void;
   onState?: (state: FollowState) => void;
   deps?: FollowDeps;
 }): Promise<void> {
+  const base = path ?? `${AGENT_SESSIONS_API}/${encodeURIComponent(sessionId)}/stream`;
+  const joiner = base.includes('?') ? '&' : '?';
   let lastSeq = afterSeq;
   let failures = 0;
   let ended = false;
@@ -154,7 +165,7 @@ export async function followSession({
     try {
       const headers: Record<string, string> = { Accept: 'text/event-stream' };
       if (lastSeq > 0) headers['Last-Event-ID'] = String(lastSeq);
-      const url = `${deps.apiUrl()}${AGENT_SESSIONS_API}/${encodeURIComponent(sessionId)}/stream?after_seq=${lastSeq}`;
+      const url = `${deps.apiUrl()}${base}${joiner}after_seq=${lastSeq}`;
       const res = await deps.fetch(url, await deps.withAuth({ headers, signal, cache: 'no-store' }));
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => null);
@@ -163,6 +174,7 @@ export async function followSession({
       onState?.('open');
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      let finished = false;
       let buffer = '';
       try {
         for (;;) {
@@ -172,6 +184,10 @@ export async function followSession({
           const { frames, rest } = parseSseFrames(buffer);
           buffer = rest;
           for (const frame of frames) {
+            if (frame.event === END_EVENT) {
+              finished = true;
+              break;
+            }
             let event: SessionEvent;
             try {
               event = JSON.parse(frame.data) as SessionEvent;
@@ -184,10 +200,14 @@ export async function followSession({
             onEvent(event);
             if (isFinalEvent(event)) ended = true;
           }
+          if (finished) break;
         }
       } finally {
+        // The server sends nothing after `end`: let the connection go.
+        if (finished) void Promise.resolve(reader.cancel?.()).catch(() => undefined);
         reader.releaseLock?.();
       }
+      if (finished) ended = true;
     } catch (error) {
       if (signal.aborted) break;
       if (isFinal(error)) {

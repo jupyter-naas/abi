@@ -1,0 +1,243 @@
+/**
+ * A pure model of the task panel: what it shows of a task's notes, files, links, history and
+ * runs, and which of its actions apply. No React; the panel's parts read it.
+ */
+import type {
+  Note,
+  Run,
+  Task,
+  TaskEvent,
+  TaskLink,
+  WorkflowAgent,
+  WorkflowDefinition,
+  WorkflowEdge,
+} from './types';
+import { columnOf } from './board-model';
+import { may } from './types';
+
+// -- limits (the work service's own, checked again here before a write) ----------------
+
+/** The largest file a task takes. */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+/** What all of a task's files may hold together. */
+export const MAX_TASK_BYTES = 100 * 1024 * 1024;
+/** The most tasks a task comes after. */
+export const MAX_COMES_AFTER = 10;
+
+const KB = 1024;
+const MB = 1024 * KB;
+
+/** "512 B", "3.4 KB", "25 MB". */
+export function formatSize(bytes: number): string {
+  if (bytes < KB) return `${bytes} B`;
+  const [value, unit] = bytes < MB ? [bytes / KB, 'KB'] : [bytes / MB, 'MB'];
+  return `${value < 10 ? value.toFixed(1).replace(/\.0$/, '') : Math.round(value)} ${unit}`;
+}
+
+/**
+ * Why these files may not be added to a task that holds `held` bytes already, or null: a file
+ * over 25 MB, or files that take the task over 100 MB. Checked before a byte is sent.
+ */
+export function fileRefusal(files: readonly { name: string; size: number }[], held: number): string | null {
+  const big = files.find((file) => file.size > MAX_FILE_BYTES);
+  if (big) return `${big.name} is ${formatSize(big.size)}: a file can be at most ${formatSize(MAX_FILE_BYTES)}.`;
+  const total = held + files.reduce((sum, file) => sum + file.size, 0);
+  if (total > MAX_TASK_BYTES) {
+    return `The task would hold ${formatSize(total)} of files: a task holds at most ${formatSize(MAX_TASK_BYTES)}.`;
+  }
+  return null;
+}
+
+// -- the column and its actions ------------------------------------------------------------
+
+/**
+ * The approving edges out of `stage`: the ones that wait for a person (`by: you`, a gate), as
+ * the approve route reads them (QA → Done on Standard). An agents' edge marked `approves`
+ * records the agent's approval: it is not a person's to take.
+ */
+export function approvingEdges(definition: WorkflowDefinition | null | undefined, stage: string): WorkflowEdge[] {
+  return definition?.edges.filter((edge) => edge.from === stage && edge.by === 'you') ?? [];
+}
+
+/** Approve shows when the task's column has an approving edge and the caller holds `ApproveStage`. */
+export function canApprove(
+  allowed: readonly string[] | null | undefined,
+  definition: WorkflowDefinition | null | undefined,
+  stage: string,
+): boolean {
+  return may(allowed, 'ApproveStage') && approvingEdges(definition, stage).length > 0;
+}
+
+/** The agents of `stage` that start by hand (Start). */
+export function manualAgents(definition: WorkflowDefinition | null | undefined, stage: string): WorkflowAgent[] {
+  return columnOf(definition, stage)?.agents.filter((agent) => agent.start === 'by_hand') ?? [];
+}
+
+export function columnLabel(definition: WorkflowDefinition | null | undefined, stage: string | null): string {
+  if (stage === null) return '?';
+  return columnOf(definition, stage)?.label ?? stage;
+}
+
+// -- who did it ------------------------------------------------------------------------------
+
+/** The name of an agent of the workflow, by its id. */
+export function agentLabel(definition: WorkflowDefinition | null | undefined, agentId: string): string {
+  if (!agentId) return 'Agent';
+  for (const column of definition?.columns ?? []) {
+    const agent = column.agents.find((a) => a.id === agentId);
+    if (agent) return agent.label || agent.id;
+  }
+  return agentId;
+}
+
+/** Who wrote a note or made a change: the person, "Work", or the agent of the workflow. */
+export function authorLabel(
+  item: Pick<Note | TaskEvent, 'author' | 'by_name' | 'by_id'>,
+  definition: WorkflowDefinition | null | undefined,
+): string {
+  if (item.by_name) return item.by_name;
+  if (item.author === 'you') return item.by_id ? 'A person' : 'Someone';
+  if (item.author === 'work') return 'Work';
+  return agentLabel(definition, item.author);
+}
+
+/** What a line of the history says after who did it. */
+export function historyText(event: TaskEvent, definition: WorkflowDefinition | null | undefined): string {
+  switch (event.kind) {
+    case 'moved':
+      return `moved it from ${columnLabel(definition, event.source)} to ${columnLabel(definition, event.target)}`;
+    case 'edited':
+      return `edited the ${event.field ?? 'task'}`;
+    case 'archived':
+      return 'archived it';
+    case 'unarchived':
+      return 'put it back on the board';
+    case 'landing':
+      return 'started its landing';
+    case 'discarded':
+      return 'discarded its work';
+    case 'hold_lifted':
+      return 'lifted its hold';
+    case 'landing_on':
+      return 'turned landing on';
+    case 'landing_off':
+      return 'turned landing off';
+    default:
+      return event.kind.replace(/_/g, ' ');
+  }
+}
+
+const at = (iso: string) => {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? 0 : time;
+};
+
+/** Notes, newest last. */
+export function notesInOrder(notes: readonly Note[]): Note[] {
+  return [...notes].sort((a, b) => at(a.created_at) - at(b.created_at) || a.id - b.id);
+}
+
+/** History, newest first. */
+export function historyInOrder(events: readonly TaskEvent[]): TaskEvent[] {
+  return [...events].sort((a, b) => at(b.at) - at(a.at));
+}
+
+// -- runs ------------------------------------------------------------------------------------
+
+export type RunTone = 'neutral' | 'info' | 'success' | 'warning' | 'destructive';
+
+const LIVE = new Set(['starting', 'running', 'needs_you']);
+
+/** A run whose agent session is live: starting, running, or stopped at a request. */
+export function isLiveRun(run: Pick<Run, 'status'>): boolean {
+  return LIVE.has(run.status);
+}
+
+const RUN_LABELS: Record<string, string> = {
+  starting: 'Starting',
+  running: 'Running',
+  needs_you: 'Needs you',
+  failed: 'Did not start',
+  stopped: 'Stopped',
+  exited: 'Ended',
+};
+
+const RUN_TONES: Record<string, RunTone> = {
+  starting: 'info',
+  running: 'info',
+  needs_you: 'warning',
+  failed: 'destructive',
+  stopped: 'neutral',
+  exited: 'neutral',
+};
+
+export function runStateLabel(status: string): string {
+  return RUN_LABELS[status] ?? status;
+}
+
+export function runStateTone(status: string): RunTone {
+  return RUN_TONES[status] ?? 'neutral';
+}
+
+export interface RunGroup {
+  /** The column's id. */
+  column: string;
+  label: string;
+  /** Newest first. */
+  runs: Run[];
+}
+
+/** The runs of a task by column, newest first; the column of the newest run first. */
+export function groupRuns(runs: readonly Run[], definition: WorkflowDefinition | null | undefined): RunGroup[] {
+  const sorted = [...runs].sort((a, b) => at(b.started_at) - at(a.started_at) || b.id.localeCompare(a.id));
+  const groups = new Map<string, RunGroup>();
+  for (const run of sorted) {
+    let group = groups.get(run.column);
+    if (!group) {
+      group = { column: run.column, label: columnLabel(definition, run.column), runs: [] };
+      groups.set(run.column, group);
+    }
+    group.runs.push(run);
+  }
+  return [...groups.values()];
+}
+
+/** One word of the runs' state for the header: the live ones, else the last one's. */
+export function runsSummary(runs: readonly Run[]): { label: string; tone: RunTone } | null {
+  if (runs.length === 0) return null;
+  const live = runs.filter(isLiveRun);
+  if (live.some((run) => run.status === 'needs_you')) return { label: 'Needs you', tone: 'warning' };
+  if (live.length > 0) return { label: live.length === 1 ? '1 agent runs' : `${live.length} agents run`, tone: 'info' };
+  const [last] = [...runs].sort((a, b) => at(b.started_at) - at(a.started_at));
+  return { label: `Last run: ${runStateLabel(last.status).toLowerCase()}`, tone: runStateTone(last.status) };
+}
+
+// -- "comes after" -------------------------------------------------------------------------
+
+/**
+ * The tasks `task` may come after, that `q` finds (`matchesSearch`'s rules: words of the title,
+ * or a number): top-level tasks of the workspace other than itself and the ones it comes after
+ * already, at most `limit`.
+ */
+export function afterCandidates(
+  tasks: Iterable<Task>,
+  task: Pick<Task, 'id'>,
+  links: readonly Pick<TaskLink, 'other_id'>[],
+  q: string,
+  limit = 20,
+): Task[] {
+  const taken = new Set([task.id, ...links.map((link) => link.other_id)]);
+  const text = q.trim().toLowerCase();
+  const number = /^#?(\d+)$/.exec(text);
+  const found: Task[] = [];
+  for (const other of tasks) {
+    if (taken.has(other.id) || other.parent_id !== null || other.archived_at !== null) continue;
+    if (text) {
+      const byNumber = number !== null && Number(number[1]) === other.id;
+      const title = other.title.toLowerCase();
+      if (!byNumber && !text.split(/\s+/).every((word) => title.includes(word))) continue;
+    }
+    found.push(other);
+  }
+  return found.sort((a, b) => b.id - a.id).slice(0, limit);
+}

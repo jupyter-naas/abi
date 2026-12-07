@@ -5,7 +5,7 @@ import { moveRowFocus } from './row-focus';
 import { upsertProject } from './workspace-work';
 import { WorkApiError } from '@/lib/work/api';
 import { projectWriteError } from '@/app/workspace/[workspaceId]/work/projects/projects';
-import { taskChangeReads } from '@/app/workspace/[workspaceId]/work/tasks/[taskId]/task';
+import { taskChangeReads } from '@/components/work/task-panel/use-task-detail';
 import type { Project } from '@/lib/work/types';
 
 afterEach(() => {
