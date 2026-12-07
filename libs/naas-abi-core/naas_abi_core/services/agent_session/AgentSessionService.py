@@ -148,7 +148,8 @@ if TYPE_CHECKING:
 # this long: a session closed while its node was offline is closed there then.
 NODE_CHECK_SECONDS = 60.0
 # How long an access request's event write waits for the runner's loop (a
-# watcher's, an answer's): never as long as a call (CALL_TIMEOUT).
+# watcher's, an answer's) before it starts; one that started gets as long
+# again (20 s in all). Never as long as a call (CALL_TIMEOUT).
 ACCESS_NOTE_SECONDS = 10.0
 # At most this many sessions of one heartbeat are checked.
 NODE_CHECK_SESSIONS = 256
@@ -703,9 +704,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def stop_runner(self) -> None:
         """Before the lease goes: end running turns with ``interrupted``.
         First the watchers: the stop signal, then one wait for all of them
-        (``stop_seconds``, 5 s), while the loop still runs, so a watcher's
-        event write ends (it waits ``ACCESS_NOTE_SECONDS`` at most); then
-        the runner."""
+        (``stop_seconds``, 5 s) while the loop still runs; then the runner.
+        So the turns are interrupted up to ``stop_seconds`` later. A watcher
+        still in an event write after the wait (it can wait
+        ``2 * ACCESS_NOTE_SECONDS``) ends it on its own: the runner's stop
+        does not wait for it."""
         self.access_watchers.signal()
         if not self.access_watchers.join():
             logger.warning(

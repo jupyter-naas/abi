@@ -92,6 +92,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     CapacityError,
     Clock,
     EventKind,
+    EventWriteUnknown,
     FileTarget,
     FileTooBigError,
     FileWriteError,
@@ -823,7 +824,8 @@ class AcpRunner:
         or another engine holds it. ``UNAVAILABLE`` when this process runs no
         runner. After ``timeout`` seconds, a write that has not started does
         not happen later (``TimeoutError``); one that started is waited for
-        ``timeout`` again."""
+        ``timeout`` again (so ``2 * timeout`` at most), then
+        ``EventWriteUnknown``: it may still end."""
         loop = self._require_loop()
         context = _current_context()
         gate = threading.Lock()
@@ -848,7 +850,10 @@ class AcpRunner:
                 try:
                     return bool(future.result(timeout))
                 except FutureTimeoutError:
-                    pass
+                    raise EventWriteUnknown(
+                        f"agent_session {session_id}: the event write started "
+                        "and did not end in time"
+                    ) from None
             raise TimeoutError(
                 f"agent_session {session_id}: the event was not written in time"
             ) from None

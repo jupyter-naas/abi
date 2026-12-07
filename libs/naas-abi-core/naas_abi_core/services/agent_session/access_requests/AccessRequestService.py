@@ -45,8 +45,15 @@ connection), ABI reads the pending chunks again: the chunk still pending, the
 request is pending again; else the decision stands.
 
 **The process**: the floor also refuses a request whose rule would name no
-process (no binary, none in the rule: a grant would let any process through)
-or a binary path that a policy does not take (too long, not absolute).
+process (no binary, none in the rule: a grant would let any process through),
+a glob (``*``: an access request names one process, never a set of them), or
+a binary path that a policy does not take (too long, not absolute).
+
+**One event**: under the lock, a reader marks the request ``announced``
+before it writes the event (only a pending one), so a second reader of the
+same chunk writes none. A write that fails clears the mark (under the lock):
+the next read writes it. A write that started and did not end in time
+(``EventWriteUnknown``) keeps it: it may still end.
 """
 
 from __future__ import annotations
@@ -84,6 +91,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AccessRequestNotFoundError,
     AccessRequestNotOpenError,
     EventKind,
+    EventWriteUnknown,
     InvalidContentError,
     Session,
     SessionStore,
@@ -226,6 +234,8 @@ class AccessRequestService:
         binaries = request.entry().binaries
         if not binaries:
             return "The sandbox named no process for this connection"
+        if any("*" in binary for binary in binaries):
+            return "The process is a glob: an access request names one process"
         try:
             check_binaries(binaries, "binary")
         except InvalidContentError:
@@ -264,9 +274,15 @@ class AccessRequestService:
                 return
             # Not shown yet: the floor first, each time.
             why = self.floor(held)
-            refused = self._refuse(held, why) if why is not None else None
-        if why is None:
-            self._announce(held)
+            if why is not None:
+                refused, marked = self._refuse(held, why), None
+            else:
+                # The mark first, under the lock: a second reader of this
+                # chunk writes no second event.
+                refused = None
+                marked = self._settle(held, announced=True, updated_at=self._now())
+        if marked is not None:
+            self._announce(marked)
         elif refused is not None:
             with as_service_account(ENGINE):
                 self._record(
@@ -329,36 +345,41 @@ class AccessRequestService:
 
     def _announce(self, request: AccessRequest) -> None:
         """The ``access_request`` event in the session and the approvers'
-        item, with no lock held. An event not written stays to write: the
-        next read of the chunk tries again. The record is marked at its
-        latest version; the item opens only when it is still pending."""
+        item, with no lock held (``request`` is marked ``announced``). An
+        event not written clears the mark: the next read of the chunk tries
+        again. The item opens only when the request is still pending."""
         try:
             written = self._note(
                 request.session_id, EventKind.ACCESS_REQUEST, request.event_data()
             )
+        except EventWriteUnknown:
+            written = True  # it started: it may still end, never write it again
         except Exception as exc:  # noqa: BLE001 - the next read tries again
             logger.warning(
                 f"agent_session: access request {request.id} not shown in its "
                 f"session ({type(exc).__name__})"
             )
-            return
+            written = False
         if not written:
+            self._unmark(request)
             return
-        current: AccessRequest | None = request
-        for _attempt in range(3):
-            if current is None or current.announced:
-                return
-            announced = self._settle(current, announced=True, updated_at=self._now())
-            if announced is not None:
-                if announced.state == PENDING:
-                    self.inbox.open(announced)
-                    # Answered or closed while the item opened (no lock is
-                    # held): its close may have come first, so close it.
-                    now = self.store.get(request.id)
-                    if now is not None and now.state != PENDING:
-                        self.inbox.close(now)
-                return
-            current = self.store.get(request.id)  # changed meanwhile: again
+        current = self.store.get(request.id)
+        if current is None or current.state != PENDING:
+            return
+        self.inbox.open(current)
+        # Answered or closed while the item opened (no lock is held): its
+        # close may have come first, so close it.
+        now = self.store.get(request.id)
+        if now is not None and now.state != PENDING:
+            self.inbox.close(now)
+
+    def _unmark(self, request: AccessRequest) -> None:
+        """An event not written: the mark goes, under the lock, when the
+        request is still pending (the next read writes the event)."""
+        with self._held(request.id):
+            current = self.store.get(request.id)
+            if current is not None and current.state == PENDING and current.announced:
+                self._settle(current, announced=False, updated_at=self._now())
 
     def _settle(self, request: AccessRequest, **changes: Any) -> AccessRequest | None:
         """``request`` with ``changes``, stored; None when another writer

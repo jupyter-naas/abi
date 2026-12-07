@@ -374,8 +374,8 @@ def test_a_long_binary_path_is_kept_for_the_rule(world):
 
 @pytest.mark.parametrize(
     "binary",
-    ["/opt/" + "b" * 1100, "", "bin/curl"],
-    ids=["too-long", "none", "relative"],
+    ["/opt/" + "b" * 1100, "", "bin/curl", "/usr/bin/*", "/**"],
+    ids=["too-long", "none", "relative", "glob", "any"],
 )
 def test_a_process_a_policy_cannot_name_is_refused(world, binary):
     """A grant must name the process that asked: a path a policy does not
@@ -387,6 +387,16 @@ def test_a_process_a_policy_cannot_name_is_refused(world, binary):
     assert world.events(session, EventKind.ACCESS_REQUEST) == []
     assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
     assert len(request.binary) <= 1025  # the record keeps no more
+
+
+def test_a_rule_with_a_glob_and_no_binary_is_refused(world):
+    """No binary, and the proposed rule names every binary: the floor
+    refuses it (a grant would let any process through)."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    for glob in ("/**", "/usr/bin/*"):
+        asked = request.but(binary="", rule={**request.rule, "binaries": [glob]})
+        assert "glob" in world.service.access_ops.floor(asked)
 
 
 def test_a_grant_that_names_no_process_is_left_out(world):
@@ -712,6 +722,85 @@ def test_an_event_not_written_in_time_is_not_written_later(world):
         )
     time.sleep(0.6)
     assert world.events(session, EventKind.ACCESS_REQUEST) == []
+
+
+def test_an_announce_never_writes_a_record_an_answer_holds(world):
+    """The event write of a read is slow; meanwhile an approval fails with no
+    clear outcome and the chunk is still pending. The approval puts the
+    request back to pending: the read's mark came before (under the lock),
+    so it does not change the record under the answer."""
+    session = world.session("w1.a")
+    world.writer.propose("w1.a", "api.example.com")
+    writing, release = threading.Event(), threading.Event()
+    note = world.service.access_ops._note
+
+    def slow_note(*args: Any) -> bool:
+        writing.set()
+        release.wait(5)
+        return note(*args)
+
+    world.service.access_ops._note = slow_note
+    reader = threading.Thread(target=world.drain, args=(session,))
+    reader.start()
+    assert writing.wait(5)
+    request = world.request_of(session, "chunk-1")
+    assert (request.state, request.announced) == (PENDING, True)
+
+    def unclear(*args: Any) -> None:
+        release.set()
+        reader.join(timeout=5)  # the read ends during the answer
+        raise TimeoutError("the answer of the gateway did not come")
+
+    world.writer.approve_draft = unclear
+    with world.call(world.admin), pytest.raises(TimeoutError):
+        world.service.answer_access(session.id, request.id, approve=True)
+    held = world.requests.get(request.id)
+    assert (held.state, held.announced, held.decided_by) == (PENDING, True, "")
+    assert len(world.events(session, EventKind.ACCESS_REQUEST)) == 1
+    assert world.writer.answers == []
+
+
+def test_a_second_reader_writes_no_second_event(world):
+    """Two reads of one chunk at once (an old follower and a new one): the
+    first one's mark stops the second one's event."""
+    session = world.session("w1.a")
+    world.writer.propose("w1.a", "api.example.com")
+    writing, release = threading.Event(), threading.Event()
+    note = world.service.access_ops._note
+
+    def slow_note(*args: Any) -> bool:
+        writing.set()
+        release.wait(5)
+        return note(*args)
+
+    world.service.access_ops._note = slow_note
+    first = threading.Thread(target=world.drain, args=(session,))
+    first.start()
+    assert writing.wait(5)
+    world.service.access_ops._note = note
+    world.drain(session)  # the second read, while the first one writes
+    release.set()
+    first.join(timeout=5)
+    assert len(world.events(session, EventKind.ACCESS_REQUEST)) == 1
+    request = world.request_of(session, "chunk-1")
+    assert world.inbox.history == [("open", request.id)]
+
+
+def test_an_event_not_written_is_written_by_the_next_read(world):
+    """A write that fails clears the mark; the next read writes the event."""
+    session = world.session("w1.a")
+    note = world.service.access_ops._note
+
+    def failing(*args: Any) -> bool:
+        raise RuntimeError("the loop is gone")
+
+    world.service.access_ops._note = failing
+    request = world.ask(session, "api.example.com")
+    assert (request.state, request.announced) == (PENDING, False)
+    world.service.access_ops._note = note
+    world.drain(session)
+    assert len(world.events(session, EventKind.ACCESS_REQUEST)) == 1
+    assert world.request_of(session, request.chunk_id).announced
 
 
 def test_an_unknown_scope_or_request_is_refused(world):
