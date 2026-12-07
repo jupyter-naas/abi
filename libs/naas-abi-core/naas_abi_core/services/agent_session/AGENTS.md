@@ -1273,7 +1273,7 @@ name, URL, headers), `stderr`, `spawn` (a child `sleep 300`), `exit`
 `agents` (calls `list_agents` on the server `abi`), `ask` (calls `ask`; a
 cancel of the turn stops the call), `files` (one line for each
 `resource_link` of the prompt: its name, then the file's size and sha256, or
-`missing`). Modes: `auto` (first) and `default`. The in-memory transport runs
+`missing`; a blank line between them). Modes: `auto` (first) and `default`. The in-memory transport runs
 it as a coroutine (`serve`).
 
 ## Decisions

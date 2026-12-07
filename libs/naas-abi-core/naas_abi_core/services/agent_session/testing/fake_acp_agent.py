@@ -41,7 +41,7 @@ Words in the prompt choose what it does, in their order:
                 turn stops the call
 ``files``       says one line for each ``resource_link`` of the prompt: its
                 name, the size and the sha256 of the file at the link's path
-                (``file://``), or ``missing``
+                (``file://``), or ``missing``; a blank line between them
 ==============  ===========================================================
 
 With no known word, it answers ``echo: <the prompt>``.
@@ -485,7 +485,8 @@ class FakeAcpAgent:
             path = Path(unquote(uri.path)) if uri.scheme == "file" else None
             summary = await asyncio.to_thread(_digest, path)
             lines.append(f"{block.name} {summary}")
-        await self._say(session_id, "\n".join(lines) or "no files")
+        # A blank line between them: the page shows Markdown, which joins single lines.
+        await self._say(session_id, "\n\n".join(lines) or "no files")
 
     async def _do_stderr(self, session_id: str, cancelled: asyncio.Event) -> None:
         line = "fake-acp-agent: a line on stderr\n"

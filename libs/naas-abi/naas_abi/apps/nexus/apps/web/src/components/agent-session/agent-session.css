@@ -273,6 +273,8 @@
   font-size: var(--font-size-sm);
   line-height: var(--line-height-sm);
   color: var(--foreground-hex);
+  /* A long word (a hash, a path, a URL) wraps: on a phone it would go past the edge. */
+  overflow-wrap: anywhere;
 }
 
 .agent-session-markdown > * + * {
@@ -799,7 +801,12 @@
   }
   .agent-session-composer {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
+  }
+  /* In a column, a basis of 100% is the height: the chips take only the room they need. */
+  .agent-session-composer-files {
+    flex-basis: auto;
   }
   .agent-session-composer-actions {
     justify-content: flex-end;
