@@ -639,6 +639,11 @@ class SandboxPolicyStore(ABC):
         recorded once. A create-only mark, kept with its time ``at``."""
 
     @abstractmethod
+    def unmark_record(self, key: str) -> None:
+        """Remove the mark of record ``key`` (its event was not written: the
+        record is new again when it comes again). No mark: nothing."""
+
+    @abstractmethod
     def forget_records(self, before: datetime) -> int:
         """Forget the record marks made before ``before``. The number
         forgotten."""

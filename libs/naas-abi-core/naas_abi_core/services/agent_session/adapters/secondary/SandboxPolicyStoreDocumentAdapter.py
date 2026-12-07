@@ -9,8 +9,10 @@ hash whose write failed, so a failure is recorded once; the reconcile run
 deletes those of the sandboxes that are gone (``forget_failures``).
 Collection ``sandbox_records``: one create-only mark per record of the
 sandbox backend that ABI recorded (OpenShell's OCSF ``metadata.uid``), id =
-the sha256 of the key, so a record that comes twice is recorded once; marks
-older than a day are deleted by the reconcile run (``forget_records``).
+the sha256 of the key, so a record that comes twice is recorded once; a mark
+whose event was not written is removed (``unmark_record``); marks older than
+a day are deleted by the receiver, at most once an hour, in a thread of its
+own (``forget_records``).
 """
 
 from __future__ import annotations
@@ -135,6 +137,14 @@ class SandboxPolicyStoreDocumentAdapter(SandboxPolicyStore):
         except VersionConflict:
             return False
         return True
+
+    def unmark_record(self, key: str) -> None:
+        try:
+            self._store().delete(
+                RECORDS, hashlib.sha256(key.encode("utf-8")).hexdigest()
+            )
+        except DocumentNotFound:
+            return
 
     def forget_records(self, before: datetime) -> int:
         store = self._store()

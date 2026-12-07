@@ -128,6 +128,12 @@ class GenericSandboxPolicyStoreTest:
         assert store.first_record("old", later) is True
         assert store.first_record("new", later) is False
 
+    def test_an_unmarked_record_is_first_again(self, store):
+        assert store.first_record("3f0c-uid-1", T0) is True
+        store.unmark_record("3f0c-uid-1")
+        assert store.first_record("3f0c-uid-1", T0) is True
+        store.unmark_record("never-marked")  # nothing, no error
+
 
 class TestSandboxPolicyStoreInMemory(GenericSandboxPolicyStoreTest):
     @pytest.fixture

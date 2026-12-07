@@ -397,8 +397,10 @@ class OpenShellAdapter(ISandboxAdapter):
     def operator_subject(self) -> str:
         """The subject (common name) of ABI's client certificate: the gateway
         names an mTLS operator's calls with it in its records. '' when it
-        cannot be read (logged, without the certificate)."""
-        if self._operator_subject is None:
+        cannot be read (logged, without the certificate): read again at the
+        next call, as the secret service may not be wired yet. Only a subject
+        that was read is kept."""
+        if not self._operator_subject:
             subject = ""
             try:
                 from cryptography import x509

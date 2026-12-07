@@ -7,9 +7,12 @@ supervisors are no signed-in user, and their requests go neither to the
 activity log's ``http.request`` events nor through the user API's sign-in,
 CORS or ``/api`` body limit. The receiver checks the bearer token itself
 (before the body is read), and this layer reads the body up to the
-receiver's ``max_body_bytes`` (413 past it). Any other request, and every
-request when no receiver is configured, goes on to Nexus unchanged (an
-unknown path stays a 404).
+receiver's ``max_body_bytes`` (413 past it). A client that goes away before
+its whole body is sent gets no answer, and nothing of the body is used. An
+unexpected error is answered 503 (a ``google.rpc.Status``), so the exporter
+sends the batch again. Any other request, and every request when no
+receiver is configured, goes on to Nexus unchanged (an unknown path stays a
+404).
 
 The work (the token, the records, the store, the activity log) is
 ``naas_abi_core``'s ``SandboxAuditReceiver``, run in a worker thread.
@@ -21,11 +24,13 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+from naas_abi_core import logger
 from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
     Answer,
     SandboxAuditReceiver,
     too_large,
     unauthorized,
+    unavailable,
 )
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -60,6 +65,13 @@ async def _send(send: Send, answer: Answer) -> None:
     await _answer(send, answer.status, answer.body, answer.content_type)
 
 
+class _Gone:
+    """The body of a client that went away before its end (``_body``)."""
+
+
+_GONE = _Gone()
+
+
 class OcsfReceiverMiddleware:
     """See the module docstring. ``receiver_of``: where the receiver is found
     (the engine's, by default), at each request: the engine loads after the
@@ -91,21 +103,31 @@ class OcsfReceiverMiddleware:
             await _send(send, unauthorized())
             return
         body = await self._body(receive, headers, receiver.max_body_bytes)
+        if isinstance(body, _Gone):
+            return  # the client went away: no answer, nothing used
         if body is None:
             await _send(send, too_large())
             return
-        answer = await asyncio.to_thread(
-            receiver.receive,
-            authorization=authorization,
-            content_type=headers.get("content-type"),
-            content_encoding=headers.get("content-encoding"),
-            body=body,
-        )
+        try:
+            answer = await asyncio.to_thread(
+                receiver.receive,
+                authorization=authorization,
+                content_type=headers.get("content-type"),
+                content_encoding=headers.get("content-encoding"),
+                body=body,
+            )
+        except Exception as exc:  # noqa: BLE001 - an OTLP answer, to come again
+            logger.warning(
+                f"agent_session: the OCSF receiver failed ({type(exc).__name__}): "
+                "the batch is refused, to come again"
+            )
+            answer = unavailable()
         await _send(send, answer)
 
     @staticmethod
-    async def _body(receive: Receive, headers: Headers, limit: int) -> bytes | None:
-        """The request's body, or None when it is longer than ``limit``."""
+    async def _body(receive: Receive, headers: Headers, limit: int) -> bytes | _Gone | None:
+        """The request's body, None when it is longer than ``limit``, or
+        ``_GONE`` when the client went away before its end."""
         declared = headers.get("content-length")
         if declared is not None and declared.isdigit() and int(declared) > limit:
             return None
@@ -114,7 +136,7 @@ class OcsfReceiverMiddleware:
         while True:
             message: dict[str, Any] = dict(await receive())
             if message["type"] == "http.disconnect":
-                return b"".join(chunks)
+                return _GONE
             chunk = message.get("body", b"") or b""
             size += len(chunk)
             if size > limit:

@@ -314,3 +314,14 @@ def test_abi_s_gateway_identity_is_its_certificate_s_subject():
     # No certificate: no identity, and a warning without it.
     unread = _adapter("127.0.0.1:1", secret_reader=lambda key: None)
     assert unread.sandbox_policy_writer().gateway_identities() == ()
+
+
+def test_a_subject_that_was_not_read_is_read_again():
+    pem = _certificate("abi-gateway-client")
+    secrets: dict[str, str] = {}
+    adapter = _adapter("127.0.0.1:1", secret_reader=lambda key: secrets.get(key))
+    writer = adapter.sandbox_policy_writer()
+    # The secret is not there yet (or its read failed): no identity, not kept.
+    assert writer.gateway_identities() == ()
+    secrets["OPENSHELL_CLIENT_CERT"] = pem
+    assert writer.gateway_identities() == ("abi-gateway-client",)

@@ -20,12 +20,17 @@ HTTP-free: the host (Nexus) gives ``receive`` the request's
    found by the gateway's sandbox id (``SandboxDirectory``), and the event is
    recorded by the engine **on behalf of the sandbox's owner**, or by the
    engine alone when no owner is found.
-4. A store that fails: 503, so the exporter sends the batch again; the
-   records already marked are not recorded twice.
+4. A store that fails, no activity log, or an event that the activity log
+   did not write (its mark is removed): 503, so the exporter sends the batch
+   again; the records already written are not recorded twice.
+
+The old marks are forgotten at most once an hour, in a thread of their own
+(not in the gateway's request).
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import threading
 import time
@@ -59,8 +64,13 @@ PROTOBUF = "application/x-protobuf"
 TOKEN_SECONDS = 60.0
 #: How long a record's mark is kept: the gateway retries a batch for about 40 s.
 RECORD_MARK_DAYS = 1
-#: How often the receiver forgets the old marks (after a request).
+#: How often the receiver forgets the old marks (after a request, in a thread).
 FORGET_SECONDS = 3600.0
+#: How long before ABI's gateway identity is read again when it is not known.
+IDENTITY_RETRY_SECONDS = 60.0
+#: How long the directory remembers a sandbox that it saw live: a record of a
+#: sandbox that is gone is dropped only when ABI saw it live in that time.
+SEEN_SECONDS = RECORD_MARK_DAYS * 86400.0
 
 # google.rpc.Code
 _INVALID_ARGUMENT, _UNAUTHENTICATED, _UNAVAILABLE = 3, 16, 14
@@ -106,15 +116,23 @@ def too_large() -> Answer:
     return _error(413, _INVALID_ARGUMENT, "The body is too large")
 
 
+def unavailable() -> Answer:
+    """503: the records could not be handled now (the exporter sends them
+    again)."""
+    return _error(503, _UNAVAILABLE, "The receiver is unavailable")
+
+
 class StoreUnavailableError(RuntimeError):
-    """The marks could not be written: the batch is answered 503."""
+    """The marks could not be written, or an event was not written: the batch
+    is answered 503."""
 
 
 class SandboxDirectory:
     """The sandboxes of the gateway by its own sandbox id, from the writer's
     list (their labels and annotations): a small cache, listed again after
     ``cache_seconds``, or on a miss when the last list is older than
-    ``refresh_seconds``."""
+    ``refresh_seconds``. It remembers for ``seen_seconds`` the ids it saw
+    live, to tell a sandbox that ABI deleted from one that it never had."""
 
     def __init__(
         self,
@@ -122,9 +140,12 @@ class SandboxDirectory:
         *,
         cache_seconds: float = 300.0,
         refresh_seconds: float = 10.0,
+        seen_seconds: float = SEEN_SECONDS,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._writer = writer
+        self._seen_seconds = seen_seconds
+        self._seen: dict[str, float] = {}
         self._cache_seconds = cache_seconds
         self._refresh_seconds = refresh_seconds
         self._monotonic = monotonic
@@ -145,6 +166,11 @@ class SandboxDirectory:
             self._listed_ok = False
             return
         self._by_backend = {s.backend_id: s for s in sandboxes if s.backend_id}
+        for backend_id in self._by_backend:
+            self._seen[backend_id] = now
+        self._seen = {
+            uid: at for uid, at in self._seen.items() if now - at < self._seen_seconds
+        }
         self._listed_at = now
         self._listed_ok = True
 
@@ -182,12 +208,13 @@ class SandboxDirectory:
             return found
 
     def gone(self, uid: str) -> bool:
-        """Whether the gateway has no live sandbox ``uid`` (deleted, or being
-        deleted), by a list at most ``refresh_seconds`` old. A list that
-        failed: False (not known)."""
+        """Whether ``uid`` is a sandbox that ABI deleted: ABI saw it live
+        (in the last ``seen_seconds``) and the gateway has it no more, by a
+        list at most ``refresh_seconds`` old. A sandbox that ABI never listed
+        (not ABI's, or no OpenShell writer), or a list that failed: False."""
         with self._lock:
             self._list_if_older(self._refresh_seconds)
-            return self._listed_ok and uid not in self._by_backend
+            return self._listed_ok and uid not in self._by_backend and uid in self._seen
 
 
 class SandboxAuditReceiver:
@@ -220,7 +247,9 @@ class SandboxAuditReceiver:
         self._token_at: float | None = None
         self._token_lock = threading.Lock()
         self._identities: tuple[str, ...] | None = None
+        self._identities_at: float | None = None
         self._forgot_at: float | None = None
+        self._forgetting = threading.Lock()
 
     @property
     def max_body_bytes(self) -> int:
@@ -313,6 +342,12 @@ class SandboxAuditReceiver:
             records = OtlpLogs.decode(payload)
         except OtlpLogs.InvalidPayloadError as exc:
             return _error(400, _INVALID_ARGUMENT, str(exc))
+        if self._activity_log() is None:
+            logger.warning(
+                "agent_session: the OCSF receiver has no activity log: the batch "
+                "is refused, to come again"
+            )
+            return _error(503, _UNAVAILABLE, "The activity log is unavailable")
         try:
             rejected, message = self.export(records)
         except StoreUnavailableError as exc:
@@ -322,9 +357,15 @@ class SandboxAuditReceiver:
     # -- the records --------------------------------------------------------------------
 
     def abi_identities(self) -> tuple[str, ...]:
-        """The configured ones and the writer's (its certificate's subject),
-        read once."""
-        if self._identities is None:
+        """The configured ones and the writer's (its certificate's subject).
+        The writer's is kept once it is read; while it is not (no secret
+        service yet, a failed read), it is read again after
+        ``IDENTITY_RETRY_SECONDS``."""
+        now = self._monotonic()
+        if self._identities is None or (
+            self._identities_at is not None
+            and now - self._identities_at >= IDENTITY_RETRY_SECONDS
+        ):
             try:
                 found = tuple(self._writer.gateway_identities())
             except Exception as exc:  # noqa: BLE001 - only the configured ones
@@ -340,6 +381,8 @@ class SandboxAuditReceiver:
                     "outside ABI. Set ocsf_receiver.abi_identities"
                 )
             self._identities = identities
+            # Kept for good once the writer gave one; else read again later.
+            self._identities_at = None if found else now
         return self._identities
 
     def export(self, records: Iterable[OtlpLogs.LogRecord]) -> tuple[int, str]:
@@ -372,9 +415,10 @@ class SandboxAuditReceiver:
             if not self._first(record.uid):
                 duplicates += 1
                 continue
-            self._record(
+            written = self._record(
                 record, decision.event_type, OcsfRecords.attributes(record, decision)
             )
+            self._written_or_unmark(written, record.uid)
             kept += 1
         logger.debug(
             f"agent_session: OCSF records: {kept} recorded, {dropped} dropped, "
@@ -385,12 +429,51 @@ class SandboxAuditReceiver:
         self._forget_old_marks()
         return rejected, why
 
+    def _written_or_unmark(self, written: bool, key: str) -> None:
+        """An event that the activity log did not write: its mark is removed,
+        and the batch is refused (503), so the record comes again."""
+        if written:
+            return
+        try:
+            self._store.unmark_record(key)
+        except Exception as exc:  # noqa: BLE001 - the record is lost: said below
+            logger.warning(
+                f"agent_session: the OCSF record {key[:120]} was not written to the "
+                f"activity log and its mark was not removed ({type(exc).__name__}): "
+                "it will not be recorded"
+            )
+        else:
+            logger.warning(
+                f"agent_session: the OCSF record {key[:120]} was not written to the "
+                "activity log: the batch is refused, to come again"
+            )
+        raise StoreUnavailableError("The activity log did not write a record")
+
     def _forget_old_marks(self) -> None:
-        """At most once an hour: forget the marks older than a day."""
+        """At most once an hour: forget the marks older than a day, in a
+        thread of its own (the gateway's answer does not wait)."""
         now = self._monotonic()
         if self._forgot_at is not None and now - self._forgot_at < FORGET_SECONDS:
             return
+        if not self._forgetting.acquire(blocking=False):
+            return  # a run is going on
         self._forgot_at = now
+        thread = threading.Thread(
+            target=self._forget_in_thread, name="ocsf-record-marks", daemon=True
+        )
+        try:
+            thread.start()
+        except Exception:
+            self._forgetting.release()
+            raise
+
+    def _forget_in_thread(self) -> None:
+        try:
+            self._forget_now()
+        finally:
+            self._forgetting.release()
+
+    def _forget_now(self) -> None:
         try:
             forgotten = self.forget_marks()
         except Exception as exc:  # noqa: BLE001 - the next hour tries again
@@ -416,7 +499,8 @@ class SandboxAuditReceiver:
         record: OcsfRecords.OcsfRecord,
         event_type: str,
         attributes: dict[str, Any],
-    ) -> None:
+    ) -> bool:
+        """Whether the activity log wrote the event."""
         sandbox = self.directory.find(
             record.sandbox_uid, record.sandbox_name, record.gateway_workspace
         )
@@ -434,7 +518,7 @@ class SandboxAuditReceiver:
             )
         owner = sandbox.owner if sandbox is not None else ""
         attributes["owner_found"] = bool(owner)
-        self._log(
+        return self._log(
             event_type,
             attributes,
             owner=owner,
@@ -449,15 +533,17 @@ class SandboxAuditReceiver:
         logger.warning(
             f"agent_session: the OpenShell gateway lost {dropped} OCSF records"
         )
-        if not self._first(f"gap:{since}:{dropped}"):
+        key = _gap_key(log_record, since, dropped)
+        if not self._first(key):
             return
-        self._log(
+        written = self._log(
             OcsfRecords.AUDIT_GAP,
             {"dropped": dropped, "since_unix_ms": since},
             owner="",
             at=None,
             correlation=None,
         )
+        self._written_or_unmark(written, key)
 
     def _log(
         self,
@@ -467,10 +553,12 @@ class SandboxAuditReceiver:
         owner: str,
         at: datetime | None,
         correlation: str | None,
-    ) -> None:
+    ) -> bool:
+        """Whether the activity log wrote the event (its ``record_checked``;
+        a log without it: its fail-open ``record``, taken as written)."""
         log = self._activity_log()
         if log is None:
-            return
+            return False
         from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
 
         event = ActivityEvent(
@@ -480,6 +568,14 @@ class SandboxAuditReceiver:
             correlation_id=correlation or None,
             timestamp=at or datetime.now(UTC),
         )
+        checked = getattr(log, "record_checked", None)
+
+        def write() -> bool:
+            if callable(checked):
+                return bool(checked(event))
+            log.record(event)
+            return True
+
         if owner:
             # The engine on behalf of the owner, as Nexus records for the
             # signed-in user: the event goes to the owner's log.
@@ -489,15 +585,26 @@ class SandboxAuditReceiver:
                 trace_id=current_call_context().trace_id,
             )
             with use_call_context(context):
-                log.record(event)
-        else:
-            with as_service_account(ACCOUNT):
-                log.record(event)
+                return write()
+        with as_service_account(ACCOUNT):
+            return write()
 
     def forget_marks(self) -> int:
-        """Forget the record marks older than a day (the reconcile run)."""
+        """Forget the record marks older than a day (``_forget_old_marks``
+        runs it at most once an hour, after a request, in a thread)."""
         before = self._clock.now() - timedelta(days=RECORD_MARK_DAYS)
         return self._store.forget_records(before)
+
+
+def _gap_key(log_record: OtlpLogs.LogRecord, since: Any, dropped: Any) -> str:
+    """A gap's mark: by its start and its count; when it has not both, by its
+    time and its body too (two such gaps are not one)."""
+    if since is not None and dropped is not None:
+        return f"gap:{since}:{dropped}"
+    digest = hashlib.sha256(
+        f"{log_record.time_unix_nano}|{log_record.body or ''}".encode()
+    ).hexdigest()[:32]
+    return f"gap:{since}:{dropped}:{digest}"
 
 
 def _text(value: Any, key: str) -> str | None:

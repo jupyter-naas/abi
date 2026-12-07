@@ -55,6 +55,10 @@ class SandboxPolicyStoreInMemoryAdapter(SandboxPolicyStore):
             self._records[key] = at
             return True
 
+    def unmark_record(self, key: str) -> None:
+        with self._lock:
+            self._records.pop(key, None)
+
     def forget_records(self, before: datetime) -> int:
         with self._lock:
             old = [key for key, at in self._records.items() if at < before]

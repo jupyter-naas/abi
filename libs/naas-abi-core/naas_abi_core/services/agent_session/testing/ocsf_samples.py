@@ -185,26 +185,34 @@ def api_call(
     status_id: int = 1,
     status_detail: str | None = None,
     uid: str | None = None,
+    activity_id: int = 3,
+    sandbox_principal: bool = False,
 ) -> dict[str, Any]:
-    """A gateway API Activity: a change (a mutation record), or a refusal."""
+    """A gateway API Activity: a change (a mutation record), or a refusal.
+    ``sandbox_principal``: the call of a sandbox's supervisor, with its
+    sandbox identity (``identity`` is then the sandbox id)."""
     sandbox: dict[str, Any] = {"type": "sandbox", "name": sandbox_name}
     if sandbox_uid:
         sandbox = {"type": "sandbox", "uid": sandbox_uid}
     record: dict[str, Any] = {
         "class_uid": 6003,
         "class_name": "API Activity",
-        "activity_id": 3,
+        "activity_id": activity_id,
         "time": 1796000000000,
         "severity_id": 1,
         "status_id": status_id,
         "metadata": _metadata(GATEWAY, uid),
         "api": {"operation": operation, "service": {"name": "openshell.v1.OpenShell"}},
         "actor": {
-            "user": {
-                "type_id": 2 if admin else 1,
-                "type": "Admin" if admin else "User",
-                "uid": identity,
-            }
+            "user": (
+                {"type_id": 99, "type": "Sandbox", "uid": identity}
+                if sandbox_principal
+                else {
+                    "type_id": 2 if admin else 1,
+                    "type": "Admin" if admin else "User",
+                    "uid": identity,
+                }
+            )
         },
         "src_endpoint": {"ip": "192.0.2.10", "port": 50000},
         "resources": [{"type": "workspace", "name": workspace}, sandbox],

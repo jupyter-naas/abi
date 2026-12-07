@@ -8,6 +8,7 @@ from __future__ import annotations
 import gzip
 import json
 import secrets
+import threading
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -272,12 +273,21 @@ def test_an_allowed_connection_is_dropped(world: World):
 
 
 def test_stale_identity_failures_of_a_deleted_sandbox_are_dropped(world: World):
+    ok(world.post(samples.network(ALICE_SANDBOX)))  # ABI sees it live
     # The supervisor of a deleted sandbox retries for a short time.
     world.writer.remove("w-org-ws.agent-a")
     world.receiver.directory._listed_at = None  # the sandbox list is read again
     ok(world.post(*(samples.authentication_failure(ALICE_SANDBOX) for _ in range(5))))
-    assert world.entries(world.alice.id) == []
+    assert world.entries(world.alice.id, OcsfRecords.AUTHENTICATION_FAILED) == []
     assert world.engine_entries() == []
+
+
+def test_a_stale_identity_of_a_sandbox_that_abi_never_had_is_kept(world: World):
+    # Not ABI's sandbox (or no OpenShell writer): not "a sandbox ABI deleted".
+    ok(world.post(samples.authentication_failure(UNKNOWN_SANDBOX)))
+    (event,) = world.engine_entries()
+    assert event.event_type == OcsfRecords.AUTHENTICATION_FAILED
+    assert event.attributes["status_detail"] == "stale_identity"
 
 
 def test_a_stale_identity_of_a_live_sandbox_is_kept(world: World):
@@ -292,6 +302,25 @@ def test_abi_s_own_gateway_record_is_dropped(world: World):
     ok(world.post(samples.api_call(ABI, sandbox_uid=ALICE_SANDBOX)))
     assert world.entries(world.alice.id) == []
     assert world.engine_entries() == []
+
+
+def test_abi_s_identity_is_read_again_when_its_first_read_failed(world: World):
+    real = world.writer.gateway_identities
+
+    def not_yet() -> tuple[str, ...]:
+        raise RuntimeError("no secret service yet")
+
+    world.writer.gateway_identities = not_yet  # type: ignore[method-assign]
+    ok(world.post(samples.api_call(ABI, sandbox_uid=ALICE_SANDBOX)))
+    assert len(world.entries(world.alice.id)) == 1  # not known yet: kept
+    world.writer.gateway_identities = real  # type: ignore[method-assign]
+    ok(world.post(samples.api_call(ABI, sandbox_uid=ALICE_SANDBOX)))
+    assert len(world.entries(world.alice.id)) == 2  # not read again before a minute
+    assert world.receiver._identities_at is not None
+    world.receiver._identities_at -= 61
+    ok(world.post(samples.api_call(ABI, sandbox_uid=ALICE_SANDBOX)))
+    assert len(world.entries(world.alice.id)) == 2  # read: ABI's own, dropped
+    assert world.receiver._identities_at is None  # and kept
 
 
 def test_a_change_by_another_identity_is_kept(world: World):
@@ -355,6 +384,38 @@ def test_a_store_that_fails_answers_503_and_the_retry_records_once(world: World)
     assert world.post(first, second).status == 503
     assert ok(world.post(first, second)) == (0, "")
     assert len(world.entries(world.alice.id, OcsfRecords.NETWORK_DENIED)) == 2
+
+
+def test_no_activity_log_answers_503_and_marks_nothing(world: World):
+    world.receiver._activity_log = lambda: None
+    assert world.post(samples.network(ALICE_SANDBOX)).status == 503
+    assert world.store._records == {}
+
+
+def test_an_event_the_log_did_not_write_is_unmarked_and_comes_again(world: World):
+    first, second = samples.network(ALICE_SANDBOX), samples.network(ALICE_SANDBOX)
+    real = world.log.record_checked
+    calls = {"n": 0}
+
+    def flaky(event):
+        calls["n"] += 1
+        return False if calls["n"] == 2 else real(event)
+
+    world.log.record_checked = flaky  # type: ignore[method-assign]
+    assert world.post(first, second).status == 503
+    assert second["metadata"]["uid"] not in world.store._records
+    assert ok(world.post(first, second)) == (0, "")
+    assert len(world.entries(world.alice.id, OcsfRecords.NETWORK_DENIED)) == 2
+
+
+def test_a_bad_number_is_refused_not_a_server_error(world: World):
+    bad = samples.network(ALICE_SANDBOX) | {"class_uid": "--1"}
+    port = samples.network(ALICE_SANDBOX)
+    port["dst_endpoint"]["port"] = "\u00b2"
+    rejected, why = ok(world.post(bad, port))
+    assert rejected == 1 and "class_uid" in why
+    (event,) = world.entries(world.alice.id)
+    assert event.attributes["port"] is None
 
 
 # -- the actor ------------------------------------------------------------------------------
@@ -422,11 +483,37 @@ def test_a_gap_record_is_recorded_once_by_the_engine(world: World):
     assert event.attributes == {"dropped": 12, "since_unix_ms": 1796000000000}
 
 
+def test_gaps_without_their_attributes_are_not_one(world: World):
+    def gap(at: int) -> bytes:
+        attributes = {"event_name": OtlpLogs.GAP_EVENT, "time_unix_nano": at}
+        return OtlpLogs.encode_request([("records lost", attributes)])
+
+    ok(world.post(body=gap(1796000000000000000)))
+    ok(world.post(body=gap(1796000000000000000)))  # the same, again
+    ok(world.post(body=gap(1796000060000000000)))  # another, a minute later
+    assert len(world.engine_entries()) == 2
+
+
 def test_old_marks_are_forgotten(world: World):
     record = samples.network(ALICE_SANDBOX)
     ok(world.post(record))
     world.store._records[record["metadata"]["uid"]] -= timedelta(days=2)
     assert world.receiver.forget_marks() == 1
+
+
+def test_the_answer_does_not_wait_for_old_marks_to_be_forgotten(world: World):
+    started, release = threading.Event(), threading.Event()
+
+    def slow() -> int:
+        started.set()
+        release.wait(10)
+        return 0
+
+    world.receiver.forget_marks = slow  # type: ignore[method-assign]
+    ok(world.post(samples.network(ALICE_SANDBOX)))  # answered while it runs
+    assert started.wait(5)
+    ok(world.post(samples.network(ALICE_SANDBOX)))  # no second run meanwhile
+    release.set()
 
 
 def test_records_of_the_otlp_attributes(world: World):

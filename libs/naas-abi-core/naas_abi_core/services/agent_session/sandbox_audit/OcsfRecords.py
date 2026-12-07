@@ -13,6 +13,7 @@ line, a URL path or query, a header, or a setting's value.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -35,6 +36,7 @@ STATUS_FAILURE = 2
 ACTION_ALLOWED = 1
 ACTION_DENIED = 2
 USER_TYPE_ADMIN = 2  # an mTLS operator of the gateway
+ACTIVITY_READ = 2  # API Activity: a read, which changes nothing
 
 PRODUCT_GATEWAY = "OpenShell Gateway"
 
@@ -89,7 +91,10 @@ ALLOWED = "allowed"  # an allowed connection or request
 NOT_A_DECISION = "not_a_decision"  # a class or a record that is no decision
 DELETED_SANDBOX = "deleted_sandbox"  # the retries of a deleted sandbox's supervisor
 ABI_IDENTITY = "abi_identity"  # ABI's own call: ABI records it with the person
-NO_CHANGE = "no_change"  # a gateway call that failed or changed nothing
+NO_CHANGE = "no_change"  # a gateway call that failed, read or changed nothing
+SANDBOX_CALL = (
+    "sandbox_call"  # a supervisor's own gateway call, with its sandbox identity
+)
 
 #: The longest text value an event keeps.
 MAX_TEXT = 300
@@ -107,13 +112,17 @@ def _text(value: Any) -> str:
     return str(value)[:MAX_TEXT]
 
 
+#: An integer as OCSF writes it: ASCII digits only (no "--1", no "²").
+_INTEGER = re.compile(r"-?[0-9]{1,18}")
+
+
 def _int(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
-        return int(value)
+    if isinstance(value, str) and _INTEGER.fullmatch(value.strip()):
+        return int(value.strip())
     return None
 
 
@@ -323,6 +332,12 @@ def classify(
             and record.status_detail in AUTHORIZATION_REASONS
         ):
             return _keep(GATEWAY_DENIED)
+        if principal.get("type") == "Sandbox":
+            # The supervisor's own call (its config, its status): not a change
+            # made outside ABI. Its refusals are kept above.
+            return _drop(SANDBOX_CALL)
+        if record.activity_id == ACTIVITY_READ:
+            return _drop(NO_CHANGE)
         if record.status_id == STATUS_SUCCESS and not record.status_detail.startswith(
             "no_op:"
         ):

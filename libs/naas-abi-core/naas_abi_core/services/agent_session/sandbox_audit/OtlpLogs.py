@@ -26,11 +26,13 @@ class InvalidPayloadError(ValueError):
 @dataclass(frozen=True)
 class LogRecord:
     """One OTLP log record: its body as text (an OCSF record's JSON), its
-    event name, and its attributes with those of its resource under them."""
+    event name, its attributes with those of its resource under them, and its
+    time (or the time it was seen), in ns since the epoch (0: none)."""
 
     body: str | None
     event_name: str = ""
     attributes: dict[str, Any] = field(default_factory=dict)
+    time_unix_nano: int = 0
 
 
 def _value(value: Any) -> Any:
@@ -77,14 +79,18 @@ def _records(request: Any) -> Iterator[LogRecord]:
                     body = None
                 yield LogRecord(
                     body=body,
-                    event_name=record.event_name,
+                    # ``event_name`` is in the OTLP protos since 1.5.0.
+                    event_name=getattr(record, "event_name", "") or "",
                     attributes={**resource, **_attributes(record.attributes)},
+                    time_unix_nano=record.time_unix_nano
+                    or record.observed_time_unix_nano,
                 )
 
 
 def encode_request(records: list[tuple[str, dict[str, Any]]], **resource: Any) -> bytes:
     """An ``ExportLogsServiceRequest`` of ``(body, attributes)`` records
-    (string attributes), under one resource: for the tests."""
+    (string attributes), under one resource: for the tests. The keys
+    ``event_name`` and ``time_unix_nano`` also set those fields."""
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
         ExportLogsServiceRequest,
     )
@@ -105,14 +111,19 @@ def encode_request(records: list[tuple[str, dict[str, Any]]], **resource: Any) -
             out.append(KeyValue(key=key, value=any_value))
         return out
 
-    logs = [
-        LogRecordPb(
-            body=AnyValue(string_value=body),
-            attributes=pairs(attributes),
-            event_name=str(attributes.get("event_name", "")),
+    def log(body: str, attributes: dict[str, Any]) -> Any:
+        # ``event_name`` and ``time_unix_nano`` keys set those fields.
+        attributes = dict(attributes)
+        fields: dict[str, Any] = {}
+        if "event_name" in attributes:
+            fields["event_name"] = str(attributes["event_name"])
+        if "time_unix_nano" in attributes:
+            fields["time_unix_nano"] = int(attributes.pop("time_unix_nano"))
+        return LogRecordPb(
+            body=AnyValue(string_value=body), attributes=pairs(attributes), **fields
         )
-        for body, attributes in records
-    ]
+
+    logs = [log(body, attributes) for body, attributes in records]
     request = ExportLogsServiceRequest(
         resource_logs=[
             ResourceLogs(

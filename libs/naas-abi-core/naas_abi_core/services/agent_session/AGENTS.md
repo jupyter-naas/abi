@@ -648,9 +648,13 @@ client of another engine has no receiver, and the path stays a 404.
 - A body over `max_body_bytes` (4 MiB by default; after gzip too): 413.
   Another content type or encoding: 415. Not an `ExportLogsServiceRequest`:
   400.
-- A store that fails while it marks a record: 503, so the gateway sends the
-  batch again (it retries four times); the records marked already are not
-  recorded twice.
+- 503, so the gateway sends the batch again (it retries four times): a store
+  that fails while it marks a record; no activity log (nothing is marked); an
+  event that the activity log did not write (`ActivityLogService.record_checked`
+  False: its mark is removed, `unmark_record`). The records written already
+  are not recorded twice. In Nexus, any other error of the receiver is a 503
+  too, and a client that goes away before the end of its body gets no answer
+  (nothing of the body is used).
 
 **Each record.** The body of an OTLP log record is the OCSF record (JSON);
 its attributes and its resource's add `ocsf.metadata.uid` and
@@ -668,16 +672,22 @@ its attributes and its resource's add `ocsf.metadata.uid` and
 | Device Config State Change (5019) | `state` `updated`, `enabled` or `disabled` with `unmapped.key` (a setting) | `sandbox.setting.changed` |
 | Device Config State Change (5019) | otherwise (`detected`, Landlock, discovery) | dropped |
 | Authentication (3002) | `status_id` not 2 (a logon) | dropped |
-| Authentication (3002) | `status_detail` `stale_identity` of a `Sandbox` principal that the gateway no longer has live (the short retries of a deleted sandbox's supervisor) | dropped |
+| Authentication (3002) | `status_detail` `stale_identity` of a `Sandbox` principal that ABI saw live (in the last day) and the gateway has no more (the short retries of a sandbox that ABI deleted) | dropped |
 | Authentication (3002) | other failures | `sandbox.authentication.failed` |
 | API Activity (6003), gateway | `actor.user` an `Admin` (mTLS operator) whose `uid` is ABI's identity | dropped (ABI records its own calls with the person) |
 | API Activity (6003), gateway | `status_id` 2 and an authorization reason (`not_workspace_member`, `cross_sandbox`, ...) | `sandbox.gateway.denied` |
+| API Activity (6003), gateway | `actor.user` a `Sandbox` principal (a supervisor's own call: its config, its status), not refused | dropped |
+| API Activity (6003), gateway | `activity_id` 2 (Read) | dropped |
 | API Activity (6003), gateway | `status_id` 1, not `no_op:...`; or `unknown:cancelled` (it may have applied) | `sandbox.gateway.change_outside_abi` |
 | API Activity (6003), gateway | `rejected:...`, `error:...`, `no_op:...` (no change) | dropped |
 | API Activity (6003), supervisor | `action` Denied | `sandbox.http.denied` |
 | API Activity (6003), supervisor | otherwise | dropped |
 | Other classes (0, 1007, 2004, 4007, 6002) | always (a Detection Finding comes with its denial, which is kept) | dropped |
 | OpenShell's gap record (`openshell.ocsf.gap`) | records lost by the gateway | `sandbox.audit.gap` (by the engine, once for each gap) |
+
+The rows are read in this order; the first that matches decides. A number
+that is not an integer (`"--1"`, `"²"`) is no number: a `class_uid` that is
+none refuses the record, a `port` that is none is not recorded.
 
 Draft approval and rejection (`ApproveDraftChunk`, `RejectDraftChunk`, ...)
 are gateway API calls: by ABI's identity they are dropped (ABI records the
@@ -686,16 +696,23 @@ approval with the person), by another identity they are kept as
 
 ABI's identity: the subject (CN) of the coding environment's OpenShell
 client certificate (`SandboxPolicyWriter.gateway_identities`), and the
-configured `abi_identities`. With none known, a warning says that ABI's own
-calls are recorded as changes outside ABI. A user (not an `Admin`) with the
-same name is not ABI.
+configured `abi_identities`. The certificate's subject is kept once it is
+read; while it is not (no secret service yet, a failed read), it is read
+again after a minute. With none known, a warning says that ABI's own calls
+are recorded as changes outside ABI. A user (not an `Admin`) with the same
+name is not ABI.
 
 **Dedupe.** A kept record is marked once by its `metadata.uid`
 (`SandboxPolicyStore.first_record`, create-only; collection
 `sandbox_records` of this namespace, id = the sha256 of the uid): a record
 that comes twice, in one batch or in a retry, is recorded once. Dropped
-records are not marked. Marks older than a day are deleted, at most once an
-hour, after a request (`forget_records`).
+records are not marked. The mark is written before the event; when the
+activity log does not write the event, the mark is removed and the batch is
+answered 503. If that removal fails too, the record is lost (a warning names
+its `metadata.uid`). A gap is marked by its start and its count, or, when it
+has not both, by its time and its body. Marks older than a day are deleted,
+at most once an hour, after a request, in a thread of its own: the answer
+does not wait (`forget_records`).
 
 **The actor.** The sandbox is found by the gateway's sandbox id:
 `device.container.uid` (supervisor records), `unmapped.sandbox_id` (gateway
@@ -705,7 +722,9 @@ its name and the `workspace` resource). `SandboxDirectory` keeps the live
 sandboxes of the policy writer (`live_sandboxes(None)`: labels and
 annotations, `LiveSandbox.backend_id` = the gateway's id) for
 `sandbox_cache_seconds` (300), and lists them again on a miss when the list
-is older than `sandbox_refresh_seconds` (10). The event is recorded by the
+is older than `sandbox_refresh_seconds` (10). It remembers the gateway ids
+it saw live for a day: a sandbox is "deleted by ABI" only when it was seen
+live and is no more in the list. The event is recorded by the
 engine **on behalf of the owner** (`abi.owner`), so it is in the owner's
 log; with no owner found, by the engine alone. The platform admin reads both
 in Platform settings › Activity.
@@ -1565,12 +1584,16 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   401 (no token, another one, another scheme, no secret), the token read by
   its name, no secret value in a log line, 413 (and after gzip), 400, 415,
   the partial success, a denial kept for the owner with its attributes, an
-  allowed connection dropped, the retries of a deleted sandbox dropped and a live sandbox's
-  `stale_identity` kept, ABI's own gateway record dropped, another
-  identity's change kept, configuration records, a record that comes twice
-  recorded once, a 503 and its retry, the owner as actor, the engine with no
-  owner, a new sandbox found, the gap record. `sandbox_audit/OcsfRecords_test.py`:
-  the filter table and the attributes kept.
+  allowed connection dropped, the retries of a deleted sandbox dropped, the
+  `stale_identity` of a live sandbox and of a sandbox ABI never had kept,
+  ABI's own gateway record dropped, ABI's identity read again after a failed
+  read, another identity's change kept, configuration records, a record that
+  comes twice recorded once, a 503 and its retry (store, no activity log, an
+  event not written and unmarked), a bad number refused, the owner as actor,
+  the engine with no owner, a new sandbox found, the gap record, gaps without
+  attributes, marks forgotten without delaying the answer.
+  `sandbox_audit/OcsfRecords_test.py`: the filter table (reads and a
+  supervisor's own calls included), bad numbers, and the attributes kept.
 - `agent_session_mcp_keys_test.py`: an agent with tools gets the server and
   a key (the agent without tools, or an engine with no route, none); the
   key's scope and resource; the key is revoked at a close, an idle stop, an

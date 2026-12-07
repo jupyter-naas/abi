@@ -21,6 +21,7 @@ from naas_abi_core.services.agent_session.sandbox_audit.OcsfRecords import (
     NO_CHANGE,
     NOT_A_DECISION,
     POLICY_LOADED,
+    SANDBOX_CALL,
     SETTING_CHANGED,
     InvalidRecordError,
     classify,
@@ -94,6 +95,27 @@ def decide(data: dict) -> OcsfRecords.Decision:
             None,
             ABI_IDENTITY,
         ),
+        (  # a read changes nothing
+            samples.api_call("operator-2", operation="GetSandbox", activity_id=2),
+            None,
+            NO_CHANGE,
+        ),
+        (  # a supervisor's own call is no change outside ABI
+            samples.api_call(SANDBOX, operation="ReportStatus", sandbox_principal=True),
+            None,
+            SANDBOX_CALL,
+        ),
+        (  # ... but its refusal is kept
+            samples.api_call(
+                SANDBOX,
+                operation="GetSandboxConfig",
+                sandbox_principal=True,
+                status_id=2,
+                status_detail="cross_sandbox",
+            ),
+            GATEWAY_DENIED,
+            "",
+        ),
         (
             samples.api_call(
                 "operator-2", status_id=0, status_detail="unknown:cancelled"
@@ -155,6 +177,19 @@ def test_not_a_record_is_refused():
             parse(body)
     with pytest.raises(InvalidRecordError):
         parse(json.dumps({"class_uid": 4001}))  # no metadata.uid
+
+
+@pytest.mark.parametrize("bad", ["--1", "\u00b2", "1_000", " ", "1e3", "0x10"])
+def test_a_bad_number_is_no_number(bad):
+    # A class_uid that is no integer: the record is refused, never a ValueError.
+    with pytest.raises(InvalidRecordError):
+        parse(json.dumps({"class_uid": bad, "metadata": {"uid": "u"}}))
+    # A port that is no integer: the record is kept, with no port.
+    data = samples.network(SANDBOX)
+    data["dst_endpoint"]["port"] = bad
+    decision = decide(data)
+    assert decision.event_type == NETWORK_DENIED
+    assert OcsfRecords.attributes(parse(json.dumps(data)), decision)["port"] is None
 
 
 def test_the_otlp_attribute_names_the_uid_and_the_sandbox():

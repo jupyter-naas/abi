@@ -5,6 +5,7 @@ tested in ``naas_abi_core`` (``agent_session_sandbox_audit_test``)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from typing import Any
@@ -153,3 +154,45 @@ def test_413_over_the_limit(setup):
 
 def test_a_bad_body_gets_400(setup):
     assert setup.post(b"\xff\xff\xff not protobuf").status_code == 400
+
+
+def test_an_unexpected_error_gets_an_otlp_503(setup):
+    def broken(**_: Any):
+        raise RuntimeError("an unexpected failure")
+
+    setup.receiver.receive = broken  # type: ignore[method-assign]
+    response = setup.post(batch(samples.network(SANDBOX)))
+    assert response.status_code == 503
+    assert response.headers["content-type"] == PROTOBUF
+    assert b"unavailable" in response.content  # a google.rpc.Status message
+    assert "an unexpected failure" not in response.text
+
+
+def test_a_client_that_goes_away_gets_no_answer_and_nothing_is_used(setup):
+    received: list[bytes] = []
+    setup.receiver.receive = lambda **kw: received.append(kw["body"])  # type: ignore[method-assign]
+    middleware = OcsfReceiverMiddleware(app=None, receiver_of=lambda: setup.receiver)  # type: ignore[arg-type]
+    messages = [
+        {"type": "http.request", "body": batch(samples.network(SANDBOX))[:20], "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return messages.pop(0)
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": PATH,
+        "headers": [
+            (b"content-type", PROTOBUF.encode()),
+            (b"authorization", f"Bearer {setup.token}".encode()),
+        ],
+    }
+    asyncio.run(middleware(scope, receive, send))
+    assert sent == []
+    assert received == []
