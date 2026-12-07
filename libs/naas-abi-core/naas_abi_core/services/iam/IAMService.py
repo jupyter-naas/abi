@@ -484,16 +484,25 @@ def _group_description(description: str | None) -> str | None:
     return text or None
 
 
+# The members of a group with when each joined (None: before the store kept the
+# date), sorted by member id: what the membership cache keeps of a group.
+_MemberDates = tuple[tuple[str, datetime | None], ...]
+
+
+def _member_dates(dates: Mapping[str, datetime | None]) -> _MemberDates:
+    return tuple(sorted(dates.items(), key=lambda item: item[0]))
+
+
 class CachedRecords:
-    """The store's principal, policy and attachment records, read through an IAM
-    service's caches (``IAMService.records``, #1833): as fresh as its decisions,
-    the same records its read operations answer with.
+    """The store's principal, policy and attachment records and who is in which
+    group, read through an IAM service's caches (``IAMService.records``, #1833,
+    #1850): as fresh as its decisions, the same records its read operations
+    answer with.
 
     No decision, as ``IAMService.store`` makes none: for in-process code that
     reads the store already (Nexus's people lists, which their routes
     authorized), never for a caller of its own. It reads only: every change
-    goes through the service, which drops these caches. Group memberships are
-    read from the store as it is (not kept)."""
+    goes through the service, which drops these caches."""
 
     def __init__(self, service: IAMService) -> None:
         self._service = service
@@ -524,10 +533,11 @@ class CachedRecords:
         return self._service._cached_attachments_for(principal_ids)
 
     def groups_of(self, member_id: str) -> list[str]:
-        return self._service.store.groups_of(member_id)
+        return list(self._service._cached_groups_of(member_id))
 
     def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
-        return self._service.store.groups_of_members(member_ids)
+        found = self._service._cached_groups_of_members(member_ids)
+        return {member: list(groups) for member, groups in found.items()}
 
 
 class IAMService(IIAMService, PolicySource):
@@ -566,6 +576,12 @@ class IAMService(IIAMService, PolicySource):
         # ``_policies``'. Each dropped with the rest, so as fresh as a decision.
         self._principals = _TTLCache(cache_ttl_seconds, cache_size)
         self._attachments = _TTLCache(cache_ttl_seconds, cache_size)
+        # Who is in which group (#1850), kept as the records are: the members of
+        # a group with when each joined, the groups of a member, the membership
+        # groups of a container.
+        self._group_members = _TTLCache(cache_ttl_seconds, cache_size)
+        self._member_groups = _TTLCache(cache_ttl_seconds, cache_size)
+        self._container_groups = _TTLCache(cache_ttl_seconds, cache_size)
         # Those records for in-process readers of the store (``CachedRecords``).
         self.records = CachedRecords(self)
         self._pending_index: tuple[int, frozenset[tuple[str, str]]] | None = None
@@ -1322,6 +1338,68 @@ class IAMService(IIAMService, PolicySource):
 
         found = self._attachments.get_many([(one, None) for one in principal_ids], load)
         return sorted((a for held in found.values() for a in held), key=lambda a: a.id)
+
+    # Who is in which group through the caches (#1850), as the records above: after
+    # the revision check, dropped by ``invalidate``, at most ``cache_ttl_seconds``.
+    # Kept as tuples, so no caller changes what another reads. A write reads the
+    # store itself (``store.list_group_members``, ``store.memberships_of``...).
+
+    def _cached_group_members(self, group_id: str) -> _MemberDates:
+        """The members of ``group_id`` with when each joined, by member id."""
+        self._check_revision()
+        return self._group_members.get(
+            group_id, lambda: _member_dates(self.store.group_member_dates(group_id))
+        )
+
+    def _cached_groups_members(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, _MemberDates]:
+        """``_cached_group_members`` of each group; those not cached in one store read."""
+        self._check_revision()
+
+        def load(keys: list[str]) -> dict[str, _MemberDates]:
+            found = self.store.group_member_dates_of(keys)
+            return {one: _member_dates(found.get(one) or {}) for one in keys}
+
+        return self._group_members.get_many(group_ids, load)
+
+    def _cached_groups_of(self, member_id: str) -> tuple[str, ...]:
+        """The static groups ``member_id`` belongs to, sorted."""
+        self._check_revision()
+        return self._member_groups.get(
+            member_id, lambda: tuple(self.store.groups_of(member_id))
+        )
+
+    def _cached_groups_of_members(
+        self, member_ids: Sequence[str]
+    ) -> dict[str, tuple[str, ...]]:
+        """``_cached_groups_of`` each member; those not cached in one store read."""
+        self._check_revision()
+
+        def load(keys: list[str]) -> dict[str, tuple[str, ...]]:
+            found = self.store.groups_of_members(keys)
+            return {one: tuple(found.get(one) or ()) for one in keys}
+
+        return self._member_groups.get_many(member_ids, load)
+
+    def _cached_membership_groups(self, container: str) -> tuple[str, ...]:
+        """The ids of the membership groups of ``container`` (any status), sorted."""
+        self._check_revision()
+        return self._container_groups.get(
+            container, lambda: tuple(self.store.membership_groups(container))
+        )
+
+    def _cached_groups(self, group_ids: Sequence[str]) -> list[PrincipalRecord]:
+        """The groups among ``group_ids`` that are not deleted, in their order, from
+        the cached records."""
+        records = self._cached_principals(group_ids)
+        return [
+            record
+            for one in group_ids
+            if (record := records.get(one)) is not None
+            and record.kind == "group"
+            and record.status != "deleted"
+        ]
 
     def _active(self, principal_id: str) -> bool:
         try:
@@ -2254,31 +2332,27 @@ class IAMService(IIAMService, PolicySource):
     def list_memberships(self, principal_id: str) -> list[Membership]:
         """The memberships of ``principal_id`` (its membership groups, not
         deleted) whose group the caller may read (``iam:GetGroup``)."""
-        found: list[tuple[Membership, str]] = []
-        for membership in self.store.memberships_of(principal_id):
-            group = self._find_group(membership.group_id, cached=True)
-            if group is not None and group.status != "deleted":
-                found.append((membership, group_resource(group.id, group.owner_scope)))
+        found = [
+            (
+                Membership(group.id, group.membership_of),
+                group_resource(group.id, group.owner_scope),
+            )
+            for group in self._cached_groups(self._cached_groups_of(principal_id))
+            if group.membership_of
+        ]
         allowed = set(self.filter("iam:GetGroup", [n for _, n in found]).allowed)
         return [membership for membership, name in found if name in allowed]
 
     def list_container_members(self, container: str) -> list[str]:
         """The members of ``container``: of its membership groups (not deleted)
         the caller may read (``iam:GetGroup``), sorted, each once."""
-        groups = [
-            group
-            for group in (
-                self._find_group(group_id, cached=True)
-                for group_id in self.store.membership_groups(container)
-            )
-            if group is not None and group.status != "deleted"
-        ]
+        groups = self._cached_groups(self._cached_membership_groups(container))
         names = {g.id: group_resource(g.id, g.owner_scope) for g in groups}
         allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
+        readable = [g.id for g in groups if names[g.id] in allowed]
         members: set[str] = set()
-        for group in groups:
-            if names[group.id] in allowed:
-                members.update(self.store.list_group_members(group.id))
+        for held in self._cached_groups_members(readable).values():
+            members.update(member for member, _ in held)
         return sorted(members)
 
     def _check_membership_of(self, owner: str, container: str) -> None:
@@ -2627,24 +2701,17 @@ class IAMService(IIAMService, PolicySource):
 
     def list_group_members(self, group_id: str) -> list[str]:
         self._require_group("iam:GetGroup", group_id, cached=True)
-        return self.store.list_group_members(group_id)
+        return [member for member, _ in self._cached_group_members(group_id)]
 
     def list_group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
         self._require_group("iam:GetGroup", group_id, cached=True)
-        return self.store.group_member_dates(group_id)
+        return dict(self._cached_group_members(group_id))
 
     def list_principal_groups(self, principal_id: str) -> list[PrincipalRecord]:
         """The groups of ``principal_id`` the caller may read: each decided as
         ``list_group_members`` decides it, so a membership is shown to whoever
         may see the group's members, and to no one else."""
-        found = [
-            group
-            for group in (
-                self._find_group(group_id, cached=True)
-                for group_id in self.store.groups_of(principal_id)
-            )
-            if group is not None and group.status != "deleted"
-        ]
+        found = self._cached_groups(self._cached_groups_of(principal_id))
         names = {g.id: group_resource(g.id, g.owner_scope) for g in found}
         allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
         return [g for g in found if names[g.id] in allowed]
@@ -2699,8 +2766,8 @@ class IAMService(IIAMService, PolicySource):
         self, group_ids: Sequence[str]
     ) -> dict[str, dict[str, datetime | None]]:
         groups = self.get_groups(group_ids)
-        dates = self.store.group_member_dates_of(list(groups))
-        return {one: dates.get(one, {}) for one in groups}
+        dates = self._cached_groups_members(list(groups))
+        return {one: dict(dates.get(one, ())) for one in groups}
 
     def list_memberships_of(
         self, principal_ids: Sequence[str]
@@ -2708,7 +2775,7 @@ class IAMService(IIAMService, PolicySource):
         ids = list(dict.fromkeys(principal_ids))
         if not ids:
             return {}
-        groups_of = self.store.groups_of_members(ids)
+        groups_of = self._cached_groups_of_members(ids)
         records = self._cached_principals(
             list(dict.fromkeys(g for one in ids for g in groups_of.get(one, [])))
         )
@@ -6312,13 +6379,17 @@ class IAMService(IIAMService, PolicySource):
             self._listeners.remove(listener)
 
     def invalidate(self) -> None:
-        """Drop every cached policy, subject, placement, principal and attachment."""
+        """Drop every cached policy, subject, placement, principal, attachment and
+        group membership."""
         self._subjects.clear()
         self._policies.clear()
         self._placements.clear()
         self._floors.clear()
         self._principals.clear()
         self._attachments.clear()
+        self._group_members.clear()
+        self._member_groups.clear()
+        self._container_groups.clear()
 
     def authorization_revision(self) -> int:
         """A fresh store revision, after dropping any stale authorization state.
