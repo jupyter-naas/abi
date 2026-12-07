@@ -1,0 +1,236 @@
+"""``allowed``: the caller's ``work:`` actions with each read of a project, a task and
+a workflow, through the real routes, a real IAM and the core work service (the people
+of ``services/work/testing.py``: ``vera`` a viewer, ``max`` a member, ``ada`` an
+admin of ``ws-1``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__allowed as may,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
+    Clients,
+    activity,
+    build_app,
+    document_root,
+    grouped_iam,
+    served_work,
+    work_iam,
+)
+from naas_abi_core.engine.call_context import as_service_account
+
+READ_TASK = ["GetTask"]
+MEMBER_TASK = [
+    "GetTask",
+    "UpdateTask",
+    "MoveTask",
+    "ArchiveTask",
+    "AddNote",
+    "AddFile",
+    "LinkTasks",
+    "StartRun",
+    "StopRun",
+]
+ADMIN_TASK = list(may.TASK_ACTIONS)
+
+
+@dataclass
+class Seeded:
+    project: int
+    task: int
+    workflow: int
+
+
+def seed(as_: Clients) -> Seeded:
+    ada = as_("ada")
+    made = ada.post("/workspaces/ws-1/projects", json={"name": "web"})
+    assert made.status_code == 201, made.text
+    pid = made.json()["id"]
+    task = ada.post(f"/projects/{pid}/tasks", json={"title": "Fix the login"})
+    assert task.status_code == 201, task.text
+    standard = next(
+        w for w in ada.get("/workspaces/ws-1/workflows").json()["items"] if w["default"]
+    )
+    return Seeded(pid, task.json()["id"], standard["id"])
+
+
+@pytest.fixture
+def as_(tmp_path) -> Iterator[Clients]:
+    with (
+        work_iam() as nexus,
+        document_root(tmp_path) as root,
+        served_work(nexus, root, tmp_path) as service,
+        activity(),
+    ):
+        clients = Clients(build_app(nexus, service))
+        try:
+            yield clients
+        finally:
+            clients.close()
+
+
+def reads(who: Any, seeded: Seeded) -> dict[str, Any]:
+    """Every ``allowed`` the reads give ``who``."""
+    projects = who.get("/workspaces/ws-1/projects").json()
+    project = who.get(f"/projects/{seeded.project}").json()
+    board = who.get("/workspaces/ws-1/board").json()
+    task = who.get(f"/tasks/{seeded.task}").json()["task"]
+    workflows = who.get("/workspaces/ws-1/workflows").json()
+    workflow = who.get(f"/workspaces/ws-1/workflows/{seeded.workflow}").json()
+    listed = next(w for w in workflows["items"] if w["id"] == seeded.workflow)
+    on_board = next(t for t in board["tasks"] if t["id"] == seeded.task)
+    assert projects["items"][0]["allowed"] == project["allowed"]
+    # The board gives them by project: what the roles give on each of its tasks.
+    assert on_board["allowed"] is None
+    assert board["allowed"] == {str(seeded.project): task["allowed"]}
+    assert listed["allowed"] == workflow["allowed"]
+    return {
+        "new project": projects["allowed"],
+        "project": project["allowed"],
+        "task": task["allowed"],
+        "new workflow": workflows["allowed"],
+        "workflow": workflow["allowed"],
+    }
+
+
+def test_a_viewer_reads_and_may_do_nothing_else(as_):
+    seeded = seed(as_)
+    assert reads(as_("vera"), seeded) == {
+        "new project": [],
+        "project": ["GetProject"],
+        "task": READ_TASK,
+        "new workflow": [],
+        "workflow": ["GetWorkflow"],
+    }
+
+
+def test_a_member_makes_and_moves_tasks_and_manages_no_project_or_workflow(as_):
+    seeded = seed(as_)
+    assert reads(as_("max"), seeded) == {
+        "new project": [],
+        "project": ["GetProject", "CreateTask"],
+        "task": MEMBER_TASK,
+        "new workflow": [],
+        "workflow": ["GetWorkflow"],
+    }
+
+
+def test_an_admin_may_do_everything(as_):
+    seeded = seed(as_)
+    assert reads(as_("ada"), seeded) == {
+        "new project": ["CreateProject"],
+        "project": ["GetProject", "UpdateProject", "DeleteProject", "CreateTask"],
+        "task": ADMIN_TASK,
+        "new workflow": ["CreateWorkflow"],
+        "workflow": ["GetWorkflow", "UpdateWorkflow", "DeleteWorkflow"],
+    }
+
+
+def test_allowed_says_what_the_writes_do(as_):
+    """A write that ``allowed`` names succeeds; one it does not name is refused."""
+    seeded = seed(as_)
+    for person in ("vera", "max", "ada"):
+        who = as_(person)
+        project = who.get(f"/projects/{seeded.project}").json()["allowed"]
+        renamed = who.patch(f"/projects/{seeded.project}", json={"name": f"web {person}"})
+        assert (renamed.status_code == 200) == ("UpdateProject" in project), person
+        made = who.post(f"/projects/{seeded.project}/tasks", json={"title": person})
+        assert (made.status_code == 201) == ("CreateTask" in project), person
+        task = who.get(f"/tasks/{seeded.task}").json()["task"]["allowed"]
+        noted = who.post(f"/tasks/{seeded.task}/notes", json={"body": "Seen."})
+        assert (noted.status_code == 201) == ("AddNote" in task), person
+        workflows = who.get("/workspaces/ws-1/workflows").json()["allowed"]
+        copied = who.post("/workspaces/ws-1/workflows", json={"name": f"Copy {person}"})
+        assert (copied.status_code == 201) == ("CreateWorkflow" in workflows), person
+
+
+def test_the_board_of_one_project_gives_its_task_actions_with_no_task(as_):
+    seeded = seed(as_)
+    ada = as_("ada")
+    empty = ada.post("/workspaces/ws-1/projects", json={"name": "api"}).json()["id"]
+    board = as_("max").get("/workspaces/ws-1/board", params={"project_id": empty}).json()
+    assert board["tasks"] == []
+    assert board["allowed"] == {str(empty): MEMBER_TASK}
+    assert seeded.project != empty
+
+
+def test_the_answers_of_writes_give_a_task_s_as_null_and_a_project_s_and_a_workflow_s(as_):
+    seeded = seed(as_)
+    ada = as_("ada")
+    made = ada.post(f"/projects/{seeded.project}/tasks", json={"title": "Write the spec"})
+    assert made.json()["allowed"] is None
+    moved = ada.post(f"/tasks/{seeded.task}/move", json={"stage": "ready"})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["allowed"] is None
+    renamed = ada.patch(f"/projects/{seeded.project}", json={"name": "site"})
+    assert "UpdateProject" in renamed.json()["allowed"]
+    created = ada.post("/workspaces/ws-1/workflows", json={"name": "Light"})
+    assert created.json()["allowed"] == ["GetWorkflow", "UpdateWorkflow", "DeleteWorkflow"]
+
+
+def test_a_read_cap_on_work_leaves_only_the_reads(tmp_path):
+    """``service:work`` at ``read`` in "<W> access": no write action is allowed, its
+    admin's neither."""
+    with (
+        grouped_iam() as grouped,
+        document_root(tmp_path) as root,
+        served_work(grouped.nexus, root, tmp_path) as service,
+        activity(),
+    ):
+        nexus = grouped.nexus
+        as_ = Clients(build_app(nexus, service))
+        try:
+            seeded = seed(as_)
+            assert "UpdateProject" in reads(as_("ada"), seeded)["project"]
+            with as_service_account("api"):
+                access = nexus.iam.get_policy(grouped.access_policy_id)
+                nexus.iam.update_policy(
+                    access.id,
+                    expected_revision=access.revision,
+                    document=access_levels.with_levels(
+                        access.document, "cap", {"service:work": "read"}
+                    ),
+                )
+            for person in ("ada", "max", "vera"):
+                assert reads(as_(person), seeded) == {
+                    "new project": [],
+                    "project": ["GetProject"],
+                    "task": READ_TASK,
+                    "new workflow": [],
+                    "workflow": ["GetWorkflow"],
+                }, person
+        finally:
+            as_.close()
+
+
+class CountingIam:
+    def __init__(self, allowed: set[tuple[str, str]]) -> None:
+        self.allowed = allowed
+        self.calls: list[tuple[str, int]] = []
+
+    def filter(self, action: str, names: list[str]) -> Any:
+        self.calls.append((action, len(names)))
+
+        @dataclass
+        class Found:
+            allowed: list[str]
+
+        return Found([n for n in names if (action, n) in self.allowed])
+
+
+def test_one_filter_for_each_action_whatever_the_number_of_items(monkeypatch):
+    iam = CountingIam({("work:MoveTask", "t2"), ("work:GetTask", "t1"), ("work:GetTask", "t2")})
+    monkeypatch.setattr(may, "_iam", lambda: iam)
+    asks = [may.Ask(may.TASK_ACTIONS, f"t{i}") for i in range(1, 1001)]
+    found = may.decide(asks)
+    assert len(iam.calls) == len(may.TASK_ACTIONS)
+    assert all(count == 1000 for _, count in iam.calls)
+    assert found[0] == ["GetTask"] and found[1] == ["GetTask", "MoveTask"]
+    assert found[2] == []

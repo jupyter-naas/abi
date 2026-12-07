@@ -45,6 +45,11 @@ for a body of the wrong shape); 413 ``TOO_LARGE`` for a file over 25 MB; 503
 now (retriable: nothing was done); 504 ``UNKNOWN`` when the call began and its
 result is not known (read the resource before a retry).
 
+Each read of a project, a task or a workflow gives the caller's ``work:`` actions on it
+(``allowed``, ``work__primary_adapter__allowed``): the pages hide the writes it does
+not name. The board gives them by project; a write's answer gives a task's as null
+(keep the ones read last).
+
 Each write records one change in the workspace's activity (``work_project``,
 ``work_task`` as ``<project id>/<task id>``, ``work_workflow``); recording never
 fails a write.
@@ -97,6 +102,9 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__allowed as may,
+)
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__changes as changes,
 )
@@ -155,6 +163,7 @@ from naas_abi_core.services.work.WorkPorts import (
     TaskDetail,
     Work,
     WorkConflict,
+    Workflow,
     WorkInvalid,
     WorkNotFound,
     WorkUnavailable,
@@ -323,6 +332,32 @@ async def _task_changed(task: Task, action: str, summary: str = "", *, once: boo
     )
 
 
+async def _project_out(user: User, project: Project) -> ProjectResponse:
+    """The project, with the caller's actions on it."""
+    allowed = await may.for_projects(user, project.workspace_id, [project.id])
+    return ProjectResponse.model_validate(project).model_copy(
+        update={"allowed": allowed.get(project.id, [])}
+    )
+
+
+async def _workflow_out(user: User, workflow: Workflow) -> WorkflowResponse:
+    """The workflow, with the caller's actions on it."""
+    allowed = await may.for_workflows(user, workflow.workspace_id, [workflow.id])
+    return WorkflowResponse.model_validate(workflow).model_copy(
+        update={"allowed": allowed.get(workflow.id, [])}
+    )
+
+
+async def _tasks_out(user: User, workspace_id: str, tasks: Any) -> list[TaskResponse]:
+    """The tasks, each with the caller's actions on it (one IAM filter per action)."""
+    found = list(tasks)
+    allowed = await may.for_tasks(user, workspace_id, [(t.project_id, t.id) for t in found])
+    return [
+        TaskResponse.model_validate(t).model_copy(update={"allowed": allowed.get(t.id, [])})
+        for t in found
+    ]
+
+
 def _media_type(value: str | None) -> str:
     base = (value or "").split(";", 1)[0].strip().lower()
     return base if _MEDIA_TYPE.match(base) else OCTET_STREAM
@@ -365,7 +400,14 @@ async def list_projects(
     """The workspace's projects the caller may list."""
     await _require_feature(user, workspace_id)
     found = await _call(service.list_projects, workspace_id)
-    return ProjectList(items=[ProjectResponse.model_validate(p) for p in found])
+    allowed = await may.for_projects(user, workspace_id, [p.id for p in found])
+    return ProjectList(
+        items=[
+            ProjectResponse.model_validate(p).model_copy(update={"allowed": allowed.get(p.id, [])})
+            for p in found
+        ],
+        allowed=await may.for_new_project(user, workspace_id),
+    )
 
 
 @router.post(
@@ -385,7 +427,7 @@ async def create_project(
     await record_activity(
         workspace_id, "created", WORK_PROJECT, str(created.id), created.name, label=created.name
     )
-    return ProjectResponse.model_validate(created)
+    return await _project_out(user, created)
 
 
 @router.get(
@@ -398,7 +440,7 @@ async def get_project(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> ProjectResponse:
-    return ProjectResponse.model_validate(await _project(service, user, project_id))
+    return await _project_out(user, await _project(service, user, project_id))
 
 
 @router.patch(
@@ -428,7 +470,7 @@ async def update_project(
         settings_summary(title=body.name),
         label=updated.name,
     )
-    return ProjectResponse.model_validate(updated)
+    return await _project_out(user, updated)
 
 
 @router.delete(
@@ -492,7 +534,13 @@ async def board(
     """The tasks the caller may see: of one project, in one stage, archived ones."""
     await _require_feature(user, workspace_id)
     found = await _call(service.board, workspace_id, project_id, stage, archived)
-    return BoardResponse.model_validate(found)
+    projects = {t.project_id for t in found.tasks}
+    if project_id is not None:
+        projects.add(project_id)
+    return BoardResponse(
+        tasks=[TaskResponse.model_validate(t) for t in found.tasks],
+        allowed=await may.for_project_tasks(user, workspace_id, sorted(projects)),
+    )
 
 
 # -- live changes ------------------------------------------------------------------
@@ -573,7 +621,10 @@ async def get_task(
     service: Work = Depends(_service),
 ) -> TaskDetailResponse:
     """The task panel: the task, its notes, files, links, history and runs."""
-    return TaskDetailResponse.model_validate(await _task(service, user, task_id))
+    detail = await _task(service, user, task_id)
+    found = TaskDetailResponse.model_validate(detail)
+    (task,) = await _tasks_out(user, detail.task.workspace_id, [detail.task])
+    return found.model_copy(update={"task": task})
 
 
 @router.patch(
@@ -989,7 +1040,14 @@ async def list_workflows(
 ) -> WorkflowList:
     await _require_feature(user, workspace_id)
     found = await _call(service.list_workflows, workspace_id)
-    return WorkflowList(items=[WorkflowResponse.model_validate(w) for w in found])
+    allowed = await may.for_workflows(user, workspace_id, [w.id for w in found])
+    return WorkflowList(
+        items=[
+            WorkflowResponse.model_validate(w).model_copy(update={"allowed": allowed.get(w.id, [])})
+            for w in found
+        ],
+        allowed=await may.for_new_workflow(user, workspace_id),
+    )
 
 
 @router.post(
@@ -1010,7 +1068,7 @@ async def create_workflow(
     await record_activity(
         workspace_id, "created", WORK_WORKFLOW, str(created.id), created.name, label=created.name
     )
-    return WorkflowResponse.model_validate(created)
+    return await _workflow_out(user, created)
 
 
 @router.get(
@@ -1025,9 +1083,7 @@ async def get_workflow(
     service: Work = Depends(_service),
 ) -> WorkflowResponse:
     await _require_feature(user, workspace_id)
-    return WorkflowResponse.model_validate(
-        await _call(service.get_workflow, workspace_id, workflow_id)
-    )
+    return await _workflow_out(user, await _call(service.get_workflow, workspace_id, workflow_id))
 
 
 @router.put(
@@ -1055,7 +1111,7 @@ async def update_workflow(
     await record_activity(
         workspace_id, "updated", WORK_WORKFLOW, str(workflow_id), "Edited", label=updated.name
     )
-    return WorkflowResponse.model_validate(updated)
+    return await _workflow_out(user, updated)
 
 
 @router.post(
@@ -1085,7 +1141,7 @@ async def set_default_workflow(
         "Made the default",
         label=chosen.name,
     )
-    return WorkflowResponse.model_validate(chosen)
+    return await _workflow_out(user, chosen)
 
 
 @router.delete(
