@@ -162,15 +162,13 @@ def _choice(value: ScheduleChoiceModel | None) -> ScheduleChoice | None:
     return None if value is None else ScheduleChoice(value.provider, value.model, value.effort)
 
 
-async def _changed(
-    schedule: Schedule, action: str, summary: str = "", *, project_id: int | None = None
-) -> None:
-    project = schedule.project_id if project_id is None else project_id
+async def _changed(schedule: Schedule, action: str, summary: str = "") -> None:
+    """One change in the workspace's activity, named in the project the schedule is in."""
     await record_activity(
         schedule.workspace_id,
         action,
         WORK_SCHEDULE,
-        f"{project}/{schedule.id}",
+        f"{schedule.project_id}/{schedule.id}",
         summary,
         label=schedule.title,
     )
