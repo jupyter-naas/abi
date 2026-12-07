@@ -204,3 +204,55 @@ def test_an_adapter_written_before_max_bytes_keeps_working(adapter):
     adapter.find.return_value = Page([], None)
     service.find("records", max_bytes=10)
     assert adapter.find.call_args.kwargs == {"max_bytes": 10}
+
+
+# --- put_batch (#1847) ---------------------------------------------------------
+
+
+def test_a_batch_is_one_adapter_call_in_the_bound_namespace(service, adapter):
+    from naas_abi_core.services.document.DocumentPort import DocumentWrite
+
+    writes = [
+        DocumentWrite("events", "a#1", {"n": 1}, 0),
+        DocumentWrite("actors", "a", {"newest": 1}, 3),
+    ]
+    adapter.put_batch.return_value = [1, 4]
+
+    assert service.put_batch(writes) == [1, 4]
+    adapter.put_batch.assert_called_once_with("my.module", writes)
+    assert not adapter.put.called
+
+    assert service.put_batch([]) == []
+    assert adapter.put_batch.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        {"collection": "c", "id": "x", "data": {"v": float("nan")}},
+        {"collection": "c", "id": "x\x00", "data": {}},
+        {"collection": "", "id": "x", "data": {}},
+        {"collection": "c", "id": "x", "data": {}, "if_version": -1},
+    ],
+)
+def test_an_invalid_write_fails_the_batch_before_calling_adapter(
+    service, adapter, write
+):
+    from naas_abi_core.services.document.DocumentPort import DocumentWrite
+
+    with pytest.raises(ValueError):
+        service.put_batch([DocumentWrite("c", "ok", {}), DocumentWrite(**write)])
+    assert not adapter.put_batch.called
+
+
+def test_a_batch_over_the_limit_fails_before_calling_adapter(service, adapter):
+    from naas_abi_core.services.document.DocumentPort import (
+        MAX_BATCH_WRITES,
+        DocumentWrite,
+    )
+
+    with pytest.raises(ValueError, match="at most"):
+        service.put_batch(
+            [DocumentWrite("c", str(n), {}) for n in range(MAX_BATCH_WRITES + 1)]
+        )
+    assert not adapter.put_batch.called

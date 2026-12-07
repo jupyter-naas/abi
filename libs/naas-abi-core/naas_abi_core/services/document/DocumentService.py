@@ -1,5 +1,5 @@
 import inspect
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import (
@@ -7,6 +7,7 @@ from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     Document,
     DocumentNotFound,
+    DocumentWrite,
     IDocumentAdapter,
     OrderBy,
     Page,
@@ -17,6 +18,7 @@ from naas_abi_core.services.document.DocumentPort import (
     validate_name,
     validate_query,
     validate_version,
+    validate_writes,
 )
 from naas_abi_core.services.document.iam_catalog import (
     CATALOG,
@@ -49,6 +51,7 @@ class DocumentService(ServiceBase):
     put replaces the complete document. if_version=None is unconditional,
     zero is create-only, and a positive version is compare-and-swap. Bulk
     helpers can commit a prefix before an error; they are not transactions.
+    put_batch is: its writes are applied together, or none is.
 
     Two adapter-specific caveats do not change results but can change timing
     or query plans across backends: the PostgreSQL adapter takes a catalog
@@ -215,6 +218,27 @@ class DocumentService(ServiceBase):
             data,
             if_version,
         )
+
+    def put_batch(self, writes: Sequence[DocumentWrite]) -> list[int]:
+        """Every write in one transaction, in order: all are applied, or none
+        (``VersionConflict`` when a write's ``if_version`` does not hold).
+        Returns each write's new version. At most ``MAX_BATCH_WRITES``.
+
+        Authorized as that many ``put``: ``Put`` on each document, the first
+        refused failing the batch with its outcome, before anything is written.
+        """
+        writes = validate_writes(writes)
+        if not writes:
+            return []
+        self._guard.require_all(
+            "Put",
+            DOCUMENT,
+            [[self.namespace, write.collection, write.id] for write in writes],
+            not_found=lambda: DocumentNotFound(
+                f"A document of the batch in {self.namespace} not found"
+            ),
+        )
+        return self.__adapter.put_batch(self.namespace, writes)
 
     def get(self, collection: str, id: str) -> Document:
         self.__document("Get", validate_name(collection), validate_name(id))
