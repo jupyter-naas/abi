@@ -102,6 +102,39 @@ export function graphOf(workflow: Workflow): WorkflowGraph {
   };
 }
 
+/** A limit as the API takes it: a whole number from 1 to MAX_LIMIT. */
+export function isLimit(value: number | null): boolean {
+  return value !== null && Number.isInteger(value) && value >= 1 && value <= MAX_LIMIT;
+}
+
+export const LIMIT_HINT = `Type a whole number from 1 to ${MAX_LIMIT}.`;
+
+/**
+ * The first number field of the draft that is not a limit (a field cleared while typing is
+ * NaN), with where it is and what to do: a save waits until there is none. A column that does
+ * not land shows no landing refusal limit: its value is not checked, and a save sends the default.
+ */
+export function numberProblem(graph: WorkflowGraph): { at: GraphSelection; message: string } | null {
+  if (!isLimit(graph.send_back_limit)) {
+    return { at: WORKFLOW, message: `The send-back limit is not a number. ${LIMIT_HINT}` };
+  }
+  const column = graph.columns.find((c) => c.lands && !isLimit(c.landing_refusal_limit));
+  if (column) {
+    return {
+      at: { kind: 'column', id: column.id },
+      message: `The landing refusal limit of ${column.label || column.id} is not a number. ${LIMIT_HINT}`,
+    };
+  }
+  const edge = graph.edges.find((e) => e.limit !== null && !isLimit(e.limit));
+  if (edge) {
+    return {
+      at: { kind: 'edge', from: edge.from, to: edge.to },
+      message: `The limit of ${edgeName(graph, edge)} is not a number. ${LIMIT_HINT} To remove the limit, turn Limit off.`,
+    };
+  }
+  return null;
+}
+
 /** The definition a save sends: the draft, its name and labels trimmed. The API keeps the owner. */
 export function definitionOf(graph: WorkflowGraph, id: number): WorkflowDefinition {
   return {
@@ -110,6 +143,8 @@ export function definitionOf(graph: WorkflowGraph, id: number): WorkflowDefiniti
     name: graph.name.trim(),
     columns: graph.columns.map((column) => ({
       ...column,
+      landing_refusal_limit:
+        column.lands || isLimit(column.landing_refusal_limit) ? column.landing_refusal_limit : DEFAULT_LANDING_REFUSAL_LIMIT,
       label: column.label.trim(),
       agents: column.agents.map((agent) => ({ ...agent, label: agent.label.trim() })),
     })),

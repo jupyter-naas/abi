@@ -15,6 +15,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import type { Recipe, RecipeOption, Workflow, WorkflowAgent, WorkflowColumn, WorkflowEdge } from '@/lib/work/types';
 import {
+  LIMIT_HINT,
   MAX_ID,
   MAX_LABEL,
   MAX_LIMIT,
@@ -31,6 +32,7 @@ import {
   edgeTargets,
   isBackward,
   isFixedId,
+  isLimit,
   labelOf,
   profileOfRecipe,
   relabelColumn,
@@ -168,7 +170,10 @@ function Toggle({
   );
 }
 
-/** A whole number that may be cleared while typing: what is not one yet is NaN, which a save refuses. */
+/**
+ * A whole number that may be cleared while typing: what is not one yet is NaN. The field shows
+ * the error (`isLimit`), and the editor does not save while one is there (`numberProblem`).
+ */
 function NumberInput({
   id,
   value,
@@ -195,6 +200,7 @@ function NumberInput({
       step={1}
       value={typed}
       disabled={disabled}
+      aria-invalid={isLimit(value) ? undefined : true}
       className="work-flow-number"
       onChange={(event) => {
         setTyped(event.target.value);
@@ -242,6 +248,7 @@ function WorkflowSettings({ graph, others, limits, editable, onChange, onAddColu
         label="Send-back limit"
         htmlFor={`${id}-sendback`}
         hint={`Backward moves in all, 1 to ${MAX_LIMIT}, before a task is held for you.`}
+        error={isLimit(graph.send_back_limit) ? undefined : LIMIT_HINT}
       >
         <NumberInput id={`${id}-sendback`} value={graph.send_back_limit} disabled={off} onChange={(n) => set({ send_back_limit: n })} />
       </Field>
@@ -406,6 +413,7 @@ function ColumnSettings({
             label="Landing refusal limit"
             htmlFor={`${id}-refusals`}
             hint={`Times git may refuse the landing, 1 to ${MAX_LIMIT}, before the task is held for you.`}
+            error={isLimit(column.landing_refusal_limit) ? undefined : LIMIT_HINT}
           >
             <NumberInput
               id={`${id}-refusals`}
@@ -757,7 +765,11 @@ function EdgeSettings({ graph, editable, edge, onChange, onRemove }: WorkflowPan
         onChange={(on) => set({ limit: on ? 3 : null })}
       />
       {edge.limit !== null && (
-        <Field label="Times" htmlFor={`${id}-limit`}>
+        <Field
+          label="Times"
+          htmlFor={`${id}-limit`}
+          error={isLimit(edge.limit) ? undefined : `${LIMIT_HINT} To remove the limit, turn Limit off.`}
+        >
           <NumberInput id={`${id}-limit`} value={edge.limit} disabled={off} onChange={(limit) => set({ limit })} />
         </Field>
       )}

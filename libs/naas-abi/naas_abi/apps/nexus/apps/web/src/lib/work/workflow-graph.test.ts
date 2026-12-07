@@ -15,6 +15,7 @@ import {
   isBackward,
   isFixedId,
   moveColumn,
+  numberProblem,
   profileOfRecipe,
   relabelColumn,
   removeAgent,
@@ -214,6 +215,40 @@ describe('agents', () => {
     const graph = updateAgent(GRAPH, 'build', 0, { recipe: { ...RECIPE, prompt: 'Be short.' } });
     expect(graph.columns[1].agents[0].recipe.prompt).toBe('Be short.');
     expect(removeAgent(graph, 'build', 0).columns[1].agents).toEqual([]);
+  });
+});
+
+describe('numberProblem', () => {
+  it('finds no problem in a draft of whole numbers', () => {
+    expect(numberProblem(GRAPH)).toBeNull();
+  });
+
+  it('names a cleared send-back limit, on the workflow', () => {
+    expect(numberProblem({ ...GRAPH, send_back_limit: Number.NaN })).toEqual({
+      at: { kind: 'workflow' },
+      message: 'The send-back limit is not a number. Type a whole number from 1 to 20.',
+    });
+    expect(numberProblem({ ...GRAPH, send_back_limit: 21 })).not.toBeNull();
+  });
+
+  it('names a cleared limit of an edge, which a save would send as no limit', () => {
+    const cleared = updateEdge(GRAPH, 'review', 'build', { limit: Number.NaN });
+    expect(numberProblem(cleared)).toEqual({
+      at: { kind: 'edge', from: 'review', to: 'build' },
+      message: 'The limit of Review → Build is not a number. Type a whole number from 1 to 20. To remove the limit, turn Limit off.',
+    });
+    // JSON sends NaN as null: no limit. The draft must not go as it is.
+    expect(JSON.parse(JSON.stringify(definitionOf(cleared, 4))).edges[2].limit).toBeNull();
+    expect(numberProblem(updateEdge(GRAPH, 'review', 'build', { limit: null }))).toBeNull();
+  });
+
+  it('names the landing refusal limit of the column that lands, and sends the default for one that does not', () => {
+    expect(numberProblem(updateColumn(GRAPH, 'done', { landing_refusal_limit: Number.NaN }))).toMatchObject({
+      at: { kind: 'column', id: 'done' },
+    });
+    const hidden = updateColumn(GRAPH, 'build', { landing_refusal_limit: Number.NaN });
+    expect(numberProblem(hidden)).toBeNull();
+    expect(definitionOf(hidden, 4).columns[1].landing_refusal_limit).toBe(3);
   });
 });
 

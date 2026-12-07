@@ -233,6 +233,15 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   named profiles (`claude`) runs on it. It is the one map from providers to profiles: the runs start sessions with
   it, and the recipes are checked with it (`ProfileNames`, `workflows/domain/recipes.py`). The workflow editor reads
   it as `providers` (`GET .../workflow-options`) to show such a recipe on its profile.
+- **Profiles in the runs.** The runs domain reads a recipe's `provider` with the same map (`RunService(profiles=)`,
+  `StageRecipes(profiles=)`, given by `compose` from `RecipeBinding.names`): the agent provider of a profile is the one
+  the map sends to it (`provider_of` in `runs/domain/providers.py`: `claude-code` is Claude's). So a session on
+  `claude-code` resumes as Claude's do (`resume_blocker`), and Claude's efforts are checked on it (`validate_preset`).
+  Two presets start the same agent when their profiles, models and efforts are the same (`same_agent`): a session
+  started on `claude` resumes after its workflow is saved again on `claude-code`. A task's choice, or a project's own
+  recipe, that starts the agent it runs already (its recipe, the task's current choice) is accepted as it is: the
+  workflows domain checked that profile. A profile that the map does not give has no known provider: its sessions
+  are not resumed by the work service (a new one starts), and a new choice of it is refused.
 - **Recipes on agent profiles.** A workflow agent's `Recipe.provider` names an `agent_session` profile (by id, or by
   an agent provider that the map names). `WorkService` binds `workflows.RecipeCheck` with `RecipeBinding`
   (`host/composition.py`): `ProfileRecipeCheck` over `AgentSessionProfiles`, the profiles of the workspace as the
@@ -245,7 +254,10 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   prompt over 10,000 characters. A profile kept from before is checked for its existence only: who may start it is
   checked again at each run's start. Profiles that cannot be read are `ProfilesUnavailable` (`WorkUnavailable`, 503).
   `ProfileOfferedModels` (`RecipeBinding.offered_models()`) is the adapter of `runs.OfferedModels` on the same
-  profiles (the profile's model when the workspace offers it, else none); no consumer is composed with it yet. The
+  profiles (the profile's model when the workspace offers it, else none); no consumer is composed with it yet: its
+  consumer is the runs' `ModelCatalog` in `StageRecipes` (a project's own recipe, a task's choice), and no host
+  composes `StageRecipes` (no route sets either yet), so the stage engine runs each agent's workflow recipe with
+  the task's choice (`RunService(recipes=None)`). Compose `ModelCatalog(offered_models())` with `StageRecipes`. The
   work service never reads an offer itself: the `agent_session` service asks the `OfferCheck`
   that Nexus registers at its start. Without the `agent_session` service, `InMemoryRecipeCheck` accepts the agent
   providers and the profiles of the map. Standard is seeded with the profile the map gives `claude`
@@ -305,6 +317,7 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
 | The sandbox of a run's agent session (`SessionStart.branch`, `base`, `new_branch`, `setup`; `SessionStarted.base`) | `AgentSessionRuns` starts the session without them: no task branch, no base recorded | Landing: the task's sandbox and branch on the `source_control` adapters |
 | `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
+| `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |

@@ -61,6 +61,30 @@ const button = (text: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent?.trim().endsWith(text)) as HTMLButtonElement;
 const click = async (text: string) => act(async () => button(text).click());
 const editor = () => document.querySelector('[data-testid="workflow-editor"]')!;
+const labelled = (text: string) => {
+  const label = [...document.querySelectorAll('label')].find((l) => l.textContent?.trim() === text);
+  return document.getElementById(label?.htmlFor ?? '') as HTMLInputElement;
+};
+async function type(input: HTMLInputElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  await act(async () => {
+    setValue?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function propsWith(updateWorkflow: (...args: never[]) => Promise<Workflow>): WorkflowEditorProps {
+  return {
+    api: { updateWorkflow } as unknown as WorkflowEditorProps['api'],
+    workspaceId: 'ws',
+    workflow: WORKFLOW,
+    options: OPTIONS,
+    others: [],
+    editable: true,
+    onSaved: vi.fn(),
+    onReload: vi.fn(),
+  };
+}
 
 describe('the workflow editor', () => {
   it('saves a draft with changes on the version it started from, after a newer read, and shows the conflict', async () => {
@@ -117,5 +141,48 @@ describe('the workflow editor', () => {
     await click('Add column');
     await click('Save');
     expect((updateWorkflow.mock.calls[0] as unknown[])[3]).toBe(4);
+  });
+
+  it('does not save while a number field is not a number, and says which', async () => {
+    const updateWorkflow = vi.fn(async () => ({ ...WORKFLOW, version: 4 }));
+    await render(propsWith(updateWorkflow));
+    await click('Settings');
+    const limit = labelled('Send-back limit');
+
+    await type(limit, '');
+    expect(editor().getAttribute('data-dirty')).toBe('true');
+    expect(button('Save').disabled).toBe(true);
+    expect(button('Save').title).toContain('The send-back limit is not a number');
+    expect(limit.getAttribute('aria-invalid')).toBe('true');
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('Type a whole number from 1 to 20.');
+    expect(updateWorkflow).not.toHaveBeenCalled();
+
+    await type(limit, '4');
+    expect(button('Save').disabled).toBe(false);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    await click('Save');
+    const sent = (updateWorkflow.mock.calls[0] as unknown[])[2] as { send_back_limit: number };
+    expect(sent.send_back_limit).toBe(4);
+  });
+
+  it('takes no change while a save runs, so the saved draft is the one sent', async () => {
+    let answer: (stored: Workflow) => void = () => {};
+    const updateWorkflow = vi.fn(() => new Promise<Workflow>((resolve) => (answer = resolve)));
+    await render(propsWith(updateWorkflow));
+    await click('Add column');
+    await click('Settings');
+
+    await click('Save');
+    expect(button('Saving…').disabled).toBe(true);
+    expect(button('Add column').disabled).toBe(true);
+    expect(labelled('Name').disabled).toBe(true);
+    await click('Add column');
+    expect(editor().textContent).toContain('3 columns');
+
+    const sent = (updateWorkflow.mock.calls[0] as unknown[])[2] as Workflow['definition'];
+    await act(async () => answer({ ...WORKFLOW, version: 4, definition: { ...WORKFLOW.definition, columns: sent.columns } }));
+    expect(editor().getAttribute('data-dirty')).toBe('false');
+    expect(editor().textContent).toContain('3 columns');
+    expect(labelled('Name').disabled).toBe(false);
   });
 });

@@ -6,8 +6,9 @@
  * from (`workflow-draft.ts`), not that of a newer read: a 409 says that someone else saved and
  * reads the workflow again; a 422 selects and flags the element that the refusal names.
  *
- * The editor is read only without `UpdateWorkflow` on the workflow, and on a phone (with a
- * notice). The keys are in `workflowEditorShortcuts`.
+ * The editor is read only without `UpdateWorkflow` on the workflow, on a phone (with a
+ * notice), and while a save runs: what it saves is the draft as it was sent. It does not save
+ * while a number field is not a number (`numberProblem`). The keys are in `workflowEditorShortcuts`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RotateCcw, Save } from 'lucide-react';
@@ -23,6 +24,7 @@ import {
   arrowSelection,
   connect,
   moveColumn,
+  numberProblem,
   removeSelected,
   selectedColumn,
   selectionExists,
@@ -57,12 +59,17 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   const draft = state.draft;
   // The read that the draft started from: a column that it has keeps its id.
   const saved = state.base.graph;
+  // A save in flight: the draft does not change until it ends.
+  const savingRef = useRef(false);
   const setDraft = useCallback((next: WorkflowGraph | ((current: WorkflowGraph) => WorkflowGraph)) => {
+    if (savingRef.current) return;
     setState((current) => edited(current, typeof next === 'function' ? next(current.draft) : next));
   }, []);
   const [selection, setSelection] = useState<GraphSelection>(WORKFLOW);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [refusal, setRefusal] = useState<PanelRefusal | null>(null);
+  const [apiRefusal, setRefusal] = useState<PanelRefusal | null>(null);
+  // A save was asked while a number field is not a number: it shows until the field is one.
+  const [numberAsked, setNumberAsked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const panel = useRef<HTMLElement>(null);
@@ -71,6 +78,10 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   const dirty = isDirty(state);
   const limits = options?.limits ?? null;
   const canEdit = editable && limits !== null;
+  // What may change the draft now: not while a save runs.
+  const canChange = canEdit && !saving;
+  const problem = numberProblem(draft);
+  const refusal: PanelRefusal | null = apiRefusal ?? (numberAsked && problem ? problem : null);
 
   // A new read of the workflow: the draft follows it while it has no change of its own.
   const lastRead = useRef(workflow);
@@ -132,12 +143,12 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   };
 
   const move = (columnId: string, by: number) => {
-    if (!canEdit) return;
+    if (!canChange) return;
     setDraft((current) => moveColumn(current, columnId, by));
   };
 
   const join = (from: string, to: string) => {
-    if (!canEdit) return;
+    if (!canChange) return;
     const next = connect(draft, from, to);
     if (typeof next === 'string') return setNotice(next);
     setNotice(null);
@@ -146,7 +157,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   };
 
   const remove = (target: GraphSelection = selection) => {
-    if (!canEdit) return;
+    if (!canChange) return;
     const next = removeSelected(draft, target);
     if (typeof next === 'string') return setNotice(next);
     setNotice(null);
@@ -154,7 +165,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   };
 
   const add = () => {
-    if (!canEdit || !limits) return;
+    if (!canChange || !limits) return;
     const next = addColumn(draft, limits, selectedColumn(selection));
     if (typeof next === 'string') return setNotice(next);
     setNotice(null);
@@ -170,11 +181,24 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   };
 
   const save = async () => {
-    if (!canEdit || !dirty || saving) return;
+    if (!canEdit || !dirty || savingRef.current) return;
+    if (problem) {
+      setNumberAsked(true);
+      setSelection(problem.at);
+      setPanelOpen(true);
+      return;
+    }
+    setNumberAsked(false);
+    savingRef.current = true;
     setSaving(true);
     setNotice(null);
-    const outcome = await saveWorkflow(api, workspaceId, workflow.id, draft, versionToSend(state));
-    setSaving(false);
+    let outcome: Awaited<ReturnType<typeof saveWorkflow>>;
+    try {
+      outcome = await saveWorkflow(api, workspaceId, workflow.id, draft, versionToSend(state));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
     if (outcome.kind === 'saved') {
       setRefusal(null);
       lastRead.current = outcome.workflow;
@@ -210,7 +234,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
         },
         connect: () => {
           const id = selection.kind === 'edge' ? selection.from : selectedColumn(selection);
-          if (!id || !canEdit) return;
+          if (!id || !canChange) return;
           setSelection({ kind: 'column', id });
           setPanelOpen(true);
           focusAfter.current = 'connect';
@@ -219,7 +243,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
         save: () => void save(),
         close: () => setPanelOpen(false),
       },
-      canEdit,
+      canChange,
     ),
   );
 
@@ -240,13 +264,18 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
           </Button>
           {canEdit && (
             <>
-              <Button variant="secondary" size="sm" onClick={add} disabled={!limits || columns >= limits.columns}>
+              <Button variant="secondary" size="sm" onClick={add} disabled={!canChange || !limits || columns >= limits.columns}>
                 <Plus size={14} aria-hidden="true" /> Add column
               </Button>
               <Button variant="ghost" size="sm" onClick={discard} disabled={!dirty || saving}>
                 <RotateCcw size={14} aria-hidden="true" /> Discard
               </Button>
-              <Button size="sm" onClick={() => void save()} disabled={!dirty || saving} title="Save (⌘S / Ctrl+S)">
+              <Button
+                size="sm"
+                onClick={() => void save()}
+                disabled={!dirty || saving || problem !== null}
+                title={problem ? problem.message : 'Save (⌘S / Ctrl+S)'}
+              >
                 <Save size={14} aria-hidden="true" /> {saving ? 'Saving…' : 'Save'}
               </Button>
             </>
@@ -269,7 +298,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
           graph={draft}
           selection={selection}
           flagged={flagged}
-          editable={canEdit}
+          editable={canChange}
           onSelect={select}
           onEdit={edit}
           onMove={move}
@@ -287,7 +316,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
             profiles={options?.profiles ?? []}
             providers={options?.providers ?? {}}
             newRecipe={newRecipe}
-            editable={canEdit}
+            editable={canChange}
             onChange={change}
             onSelect={select}
             onAddColumn={add}

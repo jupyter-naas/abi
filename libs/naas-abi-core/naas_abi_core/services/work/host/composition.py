@@ -288,6 +288,7 @@ def compose(
         sessions,
         run_repository,
         clock=clock,
+        profiles=recipes.names.profiles,
     )
     _follow(board, order, engine)
     return WorkspaceWork(
