@@ -33,6 +33,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     RevisionConflictError,
     ScopedRow,
     SigningKeyRecord,
+    TokenFloorRecord,
     plan_scope_rewrite,
 )
 from naas_abi_core.services.iam.names import UNRESOLVED, as_container, within
@@ -866,6 +867,21 @@ class IAMStoreMemory(IAMStore):
     def token_floors(self) -> dict[str, datetime]:
         with self._lock:
             return dict(self._token_floors)
+
+    def list_token_floors(self) -> list[TokenFloorRecord]:
+        with self._lock:
+            floors: list[TokenFloorRecord] = []
+            for principal_id, not_before in self._token_floors.items():
+                record = self._principals.get(principal_id)
+                floors.append(
+                    TokenFloorRecord(
+                        principal_id,
+                        not_before,
+                        record.issuer if record is not None else None,
+                        record.subject if record is not None else None,
+                    )
+                )
+            return floors
 
     # -- manifests --------------------------------------------------------------------
 

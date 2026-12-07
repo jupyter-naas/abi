@@ -26,6 +26,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     PrincipalRecord,
     RevisionConflictError,
     SigningKeyRecord,
+    TokenFloorRecord,
     new_id,
 )
 from naas_abi_core.services.iam.names import (
@@ -1037,6 +1038,30 @@ class IAMStoreContract(ABC):
         assert store.token_floors() == {bob.id: later}
         with pytest.raises(IAMNotFoundError):
             store.set_token_floor(new_id("usr"), first)
+
+    def test_token_floors_come_with_their_principal_s_identity(self, store: IAMStore):
+        """One read: every floor with the issuer and subject of its principal
+        (what maps a legacy Nexus subject to its floor, #1819)."""
+        assert store.list_token_floors() == []
+        bob = store.create_principal(user("bob", issuer="https://legacy.example"))
+        ci = store.create_principal(service_account("ci"))
+        store.create_principal(user("alice"))  # no floor: not listed
+        first = datetime(2026, 1, 1, tzinfo=UTC)
+        later = first + timedelta(microseconds=1)
+        store.set_token_floor(bob.id, first)
+        store.set_token_floor(ci.id, later)
+        assert sorted(
+            store.list_token_floors(), key=lambda f: f.principal_id
+        ) == sorted(
+            [
+                TokenFloorRecord(bob.id, first, "https://legacy.example", "bob"),
+                TokenFloorRecord(ci.id, later, None, None),
+            ],
+            key=lambda f: f.principal_id,
+        )
+        assert {f.principal_id: f.not_before for f in store.list_token_floors()} == (
+            store.token_floors()
+        )
 
     def test_revoking_a_key_keeps_the_first_time(self, store: IAMStore):
         sa = store.create_principal(service_account())
