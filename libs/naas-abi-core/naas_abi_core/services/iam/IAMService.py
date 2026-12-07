@@ -305,18 +305,40 @@ _LAST_USED_RESOLUTION = timedelta(minutes=1)
 _CI_KEY_EXPIRY = timedelta(days=90)
 
 
-class _TTLCache:
-    """A bounded LRU whose entries expire.
+class _Flight:
+    """One compute of a key in progress: its caller computes, the others wait."""
 
-    ``clear`` bumps a generation: a value computed while a clear happened is
-    returned to its caller but never stored, so a change cannot be undone by a
-    lookup that read the store just before it.
+    __slots__ = ("done", "error", "owner", "value", "waiters")
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.owner = threading.get_ident()
+        self.value: Any = None
+        self.error: BaseException | None = None
+        self.waiters = 0
+
+
+class _TTLCache:
+    """A bounded LRU whose entries expire, computed once per key at a time.
+
+    A key missing or expired is computed by the first caller to ask; the callers
+    that ask meanwhile wait for that compute and get its value, or its error
+    (nothing is stored then). Only the key's own compute is waited for: no lock
+    is held while computing, so a compute may read other caches, other keys of
+    this one, or (computing it again, not stored) its own key.
+
+    ``clear`` bumps a generation and forgets the computes in flight: a value
+    computed while a clear happened is returned to its caller and to the callers
+    already waiting for it (their calls began before the clear), but never
+    stored, and no call made after the clear waits for it. So a change cannot be
+    undone by a lookup that read the store just before it.
     """
 
     def __init__(self, ttl_seconds: float, size: int) -> None:
         self._ttl = ttl_seconds
         self._size = size
         self._entries: OrderedDict[Any, tuple[float, Any]] = OrderedDict()
+        self._flights: dict[Any, _Flight] = {}
         self._generation = 0
         self._lock = threading.Lock()
 
@@ -327,21 +349,62 @@ class _TTLCache:
             if found is not None and found[0] > now:
                 self._entries.move_to_end(key)
                 return found[1]
-            generation = self._generation
-        value = compute()
-        with self._lock:
-            if generation != self._generation:
-                return value
-            self._entries[key] = (now + self._ttl, value)
-            self._entries.move_to_end(key)
-            while len(self._entries) > self._size:
-                self._entries.popitem(last=False)
+            flight = self._flights.get(key)
+            if flight is None:
+                flight = self._flights[key] = _Flight()
+                generation = self._generation
+                leads = True
+            elif flight.owner == threading.get_ident():
+                leads = False  # its own compute asks again: never wait for itself
+                flight = None
+            else:
+                flight.waiters += 1
+                leads = False
+        if flight is None:
+            return compute()
+        if not leads:
+            flight.done.wait()
+            if isinstance(flight.error, Exception):
+                raise flight.error
+            if flight.error is not None:
+                # Its compute was interrupted (KeyboardInterrupt, a thread's
+                # exit): no error of the key's own, so ask again.
+                return self.get(key, compute)
+            return flight.value
+        try:
+            value = compute()
+        except BaseException as exc:
+            flight.error = exc
+            self._land(key, flight)
+            raise
+        flight.value = value
+        self._land(key, flight, generation, (now + self._ttl, value))
         return value
+
+    def _land(
+        self,
+        key: Any,
+        flight: _Flight,
+        generation: int | None = None,
+        entry: tuple[float, Any] | None = None,
+    ) -> None:
+        """End ``flight``: store its entry unless a clear happened meanwhile,
+        then wake its waiters."""
+        with self._lock:
+            if self._flights.get(key) is flight:
+                del self._flights[key]
+            if entry is not None and generation == self._generation:
+                self._entries[key] = entry
+                self._entries.move_to_end(key)
+                while len(self._entries) > self._size:
+                    self._entries.popitem(last=False)
+        flight.done.set()
 
     def clear(self) -> None:
         with self._lock:
             self._generation += 1
             self._entries.clear()
+            self._flights.clear()
 
 
 # How long an unchanged subject (and the policies it holds) is kept, and how often
@@ -4845,16 +4908,18 @@ class IAMService(IIAMService, PolicySource):
 
     def _load_floors(self) -> dict[str, datetime]:
         """Floors by the id calls name a principal by: its own, and for a user
-        of the old Nexus login not yet linked, the Nexus id its tokens carry."""
+        of the old Nexus login not yet linked, the Nexus id its tokens carry.
+        One store read; where two names meet, the later floor holds."""
         floors: dict[str, datetime] = {}
-        for principal_id, floor in self.store.token_floors().items():
-            floors[principal_id] = floor
-            try:
-                record = self.store.get_principal(principal_id)
-            except IAMNotFoundError:
-                continue
+
+        def hold(name: str, floor: datetime) -> None:
+            held = floors.get(name)
+            floors[name] = floor if held is None else max(held, floor)
+
+        for record in self.store.list_token_floors():
+            hold(record.principal_id, record.not_before)
             if record.issuer == LEGACY_NEXUS_ISSUER and record.subject:
-                floors[record.subject] = max(floor, floors.get(record.subject, floor))
+                hold(record.subject, record.not_before)
         return floors
 
     def issue_service_token(
