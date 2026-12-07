@@ -234,6 +234,43 @@ describe('VectorCollectionPage', () => {
     expect(api.setModel).not.toHaveBeenCalled();
   });
 
+  it('lets the platform admin correct the locked model of a filled collection, after a warning', async () => {
+    const api = { ...fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true }), scope: 'platform' } as VectorsApi;
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    expect(m.host.querySelector('[data-model-locked]')?.textContent).toContain('3 vectors');
+    expect(m.host.querySelector('[data-field="embedding-model"]')).toBeNull();
+    await m.click(m.host.querySelector('[data-action="correct-model"]'));
+    expect(m.host.querySelector('[data-model-correcting]')?.textContent).toContain('left as they are');
+    const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
+    // "No model" first: a correction may clear it.
+    expect(select.options[0].textContent).toBe(NOT_SET);
+    expect(select.value).toBe('acme-embed');
+    await m.select(select, 'acme-any');
+    await m.click(m.host.querySelector('[data-action="set-model"]'));
+    await m.flush();
+    expect(api.setModel).toHaveBeenCalledWith('notes', 'acme-any', { correct: true });
+    expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-any');
+  });
+
+  it('cancels a correction without saving', async () => {
+    const api = { ...fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true }), scope: 'platform' } as VectorsApi;
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    await m.click(m.host.querySelector('[data-action="correct-model"]'));
+    await m.click(m.host.querySelector('[data-action="cancel-correct-model"]'));
+    expect(m.host.querySelector('[data-field="embedding-model"]')).toBeNull();
+    expect(api.setModel).not.toHaveBeenCalled();
+  });
+
+  it('offers no correction in a workspace: it says a platform admin can', async () => {
+    const api = fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true });
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    expect(m.host.querySelector('[data-action="correct-model"]')).toBeNull();
+    expect(m.host.querySelector('[data-model-locked]')?.textContent).toContain('A platform admin can correct');
+  });
+
   it('shows the vector store\'s refusal when it keeps the model', async () => {
     const reason = "Collection 'notes' holds 3 vectors: its embedding model cannot change. Re-embed into a new collection.";
     const api = fakeApi({

@@ -675,6 +675,41 @@ def test_the_model_of_a_filled_collection_does_not_change(world) -> None:
     assert "Re-embed into a new collection" in root.json()["detail"]
 
 
+def test_a_superadmin_corrects_the_wrong_model_of_a_filled_collection(world) -> None:
+    root = _platform(world, "root")
+    corrected = root.put(
+        "/vectors/admin/collections/chat_one/model",
+        json={"embedding_model": "acme-embed-any", "correct": True},
+    )
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["embedding_model"] == "acme-embed-any"
+    assert _core_model(world, "chat_one") == "acme-embed-any"
+    # Cleared too, when the collection should record none.
+    cleared = root.put(
+        "/vectors/admin/collections/chat_one/model",
+        json={"embedding_model": None, "correct": True},
+    )
+    assert (cleared.status_code, cleared.json()["embedding_model"]) == (200, None)
+    # The dimension still applies.
+    wrong = root.put(
+        "/vectors/admin/collections/chat_one/model",
+        json={"embedding_model": "acme-embed-large", "correct": True},
+    )
+    assert wrong.status_code == 409
+    assert _core_model(world, "chat_one") is None
+
+
+def test_a_workspace_admin_does_not_correct_a_locked_model(world) -> None:
+    admin = _http(world, "admin")
+    refused = admin.put(
+        f"/vectors/chat_one/model?workspace_id={WS}",
+        json={"embedding_model": "acme-embed-any", "correct": True},
+    )
+    # The workspace's route has no correction: the store's lock answers.
+    assert refused.status_code == 409, refused.text
+    assert _core_model(world, "chat_one") == "hash-v1"
+
+
 def test_a_model_of_another_dimension_is_refused_and_an_unknown_one_too(world) -> None:
     admin = _http(world, "admin")
     wrong = _set_model(admin, "chat_one", "acme-embed-large")

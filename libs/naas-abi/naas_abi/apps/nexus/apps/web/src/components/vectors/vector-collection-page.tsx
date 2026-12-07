@@ -171,6 +171,9 @@ export function CollectionModelForm({
   const current = collection.embedding_model ?? '';
   const unset = !current;
   const locked = modelLock(collection);
+  // Platform Settings corrects a wrong record of a filled collection, after a warning.
+  const canCorrect = api.scope === 'platform';
+  const [correcting, setCorrecting] = useState(false);
   const offered = modelsForDimension(models ?? [], collection.dimension);
   const others = (models ?? []).filter((model) => !offered.includes(model));
   // A model the registry no longer offers stays listed.
@@ -185,7 +188,11 @@ export function CollectionModelForm({
     setSaving(true);
     setError(null);
     try {
-      onChanged(await api.setModel(collection.name, choice || null));
+      const after = correcting
+        ? await api.setModel(collection.name, choice || null, { correct: true })
+        : await api.setModel(collection.name, choice || null);
+      setCorrecting(false);
+      onChanged(after);
     } catch (failure) {
       setError(message(failure, 'Could not set the model.'));
     } finally {
@@ -193,18 +200,33 @@ export function CollectionModelForm({
     }
   };
 
-  if (locked) {
+  if (locked && !correcting) {
     return (
       <div className="vector-model-form" data-model-form="">
         <p className="text-xs text-muted-foreground" data-model-locked="">
           {locked}
+          {canCorrect ? null : ' A platform admin can correct a wrong model in Platform Settings › Vectors.'}
         </p>
+        {canCorrect ? (
+          <Button size="sm" variant="secondary" onClick={() => setCorrecting(true)} data-action="correct-model">
+            Correct the model
+          </Button>
+        ) : null}
       </div>
     );
   }
 
   return (
     <div className="vector-model-form" data-model-form="">
+      {correcting ? (
+        <div data-model-correcting="">
+          <Notice tone="warning">
+            Only to fix a wrong record: its {formatCount(collection.vectors)} vectors are left as they are. Semantic
+            search embeds queries with the model you choose: if their vectors were not made with it, results are
+            wrong.
+          </Notice>
+        </div>
+      ) : null}
       {unset ? (
         <div data-model-required="">
           <Notice tone="warning">
@@ -245,8 +267,23 @@ export function CollectionModelForm({
         data-action="set-model"
       >
         {saving ? <Spinner size={14} /> : null}
-        {unset ? 'Set model' : 'Save'}
+        {correcting ? 'Correct model' : unset ? 'Set model' : 'Save'}
       </Button>
+      {correcting ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setCorrecting(false);
+            setChoice(preferred);
+            setError(null);
+          }}
+          disabled={saving}
+          data-action="cancel-correct-model"
+        >
+          Cancel
+        </Button>
+      ) : null}
       {models !== null && offered.length === 0 ? (
         <span className="text-xs text-muted-foreground">No model of the registry has {formatCount(collection.dimension)} dimensions.</span>
       ) : null}
