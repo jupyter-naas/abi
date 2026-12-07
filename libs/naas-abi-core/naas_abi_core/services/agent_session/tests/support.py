@@ -119,8 +119,13 @@ def build(
     sandboxes: Any = None,
     mcp_url: str | None = None,
     mcp_keys: Any = None,
+    sandbox_policies: Any = None,
+    sandbox_policy_writer: Any = None,
+    sandbox_policy_write_attempts: int = 3,
+    **options: Any,
 ) -> AgentSessionService:
-    """``offers``: every workspace offers everything unless given."""
+    """``offers``: every workspace offers everything unless given;
+    ``options``: the service's other arguments (the access requests')."""
     return AgentSessionService(
         store=store or SessionStoreInMemoryAdapter(),
         transport=transport
@@ -141,6 +146,10 @@ def build(
         sandboxes=sandboxes,
         mcp_url=mcp_url,
         mcp_keys=mcp_keys,
+        sandbox_policies=sandbox_policies,
+        sandbox_policy_writer=sandbox_policy_writer,
+        sandbox_policy_write_attempts=sandbox_policy_write_attempts,
+        **options,
     )
 
 

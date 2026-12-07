@@ -7,6 +7,9 @@ Provision and manage coding workspaces through interchangeable providers.
 ## Files
 
 - `CodingEnvironmentPorts.py`: port, value types, and domain errors.
+- `adapters/secondary/OpenShellSandboxPolicyWriter.py`: the sandbox policy
+  writer of the OpenShell adapter (`UpdateConfig`), and the sandboxes'
+  draft policies (the access requests of `agent_session`).
 - `CodingEnvironmentService.py`: service orchestration and event publication.
 - `CodingEnvironmentFactory.py`: composition helpers.
 - `adapters/primary/`: NATS RPC server.
@@ -168,8 +171,12 @@ coding_environment_adapter:
   `find_user` return the principal id (no accounts in the gateway);
   `get_access` raises `NotImplementedError` (no editor URL).
 - **A second provision** of the same name, by the same owner, in the same ABI
-  workspace, gives the existing sandbox (`find_sandbox`), started if it was
-  stopped. A sandbox of another workspace is never adopted. The existing
+  workspace and work project, gives the existing sandbox (`find_sandbox`),
+  started if it was stopped. A sandbox of another workspace, or of another
+  project (or none), is never adopted: the project is part of the sandbox's
+  name when the request names one, and `find_sandbox` checks the
+  `abi.project` annotation too. So each sandbox keeps its own project's
+  policy, and a block of one project always applies to its sandboxes. The existing
   sandbox keeps its clone: a `repository` asked again is not cloned, and no
   token is minted.
 - **A purpose** (`provision(purpose=...)`, in process only: no NATS field sets
@@ -193,8 +200,73 @@ coding_environment_adapter:
 - **Policy.** The adapter writes the whole policy at create: files read-write
   on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
   `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
-  the endpoints of the attached providers (for their binaries). There are no
-  access requests yet: a denied host stays denied.
+  the endpoints of the attached providers (for their binaries). The network
+  part is the **composed sandbox policy** of the sandbox's organisation,
+  workspace and project (`agent_session`'s `AGENTS.md`, "Sandbox policy"):
+  `policy_base()` gives the base (the `egress` list as the platform's rules
+  `abi_egress_<i>`, which a block removes; the forge `abi_git` and the MCP
+  endpoint `abi_mcp` as ABI's own, which no block removes), and
+  `composed_policy(placement)` asks the bound `SandboxPolicySource`
+  (`use_sandbox_policy`). With no source, or no document, the policy is the
+  one of earlier versions. The fixed part (filesystem, Landlock, process) is
+  the same in each sandbox: the gateway refuses to change it on a live one.
+  There are no access requests yet: a denied host stays denied.
+- **Project label.** A sandbox provisioned for a work project
+  (`SandboxRequest.project`, set by the service from a `work:project` step of
+  the call's container) has the label and annotation `abi.project`, besides
+  `abi.org` and `abi.workspace`. A sandbox outside a workspace has none.
+- **A policy that is not composed** at create (the Document Service is down,
+  for example) is a `ProvisionFailedError` that names the sandbox: nothing is
+  made.
+- **Policy writer** (`OpenShellSandboxPolicyWriter.py`, the adapter's
+  `sandbox_policy_writer()`; `agent_session` binds its source to it):
+  - `live_sandboxes(container)` selects by labels: `abi.managed=true` and
+    `abi.org` for an organisation, the workspace's OpenShell workspace for a
+    workspace, and `abi.project` too for a project. It skips sandboxes that
+    are deleting, a workspace not found, and sandboxes that are not ABI's.
+  - `write(sandbox, policy)` calls `UpdateConfig` with the **full** policy
+    (never a merge), `expected_resource_version` = the sandbox's
+    `metadata.resource_version` as read, and the annotation
+    `abi.policy-hash` = the composed hash. `ABORTED` (another writer changed
+    the sandbox) and `NOT_FOUND` are a `PolicyWriteConflict`: the service
+    reads the sandbox again, composes again and writes again, with a limit.
+  - **A start writes the policy**: the service calls the adapter's
+    `sandbox_started` after a start and when it takes a running sandbox again
+    (`_adopt_sandbox`). It never raises.
+  - **Drafts** (the connections a sandbox denied, for `agent_session`'s
+    access requests): `drafts(sandbox)` reads the pending chunks
+    (`GetDraftPolicy`, `status_filter: pending`) as `DraftChunk`s: the host,
+    port, protocol and access of the proposed rule's first endpoint (an
+    access preset `READ_ONLY`, `READ_WRITE`, `FULL`; `tcp` is `full`), its
+    binaries, the binary that tried, the review token. A sandbox that is gone
+    has none. `approve_draft(sandbox, chunk)` (`ApproveDraftChunk` with the
+    chunk's review token: OpenShell merges the rule) and
+    `reject_draft(sandbox, chunk_id, reason)` (`RejectDraftChunk`); a chunk
+    that is not pending (`NOT_FOUND`, `FAILED_PRECONDITION`) is
+    `DraftNotPending`. `watch_drafts(sandbox, after_cursor)` follows
+    `WatchSandbox` (`follow_events`, `resume_after_cursor`): it gives the
+    cursor of each `draft_policy_update`, and its `cursor` is the last event
+    read, to resume after a dropped stream.
+  - The SDK's `OpenShellClient.update_policy` sends the request;
+    `named_rules` and `policy_of` build the policy from named rules. The fake
+    gateway (`naas_abi_sdk.openshell.fake_gateway`) has `UpdateConfig`: the
+    compare-and-set (`ABORTED`), a change of the fixed part
+    (`FAILED_PRECONDITION`), the reserved `_provider_` names
+    (`INVALID_ARGUMENT`), and `conflicts` and `failing_updates` for tests;
+    and the drafts: `propose` (a pending chunk and its
+    `draft_policy_update`), `GetDraftPolicy`, `ApproveDraftChunk` (the
+    review token checked, the rule merged), `RejectDraftChunk`,
+    `WatchSandbox` (resumes after a cursor; `cut_watches` drops the next
+    streams with `UNAVAILABLE`).
+  - **Binaries in OpenShell 0.1.10** (read in its source and docs, not
+    checked on a live gateway): each `network_policies` rule needs a
+    `binaries` list, and only the listed binaries reach its endpoints. A rule
+    with **no binaries lets no process through** (the supervisor's Rego
+    `binary_allowed` needs a match). A **glob path is accepted**: `*` is one
+    path component, `**` any depth, matched against the process's path and
+    its ancestors (`glob.match` with `/`). `/**` lets any binary through, so
+    ABI writes `/**` for an allowed entry that names no binary, and a
+    document that names binaries narrows the rule to them.
 - **Provider profiles.** `naas_abi_sdk/openshell/profiles/*.yaml`, imported
   into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
   (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
@@ -334,6 +406,15 @@ Engine configuration can also construct adapters, including `nats_rpc`.
 ```bash
 uv run pytest libs/naas-abi-core/naas_abi_core/services/coding_environment/ --import-mode=importlib
 ```
+
+`adapters/secondary/OpenShellSandboxPolicyWriter_test.py` runs the policy
+writer against the fake gateway: the composed policy and the `abi.project`
+label at create, a save that reaches only its container's sandboxes, a
+compare-and-set lost and written again, the reconcile of an old hash, a
+failing gateway recorded once, a start, and the fixed part refused; the
+pending chunks, an approval (a stale review token refused, the rule merged)
+and a rejection, and a watch that drops and resumes after its cursor. It runs
+in CI with the kernel services over a real broker (`standalone_sdk.yml`).
 
 ## Adding a new adapter
 

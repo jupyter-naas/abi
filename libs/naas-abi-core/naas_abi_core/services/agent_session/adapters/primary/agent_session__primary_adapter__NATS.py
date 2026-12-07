@@ -80,13 +80,17 @@ from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
+    access_request_to_pb,
     content_to_pb,
+    effective_to_pb,
     event_to_pb,
     machine_to_pb,
     pb_to_answer,
     pb_to_content,
+    pb_to_sandbox_policy,
     pb_to_spec_input,
     profile_to_pb,
+    sandbox_policy_to_pb,
     session_to_pb,
     view_to_pb,
 )
@@ -372,6 +376,31 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.DeleteProfileRequest,
                 pb.DeleteProfileResponse,
                 self._delete_profile,
+            ),
+            "get_sandbox_policy": (
+                pb.GetSandboxPolicyRequest,
+                pb.GetSandboxPolicyResponse,
+                self._get_sandbox_policy,
+            ),
+            "update_sandbox_policy": (
+                pb.UpdateSandboxPolicyRequest,
+                pb.UpdateSandboxPolicyResponse,
+                self._update_sandbox_policy,
+            ),
+            "effective_sandbox_policy": (
+                pb.EffectiveSandboxPolicyRequest,
+                pb.EffectiveSandboxPolicyResponse,
+                self._effective_sandbox_policy,
+            ),
+            "answer_access": (
+                pb.AnswerAccessRequest,
+                pb.AnswerAccessResponse,
+                self._answer_access,
+            ),
+            "list_access_requests": (
+                pb.ListAccessRequestsRequest,
+                pb.ListAccessRequestsResponse,
+                self._list_access_requests,
             ),
         }
         self._heartbeats: Any = None
@@ -733,3 +762,63 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             version=req.version if req.HasField("version") else None,
         )
         return pb.DeleteProfileResponse()
+
+    # -- sandbox policies -------------------------------------------------------------
+    # The container is the call's (context.container): the service refuses a
+    # ``container`` that names another one.
+
+    def _get_sandbox_policy(
+        self, req: pb.GetSandboxPolicyRequest
+    ) -> pb.GetSandboxPolicyResponse:
+        document = self._sessions.get_sandbox_policy(container=req.container or None)
+        return pb.GetSandboxPolicyResponse(policy=sandbox_policy_to_pb(document))
+
+    def _update_sandbox_policy(
+        self, req: pb.UpdateSandboxPolicyRequest
+    ) -> pb.UpdateSandboxPolicyResponse:
+        update = self._sessions.update_sandbox_policy(
+            pb_to_sandbox_policy(req.policy),
+            container=req.container or None,
+            if_version=req.if_version if req.HasField("if_version") else None,
+        )
+        return pb.UpdateSandboxPolicyResponse(
+            policy=sandbox_policy_to_pb(update.document),
+            sandboxes_updated=update.updated,
+            sandboxes_failed=update.failed,
+            sandboxes_pending=update.pending,
+        )
+
+    def _effective_sandbox_policy(
+        self, req: pb.EffectiveSandboxPolicyRequest
+    ) -> pb.EffectiveSandboxPolicyResponse:
+        effective = self._sessions.effective_sandbox_policy(
+            container=req.container or None
+        )
+        return pb.EffectiveSandboxPolicyResponse(effective=effective_to_pb(effective))
+
+    # -- access requests -------------------------------------------------------------
+
+    def _answer_access(self, req: pb.AnswerAccessRequest) -> pb.AnswerAccessResponse:
+        request = self._sessions.answer_access(
+            req.session_id,
+            req.request_id,
+            approve=req.approve,
+            scope=req.scope or "sandbox",
+        )
+        return pb.AnswerAccessResponse(request=access_request_to_pb(request))
+
+    def _list_access_requests(
+        self, req: pb.ListAccessRequestsRequest
+    ) -> pb.ListAccessRequestsResponse:
+        page = self._sessions.list_access_requests(
+            container=req.container or None,
+            state=req.state if req.HasField("state") else None,
+            cursor=req.cursor if req.HasField("cursor") else None,
+            limit=req.limit or 50,
+        )
+        response = pb.ListAccessRequestsResponse(
+            items=[access_request_to_pb(r) for r in page.items]
+        )
+        if page.cursor:
+            response.cursor = page.cursor
+        return response

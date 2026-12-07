@@ -1,0 +1,548 @@
+"""Sandbox policies through ``AgentSessionService``, with a real IAM: who
+reads and changes which document, the writes to the live sandboxes (counts,
+lost compare-and-sets, failures), the reconcile run, a start, and the
+activity log."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    service_account,
+    use_call_context,
+)
+from naas_abi_core.services.activity_log.ActivityLogService import (
+    ActivityLogService,
+)
+from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSqliteAdapter import (
+    ActivityLogSqliteAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+    SandboxPolicyStoreInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+    SandboxPolicyWriterInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    InvalidContentError,
+    SandboxPolicyConflictError,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
+    BLOCKED,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    SOURCE_ABI,
+    SOURCE_PLATFORM,
+    AllowedHost,
+    HostPattern,
+    Placement,
+    PolicyBase,
+    PolicyRule,
+    SandboxPolicyDocument,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+    UPDATED_EVENT,
+    WRITE_FAILED_EVENT,
+)
+from naas_abi_core.services.agent_session.tests.support import build
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
+from naas_abi_core.services.iam.roles import ADMIN, MEMBER
+from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
+from naas_abi_core.services.iam.tests.iam_harness import (
+    NEXUS,
+    IAMHarness,
+    below,
+    org,
+)
+
+BASE = PolicyBase(
+    rules=(
+        PolicyRule(
+            name="abi_egress_0",
+            host="pypi.org",
+            port=443,
+            binaries=("/usr/bin/python3",),
+            source=SOURCE_PLATFORM,
+        ),
+        PolicyRule(
+            name="abi_git",
+            host="forge.example.org",
+            port=443,
+            binaries=("/usr/bin/git",),
+            source=SOURCE_ABI,
+        ),
+    )
+)
+
+
+class World:
+    def __init__(self, tmp_path: Path) -> None:
+        self.iam = contract_iam()
+        self.h = IAMHarness(self.iam)
+        self.iam._register_catalog(NEXUS)
+        self.ws_1 = self.h.register("ws-1")
+        self.ws_2 = self.h.register("ws-2")
+        self.org = org("org-1")
+        # An organisation's role reaches it and its workspaces.
+        self.org_scope = below("org-1")
+        with as_service_account("engine"):
+            self.project = self.iam.register_container(
+                "work", "project", "p-1", parent=self.ws_1
+            ).name
+        self.writer = SandboxPolicyWriterInMemoryAdapter(BASE)
+        self.store = SandboxPolicyStoreInMemoryAdapter()
+        self.log = ActivityLogService(ActivityLogSqliteAdapter(str(tmp_path / "log")))
+        wire(self.log, self.iam)
+        self.service = wire(
+            build(
+                tmp_path,
+                sandbox_policies=self.store,
+                sandbox_policy_writer=self.writer,
+            ),
+            self.iam,
+            activity_log=self.log,
+        )
+
+    def call(self, container: str | None, who: Any):
+        """A call of Nexus (``api``) for ``who``, in ``container``."""
+        return use_call_context(
+            CallContext(
+                principal=service_account("api"),
+                on_behalf_of=self.h.context(who).principal,
+                container=container,
+            )
+        )
+
+    def entries(self, actor_id: str, event_type: str) -> list[Any]:
+        with as_service_account("engine"):
+            return [e for e in self.log.query(actor_id) if e.event_type == event_type]
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def floor(**fields: Any) -> SandboxPolicyDocument:
+    return SandboxPolicyDocument(container="", **fields)
+
+
+# -- who reads and changes what -----------------------------------------------------------
+
+
+def test_an_organisation_admin_edits_the_floor(world):
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.org_scope)
+    with world.call(world.org, admin):
+        assert world.service.get_sandbox_policy().version == 0
+        saved = world.service.update_sandbox_policy(
+            floor(
+                blocked=(HostPattern("*.bad.example"),),
+                may_allow=(HostPattern("*.example.com"),),
+                access_requests=False,
+            ),
+            if_version=0,
+        )
+        assert saved.document.container == world.org
+        assert saved.document.version == 1
+        assert saved.document.updated_by == admin.id
+        got = world.service.get_sandbox_policy()
+        assert got.blocked == (HostPattern("*.bad.example"),)
+        assert got.access_requests is False
+    # An organisation admin edits its workspaces' documents too.
+    with world.call(world.ws_1, admin):
+        world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("a.example.com"),))
+        )
+
+
+def test_a_workspace_admin_edits_the_workspace_and_not_the_floor(world):
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with world.call(world.ws_1, admin):
+        saved = world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("a.example.com"),))
+        )
+        assert saved.document.container == world.ws_1
+        # The floor's container named from the workspace: refused as a request.
+        with pytest.raises(InvalidContentError, match="container"):
+            world.service.update_sandbox_policy(floor(), container=world.org)
+    with (
+        world.call(world.org, admin),
+        pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+    ):
+        world.service.update_sandbox_policy(floor(blocked=(HostPattern("x.example"),)))
+    assert world.store.get(world.org) is None
+
+
+def test_a_member_reads_and_does_not_write(world):
+    member = world.h.user("cora")
+    world.h.attach(MEMBER, member.id, scope=world.ws_1)
+    with world.call(world.ws_1, member):
+        assert world.service.get_sandbox_policy().container == world.ws_1
+        effective = world.service.effective_sandbox_policy()
+        assert {r.name for r in effective.policy.rules} == {"abi_egress_0", "abi_git"}
+        with pytest.raises(PermissionDeniedError):
+            world.service.update_sandbox_policy(
+                floor(allowed=(AllowedHost("a.example.com"),))
+            )
+    assert world.store.get(world.ws_1) is None
+
+
+def test_iam_checks_before_the_arguments(world):
+    """A caller with no right gets a permission error, not the answer about
+    a container it names."""
+    member = world.h.user("cora")
+    world.h.attach(MEMBER, member.id, scope=world.ws_1)
+    with world.call(world.ws_1, member):
+        with pytest.raises(PermissionDeniedError):
+            world.service.update_sandbox_policy(
+                SandboxPolicyDocument(container=world.ws_2)
+            )
+        with pytest.raises(PermissionDeniedError):
+            world.service.update_sandbox_policy(floor(), container=world.org)
+    outsider = world.h.user("eve")
+    with world.call(world.ws_1, outsider):
+        with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+            world.service.get_sandbox_policy(container=world.ws_2)
+        with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+            world.service.effective_sandbox_policy(container=world.ws_2)
+    # With the right, the other container is a bad request.
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with world.call(world.ws_1, admin):
+        with pytest.raises(InvalidContentError, match="container"):
+            world.service.update_sandbox_policy(
+                SandboxPolicyDocument(container=world.ws_2)
+            )
+        with pytest.raises(InvalidContentError, match="container"):
+            world.service.get_sandbox_policy(container=world.ws_2)
+
+
+def test_someone_of_another_workspace_sees_nothing(world):
+    outsider = world.h.user("eve")
+    world.h.attach(ADMIN, outsider.id, scope=world.ws_2)
+    with world.call(world.ws_1, outsider):
+        with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+            world.service.get_sandbox_policy()
+        with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+            world.service.update_sandbox_policy(floor())
+
+
+def test_the_floor_and_the_boundary_bind_a_workspace(world):
+    owner, admin = world.h.user("ada"), world.h.user("bob")
+    world.h.attach(ADMIN, owner.id, scope=world.org_scope)
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with world.call(world.org, owner):
+        world.service.update_sandbox_policy(
+            floor(
+                blocked=(HostPattern("*.bad.example"),),
+                may_allow=(HostPattern("*.example.com"),),
+            )
+        )
+    with world.call(world.ws_1, admin):
+        with pytest.raises(InvalidContentError, match=r"may_allow: \*\.example\.com"):
+            world.service.update_sandbox_policy(
+                floor(allowed=(AllowedHost("evil.test"),))
+            )
+        with pytest.raises(InvalidContentError, match="blocked by the organisation"):
+            world.service.update_sandbox_policy(
+                floor(allowed=(AllowedHost("x.bad.example"),))
+            )
+        with pytest.raises(InvalidContentError, match="may_allow"):
+            world.service.update_sandbox_policy(
+                floor(may_allow=(HostPattern("*.example.com"),))
+            )
+        # A workspace blocks the platform's rule, never ABI's own.
+        world.service.update_sandbox_policy(
+            floor(blocked=(HostPattern("pypi.org"), HostPattern("forge.example.org")))
+        )
+        effective = world.service.effective_sandbox_policy()
+    assert [r.name for r in effective.policy.rules] == ["abi_git"]
+    assert [(i.rule.name, i.reason) for i in effective.policy.inactive] == [
+        ("abi_egress_0", BLOCKED)
+    ]
+
+
+def test_a_stale_version_is_a_conflict(world):
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with world.call(world.ws_1, admin):
+        world.service.update_sandbox_policy(floor(), if_version=0)
+        with pytest.raises(SandboxPolicyConflictError):
+            world.service.update_sandbox_policy(floor(), if_version=0)
+        assert (
+            world.service.update_sandbox_policy(floor(), if_version=1).document.version
+            == 2
+        )
+
+
+def test_a_project_has_its_own_document(world):
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with world.call(world.project, admin):
+        saved = world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("p.example.com"),))
+        )
+        assert saved.document.container == world.project
+        hosts = {r.host for r in world.service.effective_sandbox_policy().policy.rules}
+    assert "p.example.com" in hosts
+    with world.call(world.ws_1, admin):
+        hosts = {r.host for r in world.service.effective_sandbox_policy().policy.rules}
+    assert "p.example.com" not in hosts
+
+
+# -- the writes ---------------------------------------------------------------------------------
+
+
+def _sandboxes(world: World) -> None:
+    world.writer.add("w1.a", Placement("org-1", "ws-1"), owner="u1")
+    world.writer.add("w1.p", Placement("org-1", "ws-1", "p-1"), owner="u1")
+    world.writer.add("w2.b", Placement("org-1", "ws-2"), owner="u2")
+    world.writer.add("x.c", Placement("org-2", "ws-9"), owner="u3")
+
+
+def test_a_save_writes_each_live_sandbox_of_its_container(world):
+    _sandboxes(world)
+    owner = world.h.user("ada")
+    world.h.attach(ADMIN, owner.id, scope=world.org_scope)
+    with world.call(world.ws_1, owner):
+        saved = world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("a.example.com"),))
+        )
+    assert (saved.updated, saved.failed) == (2, 0)
+    assert {s for s, _ in world.writer.writes} == {"w1.a", "w1.p"}
+    assert any(r.host == "a.example.com" for r in world.writer.policies["w1.p"].rules)
+    with world.call(world.org, owner):
+        saved = world.service.update_sandbox_policy(
+            floor(blocked=(HostPattern("a.example.com"),))
+        )
+    # The organisation's: each of its workspaces, not another organisation's.
+    assert (saved.updated, saved.failed) == (3, 0)
+    assert "x.c" not in world.writer.policies
+    assert not any(
+        r.host == "a.example.com" for r in world.writer.policies["w1.a"].rules
+    )
+
+
+def test_a_lost_compare_and_set_reads_and_writes_again(world):
+    _sandboxes(world)
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_2)
+    world.writer.conflicts["w2.b"] = 2
+    with world.call(world.ws_2, admin):
+        saved = world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("b.example.com"),))
+        )
+    assert (saved.updated, saved.failed) == (1, 0)
+    assert (
+        world.writer.sandboxes["w2.b"].policy_hash == world.writer.policies["w2.b"].hash
+    )
+
+
+def test_a_sandbox_that_keeps_changing_fails_and_is_recorded_once(world):
+    _sandboxes(world)
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_2)
+    world.writer.conflicts["w2.b"] = 100
+    with world.call(world.ws_2, admin):
+        saved = world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("b.example.com"),))
+        )
+    assert (saved.updated, saved.failed) == (0, 1)
+    # The reconcile tries again with the same policy: no second record.
+    assert world.service.reconcile_sandbox_policies()["failed"] == 1
+    failures = world.entries("engine", WRITE_FAILED_EVENT)
+    assert len(failures) == 1
+    assert failures[0].attributes["sandbox"] == "w2.b"
+    assert failures[0].attributes["container"] == world.ws_2
+
+
+def test_a_failing_backend_does_not_stop_the_save(world):
+    _sandboxes(world)
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    world.writer.failing.add("w1.a")
+    with world.call(world.ws_1, admin):
+        saved = world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("a.example.com"),))
+        )
+    assert (saved.updated, saved.failed) == (1, 1)
+    assert world.store.get(world.ws_1).version == 1
+
+
+class SlowWriter(SandboxPolicyWriterInMemoryAdapter):
+    """Writes ``slow`` sandboxes only once ``release`` is set; counts the
+    writes at the same time."""
+
+    def __init__(self, base: PolicyBase, slow: set[str]) -> None:
+        super().__init__(base)
+        self.slow = slow
+        self.release = threading.Event()
+        self.running = self.most = 0
+        self._count = threading.Lock()
+
+    def write(self, sandbox, policy):
+        with self._count:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        try:
+            if sandbox.id in self.slow:
+                assert self.release.wait(10)
+            else:
+                time.sleep(0.01)
+            return super().write(sandbox, policy)
+        finally:
+            with self._count:
+                self.running -= 1
+
+
+def test_a_save_answers_within_its_budget_and_the_slow_writes_go_on(tmp_path):
+    world = World(tmp_path)
+    writer = SlowWriter(BASE, slow={"w1.s0", "w1.s1"})
+    world.writer = writer
+    world.service.policy_ops.writer = writer
+    writer.bind_source(world.service.policy_ops)
+    world.service.policy_ops.apply_seconds = 0.5
+    world.service.policy_ops.write_workers = 3
+    for n in range(2):
+        writer.add(f"w1.s{n}", Placement("org-1", "ws-1"))
+    for n in range(6):
+        writer.add(f"w1.f{n}", Placement("org-1", "ws-1"))
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    began = time.monotonic()
+    try:
+        with world.call(world.ws_1, admin):
+            saved = world.service.update_sandbox_policy(
+                floor(allowed=(AllowedHost("a.example.com"),))
+            )
+        took = time.monotonic() - began
+    finally:
+        writer.release.set()
+    assert took < 2
+    # Two writers wait; the third writes the six others, one at a time.
+    assert (saved.updated, saved.failed, saved.pending) == (6, 0, 2)
+    assert writer.most <= 3
+    (entry,) = world.entries(admin.id, UPDATED_EVENT)
+    assert entry.attributes["sandboxes_pending"] == 2
+    # The pending writes go on after the answer.
+    deadline = time.monotonic() + 5
+    while len(writer.policies) < 8 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert set(writer.policies) == set(writer.sandboxes)
+    want = world.service.policy_ops.policy_for(Placement("org-1", "ws-1")).hash
+    assert {s.policy_hash for s in writer.sandboxes.values()} == {want}
+
+
+def test_a_compose_failure_is_recorded_once_for_each_error_type(world):
+    world.writer.add("w1.a", Placement("org-1", "ws-1"))
+    errors: list[Exception] = [KeyError("k"), KeyError("k"), ValueError("v")]
+
+    def grants(sandbox):
+        raise errors.pop(0)
+
+    world.service.policy_ops._grants = grants
+    for _ in range(3):
+        assert world.service.reconcile_sandbox_policies()["failed"] == 1
+    failures = world.entries("engine", WRITE_FAILED_EVENT)
+    assert [f.attributes["error"].split(":")[0] for f in failures] == [
+        "KeyError",
+        "ValueError",
+    ]
+    assert {f.attributes["policy_hash"] for f in failures} == {""}
+
+
+def test_the_reconcile_forgets_the_failures_of_gone_sandboxes(world):
+    world.writer.add("w1.a", Placement("org-1", "ws-1"))
+    world.writer.add("w1.b", Placement("org-1", "ws-1"))
+    world.writer.failing.update({"w1.a", "w1.b"})
+    world.service.reconcile_sandbox_policies()
+    assert len(world.entries("engine", WRITE_FAILED_EVENT)) == 2
+    world.writer.remove("w1.a")
+    world.service.reconcile_sandbox_policies()
+    # w1.b's failure is kept (no second record); w1.a's is forgotten.
+    assert len(world.entries("engine", WRITE_FAILED_EVENT)) == 2
+    assert world.store.forget_failures({"w1.b"}) == 0
+    world.writer.add("w1.a", Placement("org-1", "ws-1"))
+    world.service.reconcile_sandbox_policies()
+    assert len(world.entries("engine", WRITE_FAILED_EVENT)) == 3
+
+
+def test_the_reconcile_repairs_an_old_hash(world):
+    world.writer.add("w1.a", Placement("org-1", "ws-1"), policy_hash="old")
+    world.writer.add("w2.b", Placement("org-1", "ws-2"))
+    first = world.service.reconcile_sandbox_policies()
+    assert first == {"checked": 2, "repaired": 2, "failed": 0}
+    composed = world.writer.policies["w1.a"]
+    assert world.writer.sandboxes["w1.a"].policy_hash == composed.hash
+    assert world.service.reconcile_sandbox_policies() == {
+        "checked": 2,
+        "repaired": 0,
+        "failed": 0,
+    }
+    # A document the sandboxes missed (a write when they were down).
+    world.store.put(
+        SandboxPolicyDocument(container=world.ws_1, blocked=(HostPattern("pypi.org"),))
+    )
+    assert world.service.reconcile_sandbox_policies()["repaired"] == 1
+    assert {r.name for r in world.writer.policies["w1.a"].rules} == {"abi_git"}
+
+
+def test_a_start_writes_the_composed_policy(world):
+    world.store.put(
+        SandboxPolicyDocument(
+            container=world.ws_1, allowed=(AllowedHost("a.example.com"),)
+        )
+    )
+    world.writer.add("w1.a", Placement("org-1", "ws-1"))
+    world.writer.source.sandbox_started("w1.a")
+    assert any(r.host == "a.example.com" for r in world.writer.policies["w1.a"].rules)
+    world.writer.source.sandbox_started("gone")  # never raises
+    assert world.writer.source.policy_for(Placement("org-1", "ws-1")).hash == (
+        world.writer.policies["w1.a"].hash
+    )
+
+
+# -- the activity log -------------------------------------------------------------------------
+
+
+def test_a_save_is_in_the_activity_log_by_the_admin(world):
+    _sandboxes(world)
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with world.call(world.ws_1, admin):
+        world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("a.example.com"),))
+        )
+        world.service.update_sandbox_policy(
+            floor(
+                allowed=(AllowedHost("b.example.com"),),
+                blocked=(HostPattern("c.example.com"),),
+            )
+        )
+    entries = world.entries(admin.id, UPDATED_EVENT)
+    assert [e.actor_id for e in entries] == [admin.id, admin.id]
+    last = entries[-1].attributes
+    assert last["container"] == world.ws_1
+    assert last["level"] == "workspace"
+    assert (last["previous_version"], last["version"]) == (1, 2)
+    assert last["summary"] == {
+        "allowed": {"added": ["b.example.com:443"], "removed": ["a.example.com:443"]},
+        "blocked": {"added": ["c.example.com"], "removed": []},
+    }
+    assert (
+        last["sandboxes_updated"],
+        last["sandboxes_failed"],
+        last["sandboxes_pending"],
+    ) == (2, 0, 0)
