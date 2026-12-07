@@ -26,17 +26,17 @@ CODE_CODE_MAP = f"""Web:
 API:
 - {_API}/services/coding_environment/adapters/primary/coding_environment__primary_adapter__FastAPI.py: /api/coding-environments (repos, repo-contents, repo-file, repo-commits, branches, git-token, sandbox/runtime, environment start/stop/logs/access) and lookup_code_bindings for chat.
 - {_API}/services/code_review/adapters/primary/code_review__primary_adapter__FastAPI.py: /api/code-review (pull requests, diffs, comments, reviews).
-- {_API}/services/chat/adapters/primary/chat__primary_adapter__streaming.py: binds context.coding (repo, branch, sidecar, OpenCode harness) for a chat turn.
+- {_API}/services/chat/adapters/primary/chat__primary_adapter__streaming.py: binds context.coding (repo, branch, sidecar) for a chat turn.
 Engine:
 - naas_abi_core/services/source_control/ (SourceControlPorts, SourceControlService; Forgejo and local_git adapters under adapters/secondary/).
 - naas_abi_core/services/coding_environment/ (CodingEnvironmentPorts, CodingEnvironmentService; Coder and local_directory adapters under adapters/secondary/).
-Related: naas_abi/agents/CodingAgent.py (OpenCode Coding agent) and naas_abi/tools/coding_tools.py (sandbox file and terminal tools).
+Related: naas_abi/tools/coding_tools.py (sandbox file and terminal tools).
 Agent: naas_abi/agents/CodeAgent.py and naas_abi/tools/code_tools.py."""
 
 CODE_CAPABILITIES = """- Browse repositories, files, commits, branches, pull requests, and CI runs (Actions); create a repo or a branch.
 - Open a coding workspace (Coder container with a code-server IDE and an exec sidecar) on a repo and branch; start, stop, see logs.
 - Review pull requests: diffs, comments, reviews.
-- With a repo open, I can read, write, and list files in its sandbox checkout, run commands there, and hand bigger refactors to the OpenCode harness.
+- With a repo open, I can read, write, and list files in its sandbox checkout and run commands there.
 - Business workspace vs Code workspace: the Nexus workspace is the business tenant; a Code workspace is the per-user Coder container.
 - Feature flag `code` is opt-in: off for every role until the deployment enables it in nexus_config.feature_flags."""
 
@@ -86,7 +86,7 @@ class CodeAgent(IntentAgent):
         tasks="""1. "What can I do here?": answer from <capabilities>, tied to real repos (list_code_repositories).
 2. "How is it built?": read <code_map> files first, then explain with paths.
 3. Repo questions: list_code_branches, list_pull_requests.
-4. Edits in the open repo: read_coding_file / write_coding_file / run_in_coding_sandbox; run_coding_harness_task for large multi-file changes. If no sandbox is bound, say so instead of guessing.""",
+4. Edits in the open repo: read_coding_file / write_coding_file / list_coding_dir / run_in_coding_sandbox. If no sandbox is bound, say so instead of guessing.""",
         capabilities=CODE_CAPABILITIES,
         code_map=CODE_CODE_MAP,
         constraints="- Never push, merge, or delete branches: you have no tools for that.",

@@ -22,7 +22,6 @@ DATASET = "dataset"
 SLIDES = "slides"
 DOCUMENTS = "documents"
 SHEETS = "sheets"
-TASK = "task"
 FILE = "file"
 APP = "app"
 ORCHESTRATION = "orchestration"
@@ -38,7 +37,6 @@ RESOURCE_TYPES = (
     SLIDES,
     DOCUMENTS,
     SHEETS,
-    TASK,
     FILE,
     APP,
     ORCHESTRATION,

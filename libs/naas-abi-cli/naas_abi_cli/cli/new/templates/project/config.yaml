@@ -61,14 +61,6 @@ nats:
 #       client_secret: "{{ secret.ABI_IDP_CLIENT_SECRET }}"  # generated into .env
 #       provisioning: builtin
 {% endraw %}{% endif %}{% raw %}
-opencode:
-  auth_file_path: "~/.local/share/opencode/auth.json"
-  # The coding agent reuses the same gateway key as the rest of the project.
-  providers:
-    - id: "openrouter"
-      key: "{{ secret.OPENROUTER_API_KEY }}"
-      type: "api"
-
 modules:
   - module: naas_abi
     enabled: true
