@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## Next release: terminal takeover of an agent session
+
+- **agent_session**: The owner takes a session over in the agent's own TUI
+  (`take_over`, `give_back`, `attach_terminal`; IAM action `TakeOver`, write, on
+  the session). The TUI runs on a PTY in the same sandbox and on the same ACP
+  session; state `taken_over` refuses prompts (`TAKEN_OVER`). The lease ends with
+  a give-back, the TUI's exit, 10 minutes with no browser tab
+  (`no_browser_seconds`), an engine stop or crash, or a close. At the give-back
+  the TUI's turns become events with `source: "terminal"` (import `done`, or
+  `skipped` when the history does not match the mark), with the new events
+  `takeover` and `give_back`. One PTY, many tabs: output to every tab, input from
+  the writer only, a 256 KiB ring buffer in memory only
+  (`terminal_buffer_bytes`), 64 tabs an engine (`max_terminal_streams`). No
+  terminal byte is stored, logged, audited or traced. Programs set `terminal`
+  and `terminal_env`. Over NATS, a tab's frames are app.v1 frames on stream
+  inboxes. **Clients and the serving engine must know the new event kinds and
+  the state `taken_over`: update the clients first, or with the engine.**
+- **agent_session**: `AgentTransport.open(spec, terminal=)` and
+  `AgentConnection.resize` (the local-process, in-memory and OpenShell
+  adapters); the machine adapter refuses a terminal. The fake ACP agent has a
+  TUI mode (`--tui SESSION_ID`).
+
 ## Upgrade notes (next release): module scopes
 
 - **Workspace members and viewers need a grant to use what modules expose.** Every

@@ -29,6 +29,9 @@ is one stored item of a session, with a sequence number `seq`.
   profiles come from the engine configuration; a workspace's admins make its
   own. A session starts only with a model its workspace offers ("Programs and
   profiles" below).
+- The owner can **take over** a session: the agent's own TUI runs on a PTY in
+  the same sandbox and on the same ACP session, the owner works in it from
+  browser tabs, then gives it back ("Terminal takeover" below).
 
 ## Files
 
@@ -43,6 +46,7 @@ agent_session/
 ├── ProfileService.py           # ProfileCatalog (the resolver) and the profile operations, with IAM
 ├── McpKeyPorts.py              # the session key of ABI's MCP tools: its resource, its scope, the McpSessionKey port
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
+├── terminal.py                 # terminal takeover: one PTY's hub, its tabs, the ring buffer
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
 ├── adapters/agent_session_nats_contract.py  # subjects, auth header, error codes (both NATS sides)
@@ -51,6 +55,7 @@ agent_session/
 │   └── agent_session__primary_adapter__NATS.py  # the serving engine's service over NATS, and follow
 ├── adapters/secondary/
 │   ├── AgentSessionSecondaryAdapterNATSClient.py  # AgentSessions over NATS (a client engine)
+│   ├── terminal_nats_stream.py             # a terminal tab of a remote engine (app.v1 frames)
 │   ├── SessionStoreDocumentAdapter.py      # default store: the Document Service
 │   ├── SessionStoreInMemoryAdapter.py
 │   ├── MachineStoreDocumentAdapter.py      # machines and enrol codes in the Document Service
@@ -76,7 +81,9 @@ agent_session/
     ├── agent_session__profile_store__generic_test.py   # ProfileStore contract
     ├── agent_session_profiles_test.py        # the offer check, the profile copy, prompts, credentials, CRUD
     ├── agent_session_mcp_keys_test.py        # session keys: mint, revoke, renew, the route's check, ask
-    ├── agent_session_transport__generic_test.py        # AgentTransport contract
+    ├── agent_session_transport__generic_test.py        # AgentTransport contract (PTY cases too)
+    ├── agent_session_takeover_test.py        # terminal takeover in process
+    ├── agent_session_takeover_nats_test.py   # terminal takeover over NATS
     ├── AgentSessionService_test.py
     ├── agent_session_restart_test.py
     ├── agent_session_authorization_test.py   # in process and over NATS
@@ -107,6 +114,10 @@ that sandbox. It also keeps a **copy of its resolved
 profile** (`profile`: the program's command, environment, model, prompt and
 the names of its secrets, never a value): a change or a delete of the profile
 does not change a session that runs, and a resume starts the same agent.
+While it is taken over it has a `lease` (the holder, since when, the writer
+tab, the last time a tab came or left); an `import_mark` (the count of the
+ACP history at the takeover and the digest of its last update) waits for the
+import of the TUI's turns. Neither holds a terminal byte.
 
 | State | Meaning |
 |---|---|
@@ -114,6 +125,7 @@ does not change a session that runs, and a resume starts the same agent.
 | `idle` | agent live, no turn |
 | `running` | a turn runs |
 | `waiting` | a turn waits for a permission or a question |
+| `taken_over` | the owner works in the agent's own TUI ("Terminal takeover"); prompts are refused (`TAKEN_OVER`) |
 | `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again. `get` reads `starting` from the resume or prompt on, in the engine that brings the agent up: the store says `stopped` until the agent comes up, and the session has not ended. Only `get` does it: `list`, `list_all` (whose `state` filter is the stored state) and the events give the stored `stopped` |
 | `closed` | read only |
 | `failed` | the first start failed; read only, with an `error` event |
@@ -134,6 +146,9 @@ does not change a session that runs, and a resume starts the same agent.
 | `list_profiles(workspace_id)`, `get_profile(id, workspace_id)` | The built-in and workspace profiles the caller may list (`ProfileView`: the profile, `usable`, `model_offered`). |
 | `create_profile(id, spec, workspace_id)`, `update_profile(id, spec, workspace_id, version?)`, `delete_profile(id, workspace_id, version?)` | A workspace's own profiles (a workspace admin), with compare-and-set on `version`. A built-in profile is read-only. |
 | `mcp_session(resource)` | For ABI's MCP route, in process: the live session a session key is bound to (the `resource` of the verified key or token). It must be the session's **current** key; else `MCP_KEY_REFUSED` (401). See [ABI's tools](#abis-tools-mcp-and-the-session-key). |
+| `take_over(session, cancel_turn?)` | The owner runs the agent's own TUI on a PTY, in the same sandbox and on the same ACP session; state `taken_over`. A running turn refuses (`TURN_RUNNING`) unless `cancel_turn`. See [Terminal takeover](#terminal-takeover). |
+| `give_back(session)` | Stops the TUI, starts the agent again with `session/load`, and imports the TUI's turns as events (`source: terminal`). Not taken over: `NOT_TAKEN_OVER`. |
+| `attach_terminal(session, cols, rows)` | One browser tab on the TUI (`TerminalStream`): the output, the status, input from the writer only. Not taken over: `NOT_TAKEN_OVER`. |
 | `ask(session, message, choices?)` | The MCP tool `ask`: checks `AskUser` (the owner only), writes a `question` event and opens its wait, as `elicitation/create` does; returns the request id at once. Only during a turn (`NO_TURN`). The owner answers with `answer`. |
 
 Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
@@ -146,7 +161,10 @@ built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 403,
 `UNAVAILABLE` 503 (this engine does not run the runner), `NO_TURN` 409 (`ask`
 with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
-current one), and
+current one), `TAKEN_OVER` 409 (a prompt, a resume or a second takeover of a
+taken-over session), `TAKEOVER_UNSUPPORTED` 409 (no TUI in the profile's
+program, an agent that cannot load its session, a session on a machine),
+`NOT_TAKEN_OVER` 409, and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
 session but cannot act on it gets `PermissionDeniedError` (403). On a
 machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409,
@@ -188,10 +206,15 @@ effort; the store is the truth.
 | `usage` | `context` (`used`, `size`) and `cost` (`amount`, `currency`), or `tokens` (`input`, `output`, `total`, `thought`, `cache_read`, `cache_write`) | `usage_update`, or the prompt answer's `usage` |
 | `mode` | `mode` | `current_mode_update` |
 | `turn_start` / `turn_end` | `turn_id` / `turn_id`, `stop_reason`: ACP's `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or the service's `interrupted`, `error` | `session/prompt` and its answer |
+| `takeover` | `by`, `turn_cancelled` | the service |
+| `give_back` | `reason` (`button`, `tui_exit`, `no_browser`, `engine_stop`, `close`, `error`), `by`, `import` (`done`, `skipped`, `none`), `count` (the events imported) | the service |
 | `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused | the service |
 
 - `by` is the principal that answered, or `service` for what the service
   closed itself (a turn's end, a restart).
+- The TUI's turns, imported at the give-back, are `user_message`, `text`,
+  `tool_call`, `diff`, `plan`, `usage` and `mode` events with `source:
+  "terminal"` in their data and no turn id.
 - Other ACP updates (`available_commands_update`, ...) are not stored.
 - An event is at most `max_event_bytes` (256 KiB) of JSON: the longest strings
   are cut, and the data gets `truncated: true`. Values are made portable for
@@ -321,6 +344,16 @@ A sandbox adapter builds to this, and runs
 - `close()` stops the agent process **and every process it started**: a tool
   child can outlive its agent when the stream drops. It can be called again.
 - `write` after the agent stopped raises `ConnectionError`.
+- **A terminal.** `open(spec, terminal=TerminalSize(cols, rows))` starts the
+  process on a PTY of that size: one byte stream both ways (stdout and
+  stderr together), `stderr_tail` empty. `resize(cols, rows)` changes the
+  PTY's size, and the process gets `SIGWINCH` (the PTY is its controlling
+  terminal). A process opened with no terminal raises `NotImplementedError`
+  on `resize`. `close` stops the TUI and every process it started, as for
+  an agent. The contract test has these cases for the local-process, the
+  in-memory and the OpenShell adapters (`ExecSandboxInteractive` with
+  `tty`); the machine adapter refuses a terminal before anything goes to the
+  node.
 
 **Local process** (`local_process`): refuses to start without
 `single_user_development: true` (the constructor and the engine configuration),
@@ -447,6 +480,96 @@ Code: mode `default` (its adapter starts in `auto`), `ANTHROPIC_MODEL`,
 `CLAUDE_CODE_EXECUTABLE=/usr/local/bin/claude` (the proxy checks the binary's
 path), `MCP_TOOL_TIMEOUT`. OpenCode: `OPENCODE_CONFIG_CONTENT` with its model
 and `experimental.mcp_timeout`.
+
+## Terminal takeover
+
+The owner takes the agent over in the agent's own TUI, then gives it back.
+The TUI runs on a PTY **in the same sandbox and on the same ACP session**:
+it opens the agent's own session store, so what the owner does there is in
+the agent's history, and the agent goes on from it after the give-back.
+
+**The program.** A program sets `terminal` (the TUI's command and arguments,
+with `{session_id}` once: the ACP session id) and `terminal_env` (first-run
+settings, so that the TUI asks no first-run question; no secret). The TUI
+runs with the program's environment plus `terminal_env`, and the session's
+credentials as the agent gets them. A program without `terminal` cannot be
+taken over (`TAKEOVER_UNSUPPORTED`); `ProfileView.terminal` says whether a
+profile's program has one. Check the flags live for each CLI version.
+
+**Take over** (`take_over(session, cancel_turn)`, IAM `TakeOver`):
+
+1. From `idle`, `stopped` or `waiting`, or `running` with `cancel_turn`
+   (else `TURN_RUNNING`). A session whose agent starts refuses
+   (`TURN_RUNNING`, or `TAKEOVER_UNSUPPORTED` before it has an ACP session);
+   one taken over already refuses (`TAKEN_OVER`). The agent must declare
+   `loadSession` and have an ACP session id.
+2. A running turn is cancelled (`session/cancel`, open requests answered
+   `cancelled`); after `takeover_cancel_seconds` (10) the agent stops. The
+   turn ends `cancelled`.
+3. The agent process stops. A short `session/load` (no MCP server) counts
+   the history (`import_mark`: the count and the sha256 of the canonical
+   JSON of the last update), written with `if_version`.
+4. The TUI starts on a PTY (80×24 until a tab sets its size). The live-agent
+   limit counts it.
+5. Status `taken_over` (detail `taken over by <principal>`), the `lease`,
+   then the `takeover` event and the audit event.
+
+**The lease ends** with a **give-back** (`button`), the **TUI's exit**
+(`tui_exit`), **no browser tab** for `no_browser_seconds` (600; counted from
+the last time a tab came or left, checked with the idle check), an **engine
+stop** or a **crash** of the engine (`engine_stop`), a **close** (`close`),
+or a TUI that cannot go on (`error`). At each end the TUI stops (and every
+process it started).
+
+**The import.** After a give-back (or the TUI's exit, or no browser), the
+agent starts again with `session/load`. The runner keeps the replayed
+updates; when update N0 (the mark's count) has the mark's digest, the
+updates after it are the TUI's turns: they become events with `source:
+"terminal"` (`done`). Else nothing is imported (`skipped`, logged): the
+history changed in a way the mark does not know. Then the `give_back` event
+(`reason`, `by`, `import`, `count`), and the mark goes. After an engine stop
+or a crash, the mark stays with its reason, and the next start of the agent
+(a resume, a prompt, a takeover) imports first. A close with a pending mark
+writes `give_back` with `import: none`.
+
+**The terminal stream** (`TerminalHub`, `terminal.py`). One PTY, many tabs:
+
+- The output goes to every tab. Input comes from **the writer** only: the
+  first tab, or a tab that takes the keyboard (`take_keyboard`); another
+  tab's input is dropped (`send` returns False). Each tab gets a status at
+  the attach and when the writer moves (`TerminalStatus`: state, `writer`,
+  holder), and last one `TerminalEnded` (the reason, or `detached`, `slow`).
+- A tab that attaches gets the last output (a ring buffer of
+  `terminal_buffer_bytes`, 256 KiB, in memory only), then the TUI draws
+  again: a resize to one row less, then to the size. The writer's size is
+  the PTY's size.
+- Limits: 1 MiB of queued input (more is dropped), 1 MiB a message both ways
+  (more is `INVALID_REQUEST`), `max_terminal_streams` tabs (64) on an engine
+  (`CAPACITY`). A tab that holds 4 MiB of unread output is detached
+  (`slow`): it attaches again and gets the current screen.
+- In process, `attach_terminal` returns the tab (`TerminalStream`); its
+  methods are safe from any thread. Its `give_back` is the caller's
+  `give_back`, checked again.
+
+**The bytes rule.** No terminal byte goes to a document, an object, an
+event, an audit record, a log line, an error text or a trace span. Terminal
+bytes are in memory only (the ring buffer, the queues) while the TUI runs.
+The tests send a marker both ways and find it nowhere.
+
+**Over NATS** (`take_over`, `give_back`, `attach_terminal`): a tab's frames
+are app.v1 `WebSocketFrame` held by each side on a stream inbox of its own
+and pulled by the other (the SDK's `app_frames`, as app sockets use them).
+The caller holds the tab's input at `AttachTerminalRequest.frames_inbox`
+(checked with `is_stream_inbox`: no other subject is pulled); the engine
+holds the TUI's output at `AttachTerminalResponse.frames_inbox`. A binary
+frame is terminal bytes; a text frame is one JSON control message
+(`resize`, `take_keyboard`, `give_back` to the engine; `status`, `ended` to
+the tab: `agent_session.proto`). The core client returns a
+`NatsTerminalStream`; the SDK's `attach_terminal` a `TerminalTab`.
+
+**Audit** (metadata only): `AgentSessionTakenOver` (`turn_cancelled`),
+`AgentSessionGivenBack` (`reason`, `by`), `AgentSessionTerminalWriterChanged`
+(`writer`, `previous_writer`: tab ids).
 
 ## Programs and profiles
 
@@ -684,7 +807,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 |---|---|
 | list | `ListSessions`: each of the caller's sessions (`list`) |
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
-| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer`, `Cancel`, `Resume`, `CloseSession`: `session`; `AskUser` (`ask`, in process only): `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer`, `Cancel`, `Resume`, `CloseSession`: `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
 | list | `ListMachines`: each of the caller's machines (`list_machines`) |
 | read | `GetMachine` (`get_machine`): `machine` |
@@ -729,7 +852,11 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `AgentSessionProfileCreated`, `AgentSessionProfileUpdated`,
   `AgentSessionProfileDeleted` (the program, the model and the version: no
   secret value), `AgentSessionOfferRefused`, `AgentSessionMcpKeyMinted` and
-  `AgentSessionMcpKeyRevoked` (a session key's id: never its value).
+  `AgentSessionMcpKeyRevoked` (a session key's id: never its value),
+  `AgentSessionTakenOver`, `AgentSessionGivenBack` and
+  `AgentSessionTerminalWriterChanged` (tab ids and reasons: never a terminal
+  byte). A platform admin reads a taken-over session and its lease
+  (`ListAllSessions`, `GetSession`), and gets no terminal.
   `AgentSessionCancelled` is emitted only when a turn was cancelled.
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
@@ -743,7 +870,8 @@ and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
 and for machines `create_enrol_code`, `enrol_machine`, `list_machines`,
 `list_all_machines`, `get_machine`, `remove_machine`, and for profiles
 `list_profiles`, `get_profile`, `create_profile`, `update_profile`,
-`delete_profile`. The primary also
+`delete_profile`, and for a terminal takeover `take_over`, `give_back`,
+`attach_terminal` (see [Terminal takeover](#terminal-takeover)). The primary also
 subscribes to the nodes' heartbeats, `abi.node.*.heartbeat`.
 `follow` (the `stream` operation) is a `transfer/v1` stream on
 `abi.svc.agent_session.v1.transfer`. `AgentSessions` (`AgentSessionPorts.py`)
@@ -1099,6 +1227,8 @@ services:
         mode: default
         models: {fake-model: fake-model}
         machine_credentials: []  # on an enrolled machine: more of its node's credentials
+        terminal: [python, -m, naas_abi_core.services.agent_session.testing.fake_acp_agent, --tui, "{session_id}"]
+        terminal_env: {}         # the TUI's first-run settings (no secret)
     profiles:                    # built-in profiles
       - id: fake
         name: Fake
@@ -1118,6 +1248,9 @@ services:
     max_event_bytes: 262144
     stream_poll_seconds: 15
     machines: false              # true: sessions may run on enrolled machines
+    no_browser_seconds: 600      # a taken-over TUI with no browser tab is given back
+    terminal_buffer_bytes: 262144  # the last TUI output kept in memory for a new tab
+    max_terminal_streams: 64     # browser tabs on taken-over TUIs, per engine
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus
@@ -1163,6 +1296,14 @@ name, URL, headers), `stderr`, `spawn` (a child `sleep 300`), `exit`
 `agents` (calls `list_agents` on the server `abi`), `ask` (calls `ask`; a
 cancel of the turn stops the call). Modes: `auto` (first) and `default`. The in-memory transport runs
 it as a coroutine (`serve`).
+
+**TUI mode** (`--tui SESSION_ID`): the fake agent's own TUI on a terminal,
+on the same ACP session (its history must exist). Each line is a prompt: it
+goes through the agent, so the turn is in the history, and its answer is
+shown. Commands: `/size` shows `rows cols`; `/echo TEXT` shows the text and
+records nothing; `/exit [n]` exits. A resize (`SIGWINCH`) shows
+`[redraw rows cols]`. On the in-memory transport it runs in process
+(`serve_tui`) and echoes its input as a terminal does.
 
 ## Decisions
 
@@ -1246,6 +1387,16 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `agent_session__profile_store__generic_test.py` and
   `adapters/secondary/ProfileStoreDocumentAdapter_test.py`: the
   `ProfileStore` contract in memory, on SQLite and on PostgreSQL documents.
+- `agent_session_takeover_test.py`: a takeover from `idle`, `stopped`, a
+  turn (`cancel_turn`) and a wait; a session that starts; `TAKEN_OVER`,
+  `TAKEOVER_UNSUPPORTED`, `NOT_TAKEN_OVER`; each end of the lease (give
+  back, the TUI's exit, no browser with a fake clock, an engine stop, a
+  crash, a close, a close with a pending import); the import `done` and
+  `skipped`; one writer and take the keyboard; the limits; the bytes rule.
+- `agent_session_takeover_nats_test.py`: the same over a real `nats-server`:
+  a tab's frames both ways, its status, the resize, one writer, the TUI's
+  exit, a tab that leaves, the refusals (a caller inbox that is not a stream
+  inbox), and the bytes rule with the trace spans.
 - `agent_session_restart_test.py`: shutdown → `interrupted`; a new engine
   cleans a crashed runner's session; the next prompt resumes; a fenced engine
   writes nothing.
@@ -1258,8 +1409,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `agent_session_restart_test.py` also: an engine that still runs is fenced
   by the adoption of its session.
 - `agent_session_authorization_test.py`: the `AuthorizationContract` in
-  process and over NATS, ownership, placement, the admin view; over NATS,
-  another user gets not found and a delegated token acts for its user only.
+  process and over NATS (`TakeOver` too), ownership, placement, the admin
+  view; over NATS, another user gets not found and a delegated token acts
+  for its user only; only the owner takes over and holds a terminal (another
+  user gets not found, a platform admin permission denied), in process and
+  over NATS.
 - `adapters/secondary/AgentSessionSecondaryAdapterNATSClient_test.py`: the
   tests of `AgentSessionService_test.py` again, each operation over NATS
   (`tests/nats_support.RemoteService`); a follow from a `seq` in the middle of

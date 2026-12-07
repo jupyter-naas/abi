@@ -10,6 +10,7 @@ from contextlib import aclosing
 from naas_abi_sdk.call_context import inside
 from naas_abi_sdk.client import ABIClient
 from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
+from naas_abi_sdk.services.agent_session import TerminalEnded, TerminalStatus
 
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent_session.tests.nats_support import (
@@ -104,25 +105,31 @@ async def _take_over(url: str) -> None:
             await asyncio.sleep(0.05)
         with inside(workspace_container("ws-1")):
             views = await sessions.list_profiles(workspace_id="ws-1")
-        profiles = {v.profile.id: v.terminal for v in views}
+        profiles = {v.profile.id: v.terminal for v in views if v.profile}
         assert profiles == {"fake": False, "fake-tui": True}
         taken = await sessions.take_over(session.id)
-        assert taken.state == "taken_over" and taken.lease.holder == MODULE
+        assert taken.state == "taken_over"
+        assert taken.lease is not None and taken.lease.holder == MODULE
         async with await sessions.attach_terminal(session.id, cols=100, rows=30) as tab:
             screen = bytearray()
             status = await asyncio.wait_for(tab.receive(), 10)
+            assert isinstance(status, TerminalStatus)
             assert status.writer is True and status.holder == MODULE
-            while b"> " not in screen:
-                message = await asyncio.wait_for(tab.receive(), 10)
-                if isinstance(message, bytes):
-                    screen.extend(message)
+
+            async def until(text: bytes) -> None:
+                while text not in screen:
+                    message = await asyncio.wait_for(tab.receive(), 10)
+                    if isinstance(message, bytes):
+                        screen.extend(message)
+
+            await until(b"> ")
             assert await tab.send(b"/size\r")
-            while b"30 100" not in screen:
-                screen.extend(await asyncio.wait_for(tab.receive(), 10))
+            await until(b"30 100")
             await tab.give_back()
             while not tab.ended:
                 await asyncio.wait_for(tab.receive(), 10)
-            assert (await tab.receive()).reason == "button"
+            ended = await tab.receive()
+            assert isinstance(ended, TerminalEnded) and ended.reason == "button"
         back = await sessions.get(session.id)
         assert back.state == "idle" and back.lease is None
     finally:

@@ -33,6 +33,15 @@ refusal at the open, an unreadable frame or event, and a gap
 (`FollowUnreadable`) are raised at once, after the readable events before
 them. A module must know the event kinds of its engine: update modules first. Close it with `aclosing` when you stop early. Core's `services/agent_session/AGENTS.md`, "NATS", has the contract.
 
+A terminal takeover (the owner only): `take_over(session_id, cancel_turn=)`,
+`give_back(session_id)`, and `attach_terminal(session_id, cols=, rows=)`, a
+`TerminalTab` (use it in `async with`). `receive()` gives the TUI's output
+(`bytes`), a `TerminalStatus` (`writer`: this tab has the keyboard) and last a
+`TerminalEnded`; `send` is input (False when the tab does not have the
+keyboard), with `resize`, `take_keyboard` and `give_back`. Its frames are
+app.v1 frames on stream inboxes (`app_frames`). Core's
+`services/agent_session/AGENTS.md`, "Terminal takeover", has the contract.
+
 `WorkService` (`work.py`, hand-written; DTOs `Project`, `Task`, `TaskNote`,
 `TaskFile`, `TaskLink`, `TaskEvent`, `TaskRun`, `TaskDetail`, `BoardWorkflow`
 generated, `TaskFileContent` written in the generator) calls the serving

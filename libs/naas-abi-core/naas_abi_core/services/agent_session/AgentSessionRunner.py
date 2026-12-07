@@ -527,7 +527,9 @@ def _update_events(
     changes)``. Updates that are not stored give none."""
     if isinstance(update, ToolCallStart | ToolCallProgress):
         data, diffs = _tool_call_data(update)
-        events = [(EventKind.TOOL_CALL, data, {})]
+        events: list[tuple[EventKind, dict[str, Any], dict[str, Any]]] = [
+            (EventKind.TOOL_CALL, data, {})
+        ]
         for diff in diffs:
             events.append(
                 (
