@@ -8,7 +8,8 @@
  *   the shortcut says `inFields` (only a ⌘/Ctrl combination may: ⌘S in the workflow editor);
  * - while a dialog or a menu is open (it has the keyboard);
  * - for ⌘P / Ctrl+P (Quick open), which no page may take: `register` refuses it;
- * - for any other ⌘/Ctrl, Alt or browser combination that no shortcut names: the browser keeps it.
+ * - for any other ⌘/Ctrl, Alt or browser combination that no shortcut names: the browser keeps it;
+ * - when the shortcut's `when` says no for the event (the focus is not where the key acts).
  *
  * A layer on top of a page (the board's side panel) registers its keys with `over`: while it
  * is mounted, each of its keys acts in place of the page's same key, and the "?" dialog lists
@@ -30,6 +31,11 @@ export interface Shortcut {
   inFields?: boolean;
   /** A group heading in the "?" dialog. */
   group?: string;
+  /**
+   * Whether the key acts for this event (the editor's Enter: only on its canvas, not on a
+   * focused button). When it says no, the key is not taken: the browser keeps it.
+   */
+  when?: (event: KeyboardEvent) => boolean;
 }
 
 export interface KeySpec {
@@ -172,6 +178,7 @@ export function createShortcutRegistry(): ShortcutRegistry {
       const found = matching.find((entry) => entry.over) ?? matching[0];
       if (!found) return false;
       if (isTypingTarget(event.target) && !found.shortcut.inFields) return false;
+      if (found.shortcut.when && !found.shortcut.when(event)) return false;
       event.preventDefault();
       found.shortcut.run(event);
       return true;

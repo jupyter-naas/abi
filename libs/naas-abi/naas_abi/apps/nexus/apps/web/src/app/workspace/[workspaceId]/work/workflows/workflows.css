@@ -62,3 +62,36 @@
     flex-basis: 100%;
   }
 }
+
+/* A row and its actions menu (⋯) side by side. */
+.work-workflows-item {
+  display: flex;
+  align-items: center;
+}
+
+.work-workflows-item > .work-workflows-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-workflows-menu {
+  flex-shrink: 0;
+  margin-right: var(--space-2);
+}
+
+.work-workflows-uses {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+@media (max-width: 767px) {
+  .work-workflows-uses {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}

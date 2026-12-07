@@ -278,6 +278,24 @@ export interface WorkflowList {
   allowed: string[];
 }
 
+/**
+ * An agent profile that the caller may choose for a recipe: `models`, the models of it that the
+ * workspace offers (a profile runs one model: none when the workspace does not offer it);
+ * `efforts`, the efforts its program takes (none: no effort setting).
+ */
+export interface RecipeOption {
+  id: string;
+  name: string;
+  models: string[];
+  efforts: string[];
+}
+
+/** `GET /workspaces/<id>/workflow-options`: what the workflow editor offers. */
+export interface WorkflowOptions {
+  limits: { columns: number; agents_per_column: number };
+  profiles: RecipeOption[];
+}
+
 // -- live changes ------------------------------------------------------------------
 
 /** One document a change names: ids and versions only. */

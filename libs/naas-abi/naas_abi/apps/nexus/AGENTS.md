@@ -995,8 +995,8 @@ src/app/workspace/[workspaceId]/work/
 ├── page.tsx, work.tsx, work.css      # /work: the board (its query: view, project, filters); the frame of every Work page
 ├── tasks/[taskId]/task.tsx           # /work/tasks/<task>: the task panel at full size (shared link, the phone's task screen)
 ├── projects/projects.tsx             # /work/projects: the projects, New project, Rename, the workflow of each
-├── workflows/workflows.tsx           # /work/workflows: the workflows, the default first
-├── workflows/[workflowId]/workflow.tsx  # /work/workflows/<workflow>: its columns (the editor comes on top)
+├── workflows/workflows.tsx           # /work/workflows: the workflows, the default first, the projects of each; New, Duplicate, Delete, Make default
+├── workflows/[workflowId]/workflow.tsx  # /work/workflows/<workflow>: the workflow editor (reads the workflow and workflow-options)
 └── lib/
     ├── work-route.ts                 # parseWorkRoute, workPath, workTaskPath, ..., workBack (mobile list-detail)
     └── work-views.ts                 # WORK_VIEWS: Board, List, Projects, Workflows (the one place to add a view)
@@ -1010,6 +1010,11 @@ src/lib/work/                         # No React: the data layer, with vitest te
 ├── task-panel.ts                     # The task panel's model: file limits, approving edges, runs by column, history and notes order
 ├── text-edit.ts                      # A title or description save from its edit count; the stale-edit flow (keep mine, take theirs)
 ├── board-order.ts                    # The board's visible order in session storage, for [ and ] at full size
+├── workflow-graph.ts                 # The editor's model: the draft (WorkflowGraph), its edits, the selection, a refusal's element, the arrows
+├── workflow-layout.ts                # Where the canvas draws the columns and the edges' arcs
+├── workflow-save.ts                  # saveWorkflow: saved, conflict (409), invalid (422, with the element), failed
+├── workflow-keys.ts                  # workflowEditorShortcuts: the editor's keys
+├── workflow-list.ts                  # The workflows page: order, projects of each workflow, the workflow New copies
 └── testing.ts                        # Test fixtures (a task, a workflow like Standard, runs, notes)
 
 src/components/work/
@@ -1017,6 +1022,10 @@ src/components/work/
 ├── use-board.ts                      # The board's tasks: one read, then the changes (merge by version)
 ├── work-shortcuts.tsx                # WorkShortcutsProvider, useShortcuts, ShortcutsDialog (the kit's Dialog)
 ├── row-focus.ts                      # j / k between the rows of a list ([data-work-row])
+├── workflow-editor.tsx               # The editor: one draft, the bar (Add column, Discard, Save), the canvas and the panel
+├── workflow-canvas.tsx               # The graph (@xyflow/react): columns left to right, forward edges above, backward below
+├── workflow-panel.tsx                # The side panel: the workflow's settings, a column, an agent (RecipeFields), an edge
+├── workflow-editor.css               # work-flow-* classes (canvas, panel, bar)
 ├── work.css                          # work-section-* and work-shortcuts-* classes
 └── task-panel/                       # TaskPanel (size side | full), BoardSidePanel (?task=<n>), its parts, task-panel.css (work-panel-*)
 
@@ -1041,7 +1050,9 @@ The pages show only the buttons that work, from `allowed` (`may(allowed, action)
 
 - the section's "New task" shows when a project gives `CreateTask`; it links to `/work?new=1` (with `project=` when the project open gives it). The board opens the New task dialog from `query.newTask` and removes `new` once it is open;
 - a task's actions on the board: `taskActions(task, board.allowed)`, the task's own `allowed` (from its read), else its project's. A grant or a refusal on one task alone shows only in the task's own read;
-- the projects page: New project with `CreateProject` on the list; Rename and the workflow select with `UpdateProject` on the project. A Viewer sees neither.
+- the projects page: New project with `CreateProject` on the list; Rename and the workflow select with `UpdateProject` on the project. A Viewer sees neither;
+- the workflows page: New (a copy of Standard, else of the default; or an empty workflow) and Duplicate with `CreateWorkflow` on the list; Make default with `UpdateWorkflow` on the workflow (the workspace's administrators); Delete with `DeleteWorkflow`. A delete that the API refuses (a workflow that projects, another workflow or tasks use) shows the API's words in the dialog;
+- the workflow editor: read only without `UpdateWorkflow` on the workflow, on a phone (with a notice), and when `workflow-options` cannot be read.
 
 The routes still decide each write: a 403 shows a toast or a notice, never a broken page. A 409 reads again and says so; a 422 shows the server's words at the field it names (`field`, else `element`).
 
@@ -1069,7 +1080,17 @@ A wait that needs a run's state (an agent that asks a permission or a question) 
 
 ### Keys
 
-`useShortcuts` registers a page's keys while it is mounted; "?" opens `ShortcutsDialog`, which lists them. No key acts while the focus is in an input, a textarea, a select or a contenteditable (only a ⌘/Ctrl key that says `inFields` may), or while a dialog or a menu is open. ⌘P / Ctrl+P is Quick open's: `register` refuses it. A combination that no shortcut names stays the browser's. Today: j / k move between the rows of the board, the projects and the workflows; n makes a project (who may).
+`useShortcuts` registers a page's keys while it is mounted; "?" opens `ShortcutsDialog`, which lists them. No key acts while the focus is in an input, a textarea, a select or a contenteditable (only a ⌘/Ctrl key that says `inFields` may), or while a dialog or a menu is open. ⌘P / Ctrl+P is Quick open's: `register` refuses it. A combination that no shortcut names stays the browser's. A shortcut's `when` can leave a key to the browser for an event (the editor's Enter on a focused button). Today: j / k move between the rows of the board, the projects and the workflows; n makes a project (who may); the workflow editor's keys (below).
+
+### Workflow editor
+
+`/work/workflows/<workflow>` edits one draft (`WorkflowGraph`: the definition, snake_case, as a save sends it) with a canvas and a side panel.
+
+- The canvas (`@xyflow/react`) draws the columns from left to right and the edges: forward ones arc above, backward ones (amber) below; an edge's label says "by you", "approves", "note", "limit N"; an edge taken by you is dashed. A drag moves a column; a drag from a column's handle to another connects them (only when the editor may change the workflow).
+- The panel edits the selection: the workflow (name, send-back limit, subtask workflow, go, final review, start), a column (label, id fixed once saved, incoming, lands, landing refusal limit, pull request, final, split, its agents, its edges, Move left / right, Connect to, Remove), an agent (label, id, role, start, the recipe), an edge (who moves a task on it, note, approves, limit, Remove). Each action of the graph is also in the panel.
+- The recipe (`RecipeFields`): the agent profile, a model of it that the workspace offers, the effort when the profile's program takes one, the prompt. The choices come from `GET .../workflow-options` (the profiles the caller may use, and the limits: columns, agents in a column). A profile or a model that the caller may not choose stays as saved, marked; a save refuses it only when it is chosen again.
+- Save (the bar, or ⌘S / Ctrl+S) sends the draft with the version it read. A 409 says that someone else saved, and reads the workflow again (the draft is lost: the notice says so). A 422 selects the element that `element` names (`workflow`, `column:<id>`, `agent:<id>`, `edge:<from>:<to>`), flags it in red on the canvas and shows the words in the panel. The draft follows a new read only while it has no change of its own; leaving with changes asks first.
+- Keys (`workflowEditorShortcuts`): ← / → the column before or after; ↓ / ↑ the edges that leave the column, then the column again; Enter edits the selection in the panel; Alt+← / Alt+→ moves the column; c connects it (the panel's Connect to); Delete or Backspace removes the selection; ⌘S / Ctrl+S saves, also in a field; Esc closes the panel. The keys of the graph act only when the focus is on the canvas or on nothing; a read-only editor keeps the arrows, Enter and Esc.
 
 A layer on top of a page registers its keys with `useShortcuts(list, { over: true })`: while it is mounted, each of its keys acts in place of the page's same key, and "?" lists only the one that acts (two layers may not share a key). The task panel is one: `e` edits the description (with `UpdateTask`), `m` opens Move to… (with `MoveTask`), `[` and `]` open the previous and next task of the board's order, Esc closes the side panel or goes back to the board. The order is the board's visible one; at full size, the one the board saved in this tab (`rememberBoardOrder`), else the task's project in column, then rank order.
 

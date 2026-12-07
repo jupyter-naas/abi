@@ -31,6 +31,7 @@ import type {
   Workflow,
   WorkflowDefinition,
   WorkflowList,
+  WorkflowOptions,
 } from './types';
 
 export const WORK_API = '/api/work';
@@ -286,6 +287,9 @@ export function createWorkApi(fetchFn: FetchFn) {
     setDefaultWorkflow: (workspaceId: string, workflowId: number) =>
       c.post<Workflow>(`${ws(workspaceId)}/workflows/${seg(workflowId)}/default`),
     deleteWorkflow: (workspaceId: string, workflowId: number) => c.del(`${ws(workspaceId)}/workflows/${seg(workflowId)}`),
+    /** What the workflow editor offers: the limits, and the agent profiles the caller may choose for a recipe. */
+    workflowOptions: (workspaceId: string, signal?: AbortSignal) =>
+      c.get<WorkflowOptions>(`${ws(workspaceId)}/workflow-options`, signal),
     /** The path of the board's live changes (SSE), under the API's host. */
     changesPath: (workspaceId: string) => `${WORK_API}${ws(workspaceId)}/changes`,
   };

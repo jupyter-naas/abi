@@ -150,6 +150,17 @@ describe('the registry', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('leaves a key to the browser when its shortcut says it does not act there', () => {
+    const registry = createShortcutRegistry();
+    const run = vi.fn();
+    registry.register([{ keys: ['Enter'], label: 'Edit', run, when: (event) => event.target === document.body }]);
+    const onButton = press('Enter', {}, element('<button>Add</button>'));
+    expect(registry.handle(onButton)).toBe(false);
+    expect(onButton.defaultPrevented).toBe(false);
+    expect(registry.handle(press('Enter'))).toBe(true);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it('refuses a key taken twice, and frees it on removal', () => {
     const registry = createShortcutRegistry();
     const remove = registry.register([{ keys: ['n'], label: 'New', run: vi.fn() }]);
