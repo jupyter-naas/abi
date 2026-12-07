@@ -31,13 +31,22 @@ sandbox is gone, is ``closed``; its inbox item closes.
 take the request's lock (in this process: the watchers and the answers run on
 the serving engine), and read the record again under it. So a watcher never
 answers the chunk of an answer in progress, and an answer never meets a
-watcher half way.
+watcher half way. Only the record's changes and the sandbox's answers happen
+under the lock: the session's events, the inbox and the activity log come
+after it (the record's version stops a second announce).
 
 **When an answer fails**: a failure before anything changed (no chunk answer,
 no list saved) puts the request back to ``pending`` and raises. Once the
 sandbox took the approval, or the level's list holds the host, the decision
 stands: a later failure is logged, and the next read of the chunk answers it
 again (``approved``: ``ApproveDraftChunk``; ``rejected``: ``RejectDraftChunk``).
+When the sandbox's answer fails with no clear outcome (a timeout, a dropped
+connection), ABI reads the pending chunks again: the chunk still pending, the
+request is pending again; else the decision stands.
+
+**The process**: the floor also refuses a request whose rule would name no
+process (no binary, none in the rule: a grant would let any process through)
+or a binary path that a policy does not take (too long, not absolute).
 """
 
 from __future__ import annotations
@@ -92,6 +101,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     Placement,
     blocked_by,
     canonical_container,
+    check_binaries,
     check_host,
     inside_boundary,
     placement_of,
@@ -119,6 +129,14 @@ Record = Callable[[str, dict[str, Any]], None]
 
 # The locks of the requests: a request takes one of these by its id.
 _LOCKS = 64
+
+
+class _Unchanged(Exception):
+    """The sandbox did not take an answer: nothing changed (``error``: why)."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(str(error))
+        self.error = error
 
 
 class AccessRequestService:
@@ -162,8 +180,11 @@ class AccessRequestService:
 
     def grants(self, sandbox: LiveSandbox) -> builtins.list[AllowedHost]:
         """The approved grants of a sandbox (scope ``sandbox``), for the
-        composer: a block or the boundary still removes one."""
-        return [r.entry() for r in self.store.grants(sandbox.id)]
+        composer: a block or the boundary still removes one. A grant that
+        names no process is left out: the composer would give it every
+        binary (the floor refuses such a request; this is a second guard)."""
+        entries = (r.entry() for r in self.store.grants(sandbox.id))
+        return [e for e in entries if e.binaries]
 
     # -- the floor ----------------------------------------------------------------------
 
@@ -194,13 +215,32 @@ class AccessRequestService:
             )
         return None
 
+    def floor(self, request: AccessRequest) -> str | None:
+        """Why the floor refuses ``request``, or None: its host (``refusal``),
+        then the process it names. A rule with no binary would let any
+        process through, and a binary path a policy does not take (too long,
+        not absolute) cannot be named."""
+        why = self.refusal(request.placement, request.host, request.port)
+        if why is not None:
+            return why
+        binaries = request.entry().binaries
+        if not binaries:
+            return "The sandbox named no process for this connection"
+        try:
+            check_binaries(binaries, "binary")
+        except InvalidContentError:
+            return "The binary path is not one a sandbox policy takes"
+        return None
+
     # -- a chunk ------------------------------------------------------------------------
 
     def on_chunk(
         self, sandbox: LiveSandbox, session: Session, chunk: DraftChunk
     ) -> None:
         """A pending chunk of a session's sandbox (each time a watcher reads
-        it: the same chunk again does nothing new). Runs as the engine."""
+        it: the same chunk again does nothing new). Runs as the engine.
+        Under the request's lock: the record and the sandbox's answer; after
+        it: the event, the inbox item, the activity log."""
         if chunk.status != PENDING:
             return
         request = AccessRequest.of_chunk(
@@ -219,28 +259,26 @@ class AccessRequestService:
                     held = self.store.create(request)
                 except StoreConflict:
                     return  # another reader took it
-                self._show(held)
+            elif not (held.state == PENDING and not held.announced):
+                self._again(held, chunk)
                 return
-            self._again(held, chunk)
-
-    def _show(self, request: AccessRequest) -> None:
-        """A pending request not shown yet: the floor first (refused, with no
-        event), else the event and the inbox item. The floor is checked each
-        time: a failure before the announce leaves it to check again."""
-        why = self.refusal(request.placement, request.host, request.port)
-        if why is not None:
-            self._refuse(request, why)
-            return
-        self._announce(request)
+            # Not shown yet: the floor first, each time.
+            why = self.floor(held)
+            refused = self._refuse(held, why) if why is not None else None
+        if why is None:
+            self._announce(held)
+        elif refused is not None:
+            with as_service_account(ENGINE):
+                self._record(
+                    REFUSED_EVENT,
+                    {**self._attributes(refused), "reason": refused.reason},
+                )
 
     def _again(self, held: AccessRequest, chunk: DraftChunk) -> None:
-        """A chunk still pending in the sandbox whose request is stored (the
-        caller holds its lock): finish what a failure left (a floor not
-        checked, an event not written, an answer the sandbox did not take)."""
+        """A chunk still pending in the sandbox whose request is answered (the
+        caller holds its lock): the answer the sandbox did not take."""
         try:
-            if held.state == PENDING and not held.announced:
-                self._show(held)
-            elif held.state in (REFUSED, REJECTED):
+            if held.state in (REFUSED, REJECTED):
                 self.writer.reject_draft(
                     held.sandbox_id, chunk.id, held.reason or REJECTED_REASON
                 )
@@ -265,7 +303,10 @@ class AccessRequestService:
                 pass
         return placement.container()
 
-    def _refuse(self, request: AccessRequest, why: str) -> None:
+    def _refuse(self, request: AccessRequest, why: str) -> AccessRequest | None:
+        """The floor's refusal in the sandbox and in the record (the caller
+        holds the lock, and records it after); the record, or None when
+        another writer changed it first."""
         reason = why[:MAX_REASON]
         try:
             self.writer.reject_draft(request.sandbox_id, request.chunk_id, reason)
@@ -277,7 +318,7 @@ class AccessRequestService:
                 f"{request.id} ({type(exc).__name__})"
             )
         now = self._now()
-        refused = self._settle(
+        return self._settle(
             request,
             state=REFUSED,
             reason=reason,
@@ -285,15 +326,12 @@ class AccessRequestService:
             decided_at=now,
             updated_at=now,
         )
-        if refused is None:
-            return
-        with as_service_account(ENGINE):
-            self._record(REFUSED_EVENT, {**self._attributes(refused), "reason": reason})
 
     def _announce(self, request: AccessRequest) -> None:
         """The ``access_request`` event in the session and the approvers'
-        item. An event not written stays to write: the next read of the
-        chunk tries again."""
+        item, with no lock held. An event not written stays to write: the
+        next read of the chunk tries again. The record is marked at its
+        latest version; the item opens only when it is still pending."""
         try:
             written = self._note(
                 request.session_id, EventKind.ACCESS_REQUEST, request.event_data()
@@ -306,9 +344,21 @@ class AccessRequestService:
             return
         if not written:
             return
-        announced = self._settle(request, announced=True, updated_at=self._now())
-        if announced is not None and announced.state == PENDING:
-            self.inbox.open(announced)
+        current: AccessRequest | None = request
+        for _attempt in range(3):
+            if current is None or current.announced:
+                return
+            announced = self._settle(current, announced=True, updated_at=self._now())
+            if announced is not None:
+                if announced.state == PENDING:
+                    self.inbox.open(announced)
+                    # Answered or closed while the item opened (no lock is
+                    # held): its close may have come first, so close it.
+                    now = self.store.get(request.id)
+                    if now is not None and now.state != PENDING:
+                        self.inbox.close(now)
+                return
+            current = self.store.get(request.id)  # changed meanwhile: again
 
     def _settle(self, request: AccessRequest, **changes: Any) -> AccessRequest | None:
         """``request`` with ``changes``, stored; None when another writer
@@ -366,7 +416,7 @@ class AccessRequestService:
                 f"Access request {request_id} is {request.state} already"
             )
         if approve:
-            why = self.refusal(request.placement, request.host, request.port)
+            why = self.floor(request)
             if why is not None:
                 raise InvalidContentError(f"The floor refuses {request.host}: {why}")
         now = self._now()
@@ -382,26 +432,62 @@ class AccessRequestService:
             if approve:
                 self._approve(claimed, scope_container)
             else:
-                self.writer.reject_draft(
-                    claimed.sandbox_id, claimed.chunk_id, REJECTED_REASON
+                self._in_sandbox(
+                    claimed,
+                    lambda: self.writer.reject_draft(
+                        claimed.sandbox_id, claimed.chunk_id, REJECTED_REASON
+                    ),
                 )
         except DraftNotPending:
             self.close(claimed, "The sandbox does not hold it any more")
             raise AccessRequestNotOpenError(
                 f"Access request {request_id}: the sandbox does not hold it any more"
             ) from None
+        except _Unchanged as unchanged:
+            self._reopen(claimed)
+            raise unchanged.error from None
         except BaseException:
-            # Nothing changed: the request is open again.
-            self._settle(
-                claimed,
-                state=PENDING,
-                decided_by="",
-                decided_at=None,
-                scope="",
-                updated_at=self._now(),
-            )
+            self._reopen(claimed)  # nothing changed yet
             raise
         return claimed
+
+    def _reopen(self, claimed: AccessRequest) -> None:
+        """An answer that changed nothing: the request is open again."""
+        self._settle(
+            claimed,
+            state=PENDING,
+            decided_by="",
+            decided_at=None,
+            scope="",
+            updated_at=self._now(),
+        )
+
+    def _in_sandbox(self, request: AccessRequest, call: Callable[[], None]) -> None:
+        """The sandbox's answer to the chunk of ``request``. An error with no
+        clear outcome (a timeout, a dropped connection): the pending chunks
+        are read again. The chunk still pending: ``_Unchanged``. Not pending,
+        or not known (the read fails too): the sandbox may hold the answer,
+        so it stands; the next read of a chunk still pending answers it
+        again."""
+        try:
+            call()
+        except DraftNotPending:
+            raise
+        except Exception as exc:
+            try:
+                pending = any(
+                    c.id == request.chunk_id
+                    for c in self.writer.drafts(request.sandbox_id)
+                )
+            except Exception:  # noqa: BLE001 - not known: the answer stands
+                pending = False
+            if pending:
+                raise _Unchanged(exc) from exc
+            logger.warning(
+                f"agent_session: the sandbox's answer to {request.id} failed "
+                f"({type(exc).__name__}), but the chunk is not pending: the "
+                f"decision stands"
+            )
 
     def _authorize(
         self,
@@ -479,7 +565,9 @@ class AccessRequestService:
                     "chunk approves it"
                 )
             return
-        self.writer.approve_draft(request.sandbox_id, chunk)
+        self._in_sandbox(
+            request, lambda: self.writer.approve_draft(request.sandbox_id, chunk)
+        )
         try:
             sandbox = self.writer.sandbox(request.sandbox_id)
             if sandbox is not None:

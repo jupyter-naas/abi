@@ -674,17 +674,23 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    start and each `access_request_scan_seconds` (30), starts the followers of
    new live sandboxes, ends those of the sessions that are not live, and
    closes the pending requests of the sessions that ended and of the sandboxes
-   that are gone. A follower whose thread ended (its sandbox went) leaves the
-   list: if the sandbox is live again under the same id, the next scan
-   follows it again. Everything runs as the `engine` account.
+   that are gone. A follower whose thread ended leaves the list. If it ended
+   because its sandbox went, the sandbox is remembered: a scan follows it
+   again only when the backend gives it again (under the same id), so a
+   sandbox that is gone gets no new watch at each scan. Everything runs as
+   the `engine` account.
 
    **The stop** (`stop_runner`): the watchers get the stop signal
-   (`signal`), the runner stops (it interrupts the turns), and then the
-   engine waits for the watchers' threads 5 s in all (`join`), not 5 s for
-   each. A follower stops between two chunks. A scan in progress starts no
-   follower after the signal (it checks it under the followers' lock), and
-   each `start` has its own signal: an earlier scan loop that did not end in
-   time does not go on.
+   (`signal`), the engine waits for their threads 5 s in all (`join`: also
+   the followers that a scan ended), and then the runner stops (it
+   interrupts the turns). The loop still runs during the wait, so a
+   watcher's event write ends; it waits `ACCESS_NOTE_SECONDS` (10 s) at most
+   for the loop (`note_event`'s `timeout`: a write that did not start by
+   then never happens). A follower stops between two chunks. Every thread
+   starts under the followers' lock, so a stop never meets one that is not
+   started. A scan checks the signal under that lock before it starts
+   followers, and again before it closes requests; each `start` has its own
+   signal, so an earlier scan loop that did not end in time does not go on.
 2. **A chunk** (`AccessRequestService.on_chunk`). The record is create-only,
    id `ar_` and 32 hex digits of the sandbox and chunk ids: the same chunk read
    again (a second notification, two watchers) makes no second record, no
@@ -695,12 +701,20 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    run on the serving engine) and read the record again under it. So a
    watcher never answers the chunk of an answer in progress (the agent tries
    again, the sandbox sends an update, the watcher reads the chunk): it waits
-   for the answer, and the sandbox gets one answer. The lock is never taken
-   on the runner's loop thread.
+   for the answer, and the sandbox gets one answer. Under the lock: only the
+   record's changes and the sandbox's answers. The session's event, the
+   inbox item and the activity log come after it: they wait for the loop
+   or for IAM, and they need no lock (one follower for each sandbox, and the
+   record's version stops a second announce; an item that opens after its
+   request was answered is closed again). The lock is never taken on the
+   runner's loop thread.
 3. **The floor first.** A host that the organisation, the workspace or the
    project blocks, a host outside the organisation's non-empty boundary, an
-   address (not a host name), or `access_requests: false` in the
-   organisation: ABI rejects the chunk at once (`RejectDraftChunk` with the
+   address (not a host name), `access_requests: false` in the organisation,
+   or a process that a policy cannot name (no binary and none in the
+   proposed rule, which would make a rule for any process; a binary path
+   that is not absolute or longer than 1024 characters): ABI rejects the
+   chunk at once (`RejectDraftChunk` with the
    reason), the request is `refused` (`decided_by: engine`), the activity
    log gets `sandbox_access.refused`, and **nothing is shown**: no event, no
    item. The floor is checked each time a request that is not shown yet is
@@ -744,9 +758,14 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    - A chunk that the sandbox does not hold any more: the request is
      `closed`, and the answer is a 409.
    - **A backend error before anything changed** (the drafts not read, the
-     sandbox refused the approval of scope `sandbox` or the rejection, the
-     level's list not saved): the request is pending again, and the error
-     goes to the caller.
+     level's list not saved, the sandbox's answer failed and the chunk is
+     still pending): the request is pending again, and the error goes to the
+     caller.
+   - **The sandbox's answer fails with no clear outcome** (a timeout, a
+     dropped connection): ABI reads the pending chunks again. The chunk
+     still pending: as above. Not pending (the sandbox took it), or not
+     known (the read fails too): the decision stands, with its grant; the
+     next read of a chunk that is still pending answers it again.
    - **Once something changed, the decision stands.** The level's list
      holds the host, but the sandbox did not take the approval: the request
      stays `approved`, and the next read of the chunk approves it
@@ -766,9 +785,9 @@ sandbox dropped the chunk). Only `pending` takes an answer.
 **Record** (`AccessRequest`): `id`, `chunk_id`, `sandbox_id`, `session_id`,
 `owner`, `container` (the session's: where `ApproveAccess` is checked),
 `placement` (the sandbox's organisation, workspace and project), `host` (in
-lower case), `port`, `binary` (the whole path, 1024 characters at most, as
-a policy takes it: a longer one is not kept and an approval names the
-rule's binaries; an event and the activity log show its first 300
+lower case), `port`, `binary` (the whole path, as a policy takes it: at
+most 1024 characters; a longer one is kept to 1025, still too long, so the
+floor refuses it; an event and the activity log show its first 300
 characters), `protocol`, `access`, `rule` (the proposed
 rule), `state`, `reason` (a refusal's or a close's, 300 characters at most),
 `decided_by`, `scope`, `announced` (its event is written), `created_at`,
@@ -1908,11 +1927,17 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   refused; lists; closes with the session and the sandbox; a watcher that
   reads the chunk while an answer is in progress waits for it; the floor
   checked again before a late announce; a backend error before and after
-  something changed; a long binary path kept for the rule; the watchers
-  (a live sandbox followed, a dropped watch read again, a follower started
-  again when its sandbox comes back, no follower after a stop, a stop that
-  waits once for all, a stop); answers and lists over NATS. `agent_session_authorization_test.py` checks
-  `answer_access` and `list_access_requests` in process and over NATS.
+  something changed, and with no clear outcome after the sandbox took the
+  answer; a long binary path kept for the rule; a process a policy cannot
+  name refused (too long, none, relative); a grant with no binary left out;
+  an answer that does not wait for the inbox; an event not written in time
+  not written later; the watchers (a live sandbox followed, a dropped
+  watch read again, a follower started again when its sandbox comes back
+  and not before, no follower after a stop, no close after a stop, starts
+  and stops in a loop, a stop that waits once for all, a stop, the count
+  of a drain); answers and lists over NATS.
+  `agent_session_authorization_test.py` checks `answer_access` and
+  `list_access_requests` in process and over NATS.
 - `agent_session_sandbox_audit_test.py` (a real IAM and activity log, the
   synthetic records of `testing/ocsf_samples.py`): off unless configured,
   401 (no token, another one, another scheme, no secret), the token read by
