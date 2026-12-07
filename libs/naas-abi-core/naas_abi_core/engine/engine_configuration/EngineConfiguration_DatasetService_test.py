@@ -107,3 +107,18 @@ def test_dataset_inlining_configuration(tmp_path):
         },
     )
     assert configuration.load()._data_inlining_row_limit == 2000
+
+
+def test_dataset_list_cache_configuration(tmp_path):
+    assert DatasetAdapterDuckLakeConfiguration().list_cache_seconds == 1.0
+    with pytest.raises(ValueError):
+        DatasetAdapterDuckLakeConfiguration(list_cache_seconds=-1)
+    configuration = DatasetAdapterConfiguration(
+        adapter="ducklake",
+        config={
+            "catalog": f"sqlite:{tmp_path / 'catalog.sqlite'}",
+            "data_path": str(tmp_path / "data"),
+            "list_cache_seconds": 0.25,
+        },
+    )
+    assert configuration.load()._list_cache_seconds == 0.25
