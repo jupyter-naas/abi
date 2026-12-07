@@ -76,7 +76,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `modules.py` | Module accounts `module/<project>/<module_id>`, manifest hashing, variable binding, namespace placements |
 | `broker.py` | `BrokerPermissions` of an account, derived from its effective policy |
 | `IAMPorts.py` | Records, errors, `IAMStore`, `IAuthorizer`, `PolicySource`, `IIAMService` |
-| `IAMService.py` | The domain service: decisions, cached effective policies, self-authorized CRUD, bootstrap |
+| `IAMService.py` | The domain service: decisions, cached effective policies and records (`CachedRecords`), self-authorized CRUD, bootstrap |
 | `IAMFactory.py` | Composition: store + authorizer + bootstrap; SQLite/PostgreSQL/memory helpers |
 | `adapters/secondary/iam_sql.py` | The SQL store on SQLAlchemy Core, shared by SQLite and PostgreSQL |
 | `adapters/secondary/IAMStoreSQLite.py`, `IAMStorePostgreSQL.py`, `IAMStoreMemory.py` | Store adapters |
@@ -94,6 +94,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `tests/view_as_contract.py` | Viewing as a principal: the scenario's cast (Root, Acme, Alpha, Bravo, Olivia, Bob, Carol, Dave), what is allowed and refused, groups, the budget and what the roles give, in process |
 | `tests/sub_policy_contract.py` | Sub-policies: what they grant, live narrowing, inherited Denies, `explain`, the refusals, deriving, deleting, in process and over NATS |
 | `IAMService_given_test.py` | Given statements: members of any membership group receive them while members, capped by their level, unbounded by the chain, `explain`; writing, attaching and narrowing them, no re-giving, the refusals |
+| `IAMService_record_cache_test.py` | Principal, attachment and policy records through the caches (#1833): read once, decided per caller, a change here seen at once, another service's within the revision check, never past `cache_ttl_seconds`, immutable, `_TTLCache.get_many` |
 | `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception, markers, listing, `grantable` |
 
 ## Ports
@@ -837,6 +838,28 @@ the callers that ask meanwhile wait for that compute and get its value or its er
 (nothing is stored on an error); a compute a change straddled answers only the calls
 already waiting for it and is not stored (#1819). Group membership carried in a token's `grp` lasts until
 the token expires (ten minutes at most).
+
+The records the read operations answer with are cached the same way (#1833):
+principals by id (`get_principal`, `get_principals`, `get_group`, `get_groups`, and
+the groups `list_group_members`, `list_group_member_dates`, `list_principal_groups`,
+`list_memberships`, `list_memberships_of`, `list_container_members` and
+`list_idp_group_mappings` name; an unknown id too), attachments by principal and/or
+policy (`list_attachments`; the listing of every attachment is not kept) and policies
+by id (`get_policy`, the cache the subjects read). Each read runs the revision check
+first, `invalidate` drops them with the subjects, and principals and attachments
+expire after `cache_ttl_seconds` (policies with the subjects): a change made through
+the service is seen at once, one another process made within
+`revision_check_seconds` (or at its change notice). A batch
+(`get_principals`, `attachments_for`) reads the ids not cached in one store read
+(`_TTLCache.get_many`, one compute per key as above). Only records are shared: each
+call is still decided for its caller (`require`, `filter`) on the cached record.
+The records are frozen and the lists copies, so a caller changes nothing another
+reads. A write reads the store itself (`_get_principal`, `_find_group`,
+`_find_policy`): it decides on the record as it is. Who is in which group
+(`groups_of`, `list_group_members`, `membership_groups`) is read from the store on
+every call. `IAMService.records` (`CachedRecords`) reads the same cached records
+without a decision, as `store` does, for in-process code that reads the store
+already (Nexus's people lists, which their routes authorized); it writes nothing.
 
 ## Action catalogs
 
@@ -2267,9 +2290,11 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
 - **Logs hold no key.** `PresentedKey`, `NewKey` and `CreatedKey` keep the key out of
   their `repr`, and failing decisions are logged by exception type.
 
-**Caching.** Effective statements per principal, policies and placements are
-cached for at most `cache_ttl_seconds` (60) and dropped on every change made
-through the service. Listeners (`add_change_listener`) hear each new revision;
+**Caching.** Effective statements per principal, policies, placements and the
+principal and attachment records are cached (see "Freshness": an unchanged subject
+and the policies up to `subject_ttl_seconds`, the rest at most `cache_ttl_seconds`,
+60), checked against the store's revision before they are read, and dropped on
+every change made through the service. Listeners (`add_change_listener`) hear each new revision;
 the NATS primary publishes it on `abi.iam.v1.changed` (`ChangeEvent`, a core NATS
 fan-out with a monotonically increasing revision). An engine treats a change notice as a
 hint: it reads the store's revision and drops its caches when that differs from the last it
