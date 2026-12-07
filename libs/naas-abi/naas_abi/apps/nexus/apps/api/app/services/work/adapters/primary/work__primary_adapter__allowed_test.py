@@ -175,6 +175,43 @@ def test_the_answers_of_writes_give_a_task_s_as_null_and_a_project_s_and_a_workf
     assert created.json()["allowed"] == ["GetWorkflow", "UpdateWorkflow", "DeleteWorkflow"]
 
 
+def test_a_write_that_is_done_answers_2xx_when_its_allowed_fails(as_, monkeypatch):
+    """IAM fails after the write committed: the answer is the write's, with
+    ``allowed: []``, never a 5xx that would make the client write it again."""
+    seeded = seed(as_)
+    ada = as_("ada")
+
+    async def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("IAM is down")
+
+    monkeypatch.setattr(may, "for_projects", broken)
+    monkeypatch.setattr(may, "for_workflows", broken)
+    made = ada.post("/workspaces/ws-1/projects", json={"name": "api"})
+    assert made.status_code == 201, made.text
+    assert made.json()["allowed"] == []
+    renamed = ada.patch(f"/projects/{seeded.project}", json={"name": "site"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["allowed"] == []
+    created = ada.post("/workspaces/ws-1/workflows", json={"name": "Light"})
+    assert created.status_code == 201, created.text
+    assert created.json()["allowed"] == []
+    wid = created.json()["id"]
+    changed = ada.put(
+        f"/workspaces/ws-1/workflows/{wid}",
+        json={"definition": created.json()["definition"], "version": created.json()["version"]},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["allowed"] == []
+    chosen = ada.post(f"/workspaces/ws-1/workflows/{wid}/default")
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["allowed"] == []
+
+    monkeypatch.undo()
+    names = [p["name"] for p in ada.get("/workspaces/ws-1/projects").json()["items"]]
+    # One project made, not two.
+    assert sorted(names) == ["api", "site"]
+
+
 def test_a_read_cap_on_work_leaves_only_the_reads(tmp_path):
     """``service:work`` at ``read`` in "<W> access": no write action is allowed, its
     admin's neither."""
@@ -210,6 +247,11 @@ def test_a_read_cap_on_work_leaves_only_the_reads(tmp_path):
             as_.close()
 
 
+@dataclass
+class Denied:
+    allowed: list[str]
+
+
 class CountingIam:
     def __init__(self, allowed: set[tuple[str, str]]) -> None:
         self.allowed = allowed
@@ -234,3 +276,31 @@ def test_one_filter_for_each_action_whatever_the_number_of_items(monkeypatch):
     assert all(count == 1000 for _, count in iam.calls)
     assert found[0] == ["GetTask"] and found[1] == ["GetTask", "MoveTask"]
     assert found[2] == []
+
+
+def test_start_run_needs_the_session_start_too(as_, monkeypatch):
+    """``WorkService.start_run`` also needs ``agent_session:StartSession`` under the
+    project: without it, no ``StartRun`` on the task nor on the board."""
+    seeded = seed(as_)
+    max_ = as_("max")
+    assert "StartRun" in max_.get(f"/tasks/{seeded.task}").json()["task"]["allowed"]
+
+    real = may._iam
+
+    class NoSessions:
+        def __init__(self, iam: Any) -> None:
+            self.iam = iam
+
+        def filter(self, action: str, names: list[str]) -> Any:
+            if action == "agent_session:StartSession":
+                return Denied([])
+            return self.iam.filter(action, names)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.iam, name)
+
+    monkeypatch.setattr(may, "_iam", lambda: NoSessions(real()))
+    task = max_.get(f"/tasks/{seeded.task}").json()["task"]["allowed"]
+    board = max_.get("/workspaces/ws-1/board").json()["allowed"][str(seeded.project)]
+    assert task == [a for a in MEMBER_TASK if a != "StartRun"]
+    assert board == task

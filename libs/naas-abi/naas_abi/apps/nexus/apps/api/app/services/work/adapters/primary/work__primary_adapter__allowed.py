@@ -19,6 +19,14 @@ or a refusal on one task alone shows in that task's own read (``for_tasks``).
 
 A workspace that caps ``service:work`` at ``read`` (Access › Services) allows no write
 action here either: IAM's ``filter`` applies the cap as its ``authorize`` does.
+
+``StartRun`` shows only when the caller may also start an agent session under the
+task's project (``agent_session:StartSession``): ``WorkService.start_run`` checks both.
+
+The cost of a read: one ``filter`` for each action, and one lookup of each project's
+container (``iam.container``) the read names, kept for that read only. A list of 300
+projects makes 300 lookups, on each read of the list (each connect of the live board
+reads it again).
 """
 
 from __future__ import annotations
@@ -29,7 +37,7 @@ from typing import Any
 
 from fastapi.concurrency import run_in_threadpool
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
-from naas_abi_core.engine.call_context import CallContext, use_call_context
+from naas_abi_core.engine.call_context import CallContext, call_subject, use_call_context
 from naas_abi_core.services.iam.guard import NEW_ID
 from naas_abi_core.services.iam.names import container_name, resource_name
 from naas_abi_core.services.work.iam_catalog import PROJECT, SERVICE, TASK, WORKFLOW
@@ -54,6 +62,10 @@ TASK_ACTIONS: tuple[str, ...] = (
 )
 # The actions on a workflow.
 WORKFLOW_ACTIONS: tuple[str, ...] = ("GetWorkflow", "UpdateWorkflow", "DeleteWorkflow")
+# A run starts an agent session: the caller must also start one under the task's project.
+AGENT_SESSION = "agent_session"
+SESSION_START_ACTIONS: tuple[str, ...] = ("StartSession",)
+START_RUN = "StartRun"
 # The actions on the workspace's new project and new workflow.
 NEW_PROJECT_ACTIONS: tuple[str, ...] = ("CreateProject",)
 NEW_WORKFLOW_ACTIONS: tuple[str, ...] = ("CreateWorkflow",)
@@ -61,10 +73,11 @@ NEW_WORKFLOW_ACTIONS: tuple[str, ...] = ("CreateWorkflow",)
 
 @dataclass(frozen=True)
 class Ask:
-    """Which of ``actions`` the caller may perform on ``name``."""
+    """Which of ``actions`` (of ``service``) the caller may perform on ``name``."""
 
     actions: tuple[str, ...]
     name: str
+    service: str = SERVICE
 
 
 def _iam() -> Any:
@@ -79,13 +92,18 @@ def decide(asks: Sequence[Ask]) -> list[list[str]]:
     names_of: dict[str, list[str]] = {}
     for ask in asks:
         for action in ask.actions:
-            names_of.setdefault(action, []).append(ask.name)
+            names_of.setdefault(f"{ask.service}:{action}", []).append(ask.name)
     iam = _iam()
     allowed: dict[str, set[str]] = {}
     for action, names in names_of.items():
         unique = list(dict.fromkeys(names))
-        allowed[action] = set(iam.filter(f"{SERVICE}:{action}", unique).allowed)
-    return [[a for a in ask.actions if ask.name in allowed[a]] for ask in asks]
+        allowed[action] = set(iam.filter(action, unique).allowed)
+    return [[a for a in ask.actions if ask.name in allowed[f"{ask.service}:{a}"]] for ask in asks]
+
+
+def _with_session_start(task: list[str], session: list[str]) -> list[str]:
+    """A task's actions, without ``StartRun`` when the caller may not start its session."""
+    return task if session else [a for a in task if a != START_RUN]
 
 
 class Names:
@@ -117,6 +135,24 @@ class Names:
 
     def new_project(self) -> str:
         return container_name(SERVICE, PROJECT, NEW_ID, parent=self.workspace)
+
+    def new_session(self, project_id: int) -> str:
+        """The caller's new agent session under the project (as ``WorkService``'s
+        ``_require_session_start``)."""
+        return resource_name(
+            AGENT_SESSION,
+            "session",
+            [call_subject() or "anonymous", NEW_ID],
+            kind="path",
+            container=self.project(project_id),
+        )
+
+    def task_asks(self, project_id: int, task_id: int | None) -> list[Ask]:
+        """A task's actions, then the session start its ``StartRun`` needs."""
+        return [
+            Ask(TASK_ACTIONS, self.task(project_id, task_id)),
+            Ask(SESSION_START_ACTIONS, self.new_session(project_id), AGENT_SESSION),
+        ]
 
 
 async def _run(user: Any, workspace_id: str, build: Any) -> list[list[str]] | None:
@@ -164,12 +200,14 @@ async def for_tasks(
         return {}
 
     def build(names: Names) -> list[Ask]:
-        return [Ask(TASK_ACTIONS, names.task(pid, tid)) for pid, tid in pairs]
+        return [ask for pid, tid in pairs for ask in names.task_asks(pid, tid)]
 
     found = await _run(user, workspace_id, build)
     if found is None:
         return {tid: [] for _, tid in pairs}
-    return {tid: found[i] for i, (_, tid) in enumerate(pairs)}
+    return {
+        tid: _with_session_start(found[2 * i], found[2 * i + 1]) for i, (_, tid) in enumerate(pairs)
+    }
 
 
 async def for_project_tasks(
@@ -182,12 +220,12 @@ async def for_project_tasks(
         return {}
 
     def build(names: Names) -> list[Ask]:
-        return [Ask(TASK_ACTIONS, names.task(pid, None)) for pid in ids]
+        return [ask for pid in ids for ask in names.task_asks(pid, None)]
 
     found = await _run(user, workspace_id, build)
     if found is None:
         return {pid: [] for pid in ids}
-    return {pid: found[i] for i, pid in enumerate(ids)}
+    return {pid: _with_session_start(found[2 * i], found[2 * i + 1]) for i, pid in enumerate(ids)}
 
 
 async def for_workflows(

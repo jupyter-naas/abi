@@ -72,6 +72,7 @@ The service is synchronous: each call runs in a worker thread
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
@@ -172,6 +173,7 @@ from naas_abi_core.services.work.WorkPorts import (
 
 FEATURE = "work"
 T = TypeVar("T")
+logger = logging.getLogger(__name__)
 
 # A file's bytes go back in pieces of this size.
 CHUNK = 64 * 1024
@@ -332,17 +334,41 @@ async def _task_changed(task: Task, action: str, summary: str = "", *, once: boo
     )
 
 
-async def _project_out(user: User, project: Project) -> ProjectResponse:
-    """The project, with the caller's actions on it."""
-    allowed = await may.for_projects(user, project.workspace_id, [project.id])
+async def _written_allowed(kind: str, ident: int, decide: Any) -> dict[int, list[str]]:
+    """``allowed`` for the answer of a write that is already committed: a failure of IAM
+    here must not turn that write into a 5xx (the client would make it again). It is
+    logged and gives ``[]``: the page reads the list again after a write."""
+    try:
+        return await decide()
+    except Exception:  # noqa: BLE001 - the write is done; only the hint is lost
+        logger.warning(
+            "work: no allowed for the answer of a write on %s %s", kind, ident, exc_info=True
+        )
+        return {}
+
+
+async def _project_out(user: User, project: Project, *, written: bool = False) -> ProjectResponse:
+    """The project, with the caller's actions on it. ``written``: the answer of a write
+    (a failure of ``allowed`` gives ``[]``, never an error)."""
+
+    def decide() -> Any:
+        return may.for_projects(user, project.workspace_id, [project.id])
+
+    allowed = await _written_allowed("project", project.id, decide) if written else await decide()
     return ProjectResponse.model_validate(project).model_copy(
         update={"allowed": allowed.get(project.id, [])}
     )
 
 
-async def _workflow_out(user: User, workflow: Workflow) -> WorkflowResponse:
-    """The workflow, with the caller's actions on it."""
-    allowed = await may.for_workflows(user, workflow.workspace_id, [workflow.id])
+async def _workflow_out(
+    user: User, workflow: Workflow, *, written: bool = False
+) -> WorkflowResponse:
+    """The workflow, with the caller's actions on it. ``written``: as ``_project_out``."""
+
+    def decide() -> Any:
+        return may.for_workflows(user, workflow.workspace_id, [workflow.id])
+
+    allowed = await _written_allowed("workflow", workflow.id, decide) if written else await decide()
     return WorkflowResponse.model_validate(workflow).model_copy(
         update={"allowed": allowed.get(workflow.id, [])}
     )
@@ -427,7 +453,7 @@ async def create_project(
     await record_activity(
         workspace_id, "created", WORK_PROJECT, str(created.id), created.name, label=created.name
     )
-    return await _project_out(user, created)
+    return await _project_out(user, created, written=True)
 
 
 @router.get(
@@ -470,7 +496,7 @@ async def update_project(
         settings_summary(title=body.name),
         label=updated.name,
     )
-    return await _project_out(user, updated)
+    return await _project_out(user, updated, written=True)
 
 
 @router.delete(
@@ -1068,7 +1094,7 @@ async def create_workflow(
     await record_activity(
         workspace_id, "created", WORK_WORKFLOW, str(created.id), created.name, label=created.name
     )
-    return await _workflow_out(user, created)
+    return await _workflow_out(user, created, written=True)
 
 
 @router.get(
@@ -1111,7 +1137,7 @@ async def update_workflow(
     await record_activity(
         workspace_id, "updated", WORK_WORKFLOW, str(workflow_id), "Edited", label=updated.name
     )
-    return await _workflow_out(user, updated)
+    return await _workflow_out(user, updated, written=True)
 
 
 @router.post(
@@ -1141,7 +1167,7 @@ async def set_default_workflow(
         "Made the default",
         label=chosen.name,
     )
-    return await _workflow_out(user, chosen)
+    return await _workflow_out(user, chosen, written=True)
 
 
 @router.delete(
