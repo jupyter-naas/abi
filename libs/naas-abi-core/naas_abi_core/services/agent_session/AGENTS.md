@@ -502,8 +502,14 @@ denied), the use of the feature, the state (every state but `closed` and
 `max_file_bytes` (25 MB; `FILE_TOO_BIG`). On `stopped` or `starting`, the
 session's sandbox is made ready (`SessionSandboxes.ensure`, one at a time
 with a start's), and **no agent starts**. The bytes are counted as they come:
-past `max_file_bytes`, `FILE_TOO_BIG` and nothing stays. A write that fails is
-`FILE_WRITE_FAILED`; a process with no runner, `UNAVAILABLE`. It emits
+past `max_file_bytes`, `FILE_TOO_BIG` and nothing stays. A write that fails,
+a sandbox that cannot be made ready, or a file not written within 15 minutes
+is `FILE_WRITE_FAILED`, with the error's type only (never a backend's text); a
+process with no runner, `UNAVAILABLE`. A sandbox that a file made ready is
+recorded on the session (`environment_id`), as a start records its own. A
+session closed while its file went in (while its sandbox was made, or while
+the bytes were written) is `SESSION_CLOSED`: the file goes, and so does a
+sandbox made for it. It emits
 `AgentSessionFileAdded` (the file's clean name and size, never its content)
 and returns:
 
@@ -516,7 +522,10 @@ and returns:
 kept only when its `uri` is `file://<paste folder>/<file id>/<name>` of
 **this** session, its `name` is that clean name, its `size` is within
 `max_file_bytes` and its `mimeType` is a `type/subtype`; it has no other key.
-At most `max_prompt_files` (10) links. Any other block is `INVALID_REQUEST`.
+At most `max_prompt_files` (10) links; the same link twice goes once. Any
+other block is `INVALID_REQUEST`. A prompt of text only never asks the
+transport for its paste folder; a link to a session whose transport names no
+folder is `INVALID_REQUEST`.
 The runner sends each link as an ACP `ResourceLink`; the `user_message` event
 keeps the blocks as given.
 
@@ -540,8 +549,14 @@ opened from its parent with `O_NOFOLLOW`: a symlink that the agent planted at
 `0700`, files `0600`.
 
 **Close.** `close` removes the paste folder after the agent stops (then the
-sandbox goes). This is best effort: a failure is a warning (its type only),
-and the close still succeeds.
+sandbox goes). This is best effort: a failure, or a removal that takes more
+than 10 s (`REMOVE_FILES_TIMEOUT`), is a warning (its type only), and the
+close still succeeds and deletes the sandbox.
+
+**The limit of a client.** `max_file_bytes` is the engine's. A NATS client
+engine and the web page use the default (25 MB) until the engine gives its
+limit to its clients: a larger `max_file_bytes` takes effect only for the
+serving engine's own callers.
 
 **Decision: in the sandbox only.** A pasted file is input for the agent, not
 a document of the workspace. Keeping it only in the sandbox gives one copy,

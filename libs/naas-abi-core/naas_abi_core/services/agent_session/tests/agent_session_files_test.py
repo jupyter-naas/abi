@@ -5,8 +5,10 @@ removes the folder."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,11 +28,14 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     FileTarget,
     FileTooBigError,
+    FileWriteError,
     InvalidContentError,
     ServiceNotRunningError,
     Session,
     SessionClosedError,
     SessionNotFoundError,
+    SessionSandbox,
+    SessionSandboxes,
     SessionState,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
@@ -171,7 +176,10 @@ def test_a_link_must_point_at_a_file_of_the_session(service):
     for block in bad:
         with pytest.raises(InvalidContentError):
             service.prompt(session.id, [{"type": "text", "text": "files"}, block])
-    too_many = [link] * (service.max_prompt_files + 1)
+    too_many = [
+        service.add_file(session.id, name=f"f{i}.txt", content_type=None, data=b"f")
+        for i in range(service.max_prompt_files + 1)
+    ]
     with pytest.raises(InvalidContentError):
         service.prompt(session.id, too_many)
     # A start takes text only: a session has no file before it starts.
@@ -472,3 +480,251 @@ def test_over_nats_a_file_of_the_limit_is_written_and_one_more_byte_is_refused_a
                 session.id, name="d", content_type=None, data=theirs, size=1
             )
         assert theirs.read == 0
+
+
+# -- a close during an upload, failures as FILE_WRITE_FAILED -------------------------------
+
+
+class _Sandboxes(SessionSandboxes):
+    """Sandboxes in a dictionary; ``ensure`` waits for ``gate`` and may fail."""
+
+    def __init__(self) -> None:
+        self.gate = threading.Event()
+        self.gate.set()
+        self.ensuring = threading.Event()
+        self.fail: Exception | None = None
+        self.made: list[str] = []
+        self.deleted: list[str | None] = []
+
+    def ensure(self, session: Session) -> SessionSandbox:
+        self.ensuring.set()
+        assert self.gate.wait(30)
+        if self.fail is not None:
+            raise self.fail
+        environment = f"env-{session.id}"
+        self.made.append(environment)
+        return SessionSandbox(environment_id=environment, workdir="/sandbox")
+
+    def delete(self, session: Session) -> None:
+        self.deleted.append(session.environment_id)
+
+    def sweep(self, keep) -> list[str]:
+        return []
+
+
+def _stopped(service, session_id: str = "s-stopped") -> Session:
+    """A stored session with no agent and no sandbox yet: a file makes one."""
+    session = _idle(service)
+    return service.store.create_session(
+        replace(
+            service.get(session.id),
+            id=session_id,
+            state=SessionState.STOPPED,
+            runner=None,
+            current_turn_id=None,
+            environment_id=None,
+            last_seq=0,
+            open_requests=(),
+        )
+    )
+
+
+def _in_thread(call):
+    outcome: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            outcome["value"] = call()
+        except BaseException as exc:  # noqa: BLE001 - the test reads it
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def test_a_close_while_the_sandbox_is_made_leaves_no_file_and_no_sandbox(tmp_path):
+    sandboxes = _Sandboxes()
+    transport = _transport(tmp_path)
+    service = build(tmp_path, transport=transport, sandboxes=sandboxes)
+    service.start_runner("engine-1")
+    try:
+        session = _stopped(service)
+        sandboxes.gate.clear()
+        sandboxes.ensuring.clear()
+        thread, outcome = _in_thread(
+            lambda: service.add_file(
+                session.id, name="a.txt", content_type=None, data=b"a" * 1000
+            )
+        )
+        assert sandboxes.ensuring.wait(10)
+        assert service.close(session.id).state == SessionState.CLOSED
+        sandboxes.gate.set()  # the sandbox is ready after the close
+        thread.join(10)
+        assert isinstance(outcome.get("error"), SessionClosedError)
+        made = f"env-{session.id}"
+        assert made in sandboxes.made
+        assert made in sandboxes.deleted
+        folder = Path(transport.paste_folder(service.runner.file_target(session)))
+        assert not folder.exists() or not any(folder.rglob("*"))
+        assert service.get(session.id).environment_id is None
+    finally:
+        service.stop_runner()
+
+
+class _SlowWrite(AgentTransportInMemoryAdapter):
+    """Writes a file only when ``gate`` opens."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.gate = threading.Event()
+        self.gate.set()
+        self.writing = threading.Event()
+
+    async def put_file(self, target: FileTarget, *, name: str, chunks) -> str:
+        self.writing.set()
+        await asyncio.to_thread(self.gate.wait, 30)
+        return await super().put_file(target, name=name, chunks=chunks)
+
+
+def test_a_file_written_after_the_close_removed_the_folder_goes(tmp_path):
+    transport = _transport(tmp_path, _SlowWrite)
+    service = build(tmp_path, transport=transport)
+    service.start_runner("engine-1")
+    try:
+        session = _idle(service)
+        transport.gate.clear()
+        thread, outcome = _in_thread(
+            lambda: service.add_file(
+                session.id, name="a.txt", content_type=None, data=b"a"
+            )
+        )
+        assert transport.writing.wait(10)
+        service.close(session.id)
+        transport.gate.set()
+        thread.join(10)
+        assert isinstance(outcome.get("error"), SessionClosedError)
+        folder = Path(transport.paste_folder(service.runner.file_target(session)))
+        assert not folder.exists()
+    finally:
+        service.stop_runner()
+
+
+def test_a_file_records_the_sandbox_it_made_on_its_session(tmp_path):
+    sandboxes = _Sandboxes()
+    service = build(tmp_path, transport=_transport(tmp_path), sandboxes=sandboxes)
+    service.start_runner("engine-1")
+    try:
+        session = _stopped(service)
+        service.add_file(session.id, name="a.txt", content_type=None, data=b"a")
+        assert service.get(session.id).environment_id == f"env-{session.id}"
+    finally:
+        service.stop_runner()
+
+
+class _RemoveHangs(AgentTransportInMemoryAdapter):
+    async def remove_files(self, target: FileTarget) -> None:
+        await asyncio.sleep(3600)
+
+
+def test_a_removal_that_does_not_answer_stops_at_its_limit_and_the_sandbox_goes(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(runner_module, "REMOVE_FILES_TIMEOUT", 0.2)
+    warnings: list[str] = []
+    monkeypatch.setattr(runner_module.logger, "warning", warnings.append)
+    sandboxes = _Sandboxes()
+    service = build(
+        tmp_path, transport=_transport(tmp_path, _RemoveHangs), sandboxes=sandboxes
+    )
+    service.start_runner("engine-1")
+    try:
+        session = _idle(service)
+        assert service.close(session.id).state == SessionState.CLOSED
+        assert f"env-{session.id}" in sandboxes.deleted
+        assert any(
+            "pasted files were not removed (TimeoutError)" in w for w in warnings
+        )
+    finally:
+        service.stop_runner()
+
+
+class _WriteFails(AgentTransportInMemoryAdapter):
+    async def put_file(self, target: FileTarget, *, name: str, chunks) -> str:
+        raise OSError("/var/secret/host-path is full")
+
+
+def test_a_sandbox_or_a_write_that_fails_is_file_write_failed_with_no_backend_text(
+    tmp_path,
+):
+    sandboxes = _Sandboxes()
+    service = build(
+        tmp_path, transport=_transport(tmp_path, _WriteFails), sandboxes=sandboxes
+    )
+    service.start_runner("engine-1")
+    try:
+        session = _stopped(service)
+        sandboxes.fail = RuntimeError("provisioning failed at 10.0.0.7")
+        with pytest.raises(FileWriteError) as made:
+            service.add_file(session.id, name="a.txt", content_type=None, data=b"a")
+        assert "RuntimeError" in str(made.value) and "10.0.0.7" not in str(made.value)
+        sandboxes.fail = None
+        with pytest.raises(FileWriteError) as written:
+            service.add_file(session.id, name="a.txt", content_type=None, data=b"a")
+        assert "OSError" in str(written.value) and "secret" not in str(written.value)
+        # No call made: the sandbox lock is free again.
+        service.runner._sandbox_pool.shutdown(wait=True)
+        with pytest.raises(FileWriteError):
+            service.add_file(session.id, name="a.txt", content_type=None, data=b"a")
+        assert not service.runner._sandbox_lock(session.id).locked()
+    finally:
+        service.stop_runner()
+
+
+def test_a_file_that_takes_too_long_is_file_write_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_module, "FILE_CALL_TIMEOUT", 0.3)
+    transport = _transport(tmp_path, _SlowWrite)
+    service = build(tmp_path, transport=transport)
+    service.start_runner("engine-1")
+    try:
+        session = _idle(service)
+        transport.gate.clear()
+        with pytest.raises(FileWriteError):
+            service.add_file(session.id, name="a.txt", content_type=None, data=b"a")
+    finally:
+        transport.gate.set()
+        service.stop_runner()
+
+
+class _NoFolder(AgentTransportInMemoryAdapter):
+    def paste_folder(self, target: FileTarget) -> str | None:
+        raise ValueError("Invalid id for a folder name")
+
+
+def test_a_text_prompt_needs_no_paste_folder_and_a_link_without_one_is_invalid(
+    tmp_path,
+):
+    service = build(tmp_path, transport=_transport(tmp_path, _NoFolder))
+    service.start_runner("engine-1")
+    try:
+        session = _idle(service)
+        turn = service.prompt(session.id, "text")
+        wait_turn_end(service, session.id, turn)
+        link = {
+            "type": "resource_link",
+            "uri": "file:///x/.pastes/0123456789ab/a.txt",
+            "name": "a.txt",
+        }
+        with pytest.raises(InvalidContentError):
+            service.prompt(session.id, [link])
+    finally:
+        service.stop_runner()
+
+
+def test_the_same_link_twice_goes_once(service):
+    session = _idle(service)
+    link = service.add_file(session.id, name="a.txt", content_type=None, data=b"a")
+    turn = service.prompt(session.id, [{"type": "text", "text": "files"}, link, link])
+    assert _said(service, session.id, turn).count("a.txt") == 1
+    message = of_kind(service, session.id, EventKind.USER_MESSAGE)[-1]
+    assert message.data["content"] == [{"type": "text", "text": "files"}, link]

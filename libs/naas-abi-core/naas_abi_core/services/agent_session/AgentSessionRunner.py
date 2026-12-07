@@ -93,6 +93,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     FileTarget,
     FileTooBigError,
+    FileWriteError,
     Ids,
     InvalidAnswerError,
     LaunchSpec,
@@ -146,6 +147,9 @@ SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
 MACHINE_LOST = "machine offline"
 # A file into a session's sandbox: the sandbox may have to be made ready first.
 FILE_CALL_TIMEOUT = 900.0
+# A close removes the session's pasted files for at most this long: then a
+# warning, and the sandbox delete goes on.
+REMOVE_FILES_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -754,7 +758,7 @@ class AcpRunner:
             return future.result(FILE_CALL_TIMEOUT)
         except TimeoutError:
             future.cancel()
-            raise
+            raise FileWriteError("The sandbox did not take the file in time") from None
 
     def file_target(self, session: Session) -> FileTarget:
         """The session as its transport finds its files, with no sandbox
@@ -1467,20 +1471,37 @@ class AcpRunner:
         session = live.session
         if self.sandboxes is None or session.machine_id:
             return {}
+        sandbox = await self._ensure_sandbox(session)
+        if live.session.environment_id != sandbox.environment_id:
+            self._save(live, environment_id=sandbox.environment_id)
+        return {
+            PLACEMENT_ENVIRONMENT: sandbox.environment_id,
+            PLACEMENT_WORKDIR: sandbox.workdir,
+        }
+
+    async def _ensure_sandbox(self, session: Session) -> SessionSandbox:
+        """``SessionSandboxes.ensure`` in the sandbox pool, one call at a time
+        for a session (a start's and a file's). Cancelled while it runs (a
+        close, a stop): once made, the sandbox goes if its session is final by
+        then (the close found none to delete), else it stays for the next start."""
         sandboxes = self.sandboxes
+        if sandboxes is None:
+            raise RuntimeError("This engine makes no sandboxes")
         context = contextvars.copy_context()
         lock = self._sandbox_lock(session.id)
-        await lock.acquire()  # a file's ``ensure`` may run: one at a time
-        ensuring = asyncio.get_running_loop().run_in_executor(
-            self._sandbox_pool, context.run, sandboxes.ensure, session
-        )
+        await lock.acquire()
+        try:
+            ensuring = asyncio.get_running_loop().run_in_executor(
+                self._sandbox_pool, context.run, sandboxes.ensure, session
+            )
+        except BaseException:
+            lock.release()  # no call: nothing else releases it
+            raise
         ensuring.add_done_callback(lambda _: lock.release())
         try:
-            sandbox = await asyncio.shield(ensuring)
+            return await asyncio.shield(ensuring)
         except asyncio.CancelledError:
-            # Closed or interrupted while the sandbox was made: once made, it
-            # goes if its session is final by then (the close found none to
-            # delete), else it stays for the next start.
+
             def made_late(done: asyncio.Future[SessionSandbox]) -> None:
                 if not done.cancelled() and done.exception() is None:
                     late = session.but(environment_id=done.result().environment_id)
@@ -1490,12 +1511,6 @@ class AcpRunner:
 
             ensuring.add_done_callback(made_late)
             raise
-        if live.session.environment_id != sandbox.environment_id:
-            self._save(live, environment_id=sandbox.environment_id)
-        return {
-            PLACEMENT_ENVIRONMENT: sandbox.environment_id,
-            PLACEMENT_WORKDIR: sandbox.workdir,
-        }
 
     def _sandbox_lock(self, session_id: str) -> asyncio.Lock:
         lock = self._sandbox_locks.get(session_id)
@@ -1529,19 +1544,63 @@ class AcpRunner:
             known = live.launch_placement if live is not None else None
         if known is not None:
             return replace(target, placement=dict(known))
-        sandboxes = self.sandboxes
-        context = contextvars.copy_context()
-        lock = self._sandbox_lock(session.id)
-        await lock.acquire()  # the start's ``ensure`` may run: one at a time
-        ensuring = asyncio.get_running_loop().run_in_executor(
-            self._sandbox_pool, context.run, sandboxes.ensure, session
-        )
-        ensuring.add_done_callback(lambda _: lock.release())
-        sandbox = await asyncio.shield(ensuring)
+        try:
+            sandbox = await self._ensure_sandbox(session)
+        except AgentSessionError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - its type only: no backend text
+            raise FileWriteError(
+                f"The session's sandbox is not ready for a file ({type(exc).__name__})"
+            ) from None
+        made = session.but(environment_id=sandbox.environment_id)
+        # Closed while the sandbox was made: it goes, and no file goes in.
+        await self._refuse_if_final(made)
+        await asyncio.to_thread(self._record_environment, made)
         placement = dict(target.placement)
         placement[PLACEMENT_ENVIRONMENT] = sandbox.environment_id
         placement[PLACEMENT_WORKDIR] = sandbox.workdir
         return replace(target, placement=placement)
+
+    def _record_environment(self, session: Session) -> None:
+        """Record a sandbox that a file made ready on its session, as a start
+        records its own. Best effort: a session that changed meanwhile keeps
+        its value, and the next start records the sandbox."""
+        try:
+            current = self.store.get_session(session.id)
+            if (
+                current.environment_id == session.environment_id
+                or current.state in FINAL_STATES
+            ):
+                return
+            self.store.put_session(current.but(environment_id=session.environment_id))
+        except StoreConflict:
+            pass
+        except Exception as exc:  # noqa: BLE001 - logged by type only
+            logger.warning(
+                f"agent_session {session.id}: its sandbox was not recorded "
+                f"({type(exc).__name__})"
+            )
+
+    async def _refuse_if_final(self, session: Session) -> None:
+        """A session closed while its file went in: its files and the sandbox
+        made for them go (the close ran before them), and ``SessionClosedError``."""
+        try:
+            final = (
+                await asyncio.to_thread(self.store.get_session, session.id)
+            ).state in FINAL_STATES
+        except StoredSessionNotFound:
+            final = True
+        except Exception as exc:  # noqa: BLE001 - in doubt, the file stays
+            logger.warning(
+                f"agent_session {session.id}: its state was not read after a file "
+                f"({type(exc).__name__})"
+            )
+            return
+        if not final:
+            return
+        await self._remove_files(session)
+        await self._delete_sandbox(session)
+        raise SessionClosedError(f"Session {session.id} is closed")
 
     async def _put_file(
         self, session: Session, name: str, chunks: Iterable[bytes]
@@ -1562,14 +1621,31 @@ class AcpRunner:
                 if piece:
                     yield bytes(piece)
 
-        path = await self.transport.put_file(target, name=name, chunks=counted())
+        try:
+            path = await self.transport.put_file(target, name=name, chunks=counted())
+        except AgentSessionError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - its type only: no backend text
+            raise FileWriteError(
+                f"The sandbox did not take the file ({type(exc).__name__})"
+            ) from None
+        # Closed while the file went in: the close removed the folder before
+        # it, so the file goes now.
+        environment = target.placement.get(PLACEMENT_ENVIRONMENT)
+        await self._refuse_if_final(
+            session.but(environment_id=environment) if environment else session
+        )
         return path, size
 
     async def _remove_files(self, session: Session) -> None:
-        """Remove the session's paste folder (its close). Never raised: a
-        failure is a warning that names the session only."""
+        """Remove the session's paste folder (its close), for at most
+        ``REMOVE_FILES_TIMEOUT``. Never raised: a failure or a time-out is a
+        warning that names the session only, and the close goes on."""
         try:
-            await self.transport.remove_files(self._stored_target(session))
+            await asyncio.wait_for(
+                self.transport.remove_files(self._stored_target(session)),
+                REMOVE_FILES_TIMEOUT,
+            )
         except Exception as exc:  # noqa: BLE001 - logged by type only
             logger.warning(
                 f"agent_session {session.id}: its pasted files were not removed "

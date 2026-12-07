@@ -170,8 +170,8 @@ def prompt_content(
 ) -> list[dict[str, Any]]:
     """A prompt's content blocks: text blocks, and at most ``max_files``
     ``resource_link`` blocks to files of the session's paste folder
-    (``folder``; see ``paste_files.link_in_folder``). A prompt of links only
-    is valid. Any other block, or a link anywhere else, is ``INVALID_REQUEST``."""
+    (``folder``; see ``paste_files.link_in_folder``), each file once. A
+    prompt of links only is valid. Any other block, or a link anywhere else, is ``INVALID_REQUEST``."""
     if isinstance(content, str):
         raw: list[dict[str, Any]] = [{"type": "text", "text": content}]
     else:
@@ -180,6 +180,7 @@ def prompt_content(
         raise InvalidContentError("A prompt has at least one content block")
     blocks: list[dict[str, Any]] = []
     links = 0
+    seen: set[str] = set()
     for block in raw:
         kind = block.get("type", "text")
         if kind == "resource_link":
@@ -188,6 +189,9 @@ def prompt_content(
                 raise InvalidContentError(
                     "A prompt links only to the files added to its own session"
                 )
+            if kept["uri"] in seen:
+                continue  # the same file once: the agent reads it once
+            seen.add(kept["uri"])
             links += 1
             if links > max_files:
                 raise InvalidContentError(
@@ -202,6 +206,15 @@ def prompt_content(
             )
         blocks.append({**block, "type": "text"})
     return blocks
+
+
+def _has_links(content: str | list[dict[str, Any]]) -> bool:
+    """Whether a prompt has a ``resource_link`` block: only then does it need
+    the session's paste folder."""
+    return not isinstance(content, str) and any(
+        isinstance(block, dict) and block.get("type") == "resource_link"
+        for block in content
+    )
 
 
 class EventStream(SessionEventStream):
@@ -923,7 +936,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
         blocks = prompt_content(
             content,
-            folder=self.transport.paste_folder(self.runner.file_target(session)),
+            folder=self._paste_folder(session) if _has_links(content) else None,
             max_files=self.max_prompt_files,
             max_bytes=self.max_file_bytes,
         )
@@ -937,6 +950,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
         return turn_id
 
     # -- a person's files -------------------------------------------------------------
+
+    def _paste_folder(self, session: Session) -> str | None:
+        """The session's paste folder, for the links of a prompt. A session
+        whose transport cannot name one has no file to link to."""
+        try:
+            return self.transport.paste_folder(self.runner.file_target(session))
+        except ValueError:
+            raise InvalidContentError(
+                "This session has no folder for files: a prompt cannot link to one"
+            ) from None
 
     @property
     def max_file_bytes(self) -> int:

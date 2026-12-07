@@ -942,3 +942,39 @@ def test_remove_files_removes_the_paste_folder_of_the_session_only():
         ".pastes/s1",
     ]
     assert transport.paste_folder(_FILE_TARGET) == "/sandbox/.pastes/s1"
+
+
+class _StdinFails(_RecordedProcess):
+    async def close_stdin(self) -> None:
+        raise ConnectionError("gateway 10.0.0.7 reset the stream")
+
+
+class _StdinFailingService(_RecordingService):
+    """The ``n``-th process (from 0) fails when its stdin closes."""
+
+    def __init__(self, failing: int) -> None:
+        super().__init__()
+        self.failing = failing
+
+    async def open_process(self, *, workspace_id, argv, env, workdir):
+        process = (
+            _StdinFails if len(self.calls) == self.failing else _RecordedProcess
+        )(0)
+        self.calls.append({"argv": list(argv), "process": process})
+        return process
+
+
+@pytest.mark.parametrize("failing", [0, 1], ids=["write", "commit"])
+def test_a_stream_that_breaks_at_the_end_of_stdin_is_a_write_error_by_its_type(failing):
+    from naas_abi_core.services.agent_session.AgentSessionPorts import FileWriteError
+
+    service = _StdinFailingService(failing)
+    transport = AgentTransportOpenShellAdapter()
+    transport.wire_services(_Services(service))
+    with pytest.raises(FileWriteError) as refused:
+        asyncio.run(
+            transport.put_file(_FILE_TARGET, name="a.txt", chunks=_chunks(b"a"))
+        )
+    message = str(refused.value)
+    assert "ConnectionError" in message and "10.0.0.7" not in message
+    assert service.calls[-1]["process"].killed

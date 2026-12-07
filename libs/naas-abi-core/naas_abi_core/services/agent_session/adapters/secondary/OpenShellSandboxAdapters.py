@@ -544,6 +544,10 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
             return await asyncio.wait_for(self._exit_of(process), FILE_SCRIPT_SECONDS)
         except TimeoutError:
             raise FileWriteError("The sandbox did not end the file script") from None
+        except Exception as exc:  # noqa: BLE001 - its type only: no data
+            raise FileWriteError(
+                f"The sandbox did not end the file script ({type(exc).__name__})"
+            ) from None
         finally:
             with contextlib.suppress(Exception):
                 await process.kill()
@@ -575,13 +579,17 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
                                 f"The sandbox did not take the file ({type(exc).__name__})"
                             ) from None
                         size += len(piece)
-                await process.close_stdin()
                 try:
+                    await process.close_stdin()
                     code = await asyncio.wait_for(
                         self._exit_of(process), FILE_SCRIPT_SECONDS
                     )
                 except TimeoutError:
                     raise FileWriteError("The sandbox did not end the file") from None
+                except Exception as exc:  # noqa: BLE001 - its type only: no data
+                    raise FileWriteError(
+                        f"The sandbox did not end the file ({type(exc).__name__})"
+                    ) from None
             finally:
                 with contextlib.suppress(Exception):
                     await process.kill()
