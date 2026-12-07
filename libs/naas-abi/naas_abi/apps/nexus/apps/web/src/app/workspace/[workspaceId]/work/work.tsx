@@ -466,7 +466,7 @@ export default function WorkBoardRoute() {
               className="work-board-empty"
               icon={<Kanban size={28} aria-hidden="true" />}
               title={query.archived ? 'No archived task' : board.tasks.size === 0 ? 'No task yet' : 'No task matches the filters'}
-              description={!query.archived && board.tasks.size === 0 ? 'A task starts in its workflow’s first column.' : undefined}
+              description={!query.archived && board.tasks.size === 0 ? 'A new task starts in the column that its workflow gives it.' : undefined}
               action={
                 !query.archived && board.tasks.size === 0 && creatable.length > 0 ? (
                   <Button size="sm" onClick={() => setNewTask(true)}>
