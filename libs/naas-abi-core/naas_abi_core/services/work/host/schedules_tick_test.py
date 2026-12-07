@@ -54,12 +54,16 @@ def wait_for(condition, seconds: float = 20.0) -> None:
 
 
 def serve(
-    work_store, object_storage, clock: Clock, tick_seconds: float | None = None
+    work_store,
+    object_storage,
+    clock: Clock,
+    tick_seconds: float | None = None,
+    lease_seconds: float = 1.0,
 ) -> tuple[WorkService, WorkHost]:
     host = WorkHost(
         work_store,
         object_storage,
-        lease_seconds=1.0,
+        lease_seconds=lease_seconds,
         clock=clock,
         tick_seconds=tick_seconds,
     )
@@ -287,14 +291,15 @@ async def _fire(host: WorkHost, schedule_id: int, at: datetime):
 def test_without_the_work_lease_a_process_fires_nothing_and_after_a_handover_the_new_holder_does(
     work_store, object_storage, clock
 ):
-    first, first_host = serve(work_store, object_storage, clock)
-    second, second_host = serve(work_store, object_storage, clock)
+    # A lease of 3 s: a busy machine must not take it from the holder before the handover.
+    first, first_host = serve(work_store, object_storage, clock, lease_seconds=3.0)
+    second, second_host = serve(work_store, object_storage, clock, lease_seconds=3.0)
     first_host.start()
     wait_for(lambda: first_host.serving)
     second_host.start()
     try:
         project = first.create_project(WS, NewProject("web"))
-        hourly(first, project.id)
+        schedule = hourly(first, project.id)
         clock.at(NINE + timedelta(seconds=5))
 
         assert not second_host.serving
@@ -309,7 +314,8 @@ def test_without_the_work_lease_a_process_fires_nothing_and_after_a_handover_the
         ticked = second.tick_schedules()
         assert ticked is not None and ticked.fired == 1
         assert second.tick_schedules().fired == 0
-        assert len(made(second)) == 1
+        last = second.get_schedule(schedule).last_run
+        assert len(made(second)) == 1, last
     finally:
         first_host.stop()
         second_host.stop()
