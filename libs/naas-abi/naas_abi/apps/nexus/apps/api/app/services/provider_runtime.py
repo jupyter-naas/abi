@@ -1711,57 +1711,6 @@ def _duplicate_inprocess_agent(
     return template.duplicate(queue=fresh_queue, agent_shared_state=fresh_state)
 
 
-def _extract_opencode_ui_event(event: dict[str, Any]) -> dict[str, Any] | None:
-    event_type = str(event.get("type") or "")
-    properties = event.get("properties") or {}
-
-    if "question" in event_type.lower():
-        question_payload = properties.get("question") or properties
-        if not isinstance(question_payload, dict):
-            return None
-        question_text = str(question_payload.get("question") or "").strip()
-        options = question_payload.get("options")
-        cleaned_options: list[str] = []
-        if isinstance(options, list):
-            cleaned_options = [opt for opt in options if isinstance(opt, str)]
-        if question_text == "":
-            return None
-        return {
-            "event": "agent.question",
-            "question": question_text,
-            "options": cleaned_options,
-        }
-
-    if event_type != "message.part.updated":
-        return None
-
-    part = properties.get("part") or {}
-    if not isinstance(part, dict):
-        return None
-
-    if part.get("type") != "tool":
-        return None
-
-    tool_name = str(part.get("tool") or "tool").strip()
-    state = part.get("state") or {}
-    if not isinstance(state, dict):
-        return None
-
-    status = str(state.get("status") or "").strip()
-    if status in {"pending", "running", "completed", "failed", "error", "cancelled"}:
-        payload: dict[str, Any] = {
-            "event": "tool",
-            "tool": tool_name,
-            "status": status,
-        }
-        output = state.get("output")
-        if isinstance(output, str) and output.strip():
-            payload["output"] = output.strip()
-        return payload
-
-    return None
-
-
 # Agent.stream_invoke event -> key of the Nexus stream event carrying its data.
 _AGENT_STEP_EVENTS = {
     "tool_usage": "tool",
@@ -1895,7 +1844,6 @@ async def _stream_inprocess_turn(
 ) -> AsyncGenerator[str | dict[str, Any], None]:
     """The turn of ``stream_with_abi_inprocess``, once its agent is this turn's copy."""
     import asyncio
-    import json
 
     from naas_abi_core import logger
 
@@ -1913,47 +1861,6 @@ async def _stream_inprocess_turn(
     logger.debug(
         f"Agent.state.thread_id: {getattr(getattr(agent, 'state', None), 'thread_id', None)}"
     )
-
-    # New OpencodeAgent path: async event stream method.
-    if hasattr(agent, "astream"):
-        try:
-            emitted = False
-            async for raw_event in agent.astream(
-                latest_user_message,
-                thread_id=thread_id,
-            ):
-                if isinstance(raw_event, dict):
-                    obj = raw_event
-                else:
-                    try:
-                        obj = json.loads(raw_event)
-                    except Exception:
-                        continue
-
-                if not isinstance(obj, dict):
-                    continue
-
-                if obj.get("type") == "message.part.delta":
-                    props = obj.get("properties") or {}
-                    if props.get("field") == "text":
-                        delta = props.get("delta")
-                        if isinstance(delta, str) and delta:
-                            emitted = True
-                            yield delta
-                    continue
-
-                ui_event = _extract_opencode_ui_event(obj)
-                if ui_event:
-                    yield ui_event
-
-            if not emitted and hasattr(agent, "ainvoke"):
-                fallback_text = await agent.ainvoke(latest_user_message, thread_id=thread_id)
-                if isinstance(fallback_text, str) and fallback_text.strip():
-                    yield fallback_text
-        except Exception as exc:
-            logger.error(f"In-process ABI streaming error: {exc}")
-            yield f"\n\n**Error:** Failed to stream ABI agent response: {str(exc)}"
-        return
 
     stream_iter = iter(agent.stream_invoke(latest_user_message))
     emitted = False

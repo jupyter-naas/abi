@@ -188,6 +188,24 @@ class TestCancel(AgentSessionContract):
         return service.cancel(self.session)
 
 
+class TestAddFile(AgentSessionContract):
+    """A write of the caller's own session; over NATS, refused at the
+    upload's open."""
+
+    ACTION = "agent_session:AddFile"
+
+    def prepare(self, owner):
+        self.session = self.stored(owner, self.who)
+
+    def resource(self, owner):
+        return f"abi:agent_session:session/{self.who}/{self.session}"
+
+    def call(self, service):
+        return service.add_file(
+            self.session, name="a.txt", content_type="text/plain", data=b"a"
+        )
+
+
 # -- ownership, placement, the admin view -----------------------------------------------
 
 

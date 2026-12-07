@@ -26,7 +26,7 @@ const entry = (id: string, resource_type: string, resource_id: string, summary =
   summary,
 });
 
-const ROW_BASE = entry('x', 'task', '');
+const ROW_BASE = entry('x', 'documents', '');
 
 const DECK: ActivityScope = { resourceType: 'slides', resourceId: 'board-deck' };
 
@@ -96,10 +96,9 @@ describe('ActivityPanel', () => {
   });
 
   it('names each resource readably, once, and never links a deleted one', async () => {
-    const UUID = '3f9c2a7be14d4c0b9a6e1d5f8c2b7a40';
     const shown: ActivityEntry[] = [
-      { ...ROW_BASE, id: 'r-1', action: 'created', resource_id: UUID, resource_label: 'Review churn drivers', summary: 'Review churn drivers' },
-      { ...ROW_BASE, id: 'r-2', action: 'updated', resource_id: 'old-task', summary: 'Commented' },
+      { ...ROW_BASE, id: 'r-1', action: 'created', resource_id: 'churn-review-2', resource_label: 'Review churn drivers', summary: 'Review churn drivers' },
+      { ...ROW_BASE, id: 'r-2', action: 'updated', resource_id: 'old-notes', summary: 'Commented' },
       { ...ROW_BASE, id: 'r-3', action: 'deleted', resource_type: 'slides', resource_id: 'q3-roadmap', resource_label: 'Q3 roadmap' },
       { ...ROW_BASE, id: 'r-4', action: 'updated', resource_type: 'slides', resource_id: 'q3-roadmap', resource_label: 'Q3 roadmap', summary: 'Edited slide 4' },
     ];
@@ -108,14 +107,14 @@ describe('ActivityPanel', () => {
     await mounted.flush();
     const items = Array.from(mounted.host.querySelectorAll('.data-history-item'));
     expect(items.map((li) => li.querySelector('.data-history-line')?.textContent)).toEqual([
-      'Ada Admin created a task Review churn drivers',
-      'Ada Admin changed a task old-task',
+      'Ada Admin created a document Review churn drivers',
+      'Ada Admin changed a document Old notes',
       'Ada Admin deleted a deck Q3 roadmap',
       'Ada Admin changed a deck Q3 roadmap',
     ]);
     expect(rows(mounted.host)).toEqual([
-      ['Review churn drivers', `/workspace/ws-1/tasks?task=${UUID}`],
-      ['old-task', '/workspace/ws-1/tasks?task=old-task'],
+      ['Review churn drivers', '/workspace/ws-1/documents/churn-review-2'],
+      ['Old notes', '/workspace/ws-1/documents/old-notes'],
       ['Q3 roadmap', '/workspace/ws-1/slides/q3-roadmap'],
     ]);
     // The deleted deck is plain, muted text.

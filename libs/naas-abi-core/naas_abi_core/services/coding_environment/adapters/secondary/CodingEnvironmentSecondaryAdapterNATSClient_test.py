@@ -85,7 +85,6 @@ def test_context_manager_calls_close():
         "wait_until_ready",
         "get_workspace_ui_url",
         "get_runtime_binding",
-        "get_harness_binding",
     ],
 )
 def test_optional_local_only_methods_are_not_defined(method_name):

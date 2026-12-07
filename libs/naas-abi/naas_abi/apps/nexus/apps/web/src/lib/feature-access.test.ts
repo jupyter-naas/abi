@@ -11,6 +11,7 @@ import {
   mergeFeatureFlags,
   pathNeedsAgentCatalog,
   pathNeedsGraphExport,
+  type WorkspaceFeatureFlags,
 } from './feature-access';
 
 describe('mergeFeatureFlags', () => {
@@ -49,6 +50,17 @@ describe('mergeFeatureFlags', () => {
     expect(flags.chat).toBe(false);
     expect(flags.files).toBe(true);
     expect(flags.search).toBe(true);
+  });
+
+  it('ignores a stored flag of a retired feature (Workspace Tasks)', () => {
+    const stored = JSON.parse('{"tasks": true, "chat": false}') as WorkspaceFeatureFlags;
+    const flags = mergeFeatureFlags('owner', stored);
+
+    expect(FEATURE_KEYS as string[]).not.toContain('tasks');
+    expect(Object.keys(flags)).not.toContain('tasks');
+    expect(flags.chat).toBe(false);
+    expect(flags.files).toBe(true);
+    expect(getFeatureForWorkspacePath('/workspace/ws1/tasks')).toBe(null);
   });
 });
 
@@ -180,8 +192,8 @@ describe('feature guards', () => {
     expect(getFeatureForWorkspacePath('/workspace/ws1/work/tasks/12')).toBe('work');
     expect(getFeatureForWorkspacePath('/workspace/ws1/work/projects')).toBe('work');
     expect(getFeatureForWorkspacePath('/workspace/ws1/work/workflows/3')).toBe('work');
-    // The old Tasks board keeps its own key.
-    expect(getFeatureForWorkspacePath('/workspace/ws1/tasks')).toBe('tasks');
+    // The retired Tasks board has no key: Work does not take its path.
+    expect(getFeatureForWorkspacePath('/workspace/ws1/tasks')).toBeNull();
     expect(FEATURE_KEYS).toContain('work');
     for (const role of ['owner', 'admin', 'member', 'viewer']) {
       expect(mergeFeatureFlags(role).work).toBe(false);

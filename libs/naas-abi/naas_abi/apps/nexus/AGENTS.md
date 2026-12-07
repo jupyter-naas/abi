@@ -88,6 +88,20 @@ Two non-negotiables:
 1. **Idempotent**: use `IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, and similar guards. Migrations re-run on every boot.
 2. **Sequential numbering**: never reuse a prefix. There is a known collision (`0016_link_workspaces_to_orgs.sql` and `0016_add_workspace_theming.sql`). Do not introduce more.
 
+### Workspace Tasks' tables: archived, then dropped at start
+
+Workspace Tasks (`/api/tasks`, the feature `tasks`, the Tasks agent) was removed; its successor is the board of the `work` service. Its migrations (`0059_add_tasks.sql` to `0062_task_github_issue.sql`) are gone, so nothing makes its five tables again. Right after `init_db()`, a start step (`apps/api/app/core/workspace_tasks_archive.py`, as Nexus's `api` service account) retires what is left of them:
+
+- **No table:** nothing to do. **Only empty tables:** they are dropped, no archive.
+- **Rows:** each table that exists (`task_comments`, `task_activity`, `tasks`, `task_iterations`, `task_settings`) is written as JSON Lines (`<table>.jsonl`: one object per row, column names as keys, dates and times in ISO 8601), then `manifest.json` (each table's file, columns with their types and row count; the time; the ABI version), to the engine's object storage under `.nexus/archive/workspace_tasks/<UTC time, 20261203T101500Z>/`. A "." segment is read-only over HTTP; the platform admin reads the archive in System Files. Each file is read back and its lines counted against its rows, then the tables are dropped, in an order the foreign keys allow.
+- **No row is lost:** the read, the archive, the check and the drop are one transaction that holds the tables (PostgreSQL: an advisory lock, then `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE`; SQLite: `BEGIN IMMEDIATE`). A second start waits, then finds no table; a write of an older process waits, then finds no table.
+- **A failure keeps everything:** when object storage refuses a write or a file does not read back as written (or there is no object storage), the transaction rolls back, what was written of the archive is deleted (`manifest.json` first: a folder with a manifest is a whole archive), a warning names the error, and the API starts. The next start tries again.
+- **A failed COMMIT keeps the archive unless the tables are still there:** the database may have dropped them all the same (a connection lost after the server committed). A new connection looks: every table still there, the archive is deleted as above; none, the archive stays and the step is done; it cannot tell, the archive stays and the warning names it. On SQLite a failed `COMMIT` is followed by `ROLLBACK`, so no write lock is kept.
+- One INFO line says what was dropped, and with rows, the archive's path and each table's count. It goes through `naas_abi_core.logger`, as the other start steps' lines (the API's standard logging keeps WARNING and above); so does the IAM strip's line (policies changed, those that now grant nothing).
+- Tests: `make test-nexus-tasks-retirement` runs `workspace_tasks_archive_test.py` and `retired_actions_test.py`, on SQLite and on PostgreSQL with `NEXUS_TEST_POSTGRES_DSN` (CI: the `document-tests` job, where `NEXUS_TEST_REQUIRE_POSTGRES=1` fails a PostgreSQL case that would skip).
+
+The rows are not moved to the work service's board. The `nexus` catalog's `task` type and `ListTasks`, `UpdateTasks`, `ManageTasks` are gone too (catalog 25): before it registers, the start removes them, and the grants of the `tasks` feature, from the customer policies (`services/iam/retired_actions.py`). A policy left with nothing is kept, granting nothing: an access policy as the empty offer (`nothing_document()`), so Settings › Features still reads it. A configuration that still names `tasks` in `feature_flags` starts, with one warning for each setting (`naas_abi/apps/nexus/retired_features.py`).
+
 ## SSE and streaming
 
 Chat streaming receives three wire formats (OpenAI JSON-per-line, Anthropic typed W3C SSE, ABI/Naas strict multi-line W3C SSE). Each provider encodes tokens, tool calls, and errors differently.
@@ -112,7 +126,8 @@ A list and a start name the workspace; the other routes read the session's own `
 | `POST /api/agent-sessions` (`workspace_id`, `profile_id`, `title?`, `prompt?`, `machine_id?`, `direct?`) | start | 201, the session (`starting`); the agent starts in the background. With `machine_id`, on that enrolled machine of the caller; `direct` asks for direct mode |
 | `GET /api/agent-sessions?workspace_id=&state=&cursor=&limit=` | list | the caller's own sessions in the workspace, newest first: `{items, cursor}` |
 | `GET /api/agent-sessions/{id}` | get | the session |
-| `POST /api/agent-sessions/{id}/prompt` (`content`: text, or text blocks) | prompt | 202, `{turn_id}`; the turn runs in the background; a `stopped` session resumes first |
+| `POST /api/agent-sessions/{id}/prompt` (`content`: text, or text blocks and `resource_link` blocks) | prompt | 202, `{turn_id}`; the turn runs in the background; a `stopped` session resumes first. A link must be one that `files` gave for this session (else 422 `INVALID_REQUEST`); links only are a prompt too |
+| `POST /api/agent-sessions/{id}/files` (multipart, field `file`) | add a file (the owner only, `agent_session:AddFile`) | 201, the file's `resource_link` block (`uri` `file://...`, `name`, `mimeType`, `size`); the file is in the session's sandbox, outside its clone. The body is read only after the session check and the size check of its `Content-Length` (the limit and 64 KiB for the multipart parts). 413 `FILE_TOO_BIG`, 422 `INVALID_REQUEST` (not one part `file`), 409 `SESSION_CLOSED`, 502 `FILE_WRITE_FAILED`, 503 `UNAVAILABLE`; another user's session, or the feature off, 404 |
 | `POST /api/agent-sessions/{id}/answers/{request_id}` (`option_id`, or `action` and `content`) | answer | 204 |
 | `POST /api/agent-sessions/{id}/cancel` | cancel | `{cancelled}` (false when no turn runs) |
 | `POST /api/agent-sessions/{id}/resume` | resume | `{state}` |
@@ -155,6 +170,8 @@ data: {"session_id":"...","seq":42,"at":"2026-12-01T10:00:00+00:00","kind":"tool
 - At most 256 open streams in each API process (`MAX_OPEN_STREAMS`); over it, 503 `CAPACITY`.
 
 **The session page** is `/workspace/<workspace id>/agent-sessions/<session id>`. Waits (a permission, a question) link to it.
+
+**Files in the composer** (`components/agent-session/agent-session-view.tsx`, `file-chip.tsx`; the logic in `lib/agent-sessions/attachments.ts`). A person pastes a file (only the files of a paste: pasted text stays text), drops it on the composer, or picks it with the paperclip (several at once). Each file uploads at once (`api.addFile`) and shows as a chip: uploading (a spinner), ready, or failed (its message); a ready or failed chip has Remove. Send is off while a file uploads; it sends the text and the link of each ready file, then the chips it sent go. No file is taken while a message is sent or the agent works (a toast says so; the paperclip is off). A file over 25 MB (the service's default `max_file_bytes`), or past 10 uploading or ready files (a failed chip takes no room; two adds before a render count each other), is refused with a toast before any upload. The timeline shows a chip (type icon, name, size) for each link of a person's message, in a read-only view too. There is no preview and no download: the file is in the sandbox only.
 
 **Try it on a development stack.** Configure the service in the engine configuration, with the local-process transport (development only) and the fake ACP agent:
 

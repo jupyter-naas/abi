@@ -179,7 +179,7 @@ export function MenuBar({
   leading?: ReactNode;
   trailing?: ReactNode;
   children: ReactNode;
-  /** Accessible name, e.g. "Tasks menus". */
+  /** Accessible name, e.g. "Datasets menus". */
   label: string;
   testId?: string;
 }) {

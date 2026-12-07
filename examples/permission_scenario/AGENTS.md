@@ -127,8 +127,7 @@ Alpha by Olivia, so he may show again what Alpha hides), Carol (Alpha's admin, i
 Frank (an Acme member, Alpha viewer), Gina (an existing user of Bravo, added by Carol: PE2 b); Beta Corp with Paul,
 renamed, refused deletion while it has a workspace (409), then deleted.
 
-Nexus has no Home, BaseMap or Workflows feature, and `tasks` is not in the repository configuration's
-`enabled_features` (so it exists nowhere): the run uses `search` for Home, `graph` for BaseMap, `documents` for Tasks
+Nexus has no Home, BaseMap, Workflows or Tasks feature: the run uses `search` for Home, `graph` for BaseMap, `documents` for Tasks
 and `datasets` for Workflows (`FEATURE_OF`). An agent is used in a chat, so "Alpha minimal" grants `chat` with
 Recruiter. An organization role is owner, admin or member: Frank's read-only is his Alpha role (viewer); Bob becomes
 Alpha's owner through the members route (an org invitation gives a workspace role up to admin).

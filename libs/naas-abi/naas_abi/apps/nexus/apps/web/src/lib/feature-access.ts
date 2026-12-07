@@ -14,7 +14,6 @@ export type FeatureKey =
   | 'slides'
   | 'documents'
   | 'sheets'
-  | 'tasks'
   | 'work'
   | 'orchestrations'
   | 'agent_session'
@@ -41,7 +40,6 @@ export const FEATURE_KEYS: FeatureKey[] = [
   'slides',
   'documents',
   'sheets',
-  'tasks',
   'work',
   'orchestrations',
   'agent_session',
@@ -82,7 +80,6 @@ const FEATURE_FALLBACK_ROUTE: Record<FeatureKey, string> = {
   slides: '/slides',
   documents: '/documents',
   sheets: '/sheets',
-  tasks: '/tasks',
   work: '/work',
   orchestrations: '/orchestrations',
   agent_session: '/agent-sessions',
@@ -169,9 +166,6 @@ export function getFeatureForWorkspacePath(pathname: string): FeatureKey | null 
   }
   if (firstSegment === 'sheets') {
     return 'sheets';
-  }
-  if (firstSegment === 'tasks') {
-    return 'tasks';
   }
   if (firstSegment === 'work') {
     return 'work';

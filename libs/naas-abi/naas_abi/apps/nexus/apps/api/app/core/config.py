@@ -11,8 +11,9 @@ from typing import Any, Literal
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.retired_features import drop_retired_features
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Namespace under which ABI serves the seed decks it ships. Reserved: a
@@ -267,7 +268,6 @@ FeatureKey = Literal[
     "slides",
     "documents",
     "sheets",
-    "tasks",
     "orchestrations",
     "notifications",
     "agent_session",
@@ -280,6 +280,9 @@ class FeatureFlagsConfig(BaseModel):
     """Feature access policy exposed to Nexus frontend."""
 
     model_config = ConfigDict(extra="forbid")
+
+    # A feature Nexus no longer has (``tasks``) is accepted, removed and warned about.
+    _drop_retired_features = model_validator(mode="before")(drop_retired_features)
 
     enabled_features: list[FeatureKey] = Field(
         default_factory=lambda: [
@@ -298,7 +301,6 @@ class FeatureFlagsConfig(BaseModel):
             "slides",
             "documents",
             "sheets",
-            "tasks",
             "orchestrations",
             "vectors",
         ]
@@ -336,7 +338,6 @@ class FeatureFlagsConfig(BaseModel):
                 "slides",
                 "documents",
                 "sheets",
-                "tasks",
                 "orchestrations",
                 "vectors",
             ],
@@ -356,7 +357,6 @@ class FeatureFlagsConfig(BaseModel):
                 "slides",
                 "documents",
                 "sheets",
-                "tasks",
                 "orchestrations",
                 "vectors",
             ],

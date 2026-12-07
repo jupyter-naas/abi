@@ -393,6 +393,10 @@ class AgentSessionServiceConfiguration(BaseModel):
     text_merge_bytes: int = Field(default=4096, ge=1)
     max_event_bytes: int = Field(default=256 * 1024, ge=4096)
     stream_poll_seconds: float = Field(default=15.0, gt=0)
+    # A person's files in a session's sandbox: the size of one (25 MB), and
+    # the links of one prompt.
+    max_file_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
+    max_prompt_files: int = Field(default=10, ge=0, le=100)
     # Sessions on enrolled machines (their nodes, over NATS): off by default.
     machines: bool = False
 
@@ -542,6 +546,8 @@ class AgentSessionServiceConfiguration(BaseModel):
                 text_merge_bytes=self.text_merge_bytes,
                 max_event_bytes=self.max_event_bytes,
                 mcp_key_seconds=float(self.mcp_key_seconds),
+                max_file_bytes=self.max_file_bytes,
+                max_prompt_files=self.max_prompt_files,
             ),
             stream_poll_seconds=self.stream_poll_seconds,
             machine_store=MachineStoreDocumentAdapter()

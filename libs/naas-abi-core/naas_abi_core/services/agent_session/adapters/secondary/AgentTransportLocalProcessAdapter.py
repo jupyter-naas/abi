@@ -12,6 +12,9 @@ refuses to start without ``single_user_development: true``. Each agent gets:
 - its own process group. ``close`` stops the group and every process that
   descends from the agent, also one that left the group
   (a tool child can outlive its agent).
+
+A person's files go to ``<root>/<owner>/<session>/.pastes/<file id>/<name>``
+(``local_paste_files``: no symlink below the session's folder is followed).
 """
 
 from __future__ import annotations
@@ -22,13 +25,20 @@ import os
 import re
 import signal
 from collections import deque
+from collections.abc import AsyncIterator
 from pathlib import Path
 
+from naas_abi_core.services.agent_session.adapters.secondary.local_paste_files import (
+    put_local_file,
+    remove_local_files,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentConnection,
     AgentTransport,
+    FileTarget,
     LaunchSpec,
 )
+from naas_abi_core.services.agent_session.paste_files import PASTES_FOLDER
 from naas_abi_core.utils.process_environment import allowed_environment
 
 SINGLE_USER_ONLY = (
@@ -216,3 +226,18 @@ class AgentTransportLocalProcessAdapter(AgentTransport):
             limit=READ_CHUNK,
         )
         return _LocalProcess(process, str(cwd))
+
+    # -- a person's files -------------------------------------------------------------
+
+    def paste_folder(self, target: FileTarget) -> str | None:
+        return str(self.folder(target.owner, target.session_id) / PASTES_FOLDER)
+
+    async def put_file(
+        self, target: FileTarget, *, name: str, chunks: AsyncIterator[bytes]
+    ) -> str:
+        folder = self.folder(target.owner, target.session_id)
+        return str(await put_local_file(folder, name, chunks))
+
+    async def remove_files(self, target: FileTarget) -> None:
+        folder = self.folder(target.owner, target.session_id)
+        await asyncio.to_thread(remove_local_files, folder)

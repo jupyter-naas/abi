@@ -23,6 +23,9 @@ own profiles.
 ``AskUser`` (write, in process only) is a question of a session's agent to its
 owner, through ABI's MCP tool ``ask``: the MCP route calls it with the
 session's key.
+
+``AddFile`` (write) puts a person's file into the session's sandbox (an upload
+on the transfer stream, ``add_file``); only the owner does it, as ``Prompt``.
 """
 
 from __future__ import annotations
@@ -41,6 +44,11 @@ MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMac
 FOLLOW = tuple(
     f"{SUBJECT_PREFIX}.transfer.{operation}"
     for operation in ("open", "*.start", "*.read", "*.close")
+)
+# The subjects of an ``add_file`` upload: its bytes, then the link to the file.
+ADD_FILE = tuple(
+    f"{SUBJECT_PREFIX}.transfer.{operation}"
+    for operation in ("open", "*.write", "*.start", "*.read", "*.close")
 )
 
 
@@ -66,7 +74,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=4,
+    version=5,
     resource_types=(
         ResourceType(
             "session",
@@ -114,6 +122,13 @@ CATALOG = ActionCatalog(
         _action("Cancel", "write", ("session",), "cancel"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
+        _action(
+            "AddFile",
+            "write",
+            ("session",),
+            *ADD_FILE,
+            description="Put a file into a session's sandbox, for its next prompt.",
+        ),
         _action(
             "AskUser",
             "write",

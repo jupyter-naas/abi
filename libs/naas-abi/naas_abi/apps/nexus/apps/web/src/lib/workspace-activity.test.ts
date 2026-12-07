@@ -26,7 +26,6 @@ describe('activityScopeForRoute', () => {
     expect(scope(`${WS}/slides/board-deck`)).toEqual({ resourceType: 'slides', resourceId: 'board-deck' });
     expect(scope(`${WS}/documents/policy`)).toEqual({ resourceType: 'documents', resourceId: 'policy' });
     expect(scope(`${WS}/sheets/budget`)).toEqual({ resourceType: 'sheets', resourceId: 'budget' });
-    expect(scope(`${WS}/tasks`, 'task=t-42')).toEqual({ resourceType: 'task', resourceId: 't-42' });
     expect(scope(`${WS}/apps/p/budget-tracker`)).toEqual({ resourceType: 'app', resourceId: 'budget-tracker' });
     expect(scope(`${WS}/files/browse`, 'source=workspace-files&path=finance/q3/plan.md')).toEqual({
       resourceType: 'file',
@@ -42,7 +41,6 @@ describe('activityScopeForRoute', () => {
     expect(scope(`${WS}/datasets/acme`)).toEqual({ resourceType: 'dataset' });
     expect(scope(`${WS}/slides`)).toEqual({ resourceType: 'slides' });
     expect(scope(`${WS}/slides/new`)).toEqual({ resourceType: 'slides' });
-    expect(scope(`${WS}/tasks`)).toEqual({ resourceType: 'task' });
     expect(scope(`${WS}/apps`)).toEqual({ resourceType: 'app' });
     expect(scope(`${WS}/orchestrations`)).toEqual({ resourceType: 'orchestration' });
     // A folder, or another drive's file: the page is Files.
@@ -53,6 +51,8 @@ describe('activityScopeForRoute', () => {
   it('has no page scope where nothing is recorded', () => {
     expect(scope(`${WS}/home`)).toBeNull();
     expect(scope(`${WS}/chat/abc`)).toBeNull();
+    // Workspace Tasks is retired: its old route records nothing.
+    expect(scope(`${WS}/tasks`, 'task=t-42')).toBeNull();
     expect(scope('/workspace/ws-2/slides/board-deck')).toBeNull();
     expect(scope(null as unknown as string)).toBeNull();
   });
@@ -68,7 +68,6 @@ describe('activityHref', () => {
     );
     expect(activityHref('ws-1', entry('dataset', 'acme/q3 orders'))).toBe(`${WS}/datasets/acme/q3%20orders`);
     expect(activityHref('ws-1', entry('slides', 'board-deck'))).toBe(`${WS}/slides/board-deck`);
-    expect(activityHref('ws-1', entry('task', 't-42'))).toBe(`${WS}/tasks?task=t-42`);
     expect(activityHref('ws-1', entry('file', 'finance/plan.md'))).toBe(
       `${WS}/files/browse?source=workspace-files&path=finance%2Fplan.md`,
     );
@@ -77,6 +76,8 @@ describe('activityHref', () => {
     expect(activityHref('ws-1', entry('orchestration', 'acme.jobs/nightly', 'run'))).toBe(`${WS}/orchestrations`);
     expect(activityHref('ws-1', entry('slides', 'board-deck', 'deleted'))).toBe(`${WS}/slides`);
     expect(activityHref('ws-1', entry('unknown', 'x'))).toBeNull();
+    // A Workspace Tasks row (retired) links nowhere.
+    expect(activityHref('ws-1', entry('task', 't-42'))).toBeNull();
   });
 });
 
@@ -95,10 +96,8 @@ describe('resourceLabel', () => {
     ({ action: 'updated', summary: '', resource_label: '', resource_type, resource_id, ...more }) as ActivityEntry;
   const label = (resource_type: string, resource_id: string, more: Partial<ActivityEntry> = {}) =>
     resourceLabel(row(resource_type, resource_id, more));
-  const UUID = '3f9c2a7be14d4c0b9a6e1d5f8c2b7a40';
-
   it('shows the name the recorder kept, whatever the type', () => {
-    expect(label('task', UUID, { resource_label: 'Review churn drivers' })).toBe('Review churn drivers');
+    expect(label('documents', 'churn-review-2', { resource_label: 'Review churn drivers' })).toBe('Review churn drivers');
     expect(label('slides', 'q3-roadmap', { resource_label: 'Q3 roadmap' })).toBe('Q3 roadmap');
     expect(label('graph', 'http://example.org/graphs/sales', { resource_label: '  Sales  ' })).toBe('Sales');
   });
@@ -113,13 +112,6 @@ describe('resourceLabel', () => {
     expect(label('slides', 'market-sizing-deck')).toBe('Market sizing deck');
     expect(label('documents', 'onboarding_guide')).toBe('Onboarding guide');
     expect(label('app', 'budget-tracker')).toBe('Budget tracker');
-  });
-
-  it('never shows a task\'s raw id: its title from a creation, else a short reference', () => {
-    expect(label('task', UUID, { action: 'created', summary: 'Review churn drivers' })).toBe('Review churn drivers');
-    expect(label('task', UUID, { summary: 'Commented' })).toBe('#3f9c2a7b');
-    expect(label('task', UUID, { action: 'deleted' })).toBe('#3f9c2a7b');
-    expect(label('task', 't-42')).toBe('t-42');
   });
 
   it('takes a creation\'s summary as the title of decks, documents, workbooks and graphs', () => {

@@ -58,4 +58,29 @@ describe('SessionTimeline', () => {
     expect(toolHeadAfter.getAttribute('aria-expanded')).toBe('true');
     expect(host.querySelectorAll('[data-plan]')).toHaveLength(1);
   });
+
+  it('shows a chip for each file of a message, read only too', async () => {
+    seq = 0;
+    const view = reduceEvents(emptyView(), [
+      ev('user_message', {
+        content: [
+          { type: 'text', text: 'files' },
+          { type: 'resource_link', uri: 'file:///sandbox/.pastes/s1/0123456789ab/report.pdf', name: 'report.pdf', mimeType: 'application/pdf', size: 2048 },
+          { type: 'resource_link', uri: 'file:///sandbox/.pastes/s1/abcdef012345/pasted.png', name: 'pasted.png', mimeType: 'image/png', size: 300 },
+        ],
+      }),
+      ev('turn_start', { turn_id: 't1' }),
+    ]);
+    for (const readOnly of [false, true]) {
+      mounted = await mount(SessionTimeline, { view, readOnly, currentUserId: 'u1', onAnswer: async () => true });
+      const user = mounted.host.querySelector('.agent-session-user')!;
+      const chips = Array.from(user.querySelectorAll('[data-testid="agent-session-file"]'));
+      expect(chips.map((c) => c.querySelector('.agent-session-file-name')?.textContent)).toEqual(['report.pdf', 'pasted.png']);
+      expect(chips[0].textContent).toContain('2.0 KB');
+      expect(user.querySelector('[data-testid="agent-session-file-remove"]')).toBeNull();
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
 });
+

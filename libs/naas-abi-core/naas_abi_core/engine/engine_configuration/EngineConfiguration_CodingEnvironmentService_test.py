@@ -99,6 +99,62 @@ def test_coding_environment_configuration_local_directory_adapter(tmp_path):
     assert isinstance(configuration.load(), CodingEnvironmentService)
 
 
+def test_the_local_directory_adapter_accepts_and_ignores_the_retired_harness_keys(
+    tmp_path,
+):
+    """Deployments still set the harness's keys: they parse, reach no adapter,
+    and each is named in one warning per process."""
+    from naas_abi_core import logger
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_CodingEnvironmentService import (
+        RETIRED_LOCAL_DIRECTORY_KEYS,
+    )
+    from naas_abi_core.engine.engine_configuration.utils.RetiredKeys import (
+        reset_retired_key_warnings,
+    )
+
+    retired = {
+        "harness": "opencode",
+        "harness_port_start": 18200,
+        "harness_port_end": 18300,
+        "opencode_bin": "opencode",
+        "opencode_model": "openai/gpt-5.4",
+        "opencode_startup_timeout": 30,
+    }
+    assert set(retired) == set(RETIRED_LOCAL_DIRECTORY_KEYS)
+    reset_retired_key_warnings()
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        loaded = []
+        for _ in range(2):
+            configuration = CodingEnvironmentAdapterConfiguration(
+                adapter="local_directory",
+                config={
+                    "workspaces_root": str(tmp_path / "workspaces"),
+                    "single_user_development": True,
+                    **retired,
+                },
+            )
+            assert not set(retired) & set(configuration.config or {})
+            loaded.append(configuration.load())
+    finally:
+        logger.remove(sink)
+        reset_retired_key_warnings()
+
+    assert all(isinstance(adapter, LocalDirectoryAdapter) for adapter in loaded)
+    for key in retired:
+        named = [m for m in messages if f".config.{key} " in m]
+        assert len(named) == 1, key
+        assert "does nothing" in named[0]
+    # The adapter itself takes none of them.
+    with pytest.raises(TypeError):
+        LocalDirectoryAdapter(
+            workspaces_root=str(tmp_path / "workspaces"),
+            single_user_development=True,
+            harness="opencode",
+        )
+
+
 def test_coding_environment_configuration_nats_rpc_adapter_is_lazy():
     """Loading the "nats_rpc" adapter must construct the client without any
     network I/O -- CodingEnvironmentSecondaryAdapterNATSClient connects
