@@ -449,7 +449,12 @@ ids count per project.
   tasks, within the other filters, in id order, with their states: each task's family is read
   (`TaskRepository.of_family`: the owner, then its subtasks by the indexed `parent_id`), and each task's links
   (`TaskOrder.state`) and runs (`RunService.sessions`), never the rest of its projects. A task that does not exist, or
-  that the caller may not list, is left out. The live board reads its cards again this way after a change.
+  that the caller may not list, is left out. As a whole board read, it does not wait for the board's changes in
+  progress (`TaskBoard.views`; `view`, for the task page, does). The live board reads its cards again this way after
+  a change.
+- **`fixed` of a few tasks reads their families.** `TaskBoard.fixes` learns whether a task has subtasks from its
+  family (`of_family`) for up to `FIND_ONE_BY_ONE` tasks, and from their projects only for more. A run's task
+  (`BoardTasks.task`), a card's runs and the work after a move read one task's: never its whole project.
 - **A family change is done once committed.** After the parent's CAS, each subtask is settled and each old body and
   reservation cleaned on its own; a conflict there (a subtask saved from its committed state) is left to the sweep.
   A subtask whose earlier family change is committed but not settled is staged from that change's state.

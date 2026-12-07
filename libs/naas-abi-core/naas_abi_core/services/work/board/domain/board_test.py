@@ -6700,6 +6700,27 @@ async def test_a_task_with_subtasks_keeps_its_workflow(choice_board):
         await choice_board.change_workflow(parent.id, 3)
 
 
+async def test_a_few_tasks_read_their_families_and_not_their_projects(
+    choice_board, monkeypatch
+):
+    """A card or a run reads `fixed` of one task: its family says whether it has subtasks, not its project."""
+    parent = await choice_board.create(1, "Big job")
+    await choice_board.split(parent.id, [SubtaskDraft("A")])
+    other = await choice_board.create(1, "Small job")
+    reads = []
+    real = choice_board._tasks.of_project
+
+    async def counted(project_id):
+        reads.append(project_id)
+        return await real(project_id)
+
+    monkeypatch.setattr(choice_board._tasks, "of_project", counted)
+    reasons = await choice_board.fixes([parent, other])
+
+    assert reasons[parent.id] is not None and reasons[other.id] is None
+    assert reads == []
+
+
 async def test_a_subtask_follows_its_parent_workflow_s_subtask_workflow(choice_board):
     parent = await choice_board.create(1, "Big job")
     [part] = await choice_board.split(parent.id, [SubtaskDraft("A")])

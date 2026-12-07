@@ -591,15 +591,25 @@ class TaskBoard:
         return (await self.fixes([task]))[task.id]
 
     async def fixes(self, tasks: Iterable[Task]) -> dict[int, str | None]:
-        """`fixed` for each task, by id, with the workflows and the subtasks read once."""
+        """`fixed` for each task, by id, with the workflows and the subtasks read once: for a few tasks, each one's
+        family (`of_family`); for more, their projects."""
         workflows = await self._all_workflows()
         tasks = list(tasks)
-        parents = {
-            t.parent_id
-            for project_id in {task.project_id for task in tasks}
-            for t in await self._tasks.of_project(project_id)
-            if t.parent_id is not None
-        }
+        if len(tasks) <= FIND_ONE_BY_ONE:
+            parents = {
+                task.id
+                for task in tasks
+                if any(
+                    t.parent_id == task.id for t in await self._tasks.of_family(task.id)
+                )
+            }
+        else:
+            parents = {
+                t.parent_id
+                for project_id in {task.project_id for task in tasks}
+                for t in await self._tasks.of_project(project_id)
+                if t.parent_id is not None
+            }
         reasons: dict[int, str | None] = {}
         for task in tasks:
             workflow = await self._resolve(task, workflows)
@@ -776,19 +786,19 @@ class TaskBoard:
             return next(t for t in await self._views(task_id) if t.id == task_id)
 
     async def views(self, task_ids: Iterable[int]) -> list[Task]:
-        """`view` of each task among `task_ids` that exists, archived or not, by id: each family read once, never the
-        rest of its project (a board card read again after a change)."""
+        """The tasks among `task_ids` that exist, archived or not, by id, as the board shows them: each family read once,
+        never the rest of its project (a board card read again after a change). As `tasks`, it does not wait for the
+        changes in progress (`view` does): a card read while a move settles gives what is stored."""
         wanted = set(task_ids)
         found: dict[int, Task] = {}
-        async with self._lock:
-            for task_id in sorted(wanted):
-                if task_id in found:
-                    continue
-                try:
-                    family = await self._views(task_id)
-                except TaskNotFound:
-                    continue
-                found.update({t.id: t for t in family})
+        for task_id in sorted(wanted):
+            if task_id in found:
+                continue
+            try:
+                family = await self._views(task_id)
+            except TaskNotFound:
+                continue
+            found.update({t.id: t for t in family})
         return [found[task_id] for task_id in sorted(wanted) if task_id in found]
 
     async def _views(self, task_id: int | None = None) -> list[Task]:
