@@ -17,6 +17,7 @@ import {
   TouchSensor,
   closestCorners,
   pointerWithin,
+  rectIntersection,
   useSensor,
   useSensors,
   type CollisionDetection,
@@ -41,16 +42,25 @@ export function parseDropId(id: UniqueIdentifier | null | undefined): DropTarget
   return null;
 }
 
+/** Cards before columns; else the order the detection gave. */
+const cardsFirst = (found: ReturnType<CollisionDetection>) =>
+  [...found].sort((a, b) => Number(String(b.id).startsWith('task:')) - Number(String(a.id).startsWith('task:')));
+
 /**
- * What a card is dropped on: the card under the pointer, else the column under it, else (the
- * keyboard, or the gap between columns) the closest corners. A card wins over its column, so
- * a drop in a column takes the place of the card it is over.
+ * What a card is dropped on: the card under the pointer, else the column under it. With no
+ * pointer over a card or a column (the keyboard, or the gap between columns): the card or the
+ * column that the lifted card covers most, else the closest corners. A card wins over its
+ * column, so a drop in a column takes the place of the card it is over.
+ *
+ * The closest corners alone are not enough for the keyboard: a card carried over an empty
+ * column is nearer, by its corners, to its own place than to that tall column, so the drop
+ * would move nothing.
  */
 export const boardCollisions: CollisionDetection = (args) => {
   const under = pointerWithin(args);
-  if (under.length > 0) {
-    return [...under].sort((a, b) => Number(String(b.id).startsWith('task:')) - Number(String(a.id).startsWith('task:')));
-  }
+  if (under.length > 0) return cardsFirst(under);
+  const covered = rectIntersection(args);
+  if (covered.length > 0) return cardsFirst(covered);
   return closestCorners(args);
 };
 
