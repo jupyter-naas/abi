@@ -5,8 +5,6 @@
 
 GHSA-45c3-73f7-pv4m ignore  # dnspython 2.8.0: dnspython 2.9 needs Python 3.11, the Nexus API supports 3.10
 GHSA-vvf4-9x63-8xvv ignore  # dnspython 2.8.0: dnspython 2.9 needs Python 3.11, the Nexus API supports 3.10
-GHSA-wj6h-64fc-37mp until-fixed  # ecdsa 0.19.2: no fixed release; pulled in by python-jose
-PYSEC-2026-1325 until-fixed  # ecdsa 0.19.2: no fixed release; pulled in by python-jose
 GHSA-gr75-jv2w-4656 ignore  # langchain-anthropic 0.3.22: held by langchain-anthropic<0.4; lifted with the LangChain 1.x upgrade
 PYSEC-2026-2556 ignore  # langchain-anthropic 0.3.22: held by langchain-anthropic<0.4; lifted with the LangChain 1.x upgrade
 GHSA-2g6r-c272-w58r ignore  # langchain-core 0.3.86: held by the LangChain 0.3 integrations; lifted with the LangChain 1.x upgrade
