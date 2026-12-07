@@ -246,14 +246,14 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 
 | Route | Action (`work:`) | Gives |
 | --- | --- | --- |
-| `GET /api/work/workspaces/{workspace_id}/projects` | `ListProjects` | `{items}`: the projects the caller may list |
+| `GET /api/work/workspaces/{workspace_id}/projects` | `ListProjects` | `{items, allowed}`: the projects the caller may list, each with its `allowed`; the list's `allowed` is `["CreateProject"]` or `[]` |
 | `POST /api/work/workspaces/{workspace_id}/projects` (`name`, `instructions?`, `setup?`, ...) | `CreateProject` | 201, the project |
-| `GET /api/work/projects/{project_id}` | `GetProject` | the project |
+| `GET /api/work/projects/{project_id}` | `GetProject` | the project, with its `allowed` |
 | `PATCH /api/work/projects/{project_id}` (the fields that change, `workflow_id?`) | `UpdateProject` | the project |
 | `DELETE /api/work/projects/{project_id}` | `DeleteProject` | 204; 422 while it has tasks |
 | `POST /api/work/projects/{project_id}/tasks` (`title`, `description?`, `stage?`, `links?`, `workflow_id?`, `idempotency_key?`) | `CreateTask` (and `ApproveStage` for a `stage` past a gate of you, from the workflow's first column: Done, on Standard) | 201, the task (a repeat of the key in the project: the same task) |
-| `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=` | `ListTasks` | `{tasks}`: the tasks the caller may see, in board order |
-| `GET /api/work/tasks/{task_id}` | `GetTask` | the task panel: `{task, notes, files, links, history, runs}` |
+| `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=` | `ListTasks` | `{tasks, allowed}`: the tasks the caller may see, in board order (each with `allowed: null`); `allowed` by project id |
+| `GET /api/work/tasks/{task_id}` | `GetTask` | the task panel: `{task, notes, files, links, history, runs}`; `task.allowed` is the caller's actions on it |
 | `PATCH /api/work/tasks/{task_id}` (`title?`, `description?`, `links?`, `summary?`, `versions?`) | `UpdateTask` | the task |
 | `DELETE /api/work/tasks/{task_id}` | `DeleteTask` | 204 |
 | `GET /api/work/tasks/{task_id}/notes`, `/files`, `/links`, `/history`, `/runs` | `GetTask` | `{items}` of the panel's part |
@@ -268,9 +268,9 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 | `POST /api/work/tasks/{task_id}/runs` (`agent`) | `StartRun` | 201, the run |
 | `POST /api/work/tasks/{task_id}/runs/{run_id}/stop` | `StopRun` | the run |
 | `GET /api/work/tasks/{task_id}/runs/{run_id}/events?after_seq=` (`Last-Event-ID`) | `GetTask` | the events of the run's agent session, as SSE (`text/event-stream`); 404 for a run with no session |
-| `GET /api/work/workspaces/{workspace_id}/workflows` | `ListWorkflows` | `{items}` |
+| `GET /api/work/workspaces/{workspace_id}/workflows` | `ListWorkflows` | `{items, allowed}`: each workflow with its `allowed`; the list's `allowed` is `["CreateWorkflow"]` or `[]` |
 | `POST /api/work/workspaces/{workspace_id}/workflows` (`name?`, `copy_of?`) | `CreateWorkflow` | 201, the workflow |
-| `GET /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `GetWorkflow` | the workflow (`definition`, `version`) |
+| `GET /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `GetWorkflow` | the workflow (`definition`, `version`, `allowed`) |
 | `PUT /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` (`definition`, `version`) | `UpdateWorkflow` | the workflow at its next version |
 | `POST /api/work/workspaces/{workspace_id}/workflows/{workflow_id}/default` | `UpdateWorkflow` | the workflow, now the default |
 | `DELETE /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `DeleteWorkflow` | 204 |
@@ -279,6 +279,8 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 - **Why these paths.** A workflow's id counts per workspace (the service names a workflow by its workspace and its id), so the workflow paths name the workspace. A task is made in a project, so its create path is the project's. Restoring an archived task is its own route (`/unarchive`), as `GET` and each write declare one action.
 - **Which processes serve.** Without NATS, only the API process that holds the work lease serves the work service; every other process answers 503 `UNAVAILABLE` (for example, about 3 calls of 4 with `gunicorn --workers 4`). So without NATS, run one API process. With more than one, use NATS: one serving engine, and client engines whose routes call the work service's NATS client.
 - **Who.** The service checks each action itself, as `api` for the signed-in user, on the stored resource: a task on its stored project, a project on its stored workspace. A body never names a workspace, a project or an owner: a request model refuses a field it does not name (422). An id the caller may not see (another workspace's task, file, project or workflow) is a 404; a refused action is a 403. A workspace that caps `service:work` at `read` (Access › Services) refuses every write route, its admins' too; the reads still work.
+- **What the caller may do (`allowed`).** A read of a project, a task or a workflow gives the caller's `work:*` actions on it, so a page shows only the buttons that work (`work__primary_adapter__allowed.py`). Each list of actions is IAM's answer, as the write routes would get it: one `iam.filter` for each action over all the names of the answer, as the caller, with the workspace's cap (a `service:work` capped at `read` leaves only the reads). The actions: a project's `GetProject`, `UpdateProject`, `DeleteProject` and `CreateTask`; a task's `GetTask`, `UpdateTask`, `MoveTask`, `ArchiveTask`, `AddNote`, `AddFile`, `LinkTasks`, `StartRun`, `StopRun`, `DeleteTask` and `ApproveStage`; a workflow's `GetWorkflow`, `UpdateWorkflow` and `DeleteWorkflow`. A write's answer gives `allowed` too, except a task's (`null`): read the task for it.
+  - **The board gives `allowed` by project**, not by task: `allowed["<project id>"]` is the caller's actions on a task of that project as its roles give them (IAM decides them on the project's new-task name, `<project>/work:task/-`). Its tasks carry `allowed: null`. Why: the exact answer for each task costs about 0.5 ms per task (11 actions; about 0.5 s for a board of 1,000 tasks), on each read of the board. The limit: a grant or a refusal on one task alone does not show on the board; `GET /tasks/{id}` gives the exact one, and the write route still decides.
 - **Errors.** 404 `Not found` (an unknown id, one the caller may not see, the feature off, the service off). 403. 409 `{"detail": {"code": "CONFLICT", "message", "version", "edits"?}}`: the resource changed since it was read; `version` is the stored one (the service gives it with the conflict, else the route reads it again), and a task's edit gives its stored `edits` too. 422 `INVALID` (the work rules refuse the request; the message says what to change) and FastAPI's own 422 (`detail` is then a list of faults; OpenAPI's `ErrorResponse` gives both forms). 413 `TOO_LARGE`. 503 `UNAVAILABLE` with `Retry-After`: this process cannot reach the service now and did nothing; retry. 504 `UNKNOWN`: the call began and its result is not known; read the resource before a retry (a create can repeat its `idempotency_key`).
 - **Files.** An upload checks `AddFile` first (`check_add_file`: the service and its NATS client both have it; over NATS it opens the upload and closes it at once, and adds nothing), so a caller who may only read the task gets a 403 before a byte is read. Then the request's body (`application/octet-stream` or its own type) is read as it arrives and refused (413) past 25 MB before it is all read, also with no `Content-Length`. The service takes the bytes; a download goes back in 64 KB pieces. A type a browser could run (markup, SVG, script) is a download. Over NATS (a client engine), an upload whose bytes were all sent can get 504 `UNKNOWN` when no file comes back: the file may be added, so read the task's files before you send it again.
 - **A run's events.** A run's agent session belongs to the person the run acts for, under the task's project. `/runs/{run_id}/events` gives its events to whoever may read the task: the route checks `GetTask` and that the stored run has a session, then calls `Work.run_events`, which checks `GetTask` again as the caller and opens the session's stream as the work service's account (`work`, `builtin.work`: `agent_session:GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`). Only the events of the run's current stay are given (core `services/work/host/run_events.py`): from its last start or resume (`asked_at`) to its end, and the end of the turn that ran then (a stop cancels it). A stop ends the run, not the session: what its owner does with it after is theirs, and not given. The stream reads the run again (as the caller) at most once in 2 s: an event newer than its last read waits for the next read, so a live run's events can come up to 2 s late. A run being resumed (live, still with the old stay's `ended_at`) is read as ended at `ended_at` until a read shows its new stay; a new stay moves the stream on to it, and the events in between (the owner's) are not given. Once the run is not live and the turn that ran at its end ended (or after 10 s), when the run is gone, or when the caller may no longer read the task, the stream sends `event: end` (data `{"run_id"}`, no `id:`) and ends: a client stops there (an `EventSource` would connect again), and opens the stream again when the run is live again. Another failure of that read (a late or fenced call on the serving engine, or a live run on another session) breaks the body with no `end` (the stream does not end): the browser connects again with `Last-Event-ID`. A stream that the client leaves gets no `end`. A stream that starts after `Last-Event-ID` reads the 64 events before it again for the turn in progress, and gives none of them: a client that connects again during the last turn gets its end, and a start point in what the owner did later gives nothing. The `id`s can skip. The format and the start point are those of `/api/agent-sessions/{session_id}/stream` (`agent_sessions__primary_adapter__streaming.py`, the same bound on open streams: 256 in each process, past it a 503 `CAPACITY`). Only the session's owner prompts it or answers its requests, through `/api/agent-sessions`: anyone else gets a 404 there. A stop cancels the turn as `work`. **Every API process serves it.** A service account acts in process only, so the serving engine reads the session: in its own API process the route calls the work service itself; a client engine (process B in NATS mode) calls the work service's NATS client, which reads the `run_events` stream of the serving engine (`abi.svc.work.v1.events`, the core work `AGENTS.md`, "NATS"). The serving engine keeps the events of the stay: nothing else of the session crosses NATS. Its limits: 256 streams on the serving engine, 32 for one caller (B is one caller for each of its users). When the serving engine drains (a deploy), B's stream goes on from the next one, after the last `seq` it got: the browser's stream does not break. A 503 `UNAVAILABLE` with `Retry-After` when no engine serves the work service now.
@@ -978,6 +980,81 @@ src/components/shell/sidebar/agent-sessions-section.tsx   # New session, then th
 - A diff with more than 200 lines shows the first 200 lines and "Show all".
 - The list shows only the person's own sessions.
 
+## Work UI module
+
+The pages of the work service: the board, a task, the projects and the workflows. The API is "Work (`/api/work`)" above. The feature key is `work`: it is opt-in (`OPT_IN_FEATURES` in `lib/feature-access.ts`), so the rail item shows only when the workspace offers it and the person holds it. With it off, every `/work` URL goes to the "not available" page (the workspace layout). The rail item comes after Tasks (`DEFAULT_NAV_ORDER` in `lib/sidebar-nav.ts`). The old Tasks board (`/tasks`) is another feature and stays as it is.
+
+### Structure
+
+```
+src/app/workspace/[workspaceId]/work/
+├── layout.tsx                        # WorkShortcutsProvider: the keys of the page open, "?" lists them
+├── page.tsx, work.tsx, work.css      # /work: the board (its query: view, project, filters); the frame of every Work page
+├── tasks/[taskId]/task.tsx           # /work/tasks/<task>: a task at full size (shared link, the phone's task screen)
+├── projects/projects.tsx             # /work/projects: the projects, New project, Rename, the workflow of each
+├── workflows/workflows.tsx           # /work/workflows: the workflows, the default first
+├── workflows/[workflowId]/workflow.tsx  # /work/workflows/<workflow>: its columns (the editor comes on top)
+└── lib/
+    ├── work-route.ts                 # parseWorkRoute, workPath, workTaskPath, ..., workBack (mobile list-detail)
+    └── work-views.ts                 # WORK_VIEWS: Board, List, Projects, Workflows (the one place to add a view)
+
+src/lib/work/                         # No React: the data layer, with vitest tests
+├── types.ts                          # Project, Task, Board, Workflow (definition), BoardChange; may(allowed, action)
+├── api.ts                            # createWorkApi(fetch): every route; WorkApiError (kind, status, code, version, edits, field, element, retryAfter)
+├── changes.ts                        # followChanges (SSE with fetch + withAuth), readChange, readsOf, retryDelay
+├── board-model.ts                    # The board query, the merge by version, columns, the workflow of a task, needsYou, filters
+└── shortcuts.ts                      # The key registry: parseKey, keyMatches, createShortcutRegistry, keyLabel
+
+src/components/work/
+├── workspace-work.tsx                # The provider (shell): projects, workflows, one changes stream; useWorkspaceWork, useWorkEvents
+├── use-board.ts                      # The board's tasks: one read, then the changes (merge by version)
+├── work-shortcuts.tsx                # WorkShortcutsProvider, useShortcuts, ShortcutsDialog (the kit's Dialog)
+├── row-focus.ts                      # j / k between the rows of a list ([data-work-row])
+└── work.css                          # work-section-* and work-shortcuts-* classes
+
+src/components/shell/sidebar/work-section.tsx   # New task (who may), the views, then the projects (a click filters the board)
+```
+
+### Shared state
+
+`CurrentWorkspaceWork` (in `app/workspace/layout.tsx`) gives one state to the sidebar section and the pages. It reads nothing when the feature is off, and nothing while no Work part is mounted (`useWorkspaceWork` watches while mounted).
+
+- The projects and the workflows are read once, with what the caller may do (`allowed`; the lists' `CreateProject`, `CreateWorkflow`).
+- One stream of the workspace's changes, whatever the number of pages. After each connect (the first one too) and each `reset`, the projects and the workflows are read again and each listener gets a `sync`: the board reads itself again. A change of a project or a workflow reads that list again; each change goes to the listeners (`useWorkEvents`).
+- A page that writes a project calls `noteProject`: it shows at once, then the list is read again.
+
+### Live board
+
+`followChanges` reads `/changes` with `fetch` (an `EventSource` cannot send the auth header). The stream has no replay and no `id:`, so after each connect the board is read again: never use a gap to decide it. A dropped stream connects again after 1 s, then twice as long after each try that did not open, up to 30 s; an open resets the wait. A 404 or a 403 stops it (the feature is off, or the workspace is gone). `useBoard` merges each read by version (`replaceTasks`): an older copy never replaces a newer one, and a task that changed while a read ran keeps its newer copy. A change that deletes a task removes it at once; other changes of a task read the board again (one read for the changes within 250 ms).
+
+### What the caller may do
+
+The pages show only the buttons that work, from `allowed` (`may(allowed, action)`):
+
+- the section's "New task" shows when a project gives `CreateTask`; it links to `/work?new=1` (with `project=` when the project open gives it). The board opens the New task dialog from `query.newTask` and removes `new` once it is open;
+- a task's actions on the board: `taskActions(task, board.allowed)`, the task's own `allowed` (from its read), else its project's. A grant or a refusal on one task alone shows only in the task's own read;
+- the projects page: New project with `CreateProject` on the list; Rename and the workflow select with `UpdateProject` on the project. A Viewer sees neither.
+
+The routes still decide each write: a 403 shows a toast or a notice, never a broken page. A 409 reads again and says so; a 422 shows the server's words at the field it names (`field`, else `element`).
+
+### "Needs you"
+
+From what the board reads (the task and its workflow), `needsYou(task, definition)`:
+
+- never for an archived task, in a final column, or in a column with no agent (Incoming, Ready on Standard: they wait for whoever takes them next);
+- `gate`: an edge out of the column is taken by you (QA → Done on Standard);
+- `by_hand`: each agent of the column starts only by hand.
+
+A wait that needs a run's state (an agent that asks a permission or a question) is not in the board's read: the task panel shows it.
+
+### Keys
+
+`useShortcuts` registers a page's keys while it is mounted; "?" opens `ShortcutsDialog`, which lists them. No key acts while the focus is in an input, a textarea, a select or a contenteditable (only a ⌘/Ctrl key that says `inFields` may), or while a dialog or a menu is open. ⌘P / Ctrl+P is Quick open's: `register` refuses it. A combination that no shortcut names stays the browser's. Today: j / k move between the rows of the board, the projects and the workflows; n makes a project (who may).
+
+### Mobile
+
+`/work` with no board query is the Work list (`WorkSection`, from the shell); each other Work URL is a detail with a back link (`workBack`): a task goes back to the board's List view, a workflow to the workflows, the others to `/work`. The section's Board link names `?view=columns`, so it opens the board, not the list.
+
 ## Settings
 
 One place, one door, four tabs: **Platform**, **Organization**, **Workspace**, **Account**, from the widest level to the narrowest, as what a change there touches (the instance, all of an organization's workspaces, this workspace, you).
@@ -1171,6 +1248,7 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 | Maps | `/workspace/{id}/maps` | `/workspace/{id}/maps/{datasetId}` | `MapsSection` (Public / Private; Custom when populated) | Dataset canvas (Public SA layers, presence) |
 | Chat | `/workspace/{id}/chat` | `/workspace/{id}/chat/{id\|new}` | `ChatSection` (conversations) | Chat thread page |
 | Agent sessions | `/workspace/{id}/agent-sessions` | `/workspace/{id}/agent-sessions/{id\|new}` | `AgentSessionsSection` (New session, then Waiting, Running, Recent) | Session page, or the start form |
+| Work | `/workspace/{id}/work` (no board query) | `/workspace/{id}/work?{query}`, `/work/tasks/{task}`, `/work/projects`, `/work/workflows[/{workflow}]` | `WorkSection` (New task, the views, the projects) | The board, a task, the projects, the workflows; back through `workBack` |
 | Settings (any level) | `/settings`, `/organizations/{orgId}/settings`, `/workspace/{id}/settings`, `/account` | The level's page | Header (back, Settings, Help and Log out icons), the tabs of the levels the caller opens (scrolling sideways), then `SettingsLevelsNav`: the active level's pages | Section page under the header (back, its title, Help and Log out icons), no tabs; back to the level's list URL |
 | Account | `/account` | `/account/{section}` | Settings nav (`lib/nav.ts`) | Section page; the top bar's avatar opens the account menu (Account → `/account/profile`) |
 | Files | `/workspace/{id}/files` | `/workspace/{id}/files/browse` | `FilesSection` (Drive and View pickers, search, Starred, then the views' tree) | File browser page |
@@ -1182,6 +1260,7 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 - `src/app/workspace/[workspaceId]/maps/lib/maps-route.ts` → `parseMapsRoute`
 - `src/app/workspace/[workspaceId]/chat/lib/chat-route.ts` → `parseChatRoute`
 - `src/app/workspace/[workspaceId]/agent-sessions/lib/agent-sessions-route.ts` → `parseAgentSessionsRoute`
+- `src/app/workspace/[workspaceId]/work/lib/work-route.ts` → `parseWorkRoute` (reads the query too: `/work` with a board query is a detail)
 - `src/app/account/lib/account-route.ts` → `parseAccountRoute`
 - `src/app/workspace/[workspaceId]/files/lib/files-route.ts` → `parseFilesRoute`
 - `src/app/organizations/[orgId]/settings/lib/org-settings-route.ts` → `parseOrgSettingsRoute`
