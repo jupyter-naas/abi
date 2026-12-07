@@ -13,14 +13,20 @@ create-only: two writers never store the same ``seq``. A writer only picks n + 1
 after event n is stored, so readers paging by ``seq`` never miss an event stored
 late, and an actor's events are numbered 1..n without gaps.
 
+A batch (``record_many``) keeps these rules: each actor's events are stored
+one at a time, in the batch's order, each create-only at the next free ``seq``
+and only once the one before it is stored (another writer's events may fall
+in between). The actor document is moved once per actor and batch, after its
+last event, so it lags by up to the batch's size meanwhile.
+
 The newest ``seq`` is read by key, never by scanning ``events``. After storing
-event n, the writer moves the actor document's ``newest_seq`` to n by
-compare-and-set on its version, never backwards. The actor document can lag
-(another writer stored an event and has not moved it yet, or stopped in
-between): on a conflict, the writer reads the actor document again and probes
-``events/<actor>#<n + 1>``, ``#<n + 2>``... by key up to the first free
-``seq``. An actor document written before ``newest_seq`` existed is read by the
-former query once, then holds the field.
+event n (the last of its batch), the writer moves the actor document's
+``newest_seq`` to n by compare-and-set on its version, never backwards. The
+actor document can lag (another writer stored events and has not moved it
+yet, or stopped in between): on a conflict, the writer reads the actor
+document again and probes ``events/<actor>#<n + 1>``, ``#<n + 2>``... by key
+up to the first free ``seq``. An actor document written before ``newest_seq``
+existed is read by the former query once, then holds the field.
 """
 
 from __future__ import annotations
@@ -63,6 +69,16 @@ def _event_id(actor_id: str, seq: int) -> str:
 
 def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def _event_data(event: ActivityEvent) -> dict[str, Value]:
+    return {
+        "actor_id": event.actor_id,
+        "event_type": event.event_type,
+        "timestamp": _utc(event.timestamp),
+        "correlation_id": event.correlation_id,
+        "attributes": event.attributes,
+    }
 
 
 class ActivityLogDocumentAdapter(IActivityLogAdapter):
@@ -201,39 +217,70 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
                 self._newest.popitem(last=False)
 
     def record(self, event: ActivityEvent) -> None:
+        self.record_many([event])
+
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """Each actor's events of the batch stored in order, then its actor
+        document moved once. An event the store refuses (``ValueError``) keeps
+        no other out; the first error is raised once every actor is done."""
         documents = self._store()
-        actor_id = event.actor_id
+        by_actor: dict[str, list[ActivityEvent]] = {}
+        for event in events:
+            by_actor.setdefault(event.actor_id, []).append(event)
+        error: Exception | None = None
+        for actor_id, batch in by_actor.items():
+            try:
+                self._record_batch(documents, actor_id, batch)
+            except Exception as exc:  # noqa: BLE001 - the other actors still record
+                error = error or exc
+        if error is not None:
+            raise error
+
+    def _record_batch(
+        self, documents: DocumentService, actor_id: str, events: list[ActivityEvent]
+    ) -> None:
+        """Store ``events`` as the actor's next seqs, one at a time: each
+        create-only, and only once the one before it is stored, so readers
+        paging by ``seq`` never miss one. Then move ``newest_seq`` once, to the
+        last seq this batch stored."""
         with self._lock_for(actor_id):
             with self._registry:
                 state = self._newest.get(actor_id)
             newest, version = state or self._read_actor(documents, actor_id)
-            data: dict[str, Value] = {
-                "actor_id": actor_id,
-                "event_type": event.event_type,
-                "timestamp": _utc(event.timestamp),
-                "correlation_id": event.correlation_id,
-                "attributes": event.attributes,
-            }
-            for _ in range(MAX_ATTEMPTS):
-                seq = newest + 1
-                try:
-                    documents.put(
-                        EVENTS,
-                        _event_id(actor_id, seq),
-                        {**data, "seq": seq},
-                        if_version=0,
+            taken: int | None = None  # the newest seq this batch stored
+            refused: ValueError | None = None
+            try:
+                for event in events:
+                    data = _event_data(event)
+                    for _ in range(MAX_ATTEMPTS):
+                        seq = newest + 1
+                        try:
+                            documents.put(
+                                EVENTS,
+                                _event_id(actor_id, seq),
+                                {**data, "seq": seq},
+                                if_version=0,
+                            )
+                        except VersionConflict:  # another engine recorded first
+                            newest, version = self._catch_up(documents, actor_id, seq)
+                            continue
+                        except ValueError as exc:  # a value the store refuses
+                            refused = refused or exc
+                            break
+                        newest = taken = seq
+                        break
+                    else:
+                        raise RuntimeError(
+                            f"Could not record an activity event for {actor_id!r}: "
+                            f"{MAX_ATTEMPTS} concurrent writes in a row"
+                        )
+            finally:
+                if taken is not None:
+                    self._remember(
+                        actor_id, self._advance(documents, actor_id, version, taken)
                     )
-                except VersionConflict:  # another engine recorded first
-                    newest, version = self._catch_up(documents, actor_id, seq)
-                    continue
-                self._remember(
-                    actor_id, self._advance(documents, actor_id, version, seq)
-                )
-                return
-            raise RuntimeError(
-                f"Could not record an activity event for {actor_id!r}: "
-                f"{MAX_ATTEMPTS} concurrent writes in a row"
-            )
+            if refused is not None:
+                raise refused
 
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None

@@ -5,7 +5,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
+from naas_abi_core.services.activity_log.ActivityLogPort import (
+    ActivityEvent,
+    ActivityLogQuery,
+)
 from naas_abi_core.services.activity_log.ActivityLogService import ActivityLogService
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogDocumentAdapter import (
     ACTORS,
@@ -300,3 +303,121 @@ def test_many_writers_on_one_actor_converge(root):
     assert [e.seq for e in events] == list(range(1, 81))
     assert sorted(e.attributes["i"] for e in events) == list(range(80))
     assert log_of(root).get(ACTORS, actor).data[NEWEST_SEQ] == 80
+
+
+# --- Batches (#1817) ------------------------------------------------------------
+
+
+class CountingDocuments(SpyDocuments):
+    """Also counts the puts on actor documents (the hot row)."""
+
+    def __init__(self, inner):
+        super().__init__(inner)
+        self.actor_puts = 0
+
+    def put(self, namespace, collection, id, data, if_version):
+        if collection == ACTORS:
+            self.actor_puts += 1
+        return super().put(namespace, collection, id, data, if_version)
+
+
+def batch(actor: str, start: int, count: int) -> list[ActivityEvent]:
+    return [
+        ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i})
+        for i in range(start, start + count)
+    ]
+
+
+def test_a_batch_advances_each_actor_s_document_once(root):
+    a, b = f"user:{uuid4()}", f"user:{uuid4()}"
+    spy = CountingDocuments(root.adapter)
+    adapter = wired(DocumentService._for_engine(spy))  # type: ignore[arg-type]
+    adapter.record_many(batch(a, 0, 1) + batch(b, 0, 1))  # both actors known
+    spy.actor_puts = 0
+
+    adapter.record_many(batch(a, 1, 5) + batch(b, 1, 3) + batch(a, 6, 2))
+
+    assert spy.actor_puts == 2
+    assert spy.event_finds == 0
+    assert log_of(root).get(ACTORS, a).data[NEWEST_SEQ] == 8
+    assert log_of(root).get(ACTORS, b).data[NEWEST_SEQ] == 4
+    assert [e.attributes["i"] for e in adapter.query(a)] == list(range(8))
+
+
+def test_a_batch_after_another_writer_takes_the_next_free_seqs(root):
+    # B stored events past A's knowledge and stopped before the actor document.
+    actor = f"user:{uuid4()}"
+    a, a_spy = spied(root)
+    b = wired(root)
+    record(a, actor, 0)
+    a_spy.after_event_put = lambda: record(b, actor, 100)
+
+    a.record_many(batch(actor, 1, 3))  # B takes seq 3 after A's first put
+
+    events = a.query(actor)
+    assert [e.seq for e in events] == [1, 2, 3, 4, 5]
+    assert [e.attributes["i"] for e in events] == [0, 1, 100, 2, 3]
+    assert log_of(root).get(ACTORS, actor).data[NEWEST_SEQ] == 5
+
+
+def test_batches_and_records_from_many_engines_lose_nothing(root):
+    """Create-only under concurrent writers: seq 1..n without gaps, each batch
+    in its own order, and a reader paging by seq meanwhile misses nothing."""
+    actor = f"user:{uuid4()}"
+    engines = [wired(root) for _ in range(4)]
+    seen: list[int] = []
+    done = False
+
+    def write(n: int) -> None:
+        engine = engines[n % 4]
+        if n % 3:
+            engine.record_many(batch(actor, n * 10, 5))
+        else:
+            engine.record(
+                ActivityEvent(actor_id=actor, event_type="x", attributes={"i": n * 10})
+            )
+
+    def read() -> None:
+        cursor = 0
+        while True:
+            finished = done
+            page = engines[0].query(actor, ActivityLogQuery(after_seq=cursor))
+            seen.extend(e.seq for e in page)  # type: ignore[misc]
+            if page:
+                cursor = page[-1].seq  # type: ignore[assignment]
+            if finished:
+                return
+
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        reader = pool.submit(read)
+        list(pool.map(write, range(30)))
+        done = True
+        reader.result()
+
+    events = engines[0].query(actor)
+    total = sum(1 if n % 3 == 0 else 5 for n in range(30))
+    assert [e.seq for e in events] == list(range(1, total + 1))
+    assert seen == list(range(1, total + 1))
+    order = [e.attributes["i"] for e in events]
+    for n in range(30):
+        if n % 3:
+            positions = [order.index(n * 10 + k) for k in range(5)]
+            assert positions == sorted(positions)
+    assert log_of(root).get(ACTORS, actor).data[NEWEST_SEQ] == total
+
+
+def test_an_event_the_store_refuses_keeps_no_other_out_of_its_batch(root):
+    actor = f"user:{uuid4()}"
+    adapter = wired(root)
+    events = batch(actor, 0, 3)
+    events[1] = ActivityEvent(
+        actor_id=actor, event_type="x", attributes={"nul": "a\x00b"}
+    )
+
+    with pytest.raises(ValueError):
+        adapter.record_many(events)
+
+    stored = adapter.query(actor)
+    assert [e.attributes.get("i") for e in stored] == [0, 2]
+    assert [e.seq for e in stored] == [1, 2]
+    assert log_of(root).get(ACTORS, actor).data[NEWEST_SEQ] == 2

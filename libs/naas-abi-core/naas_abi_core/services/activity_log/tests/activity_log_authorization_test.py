@@ -27,7 +27,9 @@ from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
 from naas_abi_core.services.iam.tests.authorization_contract import (
     JWT_SECRET,
     AuthorizationContract,
+    PrimaryServer,
     contract_iam,
+    nats_server,
     wire,
 )
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
@@ -169,3 +171,92 @@ def test_shutdown_is_an_admin_action(h, log):
     bob = h.user()
     with h.as_(actor="api", on_behalf_of=bob), pytest.raises(ResourceNotFoundError):
         log.shutdown()
+
+
+# -- batches (record_many) --------------------------------------------------------------
+
+
+def events_of(*actors: str) -> list[ActivityEvent]:
+    return [
+        ActivityEvent(actor_id=actor_id, event_type="http.request", attributes={"i": i})
+        for i, actor_id in enumerate(actors)
+    ]
+
+
+def stored(log) -> dict[str, list[int]]:
+    with as_service_account("engine"):
+        return {
+            actor_id: [e.attributes["i"] for e in log.query(actor_id)]
+            for actor_id in sorted(log.list_actors())
+        }
+
+
+def test_a_batch_records_each_event_under_its_own_actor(h, log):
+    """Nexus records its requests' events as itself, each under the actor
+    the request was made for (``api`` holds Record on every actor)."""
+    bob, carol = h.user("bob"), h.user("carol")
+    with as_service_account("api"):
+        log.record_many(events_of(bob.id, carol.id, bob.id))
+    assert stored(log) == {bob.id: [0, 2], carol.id: [1]}
+
+
+def test_a_batch_is_authorized_once_per_actor(h, log, monkeypatch):
+    bob, carol = h.user("bob"), h.user("carol")
+    checked: list[tuple[str, str]] = []
+    require = h.iam.require
+
+    def counting(action, resource, **kwargs):
+        checked.append((action, resource))
+        return require(action, resource, **kwargs)
+
+    monkeypatch.setattr(h.iam, "require", counting)
+    with as_service_account("api"):
+        log.record_many(events_of(bob.id, carol.id, bob.id, bob.id, carol.id))
+
+    assert sorted(checked) == sorted(
+        [
+            ("activity_log:Record", actor(bob.id)),
+            ("activity_log:Record", actor(carol.id)),
+        ]
+    )
+
+
+def test_a_user_records_a_batch_only_under_their_own_actor(h, log):
+    bob, carol = h.user("bob"), h.user("carol")
+    with h.as_(actor="api", on_behalf_of=bob):
+        log.record_many(events_of(bob.id, carol.id, bob.id))
+    assert stored(log) == {bob.id: [0, 2]}
+
+
+def test_an_anonymous_batch_records_nothing(h, log):
+    with use_call_context(ANONYMOUS):
+        log.record_many(events_of("alice"))
+    assert stored(log) == {}
+
+
+def test_a_denied_batch_is_dropped_without_breaking_the_caller(h, log):
+    h.service_account("quiet")
+    with h.as_(actor="quiet"):
+        log.record_many(events_of("quiet", "alice"))
+    assert stored(log) == {}
+
+
+def test_a_batch_over_nats_is_authorized_as_its_caller(h, log):
+    """Over NATS the engine checks the batch as the caller its token names:
+    ``api`` for its own batch, the user for one made on their behalf."""
+    bob, carol = h.user("bob"), h.user("carol")
+    with nats_server() as nats_url:
+        server = PrimaryServer(nats_url, ActivityLogPrimaryAdapterNATS(log, JWT_SECRET))
+        server.start()
+        facade = ActivityLogService(
+            ActivityLogSecondaryAdapterNATSClient(nats_url, TEST_TOKENS.source("api"))
+        )
+        try:
+            with as_service_account("api"):
+                facade.record_many(events_of(bob.id, carol.id))
+            with h.as_(actor="api", on_behalf_of=bob):
+                facade.record_many(events_of(carol.id, bob.id))
+        finally:
+            facade.adapter.close()
+            server.stop()
+    assert stored(log) == {bob.id: [0, 1], carol.id: [1]}

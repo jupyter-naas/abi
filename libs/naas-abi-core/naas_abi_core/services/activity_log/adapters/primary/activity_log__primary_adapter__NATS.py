@@ -168,6 +168,11 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
             handler=self._handle_record,
         )
         await service.add_endpoint(
+            name="record_many",
+            subject=f"{SUBJECT_PREFIX}.record_many",
+            handler=self._handle_record_many,
+        )
+        await service.add_endpoint(
             name="query",
             subject=f"{SUBJECT_PREFIX}.query",
             handler=self._handle_query,
@@ -276,6 +281,20 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
     ) -> activity_log_pb2.RecordResponse:
         self._adapter.record(pb_to_event(req.event))
         return activity_log_pb2.RecordResponse()
+
+    async def _handle_record_many(self, request: Request) -> None:
+        await self._handle(
+            request,
+            activity_log_pb2.RecordManyRequest,
+            activity_log_pb2.RecordManyResponse,
+            self._call_record_many,
+        )
+
+    def _call_record_many(
+        self, req: activity_log_pb2.RecordManyRequest
+    ) -> activity_log_pb2.RecordManyResponse:
+        self._adapter.record_many([pb_to_event(event) for event in req.events])
+        return activity_log_pb2.RecordManyResponse()
 
     async def _handle_query(self, request: Request) -> None:
         await self._handle(
