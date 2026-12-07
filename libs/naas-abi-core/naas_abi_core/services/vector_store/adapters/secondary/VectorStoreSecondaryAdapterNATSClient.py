@@ -180,14 +180,19 @@ class VectorStoreSecondaryAdapterNATSClient(NatsRPCClient, IVectorStorePort):
             _raise_for_error(response.error)
 
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         """Set on the engine's store; ``NotImplementedError`` when no engine serves
-        the subject (an older one)."""
+        the subject (an older one). An engine older than ``correct`` ignores it, and
+        refuses a locked model as before."""
         request = vector_store_pb2.SetCollectionEmbeddingModelRequest(
             context=self._context(),
             collection_name=collection_name,
             embedding_model=embedding_model,
+            correct=correct,
         )
         try:
             response = self._call(
