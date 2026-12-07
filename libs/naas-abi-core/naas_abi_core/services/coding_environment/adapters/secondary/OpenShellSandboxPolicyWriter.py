@@ -19,8 +19,9 @@
   composes again and writes again.
 - Drafts (the rules a sandbox asks for): ``drafts`` reads the pending
   ``PolicyChunk``s (``GetDraftPolicy``), each as a ``DraftChunk`` (the host,
-  port, protocol and access of its proposed rule's first endpoint, its
-  binaries, the binary that tried). ``approve_draft`` and ``reject_draft``
+  port, protocol and access of its proposed rule's endpoint, its binaries,
+  the binary that tried, and ``too_wide`` for a rule with more than one
+  endpoint, port or binary, or with ``allowed_ips``: the floor refuses it). ``approve_draft`` and ``reject_draft``
   answer one (``ApproveDraftChunk`` with its ``review_token``,
   ``RejectDraftChunk``); a chunk not pending any more (``NOT_FOUND``,
   ``FAILED_PRECONDITION``) is ``DraftNotPending``. ``watch_drafts`` follows
@@ -80,10 +81,39 @@ _ACCESS = {
 }
 
 
+def too_wide(chunk: Any) -> str:
+    """Why a ``PolicyChunk``'s proposed rule asks for more than one connection
+    of one process, else "". ``ApproveDraftChunk`` adds the whole rule, and
+    the floor checks one host, one port and one binary: a rule with more
+    endpoints, ports or binaries, or with addresses (``allowed_ips``), would
+    let through more than the floor saw. The sandbox's own chunks (one denied
+    connection each) have one of each; a rule that the agent in the sandbox
+    proposes (the gateway's policy advisor) can have more."""
+    rule = chunk.proposed_rule
+    if len(rule.endpoints) > 1:
+        return "The rule names more than one endpoint"
+    if len(rule.binaries) > 1:
+        return "The rule names more than one binary"
+    paths = {b.path for b in rule.binaries if b.path}
+    if chunk.binary and paths and chunk.binary not in paths:
+        return "The rule names another binary than the one that tried"
+    if len(rule.endpoints):
+        endpoint = rule.endpoints[0]
+        ports = {int(p) for p in endpoint.ports if p}
+        if endpoint.port:
+            ports.add(int(endpoint.port))
+        if len(ports) > 1:
+            return "The rule names more than one port"
+        if len(endpoint.allowed_ips):
+            return "The rule names addresses (allowed_ips)"
+    return ""
+
+
 def draft_of(chunk: Any) -> DraftChunk:
     """An OpenShell ``PolicyChunk`` as a ``DraftChunk``: its proposed rule's
-    first endpoint (a rule with none, or one of addresses only, has no host:
-    the service refuses it)."""
+    endpoint (a rule with none, or one of addresses only, has no host: the
+    service refuses it), and ``too_wide`` when the rule asks for more than
+    that endpoint, one port and one binary (the floor refuses it too)."""
     rule = chunk.proposed_rule
     endpoint = rule.endpoints[0] if len(rule.endpoints) else None
     binaries = tuple(b.path for b in rule.binaries if b.path)
@@ -108,6 +138,7 @@ def draft_of(chunk: Any) -> DraftChunk:
         status=chunk.status,
         review_token=chunk.review_token,
         hit_count=int(chunk.hit_count),
+        too_wide=too_wide(chunk),
     )
 
 

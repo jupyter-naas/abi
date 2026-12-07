@@ -447,3 +447,65 @@ def test_a_subject_that_was_not_read_is_read_again():
         secrets["OPENSHELL_CLIENT_CERT"] = pem
         assert writer.gateway_identities() == ("abi-gateway-client",)
         adapter.close()
+
+
+def _chunk(
+    *endpoints: Any,
+    binaries: tuple[str, ...] = ("/usr/bin/curl",),
+    binary: str = "/usr/bin/curl",
+) -> Any:
+    from naas_abi_sdk.openshell.client import stubs
+
+    _, pb, _, _, spb = stubs()
+    return pb.PolicyChunk(
+        id="chunk-1",
+        status="pending",
+        rule_name="allow_api",
+        proposed_rule=spb.NetworkPolicyRule(
+            name="allow_api",
+            endpoints=[spb.NetworkEndpoint(**e) for e in endpoints],
+            binaries=[spb.NetworkBinary(path=b) for b in binaries],
+        ),
+        binary=binary,
+        review_token="token",
+    )
+
+
+API = {"host": "api.example.com", "port": 443, "protocol": "rest"}
+
+
+@pytest.mark.parametrize(
+    ("chunk", "why"),
+    [
+        # The sandbox's own chunk: one endpoint, one port, one binary.
+        (_chunk(API), ""),
+        (_chunk({**API, "port": 0, "ports": [443]}), ""),
+        (_chunk({**API, "ports": [443]}), ""),
+        (
+            _chunk(API, {**API, "host": "other.example.com"}),
+            "more than one endpoint",
+        ),
+        (_chunk({**API, "ports": [443, 8443]}), "more than one port"),
+        (_chunk({**API, "port": 0, "ports": [443, 80]}), "more than one port"),
+        (
+            _chunk(API, binaries=("/usr/bin/curl", "/usr/bin/python3")),
+            "more than one binary",
+        ),
+        (
+            _chunk(API, binaries=("/usr/bin/python3",), binary="/usr/bin/curl"),
+            "another binary",
+        ),
+        (_chunk({**API, "allowed_ips": ["10.0.0.0/8"]}), "allowed_ips"),
+    ],
+)
+def test_a_chunk_whose_rule_asks_for_more_than_one_connection_is_too_wide(chunk, why):
+    from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellSandboxPolicyWriter import (
+        draft_of,
+    )
+
+    draft = draft_of(chunk)
+    assert (draft.host, draft.port) == ("api.example.com", 443)
+    if why:
+        assert why in draft.too_wide
+    else:
+        assert draft.too_wide == ""

@@ -618,6 +618,20 @@ def test_live_an_admin_changes_a_rule_the_sandbox_enforces_it_the_log_shows_it(
     )
     writer = service.policy_ops.writer
     assert writer.wired, "the OpenShell writer is not wired"
+    # The stale-token failures that the receiver drops as a deleted sandbox's
+    # retries (step 5 shows that it got some, and kept none).
+    audit = service.sandbox_audit
+    assert audit is not None, "the OCSF receiver is not configured"
+    dropped_retries: list[str] = []
+    stale_retry = audit.directory.stale_retry
+
+    def counted_retry(uid: str = "") -> bool:
+        taken = stale_retry(uid)
+        if taken:
+            dropped_retries.append(uid)
+        return taken
+
+    audit.directory.stale_retry = counted_retry  # type: ignore[method-assign]
 
     # -- people ------------------------------------------------------------------------
     owner = h.user("ospol-owner")  # the session's owner
@@ -785,6 +799,29 @@ def test_live_an_admin_changes_a_rule_the_sandbox_enforces_it_the_log_shows_it(
             _say(
                 f"access request {asked.id}: {asked.host}:{asked.port} by {asked.binary}, "
                 f"an access_request event in the session, an approver's item open"
+            )
+            # The real chunk's proposed rule: one endpoint, one port, one
+            # binary, no addresses (ApproveDraftChunk adds the whole rule, and
+            # the floor checks one of each).
+            workspace_name, sandbox_name = adapter.parse_environment(env_id)
+            (chunk,) = [
+                c
+                for c in adapter.client.draft_chunks(
+                    workspace_name, sandbox_name, "pending"
+                )
+                if c.id == asked.chunk_id
+            ]
+            rule = chunk.proposed_rule
+            (endpoint,) = rule.endpoints
+            (binary,) = rule.binaries
+            ports = {p for p in endpoint.ports if p} | ({endpoint.port} - {0})
+            assert len(ports) == 1 and not endpoint.allowed_ips, rule
+            (draft,) = [d for d in writer.drafts(env_id) if d.id == asked.chunk_id]
+            assert draft.too_wide == ""
+            _say(
+                f"its chunk's proposed rule {rule.name}: one endpoint "
+                f"{endpoint.host}:{ports.pop()}, one binary {binary.path}, no "
+                f"allowed_ips"
             )
             with call(ws_admin, ws):
                 answered = service.answer_access(session_id, asked.id, approve=True)
@@ -1024,5 +1061,11 @@ def test_live_an_admin_changes_a_rule_the_sandbox_enforces_it_the_log_shows_it(
             if e.event_type == "sandbox.authentication.failed"
         ]
         assert failures == [], [e.attributes for e in failures]
-        _say("sandbox deleted; no sandbox.authentication.failed in the 15 s after")
+        # The receiver got the retries, and dropped each one (not: none came).
+        assert dropped_retries, "no stale-token failure came after the delete"
+        _say(
+            f"sandbox deleted; the receiver dropped {len(dropped_retries)} stale-token "
+            f"failures of its supervisor; no sandbox.authentication.failed in the 15 s "
+            f"after"
+        )
     adapter.close()

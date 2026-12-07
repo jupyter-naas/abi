@@ -69,11 +69,14 @@ FORGET_SECONDS = 3600.0
 #: How long before ABI's gateway identity is read again when it is not known.
 IDENTITY_RETRY_SECONDS = 60.0
 #: How long the directory remembers a sandbox that it saw live: a record of a
-#: sandbox that is gone is dropped only when ABI saw it live in that time.
+#: sandbox that is gone is "deleted by ABI" only when ABI saw it live in that time.
 SEEN_SECONDS = RECORD_MARK_DAYS * 86400.0
 #: How long the supervisor of a deleted sandbox may retry with its old token
 #: (``stale_identity``, F11): seconds after the last list that saw it live.
 STALE_RETRY_SECONDS = 600.0
+#: How many ``stale_identity`` failures one deleted sandbox may account for
+#: (a supervisor retried 52 times after a delete): more are kept.
+STALE_RETRIES = 64
 
 # google.rpc.Code
 _INVALID_ARGUMENT, _UNAUTHENTICATED, _UNAVAILABLE = 3, 16, 14
@@ -137,7 +140,9 @@ class SandboxDirectory:
     list (their labels and annotations): a small cache, listed again after
     ``cache_seconds``, or on a miss when the last list is older than
     ``refresh_seconds``. It remembers for ``seen_seconds`` the ids it saw
-    live, to tell a sandbox that ABI deleted from one that it never had."""
+    live, to tell a sandbox that ABI deleted from one that it never had, and
+    counts the ``stale_identity`` failures that each sandbox that went
+    accounts for (``stale_retry``)."""
 
     def __init__(
         self,
@@ -146,11 +151,15 @@ class SandboxDirectory:
         cache_seconds: float = 300.0,
         refresh_seconds: float = 10.0,
         seen_seconds: float = SEEN_SECONDS,
+        stale_retries: int = STALE_RETRIES,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._writer = writer
         self._seen_seconds = seen_seconds
         self._seen: dict[str, float] = {}
+        self._stale_retries = stale_retries
+        # The stale_identity failures that each sandbox that went accounted for.
+        self._retried: dict[str, int] = {}
         self._cache_seconds = cache_seconds
         self._refresh_seconds = refresh_seconds
         self._monotonic = monotonic
@@ -176,6 +185,7 @@ class SandboxDirectory:
         self._seen = {
             uid: at for uid, at in self._seen.items() if now - at < self._seen_seconds
         }
+        self._retried = {u: n for u, n in self._retried.items() if u in self._seen}
         self._listed_at = now
         self._listed_ok = True
 
@@ -212,30 +222,38 @@ class SandboxDirectory:
                 found = match()
             return found
 
-    def went(self) -> bool:
-        """Whether a sandbox that ABI saw live is gone, and was seen live a
-        short time ago: at most ``cache_seconds`` (the time between two lists)
-        and ``STALE_RETRY_SECONDS`` before now, by a list at most
-        ``refresh_seconds`` old. For the failures of a deleted sandbox's
-        token, which name no sandbox."""
+    def stale_retry(self, uid: str = "") -> bool:
+        """Whether a ``stale_identity`` failure is one of the short retries of
+        a sandbox that ABI deleted, and if so, counts it. ``uid``: the
+        sandbox the failure names, or "" (OpenShell 0.1.10 names none in the
+        failures of a deleted sandbox's token: any sandbox that went then).
+
+        A sandbox that went: ABI saw it live, at most ``cache_seconds`` (the
+        time between two lists) and ``STALE_RETRY_SECONDS`` before now, and
+        the gateway has it no more, by a list at most ``refresh_seconds``
+        old. Each one accounts for at most ``stale_retries`` failures: a
+        failure that no such sandbox accounts for any more is kept (a token
+        replayed after the retries, or many failures at once). A list that
+        failed, or a sandbox that ABI never listed: False."""
         with self._lock:
             self._list_if_older(self._refresh_seconds)
             if not self._listed_ok:
                 return False
             since = self._monotonic() - self._cache_seconds - STALE_RETRY_SECONDS
-            return any(
-                at >= since and uid not in self._by_backend
-                for uid, at in self._seen.items()
+            went = sorted(
+                (at, found)
+                for found, at in self._seen.items()
+                if at >= since
+                and found not in self._by_backend
+                and (not uid or found == uid)
+                and self._retried.get(found, 0) < self._stale_retries
             )
-
-    def gone(self, uid: str) -> bool:
-        """Whether ``uid`` is a sandbox that ABI deleted: ABI saw it live
-        (in the last ``seen_seconds``) and the gateway has it no more, by a
-        list at most ``refresh_seconds`` old. A sandbox that ABI never listed
-        (not ABI's, or no OpenShell writer), or a list that failed: False."""
-        with self._lock:
-            self._list_if_older(self._refresh_seconds)
-            return self._listed_ok and uid not in self._by_backend and uid in self._seen
+            if not went:
+                return False
+            # The one seen live first: its time runs out first.
+            taken = went[0][1]
+            self._retried[taken] = self._retried.get(taken, 0) + 1
+            return True
 
 
 class SandboxAuditReceiver:
@@ -428,8 +446,7 @@ class SandboxAuditReceiver:
             decision = OcsfRecords.classify(
                 record,
                 abi_identities=self.abi_identities(),
-                sandbox_gone=self.directory.gone,
-                sandbox_went=self.directory.went,
+                stale_retry=self.directory.stale_retry,
             )
             if decision.event_type is None:
                 dropped += 1

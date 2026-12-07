@@ -287,28 +287,41 @@ export function WorkspaceSandboxPolicy({
   const answer = async (request: AccessRequestRecord, decision: 'approve' | 'reject', scope?: AccessScope) => {
     setBusy(`${request.id}:${decision === 'reject' ? 'reject' : scope}`);
     try {
-      const answered = await api.answer(workspaceId, request.id, {
-        session_id: request.session_id,
-        decision,
-        scope: scope ?? 'sandbox',
-      });
+      let answered: AccessRequestRecord;
+      try {
+        answered = await api.answer(workspaceId, request.id, {
+          session_id: request.session_id,
+          decision,
+          scope: scope ?? 'sandbox',
+        });
+      } catch (err) {
+        if (isApiError(err, 'conflict')) toast({ tone: 'info', title: 'This request is not open any more' });
+        else toast({ tone: 'error', title: 'The answer was not sent', detail: isApiError(err) ? err.message : undefined });
+        return;
+      }
       toast({ tone: 'success', title: `${hostPortLabel(answered.host, answered.port)}: ${decisionLabel(answered)}` });
       if (decision === 'approve' && scope === 'workspace') {
         // The host is in the workspace's allowed list now, at a new version. Unsaved edits stay:
-        // the new host joins them, and the next save sends the new version.
-        const fresh = await api.workspace(workspaceId);
-        const before = read;
-        setRead(fresh);
-        setDraft((now) =>
-          now && before && draftChanged(now, before.policy)
-            ? draftWithNewEntries(now, before.policy, fresh.policy)
-            : draftOf(fresh.policy),
-        );
+        // the new host joins them, and the next save sends the new version. The answer is sent
+        // already: a failed read says so, and never asks for the answer again.
+        try {
+          const fresh = await api.workspace(workspaceId);
+          const before = read;
+          setRead(fresh);
+          setDraft((now) =>
+            now && before && draftChanged(now, before.policy)
+              ? draftWithNewEntries(now, before.policy, fresh.policy)
+              : draftOf(fresh.policy),
+          );
+        } catch {
+          toast({
+            tone: 'error',
+            title: 'The host is allowed, but the policy was not read again',
+            detail: 'Reload the page before you save: a save now would be refused.',
+          });
+        }
         await loadEffective().catch(() => undefined);
       }
-    } catch (err) {
-      if (isApiError(err, 'conflict')) toast({ tone: 'info', title: 'This request is not open any more' });
-      else toast({ tone: 'error', title: 'The answer was not sent', detail: isApiError(err) ? err.message : undefined });
     } finally {
       setBusy(null);
       await loadRequests().catch(() => undefined);

@@ -358,6 +358,14 @@ def test_every_route_is_a_404_when_the_service_is_off(world):
         assert answer.status_code == 404, (method, url, answer.text)
 
 
+def test_an_unknown_organisation_is_a_404_as_a_hidden_one(world):
+    olga = world.as_("olga")
+    for org_id in ("nowhere", "org-1x"):
+        url = f"{PREFIX}/sandbox-policy/organizations/{org_id}"
+        assert olga.get(url).status_code == 404
+        assert olga.put(url, {"blocked": [], "if_version": 0}).status_code == 404
+
+
 def test_an_unknown_workspace_is_a_404(world):
     ada = world.as_("ada")
     assert ada.get(f"{PREFIX}/sandbox-policy/workspaces/nowhere").status_code == 404

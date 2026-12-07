@@ -10,6 +10,8 @@ import type {
   SandboxPolicyApi,
 } from '@/lib/agent-sessions/sandbox-policy';
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/toast', () => ({ toast }));
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
 vi.mock('next/navigation', () => ({
   useParams: () => ({ workspaceId: 'w1' }),
@@ -233,6 +235,26 @@ describe('Workspace settings › Sandbox policy', () => {
       blocked: [{ host: 'tracker.example.com', port: null }],
       if_version: 2,
     });
+  });
+
+  it('says that an answer was sent when the policy is not read again after it', async () => {
+    toast.mockClear();
+    const workspace = vi
+      .fn()
+      .mockResolvedValueOnce(ADMIN)
+      .mockRejectedValue(errorFromBody(503, { detail: { code: 'UNAVAILABLE', message: 'Try again' } }));
+    const api = fakeApi(ADMIN, { workspace });
+    mounted = await mount(WorkspaceSandboxPolicy, { workspaceId: 'w1', organizationId: 'o1', api });
+    await mounted.flush();
+    await mounted.click(buttonNamed(part(mounted, 'sandbox-policy-pending')!, 'Allow in this workspace'));
+    await mounted.flush();
+    expect(api.answer).toHaveBeenCalledTimes(1);
+    const titles = toast.mock.calls.map(([input]) => (input as { title: string }).title);
+    expect(titles).toContain('files.example.com:443: Allowed in this workspace');
+    expect(titles).toContain('The host is allowed, but the policy was not read again');
+    expect(titles).not.toContain('The answer was not sent');
+    // The request is answered: it leaves the pending list.
+    expect(mounted.host.textContent).toContain('No request waits for an answer.');
   });
 
   it('takes the approved host as is when nothing was edited', async () => {

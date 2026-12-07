@@ -38,7 +38,7 @@ def decide(data: dict) -> OcsfRecords.Decision:
     return classify(
         parse(json.dumps(data)),
         abi_identities={ABI},
-        sandbox_gone=lambda uid: uid == GONE,
+        stale_retry=lambda uid: uid == GONE,
     )
 
 
@@ -158,7 +158,7 @@ def test_abi_as_a_plain_mtls_client_is_a_user():
 
     def as_user(data: dict) -> OcsfRecords.Decision:
         return classify(
-            parse(json.dumps(data)), abi_identities=identities, sandbox_gone=bool
+            parse(json.dumps(data)), abi_identities=identities, stale_retry=bool
         )
 
     assert as_user(samples.api_call(ABI, admin=False)).dropped == ABI_IDENTITY
@@ -171,14 +171,14 @@ def test_abi_as_a_plain_mtls_client_is_a_user():
 
 def test_a_deleted_sandbox_s_stale_token_names_no_sandbox():
     """OpenShell 0.1.10 names no sandbox in these failures: they are dropped
-    when a sandbox that ABI had went a short time ago (F11), else kept."""
+    when a sandbox that ABI had went a short time ago, else kept."""
 
     def decided(data: dict, went: bool) -> OcsfRecords.Decision:
         return classify(
             parse(json.dumps(data)),
             abi_identities={ABI},
-            sandbox_gone=lambda uid: False,
-            sandbox_went=lambda: went,
+            # A sandbox that went, and accounts for more: only for "".
+            stale_retry=lambda uid: went and not uid,
         )
 
     stale = samples.stale_token_failure()

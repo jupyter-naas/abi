@@ -195,12 +195,55 @@ def canonical_container(container: str | None) -> str:
     return placement_of(container).container()
 
 
+def enclosing_placement(container: str) -> Placement | None:
+    """The organisation, workspace or project that ``container`` is, or is
+    in: its first steps of these kinds (``abi:nexus:workspace/W/x:y/Z`` is in
+    workspace ``W``). None for a container in none of them (the platform, a
+    service's own). ``InvalidContentError`` for a name that does not parse,
+    or the unresolved container."""
+    refused = InvalidContentError(f"Not a container: {container[:200]!r}")
+    if container == UNRESOLVED:
+        raise refused
+    try:
+        steps = parse_container(container)
+    except ValueError:
+        raise refused from None
+    leading: list[tuple[str, str]] = []
+    for step in steps:
+        kind = _STEPS.get((step.service, step.type))
+        if kind is None:
+            break
+        leading.append((kind, step.value))
+    if not leading:
+        return None
+    first = [kind for kind, _ in leading]
+    if first not in (
+        [ORGANIZATION],
+        [ORGANIZATION, WORKSPACE],
+        [WORKSPACE],
+        [ORGANIZATION, WORKSPACE, PROJECT],
+        [WORKSPACE, PROJECT],
+    ):
+        raise refused
+    values = dict(leading)
+    return Placement(
+        organization=values.get(ORGANIZATION, ""),
+        workspace=values.get(WORKSPACE, ""),
+        project=values.get(PROJECT, ""),
+    )
+
+
 def holds(container: str | None, placement: Placement) -> bool:
     """Whether a sandbox at ``placement`` is in ``container`` (None: any): an
     organisation holds its workspaces' sandboxes, a workspace its projects'."""
     if container is None:
         return True
-    where = placement_of(container)
+    return within(placement_of(container), placement)
+
+
+def within(where: Placement, placement: Placement) -> bool:
+    """Whether a sandbox at ``placement`` is in the organisation, workspace
+    or project ``where``."""
     if where.organization != placement.organization:
         return False
     if where.workspace and where.workspace != placement.workspace:
@@ -582,7 +625,11 @@ class DraftChunk:
     ``PolicyChunk``). ``host``, ``port``, ``protocol`` (``rest`` or ``tcp``)
     and ``access`` are those of its proposed rule (``rule_name``, for
     ``binaries``); ``binary`` is the process that tried. ``review_token``
-    goes back with an approval: never shown, never stored."""
+    goes back with an approval: never shown, never stored. ``too_wide``:
+    why the proposed rule asks for more than one connection of one process
+    (more than one endpoint, port or binary, addresses in ``allowed_ips``),
+    else empty. An approval adds the whole rule, and ABI checks one host,
+    one port and one binary: the floor refuses such a chunk."""
 
     id: str
     host: str
@@ -595,6 +642,7 @@ class DraftChunk:
     status: str = "pending"
     review_token: str = ""
     hit_count: int = 0
+    too_wide: str = ""
 
     def rule(self) -> dict[str, Any]:
         """The proposed rule, as an event and a record show it."""

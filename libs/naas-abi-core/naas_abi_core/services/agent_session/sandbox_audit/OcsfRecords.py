@@ -301,18 +301,18 @@ def classify(
     record: OcsfRecord,
     *,
     abi_identities: Collection[str],
-    sandbox_gone: Callable[[str], bool],
-    sandbox_went: Callable[[], bool] = lambda: False,
+    stale_retry: Callable[[str], bool] = lambda uid: False,
 ) -> Decision:
     """Keep the decisions: denied connections and requests, policy and
     setting changes, failed configurations, failed authentications, the
     gateway's authorization denials and the changes made through the gateway
     by another identity than ABI's (``abi_identities``: the subjects of ABI's
-    mTLS certificates, see ``is_abi``). ``sandbox_gone(uid)``: whether the
-    gateway no longer has that sandbox; ``sandbox_went()``: whether a sandbox
-    that ABI had went a short time ago (both asked only for a
-    ``stale_identity`` failure: OpenShell 0.1.10 names no sandbox in the
-    failures of a deleted sandbox's token, its principal is ``Unknown``)."""
+    mTLS certificates, see ``is_abi``). ``stale_retry(uid)``: whether a
+    ``stale_identity`` failure is one of the short retries of a sandbox that
+    ABI deleted (``uid``: the sandbox it names, or "" when it names none:
+    OpenShell 0.1.10 names no sandbox in the failures of a deleted sandbox's
+    token, its principal is ``Unknown``). Asked only for such a failure; it
+    counts the retry (see ``SandboxDirectory.stale_retry``)."""
     cls = record.class_uid
     if cls in (CLASS_NETWORK, CLASS_HTTP):
         if record.denied:
@@ -334,13 +334,13 @@ def classify(
         principal = record.principal
         if record.status_detail == STALE_IDENTITY:
             if principal.get("type") == "Sandbox" and record.sandbox_uid:
-                if sandbox_gone(record.sandbox_uid):
+                if stale_retry(record.sandbox_uid):
                     return _drop(DELETED_SANDBOX)
             elif (
                 _text(record.data.get("auth_protocol")) == SANDBOX_JWT
                 and not record.sandbox_uid
                 and not _text(principal.get("uid"))
-                and sandbox_went()
+                and stale_retry("")
             ):
                 return _drop(DELETED_SANDBOX)
         return _keep(AUTHENTICATION_FAILED)
