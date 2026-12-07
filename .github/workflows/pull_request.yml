@@ -105,6 +105,13 @@ jobs:
           # A test skipped for want of nats-server fails instead.
           ABI_REQUIRE_NATS_SERVER: '1'
         run: make test-work-nexus
+      - name: Run Workspace Tasks' retirement at start on SQLite and PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
+          # A PostgreSQL test skipped for want of the DSN fails instead.
+          NEXUS_TEST_REQUIRE_POSTGRES: '1'
+        run: make test-nexus-tasks-retirement
       - name: Run the event log and activity log on PostgreSQL
         env:
           UV_PYTHON: ${{ matrix.python-version }}

@@ -1,7 +1,8 @@
 """Workspace Tasks' tables are archived to object storage and dropped at start
 (``workspace_tasks_archive``), on SQLite and on PostgreSQL (``NEXUS_TEST_POSTGRES_DSN``,
 e.g. ``postgresql+asyncpg://user:pass@127.0.0.1:5432/db``; each test works in a schema of
-its own, dropped after).
+its own, dropped after; ``NEXUS_TEST_REQUIRE_POSTGRES=1``, as in CI, fails instead of
+skipping without it). ``make test-nexus-tasks-retirement`` runs it.
 
 The tables are made as the removed migrations (0059 to 0062) left them."""
 
@@ -32,7 +33,7 @@ from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecon
 )
 from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 POSTGRES_DSN = os.environ.get("NEXUS_TEST_POSTGRES_DSN")
@@ -225,6 +226,8 @@ async def database(request, tmp_path) -> AsyncIterator[Callable[[], AsyncEngine]
                 await engine.dispose()
         return
     if not POSTGRES_DSN:
+        if os.environ.get("NEXUS_TEST_REQUIRE_POSTGRES") == "1":
+            pytest.fail("NEXUS_TEST_REQUIRE_POSTGRES is set and NEXUS_TEST_POSTGRES_DSN is not")
         pytest.skip("Set NEXUS_TEST_POSTGRES_DSN to run the archive step on PostgreSQL")
     schema = f"nexus_tasks_{uuid.uuid4().hex[:8]}"
     admin = create_async_engine(POSTGRES_DSN)
@@ -454,3 +457,107 @@ async def test_the_engines_object_storage_takes_the_archive(filled, tmp_path: Pa
         [f"{t}.jsonl" for t in TABLES] + [MANIFEST]
     )
     assert len((folder / "tasks.jsonl").read_bytes().splitlines()) == 3
+
+
+def _statements(engine: AsyncEngine) -> list[str]:
+    """The SQL the engine sends from now on."""
+    sent: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def record(_conn, _cursor, statement, *_args) -> None:
+        sent.append(statement.strip().upper())
+
+    return sent
+
+
+async def test_a_commit_that_fails_after_the_server_committed_keeps_the_archive(
+    filled, monkeypatch, caplog
+) -> None:
+    """The connection is lost after the server committed: the tables are gone, and the
+    archive is the only copy of the rows. It stays."""
+    real = archive._commit
+
+    async def committed_then_lost(conn, transaction) -> None:
+        await real(conn, transaction)
+        raise ConnectionError("connection lost after the COMMIT")
+
+    monkeypatch.setattr(archive, "_commit", committed_then_lost)
+    storage = Storage()
+
+    outcome = await retire_workspace_tasks(filled, _given(storage), now=lambda: NOW)
+
+    assert outcome.error is None
+    assert (outcome.archive, outcome.rows, outcome.dropped) == (PREFIX, COUNTS, list(TABLES))
+    assert _task_tables(await _tables(filled)) == set()
+    assert {key for _, key in storage.objects} == {f"{t}.jsonl" for t in TABLES} | {MANIFEST}
+    assert any(
+        "connection lost" in r.getMessage() and PREFIX in r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+    )
+
+
+async def test_a_commit_that_fails_before_it_lands_keeps_the_rows_and_frees_the_tables(
+    database, monkeypatch
+) -> None:
+    """``database is locked`` at the COMMIT: the transaction is ended (no write lock is
+    kept), the tables and rows stay, the archive goes, and the next start works."""
+    engine, other = database(), database()
+    await _run(engine, SCHEMA + ROWS)
+    sent = _statements(engine)
+
+    async def locked(conn, transaction) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(archive, "_commit", locked)
+    storage = Storage()
+
+    outcome = await retire_workspace_tasks(engine, _given(storage), now=lambda: NOW)
+
+    assert outcome.error is not None and "database is locked" in outcome.error
+    assert _task_tables(await _tables(engine)) == set(TABLES)
+    for table, count in COUNTS.items():
+        assert await _count(engine, table) == count
+    assert storage.objects == {}
+    if engine.dialect.name == "sqlite":
+        # The step's transaction, ended after its DROPs.
+        last_drop = max(i for i, sql in enumerate(sent) if sql.startswith("DROP TABLE"))
+        assert "ROLLBACK" in sent[last_drop:]
+    # Another process writes at once: no transaction of the step holds the tables.
+    await asyncio.wait_for(_run(other, ["INSERT INTO workspaces (id) VALUES ('ws-3')"]), timeout=10)
+
+    monkeypatch.undo()
+    retried = await retire_workspace_tasks(engine, _given(Storage()), now=lambda: NOW)
+    assert retried.rows == COUNTS and retried.error is None
+
+
+async def test_when_a_failed_commit_cannot_be_checked_the_archive_stays(
+    filled, monkeypatch
+) -> None:
+    async def lost(conn, transaction) -> None:
+        raise ConnectionError("connection lost at the COMMIT")
+
+    async def unknown(engine, tables) -> None:
+        return None
+
+    monkeypatch.setattr(archive, "_commit", lost)
+    monkeypatch.setattr(archive, "_still_there", unknown)
+    storage = Storage()
+
+    outcome = await retire_workspace_tasks(filled, _given(storage), now=lambda: NOW)
+
+    assert outcome.error is not None and "connection lost" in outcome.error
+    assert outcome.archive == PREFIX
+    assert (PREFIX, MANIFEST) in storage.objects
+
+
+def test_an_incomplete_archive_loses_its_manifest_first() -> None:
+    deleted: list[str] = []
+
+    class Recording(Storage):
+        def delete_object(self, prefix: str, key: str) -> None:
+            deleted.append(key)
+
+    archive._delete(_given(Recording()), PREFIX, ["tasks.jsonl", "task_settings.jsonl", MANIFEST])
+
+    assert deleted == [MANIFEST, "task_settings.jsonl", "tasks.jsonl"]

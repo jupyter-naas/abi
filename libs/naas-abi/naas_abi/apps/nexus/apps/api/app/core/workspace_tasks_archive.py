@@ -18,8 +18,12 @@ No row is lost. The read, the archive, the check and the drop are one transactio
 holds the tables: on PostgreSQL an advisory lock (a second start waits, then finds no
 table) and ``LOCK TABLE ... IN ACCESS EXCLUSIVE MODE``; on SQLite ``BEGIN IMMEDIATE``.
 When the archive or its check fails, the transaction rolls back and the tables stay, a
-warning names the error, what was written of the archive is deleted, and the API starts;
-the next start tries again.
+warning names the error, what was written of the archive is deleted (the manifest first),
+and the API starts; the next start tries again.
+
+When the COMMIT itself fails, the database may have dropped the tables all the same (a
+connection lost after the server committed). The archive is deleted only when a new
+connection finds every table still there; otherwise it stays, and the warning names it.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ from decimal import Decimal
 from typing import Any, Protocol
 
 from sqlalchemy import Date, DateTime, Time, inspect, text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncTransaction
 
 _log = logging.getLogger(__name__)
 
@@ -216,8 +220,25 @@ async def _archive_and_drop(
     outcome.dropped = present
 
 
-async def _postgresql(conn: AsyncConnection, step: Callable[[AsyncConnection], Any]) -> None:
-    async with conn.begin():
+@dataclass
+class _Commit:
+    # Set just before the COMMIT is sent: after it, the tables may be gone.
+    sent: bool = False
+
+
+async def _commit(conn: AsyncConnection, transaction: AsyncTransaction | None) -> None:
+    """Sends the COMMIT: the transaction's (PostgreSQL), or the statement (SQLite)."""
+    if transaction is not None:
+        await transaction.commit()
+    else:
+        await conn.exec_driver_sql("COMMIT")
+
+
+async def _postgresql(
+    conn: AsyncConnection, step: Callable[[AsyncConnection], Any], commit: _Commit
+) -> None:
+    transaction = await conn.begin()
+    try:
         # A second start waits here, then finds no table.
         await conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _ADVISORY_LOCK})
         present = await _present(conn)
@@ -225,9 +246,16 @@ async def _postgresql(conn: AsyncConnection, step: Callable[[AsyncConnection], A
             names = ", ".join(f'"{table}"' for table in present)
             await conn.execute(text(f"LOCK TABLE {names} IN ACCESS EXCLUSIVE MODE"))
         await step(conn)
+    except BaseException:
+        await transaction.rollback()
+        raise
+    commit.sent = True
+    await _commit(conn, transaction)
 
 
-async def _sqlite(conn: AsyncConnection, step: Callable[[AsyncConnection], Any]) -> None:
+async def _sqlite(
+    conn: AsyncConnection, step: Callable[[AsyncConnection], Any], commit: _Commit
+) -> None:
     # The driver's own transactions off: this one is ``BEGIN IMMEDIATE`` (the write lock
     # first), so a second start waits for it, then finds no table.
     conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
@@ -238,14 +266,40 @@ async def _sqlite(conn: AsyncConnection, step: Callable[[AsyncConnection], Any])
     except BaseException:
         await conn.exec_driver_sql("ROLLBACK")
         raise
-    await conn.exec_driver_sql("COMMIT")
+    commit.sent = True
+    try:
+        await _commit(conn, None)
+    except BaseException:
+        # A COMMIT that failed (``database is locked``) leaves the transaction open on
+        # this AUTOCOMMIT connection, and with it the write lock: end it.
+        try:
+            await conn.exec_driver_sql("ROLLBACK")
+        except Exception:  # noqa: BLE001 - no transaction left: the COMMIT went through
+            pass
+        raise
+
+
+async def _still_there(engine: AsyncEngine, tables: list[str]) -> bool | None:
+    """After a failed COMMIT: True when every table is still there (rolled back), False
+    when none is (committed), None when a new connection cannot tell."""
+    try:
+        async with engine.connect() as conn:
+            present = set(await _present(conn))
+    except Exception:  # noqa: BLE001 - unknown: the archive stays
+        return None
+    if all(table in present for table in tables):
+        return True
+    if not any(table in present for table in tables):
+        return False
+    return None
 
 
 def _delete(storage: Callable[[], ArchiveStorage | None], prefix: str, keys: list[str]) -> None:
+    """The manifest first (written last): a folder with a manifest is a whole archive."""
     store = storage()
     if store is None:
         return
-    for key in keys:
+    for key in reversed(keys):
         try:
             store.delete_object(prefix, key)
         except Exception:  # noqa: BLE001 - an incomplete archive has no manifest
@@ -264,6 +318,7 @@ async def retire_workspace_tasks(
     for when there are rows."""
     outcome = Outcome()
     written: list[str] = []
+    commit = _Commit()
 
     async def step(conn: AsyncConnection) -> None:
         await _archive_and_drop(conn, storage, now, outcome, written)
@@ -271,11 +326,13 @@ async def retire_workspace_tasks(
     try:
         async with engine.connect() as conn:
             if engine.dialect.name == "sqlite":
-                await _sqlite(conn, step)
+                await _sqlite(conn, step, commit)
             else:
-                await _postgresql(conn, step)
+                await _postgresql(conn, step, commit)
     except Exception as exc:  # noqa: BLE001 - the API starts; the next start tries again
         error = f"{type(exc).__name__}: {exc}"
+        if commit.sent:
+            return await _after_failed_commit(engine, storage, outcome, written, error)
         if outcome.archive and written:
             await asyncio.to_thread(_delete, storage, outcome.archive, written)
         _log.warning(
@@ -298,6 +355,42 @@ async def retire_workspace_tasks(
             ", ".join(outcome.dropped),
         )
     return outcome
+
+
+async def _after_failed_commit(
+    engine: AsyncEngine,
+    storage: Callable[[], ArchiveStorage | None],
+    outcome: Outcome,
+    written: list[str],
+    error: str,
+) -> Outcome:
+    """The COMMIT failed: the tables may be dropped all the same. The archive is the only
+    copy of the rows then, so it is deleted only when every table is still there."""
+    there = await _still_there(engine, outcome.dropped)
+    if there is False:
+        _log.warning(
+            "Workspace Tasks retired, though the COMMIT reported an error (%s): the tables "
+            "are dropped%s",
+            error,
+            f"; their rows are archived to {outcome.archive}" if outcome.archive else "",
+        )
+        return outcome
+    if there is True:
+        if outcome.archive and written:
+            await asyncio.to_thread(_delete, storage, outcome.archive, written)
+        _log.warning(
+            "Workspace Tasks' tables were not archived and stay as they are (the COMMIT "
+            "failed: %s). The next start tries again.",
+            error,
+        )
+        return Outcome(error=error)
+    _log.warning(
+        "Workspace Tasks: the COMMIT failed (%s) and whether the tables were dropped is "
+        "not known.%s The next start archives what is left again.",
+        error,
+        f" The archive stays at {outcome.archive}." if outcome.archive else "",
+    )
+    return Outcome(error=error, archive=outcome.archive, rows=outcome.rows)
 
 
 __all__ = [

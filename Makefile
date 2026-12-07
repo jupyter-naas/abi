@@ -422,6 +422,13 @@ test-work-nexus:
 
 .PHONY: test-work-nexus
 
+# Workspace Tasks' retirement at start: its tables archived then dropped (on SQLite, and on
+# PostgreSQL when NEXUS_TEST_POSTGRES_DSN is set), its IAM actions stripped from policies
+test-nexus-tasks-retirement:
+	@ uv run python -m pytest -c libs/naas-abi/naas_abi/apps/nexus/apps/api/pyproject.toml --import-mode=importlib libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/workspace_tasks_archive_test.py libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/retired_actions_test.py -q
+
+.PHONY: test-nexus-tasks-retirement
+
 # Event log and activity log adapters, on PostgreSQL when the DSNs are set
 test-event-core:
 	@ uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml --import-mode=importlib libs/naas-abi-core/naas_abi_core/services/event libs/naas-abi-core/naas_abi_core/services/activity_log libs/naas-abi-core/naas_abi_core/engine/engine_configuration/EngineConfiguration_EventService_test.py libs/naas-abi-core/naas_abi_core/engine/engine_configuration/EngineConfiguration_ActivityLogService_test.py -q
