@@ -526,6 +526,11 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
 }
 
 
+class EventWriteUnknown(TimeoutError):
+    """An event write that started on the runner's loop and did not end in
+    time: it may still end (the caller does not write it again)."""
+
+
 class StoreConflict(Exception):
     """A compare-and-set write lost: a session at another version, or an event
     ``seq`` that is stored already or does not follow the newest one."""

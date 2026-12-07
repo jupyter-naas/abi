@@ -675,10 +675,14 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    **The stop** (`stop_runner`): the watchers get the stop signal
    (`signal`), the engine waits for their threads 5 s in all (`join`: also
    the followers that a scan ended), and then the runner stops (it
-   interrupts the turns). The loop still runs during the wait, so a
-   watcher's event write ends; it waits `ACCESS_NOTE_SECONDS` (10 s) at most
-   for the loop (`note_event`'s `timeout`: a write that did not start by
-   then never happens). A follower stops between two chunks. Every thread
+   interrupts the turns). So **a stop interrupts the turns up to
+   `stop_seconds` (5 s) later**. The loop still runs during the wait, so a
+   watcher's event write can end. A write waits `ACCESS_NOTE_SECONDS` (10 s)
+   for the loop to start it (`note_event`'s `timeout`: a write that did not
+   start by then never happens), and one that started gets 10 s more (20 s
+   in all; then `EventWriteUnknown`). A watcher still in a write after the
+   5 s wait ends it on its own: the runner's stop does not wait for it. A
+   follower stops between two chunks. Every thread
    starts under the followers' lock, so a stop never meets one that is not
    started. A scan checks the signal under that lock before it starts
    followers, and again before it closes requests; each `start` has its own
@@ -696,17 +700,22 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    for the answer, and the sandbox gets one answer. Under the lock: only the
    record's changes and the sandbox's answers. The session's event, the
    inbox item and the activity log come after it: they wait for the loop
-   or for IAM, and they need no lock (one follower for each sandbox, and the
-   record's version stops a second announce; an item that opens after its
-   request was answered is closed again). The lock is never taken on the
+   or for IAM. **One event**: under the lock, a reader marks a pending
+   request `announced` before it writes the event, so a second reader of
+   the same chunk (an old follower, a follower after a restart) writes
+   none, and no record is written outside the lock. A write that fails
+   clears the mark (under the lock) and the next read writes the event; a
+   write that started and did not end in time keeps it. An item that opens
+   after its request was answered is closed again. The lock is never taken on the
    runner's loop thread.
 3. **The floor first.** A host that the organisation, the workspace or the
    project blocks, a host outside the organisation's non-empty boundary, an
    address (not a host name), `access_requests: false` in the organisation,
    or a process that a policy cannot name (no binary and none in the
-   proposed rule, which would make a rule for any process; a binary path
-   that is not absolute or longer than 1024 characters): ABI rejects the
-   chunk at once (`RejectDraftChunk` with the
+   proposed rule, which would make a rule for any process; a glob such as
+   `/**` or `/usr/bin/*`, as an access request names one process; a binary
+   path that is not absolute or longer than 1024 characters): ABI rejects
+   the chunk at once (`RejectDraftChunk` with the
    reason), the request is `refused` (`decided_by: engine`), the activity
    log gets `sandbox_access.refused`, and **nothing is shown**: no event, no
    item. The floor is checked each time a request that is not shown yet is
@@ -1752,9 +1761,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   checked again before a late announce; a backend error before and after
   something changed, and with no clear outcome after the sandbox took the
   answer; a long binary path kept for the rule; a process a policy cannot
-  name refused (too long, none, relative); a grant with no binary left out;
-  an answer that does not wait for the inbox; an event not written in time
-  not written later; the watchers (a live sandbox followed, a dropped
+  name refused (too long, none, relative, a glob, any) and a rule glob with
+  no binary; a grant with no binary left out; an answer that does not wait
+  for the inbox; an announce that never writes a record an answer holds; a
+  second reader that writes no second event; an event not written, then
+  written by the next read; an event not written in time not written later; the watchers (a live sandbox followed, a dropped
   watch read again, a follower started again when its sandbox comes back
   and not before, no follower after a stop, no close after a stop, starts
   and stops in a loop, a stop that waits once for all, a stop, the count
