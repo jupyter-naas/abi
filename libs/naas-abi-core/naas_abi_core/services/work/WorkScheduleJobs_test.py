@@ -36,6 +36,7 @@ from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_
 from naas_abi_core.services.work.schedules.domain.models import ScheduleJob
 from naas_abi_core.services.work.WorkPorts import NewProject, NewSchedule
 from naas_abi_core.services.work.WorkScheduleJobs import (
+    BUSY,
     NOT_SERVED,
     WORK_JOBS_OWNER,
     WorkScheduleJobs,
@@ -76,13 +77,17 @@ def test_the_job_ticks_each_minute_once_at_a_time():
     assert WORK_JOBS_OWNER == "naas_abi_core.work"
 
 
-def test_the_job_is_due_at_the_nearest_minute():
-    assert due_minute(datetime(2027, 3, 1, 8, 59, 59, 800000, tzinfo=UTC)) == datetime(
-        2027, 3, 1, 9, 0, tzinfo=UTC
-    )
-    assert due_minute(datetime(2027, 3, 1, 9, 0, 12, tzinfo=UTC)) == datetime(
-        2027, 3, 1, 9, 0, tzinfo=UTC
-    )
+def test_the_job_is_due_at_its_minute_never_a_later_one():
+    def at(minute: int, second: int, micro: int = 0) -> datetime:
+        return datetime(2027, 3, 1, 8, minute, second, micro, tzinfo=UTC)
+
+    # A clock a little behind the broker's.
+    assert due_minute(at(59, 59, 800000)) == datetime(2027, 3, 1, 9, 0, tzinfo=UTC)
+    assert due_minute(at(59, 56)) == datetime(2027, 3, 1, 9, 0, tzinfo=UTC)
+    # A run that starts late keeps its minute.
+    assert due_minute(at(0, 12)) == at(0, 0)
+    assert due_minute(at(0, 45)) == at(0, 0)
+    assert due_minute(at(0, 54)) == at(0, 0)
 
 
 class _Service:
@@ -114,9 +119,17 @@ def test_a_run_says_what_its_tick_did():
     service = _Service(Ticked(fired=2, failed=1, removed=0))
     result = WorkScheduleJobs(service).schedules(ctx)  # type: ignore[arg-type]
 
-    assert result == {"fired": 2, "failed": 1, "removed": 0, "owners_checked": 0}
+    assert result == {"fired": 2, "failed": 1, "removed": 0, "owners_checking": False}
     assert ctx.skipped is None
     assert service.asked[0] is not None and service.asked[0].second == 0
+
+
+def test_a_run_while_another_tick_still_runs_is_skipped():
+    ctx = context()
+    jobs = WorkScheduleJobs(_Service(Ticked(busy=True)))  # type: ignore[arg-type]
+
+    assert jobs.schedules(ctx) == {}
+    assert ctx.skipped == BUSY
 
 
 @pytest.fixture

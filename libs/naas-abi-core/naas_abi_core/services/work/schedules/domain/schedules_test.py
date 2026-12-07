@@ -1531,6 +1531,21 @@ async def test_syncing_the_jobs_puts_right_what_a_stop_left(fired, jobs, reposit
     assert await fired.sync_jobs() == 0
 
 
+async def test_a_sync_of_its_own_jobs_only_leaves_the_other_jobs_alone(fired, jobs):
+    """The work host reads the jobs once for every workspace, and removes the jobs of schedules gone everywhere
+    itself: a workspace's sync then touches only the jobs of its own schedules."""
+    kept = await fired.create(TEMPLATE, "@daily", "UTC")
+    await jobs.remove(kept.id)
+    await jobs.register(ScheduleJob(404, "@daily", "UTC"))
+    read_once = await jobs.jobs()
+
+    assert await fired.sync_jobs(read_once, others=False) == 1
+    assert await jobs.jobs() == [
+        ScheduleJob(kept.id, "@daily", "UTC"),
+        ScheduleJob(404, "@daily", "UTC"),
+    ]
+
+
 async def test_a_fire_runs_its_schedule_once_for_its_latest_due_time(
     fired, tasks, clock
 ):

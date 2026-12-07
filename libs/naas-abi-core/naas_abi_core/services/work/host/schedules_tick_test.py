@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from naas_abi_core.services.work.host.composition import WorkspaceWork
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
@@ -370,6 +371,130 @@ def test_at_the_lease_start_the_due_index_is_put_right(
     again_host.start()
     try:
         wait_for(lambda: again_host.serving)
-        assert [job.schedule_id for job in again_host.run(jobs.jobs)] == [schedule]
+        # Put right once it serves, in its adoption's task.
+        wait_for(
+            lambda: [job.schedule_id for job in again_host.run(jobs.jobs)] == [schedule]
+        )
     finally:
         again_host.stop()
+
+
+def test_the_lease_start_sync_keeps_other_workspaces_entries_and_puts_right_a_workspace_composed_late(
+    work_store, object_storage, clock, monkeypatch
+):
+    """The platform's sync reads the index once: an entry is removed only when its schedule is gone everywhere. A
+    workspace whose adoption failed is put right when a call composes it."""
+    service, host = serve(work_store, object_storage, clock)
+    host.start()
+    wait_for(lambda: host.serving)
+    ours = hourly(service, service.create_project(WS, NewProject("web")).id)
+    theirs = hourly(service, service.create_project("ws-2", NewProject("api")).id)
+    host.run(lambda: DocumentScheduleJobs(host._store, "ws-2").remove(theirs))
+    host.stop()
+
+    failed: list[str] = []
+    adopt = WorkspaceWork.adopt
+
+    async def adopt_once(self: WorkspaceWork) -> None:
+        if self.workspace == "ws-2" and not failed:
+            failed.append(self.workspace)
+            raise ConnectionError("the store did not answer")
+        await adopt(self)
+
+    monkeypatch.setattr(WorkspaceWork, "adopt", adopt_once)
+    again, again_host = serve(work_store, object_storage, clock)
+    again_host.start()
+    jobs = DocumentScheduleJobs(again_host._store, WS)
+    try:
+        wait_for(lambda: again_host.serving)
+        again_host.run_settled()
+        wait_for(lambda: again_host.run(jobs.jobs) != [])
+        time.sleep(0.2)
+        # ws-2 was not adopted: its schedule has no entry yet, and ours is kept.
+        assert failed == ["ws-2"]
+        assert [j.schedule_id for j in again_host.run(jobs.jobs)] == [ours]
+        again.list_schedules("ws-2")  # composes ws-2: its sync follows
+        again_host.run_settled()
+        assert [j.schedule_id for j in again_host.run(jobs.jobs)] == sorted(
+            [ours, theirs]
+        )
+    finally:
+        again_host.stop()
+
+
+class _Owners:
+    """`OwnerAccess` of a test: an owner works on every project but those in `lost`. While `broken`, a check of a
+    project in `lost` waits for `gate` (10 s at most), then raises."""
+
+    def __init__(self) -> None:
+        self.lost: set[int] = set()
+        self.broken = False
+        self.gate = threading.Event()
+
+    async def works_on(self, principal_id: str, project_id: int) -> bool:
+        if project_id not in self.lost:
+            return True
+        if self.broken:
+            await asyncio.to_thread(self.gate.wait, 10)
+            raise ConnectionError("IAM did not answer")
+        return False
+
+
+def test_a_check_of_the_owners_that_fails_never_holds_the_fires_back_nor_runs_at_each_tick(
+    work_store, object_storage, clock
+):
+    owners, revision = _Owners(), [1]
+    host = WorkHost(
+        work_store,
+        object_storage,
+        lease_seconds=1.0,
+        clock=clock,
+        tick_seconds=None,
+        owners=owners,
+        revision=lambda: revision[0],
+    )
+    service = WorkService(host, InMemoryHistory())
+    host.start()
+    wait_for(lambda: host.serving)
+    try:
+        lost = service.create_project(WS, NewProject("lost"))
+        web = service.create_project(WS, NewProject("web"))
+        paused = hourly(service, lost.id)
+        service.hand_over_schedule(paused, "user-1")
+        digest = service.create_schedule(
+            web.id, NewSchedule("Digest", "0 * * * *", "UTC")
+        ).id
+        owners.lost.add(lost.id)
+        host.run_tick()
+        host.run_settled()
+        clock.at(NINE + timedelta(seconds=5))
+        host.run_tick()  # its owner lost the project: paused
+        host.run_settled()
+        assert service.get_schedule(paused).paused_reason is not None
+        scans = host.owner_scans
+
+        # IAM changed, and the check of that owner hangs, then raises: the due schedule fires all the same.
+        owners.broken = True
+        revision[0] += 1
+        close(service, made(service, "Digest")[0])
+        clock.at(NINE + timedelta(hours=1, seconds=5))
+        began = time.monotonic()
+        ticked = host.run_tick()
+        assert time.monotonic() - began < 8.0
+        assert ticked.fired == 1 and ticked.owners_checking
+        assert len(made(service, "Digest")) == 2
+        owners.gate.set()
+        host.run_settled()
+        assert host.owner_scans == scans + 1
+
+        # The same revision: the failed check is tried again on the clock, not at each tick.
+        close(service, made(service, "Digest")[1])
+        clock.at(NINE + timedelta(hours=2, seconds=5))
+        ticked = host.run_tick()
+        assert ticked.fired == 1 and not ticked.owners_checking
+        assert host.owner_scans == scans + 1
+        assert len(made(service, "Digest")) == 3
+        assert service.get_schedule(digest).last_run is not None
+    finally:
+        owners.gate.set()
+        host.stop()

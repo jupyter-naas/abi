@@ -24,12 +24,16 @@ WORK_JOBS_OWNER = "naas_abi_core.work"
 NOT_SERVED = (
     "this engine does not hold the work lease: the one that does fires the schedules"
 )
+BUSY = "another tick of the schedules still runs"
+# A clock this far behind the broker's still names the minute the trigger was due at.
+CLOCK_SKEW = timedelta(seconds=5)
 
 
 def due_minute(now: datetime) -> datetime:
-    """The minute a tick was due at: the trigger fires at second 0, so the nearest minute, also on a clock a little
-    behind the broker's."""
-    return (now + timedelta(seconds=30)).replace(second=0, microsecond=0)
+    """The minute a tick was due at: the trigger fires at second 0, so the minute now is in, or the next one on a
+    clock a few seconds behind the broker's (`CLOCK_SKEW`). Never a later minute: a run that starts late (a busy host,
+    a retry, a run by hand) makes no task before its due time."""
+    return (now + CLOCK_SKEW).replace(second=0, microsecond=0)
 
 
 class WorkScheduleJobs(JobsMixin):
@@ -51,6 +55,9 @@ class WorkScheduleJobs(JobsMixin):
         if ticked is None:
             ctx.skip(NOT_SERVED)
             return {}
+        if ticked.busy:
+            ctx.skip(BUSY)
+            return {}
         if ticked.fired or ticked.failed or ticked.removed:
             ctx.log(
                 f"Fired {ticked.fired} schedules, {ticked.failed} failed, "
@@ -60,5 +67,5 @@ class WorkScheduleJobs(JobsMixin):
             "fired": ticked.fired,
             "failed": ticked.failed,
             "removed": ticked.removed,
-            "owners_checked": ticked.owners_checked,
+            "owners_checking": ticked.owners_checking,
         }

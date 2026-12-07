@@ -268,20 +268,28 @@ class WorkService(ServiceBase):
             authorizer, self._new_task_name, frozenset(SERVICE_ACCOUNTS)
         )
 
+    def _owners_in(self, workspace: str) -> IAMOwnerAccess | None:
+        owners = self.owner_access()
+        return None if owners is None else owners.in_workspace(workspace)
+
     def _revision(self) -> Callable[[], int] | None:
         """IAM's authorization revision, read in process: what tells the tick that sharing changed."""
         iam = self._iam()
         return getattr(iam, "authorization_revision", None) if iam is not None else None
 
-    def _new_task_name(self, project_id: int) -> str | None:
-        """`.../work:project/P/work:task/-`, the name a task's create is checked on; None for a project IAM does not
-        know."""
-        iam = self._iam()
-        container = (
-            iam.container(SERVICE, PROJECT, str(project_id))
-            if iam is not None
-            else None
-        )
+    def _new_task_name(self, project_id: int, workspace_id: str | None) -> str | None:
+        """`.../work:project/P/work:task/-`, the name a task's create is checked on, with the project's name as the
+        caller's checks build it (`_project_name`). None for a project IAM does not know, when the workspace is not
+        known either."""
+        if workspace_id is not None:
+            container: str | None = self._project_name(project_id, workspace_id)
+        else:
+            iam = self._iam()
+            container = (
+                iam.container(SERVICE, PROJECT, str(project_id))
+                if iam is not None
+                else None
+            )
         if container is None:
             return None
         return resource_name(SERVICE, TASK, NEW_ID, container=container)
@@ -1089,15 +1097,23 @@ class WorkService(ServiceBase):
                 lambda: self._new_schedule_name(target, workspace),
                 f"No project {target}",
             )
+        moved_to = target if target is not None and target != project else None
+        owners = self._owners_in(workspace) if moved_to is not None else None
+
+        async def change(work: WorkspaceWork) -> schedule_models.Schedule:
+            if owners is not None and moved_to is not None:
+                owner = (await work.schedules.schedule(schedule_id)).owner_id
+                if owner is not None and not await owners.works_on(owner, moved_to):
+                    raise WorkInvalid(
+                        f"{owner} does not work on project {moved_to}: a schedule's runs make tasks that are its "
+                        "owner's, so hand it over first to someone who creates tasks there (work:CreateTask)."
+                    )
+            return await work.schedules.edit(
+                schedule_id, edits, version=version, project_id=project
+            )
+
         updated = self._stored(
-            lambda: self._schedule_in(
-                workspace,
-                project,
-                schedule_id,
-                lambda work: work.schedules.edit(
-                    schedule_id, edits, version=version, project_id=project
-                ),
-            ),
+            lambda: self._schedule_in(workspace, project, schedule_id, change),
             lambda: self._schedule_version(workspace, schedule_id),
         )
         self._record(
@@ -1130,7 +1146,7 @@ class WorkService(ServiceBase):
         owner_id = owner_id.strip()
         if not owner_id:
             raise WorkInvalid("Name the person to hand the schedule over to.")
-        owners = self.owner_access()
+        owners = self._owners_in(workspace)
         if owners is not None and not owners.works_on_now(owner_id, project):
             raise WorkInvalid(
                 f"{owner_id} does not work on project {project}: a schedule's runs make tasks that are its owner's, "

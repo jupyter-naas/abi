@@ -322,14 +322,16 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   removes the entry (by CAS) when the schedule is gone or paused. A fire that raises keeps its entry due, so the next
   tick tries again; it is logged with the schedule id, and the other schedules still fire (8 at a time). A schedule
   whose next due time cannot be read (a zone the machine's data lost) is checked again after an hour. One tick at a
-  time in a process: a tick while one runs does nothing.
+  time in a process: a tick while one runs does nothing (`Ticked.busy`; the job's run ends SKIPPED).
 - **Where it runs.** Only in the process that holds the work lease, and on the host's own event loop: the schedules'
   locks (`asyncio.Lock`) belong to that loop. A tick asked from another thread (`WorkHost.run_tick`, through
   `WorkService.tick_schedules`) runs there with `run_coroutine_threadsafe`. In NATS mode with jobs
   (`nats.jobs.enabled`), the kernel job `work_schedules` (`WorkScheduleJobs`, owner id `naas_abi_core.work`,
   `Cron("0 * * * * *", time_zone="UTC")`, `skip_if_running`, `max_concurrency` 2, a timeout of 4 minutes) asks for it:
   `Engine.job_owners` hosts it when the engine owns the work service, and it runs as the engine. In an engine without
-  the work lease its run ends SKIPPED (`ctx.skip`). Without NATS (or without jobs), the work lease holder's own loop
+  the work lease its run ends SKIPPED (`ctx.skip`). A run is due at the minute its clock is in (`due_minute`), or the
+  next one when its clock is at most 5 s before it: a run that starts late makes no task before its due time. Without
+  NATS (or without jobs), the work lease holder's own loop
   ticks each minute, next to the sweeps (`WorkService.start(ticks_schedules=True)`, `Engine.__start_work`). The tasks
   a fire makes belong to each schedule's owner.
 - **The due index** (`DocumentScheduleJobs`, the `schedules.ScheduleJobs` adapter): `schedule_jobs/<schedule>` in the
@@ -338,16 +340,26 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   due time from the stored schedule and its cursor. `remove` deletes it (a missing entry does nothing); `jobs()` lists
   every entry of the platform, by schedule id. A `register` during a tick wins: the tick's CAS fails and the entry
   stays due now. An entry belongs to one workspace: a schedule moves only within its workspace.
-- **`sync_jobs`** puts the index right: at the work lease start, after the adoption, for each workspace that has
-  projects (a stop between a schedule's save and its entry). Each run reads every entry of the platform and, for an
-  entry whose schedule its workspace does not have, reads the schedule by id.
+- **`sync_jobs`** puts the index right (a stop between a schedule's save and its entry): once the host serves after
+  its adoption, in the adoption's task, so the calls do not wait for it. The host reads every entry of the platform
+  once, gives that list to each adopted workspace's `Schedules.sync_jobs(jobs, others=False)` (it registers and
+  removes the entries of its own schedules only), then reads the numbers of every schedule on the platform once
+  (`schedule_numbers`) and removes the entries whose schedule is gone everywhere. A workspace whose adoption failed
+  is put right when a call composes it. A call during the sync is safe: the tick fires what the stored schedule says,
+  and drops the entry of a schedule gone or paused. `Schedules.sync_jobs()` alone (one workspace) reads by id only
+  the entries whose schedule is not in its own list.
 - **The owner check** (`IAMOwnerAccess`): a schedule's owner works on its project while they hold `work:CreateTask`
   there, asked of IAM's authorizer with a `CallContext` built for the owner (`IAuthorizer.check`). A fire of a
-  schedule whose owner lost it pauses it with the reason (`paused_reason` "owner lost"); the tick checks the schedules
-  paused so (a find on the indexed `paused_reason`) when IAM's authorization revision (`authorization_revision()`)
-  moved since the last check, and drops the reason when the owner is back: the schedule stays paused until a person
-  resumes it. When IAM gives no revision (it raises, or there is none), they are checked each 10 minutes. Capping
-  `service:work` below `write` denies `CreateTask` too: the workspace's schedules pause at their next fire.
+  schedule whose owner lost it pauses it with the reason (`paused_reason` "owner lost"); after its fires, the tick
+  starts a check of the schedules paused so (a find on the indexed `paused_reason`) in a task of its own, when IAM's
+  authorization revision (`authorization_revision()`) moved since the last check, and drops the reason when the owner
+  is back: the schedule stays paused until a person resumes it. The fires never wait for that check; it has 2 minutes
+  at most, and one check at a time runs. When IAM gives no revision (it raises, or there is none), or a check of the
+  last scan failed or ran out of time, the scan runs again each 10 minutes, not at each tick. The project's name is
+  built as the caller's checks build it (`_project_name`): a project that IAM has no container for is named under
+  its workspace (`IAMOwnerAccess.in_workspace`). A hand over and a move check the owner on the project they go to: a
+  move to a project where the owner can't create tasks is `WorkInvalid`. Capping `service:work` below `write`
+  denies `CreateTask` too: the workspace's schedules pause at their next fire.
 - **Limit of the owner check.** IAM decides with what it stores: the owner's policies, its groups and the workspace's
   roles. A right that comes only from groups a live sign-in brings (an identity provider's groups in the call's
   `Principal.groups`) is not seen: such an owner does not work on the project, and their schedules pause. The owner
@@ -513,7 +525,7 @@ ids count per project.
 - **Jobs.** A schedule's job is registered after the schedule is saved, and removed when it is paused or deleted,
   from the schedule as stored then, while changes are held. `Schedules.sync_jobs` puts right what a stop between the
   two left, and drops the reason of a schedule paused for its owner once the owner is back (a paused schedule has no
-  job to fire it): the host runs it at the work lease start, and the tick does its owner part when IAM changes (see
+  job to fire it): the host runs it at the work lease start, and the tick starts its owner part when IAM changes (see
   "Schedules on jobs").
 - **Sweep rule** of the document adapter: `DocumentScheduleRepository.sweep` (the copy a stopped move left, and bytes
   no schedule names).
@@ -734,10 +746,12 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`.
 - Schedules: `host/schedules_tick_test.py` (the tick: one task per due time, the same due time again, "skipped: #N
   still open", a new task once closed; the loop without NATS; no fire without the work lease, and after a handover;
-  a fire during a move; a tick from another event loop's thread; `sync_jobs` at the lease start),
+  a fire during a move; a tick from another event loop's thread; `sync_jobs` at the lease start, other workspaces'
+  entries and a workspace composed late; an owner check that hangs and fails while the due schedules fire),
   `WorkScheduleJobs_test.py` (the kernel job on a real `nats-server` and the engine's job host),
   `WorkService_schedules_test.py` (IAM: each operation without its action, ids of another workspace, a move, a hand
-  over, the `service:work` cap at `read`, an owner who loses and gets back `work:CreateTask`),
+  over, the owner on a move's target project, a project IAM has no container for, the `service:work` cap at `read`,
+  an owner who loses and gets back `work:CreateTask`),
   `host/schedules_change_events_test.py`, and the adapters' contracts (`document_schedule_jobs_test.py`,
   `iam_owner_access_test.py`).
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and

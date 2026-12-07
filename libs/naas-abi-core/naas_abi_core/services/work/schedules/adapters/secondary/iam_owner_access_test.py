@@ -29,7 +29,7 @@ def h() -> IAMHarness:
 
 
 def new_task(h: IAMHarness):
-    def name(project_id: int) -> str | None:
+    def name(project_id: int, workspace: str | None) -> str | None:
         container = h.iam.container(SERVICE, "project", str(project_id))
         return (
             None

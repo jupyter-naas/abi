@@ -34,18 +34,27 @@ def owner_principal(principal_id: str, service_accounts: frozenset[str]) -> Prin
 
 class IAMOwnerAccess:
     """`works_on(principal, project)`: the principal holds `work:CreateTask` on a new task of the project.
-    `new_task(project_id)` gives that name (`.../work:project/P/work:task/-`), or None for a project IAM does not know:
-    no one works on it."""
+    `new_task(project_id, workspace)` gives that name (`.../work:project/P/work:task/-`), as the caller's own checks name
+    it in the workspace (`in_workspace`), or None for a project it can't name: no one works on it."""
 
     def __init__(
         self,
         authorizer: IAuthorizer,
-        new_task: Callable[[int], str | None],
+        new_task: Callable[[int, str | None], str | None],
         service_accounts: frozenset[str] = frozenset(),
+        workspace: str | None = None,
     ) -> None:
         self._authorizer = authorizer
         self._new_task = new_task
         self._service_accounts = service_accounts
+        self._workspace = workspace
+
+    def in_workspace(self, workspace: str) -> IAMOwnerAccess:
+        """The same check for the projects of `workspace`: a project IAM has no container for is named under the
+        workspace, as the caller's checks name it."""
+        return IAMOwnerAccess(
+            self._authorizer, self._new_task, self._service_accounts, workspace
+        )
 
     async def works_on(self, principal_id: str, project_id: int) -> bool:
         # IAM is sync, and may read its store.
@@ -53,7 +62,7 @@ class IAMOwnerAccess:
 
     def works_on_now(self, principal_id: str, project_id: int) -> bool:
         """`works_on`, sync: for a caller's thread (a hand over's check)."""
-        name = self._new_task(project_id)
+        name = self._new_task(project_id, self._workspace)
         if name is None:
             return False
         context = CallContext(

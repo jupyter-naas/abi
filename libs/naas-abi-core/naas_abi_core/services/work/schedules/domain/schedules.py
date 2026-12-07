@@ -400,16 +400,26 @@ class Schedules:
                 ScheduleJob(schedule.id, schedule.cron, schedule.timezone)
             )
 
-    async def sync_jobs(self) -> int:
+    async def sync_jobs(
+        self, jobs: Sequence[ScheduleJob] | None = None, *, others: bool = True
+    ) -> int:
         """Puts the jobs right: a job for each active schedule, with its times, and none for a paused one or one that is
         gone. Also drops the reason of a schedule paused for its owner once the owner works on its project again: a
         paused schedule has no job to fire it. Run it at start and whenever sharing changes. Safe to repeat. How many
-        jobs it changed."""
+        jobs it changed.
+
+        `jobs`: the registered jobs, when the caller read them once for many (`ScheduleJobs.jobs()` otherwise).
+        `others`: whether it also removes the jobs of other schedules that are gone everywhere, each one read by id;
+        a caller that syncs every workspace (the work host) does that once for all, and passes False."""
         if self._jobs is None:
             return 0
         changed = 0
-        registered = {job.schedule_id: job for job in await self._jobs.jobs()}
-        for schedule in await self._repository.schedules():
+        registered = {
+            job.schedule_id: job
+            for job in (await self._jobs.jobs() if jobs is None else jobs)
+        }
+        listed = await self._repository.schedules()
+        for schedule in listed:
             if schedule.paused_reason == OWNER_LOST and await self._owner_back(
                 schedule.id
             ):
@@ -421,7 +431,8 @@ class Schedules:
             elif not schedule.paused and registered.get(schedule.id) != wanted:
                 await self._jobs.register(wanted)
                 changed += 1
-        for schedule_id in registered:
+        own = {schedule.id for schedule in listed}
+        for schedule_id in sorted(registered.keys() - own) if others else ():
             # Jobs reach every workspace: only one whose schedule is gone everywhere goes.
             if await self._repository.schedule(schedule_id) is None:
                 await self._jobs.remove(schedule_id)

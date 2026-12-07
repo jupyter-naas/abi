@@ -222,6 +222,12 @@ async def file_place(store: WorkStore, file_id: int) -> tuple[int, int] | None:
     return None
 
 
+async def schedule_numbers(store: WorkStore) -> set[int]:
+    """The number of every schedule on the platform, from one read of all of their documents: a number with a
+    document in any partition (a move's copy too) is there."""
+    return {int(stored.data["number"]) for stored in await store.all(SCHEDULES)}
+
+
 async def paused_for_owner(store: WorkStore) -> list[tuple[int, int]]:
     """Each schedule paused because its owner lost its project, and its project, on the whole platform: a find on the
     indexed `paused_reason`."""

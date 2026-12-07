@@ -20,8 +20,11 @@ the live ones of their runs at adoption and at each sweep, when it reads each on
 
 The schedules: the tick (`tick`) fires each due schedule of the due index (`DocumentScheduleJobs`), on the host's loop,
 whatever thread asks for it: the kernel job `work_schedules` each minute in NATS mode, else this host's own loop each
-`tick_seconds` (`tick_in_loop`). Only while it serves; else it does nothing (the job ends SKIPPED). After its
-adoption, the host puts the due index right for each workspace (`Schedules.sync_jobs`).
+`tick_seconds` (`tick_in_loop`). Only while it serves; else it does nothing (the job ends SKIPPED). After the fires,
+the tick starts the check of the schedules paused for their owner in a task of its own (`_owners_back`): it never
+holds a fire back. Once its adoption ends and it serves, the host puts the due index right for the whole platform, in
+its adoption's task (`_sync_jobs`): one read of the index, each workspace's schedules, and one read of the schedules'
+numbers; a workspace composed later is put right at its composition.
 
 A host that loses the lease (a refused renewal, or a lease that runs out before its renewal) is fenced at once: it
 stops serving, cancels every task on its loop (the calls in flight, the adoption or the sweep, and the domains'
@@ -76,8 +79,13 @@ from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_
     SCHEDULES,
     file_place,
     paused_for_owner,
+    schedule_numbers,
     schedule_project,
 )
+from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
+    IAMOwnerAccess,
+)
+from naas_abi_core.services.work.schedules.domain.models import ScheduleJob
 from naas_abi_core.services.work.schedules.ports import OwnerAccess
 from naas_abi_core.services.work.store.documents import WorkStore
 from naas_abi_core.services.work.WorkPorts import WorkUnavailable, WorkUnknown
@@ -101,8 +109,9 @@ TICK_CALL_SECONDS = (
 TICK_FIRES = 8  # fires of one tick at the same time
 # A schedule whose next due time can't be read (a zone the machine's data lost) is looked at again after this.
 UNREADABLE_RETRY = timedelta(hours=1)
-# When IAM gives no revision, the schedules paused for their owner are checked this often.
+# When IAM gives no revision, or a check failed, the schedules paused for their owner are checked again this often.
 OWNER_CHECK_SECONDS = 600.0
+OWNER_SCAN_SECONDS = 120.0  # a check of the owners that takes longer is given up on, and tried again later
 UNAVAILABLE = "The work service is not served by this process now: try again shortly."
 NOT_KNOWN_LATE = "The work service did not answer in time: the call may be done. Read what it changes before you try again."
 NOT_KNOWN_FENCED = (
@@ -115,12 +124,14 @@ NOT_KNOWN_FENCED = (
 class Ticked:
     """What one tick did: the due entries whose schedule it fired (a fire makes a task only for a due time that
     passed), the fires that raised (kept due, tried again at the next tick), the entries it removed (a schedule gone or
-    paused), and the schedules paused for their owner it checked."""
+    paused), and whether it started a check of the schedules paused for their owner (`owners_checking`). `busy`:
+    another tick still ran, and this one did nothing."""
 
     fired: int = 0
     failed: int = 0
     removed: int = 0
-    owners_checked: int = 0
+    owners_checking: bool = False
+    busy: bool = False
 
 
 class WorkHost:
@@ -186,7 +197,11 @@ class WorkHost:
         self._owners_seen: int | None = (
             None  # the IAM revision of the last check of the owners
         )
+        self._owners_failed = False  # a check of the last scan failed
         self._next_owner_check = 0.0
+        self._owner_scan: asyncio.Task[None] | None = None
+        self._side: set[asyncio.Task[None]] = set()  # `_background`'s tasks
+        self.owner_scans = 0  # how many checks of the owners ran (tests, logs)
 
     # Life
 
@@ -318,7 +333,9 @@ class WorkHost:
                     _Followed(self._sessions, self._following, workspace),
                     _HostLabels(self),
                     self._clock,
-                    owners=self._owners,
+                    owners=self._owners.in_workspace(workspace)
+                    if isinstance(self._owners, IAMOwnerAccess)
+                    else self._owners,
                 )
                 await work.adopt()
                 self._workspaces[workspace] = work
@@ -329,6 +346,9 @@ class WorkHost:
                         "work host: the sessions of workspace %s were not read",
                         workspace,
                     )
+            if self._ready:
+                # Composed after the adoption (its adoption failed then): the platform's sync did not see it.
+                self._background(self._sync_workspace(workspace, work))
             return work
 
     async def task(self, task_id: int) -> Task | None:
@@ -360,17 +380,16 @@ class WorkHost:
         after now (or `at`, the time the job was due, when this clock is behind it), oldest first. Each one's
         `Schedules.fire(at=)` runs in its workspace; then its next check is its next due time (`Schedules.next_run`),
         written by CAS, or the entry goes for a schedule gone or paused. A fire that raises keeps its entry due: the
-        next tick fires it again; one schedule that fails never stops the others. Before them, the schedules paused
-        for their owner are checked when IAM's revision moved (`_owners_back`). One tick at a time: a tick while one
-        runs does nothing."""
+        next tick fires it again; one schedule that fails never stops the others. After them, it starts the check of
+        the schedules paused for their owner when one is due (`_start_owner_scan`), in a task of its own: the tick does
+        not wait for it. One tick at a time: a tick while one runs does nothing (`busy`)."""
         if self._ticking is None:
             self._ticking = asyncio.Lock()
         if self._ticking.locked():
-            return Ticked()
+            return Ticked(busy=True)
         async with self._ticking:
             now = self._clock()
             due_at = now if at is None else max(now, at)
-            checked = await self._owners_back()
             entries = await self._due.due(due_at, limit)
             gate = asyncio.Semaphore(TICK_FIRES)
 
@@ -383,7 +402,7 @@ class WorkHost:
                 fired=outcomes.count("fired"),
                 failed=outcomes.count("failed"),
                 removed=outcomes.count("removed"),
-                owners_checked=checked,
+                owners_checking=await self._start_owner_scan(),
             )
 
     async def _fire(self, entry: DueJob, at: datetime) -> str:
@@ -407,48 +426,121 @@ class WorkHost:
             )
             return "failed"
 
-    async def _owners_back(self) -> int:
-        """The schedules paused for their owner (`paused_reason` "owner lost"), each checked again as `sync_jobs` does
-        (`Schedules.owner_back`): when IAM's authorization revision moved since the last check, or, when IAM gives
-        none, every `OWNER_CHECK_SECONDS`. How many it checked."""
-        if self._owners is None:
-            return 0
+    async def _start_owner_scan(self) -> bool:
+        """Starts the check of the schedules paused for their owner (`_owners_back`) in a task of its own, when one is
+        due and none runs: when IAM's authorization revision moved since the last check; else, when IAM gives none or
+        a check of the last scan failed, every `OWNER_CHECK_SECONDS`. Whether it started one."""
+        if self._owners is None or (
+            self._owner_scan is not None and not self._owner_scan.done()
+        ):
+            return False
         revision: int | None = None
         if self._revision is not None:
             try:
                 revision = await asyncio.to_thread(self._revision)
             except Exception:  # noqa: BLE001 - checked on the clock instead
                 revision = None
-        if revision is not None:
-            if revision == self._owners_seen:
-                return 0
-        elif time.monotonic() < self._next_owner_check:
-            return 0
-        checked = 0
-        complete = True
-        for schedule_id, project_id in await paused_for_owner(self._store):
-            try:
-                workspace = await self.project_workspace(project_id)
-                if workspace is not None:
-                    work = await self.workspace(workspace)
-                    await work.schedules.owner_back(schedule_id)
-                    checked += 1
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                complete = False
-                log.exception(
-                    "work: the owner of schedule %d was not checked", schedule_id
-                )
-        if complete:
-            self._owners_seen = revision
+        on_clock = time.monotonic() >= self._next_owner_check
+        moved = revision is not None and revision != self._owners_seen
+        if not (moved or ((revision is None or self._owners_failed) and on_clock)):
+            return False
+        self._owners_seen = revision
         self._next_owner_check = time.monotonic() + OWNER_CHECK_SECONDS
-        return checked
+        self._owner_scan = self._background(self._owners_back())
+        return True
 
-    async def _sync_jobs(self, workspace: str, work: WorkspaceWork) -> None:
-        """The due index of the workspace's schedules put right (`Schedules.sync_jobs`)."""
+    async def _owners_back(self) -> None:
+        """The schedules paused for their owner (`paused_reason` "owner lost"), each checked again as `sync_jobs` does
+        (`Schedules.owner_back`), in `OWNER_SCAN_SECONDS` at most. A check that fails, or a scan that ran out of time,
+        has the scan run again on the clock (`OWNER_CHECK_SECONDS`), not at each tick."""
+        self.owner_scans += 1
+        failed = 0
+        checked = 0
+
+        async def scan() -> None:
+            nonlocal failed, checked
+            for schedule_id, project_id in await paused_for_owner(self._store):
+                try:
+                    workspace = await self.project_workspace(project_id)
+                    if workspace is not None:
+                        work = await self.workspace(workspace)
+                        await work.schedules.owner_back(schedule_id)
+                        checked += 1
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    failed += 1
+                    log.exception(
+                        "work: the owner of schedule %d was not checked", schedule_id
+                    )
+
         try:
-            changed = await work.schedules.sync_jobs()
+            await asyncio.wait_for(scan(), OWNER_SCAN_SECONDS)
+        except TimeoutError:
+            failed += 1
+            log.warning(
+                "work: the check of the schedules paused for their owner ran out of time"
+            )
+        except Exception:
+            failed += 1
+            log.exception("work: the schedules paused for their owner were not read")
+        self._owners_failed = failed > 0
+        if checked or failed:
+            log.info(
+                "work: %d schedules paused for their owner checked, %d not",
+                checked,
+                failed,
+            )
+
+    def _background(self, work: Coroutine[object, object, None]) -> asyncio.Task[None]:
+        """Work of the host's own, in a task of its own on the loop: `stop` waits for it as for a call."""
+        task = asyncio.get_running_loop().create_task(work)
+        self._calls.add(task)  # type: ignore[arg-type]
+        self._side.add(task)
+
+        def ended(done: asyncio.Task[None]) -> None:
+            self._calls.discard(done)  # type: ignore[arg-type]
+            self._side.discard(done)
+
+        task.add_done_callback(ended)
+        return task
+
+    async def _sync_jobs(self, term: int) -> None:
+        """The due index put right for the whole platform, once the host serves (in its adoption's task): one read of
+        the index, then each composed workspace's schedules (`Schedules.sync_jobs`, which leaves the other
+        workspaces' entries alone), then one read of the numbers of every schedule on the platform: an entry whose
+        schedule is gone everywhere goes. A workspace that fails here is put right at its next composition."""
+        try:
+            registered = await self._due.jobs()
+        except Exception:
+            log.exception("work host: the due index was not read")
+            return
+        for workspace, work in list(self._workspaces.items()):
+            if not self._holds(term):
+                return
+            await self._sync_workspace(workspace, work, registered)
+        if not self._holds(term):
+            return
+        try:
+            numbers = await schedule_numbers(self._store)
+            gone = [j.schedule_id for j in registered if j.schedule_id not in numbers]
+            for schedule_id in gone:
+                await self._due.remove(schedule_id)
+        except Exception:
+            log.exception("work host: the entries of schedules gone were not removed")
+            return
+        if gone:
+            log.info("work host: %d schedule jobs of schedules gone removed", len(gone))
+
+    async def _sync_workspace(
+        self,
+        workspace: str,
+        work: WorkspaceWork,
+        registered: list[ScheduleJob] | None = None,
+    ) -> None:
+        """The due index of the workspace's schedules put right (`Schedules.sync_jobs`): its entries only."""
+        try:
+            changed = await work.schedules.sync_jobs(registered, others=False)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -515,7 +607,10 @@ class WorkHost:
             self._following[session_id] = (workspace, task_id)
 
     async def settled(self) -> None:
-        """Waits for the work the domains started in the background (tests, `stop`)."""
+        """Waits for the work the domains and the host started in the background (tests, `stop`): the check of the
+        owners, the sync of a workspace composed late."""
+        while self._side:
+            await asyncio.wait(list(self._side))
         for work in list(self._workspaces.values()):
             await work.settled()
 
@@ -610,7 +705,10 @@ class WorkHost:
         self._looped_tick = None
         self._ticking = None
         self._owners_seen = None
+        self._owners_failed = False
         self._next_owner_check = 0.0
+        self._owner_scan = None
+        self._side = set()
         if self._expiry is not None:
             self._expiry.cancel()
             self._expiry = None
@@ -645,14 +743,16 @@ class WorkHost:
             if not self._holds(term):
                 return
             try:
-                work = await self.workspace(workspace)
+                await self.workspace(workspace)
             except Exception:
                 log.exception("work host: workspace %s was not adopted", workspace)
                 continue
-            await self._sync_jobs(workspace, work)
         if self._holds(term):
             self._ready = True
             log.info("work host %s serves the work service", self.owner)
+            # Serving: the calls do not wait for it. A call meanwhile is safe: the tick puts right an entry that a
+            # stale read here left (it fires what the stored schedule says, and drops the entry of one gone or paused).
+            await self._sync_jobs(term)
 
     async def _known_workspaces(self) -> list[str]:
         await self._store.ensure(PROJECTS)

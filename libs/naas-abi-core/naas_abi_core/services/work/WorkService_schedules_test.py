@@ -351,6 +351,50 @@ def test_a_move_checks_the_target_project(world):
         assert [f.id for f in moved.files] == [world.file.id]
 
 
+def test_a_move_needs_an_owner_who_works_on_the_target_project(world):
+    h, work, schedule = world.h, world.work, world.schedule.id
+    member = world.people["member"]
+    api = h.iam.container("work", "project", str(world.api.id))
+    with h.as_(world.people["admin"]):
+        work.hand_over_schedule(schedule, member.id)
+    h.grant(member.id, statement("Deny", ["work:CreateTask"], [f"{api}/*"]))
+    with h.as_(world.people["admin"]):
+        with pytest.raises(WorkInvalid, match="work:CreateTask"):
+            work.update_schedule(schedule, ScheduleChanges(project_id=world.api.id))
+        assert work.get_schedule(schedule).project_id == world.web.id
+    h.admin("detach_policy", *_last_grant(h, member.id))
+    with h.as_(world.people["admin"]):
+        moved = work.update_schedule(schedule, ScheduleChanges(project_id=world.api.id))
+        assert moved.project_id == world.api.id
+
+
+def test_a_project_iam_has_no_container_for_is_named_for_the_owner_as_for_the_caller(
+    world, clock
+):
+    """The caller's checks name such a project under its workspace: so does the owner check. A schedule made there
+    is handed over, and fires, and its owner is not lost."""
+    h, work = world.h, world.work
+    member = world.people["member"]
+    with h.as_(world.people["admin"]):
+        bare = work.create_project(WS, NewProject("bare"))
+    with as_service_account("engine"):
+        assert h.iam.delete_container("work", "project", str(bare.id))
+    assert h.iam.container("work", "project", str(bare.id)) is None
+    with h.as_(world.people["admin"]):
+        schedule = work.create_schedule(
+            bare.id, NewSchedule("Bare report", "0 * * * *", "UTC")
+        ).id
+        work.hand_over_schedule(schedule, member.id)
+    work.host.run_tick()  # its entry, due at once, waits for 09:00
+    clock.now = NINE + timedelta(seconds=5)
+    assert work.host.run_tick().fired >= 1
+    with h.as_(world.people["admin"]):
+        fired = work.get_schedule(schedule)
+    assert not fired.paused, fired.paused_reason
+    assert fired.last_run is not None
+    assert fired.last_run.outcome.startswith("created #"), fired.last_run.outcome
+
+
 def _last_grant(h: IAMHarness, principal_id: str) -> tuple[str, str]:
     with as_service_account("engine"):
         attachments = h.iam.list_attachments(principal_id=principal_id)
@@ -399,11 +443,13 @@ def test_an_owner_who_loses_their_project_has_it_paused_until_iam_gives_it_back(
     with h.as_(world.people["admin"]):
         work.hand_over_schedule(schedule, member.id)
     host.run_tick()  # its entry, due at once, waits for 09:00
+    host.run_settled()
     with as_service_account("engine"):
         h.iam.detach_policy("builtin.member", member.id, world.people["workspace"])
 
     clock.now = NINE + timedelta(seconds=5)
     host.run_tick()
+    host.run_settled()
     with h.as_(world.people["admin"]):
         paused = work.get_schedule(schedule)
         assert paused.paused and paused.paused_reason == OWNER_LOST
@@ -411,11 +457,12 @@ def test_an_owner_who_loses_their_project_has_it_paused_until_iam_gives_it_back(
         with pytest.raises(WorkInvalid):
             work.resume_schedule(schedule)
 
-    host.run_tick()  # IAM did not change: nothing is checked
+    assert not host.run_tick().owners_checking  # IAM did not change: nothing is checked
     with as_service_account("engine"):
         h.iam.attach_policy("builtin.member", member.id, world.people["workspace"])
     ticked = host.run_tick()  # IAM's revision moved: the owner is back
-    assert ticked.owners_checked == 1
+    assert ticked.owners_checking
+    host.run_settled()
     with h.as_(world.people["admin"]):
         back = work.get_schedule(schedule)
         assert back.paused and back.paused_reason is None
