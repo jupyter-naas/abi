@@ -34,6 +34,12 @@ export function answeredBy(by: string | null, currentUserId: string | null): str
   return 'by another person';
 }
 
+/** "Allow once (by you)". */
+function withBy(text: string, by: string | null, currentUserId: string | null): string {
+  const who = answeredBy(by, currentUserId);
+  return who ? `${text} (${who})` : text;
+}
+
 function optionVariant(kind: string): ButtonProps['variant'] {
   if (kind === 'allow_once') return 'primary';
   if (kind === 'allow_always') return 'secondary';
@@ -93,7 +99,7 @@ export function PermissionCard({
         <p className="agent-session-card-answer" data-answer="">
           {answer.outcome === 'cancelled'
             ? 'Cancelled'
-            : `${chosen?.name ?? answer.optionId ?? 'Answered'} ${answeredBy(answer.by, currentUserId)}`.trim()}
+            : withBy(chosen?.name ?? answer.optionId ?? 'Answered', answer.by, currentUserId)}
         </p>
       )}
       {!answer && request.closed && <p className="agent-session-card-answer">Closed with no answer</p>}
@@ -238,9 +244,9 @@ export function QuestionCard({
       {answer && (
         <p className="agent-session-card-answer" data-answer="">
           {answer.action === 'accept'
-            ? `Answered ${answeredBy(answer.by, currentUserId)}${answer.content ? `: ${contentSummary(answer.content)}` : ''}`
+            ? withBy(answer.content ? `Answered: ${contentSummary(answer.content)}` : 'Answered', answer.by, currentUserId)
             : answer.action === 'decline'
-              ? `Declined ${answeredBy(answer.by, currentUserId)}`.trim()
+              ? withBy('Declined', answer.by, currentUserId)
               : 'Cancelled'}
         </p>
       )}

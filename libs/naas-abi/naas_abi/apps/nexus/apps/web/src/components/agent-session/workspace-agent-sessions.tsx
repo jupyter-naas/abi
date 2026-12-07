@@ -118,9 +118,9 @@ export function WorkspaceAgentSessionsProvider({
     [api, workspaceId, reloads],
   );
 
-  // The profiles' names, for the rows of sessions with no title.
+  // The profiles' names, for the rows and the page of sessions with no title: read once.
   useEffect(() => {
-    if (!on || watchers === 0 || !workspaceId) return;
+    if (!on || !workspaceId) return;
     const controller = new AbortController();
     api.profiles(workspaceId, controller.signal).then(
       (result) => {
@@ -129,7 +129,7 @@ export function WorkspaceAgentSessionsProvider({
       () => undefined,
     );
     return () => controller.abort();
-  }, [api, on, watchers, workspaceId]);
+  }, [api, on, workspaceId]);
 
   const loadMore = useCallback(() => {
     if (!workspaceId || !cursor || loadingMore) return;
