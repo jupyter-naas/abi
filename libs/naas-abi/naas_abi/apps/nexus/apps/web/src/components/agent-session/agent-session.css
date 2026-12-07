@@ -665,13 +665,96 @@
 
 .agent-session-composer {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-2);
+}
+
+/* A file dragged over the composer: it drops here. */
+.agent-session-composer[data-dragging] {
+  outline: 1px dashed var(--workspace-accent, var(--color-primary));
+  outline-offset: var(--space-1, 4px);
+}
+
+/* -- files: a chip for each (the composer's, and those of a person's message) ------------ */
+
+.agent-session-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.agent-session-composer-files {
+  flex-basis: 100%;
+}
+
+.agent-session-user .agent-session-files {
+  margin-top: var(--space-2);
+}
+
+.agent-session-user .agent-session-files:first-child {
+  margin-top: 0;
+}
+
+.agent-session-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  background: var(--card-hex);
+  font-size: var(--font-size-xs);
+  color: var(--foreground-hex);
+  white-space: nowrap;
+}
+
+.agent-session-file:has(.agent-session-file-remove) {
+  padding-right: 0;
+}
+
+.agent-session-file[data-status='uploading'] {
+  color: var(--muted-foreground-hex);
+}
+
+.agent-session-file[data-status='failed'] {
+  border-color: var(--destructive-hex);
+  white-space: normal;
+}
+
+.agent-session-file-alert,
+.agent-session-file-error {
+  color: var(--destructive-hex);
+}
+
+.agent-session-file-name {
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--font-weight-medium);
+}
+
+.agent-session-file-size {
+  color: var(--muted-foreground-hex);
+}
+
+.agent-session-file-remove {
+  height: 24px;
+  width: 24px;
 }
 
 .agent-session-composer-field {
   flex: 1;
   min-width: 0;
+}
+
+.agent-session-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .agent-session-composer-field textarea {
@@ -717,5 +800,11 @@
   .agent-session-composer {
     flex-direction: column;
     align-items: stretch;
+  }
+  .agent-session-composer-actions {
+    justify-content: flex-end;
+  }
+  .agent-session-file-name {
+    max-width: 160px;
   }
 }
