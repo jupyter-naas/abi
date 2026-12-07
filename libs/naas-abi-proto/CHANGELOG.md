@@ -10,6 +10,11 @@
 - **document**: `IndexSpec` (`equal`, `sort`) and `CollectionSpec.indexes` (field 5)
   declare compound indexes: equality fields, then one sort field. A new message and
   a new repeated field only: no field number changes, and `contract_major` stays 1.
+- **agent_session**: `ContentBlock` takes a `resource_link` (`uri` 3, `name` 4,
+  `mime_type` 5, `size` 6): a prompt links to a file of the session. The new
+  `AddFile` message is the metadata of the "add_file" transfer, an upload that
+  writes a person's file into the session's sandbox. New fields and a new message
+  only: no field number changes, and `contract_major` stays 1.
 
 <!-- version list -->
 

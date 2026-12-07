@@ -30,7 +30,15 @@ import contextvars
 import json
 import math
 import threading
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+import weakref
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+)
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -56,6 +64,7 @@ from acp.schema import (
     HttpMcpServer,
     Implementation,
     RequestPermissionResponse,
+    ResourceContentBlock,
     TextContentBlock,
     ToolCallProgress,
     ToolCallStart,
@@ -82,6 +91,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     CapacityError,
     Clock,
     EventKind,
+    FileTarget,
+    FileTooBigError,
     Ids,
     InvalidAnswerError,
     LaunchSpec,
@@ -111,6 +122,10 @@ from naas_abi_core.services.agent_session.McpKeyPorts import (
     McpKey,
     McpSessionKey,
 )
+from naas_abi_core.services.agent_session.paste_files import (
+    DEFAULT_MAX_FILE_BYTES,
+    DEFAULT_MAX_PROMPT_FILES,
+)
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
 
 # ``(container, model) -> the refusal, or None``: the session's workspace offer.
@@ -129,6 +144,8 @@ RENEW_RETRY_MAX_SECONDS = 1800.0
 SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
 # The status detail of a session whose machine went offline under its agent.
 MACHINE_LOST = "machine offline"
+# A file into a session's sandbox: the sandbox may have to be made ready first.
+FILE_CALL_TIMEOUT = 900.0
 
 
 @dataclass(frozen=True)
@@ -143,6 +160,9 @@ class RunnerSettings:
     mcp_key_seconds: float = 8 * 3600.0
     # After a rotation, the old key is still taken this long, then revoked.
     mcp_key_grace_seconds: float = 60.0
+    # A person's files: the size of one, and the links of one prompt.
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
+    max_prompt_files: int = DEFAULT_MAX_PROMPT_FILES
 
 
 class _Fenced(Exception):
@@ -214,6 +234,9 @@ class _Live:
     # The detail of the ``starting`` status of a bring-up that loads the
     # session (None: ``resume``).
     bring_up_detail: str | None = None
+    # The launch placement of this agent (its sandbox), once known: a file
+    # goes there with no other ``ensure``.
+    launch_placement: dict[str, str] | None = None
 
 
 def _core_version() -> str:
@@ -473,6 +496,10 @@ class AcpRunner:
         # ``SessionSandboxes.ensure`` waits up to its ready timeout: on threads
         # of its own, so the loop's default pool stays free for short calls.
         self._sandbox_pool: ThreadPoolExecutor | None = None
+        # One ``ensure`` at a time for a session (a start and a file).
+        self._sandbox_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
 
     # -- life of the runner ------------------------------------------------------
 
@@ -707,6 +734,32 @@ class AcpRunner:
 
     def close(self, session: Session, by: str) -> Session:
         return self._call(self._close(session, by))
+
+    def put_file(
+        self, session: Session, name: str, chunks: Iterable[bytes]
+    ) -> tuple[str, int]:
+        """Write a person's file into the session's paste folder (its sandbox
+        made ready first, as a start does, with no agent started): its path
+        as the agent sees it, and its size. Over ``max_file_bytes``:
+        ``FileTooBigError``, and nothing stays."""
+        loop = self._require_loop()
+        context = _current_context()
+
+        async def run() -> tuple[str, int]:
+            with use_call_context(context):
+                return await self._put_file(session, name, chunks)
+
+        future = asyncio.run_coroutine_threadsafe(run(), loop)
+        try:
+            return future.result(FILE_CALL_TIMEOUT)
+        except TimeoutError:
+            future.cancel()
+            raise
+
+    def file_target(self, session: Session) -> FileTarget:
+        """The session as its transport finds its files, with no sandbox
+        call: for the paste folder of a prompt's links."""
+        return self._stored_target(session)
 
     def check_idle(self) -> list[str]:
         """Stop the idle agents now (the periodic check does it too); their ids."""
@@ -1262,6 +1315,7 @@ class AcpRunner:
             # The session's sandbox first: its credentials go to it.
             launch_placement = dict(profile.placement)
             launch_placement.update(await self._sandbox_for(live))
+            live.launch_placement = dict(launch_placement)
             secret_env = await self._credentials_for(live, profile)
             mcp_servers = await self._mcp_servers(live, profile)
             connection = await self._open(
@@ -1415,9 +1469,12 @@ class AcpRunner:
             return {}
         sandboxes = self.sandboxes
         context = contextvars.copy_context()
+        lock = self._sandbox_lock(session.id)
+        await lock.acquire()  # a file's ``ensure`` may run: one at a time
         ensuring = asyncio.get_running_loop().run_in_executor(
             self._sandbox_pool, context.run, sandboxes.ensure, session
         )
+        ensuring.add_done_callback(lambda _: lock.release())
         try:
             sandbox = await asyncio.shield(ensuring)
         except asyncio.CancelledError:
@@ -1439,6 +1496,85 @@ class AcpRunner:
             PLACEMENT_ENVIRONMENT: sandbox.environment_id,
             PLACEMENT_WORKDIR: sandbox.workdir,
         }
+
+    def _sandbox_lock(self, session_id: str) -> asyncio.Lock:
+        lock = self._sandbox_locks.get(session_id)
+        if lock is None:
+            lock = self._sandbox_locks[session_id] = asyncio.Lock()
+        return lock
+
+    def _stored_target(self, session: Session) -> FileTarget:
+        """The session's files as its record names them: its profile's
+        placement and the sandbox recorded on it (none made)."""
+        placement = dict(session.profile.placement) if session.profile else {}
+        if session.environment_id and not session.machine_id:
+            placement[PLACEMENT_ENVIRONMENT] = session.environment_id
+        return FileTarget(
+            owner=session.owner,
+            session_id=session.id,
+            placement=placement,
+            container=session.container,
+            machine_id=session.machine_id,
+        )
+
+    async def _file_target(self, session: Session) -> FileTarget:
+        """Where a file goes: the live agent's launch placement, else the
+        session's sandbox, found or made ready for its owner (``ensure``, as a
+        start does: no agent starts)."""
+        target = self._stored_target(session)
+        if session.machine_id or self.sandboxes is None:
+            return target
+        with self._lock:
+            live = self._usable(session.id)
+            known = live.launch_placement if live is not None else None
+        if known is not None:
+            return replace(target, placement=dict(known))
+        sandboxes = self.sandboxes
+        context = contextvars.copy_context()
+        lock = self._sandbox_lock(session.id)
+        await lock.acquire()  # the start's ``ensure`` may run: one at a time
+        ensuring = asyncio.get_running_loop().run_in_executor(
+            self._sandbox_pool, context.run, sandboxes.ensure, session
+        )
+        ensuring.add_done_callback(lambda _: lock.release())
+        sandbox = await asyncio.shield(ensuring)
+        placement = dict(target.placement)
+        placement[PLACEMENT_ENVIRONMENT] = sandbox.environment_id
+        placement[PLACEMENT_WORKDIR] = sandbox.workdir
+        return replace(target, placement=placement)
+
+    async def _put_file(
+        self, session: Session, name: str, chunks: Iterable[bytes]
+    ) -> tuple[str, int]:
+        target = await self._file_target(session)
+        limit = self.settings.max_file_bytes
+        size = 0
+
+        async def counted() -> AsyncIterator[bytes]:
+            nonlocal size
+            pieces = iter(chunks)
+            while (piece := await asyncio.to_thread(next, pieces, None)) is not None:
+                size += len(piece)
+                if size > limit:
+                    raise FileTooBigError(
+                        f"A file has at most {limit} bytes in this session"
+                    )
+                if piece:
+                    yield bytes(piece)
+
+        path = await self.transport.put_file(target, name=name, chunks=counted())
+        return path, size
+
+    async def _remove_files(self, session: Session) -> None:
+        """Remove the session's paste folder (its close). Never raised: a
+        failure is a warning that names the session only."""
+        try:
+            await self.transport.remove_files(self._stored_target(session))
+        except Exception as exc:  # noqa: BLE001 - logged by type only
+            logger.warning(
+                f"agent_session {session.id}: its pasted files were not removed "
+                f"({type(exc).__name__})"
+            )
 
     async def _delete_if_final(self, session: Session) -> None:
         if not await asyncio.to_thread(self._sandbox_kept, session.id):
@@ -1947,11 +2083,7 @@ class AcpRunner:
         acp_session_id = live.session.acp_session_id
         if client is None or acp_session_id is None:
             raise RuntimeError("The agent is up but has no client")
-        blocks: list[Any] = [
-            TextContentBlock(type="text", text=block.get("text", ""))
-            for block in content
-            if block.get("type", "text") == "text"
-        ]
+        blocks: list[Any] = [_acp_block(block) for block in content]
         profile = live.session.profile
         with_prompt = (
             live.prompt_pending and profile is not None and bool(profile.prompt)
@@ -2180,6 +2312,8 @@ class AcpRunner:
                 f"Session {session.id} is closed, or held by another engine"
             ) from None
         if closed.state in FINAL_STATES:
+            # The files first: the sandbox is still there to remove them from.
+            await self._remove_files(closed)
             await self._delete_sandbox(closed)  # a close done again tries again
         return closed
 
@@ -2589,6 +2723,20 @@ class AcpRunner:
             self._forget(live)  # ``fresh`` stays held
         self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
         return True
+
+
+def _acp_block(block: dict[str, Any]) -> Any:
+    """A prompt's block as ACP's: text, or a link to a file of the session
+    (the service checked it)."""
+    if block.get("type") == "resource_link":
+        return ResourceContentBlock(
+            type="resource_link",
+            uri=block["uri"],
+            name=block["name"],
+            mime_type=block.get("mimeType"),
+            size=block.get("size"),
+        )
+    return TextContentBlock(type="text", text=block.get("text", ""))
 
 
 def _declares_http_mcp(capabilities: Any) -> bool:

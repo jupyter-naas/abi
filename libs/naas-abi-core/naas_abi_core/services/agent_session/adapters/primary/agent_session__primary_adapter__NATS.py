@@ -21,6 +21,14 @@ live ones, with no gap and no duplicate) on a thread of its own and sends
 without ``end``: the client opens it again, from the last ``seq`` it got, on
 the next serving engine.
 
+**Add a file.** A ``transfer/v1`` upload on the same subject (operation
+``add_file``, metadata ``AddFile``). Its ``open`` asks the service
+(``authorize_add_file``) as the caller: the session, ``AddFile``, its state
+and the declared ``size``, before any byte is spooled. The upload budget of one
+session is ``max_file_bytes``. Its producer checks that the upload has
+``size`` bytes, gives them to ``add_file`` in pieces, and sends one frame: the
+``ContentBlock`` of the file's ``resource_link``.
+
 **Machines.** The machine operations (``create_enrol_code``,
 ``enrol_machine``, ``list_machines``, ``list_all_machines``, ``get_machine``,
 ``remove_machine``) call the service's ``machines``. The primary also takes
@@ -40,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import os
 import threading
 from collections.abc import AsyncIterator, Callable
 from functools import partial
@@ -71,6 +80,7 @@ from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
+    content_to_pb,
     event_to_pb,
     machine_to_pb,
     pb_to_answer,
@@ -81,6 +91,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     view_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
+    ADD_FILE,
     AUTH_HEADER,
     FOLLOW,
     OPERATIONS,
@@ -98,6 +109,10 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
 )
 from naas_abi_core.services.agent_session.MachinePorts import NodeFacts
+from naas_abi_core.services.agent_session.paste_files import (
+    DEFAULT_MAX_FILE_BYTES,
+    FILE_CHUNK_BYTES,
+)
 from naas_abi_core.services.agent_session.ProfilePorts import spec_from_input
 from naas_abi_core.services.agent_session.ProfileService import workspace_of
 from naas_abi_core.services.iam.guard import authorization_error_code
@@ -282,12 +297,16 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             TRANSFER_PREFIX,
             verifier,
             self._transfer_frames,
-            operations=(FOLLOW,),
+            operations=(FOLLOW, ADD_FILE),
+            uploads=(ADD_FILE,),
             checked=(FOLLOW,),
-            authorize=self._authorize_follow,
+            authorize=self._authorize_transfer,
             chunk_bytes=1024 * 1024,
             max_sessions=FOLLOW_MAX_SESSIONS,
             max_caller_sessions=FOLLOW_MAX_CALLER_SESSIONS,
+            max_upload_bytes=getattr(
+                sessions, "max_file_bytes", DEFAULT_MAX_FILE_BYTES
+            ),
             error_mapper=_transfer_error,
         )
         self._calls: dict[str, tuple[Any, Any, Callable[[Any], Any]]] = {
@@ -568,15 +587,48 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     # -- follow ------------------------------------------------------------------------
 
-    def _authorize_follow(self, operation: str, metadata: bytes) -> None:
-        """At ``open``, as the caller: ``ReadEvents`` on the session."""
+    def _authorize_transfer(self, operation: str, metadata: bytes) -> None:
+        """At ``open``, as the caller: ``ReadEvents`` on the session for a
+        follow; for an upload, all that ``add_file`` checks before a byte."""
+        if operation == ADD_FILE:
+            upload = pb.AddFile.FromString(metadata)
+            self._sessions.authorize_add_file(upload.session_id, upload.size)
+            return
         request = pb.Follow.FromString(metadata)
         self._sessions.events(request.session_id, after_seq=0, limit=1)
 
     def _transfer_frames(
         self, operation: str, metadata: bytes, source: Any
     ) -> AsyncIterator[bytes]:
+        if operation == ADD_FILE:
+            return self._add_file(pb.AddFile.FromString(metadata), source)
         return self._follow(pb.Follow.FromString(metadata))
+
+    async def _add_file(self, request: pb.AddFile, source: Any) -> AsyncIterator[bytes]:
+        """Give the spooled upload to ``add_file`` in pieces; one frame back:
+        the ``resource_link`` block."""
+        size = os.fstat(source.fileno()).st_size if source is not None else 0
+        if size != request.size:
+            raise InvalidContentError(
+                f"The upload has {size} bytes, not the {request.size} its open named"
+            )
+        pieces = (
+            iter(partial(source.read, FILE_CHUNK_BYTES), b"")
+            if source is not None
+            else iter(())
+        )
+        # As the transfer's opener: asyncio.to_thread copies its CallContext.
+        link = await asyncio.to_thread(
+            partial(
+                self._sessions.add_file,
+                request.session_id,
+                name=request.name,
+                content_type=request.content_type or None,
+                data=pieces,
+                size=request.size,
+            )
+        )
+        yield content_to_pb([link])[0].SerializeToString()
 
     def _follow(self, request: pb.Follow) -> AsyncIterator[bytes]:
         """The frames of one follow (``follow_frames``), as its opener."""

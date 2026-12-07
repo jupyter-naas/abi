@@ -130,6 +130,7 @@ def rig(tmp_path):
 
 class TestMachineTransport(GenericAgentTransportTest):
     HAS_PROCESSES = True
+    TAKES_FILES = False  # node/v1 writes no file yet: refused, no paste folder
 
     @pytest.fixture
     def transport(self, rig):

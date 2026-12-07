@@ -43,7 +43,7 @@ import queue
 import threading
 import time
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
 from datetime import UTC
 from typing import Any, Self
@@ -54,9 +54,10 @@ from nats.errors import NoRespondersError
 
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import TokenSource
-from naas_abi_core.engine.nats_rpc import NatsRPCClient
+from naas_abi_core.engine.nats_rpc import NatsRPCClient, NatsRPCPayloadTooLargeError
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
+    block_to_content,
     content_to_pb,
     pb_to_event,
     pb_to_machine,
@@ -66,6 +67,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     spec_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
+    ADD_FILE,
     AUTH_HEADER,
     FOLLOW,
     RETRYABLE,
@@ -79,6 +81,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
     AgentSessions,
     Answer,
+    FileTooBigError,
+    FileWriteError,
+    InvalidContentError,
     ServiceNotRunningError,
     Session,
     SessionEvent,
@@ -171,6 +176,36 @@ class _AgentSessionRPC(NatsRPCClient):
             stream.__exit__(None, None, None)
             raise ServiceNotRunningError("No engine serves agent sessions")
         return stream, frames, time.monotonic()
+
+    def upload_file(
+        self, session_id: str, metadata: pb.AddFile, upload: Iterable[bytes]
+    ) -> bytes:
+        """One ``add_file`` upload: its one frame back. The upload goes over
+        the session's limit: ``FileTooBigError``."""
+
+        def refused(error: Any) -> None:
+            if error.code == "PAYLOAD_TOO_LARGE":
+                raise FileTooBigError(error.message)
+            raise_for_error(error.code, error.message, session_id)
+
+        try:
+            with self._transfer_stream(
+                TRANSFER_PREFIX,
+                ADD_FILE,
+                metadata.SerializeToString(),
+                refused,
+                upload=upload,
+            ) as frames:
+                if frames is None:
+                    raise ServiceNotRunningError("No engine serves agent sessions")
+                first = next(frames, None)
+        except NatsRPCPayloadTooLargeError as exc:
+            raise FileTooBigError(str(exc)) from None
+        if first is None:
+            raise FileWriteError(
+                "The engine gave no link back: the file may be written"
+            )
+        return first
 
 
 class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
@@ -268,6 +303,33 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         request = pb.CloseRequest(session_id=session_id)
         response = self._rpc.call("close", request, pb.CloseResponse, session_id)
         return pb_to_session(response.session)
+
+    def add_file(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        content_type: str | None,
+        data: bytes | Iterable[bytes],
+        size: int | None = None,
+    ) -> dict[str, Any]:
+        """An ``add_file`` upload. ``data`` in pieces needs its ``size``: the
+        open names it, and the engine refuses it before any byte is sent."""
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            upload: Iterable[bytes] = [bytes(data)]
+            size = len(data) if size is None else size
+        else:
+            upload = data
+            if size is None:
+                raise InvalidContentError("A file sent in pieces names its size")
+        metadata = pb.AddFile(
+            session_id=session_id,
+            name=name,
+            content_type=content_type or "",
+            size=size,
+        )
+        first = self._rpc.upload_file(session_id, metadata, upload)
+        return block_to_content(pb.ContentBlock.FromString(first))
 
     @staticmethod
     def _filter(

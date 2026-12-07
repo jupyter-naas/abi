@@ -37,6 +37,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
     EventKind,
+    FileTarget,
     InvalidContentError,
     LaunchSpec,
     Profile,
@@ -141,6 +142,20 @@ class TestOpenShellTransport(GenericAgentTransportTest):
 
     def state_dir(self, transport, owner, session_id):
         return Path(self.state.roots[_split(self.environments[session_id])]) / "state"
+
+    def file_target(self, owner: str = "alice", session_id: str = "s1") -> FileTarget:
+        return FileTarget(
+            owner=owner,
+            session_id=session_id,
+            placement={PLACEMENT_ENVIRONMENT: self._environment(owner, session_id)},
+        )
+
+    def local_path(self, path: str) -> Path:
+        # The fake gateway's sandbox is a folder of the test: its root is the
+        # sandbox's home. Each test of the contract uses its own session.
+        assert path.startswith("/sandbox/")
+        root = Path(self.state.roots[_split(next(iter(self.environments.values())))])
+        return root / path.removeprefix("/sandbox/")
 
 
 def test_the_transport_runs_the_command_with_the_launch_env_only(monkeypatch):
@@ -763,3 +778,167 @@ def caplog_lines() -> Iterator[list[str]]:
     handler = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
     yield lines
     logger.remove(handler)
+
+
+# -- a person's files: fixed scripts, bytes on stdin only ------------------------------
+
+
+class _RecordedProcess:
+    """A sandbox process that records its stdin and ends with ``code``."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        self.writes: list[bytes] = []
+        self.stdin_closed = False
+        self.killed = False
+        self._items: list[Any] = []
+
+    async def write(self, data: bytes) -> None:
+        self.writes.append(bytes(data))
+
+    async def close_stdin(self) -> None:
+        from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+            ProcessOutput,
+        )
+
+        self.stdin_closed = True
+        self._items = [
+            ProcessOutput("stderr", data=b"cat: oops"),
+            ProcessOutput("exit", exit_code=self.code),
+        ]
+
+    async def read(self) -> Any:
+        return self._items.pop(0) if self._items else None
+
+    async def kill(self) -> None:
+        self.killed = True
+
+
+class _RecordingService:
+    """``coding_environment`` with ``open_process`` only: each call's argv, env
+    and working folder, and its process (exit codes in order, 0 after)."""
+
+    def __init__(self, *codes: int) -> None:
+        self.codes = list(codes)
+        self.calls: list[dict[str, Any]] = []
+
+    async def open_process(self, *, workspace_id, argv, env, workdir):
+        process = _RecordedProcess(self.codes.pop(0) if self.codes else 0)
+        self.calls.append(
+            {
+                "workspace": workspace_id,
+                "argv": list(argv),
+                "env": dict(env),
+                "workdir": workdir,
+                "process": process,
+            }
+        )
+        return process
+
+
+def _file_transport(
+    *codes: int,
+) -> tuple[AgentTransportOpenShellAdapter, _RecordingService]:
+    service = _RecordingService(*codes)
+    transport = AgentTransportOpenShellAdapter()
+    transport.wire_services(_Services(service))
+    return transport, service
+
+
+_FILE_TARGET = FileTarget(
+    owner="alice", session_id="s1", placement={PLACEMENT_ENVIRONMENT: "w.e"}
+)
+
+
+async def _chunks(*pieces: bytes):
+    for piece in pieces:
+        yield piece
+
+
+def test_a_file_goes_on_stdin_of_fixed_scripts_with_its_paths_as_arguments():
+    from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+        FILE_COMMIT_SCRIPT,
+        FILE_WRITE_SCRIPT,
+    )
+
+    transport, service = _file_transport()
+    data = secrets.token_bytes(1300 * 1024)
+    name = "report-2026.pdf"
+    path = asyncio.run(
+        transport.put_file(
+            _FILE_TARGET,
+            name=name,
+            chunks=_chunks(data[: 1200 * 1024], data[1200 * 1024 :]),
+        )
+    )
+    assert path.startswith("/sandbox/.pastes/s1/") and path.endswith("/" + name)
+    folder = path.removeprefix("/sandbox/").rsplit("/", 1)[0]
+    write, commit = service.calls
+    part = write["argv"][5]
+    assert write["argv"] == ["sh", "-c", FILE_WRITE_SCRIPT, "sh", folder, part]
+    assert part.startswith(".part-")
+    assert commit["argv"] == [
+        "sh",
+        "-c",
+        FILE_COMMIT_SCRIPT,
+        "sh",
+        folder,
+        part,
+        name,
+        str(len(data)),
+    ]
+    # The scripts are fixed texts: no name and no byte of the file in them, in
+    # an argument or in the environment.
+    for call in service.calls:
+        assert call["env"] == {} and call["workdir"] == "/sandbox"
+        assert call["workspace"] == "w.e"
+        assert not any(
+            data[:32].hex() in arg or "report" in arg for arg in call["argv"][:3]
+        )
+    assert name not in FILE_WRITE_SCRIPT + FILE_COMMIT_SCRIPT
+    process = write["process"]
+    assert b"".join(process.writes) == data
+    assert all(len(piece) <= 512 * 1024 for piece in process.writes)
+    assert process.stdin_closed and process.killed
+
+
+@pytest.mark.parametrize("failing", ["write", "commit"])
+def test_a_script_that_fails_is_a_write_error_and_its_folder_goes(failing):
+    from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+        FILE_REMOVE_SCRIPT,
+    )
+    from naas_abi_core.services.agent_session.AgentSessionPorts import FileWriteError
+
+    codes = (1,) if failing == "write" else (0, 1)
+    transport, service = _file_transport(*codes)
+    with pytest.raises(FileWriteError) as refused:
+        asyncio.run(
+            transport.put_file(
+                _FILE_TARGET, name="secret-plan.txt", chunks=_chunks(b"top secret")
+            )
+        )
+    message = str(refused.value)
+    assert "secret" not in message and "oops" not in message
+    assert "exit 1" in message
+    cleanup = service.calls[-1]["argv"]
+    assert cleanup[:4] == ["sh", "-c", FILE_REMOVE_SCRIPT, "sh"]
+    assert cleanup[4] == service.calls[0]["argv"][4]  # the file's own folder only
+
+
+def test_remove_files_removes_the_paste_folder_of_the_session_only():
+    from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+        FILE_REMOVE_SCRIPT,
+    )
+
+    transport, service = _file_transport()
+    asyncio.run(transport.remove_files(FileTarget(owner="alice", session_id="s1")))
+    assert service.calls == []  # no sandbox recorded: no file
+    asyncio.run(transport.remove_files(_FILE_TARGET))
+    assert service.calls[0]["argv"] == [
+        "sh",
+        "-c",
+        FILE_REMOVE_SCRIPT,
+        "sh",
+        ".pastes/s1",
+    ]
+    assert transport.paste_folder(_FILE_TARGET) == "/sandbox/.pastes/s1"
