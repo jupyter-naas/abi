@@ -34,13 +34,23 @@ refusal at the open, an unreadable frame or event, and a gap
 them. A module must know the event kinds of its engine: update modules first. Close it with `aclosing` when you stop early. Core's `services/agent_session/AGENTS.md`, "NATS", has the contract.
 
 `WorkService` (`work.py`, hand-written; DTOs `Project`, `Task`, `TaskNote`,
-`TaskFile`, `TaskLink`, `TaskEvent`, `TaskRun`, `TaskDetail`, `BoardWorkflow`
-generated, `TaskFileContent` written in the generator) calls the serving
-engine's work service: projects, the board and its tasks, notes, links, stage
-approvals, runs and workflows, with the core names and defaults (a model's
-fields are keyword arguments). `update_task(links=[])` clears the links; None
-keeps a field. `add_file(task_id, name, content_type, data)` and `read_file`
-send a file's bytes (at most 25 MB) on the `abi.svc.work.v1.transfer` stream.
+`TaskFile`, `TaskLink`, `TaskEvent`, `TaskRun`, `TaskDetail`, `BoardWorkflow`,
+`Schedule`, `ScheduleChoice`, `ScheduleFile`, `ScheduleRun` generated,
+`TaskFileContent` and `ScheduleFileContent` written in the generator) calls the
+serving engine's work service: projects, the board and its tasks, notes, links,
+stage approvals, runs, workflows and schedules, with the core names and
+defaults (a model's fields are keyword arguments). `update_task(links=[])`
+clears the links; None keeps a field. `add_file(task_id, name, content_type,
+data)` and `read_file` send a file's bytes (at most 25 MB) on the
+`abi.svc.work.v1.transfer` stream. Schedules: `list_schedules`, `get_schedule`,
+`create_schedule` (the caller is its owner), `update_schedule` (None keeps a
+field, `links=[]` clears the links, `clear` names the fields to empty,
+`project_id` moves it, `version` is the one read), `pause_schedule`,
+`resume_schedule`, `delete_schedule`, `run_schedule` (run now:
+`WorkBusy`, with the open `task_id`, while the task of its last run is open),
+`hand_over_schedule`, `preview_schedule`, `remove_schedule_file`, and
+`add_schedule_file` and `read_schedule_file` on the same transfer stream
+(operations `add_schedule_file`, `read_schedule_file`; 25 MB a file).
 A transfer is sent again while no engine opens it. After an upload's start, only the
 work service's own refusals that prove it did nothing keep their class
 (`PERMISSION_DENIED`, `INVALID_ARGUMENT`, `PAYLOAD_TOO_LARGE`,
@@ -49,7 +59,8 @@ a broken frame sequence and any other refusal (`NOT_FOUND` too) are
 `WorkResultUnknown`, as in the engine's client. A read's refusals keep their
 class. Errors: `NotFound`,
 `PermissionDenied`, `WorkInvalid`, `WorkConflict` (`version`: the stored
-version), `WorkResultUnknown` (it may have been done: never sent again) and
+version), `WorkBusy` (`BUSY`; `task_id`: the open task), `WorkResultUnknown`
+(it may have been done: never sent again) and
 `WorkUnavailable`, sent again (0.05 s, doubled, at most 1 s) for
 `unavailable_seconds` (10 s) first: no engine held the work, nothing was done.
 Core's `services/work/AGENTS.md`, "NATS", has the contract.

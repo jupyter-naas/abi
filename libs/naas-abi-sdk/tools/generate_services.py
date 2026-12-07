@@ -78,6 +78,10 @@ DOMAINS = {
             "TaskRun",
             "TaskDetail",
             "BoardWorkflow",
+            "ScheduleChoice",
+            "ScheduleFile",
+            "ScheduleRun",
+            "Schedule",
         ],
     ),
 }
@@ -259,6 +263,13 @@ class AgentSessionPage:
 class TaskFileContent:
     # A file of a task with its bytes (services.work.read_file).
     file: TaskFile
+    data: bytes
+
+
+@dataclass
+class ScheduleFileContent:
+    # A file of a schedule with its bytes (services.work.read_schedule_file).
+    file: ScheduleFile
     data: bytes
 
 

@@ -1,19 +1,21 @@
-"""Work facade: the projects, tasks and workflows of a workspace's boards.
+"""Work facade: the projects, tasks, workflows and schedules of a workspace's boards.
 
 The serving engine holds the work; every call goes to it over NATS, as the
 caller (the module, or the user it acts for). The service finds the workspace
 of a project or a task from what it stores, never from the call; ``workspace_id``
 names one only where nothing is stored yet (a list, a new project) or for a
-workflow.
+workflow. A schedule is named by its id only: its project and its workspace
+come from what the engine stores.
 
 Errors: ``NotFound`` (also for what the caller may not see), ``PermissionDenied``,
 ``WorkInvalid``, ``WorkConflict`` (with the stored ``version`` when the engine
-knows it), ``WorkUnavailable`` (no engine holds the work: the call did nothing,
-it is sent again for up to ``unavailable_seconds`` first) and ``WorkResultUnknown``
-(the call may have been done: read before you send it again).
+knows it), ``WorkBusy`` (a schedule's run now while the task of its last run is
+open: ``task_id``), ``WorkUnavailable`` (no engine holds the work: the call did
+nothing, it is sent again for up to ``unavailable_seconds`` first) and
+``WorkResultUnknown`` (the call may have been done: read before you send it again).
 
-A file's bytes (at most 25 MB) travel on the transfer stream
-``abi.svc.work.v1.transfer``, never in one message.
+A file's bytes (at most 25 MB), a task's or a schedule's, travel on the transfer
+stream ``abi.svc.work.v1.transfer``, never in one message.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any, TypeVar
 
 from google.protobuf.message import DecodeError
@@ -38,6 +41,10 @@ from naas_abi_sdk.services.errors import (
 from naas_abi_sdk.services.models import (
     BoardWorkflow,
     Project,
+    Schedule,
+    ScheduleChoice,
+    ScheduleFile,
+    ScheduleFileContent,
     Task,
     TaskDetail,
     TaskFile,
@@ -51,6 +58,8 @@ from naas_abi_sdk.transport import RPCError
 TRANSFER_PREFIX = "abi.svc.work.v1.transfer"
 ADD_FILE = "add_file"
 READ_FILE = "read_file"
+ADD_SCHEDULE_FILE = "add_schedule_file"
+READ_SCHEDULE_FILE = "read_schedule_file"
 # The largest file of a task.
 MAX_FILE_SIZE = 25 * 1024 * 1024
 
@@ -95,6 +104,23 @@ class WorkConflict(VersionConflict):
         self.version = version
 
 
+class WorkBusy(ServiceError):
+    """A schedule's run now, refused: the task of its last run is still open
+    (``task_id``). Run it again once that task is in its final column or
+    archived."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        response: Any = None,
+        task_id: int | None = None,
+    ) -> None:
+        super().__init__(code, message, response=response)
+        self.task_id = task_id
+
+
 class WorkUnavailable(ProviderUnavailable):
     """No engine holds the work now. The call did nothing: send it again."""
 
@@ -115,6 +141,14 @@ def _error(exc: RPCError) -> ServiceError:
         return WorkConflict(
             exc.code, exc.message, response=exc.response, version=version
         )
+    if exc.code == "BUSY":
+        response = exc.response
+        task_id = None
+        if response is not None and response.HasField("busy_detail"):
+            detail = response.busy_detail
+            if detail.HasField("task_id"):
+                task_id = detail.task_id
+        return WorkBusy(exc.code, exc.message, response=exc.response, task_id=task_id)
     if exc.code in ("INVALID_ARGUMENT", "PAYLOAD_TOO_LARGE"):
         return WorkInvalid(exc.code, exc.message, response=exc.response)
     if exc.code in ("UNAVAILABLE", "RESOURCE_EXHAUSTED"):
@@ -394,38 +428,53 @@ class WorkService:
         """Attach ``data`` (at most 25 MB) to a task. Sent again only while no
         engine opens the upload; once it has started, a lost engine is
         ``WorkResultUnknown``: read the task before you add the file again."""
-        if len(data) > MAX_FILE_SIZE:
-            raise WorkInvalid("INVALID_ARGUMENT", "A file is at most 25 MB")
         metadata = pb.AddFile(
             task_id=task_id, name=name, content_type=content_type, size=len(data)
-        ).SerializeToString()
+        )
+        return await self._upload(ADD_FILE, metadata, data, pb.TaskFile)
 
-        async def attempt() -> TaskFile:
-            frames = await self._transfer(ADD_FILE, metadata, upload=[data])
+    async def read_file(self, task_id: int, file_id: int) -> TaskFileContent:
+        """A file of a task with its bytes."""
+        metadata = pb.ReadFile(task_id=task_id, file_id=file_id)
+        file, data = await self._download(READ_FILE, metadata, pb.TaskFile)
+        return TaskFileContent(file=file, data=data)
+
+    async def _upload(
+        self, operation: str, metadata: Any, data: bytes, file_cls: Any
+    ) -> Any:
+        """An upload of ``data``; its one frame back, decoded as ``file_cls``."""
+        if len(data) > MAX_FILE_SIZE:
+            raise WorkInvalid("INVALID_ARGUMENT", "A file is at most 25 MB")
+        encoded = metadata.SerializeToString()
+
+        async def attempt() -> Any:
+            frames = await self._transfer(operation, encoded, upload=[data])
             if not frames:
                 raise WorkResultUnknown(
                     "RESULT_UNKNOWN", "The engine ended the upload without a file"
                 )
-            return self._file(frames[0])
+            return self._file(frames[0], file_cls)
 
         return await self._again(attempt)
 
-    async def read_file(self, task_id: int, file_id: int) -> TaskFileContent:
-        """A file of a task with its bytes."""
-        metadata = pb.ReadFile(task_id=task_id, file_id=file_id).SerializeToString()
+    async def _download(
+        self, operation: str, metadata: Any, file_cls: Any
+    ) -> tuple[Any, bytes]:
+        """A file (its first frame, decoded as ``file_cls``) and its bytes."""
+        encoded = metadata.SerializeToString()
 
-        async def attempt() -> TaskFileContent:
-            frames = await self._transfer(READ_FILE, metadata)
+        async def attempt() -> tuple[Any, bytes]:
+            frames = await self._transfer(operation, encoded)
             if not frames:
                 raise WorkResultUnknown("RESULT_UNKNOWN", "The engine sent no file")
-            file = self._file(frames[0])
+            file = self._file(frames[0], file_cls)
             data = b"".join(frames[1:])
             if len(data) != file.size:
                 raise WorkResultUnknown(
                     "RESULT_UNKNOWN",
                     f"The engine sent {len(data)} bytes of a {file.size}-byte file",
                 )
-            return TaskFileContent(file=file, data=data)
+            return file, data
 
         return await self._again(attempt)
 
@@ -465,9 +514,9 @@ class WorkService:
             ) from exc
 
     @staticmethod
-    def _file(frame: bytes) -> TaskFile:
+    def _file(frame: bytes, file_cls: Any) -> Any:
         try:
-            return decode(pb.TaskFile.FromString(frame))
+            return decode(file_cls.FromString(frame))
         except DecodeError as exc:
             raise WorkResultUnknown(
                 "RESULT_UNKNOWN", "The engine sent a file this client cannot read"
@@ -533,3 +582,186 @@ class WorkService:
             {"workspace_id": workspace_id, "workflow_id": workflow_id},
         )
         return decode(response.workflow)
+
+    # Schedules.
+
+    async def list_schedules(
+        self, workspace_id: str, *, project_id: int | None = None
+    ) -> builtins.list[Schedule]:
+        """The schedules of the workspace's projects the caller may list (of one
+        project when ``project_id`` is given)."""
+        response = await self._call(
+            "list_schedules", {"workspace_id": workspace_id, "project_id": project_id}
+        )
+        return [decode(s) for s in response.schedules]
+
+    async def get_schedule(self, schedule_id: int) -> Schedule:
+        response = await self._call("get_schedule", {"schedule_id": schedule_id})
+        return decode(response.schedule)
+
+    async def create_schedule(
+        self,
+        project_id: int,
+        title: str,
+        cron: str,
+        timezone: str,
+        *,
+        description: str = "",
+        workflow_id: int | None = None,
+        stage: str | None = None,
+        links: builtins.list[str] | None = None,
+        target: str | None = None,
+        lands: bool = True,
+        new_branch: bool = False,
+        new_from: str | None = None,
+        choice: ScheduleChoice | dict[str, Any] | None = None,
+        paused: bool = False,
+    ) -> Schedule:
+        """A schedule of the project: a task from this template at each due time
+        of ``cron`` (5 fields) in ``timezone`` (an IANA zone). The caller is its
+        owner: each run's task is theirs. Nothing runs at once."""
+        new = {
+            "title": title,
+            "cron": cron,
+            "timezone": timezone,
+            "description": description,
+            "workflow_id": workflow_id,
+            "stage": stage,
+            "links": links or [],
+            "target": target,
+            "lands": lands,
+            "new_branch": new_branch,
+            "new_from": new_from,
+            "choice": choice,
+            "paused": paused,
+        }
+        response = await self._call(
+            "create_schedule", {"project_id": project_id, "schedule": new}
+        )
+        return decode(response.schedule)
+
+    async def update_schedule(
+        self,
+        schedule_id: int,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        cron: str | None = None,
+        timezone: str | None = None,
+        project_id: int | None = None,
+        workflow_id: int | None = None,
+        stage: str | None = None,
+        links: builtins.list[str] | None = None,
+        target: str | None = None,
+        lands: bool | None = None,
+        new_branch: bool | None = None,
+        new_from: str | None = None,
+        choice: ScheduleChoice | dict[str, Any] | None = None,
+        clear: builtins.list[str] | None = None,
+        version: int | None = None,
+    ) -> Schedule:
+        """Change the fields given (None keeps a field; ``links=[]`` clears the
+        links). ``clear`` names the fields to empty (``workflow_id``, ``stage``,
+        ``target``, ``new_from``, ``choice``). ``project_id`` moves it to another
+        project of its workspace. ``version``: the version it was read at
+        (``WorkConflict`` when it changed since)."""
+        changes = message(
+            pb.ScheduleChanges,
+            {
+                "title": title,
+                "description": description,
+                "cron": cron,
+                "timezone": timezone,
+                "project_id": project_id,
+                "workflow_id": workflow_id,
+                "stage": stage,
+                "target": target,
+                "lands": lands,
+                "new_branch": new_branch,
+                "new_from": new_from,
+                "choice": choice,
+                "clear": clear or [],
+            },
+        )
+        # Set even when empty: an empty list clears the links, None keeps them.
+        if links is not None:
+            changes.links.SetInParent()
+            changes.links.urls.extend(links)
+        response = await self._call(
+            "update_schedule",
+            {"schedule_id": schedule_id, "changes": changes, "version": version},
+        )
+        return decode(response.schedule)
+
+    async def pause_schedule(self, schedule_id: int) -> Schedule:
+        response = await self._call("pause_schedule", {"schedule_id": schedule_id})
+        return decode(response.schedule)
+
+    async def resume_schedule(self, schedule_id: int) -> Schedule:
+        """``WorkInvalid`` while its owner does not work on its project."""
+        response = await self._call("resume_schedule", {"schedule_id": schedule_id})
+        return decode(response.schedule)
+
+    async def delete_schedule(self, schedule_id: int) -> None:
+        """The tasks it made stay."""
+        await self._call("delete_schedule", {"schedule_id": schedule_id})
+
+    async def run_schedule(self, schedule_id: int) -> Schedule:
+        """Run now: a task for its owner, under the rules of a due run.
+        ``WorkBusy`` (with ``task_id``) while the task of its last run is open."""
+        response = await self._call("run_schedule", {"schedule_id": schedule_id})
+        return decode(response.schedule)
+
+    async def hand_over_schedule(self, schedule_id: int, owner_id: str) -> Schedule:
+        """It and the tasks its runs make from now on belong to ``owner_id``,
+        who must be able to create tasks in its project."""
+        response = await self._call(
+            "hand_over_schedule", {"schedule_id": schedule_id, "owner_id": owner_id}
+        )
+        return decode(response.schedule)
+
+    async def preview_schedule(
+        self, workspace_id: str, cron: str, timezone: str, count: int = 3
+    ) -> builtins.list[datetime]:
+        """The next ``count`` due times of a cron expression in a zone.
+        ``WorkInvalid``, with why, for one that is wrong."""
+        response = await self._call(
+            "preview_schedule",
+            {
+                "workspace_id": workspace_id,
+                "cron": cron,
+                "timezone": timezone,
+                "count": count,
+            },
+        )
+        return [decode(due) for due in response.due]
+
+    async def add_schedule_file(
+        self, schedule_id: int, name: str, content_type: str, data: bytes
+    ) -> ScheduleFile:
+        """Attach ``data`` (at most 25 MB) to a schedule: each run's task gets a
+        copy. Sent again only while no engine opens the upload; once it has
+        started, a lost engine is ``WorkResultUnknown``."""
+        metadata = pb.AddScheduleFile(
+            schedule_id=schedule_id,
+            name=name,
+            content_type=content_type,
+            size=len(data),
+        )
+        return await self._upload(ADD_SCHEDULE_FILE, metadata, data, pb.ScheduleFile)
+
+    async def remove_schedule_file(
+        self, schedule_id: int, file_id: int
+    ) -> ScheduleFile:
+        response = await self._call(
+            "remove_schedule_file", {"schedule_id": schedule_id, "file_id": file_id}
+        )
+        return decode(response.file)
+
+    async def read_schedule_file(
+        self, schedule_id: int, file_id: int
+    ) -> ScheduleFileContent:
+        """A file of a schedule with its bytes."""
+        metadata = pb.ReadScheduleFile(schedule_id=schedule_id, file_id=file_id)
+        file, data = await self._download(READ_SCHEDULE_FILE, metadata, pb.ScheduleFile)
+        return ScheduleFileContent(file=file, data=data)

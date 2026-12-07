@@ -530,6 +530,61 @@ class BoardWorkflow:
 
 
 @dataclass
+class ScheduleChoice:
+    provider: str = ""
+    model: str | None = None
+    effort: str | None = None
+
+
+@dataclass
+class ScheduleFile:
+    id: int = 0
+    schedule_id: int = 0
+    name: str = ""
+    content_type: str = ""
+    size: int = 0
+    sha256: str = ""
+    added_at: datetime | None = None
+
+
+@dataclass
+class ScheduleRun:
+    due: datetime | None = None
+    at: datetime | None = None
+    outcome: str = ""
+    task_id: int | None = None
+
+
+@dataclass
+class Schedule:
+    id: int = 0
+    project_id: int = 0
+    workspace_id: str = ""
+    title: str = ""
+    cron: str = ""
+    timezone: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    description: str = ""
+    workflow_id: int | None = None
+    stage: str | None = None
+    links: list[str] = field(default_factory=list)
+    target: str | None = None
+    lands: bool = False
+    new_branch: bool = False
+    new_from: str | None = None
+    choice: ScheduleChoice | None = None
+    paused: bool = False
+    paused_reason: str | None = None
+    owner_id: str | None = None
+    next_run: datetime | None = None
+    last_run: ScheduleRun | None = None
+    latest_task: int | None = None
+    files: list[ScheduleFile] = field(default_factory=list)
+    version: int = 0
+
+
+@dataclass
 class FileWrite:
     path: str
     content: str | bytes
@@ -617,6 +672,13 @@ class TaskFileContent:
     data: bytes
 
 
+@dataclass
+class ScheduleFileContent:
+    # A file of a schedule with its bytes (services.work.read_schedule_file).
+    file: ScheduleFile
+    data: bytes
+
+
 DTO_TYPES = {
     "abi.object_storage.v1.ObjectMetaData": ObjectMetaData,
     "abi.activity_log.v1.ActivityEvent": ActivityEvent,
@@ -669,4 +731,8 @@ DTO_TYPES = {
     "abi.work.v1.TaskRun": TaskRun,
     "abi.work.v1.TaskDetail": TaskDetail,
     "abi.work.v1.BoardWorkflow": BoardWorkflow,
+    "abi.work.v1.ScheduleChoice": ScheduleChoice,
+    "abi.work.v1.ScheduleFile": ScheduleFile,
+    "abi.work.v1.ScheduleRun": ScheduleRun,
+    "abi.work.v1.Schedule": Schedule,
 }
