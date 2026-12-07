@@ -26,6 +26,7 @@ from typing import Any
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     DEFAULT_ACCESS,
     DEFAULT_PROTOCOL,
+    MAX_PATH,
     AllowedHost,
     DraftChunk,
     Placement,
@@ -46,7 +47,9 @@ SCOPE_WORKSPACE = "workspace"  # the workspace's allowed list
 SCOPE_PROJECT = "project"  # the project's allowed list
 SCOPES = (SCOPE_SANDBOX, SCOPE_WORKSPACE, SCOPE_PROJECT)
 
-# The longest text a record keeps of a reason or a binary path.
+# The longest text a record keeps of a reason, and an event or the activity
+# log shows of a binary path. The record keeps the whole path (at most
+# ``MAX_PATH``): the rule of an approval matches it.
 MAX_REASON = 300
 
 
@@ -129,7 +132,9 @@ class AccessRequest:
         at: datetime,
     ) -> AccessRequest:
         """The pending request of a chunk: its host in lower case (a host name
-        has no case), the rest as the sandbox proposed it."""
+        has no case), the rest as the sandbox proposed it. A binary path
+        longer than a policy takes (``MAX_PATH``) is not kept: an approval
+        then names the rule's binaries."""
         return cls(
             id=request_id(sandbox_id, chunk.id),
             chunk_id=chunk.id,
@@ -140,7 +145,7 @@ class AccessRequest:
             placement=placement,
             host=chunk.host.strip().lower(),
             port=chunk.port,
-            binary=chunk.binary[:MAX_REASON],
+            binary=chunk.binary if len(chunk.binary) <= MAX_PATH else "",
             protocol=chunk.protocol,
             access="full" if chunk.protocol == "tcp" else chunk.access,
             rule=chunk.rule(),
@@ -154,7 +159,7 @@ class AccessRequest:
             "request_id": self.id,
             "host": self.host,
             "port": self.port,
-            "binary": self.binary,
+            "binary": self.binary[:MAX_REASON],
             "rule": dict(self.rule),
             "container": self.container,
             "sandbox": self.sandbox_id,
@@ -201,9 +206,10 @@ class AccessRequestStore(ABC):
         project's."""
 
     @abstractmethod
-    def pending(self) -> Iterator[AccessRequest]:
+    def pending(self, session_id: str | None = None) -> Iterator[AccessRequest]:
         """Every pending request (the watchers close those whose sandbox or
-        session ended)."""
+        session ended); with ``session_id``, those of one session (its
+        close)."""
 
     @abstractmethod
     def grants(self, sandbox_id: str) -> builtins.list[AccessRequest]:

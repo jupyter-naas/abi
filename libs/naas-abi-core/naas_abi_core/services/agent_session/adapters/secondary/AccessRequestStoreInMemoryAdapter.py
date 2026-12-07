@@ -88,9 +88,14 @@ class AccessRequestStoreInMemoryAdapter(AccessRequestStore):
             items=items, cursor=str(start + limit) if more else None
         )
 
-    def pending(self) -> Iterator[AccessRequest]:
+    def pending(self, session_id: str | None = None) -> Iterator[AccessRequest]:
         with self._lock:
-            found = [r for r in self._requests.values() if r.state == PENDING]
+            found = [
+                r
+                for r in self._requests.values()
+                if r.state == PENDING
+                and (session_id is None or r.session_id == session_id)
+            ]
         yield from found
 
     def grants(self, sandbox_id: str) -> builtins.list[AccessRequest]:

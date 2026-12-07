@@ -666,18 +666,39 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    start and each `access_request_scan_seconds` (30), starts the followers of
    new live sandboxes, ends those of the sessions that are not live, and
    closes the pending requests of the sessions that ended and of the sandboxes
-   that are gone. Everything runs as the `engine` account.
+   that are gone. A follower whose thread ended (its sandbox went) leaves the
+   list: if the sandbox is live again under the same id, the next scan
+   follows it again. Everything runs as the `engine` account.
+
+   **The stop** (`stop_runner`): the watchers get the stop signal
+   (`signal`), the runner stops (it interrupts the turns), and then the
+   engine waits for the watchers' threads 5 s in all (`join`), not 5 s for
+   each. A follower stops between two chunks. A scan in progress starts no
+   follower after the signal (it checks it under the followers' lock), and
+   each `start` has its own signal: an earlier scan loop that did not end in
+   time does not go on.
 2. **A chunk** (`AccessRequestService.on_chunk`). The record is create-only,
    id `ar_` and 32 hex digits of the sandbox and chunk ids: the same chunk read
    again (a second notification, two watchers) makes no second record, no
    second event and no second item.
+
+   **One at a time.** A read of a chunk and an answer to its request take the
+   request's lock (one of 64, in the process: the watchers and the answers
+   run on the serving engine) and read the record again under it. So a
+   watcher never answers the chunk of an answer in progress (the agent tries
+   again, the sandbox sends an update, the watcher reads the chunk): it waits
+   for the answer, and the sandbox gets one answer. The lock is never taken
+   on the runner's loop thread.
 3. **The floor first.** A host that the organisation, the workspace or the
    project blocks, a host outside the organisation's non-empty boundary, an
    address (not a host name), or `access_requests: false` in the
    organisation: ABI rejects the chunk at once (`RejectDraftChunk` with the
    reason), the request is `refused` (`decided_by: engine`), the activity
    log gets `sandbox_access.refused`, and **nothing is shown**: no event, no
-   item.
+   item. The floor is checked each time a request that is not shown yet is
+   read: a failure before the announce (the policy store did not answer)
+   leaves it pending and not shown, and the next read checks the floor
+   before it shows it.
 4. **Else** the session gets an `access_request` event (`Runner`'s
    `note_event`: on the runner's loop thread, as every other write; a
    session that no runner holds gets it directly), and the approvers a "Needs
@@ -713,8 +734,19 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
      gets `sandbox_access.approved` (with `scope`) or
      `sandbox_access.rejected`, by the person.
    - A chunk that the sandbox does not hold any more: the request is
-     `closed`, and the answer is a 409. A backend error: the request is
-     pending again, and the error goes to the caller.
+     `closed`, and the answer is a 409.
+   - **A backend error before anything changed** (the drafts not read, the
+     sandbox refused the approval of scope `sandbox` or the rejection, the
+     level's list not saved): the request is pending again, and the error
+     goes to the caller.
+   - **Once something changed, the decision stands.** The level's list
+     holds the host, but the sandbox did not take the approval: the request
+     stays `approved`, and the next read of the chunk approves it
+     (`ApproveDraftChunk`). The same for a `rejected` or `refused` request
+     whose chunk is still pending (`RejectDraftChunk`). The sandbox took a
+     `sandbox` approval but its policy was not written: the request stays
+     `approved`, and the next write has the grant. The record and the
+     policy never disagree.
 6. **A close.** A pending request is `closed` when its session closes, and
    by the scan when its session ended or its sandbox is gone. Its item
    closes too.
@@ -726,7 +758,10 @@ sandbox dropped the chunk). Only `pending` takes an answer.
 **Record** (`AccessRequest`): `id`, `chunk_id`, `sandbox_id`, `session_id`,
 `owner`, `container` (the session's: where `ApproveAccess` is checked),
 `placement` (the sandbox's organisation, workspace and project), `host` (in
-lower case), `port`, `binary`, `protocol`, `access`, `rule` (the proposed
+lower case), `port`, `binary` (the whole path, 1024 characters at most, as
+a policy takes it: a longer one is not kept and an approval names the
+rule's binaries; an event and the activity log show its first 300
+characters), `protocol`, `access`, `rule` (the proposed
 rule), `state`, `reason` (a refusal's or a close's, 300 characters at most),
 `decided_by`, `scope`, `announced` (its event is written), `created_at`,
 `updated_at`, `decided_at`. Never the review token.
@@ -749,7 +784,8 @@ rule), `state`, `reason` (a refusal's or a close's, 300 characters at most),
 
 **Store** (`AccessRequestStore`): `create` (create-only), `get`, `put`
 (compare-and-set on `version`), `list(placement, state, cursor, limit)`
-(newest first), `pending()`, `grants(sandbox)` (approved with the scope
+(newest first), `pending(session_id?)` (every pending request, or one
+session's: its close reads only those), `grants(sandbox)` (approved with the scope
 `sandbox`, oldest first). `AccessRequestStoreDocumentAdapter` (the default:
 collection `access_requests`, id the request's, `_schema` 1,
 `access_request_codec.py`; indexes `state`, `sandbox_id`, `session_id`,
@@ -1692,9 +1728,13 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   live sandbox of it gets; a rejection; 409 for an answered request and for
   a chunk the sandbox dropped; the owner rejects and does not approve; a
   member is refused; a workspace scope without `UpdateSandboxPolicy` is
-  refused; lists; closes with the session and the sandbox; the watchers
-  (a live sandbox followed, a dropped watch read again, a stop); answers and
-  lists over NATS. `agent_session_authorization_test.py` checks
+  refused; lists; closes with the session and the sandbox; a watcher that
+  reads the chunk while an answer is in progress waits for it; the floor
+  checked again before a late announce; a backend error before and after
+  something changed; a long binary path kept for the rule; the watchers
+  (a live sandbox followed, a dropped watch read again, a follower started
+  again when its sandbox comes back, no follower after a stop, a stop that
+  waits once for all, a stop); answers and lists over NATS. `agent_session_authorization_test.py` checks
   `answer_access` and `list_access_requests` in process and over NATS.
 - `agent_session_mcp_keys_test.py`: an agent with tools gets the server and
   a key (the agent without tools, or an engine with no route, none); the

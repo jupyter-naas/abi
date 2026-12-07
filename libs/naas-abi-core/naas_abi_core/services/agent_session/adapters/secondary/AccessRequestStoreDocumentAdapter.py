@@ -141,10 +141,11 @@ class AccessRequestStoreDocumentAdapter(AccessRequestStore):
             cursor=page.cursor,
         )
 
-    def pending(self) -> Iterator[AccessRequest]:
-        for document in self._store().iterate(
-            ACCESS_REQUESTS, where=[("state", "eq", PENDING)]
-        ):
+    def pending(self, session_id: str | None = None) -> Iterator[AccessRequest]:
+        where: list[Predicate] = [("state", "eq", PENDING)]
+        if session_id is not None:
+            where.insert(0, ("session_id", "eq", session_id))
+        for document in self._store().iterate(ACCESS_REQUESTS, where=where):
             yield request_from_data(document.data, document.version)
 
     def grants(self, sandbox_id: str) -> builtins.list[AccessRequest]:

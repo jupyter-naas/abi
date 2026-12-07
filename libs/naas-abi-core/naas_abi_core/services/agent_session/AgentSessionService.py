@@ -673,9 +673,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.access_watchers.start()
 
     def stop_runner(self) -> None:
-        """Before the lease goes: end running turns with ``interrupted``."""
-        self.access_watchers.stop()
+        """Before the lease goes: end running turns with ``interrupted``. The
+        watchers get the stop signal first, but the turns do not wait for
+        them: the wait comes after, with one deadline for all of them."""
+        self.access_watchers.signal()
         self.runner.stop()
+        if not self.access_watchers.join():
+            logger.warning(
+                "agent_session: a draft watcher did not end in time; it ends "
+                "after its current read"
+            )
 
     # -- enrolled machines: the transport to their nodes -------------------------
 

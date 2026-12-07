@@ -26,12 +26,26 @@ not pending is a conflict (``ACCESS_REQUEST_NOT_OPEN``, 409).
 
 **A close** (``close``): a pending request whose session ended, or whose
 sandbox is gone, is ``closed``; its inbox item closes.
+
+**One at a time**: a watcher's read of a chunk and an answer to its request
+take the request's lock (in this process: the watchers and the answers run on
+the serving engine), and read the record again under it. So a watcher never
+answers the chunk of an answer in progress, and an answer never meets a
+watcher half way.
+
+**When an answer fails**: a failure before anything changed (no chunk answer,
+no list saved) puts the request back to ``pending`` and raises. Once the
+sandbox took the approval, or the level's list holds the host, the decision
+stands: a later failure is logged, and the next read of the chunk answers it
+again (``approved``: ``ApproveDraftChunk``; ``rejected``: ``RejectDraftChunk``).
 """
 
 from __future__ import annotations
 
 import builtins
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from naas_abi_core import logger
@@ -103,6 +117,9 @@ _OWNER = {ORGANIZATION: "organisation", WORKSPACE: "workspace", PROJECT: "projec
 NoteEvent = Callable[[str, EventKind, dict[str, Any]], bool]
 Record = Callable[[str, dict[str, Any]], None]
 
+# The locks of the requests: a request takes one of these by its id.
+_LOCKS = 64
+
 
 class AccessRequestService:
     """See the module docstring."""
@@ -125,6 +142,14 @@ class AccessRequestService:
         self._guard = guard
         self._note = note
         self._record = record
+        self._locks = tuple(threading.Lock() for _ in range(_LOCKS))
+
+    @contextmanager
+    def _held(self, request_id: str) -> Iterator[None]:
+        """The request's lock (see "One at a time"). Never taken on the
+        runner's loop thread: ``_note`` waits for that thread."""
+        with self._locks[hash(request_id) % _LOCKS]:
+            yield
 
     @property
     def writer(self) -> Any:
@@ -187,27 +212,34 @@ class AccessRequestService:
             placement=sandbox.placement,
             at=self._now(),
         )
-        held = self.store.get(request.id)
-        if held is None:
-            try:
-                held = self.store.create(request)
-            except StoreConflict:
-                return  # another reader took it
-            why = self.refusal(held.placement, chunk.host, chunk.port)
-            if why is not None:
-                self._refuse(held, why)
+        with self._held(request.id):
+            held = self.store.get(request.id)
+            if held is None:
+                try:
+                    held = self.store.create(request)
+                except StoreConflict:
+                    return  # another reader took it
+                self._show(held)
                 return
-            self._announce(held)
+            self._again(held, chunk)
+
+    def _show(self, request: AccessRequest) -> None:
+        """A pending request not shown yet: the floor first (refused, with no
+        event), else the event and the inbox item. The floor is checked each
+        time: a failure before the announce leaves it to check again."""
+        why = self.refusal(request.placement, request.host, request.port)
+        if why is not None:
+            self._refuse(request, why)
             return
-        self._again(held, chunk)
+        self._announce(request)
 
     def _again(self, held: AccessRequest, chunk: DraftChunk) -> None:
-        """A chunk still pending in the sandbox whose request is stored: finish
-        what a failure left (an event not written, an answer the sandbox did
-        not take)."""
+        """A chunk still pending in the sandbox whose request is stored (the
+        caller holds its lock): finish what a failure left (a floor not
+        checked, an event not written, an answer the sandbox did not take)."""
         try:
             if held.state == PENDING and not held.announced:
-                self._announce(held)
+                self._show(held)
             elif held.state in (REFUSED, REJECTED):
                 self.writer.reject_draft(
                     held.sandbox_id, chunk.id, held.reason or REJECTED_REASON
@@ -309,6 +341,26 @@ class AccessRequestService:
             raise AccessRequestNotFoundError(request_id) from None
         principal = call_subject() or ANONYMOUS_PRINCIPAL.id
         scope_container = self._authorize(session, request, approve, scope, principal)
+        with self._held(request_id):
+            claimed = self._decide(
+                request_id, approve, scope, scope_container, principal
+            )
+        self._answered(claimed)
+        return claimed
+
+    def _decide(
+        self,
+        request_id: str,
+        approve: bool,
+        scope: str,
+        scope_container: str | None,
+        principal: str,
+    ) -> AccessRequest:
+        """The answer in the record and in the sandbox (the caller holds the
+        request's lock). See "When an answer fails"."""
+        request = self.store.get(request_id)  # as it is now, under the lock
+        if request is None:
+            raise AccessRequestNotFoundError(request_id)
         if not request.open:
             raise AccessRequestNotOpenError(
                 f"Access request {request_id} is {request.state} already"
@@ -339,6 +391,7 @@ class AccessRequestService:
                 f"Access request {request_id}: the sandbox does not hold it any more"
             ) from None
         except BaseException:
+            # Nothing changed: the request is open again.
             self._settle(
                 claimed,
                 state=PENDING,
@@ -348,7 +401,6 @@ class AccessRequestService:
                 updated_at=self._now(),
             )
             raise
-        self._answered(claimed)
         return claimed
 
     def _authorize(
@@ -396,6 +448,8 @@ class AccessRequestService:
         return claimed
 
     def _approve(self, request: AccessRequest, scope_container: str | None) -> None:
+        """An approval in the sandbox. It raises only when nothing changed
+        yet: after that, the decision stands (see "When an answer fails")."""
         chunk = next(
             (
                 c
@@ -418,12 +472,24 @@ class AccessRequestService:
                 self.writer.approve_draft(request.sandbox_id, chunk)
             except DraftNotPending:
                 pass
+            except Exception as exc:  # noqa: BLE001 - the list holds it: it stands
+                logger.warning(
+                    f"agent_session: the sandbox did not take the approval of "
+                    f"{request.id} ({type(exc).__name__}); the next read of the "
+                    "chunk approves it"
+                )
             return
         self.writer.approve_draft(request.sandbox_id, chunk)
-        sandbox = self.writer.sandbox(request.sandbox_id)
-        if sandbox is not None:
-            # Its composed policy with the grant (the approval moved it).
-            self.policy.apply_one(sandbox)
+        try:
+            sandbox = self.writer.sandbox(request.sandbox_id)
+            if sandbox is not None:
+                # Its composed policy with the grant (the approval moved it).
+                self.policy.apply_one(sandbox)
+        except Exception as exc:  # noqa: BLE001 - approved: the next write has it
+            logger.warning(
+                f"agent_session: the policy of sandbox {request.sandbox_id} was "
+                f"not written after {request.id} ({type(exc).__name__})"
+            )
 
     def _answered(self, request: AccessRequest) -> None:
         """The answer's event, the inbox, the activity log."""
@@ -461,7 +527,7 @@ class AccessRequestService:
             "owner": request.owner,
             "host": request.host,
             "port": request.port,
-            "binary": request.binary,
+            "binary": request.binary[:MAX_REASON],
         }
 
     # -- lists and closes ---------------------------------------------------------------
@@ -500,7 +566,7 @@ class AccessRequestService:
     def close_session(self, session_id: str, why: str = "The session ended") -> int:
         """Close the pending requests of a session; how many."""
         closed = 0
-        for request in list(self.store.pending()):
-            if request.session_id == session_id and self.close(request, why):
+        for request in builtins.list(self.store.pending(session_id=session_id)):
+            if self.close(request, why) is not None:
                 closed += 1
         return closed

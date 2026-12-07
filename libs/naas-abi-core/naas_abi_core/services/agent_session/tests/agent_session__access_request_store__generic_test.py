@@ -152,6 +152,11 @@ class GenericAccessRequestStoreTest:
         store.put(second.but(state=APPROVED, scope="workspace", decided_at=T0))
         store.put(other.but(state=APPROVED, scope="sandbox", decided_at=T0))
         assert {r.id for r in store.pending()} == {third.id}
+        fourth = store.create(a_request("c5", sandbox_id="w1.c", minutes=5))
+        assert {r.id for r in store.pending()} == {third.id, fourth.id}
+        assert [r.id for r in store.pending(session_id="s-w1.c")] == [fourth.id]
+        assert [r.id for r in store.pending(session_id="s-w1.a")] == [third.id]
+        assert list(store.pending(session_id="s-none")) == []
         assert [r.id for r in store.grants("w1.a")] == [first.id]
         assert [r.id for r in store.grants("w1.b")] == [other.id]
         assert store.grants("w1.none") == []
