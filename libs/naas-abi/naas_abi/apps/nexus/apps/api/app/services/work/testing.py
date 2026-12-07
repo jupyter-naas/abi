@@ -38,6 +38,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__FastAPI as routes,
 )
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__schedules as schedule_routes,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.adapters.secondary.iam_read_access import (  # noqa: E501
     IamReadAccess,
 )
@@ -210,6 +213,7 @@ def build_app(nexus: NexusIam, service: Any, hub: Any = None) -> FastAPI:
     if hub is not None:
         app.state.work_changes = hub
     app.include_router(routes.router, prefix=PREFIX)
+    app.include_router(schedule_routes.router, prefix=PREFIX)
     app.add_middleware(AsHeaderUser, nexus=nexus)
 
     def signed_in(request: Request) -> User:

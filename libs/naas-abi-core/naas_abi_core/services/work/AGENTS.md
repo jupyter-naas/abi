@@ -306,7 +306,7 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
 | Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
-| The schedules over NATS, in the SDK and on the Nexus routes | `WorkSchedules` is served in process only | The schedules' NATS operations and SDK client, then their Nexus routes |
+| The schedules over NATS and in the SDK | `WorkSchedules` is served in process only: Nexus's schedule routes call it in the API process of the serving engine, and are a 404 in a client engine, whose NATS client does not have them | The schedules' NATS operations and SDK client |
 | The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
 | The routes | None | They call `Work` |
 
@@ -368,7 +368,8 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   batch (see "Change events"): the workspace, the project, the collection `schedules`, the document id
   `<project>:<schedule>` and its new document version, or `deleted`. A move to another project is a write across
   partitions: one event in each, with its write there (the new document in the new project, the old one `deleted`).
-  The due index is the platform's: its writes make no event. Nexus's change stream does not send `schedules` yet.
+  The due index is the platform's: its writes make no event. Nexus's change stream sends a `schedules` document to
+  who may `ListSchedules` on that schedule (Nexus `AGENTS.md`, "Work").
 
 ## NATS
 

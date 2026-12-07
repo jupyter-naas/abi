@@ -21,7 +21,10 @@ Paths (under ``/api/work``):
 * ``/workspaces/{workspace_id}/workflows`` (list, create) and
   ``/workspaces/{workspace_id}/workflows/{workflow_id}`` (read, replace, delete),
   with ``/default``. A workflow's id counts per workspace, so its path names the
-  workspace too.
+  workspace too;
+* the schedules (``/workspaces/{workspace_id}/schedules``, ``/projects/{project_id}/schedules``
+  and ``/schedules/{schedule_id}``...): ``work__primary_adapter__schedules``, which
+  ``handlers`` joins to this router.
 
 Off unless both are true; else every route is a 404, as for an id that does not
 exist:
@@ -39,8 +42,9 @@ caller may not see (another workspace's) is a 404, a refused action a 403.
 
 Errors: 404 ``Not found``; 403 for a refused action; 409 ``CONFLICT`` with the
 stored ``version`` (and a task's ``edits``) for a resource changed since it was
-read; 422 ``INVALID`` for a request the work rules refuse (and FastAPI's own 422
-for a body of the wrong shape); 413 ``TOO_LARGE`` for a file over 25 MB; 503
+read; 409 ``BUSY`` with ``task_id`` for a schedule's run now while the task of its
+last run is open; 422 ``INVALID`` for a request the work rules refuse (and FastAPI's
+own 422 for a body of the wrong shape); 413 ``TOO_LARGE`` for a file over 25 MB; 503
 ``UNAVAILABLE`` with ``Retry-After`` when this process cannot reach the service
 now (retriable: nothing was done); 504 ``UNKNOWN`` when the call began and its
 result is not known (read the resource before a retry).
@@ -154,6 +158,7 @@ from naas_abi_core.services.work.WorkPorts import (
     TaskChanges,
     TaskDetail,
     Work,
+    WorkBusy,
     WorkConflict,
     WorkInvalid,
     WorkNotFound,
@@ -254,6 +259,9 @@ async def _call(
         raise _error(422, "INVALID", str(exc)) from exc
     except WorkConflict as exc:
         raise await _conflict(exc, stored, edits=edits) from exc
+    except WorkBusy as exc:
+        extra = {} if exc.task_id is None else {"task_id": exc.task_id}
+        raise _error(409, "BUSY", str(exc), **extra) from exc
     except WorkUnavailable as exc:
         raise HTTPException(
             status_code=503,
