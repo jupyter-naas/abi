@@ -1,0 +1,215 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  FIRST_RETRY_MS,
+  MAX_RETRY_MS,
+  followChanges,
+  readChange,
+  readsOf,
+  retryDelay,
+  type ChangesDeps,
+  type ChangesState,
+  type SyncReason,
+} from './changes';
+import { WorkApiError } from './api';
+import type { BoardChange } from './types';
+
+const encoder = new TextEncoder();
+
+/** A 200 whose body gives `chunks`, then ends (or stays open with `hold`). */
+function stream(chunks: string[], hold?: AbortSignal): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      if (!hold) {
+        controller.close();
+        return;
+      }
+      hold.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')));
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+function refused(status: number, detail: unknown = 'no'): Response {
+  return new Response(JSON.stringify({ detail }), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const change = (data: object) => `event: work.changed\ndata: ${JSON.stringify(data)}\n\n`;
+
+function harness(answers: ((signal: AbortSignal) => Response | Promise<Response>)[]) {
+  const controller = new AbortController();
+  const urls: string[] = [];
+  const sleeps: number[] = [];
+  const events: string[] = [];
+  const changes: BoardChange[] = [];
+  const states: ChangesState[] = [];
+  let call = 0;
+  const deps: ChangesDeps = {
+    fetch: vi.fn(async (url: string, init: RequestInit) => {
+      urls.push(url);
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer t');
+      const answer = answers[Math.min(call++, answers.length - 1)];
+      return answer(init.signal as AbortSignal);
+    }),
+    withAuth: async (init) => ({ ...init, headers: { ...(init.headers as Record<string, string>), Authorization: 'Bearer t' } }),
+    apiUrl: () => 'https://api.example',
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+  };
+  const run = () =>
+    followChanges({
+      workspaceId: 'ws 1',
+      signal: controller.signal,
+      deps,
+      onChange: (c) => {
+        changes.push(c);
+        events.push(`change:${c.project}`);
+      },
+      onSync: (reason: SyncReason) => events.push(`sync:${reason}`),
+      onState: (state) => states.push(state),
+    });
+  return { controller, urls, sleeps, events, changes, states, run, calls: () => call };
+}
+
+describe('retryDelay', () => {
+  it('waits 1 s, then twice as long after each failure, up to 30 s', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 20].map(retryDelay)).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+    expect(retryDelay(0)).toBe(FIRST_RETRY_MS);
+    expect(retryDelay(100)).toBe(MAX_RETRY_MS);
+  });
+});
+
+describe('readChange', () => {
+  it('reads a change', () => {
+    expect(
+      readChange(JSON.stringify({ workspace: 'ws', project: 4, documents: [{ collection: 'task_cards', id: '7', version: 3 }] })),
+    ).toEqual({ workspace: 'ws', project: 4, documents: [{ collection: 'task_cards', id: '7', version: 3 }] });
+    expect(readChange(JSON.stringify({ workspace: 'ws', project: null, documents: [], all: true }))).toEqual({
+      workspace: 'ws',
+      project: null,
+      documents: [],
+      all: true,
+    });
+  });
+
+  it('gives null for anything else, and drops a bad document', () => {
+    expect(readChange('not json')).toBeNull();
+    expect(readChange('null')).toBeNull();
+    expect(readChange(JSON.stringify({ project: 1, documents: [] }))).toBeNull();
+    expect(readChange(JSON.stringify({ workspace: 'ws', documents: 'x' }))).toBeNull();
+    expect(
+      readChange(JSON.stringify({ workspace: 'ws', project: '4', documents: [null, { collection: 'runs' }, { collection: 'runs', id: 'r' }] })),
+    ).toEqual({ workspace: 'ws', project: null, documents: [{ collection: 'runs', id: 'r' }] });
+  });
+});
+
+describe('readsOf', () => {
+  const of = (documents: BoardChange['documents'], project: number | null = 4, all = false) =>
+    readsOf({ workspace: 'ws', project, documents, ...(all ? { all } : {}) });
+
+  it('names the tasks, with the card version and its deletion', () => {
+    const reads = of([
+      { collection: 'task_bodies', id: '7' },
+      { collection: 'task_cards', id: '7', version: 5 },
+      { collection: 'task_events', id: '7:12' },
+      { collection: 'task_cards', id: '9', deleted: true },
+    ]);
+    expect([...reads.tasks]).toEqual([
+      [7, { version: 5, deleted: false }],
+      [9, { version: null, deleted: true }],
+    ]);
+    expect(reads).toMatchObject({ projects: false, workflows: false, project: null });
+  });
+
+  it('skips a run of its own id, a bad id and a task of no project', () => {
+    expect(of([{ collection: 'runs', id: 'abc' }]).tasks.size).toBe(0);
+    expect(of([{ collection: 'runs', id: '7:abc' }]).tasks.has(7)).toBe(true);
+    expect(of([{ collection: 'task_cards', id: '07' }]).tasks.size).toBe(0);
+    expect(of([{ collection: 'task_cards', id: '7' }], null).tasks.size).toBe(0);
+  });
+
+  it('asks for the projects, the workflows, or the whole project', () => {
+    expect(of([{ collection: 'projects', id: '4' }], null).projects).toBe(true);
+    expect(of([{ collection: 'workspace_workflows', id: 'ws' }], null).workflows).toBe(true);
+    expect(of([], 4, true).project).toBe(4);
+  });
+});
+
+describe('followChanges', () => {
+  it('reads the board on connect, passes each change and reset, and skips comments', async () => {
+    const h = harness([
+      () =>
+        stream([
+          ': keep-alive\n\n',
+          change({ workspace: 'ws 1', project: 2, documents: [{ collection: 'task_cards', id: '1', version: 2 }] }),
+          'event: other\ndata: {}\n\n',
+          'event: work.changed\ndata: not json\n\n',
+          'event: reset\ndata: {"workspace": "ws 1"}\n\n',
+          'event: work.cha',
+          'nged\ndata: {"workspace":"ws 1","project":3,"documents":[]}\n\n',
+        ]),
+      (signal) => stream([], signal),
+    ]);
+    const done = h.run();
+    await vi.waitFor(() => expect(h.calls()).toBe(2));
+    h.controller.abort();
+    await done;
+    expect(h.urls[0]).toBe('https://api.example/api/work/workspaces/ws%201/changes');
+    expect(h.events).toEqual(['sync:connect', 'change:2', 'sync:reset', 'change:3', 'sync:connect']);
+  });
+
+  it('reads the board again after each reconnect, after a 1 s wait', async () => {
+    const h = harness([() => stream([]), () => stream([]), (signal) => stream([], signal)]);
+    const done = h.run();
+    await vi.waitFor(() => expect(h.calls()).toBe(3));
+    h.controller.abort();
+    await done;
+    expect(h.events).toEqual(['sync:connect', 'sync:connect', 'sync:connect']);
+    // An end after an open is one failure: the wait starts again at 1 s.
+    expect(h.sleeps).toEqual([1000, 1000]);
+    expect(h.states.slice(0, 4)).toEqual(['connecting', 'open', 'reconnecting', 'reconnecting']);
+  });
+
+  it('backs off on failures, and resets after an open', async () => {
+    const h = harness([
+      () => refused(500),
+      () => refused(503, { code: 'UNAVAILABLE', message: 'down' }),
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      () => refused(429),
+      () => stream([]),
+      (signal) => stream([], signal),
+    ]);
+    const done = h.run();
+    await vi.waitFor(() => expect(h.calls()).toBe(6));
+    h.controller.abort();
+    await done;
+    expect(h.sleeps).toEqual([1000, 2000, 4000, 8000, 1000]);
+    expect(h.events).toEqual(['sync:connect', 'sync:connect']);
+  });
+
+  it('stops on a 404 or a 403', async () => {
+    for (const status of [404, 403]) {
+      const h = harness([() => refused(status)]);
+      const error = await h.run().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(WorkApiError);
+      expect(h.calls()).toBe(1);
+      expect(h.sleeps).toEqual([]);
+      expect(h.states.at(-1)).toBe('ended');
+    }
+  });
+
+  it('stops when aborted, without a new try', async () => {
+    const h = harness([(signal) => stream([change({ workspace: 'ws 1', project: 1, documents: [] })], signal)]);
+    const done = h.run();
+    await vi.waitFor(() => expect(h.events).toEqual(['sync:connect', 'change:1']));
+    h.controller.abort();
+    await expect(done).resolves.toBeUndefined();
+    expect(h.calls()).toBe(1);
+    expect(h.sleeps).toEqual([]);
+    expect(h.states.at(-1)).toBe('ended');
+  });
+});

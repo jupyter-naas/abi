@@ -1,0 +1,303 @@
+/**
+ * The shapes of `/api/work`, as the routes give them (`work__primary_adapter__models.py`).
+ *
+ * `allowed`: the `work:` actions the caller may perform on the resource, by their bare
+ * names. The pages hide the write actions that are not in it; the API still decides each
+ * write. The board gives a task's by project (`Board.allowed`); a task's own read gives
+ * its own; the answer of a write gives none (null): keep the one read last.
+ */
+
+/** An action of the work service's IAM catalog that the pages act on. */
+export type WorkAction =
+  | 'GetProject'
+  | 'UpdateProject'
+  | 'DeleteProject'
+  | 'CreateProject'
+  | 'CreateTask'
+  | 'GetTask'
+  | 'UpdateTask'
+  | 'MoveTask'
+  | 'ArchiveTask'
+  | 'AddNote'
+  | 'AddFile'
+  | 'LinkTasks'
+  | 'StartRun'
+  | 'StopRun'
+  | 'DeleteTask'
+  | 'ApproveStage'
+  | 'GetWorkflow'
+  | 'UpdateWorkflow'
+  | 'DeleteWorkflow'
+  | 'CreateWorkflow';
+
+export interface Project {
+  id: number;
+  workspace_id: string;
+  name: string;
+  instructions: string;
+  setup: string;
+  use_workspace: boolean;
+  use_organisation: boolean;
+  workflow_id: number | null;
+  pull_requests: boolean;
+  issues: boolean;
+  default_branch: string | null;
+  version: number;
+  allowed: string[];
+}
+
+export interface ProjectList {
+  items: Project[];
+  /** `CreateProject` when the caller may make a project in the workspace. */
+  allowed: string[];
+}
+
+export interface NewProjectInput {
+  name: string;
+  instructions?: string;
+  setup?: string;
+  use_workspace?: boolean;
+  use_organisation?: boolean;
+  pull_requests?: boolean;
+  default_branch?: string | null;
+}
+
+/** The fields to change; a field left out is kept. */
+export interface ProjectChanges {
+  name?: string;
+  instructions?: string;
+  setup?: string;
+  use_workspace?: boolean;
+  use_organisation?: boolean;
+  workflow_id?: number;
+  pull_requests?: boolean;
+  issues?: boolean;
+  default_branch?: string;
+}
+
+export interface Task {
+  id: number;
+  project_id: number;
+  workspace_id: string;
+  title: string;
+  description: string;
+  /** Its column's id in its workflow. */
+  stage: string;
+  /** Its order in its column: lower first. */
+  rank: number;
+  created_at: string;
+  updated_at: string;
+  workflow_id: number | null;
+  parent_id: number | null;
+  subtask_ids: number[];
+  /** The agent sessions on it, newest first. */
+  agents: string[];
+  archived_at: string | null;
+  owner_id: string | null;
+  summary: string;
+  links: string[];
+  idempotency_key: string | null;
+  version: number;
+  /** How many times each text field was edited: what an edit of it starts from. */
+  edits: Record<string, number>;
+  /**
+   * The caller's actions on it, from its own read (`GET` a task); null on the board (see
+   * `Board.allowed`) and in the answer of a write.
+   */
+  allowed: string[] | null;
+}
+
+export interface NewTaskInput {
+  title: string;
+  description?: string;
+  stage?: string;
+  links?: string[];
+  workflow_id?: number;
+  idempotency_key?: string;
+}
+
+export interface TaskChanges {
+  title?: string;
+  description?: string;
+  links?: string[];
+  summary?: string;
+  /** The edit count each changed text field was read at (`Task.edits`). */
+  versions?: Record<string, number>;
+}
+
+export interface Note {
+  id: number;
+  task_id: number;
+  /** An agent's id in the workflow, "you" or "work". */
+  author: string;
+  kind: string;
+  body: string;
+  created_at: string;
+  by_id: string | null;
+  by_name: string | null;
+}
+
+export interface TaskFile {
+  id: number;
+  task_id: number;
+  name: string;
+  content_type: string;
+  size: number;
+  sha256: string;
+  added_at: string;
+  added_by: string;
+}
+
+/** The task comes after `other_id`; `title` and `project` are null for one the caller may not see. */
+export interface TaskLink {
+  other_id: number;
+  kind: 'starts' | 'lands' | string;
+  landed: boolean;
+  title: string | null;
+  project: string | null;
+}
+
+export interface TaskEvent {
+  id: string;
+  task_id: number;
+  kind: string;
+  author: string;
+  at: string;
+  by_id: string | null;
+  by_name: string | null;
+  source: string | null;
+  target: string | null;
+  field: string | null;
+}
+
+export interface Run {
+  id: string;
+  task_id: number;
+  agent: string;
+  column: string;
+  status: string;
+  started_at: string;
+  session_id: string | null;
+  ended_at: string | null;
+  error: string | null;
+  asked_at: string | null;
+}
+
+/** The task panel's read. */
+export interface TaskDetail {
+  task: Task;
+  notes: Note[];
+  files: TaskFile[];
+  links: TaskLink[];
+  history: TaskEvent[];
+  runs: Run[];
+}
+
+export interface Board {
+  tasks: Task[];
+  /**
+   * By project id, the caller's actions on the project's tasks, as its roles give them. A
+   * grant or a refusal on one task alone shows in that task's own read.
+   */
+  allowed: Record<string, string[]>;
+}
+
+// -- workflows ---------------------------------------------------------------------
+
+export type AgentRole = 'plans' | 'builds' | 'reviews' | 'helps' | 'lands';
+export type AgentStart = 'on_entry' | 'by_hand' | 'on_landing_refusal';
+export type EdgeBy = 'agents' | 'you';
+
+export interface Recipe {
+  /** An agent profile's id. */
+  provider: string;
+  model: string | null;
+  effort: string | null;
+  prompt: string;
+}
+
+export interface WorkflowAgent {
+  id: string;
+  label: string;
+  role: AgentRole;
+  start: AgentStart;
+  recipe: Recipe;
+}
+
+export interface WorkflowColumn {
+  id: string;
+  label: string;
+  agents: WorkflowAgent[];
+  lands: boolean;
+  final: boolean;
+  split: boolean;
+  landing_refusal_limit: number;
+  pull_request: boolean;
+  incoming: boolean;
+}
+
+export interface WorkflowEdge {
+  from: string;
+  to: string;
+  by: EdgeBy;
+  note: boolean;
+  approves: boolean;
+  limit: number | null;
+}
+
+/** A workflow's `definition`, as the workflow codec writes it. */
+export interface WorkflowDefinition {
+  id?: number;
+  name?: string;
+  columns: WorkflowColumn[];
+  edges: WorkflowEdge[];
+  send_back_limit?: number;
+  subtasks?: number | null;
+  go?: string | null;
+  final_review?: string | null;
+  start?: string | null;
+  default?: boolean;
+  owner_id?: string | null;
+  version?: number;
+}
+
+export interface Workflow {
+  id: number;
+  workspace_id: string;
+  name: string;
+  default: boolean;
+  definition: WorkflowDefinition;
+  owner_id: string | null;
+  version: number;
+  allowed: string[];
+}
+
+export interface WorkflowList {
+  items: Workflow[];
+  /** `CreateWorkflow` when the caller may make a workflow in the workspace. */
+  allowed: string[];
+}
+
+// -- live changes ------------------------------------------------------------------
+
+/** One document a change names: ids and versions only. */
+export interface ChangedDocument {
+  collection: string;
+  id: string;
+  version?: number;
+  deleted?: boolean;
+}
+
+/** `event: work.changed`. `project` is null for the workspace's own documents. */
+export interface BoardChange {
+  workspace: string;
+  project: number | null;
+  documents: ChangedDocument[];
+  /** The project changed as a whole: read it again. */
+  all?: boolean;
+}
+
+/** Whether `allowed` names `action`. Null (not read yet) names nothing. */
+export function may(allowed: readonly string[] | null | undefined, action: WorkAction): boolean {
+  return Boolean(allowed && allowed.includes(action));
+}
