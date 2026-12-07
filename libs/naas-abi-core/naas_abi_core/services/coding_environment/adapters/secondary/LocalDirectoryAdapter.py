@@ -13,11 +13,7 @@ import urllib.request
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
-from naas_abi_core.services.coding_environment.adapters.secondary.OpencodeHarnessClient import (
-    wait_for_healthy as wait_for_opencode_healthy,
-)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_ERROR,
     PHASE_RUNNING,
@@ -39,10 +35,7 @@ from naas_abi_core.utils.process_environment import allowed_environment
 _SIDECAR_SCRIPT = Path(__file__).with_name("abi_sidecar.py")
 _DEFAULT_PORT_START = 18000
 _DEFAULT_PORT_END = 18100
-_DEFAULT_HARNESS_PORT_START = 18200
-_DEFAULT_HARNESS_PORT_END = 18300
 _HEALTH_TIMEOUT_S = 15.0
-HarnessKind = Literal["none", "opencode"]
 # A principal id as a directory name.
 _USER_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 # Every git call: the cloned repository's hooks and fsmonitor never run.
@@ -63,9 +56,8 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
     run as the engine's own OS user: it is no sandbox, so the adapter must be
     turned on explicitly (``single_user_development``) and serves one user,
     whose workspaces it keeps (another user's provision is refused). The
-    sidecar and the OpenCode harness start with an allow-listed environment and
-    a home of their own, never the engine's environment; the harness gets its
-    own provider credentials file. Repositories are cloned only from the
+    sidecar starts with an allow-listed environment and a home of its own,
+    never the engine's environment. Repositories are cloned only from the
     platform's forge: the local git root (``repos_root``) or ``forge_url``.
     ``get_runtime_binding`` returns the base URL and bearer secret for agent
     tools.
@@ -80,12 +72,6 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         workspaces_root: str,
         sidecar_port_start: int = _DEFAULT_PORT_START,
         sidecar_port_end: int = _DEFAULT_PORT_END,
-        harness: HarnessKind = "none",
-        harness_port_start: int = _DEFAULT_HARNESS_PORT_START,
-        harness_port_end: int = _DEFAULT_HARNESS_PORT_END,
-        opencode_bin: str = "opencode",
-        opencode_model: str | None = None,
-        opencode_startup_timeout: int = 15,
         single_user_development: bool = False,
         repos_root: str | None = None,
         forge_url: str | None = None,
@@ -100,12 +86,6 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         self._root.mkdir(parents=True, exist_ok=True)
         self._port_start = sidecar_port_start
         self._port_end = sidecar_port_end
-        self._harness = harness
-        self._harness_port_start = harness_port_start
-        self._harness_port_end = harness_port_end
-        self._opencode_bin = opencode_bin
-        self._opencode_model = opencode_model
-        self._opencode_startup_timeout = opencode_startup_timeout
         self._users: dict[str, str] = {}
         self._workspaces: dict[str, dict] = {}
         self._load_existing()
@@ -125,27 +105,16 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         checkout = Path(record["checkout"])
         meta = checkout / ".abi" / "workspace.json"
         meta.parent.mkdir(parents=True, exist_ok=True)
-        serializable = {
-            key: value for key, value in record.items() if not key.startswith("_")
-        }
-        meta.write_text(
-            json.dumps(serializable, indent=2, sort_keys=True), encoding="utf-8"
-        )
+        serializable = {key: value for key, value in record.items() if not key.startswith("_")}
+        meta.write_text(json.dumps(serializable, indent=2, sort_keys=True), encoding="utf-8")
 
-    def _allocate_port(
-        self,
-        *,
-        start: int,
-        end: int,
-        used_keys: tuple[str, ...] = ("port", "harness_port"),
-    ) -> int:
+    def _allocate_sidecar_port(self) -> int:
         used: set[int] = set()
         for record in self._workspaces.values():
-            for key in used_keys:
-                value = record.get(key)
-                if value is not None:
-                    used.add(int(value))
-        for port in range(start, end):
+            value = record.get("port")
+            if value is not None:
+                used.add(int(value))
+        for port in range(self._port_start, self._port_end):
             if port in used:
                 continue
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -156,20 +125,6 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
                 except OSError:
                     continue
         raise ProvisionFailedError("no free port in configured range")
-
-    def _allocate_sidecar_port(self) -> int:
-        return self._allocate_port(
-            start=self._port_start,
-            end=self._port_end,
-            used_keys=("port",),
-        )
-
-    def _allocate_harness_port(self) -> int:
-        return self._allocate_port(
-            start=self._harness_port_start,
-            end=self._harness_port_end,
-            used_keys=("harness_port",),
-        )
 
     @staticmethod
     def _wait_for_sidecar(base: str, secret: str) -> bool:
@@ -196,9 +151,7 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         home.mkdir(parents=True, exist_ok=True)
         return home
 
-    def _start_sidecar(
-        self, checkout: Path, port: int, secret: str
-    ) -> subprocess.Popen[str]:
+    def _start_sidecar(self, checkout: Path, port: int, secret: str) -> subprocess.Popen[str]:
         env = allowed_environment(
             home=str(self._home(checkout)),
             extra={
@@ -216,77 +169,15 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
             text=True,
         )
 
-    def _stop_process(self, record: dict, proc_key: str) -> None:
-        proc = record.get(proc_key)
+    def _stop_sidecar(self, record: dict) -> None:
+        proc = record.get("_proc")
         if isinstance(proc, subprocess.Popen) and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        record[proc_key] = None
-
-    def _stop_sidecar(self, record: dict) -> None:
-        self._stop_process(record, "_proc")
-
-    def _stop_harness(self, record: dict) -> None:
-        self._stop_process(record, "_harness_proc")
-
-    def _resolve_opencode_bin(self) -> str:
-        from naas_abi_core.services.agent.OpencodeAgent import resolve_opencode_bin
-
-        return resolve_opencode_bin(self._opencode_bin)
-
-    def _start_opencode(self, checkout: Path, port: int) -> subprocess.Popen[str]:
-        from naas_abi_core.services.agent.OpencodeAgent import (
-            OpencodeAgent,
-            warn_no_opencode_credentials,
-        )
-
-        home = self._home(checkout)
-        env = allowed_environment(home=str(home))
-        # Its own credentials: the configured OpenCode providers, in its own
-        # data directory, never the engine's files or environment.
-        if not OpencodeAgent.write_opencode_auth_file(
-            Path(env["XDG_DATA_HOME"]) / "opencode" / "auth.json"
-        ):
-            warn_no_opencode_credentials()
-        return subprocess.Popen(
-            [self._resolve_opencode_bin(), "serve", "--port", str(port)],
-            cwd=str(checkout),
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-
-    def _ensure_harness(self, record: dict) -> bool:
-        if self._harness != "opencode":
-            return False
-        harness_base = record.get("harness_base")
-        proc = record.get("_harness_proc")
-        if isinstance(proc, subprocess.Popen) and proc.poll() is None:
-            if harness_base and wait_for_opencode_healthy(
-                str(harness_base), timeout_s=2.0
-            ):
-                record["harness_ready"] = True
-                return True
-        checkout = Path(record["checkout"])
-        port = int(record.get("harness_port") or self._allocate_harness_port())
-        record["harness_port"] = port
-        proc = self._start_opencode(checkout, port)
-        record["_harness_proc"] = proc
-        harness_base = f"http://127.0.0.1:{port}"
-        record["harness_base"] = harness_base
-        ready = wait_for_opencode_healthy(
-            harness_base, timeout_s=float(self._opencode_startup_timeout)
-        )
-        record["harness_ready"] = ready
-        if not ready and isinstance(proc, subprocess.Popen) and proc.poll() is None:
-            proc.kill()
-            record["_harness_proc"] = None
-        self._persist(record)
-        return ready
+        record["_proc"] = None
 
     def get_runtime_binding(self, *, workspace_id: str) -> tuple[str, str] | None:
         record = self._workspaces.get(workspace_id)
@@ -297,18 +188,6 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         if base and secret:
             return str(base), str(secret)
         return None
-
-    def get_harness_binding(self, *, workspace_id: str) -> str | None:
-        record = self._workspaces.get(workspace_id)
-        if record is None:
-            return None
-        if self._harness == "none":
-            return None
-        if not record.get("harness_ready"):
-            if not self._ensure_harness(record):
-                return None
-        base = record.get("harness_base")
-        return str(base) if base else None
 
     def ensure_user(
         self,
@@ -396,20 +275,11 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
                     "sidecar_secret": sidecar_secret,
                     "branch": branch,
                     "repo_url": repo_url,
-                    "harness": self._harness,
                     "phase": PHASE_RUNNING,
                     "agent_ready": True,
-                    "harness_ready": False,
                 }
             )
             self._workspaces[workspace_id] = record
-            if self._harness == "opencode":
-                if not self._ensure_harness(record):
-                    raise ProvisionFailedError(
-                        "OpenCode harness did not become healthy "
-                        f"(is `{self._resolve_opencode_bin()}` installed?)"
-                    )
-                record["agent_ready"] = True
             self._persist(record)
         except BaseException:
             self._discard(record, checkout)
@@ -420,15 +290,7 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         """Clone the repository into the new checkout, or start an empty one."""
         if repo_url:
             clone = subprocess.run(
-                [
-                    *_SAFE_GIT,
-                    "clone",
-                    "--branch",
-                    branch,
-                    "--",
-                    repo_url,
-                    str(checkout),
-                ],
+                [*_SAFE_GIT, "clone", "--branch", branch, "--", repo_url, str(checkout)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -443,10 +305,9 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         subprocess.run([*_SAFE_GIT, "init", "-b", branch], cwd=checkout, check=True)
 
     def _discard(self, record: dict, checkout: Path) -> None:
-        """Undo a provision that failed: its processes, record, checkout and
-        home (with the harness credentials in it)."""
+        """Undo a provision that failed: its sidecar, record, checkout and
+        home."""
         self._stop_sidecar(record)
-        self._stop_harness(record)
         workspace_id = record.get("id")
         if workspace_id:
             self._workspaces.pop(workspace_id, None)
@@ -468,7 +329,8 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         """One user's workspaces only: the runtime is the engine's own OS user,
         so a second user would share it with the first (and with the engine)."""
         others = {
-            str(record.get("user_id") or "") for record in self._workspaces.values()
+            str(record.get("user_id") or "")
+            for record in self._workspaces.values()
         } - {user_id}
         if others:
             raise AccessDeniedError(
@@ -493,9 +355,7 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         the local git root, or of ``forge_url``. Never another path on this
         host, another host, or another scheme."""
         if repo_url.startswith("-") or any(ord(c) < 32 for c in repo_url):
-            raise InvalidRequestError(
-                "Repositories are cloned from the platform's forge"
-            )
+            raise InvalidRequestError("Repositories are cloned from the platform's forge")
         parts = urllib.parse.urlsplit(repo_url)
         if parts.scheme == "file" and self._repos_root is not None:
             path = Path(urllib.parse.unquote(parts.path))
@@ -558,14 +418,11 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
 
     def get_logs(self, *, workspace_id: str) -> list[str]:
         record = self._record(workspace_id)
-        lines = [
+        return [
             f"checkout: {record.get('checkout')}",
             f"sidecar: {record.get('sidecar_base')}",
             f"branch: {record.get('branch')}",
         ]
-        if record.get("harness_base"):
-            lines.append(f"harness: {record.get('harness_base')}")
-        return lines
 
     def get_status(self, *, workspace_id: str) -> WorkspaceStatus:
         return self._status(workspace_id)
@@ -584,10 +441,7 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
             proc = self._start_sidecar(checkout, port, secret)
             record["_proc"] = proc
             sidecar_ok = self._wait_for_sidecar(str(record["sidecar_base"]), secret)
-        harness_ok = True
-        if self._harness == "opencode":
-            harness_ok = self._ensure_harness(record)
-        if not sidecar_ok or not harness_ok:
+        if not sidecar_ok:
             record["phase"] = PHASE_ERROR
             record["agent_ready"] = False
             return self._status(workspace_id)
@@ -598,16 +452,13 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
     def stop(self, *, workspace_id: str) -> WorkspaceStatus:
         record = self._record(workspace_id)
         self._stop_sidecar(record)
-        self._stop_harness(record)
         record["phase"] = PHASE_STOPPED
         record["agent_ready"] = False
-        record["harness_ready"] = False
         return self._status(workspace_id)
 
     def delete(self, *, workspace_id: str) -> None:
         record = self._record(workspace_id)
         self._stop_sidecar(record)
-        self._stop_harness(record)
         checkout = Path(record["checkout"])
         shutil.rmtree(checkout, ignore_errors=True)
         self._remove_home(checkout)

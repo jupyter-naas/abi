@@ -599,17 +599,6 @@ class CodingEnvironmentService(ServiceBase):
         except Exception:  # noqa: BLE001
             return None
 
-    def get_harness_binding(self, *, workspace_id: str) -> str | None:
-        """Return OpenCode (or other harness) base URL when configured."""
-        fn = getattr(self._adapter, "get_harness_binding", None)
-        if not callable(fn):
-            return None
-        try:
-            self._check("GetAccess", workspace_id)
-            return fn(workspace_id=workspace_id)
-        except Exception:  # noqa: BLE001
-            return None
-
     # -- sandboxes ---------------------------------------------------------------
 
     def _sandbox_adapter(self) -> ISandboxAdapter:

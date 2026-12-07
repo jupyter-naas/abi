@@ -87,6 +87,15 @@ class SlowTransport(AgentTransport):
         self.connections.append(connection)
         return connection
 
+    def paste_folder(self, target):
+        return self.inner.paste_folder(target)
+
+    async def put_file(self, target, *, name, chunks):
+        return await self.inner.put_file(target, name=name, chunks=chunks)
+
+    async def remove_files(self, target):
+        await self.inner.remove_files(target)
+
 
 class FlakyStore(SessionStoreInMemoryAdapter):
     """Fails one write when asked to, or all of them while ``down``."""

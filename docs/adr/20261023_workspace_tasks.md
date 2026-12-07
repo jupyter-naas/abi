@@ -1,6 +1,8 @@
 # Workspace Tasks and shared database views
 
-- **Status:** Accepted
+- **Status:** Superseded. Workspace Tasks was removed: at the first start of the version that
+  removed it, its tables are archived to object storage, then dropped; tasks are in the
+  `work` service.
 - **Date:** 2026-10-23
 
 ## Context

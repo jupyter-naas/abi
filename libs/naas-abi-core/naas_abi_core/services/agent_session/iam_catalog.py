@@ -34,6 +34,9 @@ answers and lists the access requests of the sandboxes of its container
 the session's container. The session's owner rejects one of their session's
 requests with ``Answer`` alone (so ``answer_access`` is a subject of both); an
 approval for a workspace or a project needs ``UpdateSandboxPolicy`` there too.
+
+``AddFile`` (write) puts a person's file into the session's sandbox (an upload
+on the transfer stream, ``add_file``); only the owner does it, as ``Prompt``.
 """
 
 from __future__ import annotations
@@ -53,6 +56,11 @@ MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMac
 FOLLOW = tuple(
     f"{SUBJECT_PREFIX}.transfer.{operation}"
     for operation in ("open", "*.start", "*.read", "*.close")
+)
+# The subjects of an ``add_file`` upload: its bytes, then the link to the file.
+ADD_FILE = tuple(
+    f"{SUBJECT_PREFIX}.transfer.{operation}"
+    for operation in ("open", "*.write", "*.start", "*.read", "*.close")
 )
 
 
@@ -135,6 +143,13 @@ CATALOG = ActionCatalog(
         _action("Cancel", "write", ("session",), "cancel"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
+        _action(
+            "AddFile",
+            "write",
+            ("session",),
+            *ADD_FILE,
+            description="Put a file into a session's sandbox, for its next prompt.",
+        ),
         _action(
             "AskUser",
             "write",

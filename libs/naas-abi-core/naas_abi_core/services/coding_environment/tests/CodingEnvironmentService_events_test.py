@@ -147,9 +147,7 @@ def test_provision_adopts_existing_name_conflict() -> None:
     user_id = svc.ensure_user(
         external_id="ext-1", email="alice@example.com", username="alice"
     )
-    first = svc.provision(
-        user_id=user_id, template_id="tmpl-default", name="slides-q3-br"
-    )
+    first = svc.provision(user_id=user_id, template_id="tmpl-default", name="slides-q3-br")
     svc.stop(workspace_id=first.id)
 
     second = svc.provision(

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import stat
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -102,9 +101,7 @@ def test_list_all_environments_reads_every_persisted_workspace(tmp_path) -> None
             )
         )
 
-    adapter = LocalDirectoryAdapter(
-        workspaces_root=str(root), single_user_development=True
-    )
+    adapter = LocalDirectoryAdapter(workspaces_root=str(root), single_user_development=True)
     environments = {e.id: e for e in adapter.list_all_environments()}
 
     assert set(environments) == {"w1", "w2"}
@@ -133,10 +130,7 @@ def _terminal(adapter: LocalDirectoryAdapter, workspace_id: str, command: str) -
     request = urllib.request.Request(
         f"{base}/tools/run_terminal",
         data=json.dumps({"command": command}).encode(),
-        headers={
-            "Authorization": f"Bearer {secret}",
-            "Content-Type": "application/json",
-        },
+        headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
@@ -165,9 +159,7 @@ def test_local_directory_keeps_to_a_single_user(
     assert [e.owner for e in workspace_adapter.list_all_environments()] == ["user-1"]
 
 
-@pytest.mark.parametrize(
-    "name", ["/abs/path", "../user-2/dev", "a/b", "..", "Dev", ".home"]
-)
+@pytest.mark.parametrize("name", ["/abs/path", "../user-2/dev", "a/b", "..", "Dev", ".home"])
 def test_local_directory_keeps_checkouts_under_the_users_root(
     workspace_adapter: LocalDirectoryAdapter, tmp_path, name: str
 ) -> None:
@@ -229,62 +221,14 @@ def test_local_directory_keeps_clones_to_the_platforms_forge(
                 _provision(adapter, params={"repo_url": url})
         assert adapter.list_all_environments() == []
         # The forge's own repository is cloned.
-        status = _provision(
-            adapter, params={"repo_url": repo.clone_url, "branch": "main"}
-        )
+        status = _provision(adapter, params={"repo_url": repo.clone_url, "branch": "main"})
         assert status.phase == "running"
     finally:
         for environment in adapter.list_all_environments():
             adapter.stop(workspace_id=environment.id)
 
 
-def test_local_directory_harness_keeps_its_own_environment_and_credentials(
-    tmp_path, monkeypatch
-) -> None:
-    from naas_abi_core.services.agent.OpencodeAgent import OpencodeAgent
-
-    record = tmp_path / "harness.json"
-    fake = tmp_path / "opencode"
-    fake.write_text(
-        "#!/usr/bin/env python3\n"
-        "import json, os, stat\n"
-        "auth = os.path.join(os.environ['XDG_DATA_HOME'], 'opencode', 'auth.json')\n"
-        "seen = {'env': dict(os.environ), 'cwd': os.getcwd(),\n"
-        "        'auth': json.load(open(auth)),\n"
-        "        'auth_mode': stat.S_IMODE(os.stat(auth).st_mode)}\n"
-        f"json.dump(seen, open({str(record)!r}, 'w'))\n"
-    )
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("ENGINE_ONLY_SECRET", "kept-by-the-engine")
-    monkeypatch.setattr(
-        OpencodeAgent,
-        "opencode_auth_data",
-        classmethod(lambda cls: {"openai": {"type": "api", "key": "harness-key"}}),
-    )
-    adapter = LocalDirectoryAdapter(
-        workspaces_root=str(tmp_path / "workspaces"),
-        single_user_development=True,
-        harness="opencode",
-        opencode_bin=str(fake),
-        opencode_startup_timeout=1,
-    )
-    with pytest.raises(ProvisionFailedError):  # the fake never serves
-        _provision(adapter)
-    seen = json.loads(record.read_text())
-    assert "ENGINE_ONLY_SECRET" not in seen["env"]
-    home = Path(seen["env"]["HOME"])
-    assert home != Path.home()
-    assert home.is_relative_to(tmp_path / "workspaces")
-    assert seen["auth"] == {"openai": {"type": "api", "key": "harness-key"}}
-    assert seen["auth_mode"] == 0o600
-    # The provision failed: its home, with the credentials, is gone with it.
-    assert not home.exists()
-    assert not (tmp_path / "workspaces" / "user-1" / "dev").exists()
-
-
-@pytest.mark.parametrize(
-    "failing", ["_allocate_sidecar_port", "_start_sidecar", "_persist"]
-)
+@pytest.mark.parametrize("failing", ["_allocate_sidecar_port", "_start_sidecar", "_persist"])
 def test_local_directory_failed_provision_keeps_the_name_free(
     workspace_adapter: LocalDirectoryAdapter, tmp_path, monkeypatch, failing: str
 ) -> None:
@@ -305,27 +249,3 @@ def test_local_directory_failed_provision_keeps_the_name_free(
 
     status = _provision(workspace_adapter)
     assert status.name == "dev"
-
-
-def test_local_directory_harness_keeps_its_missing_credentials_visible(
-    tmp_path, monkeypatch
-) -> None:
-    from naas_abi_core.services.agent import OpencodeAgent as opencode_module
-
-    warned: list[str] = []
-    monkeypatch.setattr(
-        opencode_module.OpencodeAgent, "opencode_auth_data", classmethod(lambda cls: {})
-    )
-    monkeypatch.setattr(
-        opencode_module, "warn_no_opencode_credentials", lambda: warned.append("x")
-    )
-    adapter = LocalDirectoryAdapter(
-        workspaces_root=str(tmp_path / "workspaces"),
-        single_user_development=True,
-        harness="opencode",
-        opencode_bin="true",
-        opencode_startup_timeout=1,
-    )
-    with pytest.raises(ProvisionFailedError):
-        _provision(adapter)
-    assert warned == ["x"]

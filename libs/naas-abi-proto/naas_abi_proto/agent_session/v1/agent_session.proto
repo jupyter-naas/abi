@@ -35,6 +35,13 @@
 // frame with `end` set was drained by its engine: open it again from the last
 // seq received.
 //
+// Add a file (a person's file, written into the session's sandbox): a
+// transfer/v1 upload on the same subject, operation "add_file". Its metadata
+// is an AddFile message; the upload is the file's bytes, `size` bytes in all.
+// One frame back: the ContentBlock (type "resource_link") that a next prompt
+// gives to link to the file. The session, the caller and `size` are checked
+// at the open, before any byte is sent.
+//
 // The caller is never a field: the server reads it from the Nats-Auth-Token
 // header. A session is placed in the container of the start call
 // (context.container), which must be the workspace `workspace_id` names.
@@ -114,10 +121,16 @@ message AgentSessionEvent {
   optional string turn_id = 6;
 }
 
-// One block of a prompt. Text only in this version.
+// One block of a prompt: "text" (text), or "resource_link" (uri, name,
+// mime_type, size), a link to a file that add_file wrote in the session's
+// paste folder.
 message ContentBlock {
   string type = 1;
   optional string text = 2;
+  optional string uri = 3;
+  optional string name = 4;
+  optional string mime_type = 5;
+  optional int64 size = 6;
 }
 
 message StartRequest {
@@ -263,6 +276,15 @@ message EventsResponse {
 message Follow {
   string session_id = 1;
   int64 after_seq = 2;
+}
+
+// The metadata of an "add_file" transfer. `name` is the person's file name
+// (the service cleans it); `size` is the upload's size in bytes.
+message AddFile {
+  string session_id = 1;
+  string name = 2;
+  string content_type = 3;
+  int64 size = 4;
 }
 
 // One frame of a "follow" stream: events in seq order, with no gap.

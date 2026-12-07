@@ -12,7 +12,7 @@ import builtins
 import hmac
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -475,11 +475,26 @@ class NoTurnError(AgentSessionError):
 
 
 class InvalidContentError(AgentSessionError):
-    """A prompt that is not text blocks, or a request field the service
-    cannot take (a start whose workspace is not the call's)."""
+    """A prompt whose blocks are not text blocks and links to the session's
+    own files, or a request field the service cannot take (a start whose
+    workspace is not the call's)."""
 
     code = "INVALID_REQUEST"
     status = 422
+
+
+class FileTooBigError(AgentSessionError):
+    """A file over the engine's ``max_file_bytes``."""
+
+    code = "FILE_TOO_BIG"
+    status = 413
+
+
+class FileWriteError(AgentSessionError):
+    """The sandbox did not take a file. Its message holds no file data."""
+
+    code = "FILE_WRITE_FAILED"
+    status = 502
 
 
 # The service's refusals by wire code, for the clients that read them back.
@@ -505,6 +520,8 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         FeatureNotOfferedError,
         McpKeyRefusedError,
         NoTurnError,
+        FileTooBigError,
+        FileWriteError,
     )
 }
 
@@ -578,6 +595,28 @@ class AgentSessions(ABC):
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
+
+    @abstractmethod
+    def add_file(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        content_type: str | None,
+        data: bytes | Iterable[bytes],
+        size: int | None = None,
+    ) -> dict[str, Any]:
+        """Write a file into the session's sandbox, in its paste folder (see
+        ``AGENTS.md``, "Files"), and give the ACP ``resource_link`` block of
+        it, for a next prompt. ``data``: the bytes, or pieces of them;
+        ``size``: the size the caller declares, checked before any byte is
+        read (a NATS client needs it, or bytes)."""
+
+    def authorize_add_file(self, session_id: str, size: int | None) -> None:
+        """Refuse as ``add_file`` does, before any byte is read (an upload's
+        open). Only the service that writes the file can say: another
+        implementation refuses."""
+        raise NotImplementedError("Only the serving engine checks an upload of a file")
 
     @abstractmethod
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None: ...
@@ -816,11 +855,48 @@ class AgentConnection(ABC):
         return False
 
 
+@dataclass(frozen=True)
+class FileTarget:
+    """The session whose paste folder a file goes to: its owner, its id, the
+    launch placement of its agent (its sandbox, for a transport that starts
+    agents in one), the container of its start, and the machine it runs on
+    (none: ABI)."""
+
+    owner: str
+    session_id: str
+    placement: dict[str, str] = field(default_factory=dict)
+    container: str | None = None
+    machine_id: str | None = None
+
+
 class AgentTransport(ABC):
-    """Starts agent processes (see ``AGENTS.md``, "The AgentTransport contract")."""
+    """Starts agent processes, and puts a person's files where its agents
+    read them (see ``AGENTS.md``, "The AgentTransport contract")."""
 
     @abstractmethod
     async def open(self, spec: LaunchSpec) -> AgentConnection: ...
+
+    @abstractmethod
+    def paste_folder(self, target: FileTarget) -> str | None:
+        """The session's paste folder, as its agent sees it (an absolute
+        path), or None when this transport takes no file. No I/O."""
+
+    @abstractmethod
+    async def put_file(
+        self, target: FileTarget, *, name: str, chunks: AsyncIterator[bytes]
+    ) -> str:
+        """Write ``chunks`` to ``<paste folder>/<new file id>/<name>`` and give
+        that path, as the agent sees it. ``name`` is clean already
+        (``paste_files.clean_name``). The bytes go to a hidden ``.part-``
+        file first, renamed at the end: a stream that stops before its end
+        leaves nothing. An error that ``chunks`` raises is raised again as
+        is; a write that fails is ``FileWriteError``. No live agent is
+        needed."""
+
+    @abstractmethod
+    async def remove_files(self, target: FileTarget) -> None:
+        """Remove the session's paste folder and every file in it. Can be
+        done again."""
 
 
 # The launch spec's placement keys of a session's sandbox (the runner sets

@@ -70,8 +70,8 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
   environment is then placed in the container of the call. A container IAM does
   not know is refused as not found.
 - `list_environments` keeps the caller's own; `list_all_environments` needs the
-  admin `ListAllEnvironments`. `get_runtime_binding` and `get_harness_binding`
-  return a credential, so they need `GetAccess` (None when denied).
+  admin `ListAllEnvironments`. `get_runtime_binding` returns a credential, so
+  it needs `GetAccess` (None when denied).
 - Wire codes `PERMISSION_DENIED` and `NOT_FOUND`; an invisible environment is
   `WORKSPACE_NOT_FOUND`.
 - Audit events go through `EventService.emit`.
@@ -94,21 +94,19 @@ OpenShellAdapter (sandboxes, below), CoderAdapter, CodeServerComposeAdapter, Loc
   it serves one user (another user's `provision` is `AccessDeniedError`). Its
   checkouts stay under `workspaces_root/<user>/<name>`, an existing directory is
   never replaced, and it clones only the platform's forge: an `<owner>/<name>` of
-  the local git root (`repos_root`) or of `forge_url`. The sidecar and the
-  OpenCode harness start with an allow-listed environment
-  (`naas_abi_core.utils.process_environment`) and a home of their own under
-  `workspaces_root/<user>/.home/<name>`, never the engine's; the harness gets
-  its own provider credentials file there (`opencode.providers`).
-  Tests: `adapters/secondary/LocalDirectoryAdapter_test.py`.
+  the local git root (`repos_root`) or of `forge_url`. The sidecar starts with
+  an allow-listed environment (`naas_abi_core.utils.process_environment`) and a
+  home of its own under `workspaces_root/<user>/.home/<name>`, never the
+  engine's: the engine's environment (its provider keys included) does not
+  reach it. Tests: `adapters/secondary/LocalDirectoryAdapter_test.py`.
+- **Retired settings.** The adapter no longer starts a coding harness (agent
+  sessions replaced it). `harness`, `harness_port_start`, `harness_port_end`,
+  `opencode_bin`, `opencode_model` and `opencode_startup_timeout` in its
+  configuration are accepted and ignored, with one warning each per process
+  (`engine_configuration/utils/RetiredKeys.py`); remove them.
 - **A failed provision leaves nothing.** Once `provision` has made the checkout,
-  any failure (port, clone, sidecar, harness, the record) stops what it started
-  and removes the checkout and the home, with the harness credentials in it: the
-  name provisions again.
-- **The harness's provider credentials come from `opencode.providers` only.**
-  The engine's environment (its provider keys included) does not reach the
-  harness. With no provider configured, the harness still starts and passes its
-  health check, but every prompt fails on provider authentication: the adapter
-  and `OpencodeAgent` log a warning when they start it without credentials.
+  any failure (port, clone, sidecar, the record) stops what it started and
+  removes the checkout and the home: the name provisions again.
 - **Network settings pass.** The allow-list keeps proxies (`HTTP(S)_PROXY`,
   `ALL_PROXY`, `NO_PROXY`) and certificate authorities (`SSL_CERT_FILE`,
   `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`).

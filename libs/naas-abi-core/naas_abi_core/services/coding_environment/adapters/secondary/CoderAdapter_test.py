@@ -294,11 +294,7 @@ def test_list_environments_shows_failed_delete() -> None:
     session = FakeSession(
         [
             ("GET", "/users/u1", FakeResponse(200, {"id": "u1", "username": "alice"})),
-            (
-                "GET",
-                "/workspaces?q=owner:alice",
-                FakeResponse(200, {"workspaces": [failed]}),
-            ),
+            ("GET", "/workspaces?q=owner:alice", FakeResponse(200, {"workspaces": [failed]})),
         ]
     )
     envs = _adapter(session).list_environments(user_id="u1")
@@ -314,11 +310,7 @@ def test_list_environments_excludes_deleting() -> None:
     }
     session = FakeSession(
         [
-            (
-                "GET",
-                "/users/user-1",
-                FakeResponse(200, {"id": "user-1", "username": "alice"}),
-            ),
+            ("GET", "/users/user-1", FakeResponse(200, {"id": "user-1", "username": "alice"})),
             (
                 "GET",
                 "/workspaces?q=owner:alice",
@@ -355,9 +347,7 @@ def test_get_logs_merges_build_and_agent_logs() -> None:
             (
                 "GET",
                 "/workspacebuilds/b1/logs",
-                FakeResponse(
-                    200, [{"output": "Creating container..."}, {"output": ""}]
-                ),
+                FakeResponse(200, [{"output": "Creating container..."}, {"output": ""}]),
             ),
             (
                 "GET",
@@ -376,13 +366,7 @@ def test_get_status_maps_404_and_invalid_uuid_to_not_found() -> None:
         _adapter(s404).get_status(workspace_id="abc")
 
     s400 = FakeSession(
-        [
-            (
-                "GET",
-                "/workspaces/code-server",
-                FakeResponse(400, {}, 'Invalid UUID "code-server"'),
-            )
-        ]
+        [("GET", "/workspaces/code-server", FakeResponse(400, {}, 'Invalid UUID "code-server"'))]
     )
     with pytest.raises(WorkspaceNotFoundError):
         _adapter(s400).get_status(workspace_id="code-server")
@@ -406,11 +390,7 @@ def test_ensure_user_activates_dormant_on_create() -> None:
         [
             ("GET", "/users/alice", FakeResponse(404, {}, "nf")),
             ("GET", "/organizations/default", FakeResponse(200, {"id": "org-1"})),
-            (
-                "POST",
-                "/users",
-                FakeResponse(201, {"id": "user-9", "status": "dormant"}),
-            ),
+            ("POST", "/users", FakeResponse(201, {"id": "user-9", "status": "dormant"})),
             (
                 "PUT",
                 "/users/user-9/status/activate",
@@ -430,9 +410,7 @@ def test_ensure_user_activates_existing_dormant() -> None:
             (
                 "GET",
                 "/users/alice",
-                FakeResponse(
-                    200, {"id": "user-1", "status": "dormant", "email": "a@b.c"}
-                ),
+                FakeResponse(200, {"id": "user-1", "status": "dormant", "email": "a@b.c"}),
             ),
             ("PUT", "/users/user-1/status/activate", FakeResponse(200, {})),
         ]
@@ -453,9 +431,7 @@ def test_ensure_user_skips_activate_when_active() -> None:
             (
                 "GET",
                 "/users/alice",
-                FakeResponse(
-                    200, {"id": "user-1", "status": "active", "email": "a@b.c"}
-                ),
+                FakeResponse(200, {"id": "user-1", "status": "active", "email": "a@b.c"}),
             )
         ]
     )
@@ -594,9 +570,7 @@ def test_agent_ready_false_while_app_initializing() -> None:
     assert status.phase == PHASE_RUNNING
     assert status.agent_ready is False
 
-    workspace["latest_build"]["resources"][0]["agents"][0]["apps"][0]["health"] = (
-        "healthy"
-    )
+    workspace["latest_build"]["resources"][0]["agents"][0]["apps"][0]["health"] = "healthy"
     assert CoderAdapter._to_status(workspace).agent_ready is True
 
 
@@ -650,16 +624,8 @@ def test_list_all_environments_pages_through_every_owner() -> None:
     ]
     session = FakeSession(
         [
-            (
-                "GET",
-                "/workspaces?limit=100&offset=0",
-                FakeResponse(200, {"workspaces": first, "count": 102}),
-            ),
-            (
-                "GET",
-                "/workspaces?limit=100&offset=100",
-                FakeResponse(200, {"workspaces": second, "count": 102}),
-            ),
+            ("GET", "/workspaces?limit=100&offset=0", FakeResponse(200, {"workspaces": first, "count": 102})),
+            ("GET", "/workspaces?limit=100&offset=100", FakeResponse(200, {"workspaces": second, "count": 102})),
         ]
     )
 
@@ -674,9 +640,7 @@ def test_list_all_environments_pages_through_every_owner() -> None:
 
 
 def test_status_carries_owner_and_template_when_known() -> None:
-    session = FakeSession(
-        [("GET", "/workspaces/ws-7", FakeResponse(200, _workspace(7)))]
-    )
+    session = FakeSession([("GET", "/workspaces/ws-7", FakeResponse(200, _workspace(7)))])
 
     status = _adapter(session).get_status(workspace_id="ws-7")
 

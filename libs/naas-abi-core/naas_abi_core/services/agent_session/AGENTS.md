@@ -52,6 +52,7 @@ agent_session/
 │   ├── AccessRequestService.py     # a chunk to a request, the floor, answers with IAM, lists, closes, the audit
 │   └── AccessRequestWatchers.py    # the serving engine's followers of the sandboxes' drafts, and the scan
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
+├── paste_files.py              # a person's files: clean names, the paste folder, resource_link blocks
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
 ├── adapters/agent_session_nats_contract.py  # subjects, auth header, error codes (both NATS sides)
@@ -83,6 +84,7 @@ agent_session/
 │   ├── McpSessionKeyAdapters.py            # session keys: the engine's IAM (default), in memory (tests)
 │   ├── OpenShellSandboxAdapters.py         # one OpenShell sandbox per session: transport, sandboxes, credentials
 │   ├── AgentTransportLocalProcessAdapter.py  # development only
+│   ├── local_paste_files.py                  # a session's files on this host's disk (no symlink followed)
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
 │   ├── AgentTransportMachineAdapter.py       # agents on enrolled machines (node/v1), and the routing
 │   ├── LivePublisherAdapters.py            # bus (default) and in memory
@@ -99,6 +101,7 @@ agent_session/
     ├── agent_session_access_requests_test.py # chunks, the floor, answers, IAM, closes, the watchers, NATS
     ├── agent_session_mcp_keys_test.py        # session keys: mint, revoke, renew, the route's check, ask
     ├── agent_session_transport__generic_test.py        # AgentTransport contract
+    ├── agent_session_files_test.py           # add_file, links in a prompt, close, IAM, over NATS
     ├── AgentSessionService_test.py
     ├── agent_session_restart_test.py
     ├── agent_session_authorization_test.py   # in process and over NATS
@@ -145,7 +148,8 @@ does not change a session that runs, and a resume starts the same agent.
 | Operation | What it does |
 |---|---|
 | `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
-| `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. |
+| `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. `content`: text blocks, and `resource_link` blocks to the session's own files ([Files](#files)); links only are a prompt too. |
+| `add_file(session, name, content_type, data, size?)` | Checks `AddFile` (the owner only) and the state (not `closed` or `failed`), writes the file into the session's sandbox, outside its clone, and returns its `resource_link` block, for a next prompt. See [Files](#files). |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
 | `resume(session)` | On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
@@ -163,7 +167,9 @@ does not change a session that runs, and a resume starts the same agent.
 Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
 `TURN_RUNNING` 409, `REQUEST_NOT_OPEN` 409, `RESUME_UNSUPPORTED` 409,
 `SESSION_CLOSED` 409, `INVALID_ANSWER` 422, `INVALID_REQUEST` 422 (a prompt
-that is not text blocks), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
+block that is not text or a link to the session's own files), `FILE_TOO_BIG`
+413 (a file over `max_file_bytes`), `FILE_WRITE_FAILED` 502 (the sandbox did
+not take the file), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
 `INVALID_PROFILE` 422, `PROFILE_EXISTS` 409, `PROFILE_READ_ONLY` 409 (a
 built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 `MODEL_NOT_OFFERED` 403 (its message names the model), `FEATURE_NOT_OFFERED`
@@ -204,7 +210,7 @@ effort; the store is the truth.
 | Kind | Data | From ACP |
 |---|---|---|
 | `status` | `state`, `detail` | the service |
-| `user_message` | `content` blocks (text) | the prompt |
+| `user_message` | `content` blocks: text, and the `resource_link` blocks as the prompt gave them | the prompt |
 | `text` | `role` (`agent`, `thought`), `text` | `agent_message_chunk`, `agent_thought_chunk`, merged for up to `text_merge_ms` (250) or `text_merge_bytes` (4096) |
 | `tool_call` | `tool_call_id`, `title`, `kind`, `status`, `input`, `output`, `content` (text, terminal, diff paths), `locations`; `update: true` with the changed fields only | `tool_call`, `tool_call_update` |
 | `diff` | `tool_call_id`, `path`, `old_text` (none for a new file), `new_text` | tool call content of type `diff` |
@@ -350,6 +356,15 @@ A sandbox adapter builds to this, and runs
 - `close()` stops the agent process **and every process it started**: a tool
   child can outlive its agent when the stream drops. It can be called again.
 - `write` after the agent stopped raises `ConnectionError`.
+- **Files** ([Files](#files)). `paste_folder(FileTarget)` is the absolute
+  path, as the agent sees it, of the session's paste folder (no I/O; None: the
+  transport takes no file). `put_file(FileTarget, name, chunks)` writes the
+  async `chunks` to `<paste folder>/<new file id>/<name>` and returns that
+  path. It needs no live agent. A stream that stops leaves nothing: the file
+  is written under another name first, then renamed (or, on OpenShell, its
+  size checked by a second command). `remove_files(FileTarget)` removes the
+  paste folder; it can be called again. `FileTarget`: the owner, the session
+  id, the session's placement (its sandbox), its container and its machine.
 
 **Local process** (`local_process`): refuses to start without
 `single_user_development: true` (the constructor and the engine configuration),
@@ -742,6 +757,106 @@ collection `access_requests`, id the request's, `_schema` 1,
 `AccessRequestStoreInMemoryAdapter`. Both pass the generic contract
 (`tests/agent_session__access_request_store__generic_test.py`).
 
+## Files
+
+A person pastes, drops or picks a file in the session page. ABI writes it
+into the session's sandbox, **outside the clone**, and the next prompt gives
+the agent an ACP `resource_link` block with a `file://` URI. The agent reads
+the file with its own tools. Nothing goes to object storage: the file is in
+the sandbox only, and there is no download and no preview.
+
+**The paste folder.** Each transport names it (`paste_folder`):
+
+| Transport | A file |
+|---|---|
+| OpenShell | `/sandbox/.pastes/<session id>/<file id>/<name>` |
+| Local process | `<root>/<owner>/<session>/.pastes/<file id>/<name>` |
+| In memory (tests) | `<files_root>/<owner>/<session>/.pastes/<file id>/<name>` (`files_root`: a new temporary folder by default) |
+| Machine | none yet: `add_file` on a session on an enrolled machine is `INVALID_REQUEST` |
+
+The file id is 12 random hex characters: a file never takes the place of
+another, and a name that is taken needs no rule.
+
+**The name** (`paste_files.clean_name`):
+
+- An image (`image/*`) is `pasted-<UTC time>.<ext>`, whatever its name was:
+  a pasted screenshot has no name of its own. The extension comes from the
+  content type (`image/png`: `png`), in lower case.
+- Another file keeps its name, but each character outside
+  `[A-Za-z0-9_.+@=,-]` becomes `-` (ASCII only: a letter of another script
+  becomes `-` too, and so does `%`, which a `file://` URI escapes). A leading
+  `.` or `-` goes: no hidden file, no name read as an option.
+- The stem has at most 80 characters, the extension at most 12. An empty stem
+  is `file`.
+
+**`add_file`.** Checks, before any byte is read: `AddFile` on the session
+(only its owner: another user gets not found, a platform admin permission
+denied), the use of the feature, the state (every state but `closed` and
+`failed`: `SESSION_CLOSED`), no machine, and a declared size within
+`max_file_bytes` (25 MB; `FILE_TOO_BIG`). On `stopped` or `starting`, the
+session's sandbox is made ready (`SessionSandboxes.ensure`, one at a time
+with a start's), and **no agent starts**. The bytes are counted as they come:
+past `max_file_bytes`, `FILE_TOO_BIG` and nothing stays. A write that fails,
+a sandbox that cannot be made ready, or a file not written within 15 minutes
+is `FILE_WRITE_FAILED`, with the error's type only (never a backend's text); a
+process with no runner, `UNAVAILABLE`. A sandbox that a file made ready is
+recorded on the session (`environment_id`), as a start records its own. A
+session closed while its file went in (while its sandbox was made, or while
+the bytes were written) is `SESSION_CLOSED`: the file goes, and so does a
+sandbox made for it. It emits
+`AgentSessionFileAdded` (the file's clean name and size, never its content)
+and returns:
+
+```json
+{"type": "resource_link", "uri": "file:///sandbox/.pastes/<session>/<file id>/<name>",
+ "name": "<name>", "mimeType": "application/pdf", "size": 52311}
+```
+
+**A prompt.** `prompt` takes `text` and `resource_link` blocks. A link is
+kept only when its `uri` is `file://<paste folder>/<file id>/<name>` of
+**this** session, its `name` is that clean name, its `size` is within
+`max_file_bytes` and its `mimeType` is a `type/subtype`; it has no other key.
+At most `max_prompt_files` (10) links; the same link twice goes once. Any
+other block is `INVALID_REQUEST`. A prompt of text only never asks the
+transport for its paste folder; a link to a session whose transport names no
+folder is `INVALID_REQUEST`.
+The runner sends each link as an ACP `ResourceLink`; the `user_message` event
+keeps the blocks as given.
+
+**How the agents read a link.** The Claude Code adapter gives a `file://`
+link to the model as a mention (`[@name](file:///path)`) and the model reads
+the path with its Read tool (an image too). Codex and OpenCode get the link
+with its path in the prompt and read the file with their shell or read tools.
+None of them needs the file inlined: that is why every file is a link, never
+an `image` block.
+
+**On OpenShell.** Two fixed `sh` commands, with the paths as arguments
+(`"$1" "$2" "$3"`), never in the script: the first (`umask 077`, `mkdir -p
+--`) writes stdin, in messages of at most 512 KiB, to a hidden `.part-` file;
+the second checks its size against the bytes sent and renames it. A non-zero
+exit is `FILE_WRITE_FAILED`, and the file's folder is removed. Two commands,
+so a stream cut short never becomes the file.
+
+**On this host (local process, tests).** Each folder below the session's is
+opened from its parent with `O_NOFOLLOW`: a symlink that the agent planted at
+`.pastes`, at a file's folder or at its name is never followed. Folders are
+`0700`, files `0600`.
+
+**Close.** `close` removes the paste folder after the agent stops (then the
+sandbox goes). This is best effort: a failure, or a removal that takes more
+than 10 s (`REMOVE_FILES_TIMEOUT`), is a warning (its type only), and the
+close still succeeds and deletes the sandbox.
+
+**The limit of a client.** `max_file_bytes` is the engine's. A NATS client
+engine and the web page use the default (25 MB) until the engine gives its
+limit to its clients: a larger `max_file_bytes` takes effect only for the
+serving engine's own callers.
+
+**Decision: in the sandbox only.** A pasted file is input for the agent, not
+a document of the workspace. Keeping it only in the sandbox gives one copy,
+deleted with the session, and no new storage to secure or to clean. The cost:
+no download, no preview, and a file is gone when its session closes.
+
 ## Programs and profiles
 
 A **program** (`ProfilePorts.Program`, engine configuration `programs`) is
@@ -978,7 +1093,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 |---|---|
 | list | `ListSessions`: each of the caller's sessions (`list`) |
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
-| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AskUser` (`ask`, in process only): `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `AskUser` (`ask`, in process only): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
 | list | `ListMachines`: each of the caller's machines (`list_machines`) |
 | read | `GetMachine` (`get_machine`): `machine` |
@@ -1027,7 +1142,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   requests of the sessions of that container.
 - Audit events go through `EventService.emit`: `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
-  `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`,
+  `AgentSessionClosed`, `AgentSessionFileAdded` (the file's name and size:
+  never its content), `MachineEnrolled`, `MachineRemoved`,
   `AgentSessionStartedDirectly` for each start in direct mode,
   `AgentSessionProfileCreated`, `AgentSessionProfileUpdated`,
   `AgentSessionProfileDeleted` (the program, the model and the version: no
@@ -1053,7 +1169,14 @@ call's container; a `container` field that names another one is
 `list_access_requests` (message `AccessRequestRecord`). The primary also
 subscribes to the nodes' heartbeats, `abi.node.*.heartbeat`.
 `follow` (the `stream` operation) is a `transfer/v1` stream on
-`abi.svc.agent_session.v1.transfer`. `AgentSessions` (`AgentSessionPorts.py`)
+`abi.svc.agent_session.v1.transfer`, and so is `add_file`, an upload (metadata
+`AddFile`: the session, the name, the content type, the size; one frame back:
+the `ContentBlock` of the link). The open of an upload asks the service
+(`authorize_add_file`) as the caller, before any byte is spooled: the session,
+`AddFile`, the state and the declared size. One upload holds at most
+`max_file_bytes`; more is `FILE_TOO_BIG` (`PAYLOAD_TOO_LARGE` on the wire).
+`ContentBlock` carries a link's `uri`, `name`, `mime_type` and `size`.
+`AgentSessions` (`AgentSessionPorts.py`)
 is the operations' port: the service implements it, and so does the NATS client.
 
 - **Primary** (`AgentSessionPrimaryAdapterNATS`, a `ServicePrimary` with a
@@ -1424,6 +1547,8 @@ services:
     text_merge_bytes: 4096
     max_event_bytes: 262144
     stream_poll_seconds: 15
+    max_file_bytes: 26214400     # a person's file, at most (25 MB; 1 to 1 GiB)
+    max_prompt_files: 10         # the links of one prompt, at most (0 to 100)
     machines: false              # true: sessions may run on enrolled machines
     sandbox_policy:              # the network policy of the agents' sandboxes
       writer: coding_environment # the coding environment's backend (OpenShell), in_memory or none
@@ -1475,7 +1600,9 @@ servers; its environment can take them away: `FAKE_ACP_NO_LOAD=1`,
 name, URL, headers), `stderr`, `spawn` (a child `sleep 300`), `exit`
 (status 3), `servers` (the MCP servers it got: names, URLs, header names),
 `agents` (calls `list_agents` on the server `abi`), `ask` (calls `ask`; a
-cancel of the turn stops the call). Modes: `auto` (first) and `default`. The in-memory transport runs
+cancel of the turn stops the call), `files` (one line for each
+`resource_link` of the prompt: its name, then the file's size and sha256, or
+`missing`; a blank line between them). Modes: `auto` (first) and `default`. The in-memory transport runs
 it as a coroutine (`serve`).
 
 ## Decisions
@@ -1491,6 +1618,8 @@ it as a coroutine (`serve`).
   compare-and-set writes stop an engine that lost a session.
 - Large fields are cut (`truncated: true`); a payload store can be added later
   without a change of event shape.
+- **A person's file goes to the sandbox only** (see [Files](#files)): no
+  object storage, no download, no preview; it goes with the session.
 
 ## Tests
 
@@ -1511,6 +1640,24 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
   truncation, waits.
+- `agent_session_files_test.py`: `add_file` writes a file that the fake
+  agent reads from its link (`files`: the sha256), streamed in pieces, and an
+  image named by its time; a prompt of links only; a link of another session,
+  outside the paste folder, of another name, size or type, or with an extra
+  key, and more than `max_prompt_files` links, are `INVALID_REQUEST`; a file
+  over `max_file_bytes` (declared or counted) is `FILE_TOO_BIG` and leaves
+  nothing; the audit event has the name and the size only; `closed` and
+  `failed` are refused, `stopped` works and starts no agent; a session on a
+  machine is refused; `close` removes the folder, and a failed removal does
+  not stop the close; no runner is `UNAVAILABLE`; with IAM, another user gets
+  not found, a platform admin and an owner without `AddFile` permission
+  denied; over NATS, a file of 25 MB works and one more byte, or another
+  user, is refused at the open (no byte sent). `paste_files_test.py`: the
+  clean names, the content types, a link kept only in its folder. The
+  transport contract (`agent_session_transport__generic_test.py`) writes,
+  names and removes files on each transport; the local adapter never follows
+  a planted symlink; the OpenShell unit tests check the commands, their
+  arguments, stdin in pieces of 512 KiB at most, and a non-zero exit.
 - `agent_session_waits_test.py`: waits in a real notification service's
   inbox: the fixed text, one item per wait, each end closes it, the owner
   closes it in the inbox, a failing service, the feature off, the engine

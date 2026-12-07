@@ -105,7 +105,6 @@ from naas_abi.apps.nexus.apps.api.app.services.sheets.handlers import router as 
 from naas_abi.apps.nexus.apps.api.app.services.skills.handlers import router as skills_router
 from naas_abi.apps.nexus.apps.api.app.services.slides.handlers import router as slides_router
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.handlers import router as sysadmin_router
-from naas_abi.apps.nexus.apps.api.app.services.tasks.handlers import router as tasks_router
 from naas_abi.apps.nexus.apps.api.app.services.vectors.handlers import (
     router as vectors_router,
 )
@@ -171,7 +170,6 @@ api_router.include_router(machines_router, prefix="/machines", tags=["machines"]
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])
-api_router.include_router(tasks_router, prefix="/tasks", tags=["tasks"])
 # Work (the core work service): projects, the board, tasks and workflows, behind the feature work.
 api_router.include_router(work_router, prefix="/work", tags=["work"])
 api_router.include_router(openai_gateway_router, prefix="/v1", tags=["openai"])

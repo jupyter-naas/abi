@@ -19,11 +19,10 @@ token from that exact header -- both sides read ``AUTH_HEADER`` from
 so this file never has to import from the primary adapter's module (or vice
 versa) just to agree on a header name.
 
-``wait_until_ready``/``get_workspace_ui_url``/``get_runtime_binding``/
-``get_harness_binding`` are explicitly out of scope for this v1 contract
-(see the ``.proto`` file's header comment): there is no NATS subject for
-any of them, and this client deliberately does NOT define these methods at
-all -- matching how an adapter that doesn't support them already behaves
+``wait_until_ready``/``get_workspace_ui_url``/``get_runtime_binding`` are
+explicitly out of scope for this v1 contract (see the ``.proto`` file's
+header comment): there is no NATS subject for any of them, and this
+client deliberately does NOT define these methods at all -- matching how an adapter that doesn't support them already behaves
 locally via ``getattr(..., None)`` in ``CodingEnvironmentService``.
 ``wait_until_ready`` in particular needs no RPC of its own: it is a pure
 client-side polling loop built from repeated ``get_status`` calls, which

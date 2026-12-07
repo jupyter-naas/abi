@@ -39,6 +39,7 @@ OPERATIONS = frozenset(
         "effective_sandbox_policy",
         "answer_access",
         "list_access_requests",
+        "add_file",
     }
 )
 

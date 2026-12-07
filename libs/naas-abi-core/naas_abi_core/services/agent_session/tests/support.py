@@ -129,7 +129,9 @@ def build(
     return AgentSessionService(
         store=store or SessionStoreInMemoryAdapter(),
         transport=transport
-        or AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents")),
+        or AgentTransportInMemoryAdapter(
+            state_root=str(tmp_path / "agents"), files_root=str(tmp_path / "files")
+        ),
         publisher=publisher or LivePublisherInMemoryAdapter(),
         waits=waits or WaitNotifierRecordingAdapter(),
         profiles=profiles

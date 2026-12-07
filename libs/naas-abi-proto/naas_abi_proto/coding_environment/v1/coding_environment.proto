@@ -7,7 +7,7 @@
 // explicitly NOT part of this contract and have no endpoint here at all:
 //   - `wait_until_ready` -- a client-side polling loop built purely from
 //     repeated `get_status` calls; it needs no RPC of its own.
-//   - `get_workspace_ui_url`/`get_runtime_binding`/`get_harness_binding` --
+//   - `get_workspace_ui_url`/`get_runtime_binding` --
 //     optional, getattr-probed adapter extension methods that only some
 //     concrete adapters implement. A primary adapter serving this contract
 //     simply doesn't define handlers for them, matching how an adapter that

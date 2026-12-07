@@ -85,7 +85,6 @@ def test_context_manager_calls_close():
         "wait_until_ready",
         "get_workspace_ui_url",
         "get_runtime_binding",
-        "get_harness_binding",
     ],
 )
 def test_optional_local_only_methods_are_not_defined(method_name):
@@ -238,9 +237,7 @@ def nats_url():
         # ObjectStorageSecondaryAdapterNATSClient_test.py.
         from testcontainers.core.container import DockerContainer
 
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(
-            4222
-        ) as container:
+        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
             host = container.get_container_host_ip()
             port = container.get_exposed_port(4222)
             url = f"nats://{host}:{port}"

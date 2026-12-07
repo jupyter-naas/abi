@@ -32,9 +32,7 @@ def test_the_activity_log_lives_in_the_document_service_by_default():
 def test_in_nats_mode_the_default_is_the_document_service():
     configuration = engine_configuration(nats={})
 
-    assert (
-        configuration.services.activity_log.activity_log_adapter.adapter == "document"
-    )
+    assert configuration.services.activity_log.activity_log_adapter.adapter == "document"
 
 
 def test_without_nats_the_default_stays_the_2x_sqlite_log():
@@ -55,9 +53,7 @@ def test_an_explicit_adapter_wins_without_nats():
         }
     )
 
-    assert (
-        configuration.services.activity_log.activity_log_adapter.adapter == "document"
-    )
+    assert configuration.services.activity_log.activity_log_adapter.adapter == "document"
 
 
 def test_the_document_adapter_needs_no_config():

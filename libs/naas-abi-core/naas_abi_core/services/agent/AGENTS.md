@@ -18,8 +18,6 @@ Orchestration layer binding a chat model to tools and sub-agents. Handles:
 | `Agent` | `Agent.py` | Base orchestrator binding LLM ↔ tools/sub-agents; manages state, memory, graph |
 | `CoordinatorAgent` | `CoordinatorAgent.py` | Strict supervisor: refuses direct answers, routes to intent-matched agent; extends `IntentAgent` |
 | `IntentAgent` | `IntentAgent.py` | Intent-aware router; multi-stage filtering (intent / entity / relevance) |
-| `OpencodeAgent` | `OpencodeAgent.py` | External AI-IDE session orchestrator (subprocess + SSE streaming) |
-| `OpencodeSessionService` | `OpencodeSessionService.py` | Session/message/file-event persistence (SQLAlchemy async or in-memory) |
 | `SqliteCheckpointSaver` | `SqliteCheckpointSaver.py` | SQLite-backed LangGraph checkpointer (survives restarts) |
 | `DocumentCheckpointSaver` | `DocumentCheckpointSaver.py` | Engine agent memory in the Document Service (sync + async LangGraph API); `LegacyDocumentCheckpointReader` reads schema 1 |
 | `migrate_checkpoints` | `CheckpointMigration.py` | One-shot copy of LangGraph threads into document schema 2 (from PostgresSaver or schema 1) |
@@ -210,8 +208,8 @@ domain service"). So:
   invoking call's context.
 - A raw `Thread`, a worker pool or a background warmup starts with an empty
   context, which IAM denies as anonymous. Start it with
-  `contextvars.copy_context().run` (as `Agent`, `OpencodeAgent` and
-  `IntentMapper` do), or the work is denied. The intent-index warmup embeds as
+  `contextvars.copy_context().run` (as `Agent` and `IntentMapper` do), or the
+  work is denied. The intent-index warmup embeds as
   whoever started it (`beta/IntentMapper_context_test.py`).
 - Jobs hosted for the engine (`AgentMemoryJobs`) run as the engine.
 
@@ -223,8 +221,6 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_routing_test
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_events_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_hooks_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/IntentAgent_test.py
-uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/OpencodeAgent_test.py
-uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/OpencodeSessionService_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/AgentMemory_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/test_agent_memory.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/DocumentCheckpointSaver_test.py
@@ -244,7 +240,6 @@ writes schema 1 documents for the fallback and migration tests.
 
 Integration tests (require infra):
 
-- `OpencodeAgent_integration_test.py` — running OpenCode IDE server.
 - `test_postgres_integration.py` — running PostgreSQL.
 - `CheckpointMigration_test.py` / `AgentMemoryJobs_test.py` copy from LangGraph's
   PostgreSQL tables in a throwaway schema when `DOCUMENT_TEST_POSTGRES_DSN` is

@@ -12,6 +12,7 @@ import queue
 import threading
 import time
 from collections import deque
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from naas_abi_core import logger
@@ -45,6 +46,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     EventKind,
     FeatureNotOfferedError,
+    FileTooBigError,
     Ids,
     InvalidContentError,
     LivePublisher,
@@ -92,10 +94,17 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionAnswered,
     AgentSessionCancelled,
     AgentSessionClosed,
+    AgentSessionFileAdded,
     AgentSessionOfferRefused,
     AgentSessionPrompted,
     AgentSessionStarted,
     AgentSessionStartedDirectly,
+)
+from naas_abi_core.services.agent_session.paste_files import (
+    clean_name,
+    content_type_ok,
+    link_in_folder,
+    resource_link,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import (
     AgentProfile,
@@ -170,20 +179,65 @@ def question_schema(choices: builtins.list[str] | None) -> dict[str, Any]:
 
 
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A prompt's content blocks: text only in this version."""
+    """A first prompt's content blocks (``start``): text only, as a session
+    has no file before it starts."""
+    return prompt_content(content, folder=None, max_files=0, max_bytes=0)
+
+
+def prompt_content(
+    content: str | list[dict[str, Any]],
+    *,
+    folder: str | None,
+    max_files: int,
+    max_bytes: int,
+) -> list[dict[str, Any]]:
+    """A prompt's content blocks: text blocks, and at most ``max_files``
+    ``resource_link`` blocks to files of the session's paste folder
+    (``folder``; see ``paste_files.link_in_folder``), each file once. A
+    prompt of links only is valid. Any other block, or a link anywhere else, is ``INVALID_REQUEST``."""
     if isinstance(content, str):
-        blocks: list[dict[str, Any]] = [{"type": "text", "text": content}]
+        raw: list[dict[str, Any]] = [{"type": "text", "text": content}]
     else:
-        blocks = [dict(block) for block in content]
-    if not blocks:
+        raw = [dict(block) for block in content]
+    if not raw:
         raise InvalidContentError("A prompt has at least one content block")
-    for block in blocks:
-        if block.get("type", "text") != "text" or not isinstance(
-            block.get("text"), str
-        ):
-            raise InvalidContentError("A prompt's content blocks are text blocks")
-        block["type"] = "text"
+    blocks: list[dict[str, Any]] = []
+    links = 0
+    seen: set[str] = set()
+    for block in raw:
+        kind = block.get("type", "text")
+        if kind == "resource_link":
+            kept = link_in_folder(block, folder, max_bytes)
+            if kept is None:
+                raise InvalidContentError(
+                    "A prompt links only to the files added to its own session"
+                )
+            if kept["uri"] in seen:
+                continue  # the same file once: the agent reads it once
+            seen.add(kept["uri"])
+            links += 1
+            if links > max_files:
+                raise InvalidContentError(
+                    f"A prompt links to at most {max_files} files"
+                )
+            blocks.append(kept)
+            continue
+        if kind != "text" or not isinstance(block.get("text"), str):
+            raise InvalidContentError(
+                "A prompt's content blocks are text blocks and links to the "
+                "session's files"
+            )
+        blocks.append({**block, "type": "text"})
     return blocks
+
+
+def _has_links(content: str | list[dict[str, Any]]) -> bool:
+    """Whether a prompt has a ``resource_link`` block: only then does it need
+    the session's paste folder."""
+    return not isinstance(content, str) and any(
+        isinstance(block, dict) and block.get("type") == "resource_link"
+        for block in content
+    )
 
 
 class EventStream(SessionEventStream):
@@ -999,19 +1053,104 @@ class AgentSessionService(ServiceBase, AgentSessions):
                     transport.release(machine, session_id)
 
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str:
-        """Start a turn; its id at once. On ``stopped``, the agent resumes first."""
+        """Start a turn; its id at once. On ``stopped``, the agent resumes first.
+        ``content``: text blocks, and links to the session's own files
+        (``add_file``)."""
         session, principal = self._act("Prompt", session_id)
         self._require_use(session.container)
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        blocks = prompt_content(
+            content,
+            folder=self._paste_folder(session) if _has_links(content) else None,
+            max_files=self.max_prompt_files,
+            max_bytes=self.max_file_bytes,
+        )
         direct_on = self._machine_ready(session)
-        turn_id = self.runner.prompt(session, text_content(content))
+        turn_id = self.runner.prompt(session, blocks)
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         self._emit(
             AgentSessionPrompted(user=principal, session_id=session_id, turn_id=turn_id)
         )
         return turn_id
+
+    # -- a person's files -------------------------------------------------------------
+
+    def _paste_folder(self, session: Session) -> str | None:
+        """The session's paste folder, for the links of a prompt. A session
+        whose transport cannot name one has no file to link to."""
+        try:
+            return self.transport.paste_folder(self.runner.file_target(session))
+        except ValueError:
+            raise InvalidContentError(
+                "This session has no folder for files: a prompt cannot link to one"
+            ) from None
+
+    @property
+    def max_file_bytes(self) -> int:
+        """The size of one file, at most (``max_file_bytes``)."""
+        return self.runner.settings.max_file_bytes
+
+    @property
+    def max_prompt_files(self) -> int:
+        """The links of one prompt, at most (``max_prompt_files``)."""
+        return self.runner.settings.max_prompt_files
+
+    def _check_add_file(self, session_id: str, size: int | None) -> tuple[Session, str]:
+        session, principal = self._act("AddFile", session_id)
+        self._require_use(session.container)
+        if session.state in FINAL_STATES:
+            raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        if session.machine_id:
+            raise InvalidContentError(
+                "A session on an enrolled machine takes no file yet"
+            )
+        if size is not None and size < 0:
+            raise InvalidContentError("A file's size is 0 or more bytes")
+        if size is not None and size > self.max_file_bytes:
+            raise FileTooBigError(
+                f"A file has at most {self.max_file_bytes} bytes in this session"
+            )
+        return session, principal
+
+    def authorize_add_file(self, session_id: str, size: int | None) -> None:
+        """Refuse as ``add_file`` does, before any byte is read: the session
+        (404, ``AddFile``, the owner only), its state, its machine, and the
+        declared ``size``. The NATS primary asks it at an upload's open."""
+        self._check_add_file(session_id, size)
+
+    def add_file(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        content_type: str | None,
+        data: bytes | Iterable[bytes],
+        size: int | None = None,
+    ) -> dict[str, Any]:
+        """Write a person's file into the session's sandbox, in its paste
+        folder, with a clean name (``paste_files.clean_name``); the ACP
+        ``resource_link`` block of it, for a next prompt. Every state but
+        ``closed`` and ``failed`` (on ``stopped``, the sandbox is made ready;
+        no agent starts). Over ``max_file_bytes``: ``FILE_TOO_BIG``; a write
+        that fails: ``FILE_WRITE_FAILED``; no runner here: ``UNAVAILABLE``.
+        Audited by name and size, never content."""
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            if size is None:
+                size = len(data)
+            chunks: Iterable[bytes] = [bytes(data)]
+        else:
+            chunks = data
+        session, principal = self._check_add_file(session_id, size)
+        clean = clean_name(name, content_type, self.clock.now())
+        path, written = self.runner.put_file(session, clean, chunks)
+        self._emit(
+            AgentSessionFileAdded(
+                user=principal, session_id=session_id, file_name=clean, size=written
+            )
+        )
+        return resource_link(path, clean, content_type_ok(content_type), written)
 
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None:
         """Answer an open permission (an option id) or question (accept with

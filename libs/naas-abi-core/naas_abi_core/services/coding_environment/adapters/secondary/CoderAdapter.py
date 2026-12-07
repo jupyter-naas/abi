@@ -105,13 +105,17 @@ class CoderAdapter(ICodingEnvironmentAdapter):
             # 404 = no such workspace; 400 "Invalid UUID" = a malformed id (e.g.
             # a stale id left from a previously-configured backend). Both mean
             # the workspace can't be acted on -> not found.
-            raise WorkspaceNotFoundError(detail or "workspace not found", status=status)
+            raise WorkspaceNotFoundError(
+                detail or "workspace not found", status=status
+            )
         if status == 409 or (
             status == 400 and CoderAdapter._looks_like_name_conflict(detail)
         ):
             # Coder often returns 400 + validations[{field:name, unique}] rather
             # than 409 when the workspace name is already taken.
-            raise WorkspaceNameConflictError(detail or "name conflict", status=status)
+            raise WorkspaceNameConflictError(
+                detail or "name conflict", status=status
+            )
         raise CodingEnvironmentError(
             f"Coder API request failed ({status}): {detail}", status=status
         )
@@ -224,9 +228,7 @@ class CoderAdapter(ICodingEnvironmentAdapter):
     def list_templates(self) -> list[WorkspaceTemplate]:
         org = self._organization_id()
         templates = self._request("GET", f"/organizations/{org}/templates")
-        items = (
-            templates if isinstance(templates, list) else templates.get("templates", [])
-        )
+        items = templates if isinstance(templates, list) else templates.get("templates", [])
         return [
             WorkspaceTemplate(
                 id=t["id"],
@@ -341,7 +343,9 @@ class CoderAdapter(ICodingEnvironmentAdapter):
         # Skip workspaces mid-deletion: Coder keeps them in the list (status
         # "deleting") until the delete build finishes, which would otherwise
         # surface as a spurious "provisioning" entry right after a delete.
-        return [self._to_status(w) for w in (items or []) if not self._is_deleting(w)]
+        return [
+            self._to_status(w) for w in (items or []) if not self._is_deleting(w)
+        ]
 
     def list_all_environments(self) -> list[WorkspaceStatus]:
         # Every owner's workspaces (the admin token sees them all), page by page.
@@ -358,10 +362,8 @@ class CoderAdapter(ICodingEnvironmentAdapter):
             )
             offset += len(items)
             total = result.get("count") if isinstance(result, dict) else None
-            if (
-                not items
-                or len(items) < _ADMIN_PAGE_SIZE
-                or (isinstance(total, int) and offset >= total)
+            if not items or len(items) < _ADMIN_PAGE_SIZE or (
+                isinstance(total, int) and offset >= total
             ):
                 return statuses
 
@@ -477,7 +479,9 @@ class CoderAdapter(ICodingEnvironmentAdapter):
 
     @staticmethod
     def _first_agent_id(workspace: dict) -> str | None:
-        for resource in workspace.get("latest_build", {}).get("resources", []) or []:
+        for resource in (
+            workspace.get("latest_build", {}).get("resources", []) or []
+        ):
             for agent in resource.get("agents", []) or []:
                 if agent.get("id"):
                     return agent["id"]
@@ -485,7 +489,9 @@ class CoderAdapter(ICodingEnvironmentAdapter):
 
     @staticmethod
     def _first_agent_name(workspace: dict) -> str | None:
-        for resource in workspace.get("latest_build", {}).get("resources", []) or []:
+        for resource in (
+            workspace.get("latest_build", {}).get("resources", []) or []
+        ):
             for agent in resource.get("agents", []) or []:
                 if agent.get("name"):
                     return agent["name"]
@@ -542,7 +548,9 @@ class CoderAdapter(ICodingEnvironmentAdapter):
 
     @staticmethod
     def _agent_connected(workspace: dict) -> bool:
-        for resource in workspace.get("latest_build", {}).get("resources", []) or []:
+        for resource in (
+            workspace.get("latest_build", {}).get("resources", []) or []
+        ):
             for agent in resource.get("agents", []) or []:
                 if agent.get("status") == "connected":
                     return True
@@ -571,7 +579,9 @@ class CoderAdapter(ICodingEnvironmentAdapter):
         disabled (disabled == no healthcheck). Only the transient/failing
         states block readiness; an app with no healthcheck never does.
         """
-        for resource in workspace.get("latest_build", {}).get("resources", []) or []:
+        for resource in (
+            workspace.get("latest_build", {}).get("resources", []) or []
+        ):
             for agent in resource.get("agents", []) or []:
                 for app in agent.get("apps", []) or []:
                     if app.get("health") in ("initializing", "unhealthy"):

@@ -16,7 +16,6 @@ export type ActivityResourceType =
   | 'slides'
   | 'documents'
   | 'sheets'
-  | 'task'
   | 'file'
   | 'app'
   | 'orchestration';
@@ -33,7 +32,7 @@ export interface ActivityEntry {
   action: ActivityAction | string;
   resource_type: ActivityResourceType | string;
   resource_id: string;
-  /** What the resource was called (a task's title); empty on changes recorded before it was kept. */
+  /** What the resource was called (a deck's title); empty on changes recorded before it was kept. */
   resource_label?: string;
   summary: string;
 }
@@ -93,10 +92,6 @@ export function activityScopeForRoute(
       const slug = rest[0];
       return slug && slug !== 'new' ? { resourceType: OFFICE[section], resourceId: slug } : { resourceType: OFFICE[section] };
     }
-    case 'tasks': {
-      const task = param('task');
-      return task ? { resourceType: 'task', resourceId: task } : { resourceType: 'task' };
-    }
     case 'apps':
       return rest[0] === 'p' && rest[1] ? { resourceType: 'app', resourceId: rest[1] } : { resourceType: 'app' };
     case 'orchestrations':
@@ -119,7 +114,6 @@ const SECTIONS: Record<string, string> = {
   slides: '/slides',
   documents: '/documents',
   sheets: '/sheets',
-  task: '/tasks',
   file: '/files',
   app: '/apps',
   orchestration: '/orchestrations',
@@ -144,8 +138,6 @@ export function activityHref(workspaceId: string, entry: Pick<ActivityEntry, 're
     case 'documents':
     case 'sheets':
       return `${base}${section}/${encodeURIComponent(id)}`;
-    case 'task':
-      return `${base}/tasks?task=${encodeURIComponent(id)}`;
     case 'file':
       return `${base}/files/browse?source=workspace-files&path=${encodeURIComponent(id)}`;
     case 'app':
@@ -156,8 +148,7 @@ export function activityHref(workspaceId: string, entry: Pick<ActivityEntry, 're
 }
 
 /** The types whose creation is recorded with the new item's title as its summary. */
-const TITLED_ON_CREATE = new Set(['slides', 'documents', 'sheets', 'task', 'graph', 'ontology']);
-const UUID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const TITLED_ON_CREATE = new Set(['slides', 'documents', 'sheets', 'graph', 'ontology']);
 
 /** "market-sizing-deck" → "Market sizing deck". */
 function fromSlug(slug: string): string {
@@ -169,9 +160,9 @@ type Labelled = Pick<ActivityEntry, 'resource_type' | 'resource_id'> &
   Partial<Pick<ActivityEntry, 'action' | 'summary' | 'resource_label'>>;
 
 /**
- * A readable name for the entry's resource: the one the recorder kept (a task's title), else
- * the title a creation was recorded with, else one made from the id: an IRI's local name, a
- * file's or a table's name, a slug in words, a short reference for a task.
+ * A readable name for the entry's resource: the one the recorder kept, else the title a
+ * creation was recorded with, else one made from the id: an IRI's local name, a file's or a
+ * table's name, a slug in words.
  */
 export function resourceLabel(entry: Labelled): string {
   const kept = entry.resource_label?.trim();
@@ -193,8 +184,6 @@ export function resourceLabel(entry: Labelled): string {
     case 'sheets':
     case 'app':
       return fromSlug(id);
-    case 'task':
-      return UUID.test(id) ? `#${id.replace(/-/g, '').slice(0, 8)}` : id;
     default:
       return id;
   }
@@ -214,7 +203,6 @@ const NOUNS: Record<string, string> = {
   slides: 'a deck',
   documents: 'a document',
   sheets: 'a workbook',
-  task: 'a task',
   file: 'a file',
   app: 'an app',
   orchestration: 'an orchestration',
