@@ -111,9 +111,11 @@ function fakeApi(read: PolicyRead, over: Partial<SandboxPolicyApi> = {}): Sandbo
       policy: { ...read.policy, ...(input as object), version: read.policy.version + 1 },
       sandboxes: { updated: 1, failed: 0, pending: 0 },
     })),
-    accessRequests: vi.fn(async (_ws: string, params: { state?: string }) =>
-      params.state === 'pending' ? { items: pending, cursor: null } : { items: [...pending, ANSWERED], cursor: null },
-    ),
+    // Each state on its own, as the page reads them.
+    accessRequests: vi.fn(async (_ws: string, params: { state?: string }) => ({
+      items: params.state === 'pending' ? pending : params.state === ANSWERED.state ? [ANSWERED] : [],
+      cursor: null,
+    })),
     answer: vi.fn(async (_ws: string, id: string, input: { decision: string; scope?: string }) => {
       pending = pending.filter((r) => r.id !== id);
       return request({ id, state: input.decision === 'approve' ? 'approved' : 'rejected', scope: (input.scope ?? null) as never });
@@ -197,6 +199,81 @@ describe('Workspace settings › Sandbox policy', () => {
     // The host is in the workspace's list now: the page read it again.
     expect(api.workspace).toHaveBeenCalledTimes(2);
     expect(mounted.host.textContent).toContain('No request waits for an answer.');
+  });
+
+  it('keeps unsaved edits when a request is allowed in the workspace', async () => {
+    const approved = {
+      host: 'files.example.com',
+      port: 443,
+      binaries: ['/usr/bin/curl'],
+      protocol: 'rest' as const,
+      access: 'read-write' as const,
+      note: 'Access request ar_1',
+    };
+    const after: PolicyRead = { ...ADMIN, policy: { ...POLICY, allowed: [...POLICY.allowed, approved], version: 2 } };
+    const workspace = vi.fn().mockResolvedValueOnce(ADMIN).mockResolvedValue(after);
+    const api = fakeApi(ADMIN, { workspace });
+    mounted = await mount(WorkspaceSandboxPolicy, { workspaceId: 'w1', organizationId: 'o1', api });
+    await mounted.flush();
+    // An edit not saved yet.
+    const blocked = part(mounted, 'sandbox-policy-blocked')!;
+    await mounted.type(blocked.querySelector('input'), 'tracker.example.com');
+    await mounted.click(blocked.querySelector('button[type="submit"]'));
+    await mounted.click(buttonNamed(part(mounted, 'sandbox-policy-pending')!, 'Allow in this workspace'));
+    await mounted.flush();
+    // The edit stays, the approved host joins the list, and Save sends the new version.
+    expect(part(mounted, 'sandbox-policy-blocked')?.textContent).toContain('tracker.example.com (every port)');
+    expect(part(mounted, 'sandbox-policy-allowed')?.textContent).toContain('files.example.com:443');
+    const save = part(mounted, 'sandbox-policy-save') as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await mounted.click(save);
+    await mounted.flush();
+    expect(api.saveWorkspace).toHaveBeenCalledWith('w1', {
+      allowed: [POLICY.allowed[0], approved],
+      blocked: [{ host: 'tracker.example.com', port: null }],
+      if_version: 2,
+    });
+  });
+
+  it('takes the approved host as is when nothing was edited', async () => {
+    const approved = { ...POLICY.allowed[0], host: 'files.example.com', note: '' };
+    const after: PolicyRead = { ...ADMIN, policy: { ...POLICY, allowed: [...POLICY.allowed, approved], version: 2 } };
+    const api = fakeApi(ADMIN, { workspace: vi.fn().mockResolvedValueOnce(ADMIN).mockResolvedValue(after) });
+    mounted = await mount(WorkspaceSandboxPolicy, { workspaceId: 'w1', organizationId: 'o1', api });
+    await mounted.flush();
+    await mounted.click(buttonNamed(part(mounted, 'sandbox-policy-pending')!, 'Allow in this workspace'));
+    await mounted.flush();
+    expect(part(mounted, 'sandbox-policy-allowed')?.textContent).toContain('files.example.com:443');
+    expect((part(mounted, 'sandbox-policy-save') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('reads more pending requests, and the decisions by state', async () => {
+    const pages: Record<string, { items: AccessRequestRecord[]; cursor: string | null }> = {
+      first: { items: [request()], cursor: 'c2' },
+      c2: { items: [request({ id: 'ar_2', host: 'more.example.com' })], cursor: null },
+    };
+    const accessRequests = vi.fn(async (_ws: string, params: { state?: string; cursor?: string | null }) => {
+      if (params.state === 'pending') return pages[params.cursor ?? 'first'];
+      if (params.state === 'closed') {
+        return { items: [request({ id: 'ar_9', host: 'gone.example.com', state: 'closed', reason: 'The sandbox is gone' })], cursor: null };
+      }
+      return { items: params.state === 'rejected' ? [ANSWERED] : [], cursor: null };
+    });
+    const api = fakeApi(ADMIN, { accessRequests } as Partial<SandboxPolicyApi>);
+    mounted = await mount(WorkspaceSandboxPolicy, { workspaceId: 'w1', organizationId: 'o1', api });
+    await mounted.flush();
+    const states = accessRequests.mock.calls.map(([, params]) => params.state);
+    expect(states.sort()).toEqual(['approved', 'closed', 'pending', 'refused', 'rejected']);
+    const recent = part(mounted, 'sandbox-policy-recent')!;
+    expect(recent.textContent).toContain('pypi.org:443');
+    expect(recent.textContent).toContain('gone.example.com:443');
+    expect(recent.textContent).toContain('The sandbox is gone');
+
+    expect(part(mounted, 'sandbox-policy-pending')?.textContent).not.toContain('more.example.com');
+    await mounted.click(part(mounted, 'sandbox-policy-pending-more'));
+    await mounted.flush();
+    expect(part(mounted, 'sandbox-policy-pending')?.textContent).toContain('more.example.com:443');
+    expect(part(mounted, 'sandbox-policy-pending-more')).toBeNull();
   });
 
   it('hides the requests and the editing from a member who only reads', async () => {

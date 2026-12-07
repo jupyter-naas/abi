@@ -120,3 +120,10 @@
   color: var(--muted-foreground-hex);
   margin-bottom: 0.375rem;
 }
+
+.sandbox-policy-more {
+  display: flex;
+  justify-content: center;
+  padding: 0.5rem;
+  border-top: 1px solid var(--border-hex);
+}

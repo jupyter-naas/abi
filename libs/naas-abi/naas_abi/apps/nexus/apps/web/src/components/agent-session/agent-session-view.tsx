@@ -43,7 +43,8 @@ import { openRequests } from '@/lib/agent-sessions/reducer';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
-import type { AccessScope, SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
+import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
+import type { SendAccessAnswer } from './request-cards';
 import { FileChip } from './file-chip';
 import { useAgentSession } from './use-agent-session';
 import { SessionTimeline } from './session-timeline';
@@ -186,39 +187,40 @@ export function AgentSessionView({
   );
 
   // -- access requests: what the caller may answer, read once the session has one ----------
-  const hasAccessRequest = useMemo(
-    () => Object.values(view.requests).some((request) => request.kind === 'access'),
+  // A read that fails leaves it unknown (no button): the next access request reads it again.
+  const accessRequestCount = useMemo(
+    () => Object.values(view.requests).filter((request) => request.kind === 'access').length,
     [view.requests],
   );
   const [accessRights, setAccessRights] = useState<SessionAccessRights | null>(null);
   useEffect(() => {
-    if (!hasAccessRequest || readOnly || accessRights !== null) return;
+    if (accessRequestCount === 0 || readOnly || accessRights !== null) return;
     let live = true;
     api
       .accessRights(sessionId)
       .then((rights) => live && setAccessRights(rights))
-      // Not read: the owner may still reject.
-      .catch(() => live && setAccessRights({ approve: false, allow_in_workspace: false }));
+      .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [api, sessionId, hasAccessRequest, readOnly, accessRights]);
+  }, [api, sessionId, accessRequestCount, readOnly, accessRights]);
 
   const workspaceId = session?.workspace_id ?? null;
-  const sendAccessAnswer = useCallback(
-    async (requestId: string, decision: 'approve' | 'reject', scope?: AccessScope): Promise<boolean> => {
-      if (!workspaceId) return false;
+  const sendAccessAnswer: SendAccessAnswer = useCallback(
+    async (requestId, decision, scope) => {
+      if (!workspaceId) return 'failed';
       try {
         await api.answerAccess(workspaceId, requestId, { session_id: sessionId, decision, scope: scope ?? 'sandbox' });
-        return true;
+        return 'sent';
       } catch (err) {
         if (isApiError(err, 'conflict')) {
-          // Answered or closed already: its answer event shows soon.
-          toast({ tone: 'info', title: 'This request is answered already' });
-          return true;
+          // Answered by someone else, or closed (the sandbox does not hold the connection any
+          // more): its answer event says which, when the session gets one.
+          toast({ tone: 'info', title: 'This request is not open any more' });
+          return 'not_open';
         }
         report(err, 'The answer was not sent');
-        return false;
+        return 'failed';
       }
     },
     [api, report, sessionId, workspaceId],
@@ -370,7 +372,9 @@ export function AgentSessionView({
     return <Loading label={follow === 'reconnecting' ? 'The session could not be read. Trying again…' : 'Loading the session…'} />;
 
   const profile = profileName?.(session.profile_id) || session.profile_id;
-  const open = openRequests(view);
+  // The agent waits for these. An access request is the sandbox's: it does not stop a turn, and
+  // a workspace admin often answers it, so it is not counted here.
+  const open = openRequests(view).filter((request) => request.kind !== 'access');
   const composerOff = filesOff;
   const canStop = !readOnly && state !== null && CAN_STOP.includes(state);
   const ended = state !== null && ENDED.includes(state);

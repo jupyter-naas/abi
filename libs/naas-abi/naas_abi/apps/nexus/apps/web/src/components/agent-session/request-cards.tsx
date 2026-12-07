@@ -257,14 +257,25 @@ export function QuestionCard({
   );
 }
 
-/** Sends the answer of an access request; resolves false when it was refused (the card can be
- *  used again). */
-export type SendAccessAnswer = (requestId: string, decision: 'approve' | 'reject', scope?: AccessScope) => Promise<boolean>;
+/** What became of an access answer: `sent`; `failed` (refused: the card can be used again);
+ *  `not_open` (answered or closed meanwhile: its event shows the result when there is one). */
+export type AccessAnswerResult = 'sent' | 'failed' | 'not_open';
 
-/** An access request's answer, in words: "Allowed in this sandbox (by you)". */
+/** Sends the answer of an access request. */
+export type SendAccessAnswer = (
+  requestId: string,
+  decision: 'approve' | 'reject',
+  scope?: AccessScope,
+) => Promise<AccessAnswerResult>;
+
+/** An access request's answer, in words: "Allowed in this sandbox (by you)", "Closed with no
+ *  answer: The sandbox is gone". */
 export function accessAnswerLabel(request: AccessRequestView, currentUserId: string | null): string {
   const answer = request.answer;
   if (!answer) return '';
+  if (answer.outcome === 'closed') {
+    return answer.reason ? `Closed with no answer: ${answer.reason}` : 'Closed with no answer';
+  }
   const text =
     answer.outcome === 'approved'
       ? answer.scope === 'workspace'
@@ -276,6 +287,13 @@ export function accessAnswerLabel(request: AccessRequestView, currentUserId: str
   return withBy(text, answer.by, currentUserId);
 }
 
+/** What the card says while its answer event has not come: after a send, or a send that found
+ *  the request answered or closed. */
+const SETTLED_NOTE: Record<Exclude<AccessAnswerResult, 'failed'>, string> = {
+  sent: 'Your answer was sent.',
+  not_open: 'This request is not open any more.',
+};
+
 export function AccessRequestCard({
   request,
   readOnly,
@@ -286,19 +304,23 @@ export function AccessRequestCard({
   request: AccessRequestView;
   readOnly: boolean;
   currentUserId: string | null;
-  /** What the caller may answer; null while it is read. */
+  /** What the caller may answer; null while it is not read (no button then). */
   rights: SessionAccessRights | null;
   onAnswer: SendAccessAnswer;
 }) {
   const [sending, setSending] = useState<string | null>(null);
+  // A send that the service took, or that found the request not open: no button after it.
+  const [settled, setSettled] = useState<Exclude<AccessAnswerResult, 'failed'> | null>(null);
   const open = !request.answer && !request.closed;
+  const actionable = open && !readOnly && settled === null && rights !== null;
   const where = request.port === null ? request.host : `${request.host}:${request.port}`;
   const rule = [request.rule.protocol === 'tcp' ? 'TCP' : 'HTTP', request.rule.access].filter(Boolean).join(', ');
 
   const send = async (key: string, decision: 'approve' | 'reject', scope?: AccessScope) => {
     setSending(key);
-    const sent = await onAnswer(request.requestId, decision, scope);
-    if (!sent) setSending(null);
+    const result = await onAnswer(request.requestId, decision, scope);
+    setSending(null);
+    if (result !== 'failed') setSettled(result);
   };
 
   return (
@@ -319,15 +341,15 @@ export function AccessRequestCard({
         <dt>Rule</dt>
         <dd>{rule}</dd>
       </dl>
-      {open && !readOnly && (
+      {actionable && (rights.approve || rights.reject) && (
         <div className="agent-session-card-actions">
-          {rights?.approve && (
+          {rights.approve && (
             <Button size="sm" disabled={sending !== null} onClick={() => void send('sandbox', 'approve', 'sandbox')}>
               {sending === 'sandbox' && <Spinner size={12} />}
               Allow in this sandbox
             </Button>
           )}
-          {rights?.approve && rights.allow_in_workspace && (
+          {rights.approve && rights.allow_in_workspace && (
             <Button
               size="sm"
               variant="secondary"
@@ -338,16 +360,21 @@ export function AccessRequestCard({
               Allow in this workspace
             </Button>
           )}
-          <Button size="sm" variant="destructive-ghost" disabled={sending !== null} onClick={() => void send('reject', 'reject')}>
-            {sending === 'reject' && <Spinner size={12} />}
-            Reject
-          </Button>
+          {rights.reject && (
+            <Button size="sm" variant="destructive-ghost" disabled={sending !== null} onClick={() => void send('reject', 'reject')}>
+              {sending === 'reject' && <Spinner size={12} />}
+              Reject
+            </Button>
+          )}
         </div>
       )}
-      {open && !readOnly && rights !== null && !rights.approve && (
-        <p className="agent-session-card-note">A workspace admin must approve it. You can reject it.</p>
+      {actionable && !rights.approve && (
+        <p className="agent-session-card-note">
+          {rights.reject ? 'A workspace admin must approve it. You can reject it.' : 'A workspace admin must approve it.'}
+        </p>
       )}
       {open && readOnly && <p className="agent-session-card-note">Waits for an answer</p>}
+      {open && !readOnly && settled !== null && <p className="agent-session-card-note">{SETTLED_NOTE[settled]}</p>}
       {request.answer && (
         <p className="agent-session-card-answer" data-answer="">
           {accessAnswerLabel(request, currentUserId)}

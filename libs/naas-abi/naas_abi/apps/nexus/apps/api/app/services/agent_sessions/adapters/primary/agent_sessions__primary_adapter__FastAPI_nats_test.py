@@ -213,4 +213,4 @@ def test_sandbox_policies_and_access_requests_go_over_nats(over_nats):
     again = ada.post(answer, json={"session_id": session.id, "decision": "reject"})
     assert again.status_code == 409, again.text
     rights = alice.get(f"{PREFIX}/{session.id}/access-rights")
-    assert rights.json() == {"approve": False, "allow_in_workspace": False}
+    assert rights.json() == {"approve": False, "allow_in_workspace": False, "reject": True}

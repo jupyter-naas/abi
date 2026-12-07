@@ -241,7 +241,8 @@ class AccessRequestWatchers:
                 if there:
                     continue
                 why = SANDBOX_GONE
-            if self.ops.close(request, why) is not None:
+            # An ended session's status event closes its card: no event.
+            if self.ops.close(request, why, show=why != SESSION_ENDED) is not None:
                 closed += 1
         return closed
 

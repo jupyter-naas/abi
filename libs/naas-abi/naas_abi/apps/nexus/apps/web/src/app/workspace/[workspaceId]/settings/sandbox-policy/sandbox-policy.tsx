@@ -30,9 +30,11 @@ import {
   inactiveReasonLabel,
   proposedRuleLabel,
   saveErrorMessage,
+  draftWithNewEntries,
   savedSummary,
   sourceLabel,
   type AccessRequestRecord,
+  type AccessRequestState,
   type AccessScope,
   type EffectivePolicy,
   type PolicyDraft,
@@ -47,6 +49,15 @@ import '@/components/sandbox-policy/sandbox-policy.css';
 type Status = 'loading' | 'ready' | 'not_offered' | 'forbidden' | 'error';
 /** How many answered requests the page shows. */
 const RECENT = 20;
+/** How many pending requests a read gives ("Show more" reads the next ones). */
+const PENDING_PAGE = 50;
+/** The states of an answered request: each is read on its own, so the pending ones never hide
+ *  them. */
+const DECIDED: AccessRequestState[] = ['approved', 'rejected', 'refused', 'closed'];
+
+function decidedAt(request: AccessRequestRecord): string {
+  return request.decided_at ?? request.updated_at ?? request.created_at ?? '';
+}
 
 function when(at: string | null): string {
   if (!at) return '';
@@ -171,6 +182,8 @@ export function WorkspaceSandboxPolicy({
   const [effective, setEffective] = useState<EffectivePolicy | null>(null);
   const [floor, setFloor] = useState<SandboxPolicy | null>(null);
   const [pending, setPending] = useState<AccessRequestRecord[]>([]);
+  const [pendingCursor, setPendingCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [recent, setRecent] = useState<AccessRequestRecord[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -178,12 +191,18 @@ export function WorkspaceSandboxPolicy({
 
   const loadRequests = useCallback(
     async (signal?: AbortSignal) => {
-      const [open, all] = await Promise.all([
-        api.accessRequests(workspaceId, { state: 'pending', limit: 100 }, signal),
-        api.accessRequests(workspaceId, { limit: RECENT + 100 }, signal),
+      const [open, ...decided] = await Promise.all([
+        api.accessRequests(workspaceId, { state: 'pending', limit: PENDING_PAGE }, signal),
+        ...DECIDED.map((state) => api.accessRequests(workspaceId, { state, limit: RECENT }, signal)),
       ]);
       setPending(open.items);
-      setRecent(all.items.filter((r) => r.state !== 'pending').slice(0, RECENT));
+      setPendingCursor(open.cursor);
+      setRecent(
+        decided
+          .flatMap((page) => page.items)
+          .sort((a, b) => decidedAt(b).localeCompare(decidedAt(a)))
+          .slice(0, RECENT),
+      );
     },
     [api, workspaceId],
   );
@@ -226,6 +245,20 @@ export function WorkspaceSandboxPolicy({
     return () => controller.abort();
   }, [load]);
 
+  const loadMorePending = async () => {
+    if (!pendingCursor) return;
+    setLoadingMore(true);
+    try {
+      const next = await api.accessRequests(workspaceId, { state: 'pending', cursor: pendingCursor, limit: PENDING_PAGE });
+      setPending((shown) => [...shown, ...next.items.filter((r) => !shown.some((s) => s.id === r.id))]);
+      setPendingCursor(next.cursor);
+    } catch (err) {
+      toast({ tone: 'error', title: 'More requests could not be read', detail: isApiError(err) ? err.message : undefined });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const changed = useMemo(() => !!read && !!draft && draftChanged(draft, read.policy), [read, draft]);
   const editable = read?.rights.update === true;
   const approver = read?.rights.approve === true;
@@ -261,14 +294,20 @@ export function WorkspaceSandboxPolicy({
       });
       toast({ tone: 'success', title: `${hostPortLabel(answered.host, answered.port)}: ${decisionLabel(answered)}` });
       if (decision === 'approve' && scope === 'workspace') {
-        // The host is in the workspace's allowed list now.
+        // The host is in the workspace's allowed list now, at a new version. Unsaved edits stay:
+        // the new host joins them, and the next save sends the new version.
         const fresh = await api.workspace(workspaceId);
+        const before = read;
         setRead(fresh);
-        setDraft(draftOf(fresh.policy));
+        setDraft((now) =>
+          now && before && draftChanged(now, before.policy)
+            ? draftWithNewEntries(now, before.policy, fresh.policy)
+            : draftOf(fresh.policy),
+        );
         await loadEffective().catch(() => undefined);
       }
     } catch (err) {
-      if (isApiError(err, 'conflict')) toast({ tone: 'info', title: 'This request is answered already' });
+      if (isApiError(err, 'conflict')) toast({ tone: 'info', title: 'This request is not open any more' });
       else toast({ tone: 'error', title: 'The answer was not sent', detail: isApiError(err) ? err.message : undefined });
     } finally {
       setBusy(null);
@@ -333,17 +372,33 @@ export function WorkspaceSandboxPolicy({
           {pending.length === 0 ? (
             <p className="sandbox-policy-list-empty p-4">No request waits for an answer.</p>
           ) : (
-            <ul data-testid="sandbox-policy-pending">
-              {pending.map((request) => (
-                <PendingRequest
-                  key={request.id}
-                  request={request}
-                  canWiden={editable}
-                  busy={busy}
-                  onAnswer={(r, decision, scope) => void answer(r, decision, scope)}
-                />
-              ))}
-            </ul>
+            <>
+              <ul data-testid="sandbox-policy-pending">
+                {pending.map((request) => (
+                  <PendingRequest
+                    key={request.id}
+                    request={request}
+                    canWiden={editable}
+                    busy={busy}
+                    onAnswer={(r, decision, scope) => void answer(r, decision, scope)}
+                  />
+                ))}
+              </ul>
+              {pendingCursor && (
+                <div className="sandbox-policy-more">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={loadingMore}
+                    onClick={() => void loadMorePending()}
+                    data-testid="sandbox-policy-pending-more"
+                  >
+                    {loadingMore && <Spinner size={12} />}
+                    Show more
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </Card>
       )}
