@@ -108,7 +108,8 @@ policies with optimistic revisions and their parents (`list_sub_policies`; a
 parent is not deleted while it has sub-policies), attachments (unique per policy, principal
 and scope; read by principal, by policy, or for several principals or policies at once:
 `attachments_for`, `attachments_of`), containers (unique per type and id, with their parent), placements, catalogs, keys (hashed), manifests (one row
-per submitted version) and signing keys (public half and schedule). What an older version
+per submitted version), token floors (with their principals' issuer and subject in one read:
+`list_token_floors`, #1819) and signing keys (public half and schedule). What an older version
 recorded of the sets of orgs and workspaces (`iam_scope_sets`) is read as stored
 (`legacy_scope_sets`) and dropped (`drop_legacy_scope_sets`) by whoever moves it into policies,
 and by nothing else. Every write bumps `revision()` in
@@ -831,7 +832,10 @@ service compares the store's revision (every such write bumps it) at most every
 2 seconds (`revision_check_seconds`, never more than `cache_ttl_seconds`) and drops
 its caches when it moved, or when it cannot be read. An unchanged subject is kept
 up to ten minutes (`subject_ttl_seconds`); placements and token floors expire after
-`cache_ttl_seconds` (60). Group membership carried in a token's `grp` lasts until
+`cache_ttl_seconds` (60). An entry missing or expired is computed once per key at a time:
+the callers that ask meanwhile wait for that compute and get its value or its error
+(nothing is stored on an error); a compute a change straddled answers only the calls
+already waiting for it and is not stored (#1819). Group membership carried in a token's `grp` lasts until
 the token expires (ten minutes at most).
 
 ## Action catalogs
