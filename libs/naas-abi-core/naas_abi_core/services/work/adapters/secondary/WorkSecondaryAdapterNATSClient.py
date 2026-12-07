@@ -372,7 +372,10 @@ class WorkSecondaryAdapterNATSClient(Work):
             archived=archived,
         )
         response = self._call("board", request, pb.BoardResponse)
-        return Board(tuple(from_pb(t) for t in response.tasks))
+        return Board(
+            tuple(from_pb(t) for t in response.tasks),
+            tuple(from_pb(s) for s in response.states),
+        )
 
     def get_task(self, task_id: int) -> TaskDetail:
         response = self._call(

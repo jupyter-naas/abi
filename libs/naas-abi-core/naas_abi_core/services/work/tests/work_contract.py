@@ -30,6 +30,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Project,
     ProjectChanges,
     TaskChanges,
+    TaskState,
     Work,
     WorkConflict,
     WorkInvalid,
@@ -312,6 +313,34 @@ class WorkContract:
         assert all(NOT_AVAILABLE in (r.error or "") for r in runs)
         with pytest.raises(WorkNotFound):
             work.stop_run(task.id, "no-such-run")
+
+    def test_the_board_gives_each_card_its_state(
+        self, work: Work, service: WorkService, project: Project
+    ):
+        first = work.create_task(project.id, NewTask("Write the spec", stage="ready"))
+        waiting = work.create_task(project.id, NewTask("Build it", stage="ready"))
+        work.link_tasks(waiting.id, first.id)
+        work.move_task(waiting.id, "in_progress")
+        running = work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        work.start_run(running.id, "build")
+        service.host.run_settled()
+
+        board = work.board(WS)
+        assert [s.task_id for s in board.states] == [t.id for t in board.tasks]
+        states = {s.task_id: s for s in board.states}
+        assert states[first.id] == TaskState(first.id)
+        # Its build waits for the task it comes after: no run starts.
+        assert states[waiting.id] == TaskState(waiting.id, None, (first.id,), "starts")
+        # Each start fails here (no agent session service): the card keeps the newest of its agent.
+        runs = states[running.id].runs
+        assert [(r.agent, r.column, r.status) for r in runs] == [
+            ("build", "in_progress", "failed")
+        ]
+        assert runs[0].id == work.get_task(running.id).runs[0].id
+
+        work.move_task(running.id, "done")
+        work.archive_task(running.id)
+        assert work.board(WS, archived=True).states == (TaskState(running.id),)
 
     # Workflows
 

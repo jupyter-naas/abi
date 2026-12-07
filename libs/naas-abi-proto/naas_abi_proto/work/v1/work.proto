@@ -187,6 +187,15 @@ message TaskRun {
   google.protobuf.Timestamp asked_at = 10;  // its last start or resume: its current stay began then
 }
 
+// What a board card shows of a task beyond the task itself: read with the board only.
+message TaskState {
+  int64 task_id = 1;
+  optional string held = 2;  // why the work service no longer starts its agents by itself; unset: not held
+  repeated int64 after = 3;  // the tasks it comes after that have not landed, sorted
+  optional string after_hold = 4;  // what they hold back now: "starts" (its build) or "lands" (its landing)
+  repeated TaskRun runs = 5;  // the newest run of each agent of the column it is in, newest first
+}
+
 message TaskDetail {
   Task task = 1;
   repeated TaskNote notes = 2;
@@ -283,6 +292,7 @@ message BoardRequest {
 message BoardResponse {
   abi.common.v1.CallError error = 1;
   repeated Task tasks = 2;
+  repeated TaskState states = 3;  // one per task, in the same order
   optional ConflictDetail conflict_detail = 15;
 }
 

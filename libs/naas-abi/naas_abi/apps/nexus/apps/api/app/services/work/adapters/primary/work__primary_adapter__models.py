@@ -244,14 +244,30 @@ class TaskDetailResponse(_Response):
     runs: list[RunResponse]
 
 
+class TaskStateResponse(_Response):
+    """What a board card shows of a task beyond the task itself. ``held``: why the work
+    service no longer starts its agents by itself (null: not held). ``after``: the tasks
+    it comes after that have not landed; ``after_hold``: what they hold back now
+    (``starts``: its build, ``lands``: its landing, null: nothing). ``runs``: its runs in
+    the column it is in, since it last entered it, the newest of each agent."""
+
+    task_id: int
+    held: str | None = None
+    after: list[int] = Field(default_factory=list)
+    after_hold: str | None = None
+    runs: list[RunResponse] = Field(default_factory=list)
+
+
 class BoardResponse(_Response):
     """The tasks the caller may see, in column then in-column order (archived ones
     newest first). ``allowed``: by project id, the caller's actions on the project's
     tasks (decided on its new task's name, as roles give them); a grant or a refusal on
-    one task alone shows in that task's own read."""
+    one task alone shows in that task's own read. ``states``: one per task, in the same
+    order (an archived task's holds nothing and runs nothing)."""
 
     tasks: list[TaskResponse]
     allowed: dict[int, list[str]] = Field(default_factory=dict)
+    states: list[TaskStateResponse] = Field(default_factory=list)
 
 
 class NoteList(BaseModel):

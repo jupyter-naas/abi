@@ -94,6 +94,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Task,
     TaskChanges,
     TaskDetail,
+    TaskState,
     WorkConflict,
     WorkError,
     WorkInvalid,
@@ -435,7 +436,24 @@ class WorkService(ServiceBase):
             tasks,
             lambda t: self._task_name(t.id, t.project_id, workspace_id),
         )
-        return Board(tuple(_task(t, workspace_id) for t in seen))
+        if archived or not seen:
+            # An archived task is held by nothing and runs nothing: its card shows the task alone.
+            states = tuple(TaskState(t.id) for t in seen)
+        else:
+
+            async def read_states(work: WorkspaceWork) -> tuple[TaskState, ...]:
+                holds = await work.board.holds(seen)
+                after = await work.order.states(seen)
+                sessions: dict[int, list[run_models.Run]] = {}
+                for project in sorted({t.project_id for t in seen}):
+                    sessions |= await work.runs.project_sessions(project)
+                return tuple(
+                    _state(t, holds.get(t.id), after.get(t.id), sessions.get(t.id, ()))
+                    for t in seen
+                )
+
+            states = self._in(workspace_id, read_states)
+        return Board(tuple(_task(t, workspace_id) for t in seen), states)
 
     def get_task(self, task_id: int) -> TaskDetail:
         card, workspace = self._task_place(task_id)
@@ -1293,6 +1311,30 @@ def _event(event: board_models.TaskEvent) -> Event:
         event.source,
         event.target,
         event.field,
+    )
+
+
+def _state(
+    task: board_models.Task,
+    held: str | None,
+    after: board_models.AfterState | None,
+    runs: Sequence[run_models.Run],
+) -> TaskState:
+    """A card's state: `runs` are the task's sessions, newest first; the card keeps the newest of each agent in the
+    column it is in. A run that a move starts is written with the move, before the card records when the task entered
+    the column: no time sorts it from a run of an earlier stay there."""
+    newest: dict[str, run_models.Run] = {}
+    for run in runs:
+        if run.column == task.stage:
+            newest.setdefault(run.agent, run)
+    links = after.links if after is not None else ()
+    hold = after.hold if after is not None else None
+    return TaskState(
+        task.id,
+        held,
+        tuple(sorted(link.other_id for link in links if not link.landed)),
+        str(hold.kind.value) if hold is not None else None,
+        tuple(_run(run) for run in newest.values()),
     )
 
 

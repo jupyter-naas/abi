@@ -255,10 +255,28 @@ class TaskDetail:
 
 
 @dataclass(frozen=True)
+class TaskState:
+    """What a board card shows of a task beyond the task itself: read with the board only.
+
+    `held`: why the work service no longer starts agents on it by itself (a limit, agents that disagree, landings
+    refused), until a person moves it or starts one of its agents; None when it is not held. `after`: the tasks it comes
+    after that have not landed, sorted; `after_hold`: what they hold back where it is now, its build (`starts`) or its
+    landing (`lands`), or None. `runs`: the newest run of each agent of the column it is in, newest first."""
+
+    task_id: int
+    held: str | None = None
+    after: tuple[int, ...] = ()
+    after_hold: str | None = None
+    runs: tuple[Run, ...] = ()
+
+
+@dataclass(frozen=True)
 class Board:
-    """The tasks the caller may see, in column then in-column order (archived ones newest first)."""
+    """The tasks the caller may see, in column then in-column order (archived ones newest first), and the state of
+    each (`states`, in the same order)."""
 
     tasks: tuple[Task, ...] = ()
+    states: tuple[TaskState, ...] = ()
 
 
 # Workflows

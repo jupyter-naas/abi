@@ -142,6 +142,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     TaskChangesRequest,
     TaskDetailResponse,
     TaskResponse,
+    TaskStateResponse,
     WorkflowChangesRequest,
     WorkflowLimits,
     WorkflowList,
@@ -584,6 +585,7 @@ async def board(
     return BoardResponse(
         tasks=[TaskResponse.model_validate(t) for t in found.tasks],
         allowed=await may.for_project_tasks(user, workspace_id, sorted(projects)),
+        states=[TaskStateResponse.model_validate(s) for s in found.states],
     )
 
 

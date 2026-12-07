@@ -369,7 +369,10 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             stage=req.stage if req.HasField("stage") else None,
             archived=req.archived,
         )
-        return pb.BoardResponse(tasks=[to_pb(t, pb.Task) for t in board.tasks])
+        return pb.BoardResponse(
+            tasks=[to_pb(t, pb.Task) for t in board.tasks],
+            states=[to_pb(s, pb.TaskState) for s in board.states],
+        )
 
     def _get_task(self, req: pb.GetTaskRequest) -> pb.GetTaskResponse:
         detail = self._work.get_task(req.task_id)

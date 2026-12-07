@@ -170,6 +170,12 @@ def test_the_board_and_the_task_panel_through_the_routes(world):
     staged = max_.get("/workspaces/ws-1/board", params={"project_id": pid, "stage": "qa"})
     assert [t["id"] for t in staged.json()["tasks"]] == [tid]
     assert max_.get("/workspaces/ws-1/board", params={"archived": True}).json()["tasks"] == []
+    # Each card's state, one per task in the same order.
+    board = max_.get("/workspaces/ws-1/board").json()
+    assert [s["task_id"] for s in board["states"]] == [t["id"] for t in board["tasks"]]
+    state = next(s for s in board["states"] if s["task_id"] == tid)
+    assert (state["held"], state["after"], state["after_hold"]) == (None, [], None)
+    assert all(run["column"] == "qa" for run in state["runs"])
 
     # The panel: edit, notes, files, links, history.
     detail = max_.get(f"/tasks/{tid}").json()
@@ -223,6 +229,8 @@ def test_the_board_and_the_task_panel_through_the_routes(world):
     assert (linked.json()["other_id"], linked.json()["kind"]) == (oid, "starts")
     links = max_.get(f"/tasks/{tid}/links").json()["items"]
     assert [(lk["other_id"], lk["title"]) for lk in links] == [(oid, "Write the spec")]
+    states = max_.get("/workspaces/ws-1/board").json()["states"]
+    assert next(s for s in states if s["task_id"] == tid)["after"] == [oid]
     bad_kind = max_.post(f"/tasks/{tid}/links", json={"other_id": oid, "kind": "blocks"})
     assert bad_kind.status_code == 422
     assert max_.delete(f"/tasks/{tid}/links/{oid}").status_code == 204

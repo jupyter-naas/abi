@@ -2,6 +2,7 @@
 runs and workflows, as the NATS adapter and the routes call them. The IAM checks are in `WorkService_iam_test.py`."""
 
 import asyncio
+import dataclasses
 import threading
 import time
 from collections.abc import Iterator
@@ -178,6 +179,24 @@ def test_the_board_of_a_task_s_life(work, project):
         work.delete_task(other.id)
         with pytest.raises(WorkNotFound):
             work.get_task(other.id)
+
+
+def test_the_board_says_why_a_task_is_held(work, host, project):
+    with as_service_account("engine"):
+        task = work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        assert work.board(WS).states[0].held is None
+
+    # Agents sent it back as often as Standard allows.
+    async def sent_back_often() -> None:
+        board = (await host.workspace(WS)).board
+        card = await board.task(task.id)
+        await board._tasks.save_many([dataclasses.replace(card, send_backs=99)])
+
+    host.run(sent_back_often)
+    with as_service_account("engine"):
+        held = work.board(WS).states[0].held
+    assert held is not None and held.startswith("Sent back")
+    assert "stopped starting agents on it" in held
 
 
 def test_a_repeat_of_an_idempotency_key_finds_its_task_in_its_project_only(
