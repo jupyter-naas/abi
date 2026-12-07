@@ -562,6 +562,12 @@ def test_a_chunk_the_sandbox_dropped_closes_the_request(world):
     with world.call(world.admin), pytest.raises(AccessRequestNotOpenError):
         world.service.answer_access(session.id, request.id, approve=True)
     assert world.requests.get(request.id).state == CLOSED
+    # The session's card closes: an answer event with the outcome "closed".
+    (closed,) = world.events(session, EventKind.ACCESS_ANSWER)
+    assert closed.data["request_id"] == request.id
+    assert closed.data["outcome"] == CLOSED
+    assert closed.data["by"] is None
+    assert "does not hold it" in closed.data["reason"]
 
 
 @pytest.mark.parametrize("approve", [True, False])
@@ -817,6 +823,31 @@ def test_an_unknown_scope_or_request_is_refused(world):
             world.service.answer_access("s-other", request.id, approve=True)
 
 
+def test_an_answer_made_in_another_container_finds_no_request(world):
+    """A call made in a workspace (or a project) answers only the requests of
+    its sandboxes: a caller that checked a rule of that workspace (Nexus: the
+    feature) never answers one of another workspace."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    for elsewhere in (world.ws_2, world.project):
+        with world.call(world.admin, elsewhere), pytest.raises(ResourceNotFoundError):
+            world.service.answer_access(session.id, request.id, approve=False)
+    assert world.requests.get(request.id).state == PENDING
+    with world.call(world.admin, world.org):
+        rejected = world.service.answer_access(session.id, request.id, approve=False)
+    assert rejected.state == REJECTED
+
+
+def test_a_call_container_that_does_not_parse_holds_no_request(world, monkeypatch):
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    policy = world.service.access_ops.policy
+    monkeypatch.setattr(policy, "_call_container", lambda: "not a container")
+    with world.call(world.admin), pytest.raises(ResourceNotFoundError):
+        world.service.answer_access(session.id, request.id, approve=False)
+    assert world.requests.get(request.id).state == PENDING
+
+
 # -- who answers ------------------------------------------------------------------------
 
 
@@ -897,6 +928,8 @@ def test_a_pending_request_closes_with_its_session(world):
         world.service.close(session.id)
     assert world.requests.get(request.id).state == CLOSED
     assert world.inbox.history[-1] == ("close", request.id)
+    # The session's closed status closes its card: no answer event.
+    assert world.events(session, EventKind.ACCESS_ANSWER) == []
     with world.call(world.admin), pytest.raises(AccessRequestNotOpenError):
         world.service.answer_access(session.id, request.id, approve=True)
 
@@ -911,6 +944,12 @@ def test_the_scan_closes_the_requests_of_a_gone_sandbox(world):
         assert world.service.access_watchers.sweep() == 1
     assert world.requests.get(request.id).state == CLOSED
     assert world.requests.get(pending.id).state == PENDING
+    (closed,) = world.events(session, EventKind.ACCESS_ANSWER)
+    assert (closed.data["outcome"], closed.data["reason"]) == (
+        CLOSED,
+        "The sandbox is gone",
+    )
+    assert world.events(kept, EventKind.ACCESS_ANSWER) == []
 
 
 # -- the watchers -----------------------------------------------------------------------

@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -38,10 +39,19 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary i
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__FastAPI_profiles as profile_routes,
 )
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
+    agent_sessions__primary_adapter__FastAPI_sandbox_policy as sandbox_policy_routes,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import SERVICE, WORKSPACE
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
-from naas_abi_core.engine.call_context import CallContext, service_account, use_call_context, user
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    service_account,
+    use_call_context,
+    user,
+)
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (  # noqa: E501
     AgentTransportInMemoryAdapter,
@@ -63,10 +73,12 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
     OfferCheckStaticAdapter,
     WaitNotifierNoopAdapter,
 )
+from naas_abi_core.services.agent_session.AgentSessionPorts import Session, SessionState
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 from naas_abi_core.services.agent_session.ProfilePorts import ProfileSpec, Program
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import Placement
 from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (  # noqa: E501
     DocumentSecondaryAdapterSQLite,
 )
@@ -199,6 +211,58 @@ def build_service(
     return service
 
 
+def place_session(
+    nexus: NexusIam,
+    service: AgentSessionService,
+    sandbox_id: str,
+    *,
+    owner: str = "alice",
+    workspace: str = "ws-1",
+    org: str = "org-1",
+) -> Session:
+    """A live session of ``owner`` with its sandbox ``sandbox_id`` in the service's
+    in-memory sandbox policy writer, written directly (no agent), and placed in IAM
+    as a start places it."""
+    container = nexus.iam.container(SERVICE, WORKSPACE, workspace)
+    owner_id = principal_of(nexus, owner)
+    service.policy_ops.writer.add(  # type: ignore[attr-defined]
+        sandbox_id, Placement(organization=org, workspace=workspace), owner=owner_id
+    )
+    session_id = f"s-{sandbox_id}"
+    context = CallContext(
+        principal=service_account("api"), on_behalf_of=user(owner_id), container=container
+    )
+    with use_call_context(context):
+        service._guard.place_new("session", [owner_id, session_id], action="StartSession")
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    return service.store.create_session(
+        Session(
+            id=session_id,
+            owner=owner_id,
+            workspace_id=workspace,
+            profile_id="fake",
+            state=SessionState.IDLE,
+            created_at=at,
+            updated_at=at,
+            last_activity_at=at,
+            container=container,
+            environment_id=sandbox_id,
+        )
+    )
+
+
+def ask_access(service: AgentSessionService, session: Session, host: str, **options: Any) -> str:
+    """The session's sandbox denies ``host``: its pending access request (the
+    watchers' read, done here). Its id."""
+    sandbox = session.environment_id or ""
+    service.policy_ops.writer.propose(sandbox, host, **options)  # type: ignore[attr-defined]
+    with as_service_account("engine"):
+        service.access_watchers.drain(sandbox, session.id)
+    pending = [r for r in service.access_ops.store.pending(session_id=session.id) if r.host == host]
+    assert len(pending) == 1, pending
+    return pending[0].id
+
+
 class AsHeaderUser:
     """ASGI middleware: each request runs as ``api`` on behalf of the user its
     ``X-Test-User`` header names, in the workspace its query names (as Nexus's
@@ -233,6 +297,7 @@ def build_app(
     caller's forge user with (none: the deployment has no source control)."""
     app = FastAPI()
     app.include_router(profile_routes.router, prefix="/api/agent-sessions")
+    app.include_router(sandbox_policy_routes.router, prefix="/api/agent-sessions")
     app.include_router(routes.router, prefix="/api/agent-sessions")
     app.add_middleware(AsHeaderUser, nexus=nexus)
 
