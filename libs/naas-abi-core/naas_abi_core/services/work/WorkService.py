@@ -431,7 +431,7 @@ class WorkService(ServiceBase):
         async def read(work: WorkspaceWork) -> list[board_models.Task]:
             if named:
                 # Only these tasks (their families), never the rest of their projects: a card read again after a
-                # change. A task of another workspace is read, then dropped below as one the caller may not list.
+                # change. Only the tasks of this workspace's projects: `views` leaves the others out.
                 tasks = [
                     t for t in await work.board.views(named) if t.archived == archived
                 ]

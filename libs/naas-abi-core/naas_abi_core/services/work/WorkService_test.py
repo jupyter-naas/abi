@@ -214,6 +214,20 @@ def test_a_board_read_names_at_most_the_limit_of_tasks(work, project):
         work.board(WS, task_ids=range(1, MAX_BOARD_TASK_IDS + 2))
 
 
+def test_a_board_read_of_named_tasks_gives_none_of_another_workspace(work, project):
+    """With no IAM, too: a task of ws-1 named in ws-2's board is left out."""
+    with as_service_account("engine"):
+        task = work.create_task(project.id, NewTask("Fix the login"))
+        other = work.create_project("ws-2", NewProject("api"))
+        theirs = work.create_task(other.id, NewTask("Write the spec"))
+
+        assert work.board("ws-2", task_ids=[task.id]).tasks == ()
+        assert [
+            t.id for t in work.board("ws-2", task_ids=[task.id, theirs.id]).tasks
+        ] == [theirs.id]
+        assert [t.id for t in work.board(WS, task_ids=[task.id]).tasks] == [task.id]
+
+
 def test_a_repeat_of_an_idempotency_key_finds_its_task_in_its_project_only(
     work, project
 ):

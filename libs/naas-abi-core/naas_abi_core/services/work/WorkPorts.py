@@ -324,7 +324,8 @@ class Work(Protocol):
     ) -> Board:
         """The tasks of the board the caller may list, with their card states. `task_ids`: only these tasks (at most
         `MAX_BOARD_TASK_IDS`), read with their families and not with the rest of their projects, within the other
-        filters; a task that does not exist, or that the caller may not list, is left out."""
+        filters; a task that does not exist, of another workspace (whoever reads), or that the caller may not list, is
+        left out."""
         ...
 
     def get_task(self, task_id: int) -> TaskDetail: ...

@@ -287,6 +287,11 @@ function mayDo(allowed: readonly string[] | null | undefined, action: string): b
   return allowed === undefined || Boolean(allowed && allowed.includes(action));
 }
 
+/** The runs a card shows: those of the column the task is in (a run of a column it left is not its work now). */
+export function runsHere(task: Pick<Task, 'stage'>, state: Pick<TaskState, 'runs'> | null | undefined): TaskState['runs'] {
+  return (state?.runs ?? []).filter((run) => run.column === task.stage);
+}
+
 /**
  * Why the task waits for the caller, or null; the first reason that applies wins. Only what
  * the board reads (the task, its workflow, its card's state, the caller's waiting sessions):
@@ -306,11 +311,6 @@ function mayDo(allowed: readonly string[] | null | undefined, action: string): b
  * A reason that the caller cannot act on (no `StartRun`, `ApproveStage` or `MoveTask`) is not
  * one.
  */
-/** The runs a card shows: those of the column the task is in (a run of a column it left is not its work now). */
-export function runsHere(task: Pick<Task, 'stage'>, state: Pick<TaskState, 'runs'> | null | undefined): TaskState['runs'] {
-  return (state?.runs ?? []).filter((run) => run.column === task.stage);
-}
-
 export function needsYou(
   task: Pick<Task, 'stage' | 'archived_at'> & Partial<Pick<Task, 'agents'>>,
   definition: WorkflowDefinition | null | undefined,

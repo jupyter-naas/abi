@@ -448,8 +448,8 @@ ids count per project.
 - **A board read of named tasks.** `Work.board(task_ids=...)` (at most `MAX_BOARD_TASK_IDS`, 100) gives only those
   tasks, within the other filters, in id order, with their states: each task's family is read
   (`TaskRepository.of_family`: the owner, then its subtasks by the indexed `parent_id`), and each task's links
-  (`TaskOrder.state`) and runs (`RunService.sessions`), never the rest of its projects. A task that does not exist, or
-  that the caller may not list, is left out. As a whole board read, it does not wait for the board's changes in
+  (`TaskOrder.state`) and runs (`RunService.sessions`), never the rest of its projects. A task that does not exist, of
+  another workspace (whoever reads), or that the caller may not list, is left out. As a whole board read, it does not wait for the board's changes in
   progress (`TaskBoard.views`; `view`, for the task page, does). The live board reads its cards again this way after
   a change.
 - **`fixed` of a few tasks reads their families.** `TaskBoard.fixes` learns whether a task has subtasks from its

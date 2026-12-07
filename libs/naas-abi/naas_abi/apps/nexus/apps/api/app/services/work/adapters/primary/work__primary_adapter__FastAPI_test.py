@@ -517,6 +517,24 @@ def test_an_id_of_another_workspace_is_not_found_or_refused(world):
     assert (task["title"], task["archived_at"]) == ("Fix the login", None)
 
 
+def test_a_board_read_of_named_tasks_gives_none_of_another_workspace(world):
+    """Carol is in both workspaces: a task of ws-1 named in ws-2's board is not there."""
+    ours = seed(world.as_)
+    theirs = seed(world.as_, "ws-2", "carol")
+    world.nexus.grant("carol", "member", world.nexus.workspace("org-1", "ws-1"))
+    carol = world.as_("carol")
+
+    elsewhere = carol.get("/workspaces/ws-2/board", params={"task_id": [ours.task]})
+    assert elsewhere.status_code == 200, elsewhere.text
+    assert (elsewhere.json()["tasks"], elsewhere.json()["states"]) == ([], [])
+    assert str(ours.project) not in elsewhere.json()["allowed"]
+    mixed = carol.get("/workspaces/ws-2/board", params={"task_id": [ours.task, theirs.task]})
+    assert [t["id"] for t in mixed.json()["tasks"]] == [theirs.task]
+    # In its own workspace, Carol reads it.
+    own = carol.get("/workspaces/ws-1/board", params={"task_id": [ours.task]})
+    assert [t["id"] for t in own.json()["tasks"]] == [ours.task]
+
+
 def test_a_body_names_no_workspace_project_or_owner(world):
     seeded = seed(world.as_)
     max_, ada = world.as_("max"), world.as_("ada")

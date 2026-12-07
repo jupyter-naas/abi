@@ -788,11 +788,16 @@ class TaskBoard:
     async def views(self, task_ids: Iterable[int]) -> list[Task]:
         """The tasks among `task_ids` that exist, archived or not, by id, as the board shows them: each family read once,
         never the rest of its project (a board card read again after a change). As `tasks`, it does not wait for the
-        changes in progress (`view` does): a card read while a move settles gives what is stored."""
+        changes in progress (`view` does): a card read while a move settles gives what is stored. Only the tasks of the
+        board's projects (its workspace's), as `tasks`: a task of another workspace is left out, whoever reads."""
         wanted = set(task_ids)
+        projects = set(await self._projects.ids())
         found: dict[int, Task] = {}
         for task_id in sorted(wanted):
             if task_id in found:
+                continue
+            stored = await self._tasks.get(task_id)
+            if stored is None or stored.project_id not in projects:
                 continue
             try:
                 family = await self._views(task_id)
