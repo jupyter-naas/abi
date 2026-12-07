@@ -197,8 +197,29 @@ describe('reduceSession', () => {
 
     view = reduceSession(view, ev('access_answer', { request_id: 'ar_1', outcome: 'approved', scope: 'workspace', by: 'p1' }, null));
     const answered = view.requests.ar_1;
-    expect(answered.kind === 'access' && answered.answer).toEqual({ outcome: 'approved', scope: 'workspace', by: 'p1' });
+    expect(answered.kind === 'access' && answered.answer).toEqual({
+      outcome: 'approved',
+      scope: 'workspace',
+      by: 'p1',
+      reason: null,
+    });
     expect(openRequests(view)).toEqual([]);
+  });
+
+  it('closes an access request that the service closed with no answer, with its reason', () => {
+    fresh();
+    const view = reduceEvents(emptyView(), [
+      ev('access_request', { request_id: 'ar_3', host: 'x.example.com', port: 443, binary: '/usr/bin/curl', rule: {} }, null),
+      ev('access_answer', { request_id: 'ar_3', outcome: 'closed', scope: null, by: null, reason: 'The sandbox is gone' }, null),
+    ]);
+    const closed = view.requests.ar_3;
+    expect(closed.kind === 'access' && closed.answer).toEqual({
+      outcome: 'closed',
+      scope: null,
+      by: null,
+      reason: 'The sandbox is gone',
+    });
+    expect(view.openRequests).toEqual([]);
   });
 
   it('closes an open access request with the session', () => {

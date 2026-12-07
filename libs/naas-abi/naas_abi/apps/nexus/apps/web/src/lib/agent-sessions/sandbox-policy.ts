@@ -132,10 +132,13 @@ export interface AccessAnswerInput {
   scope?: AccessScope;
 }
 
-/** What the caller may answer of a session's access requests. */
+/** What the caller may answer of a session's access requests: approve (in the sandbox; in
+ *  the workspace too with `allow_in_workspace`), and reject (the session's owner, or an
+ *  approver). */
 export interface SessionAccessRights {
   approve: boolean;
   allow_in_workspace: boolean;
+  reject: boolean;
 }
 
 export interface WorkspacePolicyInput {
@@ -334,6 +337,14 @@ export function draftOf(policy: SandboxPolicy): PolicyDraft {
 /** Whether the draft differs from the policy as read. */
 export function draftChanged(draft: PolicyDraft, policy: SandboxPolicy): boolean {
   return JSON.stringify(draft) !== JSON.stringify(draftOf(policy));
+}
+
+/** The draft after the workspace's list changed under it (an approval in the workspace): the
+ *  entries the new policy adds go in the draft too, and the person's other edits stay. */
+export function draftWithNewEntries(draft: PolicyDraft, before: SandboxPolicy, after: SandboxPolicy): PolicyDraft {
+  const added = after.allowed.filter((entry) => !before.allowed.some((old) => sameHostPort(old, entry)));
+  const missing = added.filter((entry) => !draft.allowed.some((mine) => sameHostPort(mine, entry)));
+  return missing.length ? { ...draft, allowed: [...draft.allowed, ...missing] } : draft;
 }
 
 /** A refused save, in words: a conflict asks for a reload; the service's message otherwise. */

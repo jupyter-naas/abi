@@ -28,6 +28,9 @@ const REQUEST: AccessRequestView = {
   truncated: false,
 };
 
+const OWNER = { approve: false, allow_in_workspace: false, reject: true };
+const APPROVER = { approve: true, allow_in_workspace: true, reject: true };
+
 const buttons = (m: Mounted) => [...m.host.querySelectorAll('button')].map((b) => b.textContent?.trim());
 
 describe('AccessRequestCard', () => {
@@ -44,32 +47,92 @@ describe('AccessRequestCard', () => {
     expect(text).toContain('api.example.com:443');
     expect(text).toContain('/usr/bin/curl');
     expect(text).toContain('HTTP, read-write');
-    // Rights not read yet: the owner may reject.
-    expect(buttons(mounted)).toEqual(['Reject']);
+    // Rights not read yet: no button.
+    expect(buttons(mounted)).toEqual([]);
   });
 
   it('lets the owner reject, and says that a workspace admin must approve', async () => {
-    const onAnswer = vi.fn(async () => true);
+    const onAnswer = vi.fn(async () => 'sent' as const);
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
       currentUserId: 'u1',
-      rights: { approve: false, allow_in_workspace: false },
+      rights: OWNER,
       onAnswer,
     });
     expect(buttons(mounted)).toEqual(['Reject']);
-    expect(mounted.host.textContent).toContain('A workspace admin must approve it.');
+    expect(mounted.host.textContent).toContain('A workspace admin must approve it. You can reject it.');
     await mounted.click(mounted.host.querySelector('button'));
     expect(onAnswer).toHaveBeenCalledWith('ar_1', 'reject', undefined);
+    // Sent: no button and no spinner while its answer event comes.
+    expect(buttons(mounted)).toEqual([]);
+    expect(mounted.host.querySelector('svg.animate-spin, [role="status"]')).toBeNull();
+    expect(mounted.host.textContent).toContain('Your answer was sent.');
   });
 
-  it('shows the approve buttons to a holder of ApproveAccess', async () => {
-    const onAnswer = vi.fn(async () => true);
+  it('gives no reject to someone who is not the owner and may not approve', async () => {
+    mounted = await mount(AccessRequestCard, {
+      request: REQUEST,
+      readOnly: false,
+      currentUserId: 'u3',
+      rights: { approve: false, allow_in_workspace: false, reject: false },
+      onAnswer: vi.fn(),
+    });
+    expect(buttons(mounted)).toEqual([]);
+    expect(mounted.host.textContent).toContain('A workspace admin must approve it.');
+    expect(mounted.host.textContent).not.toContain('You can reject it.');
+  });
+
+  it('stops waiting when the request is not open any more (409)', async () => {
+    const onAnswer = vi.fn(async () => 'not_open' as const);
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
       currentUserId: 'u1',
-      rights: { approve: true, allow_in_workspace: true },
+      rights: APPROVER,
+      onAnswer,
+    });
+    await mounted.click(mounted.host.querySelector('button'));
+    expect(onAnswer).toHaveBeenCalledWith('ar_1', 'approve', 'sandbox');
+    expect(buttons(mounted)).toEqual([]);
+    expect(mounted.host.textContent).toContain('This request is not open any more.');
+    expect(mounted.host.textContent).not.toContain('answered already');
+  });
+
+  it('can be used again after a send that failed', async () => {
+    const onAnswer = vi.fn(async () => 'failed' as const);
+    mounted = await mount(AccessRequestCard, {
+      request: REQUEST,
+      readOnly: false,
+      currentUserId: 'u1',
+      rights: APPROVER,
+      onAnswer,
+    });
+    await mounted.click(mounted.host.querySelector('button'));
+    const shown = [...mounted.host.querySelectorAll('button')];
+    expect(shown.map((b) => b.textContent?.trim())).toEqual(['Allow in this sandbox', 'Allow in this workspace', 'Reject']);
+    expect(shown.every((b) => !b.disabled)).toBe(true);
+  });
+
+  it('closes with no answer, and says why', async () => {
+    mounted = await mount(AccessRequestCard, {
+      request: { ...REQUEST, answer: { outcome: 'closed', scope: null, by: null, reason: 'The sandbox is gone' } },
+      readOnly: false,
+      currentUserId: 'u1',
+      rights: APPROVER,
+      onAnswer: vi.fn(),
+    });
+    expect(buttons(mounted)).toEqual([]);
+    expect(mounted.host.querySelector('[data-answer]')?.textContent).toBe('Closed with no answer: The sandbox is gone');
+  });
+
+  it('shows the approve buttons to a holder of ApproveAccess', async () => {
+    const onAnswer = vi.fn(async () => 'sent' as const);
+    mounted = await mount(AccessRequestCard, {
+      request: REQUEST,
+      readOnly: false,
+      currentUserId: 'u1',
+      rights: APPROVER,
       onAnswer,
     });
     expect(buttons(mounted)).toEqual(['Allow in this sandbox', 'Allow in this workspace', 'Reject']);
@@ -80,10 +143,10 @@ describe('AccessRequestCard', () => {
 
   it('closes with its answer, and shows who gave it', async () => {
     mounted = await mount(AccessRequestCard, {
-      request: { ...REQUEST, answer: { outcome: 'approved', scope: 'sandbox', by: 'user:u2' } },
+      request: { ...REQUEST, answer: { outcome: 'approved', scope: 'sandbox', by: 'user:u2', reason: null } },
       readOnly: false,
       currentUserId: 'u1',
-      rights: { approve: true, allow_in_workspace: true },
+      rights: APPROVER,
       onAnswer: vi.fn(),
     });
     expect(buttons(mounted)).toEqual([]);
@@ -95,7 +158,7 @@ describe('AccessRequestCard', () => {
       request: REQUEST,
       readOnly: true,
       currentUserId: 'u1',
-      rights: { approve: true, allow_in_workspace: true },
+      rights: APPROVER,
       onAnswer: vi.fn(),
     });
     expect(buttons(mounted)).toEqual([]);

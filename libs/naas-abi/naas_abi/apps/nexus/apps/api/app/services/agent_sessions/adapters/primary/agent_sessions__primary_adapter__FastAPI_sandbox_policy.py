@@ -19,7 +19,8 @@ these routes call it, in process or over NATS (its NATS client).
 * ``POST /access-requests/{request_id}/answer?workspace_id=``: ``{session_id,
   decision: approve | reject, scope: sandbox | workspace}``.
 * ``GET /{session_id}/access-rights``: what the caller may answer in the
-  session (its access request card).
+  session (its access request card): ``approve``, ``allow_in_workspace``,
+  ``reject``.
 
 A ``GET`` of a document also gives ``rights``: whether the caller may change
 it (``update``) and answer the access requests there (``approve``). A ``PUT``
@@ -70,7 +71,11 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz, runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
-from naas_abi_core.engine.call_context import current_call_context, use_call_context
+from naas_abi_core.engine.call_context import (
+    call_subject,
+    current_call_context,
+    use_call_context,
+)
 from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
     AccessRequest,
 )
@@ -506,9 +511,9 @@ async def session_access_rights(
     service: AgentSessions = Depends(_service),
 ) -> dict[str, bool]:
     """What the caller may answer of the session's access requests:
-    ``approve`` (``ApproveAccess`` on the session's container) and
-    ``allow_in_workspace`` (``UpdateSandboxPolicy`` on its workspace's). The
-    session's owner always may reject."""
+    ``approve`` (``ApproveAccess`` on the session's container),
+    ``allow_in_workspace`` (``UpdateSandboxPolicy`` on its workspace's too)
+    and ``reject`` (the session's owner, or an approver)."""
     session = await _session(service, user, session_id)
     workspace = await authz.AUTHZ.container_of(session.workspace_id)
     approve = (
@@ -521,7 +526,12 @@ async def session_access_rights(
         if workspace is not None
         else False
     )
-    return {"approve": approve, "allow_in_workspace": approve and widen}
+    return {
+        "approve": approve,
+        "allow_in_workspace": approve and widen,
+        # The owner as the service checks it: the call's subject (its IAM principal).
+        "reject": approve or (call_subject() or "") == session.owner,
+    }
 
 
 __all__ = ["router"]

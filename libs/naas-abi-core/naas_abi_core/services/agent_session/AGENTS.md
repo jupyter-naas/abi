@@ -226,7 +226,7 @@ effort; the store is the truth.
 | `usage` | `context` (`used`, `size`) and `cost` (`amount`, `currency`), or `tokens` (`input`, `output`, `total`, `thought`, `cache_read`, `cache_write`) | `usage_update`, or the prompt answer's `usage` |
 | `mode` | `mode` | `current_mode_update` |
 | `turn_start` / `turn_end` | `turn_id` / `turn_id`, `stop_reason`: ACP's `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or the service's `interrupted`, `error` | `session/prompt` and its answer |
-| `access_request` / `access_answer` | `request_id`, `host`, `port`, `binary`, `rule` (the rule the sandbox proposed: `name`, `host`, `port`, `protocol`, `access`, `binaries`), `container`, `sandbox` / `request_id`, `outcome` (`approved`, `rejected`), `scope` (an approval's), `by` | the service: a connection the sandbox denied ([Access requests](#access-requests)) |
+| `access_request` / `access_answer` | `request_id`, `host`, `port`, `binary`, `rule` (the rule the sandbox proposed: `name`, `host`, `port`, `protocol`, `access`, `binaries`), `container`, `sandbox` / `request_id`, `outcome` (`approved`, `rejected`, `closed`), `scope` (an approval's), `by` (null for `closed`), `reason` (`closed` only) | the service: a connection the sandbox denied ([Access requests](#access-requests)) |
 | `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused | the service |
 
 - `by` is the principal that answered, or `service` for what the service
@@ -770,7 +770,8 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
      gets `sandbox_access.approved` (with `scope`) or
      `sandbox_access.rejected`, by the person.
    - A chunk that the sandbox does not hold any more: the request is
-     `closed`, and the answer is a 409.
+     `closed` (and its `access_answer` event, as in 6), and the answer is a
+     409.
    - **A backend error before anything changed** (the drafts not read, the
      level's list not saved, the sandbox's answer failed and the chunk is
      still pending): the request is pending again, and the error goes to the
@@ -790,7 +791,11 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
      policy never disagree.
 6. **A close.** A pending request is `closed` when its session closes, and
    by the scan when its session ended or its sandbox is gone. Its item
-   closes too.
+   closes too. When the session showed it and did not end (the sandbox is
+   gone, or it dropped the chunk), the session gets an `access_answer`
+   event with `outcome: closed`, `by: null` and the `reason`, written with
+   no lock held: its card closes. An ended session gets none: its `status`
+   event closes the card.
 
 **States.** `pending` (shown, waiting), `approved`, `rejected`, `refused`
 (the floor: never shown), `closed` (the session or the sandbox ended, or the

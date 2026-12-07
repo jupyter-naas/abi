@@ -105,11 +105,13 @@ export interface QuestionProperty {
 }
 
 /** The answer of an access request: who allowed the host (in the sandbox or the workspace), or
- *  rejected it. */
+ *  rejected it; or `closed` with no answer (the sandbox is gone, or it does not hold the
+ *  connection any more), and why. */
 export interface AccessAnswer {
-  outcome: 'approved' | 'rejected' | string;
+  outcome: 'approved' | 'rejected' | 'closed' | string;
   scope: string | null;
   by: string | null;
+  reason: string | null;
 }
 
 /** A connection that the session's sandbox denied, and the rule the sandbox proposes for it
@@ -463,7 +465,12 @@ function addAccessAnswer(view: SessionView, event: SessionEvent): SessionView {
   if (!request || request.kind !== 'access') return unknownRow(view, event);
   const answered: AccessRequestView = {
     ...request,
-    answer: { outcome: str(data.outcome, 'rejected'), scope: strOrNull(data.scope), by: strOrNull(data.by) },
+    answer: {
+      outcome: str(data.outcome, 'rejected'),
+      scope: strOrNull(data.scope),
+      by: strOrNull(data.by),
+      reason: strOrNull(data.reason),
+    },
   };
   return {
     ...view,

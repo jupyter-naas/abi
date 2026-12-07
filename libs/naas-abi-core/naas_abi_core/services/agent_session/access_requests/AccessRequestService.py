@@ -27,7 +27,11 @@ in that level's ``allowed`` list (``sandbox_policy.updated``), then
 not pending is a conflict (``ACCESS_REQUEST_NOT_OPEN``, 409).
 
 **A close** (``close``): a pending request whose session ended, or whose
-sandbox is gone, is ``closed``; its inbox item closes.
+sandbox is gone, or whose chunk the sandbox does not hold any more when an
+answer comes, is ``closed``; its inbox item closes. When the session showed
+the request and goes on (not ended), it gets an ``access_answer`` event with
+``outcome: closed`` and the ``reason``, so its card closes. Written with no
+lock held, as every event.
 
 **One at a time**: a watcher's read of a chunk and an answer to its request
 take the request's lock (in this process: the watchers and the answers run on
@@ -140,6 +144,16 @@ Record = Callable[[str, dict[str, Any]], None]
 
 # The locks of the requests: a request takes one of these by its id.
 _LOCKS = 64
+
+
+class _Closed(Exception):
+    """An answer found no chunk to answer: the request is closed
+    (``request``: the closed record, or None when another writer changed it
+    first)."""
+
+    def __init__(self, request: AccessRequest | None) -> None:
+        super().__init__("closed")
+        self.request = request
 
 
 class _Unchanged(Exception):
@@ -419,10 +433,17 @@ class AccessRequestService:
             raise AccessRequestNotFoundError(request_id) from None
         principal = call_subject() or ANONYMOUS_PRINCIPAL.id
         scope_container = self._authorize(session, request, approve, scope, principal)
-        with self._held(request_id):
-            claimed = self._decide(
-                request_id, approve, scope, scope_container, principal
-            )
+        try:
+            with self._held(request_id):
+                claimed = self._decide(
+                    request_id, approve, scope, scope_container, principal
+                )
+        except _Closed as gone:
+            if gone.request is not None:
+                self._show_close(gone.request)
+            raise AccessRequestNotOpenError(
+                f"Access request {request_id}: the sandbox does not hold it any more"
+            ) from None
         self._answered(claimed)
         return claimed
 
@@ -437,7 +458,7 @@ class AccessRequestService:
         try:
             return holds(container, request.placement)
         except InvalidContentError:
-            return True
+            return False  # a container that does not parse holds nothing
 
     def _decide(
         self,
@@ -480,10 +501,11 @@ class AccessRequestService:
                     ),
                 )
         except DraftNotPending:
-            self.close(claimed, "The sandbox does not hold it any more")
-            raise AccessRequestNotOpenError(
-                f"Access request {request_id}: the sandbox does not hold it any more"
-            ) from None
+            # Its event comes after the lock (``answer``).
+            closed = self.close(
+                claimed, "The sandbox does not hold it any more", show=False
+            )
+            raise _Closed(closed) from None
         except _Unchanged as unchanged:
             self._reopen(claimed)
             raise unchanged.error from None
@@ -622,29 +644,52 @@ class AccessRequestService:
 
     def _answered(self, request: AccessRequest) -> None:
         """The answer's event, the inbox, the activity log."""
-        data = {
-            "request_id": request.id,
-            "outcome": request.state,
-            "scope": request.scope or None,
-            "by": request.decided_by,
-        }
-        try:
-            if not self._note(request.session_id, EventKind.ACCESS_ANSWER, data):
-                logger.info(
-                    f"agent_session: the answer of {request.id} is not in its "
-                    "session (it ended, or another engine holds it)"
-                )
-        except Exception as exc:  # noqa: BLE001 - the decision stands
-            logger.warning(
-                f"agent_session: the answer of {request.id} is not in its "
-                f"session ({type(exc).__name__})"
-            )
+        self._note_answer(
+            request,
+            {
+                "request_id": request.id,
+                "outcome": request.state,
+                "scope": request.scope or None,
+                "by": request.decided_by,
+            },
+        )
         self.inbox.close(request)
         attributes = self._attributes(request)
         if request.state == APPROVED:
             self._record(APPROVED_EVENT, {**attributes, "scope": request.scope})
         else:
             self._record(REJECTED_EVENT, attributes)
+
+    def _note_answer(self, request: AccessRequest, data: dict[str, Any]) -> None:
+        """The ``access_answer`` event of ``request`` in its session (with no
+        lock held). Not written: logged; the record stands."""
+        try:
+            if not self._note(request.session_id, EventKind.ACCESS_ANSWER, data):
+                logger.info(
+                    f"agent_session: the answer of {request.id} is not in its "
+                    "session (it ended, or another engine holds it)"
+                )
+        except Exception as exc:  # noqa: BLE001 - the record stands
+            logger.warning(
+                f"agent_session: the answer of {request.id} is not in its "
+                f"session ({type(exc).__name__})"
+            )
+
+    def _show_close(self, request: AccessRequest) -> None:
+        """A closed request's ``access_answer`` event (``outcome: closed``),
+        when its session showed it: so its card closes."""
+        if not request.announced:
+            return
+        self._note_answer(
+            request,
+            {
+                "request_id": request.id,
+                "outcome": CLOSED,
+                "scope": None,
+                "by": None,
+                "reason": request.reason or None,
+            },
+        )
 
     @staticmethod
     def _attributes(request: AccessRequest) -> dict[str, Any]:
@@ -681,21 +726,28 @@ class AccessRequestService:
             limit=max(1, min(limit, 500)),
         )
 
-    def close(self, request: AccessRequest, why: str) -> AccessRequest | None:
+    def close(
+        self, request: AccessRequest, why: str, *, show: bool = True
+    ) -> AccessRequest | None:
         """A pending request whose sandbox or session ended: ``closed``, its
-        inbox item too. None when it was answered meanwhile."""
+        inbox item too. None when it was answered meanwhile. ``show``: the
+        session gets its ``access_answer`` event (``outcome: closed``); never
+        with a lock held, nor for an ended session (its ``status`` event
+        closes the card)."""
         now = self._now()
         closed = self._settle(
             request, state=CLOSED, reason=why[:MAX_REASON], updated_at=now
         )
         if closed is not None:
             self.inbox.close(closed)
+            if show:
+                self._show_close(closed)
         return closed
 
     def close_session(self, session_id: str, why: str = "The session ended") -> int:
-        """Close the pending requests of a session; how many."""
+        """Close the pending requests of a session that ended; how many."""
         closed = 0
         for request in builtins.list(self.store.pending(session_id=session_id)):
-            if self.close(request, why) is not None:
+            if self.close(request, why, show=False) is not None:
                 closed += 1
         return closed

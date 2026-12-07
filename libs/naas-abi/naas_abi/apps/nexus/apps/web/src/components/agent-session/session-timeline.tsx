@@ -229,7 +229,7 @@ interface ItemProps {
   onAccessAnswer?: SendAccessAnswer;
 }
 
-const NO_ACCESS_ANSWER: SendAccessAnswer = async () => false;
+const NO_ACCESS_ANSWER: SendAccessAnswer = async () => 'failed';
 
 function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = null, onAccessAnswer }: ItemProps): ReactNode {
   switch (item.type) {

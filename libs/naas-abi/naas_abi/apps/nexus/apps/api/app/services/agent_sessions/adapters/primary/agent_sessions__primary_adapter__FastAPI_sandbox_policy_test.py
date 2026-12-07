@@ -16,6 +16,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
+    agent_sessions__primary_adapter__FastAPI_sandbox_policy as routes,
+)
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     WITHOUT_FEATURE,
     ask_access,
@@ -269,18 +272,31 @@ def test_an_answer_names_a_request_of_its_workspace(world):
     assert pending is not None and pending.state == "pending"
 
 
-def test_the_session_card_reads_what_the_caller_may_answer(world):
+def test_the_session_card_reads_what_the_caller_may_answer(world, monkeypatch):
     alice, bob = world.as_("alice"), world.as_("bob")
     session = world.session("w1.a")
     rights = alice.get(f"{PREFIX}/{session.id}/access-rights")
     assert rights.status_code == 200, rights.text
-    assert rights.json() == {"approve": False, "allow_in_workspace": False}
+    assert rights.json() == {"approve": False, "allow_in_workspace": False, "reject": True}
     # Another member does not see the session.
     assert bob.get(f"{PREFIX}/{session.id}/access-rights").status_code == 404
+    # A platform admin reads the session and holds ApproveAccess: it answers as an approver.
+    root = world.as_("root").get(f"{PREFIX}/{session.id}/access-rights")
+    assert root.json() == {"approve": True, "allow_in_workspace": True, "reject": True}
     # A workspace admin who owns a session approves in it.
     mine = world.session("w1.b", owner="ada")
     rights = world.as_("ada").get(f"{PREFIX}/{mine.id}/access-rights")
-    assert rights.json() == {"approve": True, "allow_in_workspace": True}
+    assert rights.json() == {"approve": True, "allow_in_workspace": True, "reject": True}
+
+    # Without ApproveAccess, only the owner rejects.
+    async def no_rights(_container: str, **actions: str) -> dict[str, bool]:
+        return dict.fromkeys(actions, False)
+
+    monkeypatch.setattr(routes, "_rights", no_rights)
+    root = world.as_("root").get(f"{PREFIX}/{session.id}/access-rights")
+    assert root.json() == {"approve": False, "allow_in_workspace": False, "reject": False}
+    owner = alice.get(f"{PREFIX}/{session.id}/access-rights")
+    assert owner.json()["reject"] is True
 
 
 # -- off ------------------------------------------------------------------------------------

@@ -8,12 +8,15 @@ import { authFetch } from '@/stores/auth';
 // change while the person reads their settings. An error is asked again next time.
 const probes = new Map<string, Promise<boolean | 'error'>>();
 
-/** What the read of the organization's sandbox policy says of the feature: a 404 is "not
- *  offered"; any other answer (200, or 403 for someone who may not read it) is "offered". */
+/** What the read of the organization's sandbox policy says of the feature: 200 (or 403 for
+ *  someone who may not read it) is "offered", 404 "not offered". Any other answer (401, 5xx,
+ *  no answer) says nothing: `error`, asked again next time. */
 export async function probeSandboxPolicy(orgId: string, fetchFn = authFetch): Promise<boolean | 'error'> {
   try {
     const res = await fetchFn(`${AGENT_SESSIONS_API}/sandbox-policy/organizations/${encodeURIComponent(orgId)}`);
-    return res.status !== 404;
+    if (res.ok || res.status === 403) return true;
+    if (res.status === 404) return false;
+    return 'error';
   } catch {
     return 'error';
   }
