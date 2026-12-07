@@ -164,6 +164,9 @@ def test_batch_reads_make_a_bounded_number_of_store_reads(h):
             read(ids[:2])  # the caller's own decisions read (and cache) its subject
             counts = []
             for some in (ids[:2], ids):
+                # Cold records (#1833 caches them): what a first read costs.
+                h.iam._principals.clear()
+                h.iam._attachments.clear()
                 reads.clear()
                 read(some)
                 counts.append(len(reads))

@@ -381,6 +381,63 @@ class _TTLCache:
         self._land(key, flight, generation, (now + self._ttl, value))
         return value
 
+    def get_many(
+        self, keys: Iterable[Any], compute: Callable[[list[Any]], Mapping[Any, Any]]
+    ) -> dict[Any, Any]:
+        """The value of each of ``keys``, as ``get`` gives it: the cached ones;
+        those another caller is computing, waited for; the others computed
+        together by one ``compute(missing)``, which answers for each key it is
+        given (one it leaves out is None). Its own computes are made first, so
+        two callers each waiting for the other's keys never wait for each other.
+        A failed compute stores nothing and fails the keys' waiters too."""
+        wanted = list(dict.fromkeys(keys))
+        now = time.monotonic()
+        found: dict[Any, Any] = {}
+        leading: list[tuple[Any, _Flight]] = []
+        again: list[Any] = []  # its own compute asks again: computed, not stored
+        waiting: list[tuple[Any, _Flight]] = []
+        with self._lock:
+            generation = self._generation
+            for key in wanted:
+                entry = self._entries.get(key)
+                if entry is not None and entry[0] > now:
+                    self._entries.move_to_end(key)
+                    found[key] = entry[1]
+                    continue
+                flight = self._flights.get(key)
+                if flight is None:
+                    flight = self._flights[key] = _Flight()
+                    leading.append((key, flight))
+                elif flight.owner == threading.get_ident():
+                    again.append(key)
+                else:
+                    flight.waiters += 1
+                    waiting.append((key, flight))
+        missing = [key for key, _ in leading] + again
+        if missing:
+            try:
+                computed = compute(missing)
+            except BaseException as exc:
+                for key, flight in leading:
+                    flight.error = exc
+                    self._land(key, flight)
+                raise
+            for key, flight in leading:
+                flight.value = found[key] = computed.get(key)
+                self._land(key, flight, generation, (now + self._ttl, flight.value))
+            for key in again:
+                found[key] = computed.get(key)
+        for key, flight in waiting:
+            flight.done.wait()
+            if isinstance(flight.error, Exception):
+                raise flight.error
+            if flight.error is not None:
+                # Its compute was interrupted: ask again, as ``get`` does.
+                found[key] = self.get_many([key], compute)[key]
+            else:
+                found[key] = flight.value
+        return {key: found[key] for key in wanted}
+
     def _land(
         self,
         key: Any,
@@ -427,6 +484,52 @@ def _group_description(description: str | None) -> str | None:
     return text or None
 
 
+class CachedRecords:
+    """The store's principal, policy and attachment records, read through an IAM
+    service's caches (``IAMService.records``, #1833): as fresh as its decisions,
+    the same records its read operations answer with.
+
+    No decision, as ``IAMService.store`` makes none: for in-process code that
+    reads the store already (Nexus's people lists, which their routes
+    authorized), never for a caller of its own. It reads only: every change
+    goes through the service, which drops these caches. Group memberships are
+    read from the store as it is (not kept)."""
+
+    def __init__(self, service: IAMService) -> None:
+        self._service = service
+
+    def get_principal(self, principal_id: str) -> PrincipalRecord:
+        record = self._service._cached_principal(principal_id)
+        if record is None:
+            raise IAMNotFoundError(f"Principal {principal_id} not found")
+        return record
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        return self._service._cached_principals(principal_ids)
+
+    def get_policy(self, policy_id: str) -> Policy:
+        policy = self._service._cached_policy(policy_id)
+        if policy is None:
+            raise IAMNotFoundError(f"Policy {policy_id} not found")
+        return policy
+
+    def list_attachments(
+        self, *, principal_id: str | None = None, policy_id: str | None = None
+    ) -> list[Attachment]:
+        return self._service._cached_attachments(principal_id, policy_id)
+
+    def attachments_for(self, principal_ids: Sequence[str]) -> list[Attachment]:
+        return self._service._cached_attachments_for(principal_ids)
+
+    def groups_of(self, member_id: str) -> list[str]:
+        return self._service.store.groups_of(member_id)
+
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        return self._service.store.groups_of_members(member_ids)
+
+
 class IAMService(IIAMService, PolicySource):
     def __init__(
         self,
@@ -458,6 +561,13 @@ class IAMService(IIAMService, PolicySource):
         # Every placement, their index, and the registry of containers.
         self._placements = _TTLCache(cache_ttl_seconds, 3)
         self._floors = _TTLCache(cache_ttl_seconds, 1)
+        # The records the read operations answer with (#1833): principals by id
+        # (None: not found) and attachments by (principal, policy). Policies are
+        # ``_policies``'. Each dropped with the rest, so as fresh as a decision.
+        self._principals = _TTLCache(cache_ttl_seconds, cache_size)
+        self._attachments = _TTLCache(cache_ttl_seconds, cache_size)
+        # Those records for in-process readers of the store (``CachedRecords``).
+        self.records = CachedRecords(self)
         self._pending_index: tuple[int, frozenset[tuple[str, str]]] | None = None
         self._listeners: list[Callable[[int], None]] = []
         self._audit_listeners: list[Callable[[AuditEvent], None]] = []
@@ -1152,6 +1262,66 @@ class IAMService(IIAMService, PolicySource):
             return self.store.get_policy(policy_id)
         except IAMNotFoundError:
             return None
+
+    # Records through the caches (#1833): what the read operations answer with,
+    # after the revision check, like a subject. The records are frozen and the
+    # lists copies, so no caller changes what another reads. A write reads the
+    # store itself (``_get_principal``, ``_find_group``, ``_find_policy``): it
+    # decides on the record as it is, never on one another process changed.
+
+    def _cached_principal(self, principal_id: str) -> PrincipalRecord | None:
+        """The principal, None when the store has none."""
+        self._check_revision()
+        return self._principals.get(
+            principal_id, lambda: self._load_principal(principal_id)
+        )
+
+    def _load_principal(self, principal_id: str) -> PrincipalRecord | None:
+        try:
+            return self.store.get_principal(principal_id)
+        except IAMNotFoundError:
+            return None
+
+    def _cached_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        """The principals found among ``principal_ids``, in their order; those not
+        cached in one store read."""
+        self._check_revision()
+        found = self._principals.get_many(principal_ids, self.store.get_principals)
+        return {one: record for one, record in found.items() if record is not None}
+
+    def _cached_attachments(
+        self, principal_id: str | None, policy_id: str | None
+    ) -> list[Attachment]:
+        """``store.list_attachments``; every attachment (neither given) is not kept."""
+        if principal_id is None and policy_id is None:
+            return self.store.list_attachments()
+        self._check_revision()
+        return list(
+            self._attachments.get(
+                (principal_id, policy_id),
+                lambda: tuple(
+                    self.store.list_attachments(
+                        principal_id=principal_id, policy_id=policy_id
+                    )
+                ),
+            )
+        )
+
+    def _cached_attachments_for(self, principal_ids: Sequence[str]) -> list[Attachment]:
+        """``store.attachments_for``: each principal's attachments, kept as its
+        ``list_attachments(principal_id=...)``; those not cached in one store read."""
+        self._check_revision()
+
+        def load(keys: list[tuple[str, None]]) -> dict[tuple[str, None], Any]:
+            held: dict[str, list[Attachment]] = {one: [] for one, _ in keys}
+            for attachment in self.store.attachments_for(list(held)):
+                held.setdefault(attachment.principal_id, []).append(attachment)
+            return {(one, None): tuple(held[one]) for one, _ in keys}
+
+        found = self._attachments.get_many([(one, None) for one in principal_ids], load)
+        return sorted((a for held in found.values() for a in held), key=lambda a: a.id)
 
     def _active(self, principal_id: str) -> bool:
         try:
@@ -1931,7 +2101,10 @@ class IAMService(IIAMService, PolicySource):
             principal_resource(principal_id),
             not_found=lambda: IAMNotFoundError(f"Principal {principal_id} not found"),
         )
-        return self._get_principal(principal_id)
+        record = self._cached_principal(principal_id)
+        if record is None:
+            raise IAMNotFoundError(f"Principal {principal_id} not found")
+        return record
 
     def list_principals(
         self,
@@ -2083,7 +2256,7 @@ class IAMService(IIAMService, PolicySource):
         deleted) whose group the caller may read (``iam:GetGroup``)."""
         found: list[tuple[Membership, str]] = []
         for membership in self.store.memberships_of(principal_id):
-            group = self._find_group(membership.group_id)
+            group = self._find_group(membership.group_id, cached=True)
             if group is not None and group.status != "deleted":
                 found.append((membership, group_resource(group.id, group.owner_scope)))
         allowed = set(self.filter("iam:GetGroup", [n for _, n in found]).allowed)
@@ -2095,7 +2268,7 @@ class IAMService(IIAMService, PolicySource):
         groups = [
             group
             for group in (
-                self._find_group(group_id)
+                self._find_group(group_id, cached=True)
                 for group_id in self.store.membership_groups(container)
             )
             if group is not None and group.status != "deleted"
@@ -2265,7 +2438,7 @@ class IAMService(IIAMService, PolicySource):
                 logger.warning(f"IAM audit listener failed: {exc!r}")
 
     def get_group(self, group_id: str) -> PrincipalRecord:
-        return self._require_group("iam:GetGroup", group_id)
+        return self._require_group("iam:GetGroup", group_id, cached=True)
 
     def list_groups(
         self, *, limit: int = 100, after: str | None = None, scope: str | None = None
@@ -2453,11 +2626,11 @@ class IAMService(IIAMService, PolicySource):
         return removed
 
     def list_group_members(self, group_id: str) -> list[str]:
-        self._require_group("iam:GetGroup", group_id)
+        self._require_group("iam:GetGroup", group_id, cached=True)
         return self.store.list_group_members(group_id)
 
     def list_group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
-        self._require_group("iam:GetGroup", group_id)
+        self._require_group("iam:GetGroup", group_id, cached=True)
         return self.store.group_member_dates(group_id)
 
     def list_principal_groups(self, principal_id: str) -> list[PrincipalRecord]:
@@ -2467,7 +2640,7 @@ class IAMService(IIAMService, PolicySource):
         found = [
             group
             for group in (
-                self._find_group(group_id)
+                self._find_group(group_id, cached=True)
                 for group_id in self.store.groups_of(principal_id)
             )
             if group is not None and group.status != "deleted"
@@ -2499,9 +2672,7 @@ class IAMService(IIAMService, PolicySource):
         if not ids:
             return {}
         groups = {
-            r.id: r
-            for r in self.store.get_principals(ids).values()
-            if r.kind == "group"
+            r.id: r for r in self._cached_principals(ids).values() if r.kind == "group"
         }
         names = {
             one: group_resource(
@@ -2521,7 +2692,7 @@ class IAMService(IIAMService, PolicySource):
         readable = self._readable(
             "iam:GetPrincipal", ids, {one: principal_resource(one) for one in ids}
         )
-        found = self.store.get_principals([one for one in ids if one in readable])
+        found = self._cached_principals([one for one in ids if one in readable])
         return {one: found[one] for one in ids if one in found}
 
     def list_groups_member_dates(
@@ -2538,7 +2709,7 @@ class IAMService(IIAMService, PolicySource):
         if not ids:
             return {}
         groups_of = self.store.groups_of_members(ids)
-        records = self.store.get_principals(
+        records = self._cached_principals(
             list(dict.fromkeys(g for one in ids for g in groups_of.get(one, [])))
         )
         # Each principal's membership groups, not deleted (``list_memberships``).
@@ -2592,7 +2763,7 @@ class IAMService(IIAMService, PolicySource):
         return removed
 
     def list_idp_group_mappings(self, group_id: str) -> list[GroupMapping]:
-        self._require_group("iam:GetGroup", group_id)
+        self._require_group("iam:GetGroup", group_id, cached=True)
         return self.store.list_idp_group_mappings(group_id)
 
     def resolve_idp_groups(
@@ -2601,18 +2772,27 @@ class IAMService(IIAMService, PolicySource):
         """The group ids an IdP token's groups claim maps to, for token exchange."""
         return self.store.resolve_idp_groups(provider, claim_values)
 
-    def _find_group(self, group_id: str) -> PrincipalRecord | None:
-        try:
-            record = self._get_principal(group_id)
-        except IAMNotFoundError:
-            return None
-        return record if record.kind == "group" else None
+    def _find_group(
+        self, group_id: str, *, cached: bool = False
+    ) -> PrincipalRecord | None:
+        """The group; through the cache (a read operation's) when ``cached``."""
+        record: PrincipalRecord | None
+        if cached:
+            record = self._cached_principal(group_id)
+        else:
+            try:
+                record = self._get_principal(group_id)
+            except IAMNotFoundError:
+                return None
+        return record if record is not None and record.kind == "group" else None
 
-    def _require_group(self, action: str, group_id: str) -> PrincipalRecord:
+    def _require_group(
+        self, action: str, group_id: str, *, cached: bool = False
+    ) -> PrincipalRecord:
         """``action`` on the group as named at its owner scope. A group that does
         not exist is named at the platform, so the answer is the same as for
-        one the caller may not see."""
-        group = self._find_group(group_id)
+        one the caller may not see. ``cached``: a read, from the cached record."""
+        group = self._find_group(group_id, cached=cached)
         self.require(
             action,
             group_resource(group_id, group.owner_scope if group else PLATFORM_SCOPE),
@@ -2746,7 +2926,7 @@ class IAMService(IIAMService, PolicySource):
         return policy
 
     def get_policy(self, policy_id: str) -> Policy:
-        return self._require_policy("iam:GetPolicy", policy_id)
+        return self._require_policy("iam:GetPolicy", policy_id, cached=True)
 
     def list_policies(
         self, *, limit: int = 100, after: str | None = None, scope: str | None = None
@@ -3330,17 +3510,22 @@ class IAMService(IIAMService, PolicySource):
                 ),
             )
 
-    def _find_policy(self, policy_id: str) -> Policy | None:
+    def _find_policy(self, policy_id: str, *, cached: bool = False) -> Policy | None:
+        """The policy; through the cache (a read operation's) when ``cached``."""
+        if cached:
+            return self._cached_policy(policy_id)
         try:
             return self.store.get_policy(policy_id)
         except IAMNotFoundError:
             return None
 
-    def _require_policy(self, action: str, policy_id: str) -> Policy:
+    def _require_policy(
+        self, action: str, policy_id: str, *, cached: bool = False
+    ) -> Policy:
         """``action`` on the policy as named at its owner scope. A policy that
         does not exist is named at the platform, so the answer is the same as
-        for one the caller may not see."""
-        policy = self._find_policy(policy_id)
+        for one the caller may not see. ``cached``: a read, from the cached record."""
+        policy = self._find_policy(policy_id, cached=cached)
         self.require(
             action,
             policy_resource(
@@ -3779,9 +3964,7 @@ class IAMService(IIAMService, PolicySource):
     def list_attachments(
         self, *, principal_id: str | None = None, policy_id: str | None = None
     ) -> list[Attachment]:
-        found = self.store.list_attachments(
-            principal_id=principal_id, policy_id=policy_id
-        )
+        found = self._cached_attachments(principal_id, policy_id)
         allowed = set(
             self.filter(
                 "iam:ListAttachments",
@@ -6129,11 +6312,13 @@ class IAMService(IIAMService, PolicySource):
             self._listeners.remove(listener)
 
     def invalidate(self) -> None:
-        """Drop every cached policy, subject and placement."""
+        """Drop every cached policy, subject, placement, principal and attachment."""
         self._subjects.clear()
         self._policies.clear()
         self._placements.clear()
         self._floors.clear()
+        self._principals.clear()
+        self._attachments.clear()
 
     def authorization_revision(self) -> int:
         """A fresh store revision, after dropping any stale authorization state.
