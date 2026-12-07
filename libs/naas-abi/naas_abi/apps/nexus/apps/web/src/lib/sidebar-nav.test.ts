@@ -43,7 +43,7 @@ describe('mergeNavOrder', () => {
   });
 
   it('leaves a customised order where the user put search', () => {
-    const custom = ['home', 'chat', 'tasks', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
+    const custom = ['home', 'chat', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
     // Orchestrations and Vectors, new since, come after their catalog predecessors (Sheets, Datasets).
     const merged = mergeNavOrder(custom);
     expect(merged.filter((id) => id !== 'orchestrations' && id !== 'vectors')).toEqual(custom);
@@ -61,10 +61,7 @@ describe('mergeNavOrder', () => {
     expect(mergeNavOrder(beforeTasks)).toEqual([...DEFAULT_NAV_ORDER]);
   });
 
-  it('puts tasks right below chat', () => {
-    expect(DEFAULT_NAV_ORDER.indexOf('tasks')).toBe(DEFAULT_NAV_ORDER.indexOf('chat') + 1);
-    // The order saved while the feature was still called Board and sat after
-    // Sheets was never customised.
+  it('follows the new default when the saved order is the one with Board after Sheets', () => {
     const boardAfterSheets = ['home', 'search', 'apps', 'files', 'chat', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'board', 'code', 'marketplace'];
     expect(mergeNavOrder(boardAfterSheets)).toEqual([...DEFAULT_NAV_ORDER]);
   });
@@ -72,8 +69,21 @@ describe('mergeNavOrder', () => {
   it('slots a new section into a customised order after its catalog predecessor', () => {
     const custom = ['home', 'chat', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
     const merged = mergeNavOrder(custom);
-    expect(merged.indexOf('tasks')).toBe(merged.indexOf('chat') + 1);
-    expect(merged.filter((id) => id !== 'tasks' && id !== 'orchestrations' && id !== 'vectors')).toEqual(custom);
+    expect(merged.indexOf('vectors')).toBe(merged.indexOf('datasets') + 1);
+    expect(merged.filter((id) => id !== 'orchestrations' && id !== 'vectors')).toEqual(custom);
+  });
+
+  it('drops the retired Tasks section from a saved order and keeps the rest of it', () => {
+    const custom = ['home', 'chat', 'tasks', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'];
+    const merged = mergeNavOrder(custom);
+    expect(DEFAULT_NAV_ORDER as readonly string[]).not.toContain('tasks');
+    expect(merged).not.toContain('tasks');
+    expect(merged).toEqual(custom.filter((id) => id !== 'tasks'));
+  });
+
+  it('follows the default when the saved order is the last one with Tasks', () => {
+    const withTasks = ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'];
+    expect(mergeNavOrder(withTasks)).toEqual([...DEFAULT_NAV_ORDER]);
   });
 
   it('follows the new default when the saved order is the one before Vectors', () => {

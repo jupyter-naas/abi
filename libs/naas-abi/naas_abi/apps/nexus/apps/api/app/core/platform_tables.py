@@ -180,22 +180,6 @@ _ENTRIES: list[PlatformTableEntry] = [
         ),
     ),
     *_section(
-        "Tasks",
-        ("tasks", "Tasks", "Tasks of each workspace; one with no iteration is in the backlog."),
-        ("task_comments", "Task comments", "Comments on each task."),
-        (
-            "task_activity",
-            "Task activity",
-            "Changes, comments and deletions of tasks: the feed, kept after a task goes.",
-        ),
-        ("task_iterations", "Task iterations", "Runs of whole weeks of a workspace's tasks."),
-        (
-            "task_settings",
-            "Task settings",
-            "Each workspace's tasks configuration: iterations, stages, priorities, labels.",
-        ),
-    ),
-    *_section(
         "Code",
         (
             "coding_environments",

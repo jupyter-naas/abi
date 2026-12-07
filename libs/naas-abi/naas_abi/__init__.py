@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.retired_features import drop_retired_features
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 
 
@@ -208,8 +209,6 @@ FeatureKey = Literal[
     "documents",
     # Business sheets (Forgejo HTML workbook + XLSX export).
     "sheets",
-    # Workspace tasks (weekly iterations, board view). Owners and admins by default.
-    "tasks",
     "orchestrations",
     # The inbox, the bell and web push. Opt-in, read at the platform only: not in
     # _ALL_FEATURES.
@@ -240,7 +239,6 @@ _ALL_FEATURES: list[FeatureKey] = [
     "slides",
     "documents",
     "sheets",
-    "tasks",
     "orchestrations",
     "vectors",
 ]
@@ -254,6 +252,9 @@ class FeatureFlagsConfig(BaseModel):
     """Feature access policy exposed to Nexus frontend."""
 
     model_config = ConfigDict(extra="forbid")
+
+    # A feature Nexus no longer has (``tasks``) is accepted, removed and warned about.
+    _drop_retired_features = model_validator(mode="before")(drop_retired_features)
 
     enabled_features: list[FeatureKey] = Field(
         default_factory=_default_enabled_features
@@ -738,7 +739,6 @@ class ABIModule(BaseModule):
                             - "naas_abi CodeAgent"
                             - "naas_abi SettingsAgent"
                             - "naas_abi AgentCatalogAgent"
-                            - "naas_abi TasksAgent"
                             - "naas_abi SkillsAgent"
                           apps:
                             - example.module:dashboard

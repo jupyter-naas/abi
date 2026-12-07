@@ -60,10 +60,6 @@ const SheetsSection = dynamic(() => import('./sheets-section').then((m) => m.She
   ssr: false,
   loading: sectionLoading,
 });
-const TasksSection = dynamic(() => import('./tasks-section').then((m) => m.TasksSection), {
-  ssr: false,
-  loading: sectionLoading,
-});
 const OrchestrationsSection = dynamic(
   () => import('./orchestrations-section').then((m) => m.OrchestrationsSection),
   { ssr: false, loading: sectionLoading },
@@ -95,7 +91,6 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   slides: () => import('./slides-section'),
   documents: () => import('./documents-section'),
   sheets: () => import('./sheets-section'),
-  tasks: () => import('./tasks-section'),
   orchestrations: () => import('./orchestrations-section'),
   marketplace: () => import('./marketplace-section'),
   apps: () => import('./apps-section'),
@@ -119,7 +114,6 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canSlides = useFeature('slides');
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
-  const canTasks = useFeature('tasks');
   const canOrchestrations = useFeature('orchestrations');
 
   if (section === 'maps' && canMaps) return <MapsSection collapsed={false} detailOnly />;
@@ -134,7 +128,6 @@ function SectionContent({ section }: { section: SidebarSection }) {
   if (section === 'slides' && canSlides) return <SlidesSection collapsed={false} detailOnly />;
   if (section === 'documents' && canDocuments) return <DocumentsSection collapsed={false} detailOnly />;
   if (section === 'sheets' && canSheets) return <SheetsSection collapsed={false} detailOnly />;
-  if (section === 'tasks' && canTasks) return <TasksSection collapsed={false} detailOnly />;
   if (section === 'orchestrations' && canOrchestrations) return <OrchestrationsSection collapsed={false} detailOnly />;
   if (section === 'apps') return <AppsSection collapsed={false} detailOnly />;
   if (section === 'marketplace' && canMarketplace) return <MarketplaceSection collapsed={false} detailOnly />;

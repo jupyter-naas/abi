@@ -11,6 +11,7 @@ import {
   mergeFeatureFlags,
   pathNeedsAgentCatalog,
   pathNeedsGraphExport,
+  type WorkspaceFeatureFlags,
 } from './feature-access';
 
 describe('mergeFeatureFlags', () => {
@@ -49,6 +50,17 @@ describe('mergeFeatureFlags', () => {
     expect(flags.chat).toBe(false);
     expect(flags.files).toBe(true);
     expect(flags.search).toBe(true);
+  });
+
+  it('ignores a stored flag of a retired feature (Workspace Tasks)', () => {
+    const stored = JSON.parse('{"tasks": true, "chat": false}') as WorkspaceFeatureFlags;
+    const flags = mergeFeatureFlags('owner', stored);
+
+    expect(FEATURE_KEYS as string[]).not.toContain('tasks');
+    expect(Object.keys(flags)).not.toContain('tasks');
+    expect(flags.chat).toBe(false);
+    expect(flags.files).toBe(true);
+    expect(getFeatureForWorkspacePath('/workspace/ws1/tasks')).toBe(null);
   });
 });
 
