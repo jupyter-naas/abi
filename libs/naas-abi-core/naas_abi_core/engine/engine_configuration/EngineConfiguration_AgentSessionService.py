@@ -46,6 +46,11 @@ services:
       write_workers: 8         # the sandboxes a save writes at a time
       apply_seconds: 5         # a save answers after this at most; the writes go on
       access_request_scan_seconds: 30  # the watchers of the sandboxes' drafts: their scan
+    ocsf_receiver:             # OpenShell's OCSF records to the activity log (off unless set)
+      path: /otlp/openshell    # Nexus serves POST <path>/v1/logs (OTLP/HTTP, protobuf)
+      token_secret: OPENSHELL_OTLP_TOKEN  # the name of the secret that holds the bearer token
+      max_body_bytes: 4194304  # 413 above
+      abi_identities: []       # more gateway subjects that are ABI's own calls
 ```
 
 ``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
@@ -78,6 +83,7 @@ other session uses ``transport``. It needs the engine's NATS.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
@@ -89,7 +95,7 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     Program,
     SecretSlot,
 )
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     # The ACP library loads only when the service is configured.
@@ -446,6 +452,74 @@ class SandboxPolicyConfiguration(BaseModel):
         return AccessRequestInboxNotificationAdapter(SandboxPolicyService.name)
 
 
+#: The receiver's path: absolute, of plain segments.
+_RECEIVER_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+")
+
+
+class OcsfReceiverConfiguration(BaseModel):
+    """The receiver of OpenShell's OCSF records (``agent_session/AGENTS.md``,
+    "OpenShell's records"). ``path``: Nexus serves ``POST <path>/v1/logs``,
+    outside ``/api``. ``token_secret``: the **name** of the secret that holds
+    the bearer token the gateway sends (its value is never in the
+    configuration). ``abi_identities``: gateway subjects whose records are
+    ABI's own calls, besides the subject of the coding environment's client
+    certificate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = "/otlp/openshell"
+    token_secret: str
+    max_body_bytes: int = Field(
+        default=4 * 1024 * 1024, ge=64 * 1024, le=64 * 1024 * 1024
+    )
+    abi_identities: list[str] = Field(default_factory=list)
+    sandbox_cache_seconds: float = Field(default=300.0, ge=1, le=3600)
+    sandbox_refresh_seconds: float = Field(default=10.0, ge=1, le=3600)
+
+    @field_validator("path")
+    @classmethod
+    def valid_path(cls, value: str) -> str:
+        path = value.rstrip("/")
+        if (
+            not _RECEIVER_PATH.fullmatch(path)
+            or "//" in path
+            or any(part in (".", "..") for part in path.split("/"))
+            or path == "/api"
+            or path.startswith(("/api/", "/idp"))
+        ):
+            raise ValueError(
+                "services.agent_session.ocsf_receiver.path: an absolute path such as "
+                "/otlp/openshell, outside /api and /idp"
+            )
+        return path
+
+    @field_validator("token_secret")
+    @classmethod
+    def valid_secret_name(cls, value: str) -> str:
+        from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
+
+        if not SECRET_KEY_PATTERN.fullmatch(value):
+            raise ValueError(
+                "services.agent_session.ocsf_receiver.token_secret: the name of a "
+                "secret, never its value"
+            )
+        return value
+
+    def settings(self) -> Any:
+        from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+            SandboxAuditSettings,
+        )
+
+        return SandboxAuditSettings(
+            path=self.path,
+            token_secret=self.token_secret,
+            max_body_bytes=self.max_body_bytes,
+            abi_identities=tuple(self.abi_identities),
+            sandbox_cache_seconds=self.sandbox_cache_seconds,
+            sandbox_refresh_seconds=self.sandbox_refresh_seconds,
+        )
+
+
 class AgentSessionServiceConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -485,6 +559,8 @@ class AgentSessionServiceConfiguration(BaseModel):
     sandbox_policy: SandboxPolicyConfiguration = Field(
         default_factory=SandboxPolicyConfiguration
     )
+    # OpenShell's OCSF records to the activity log: off unless set.
+    ocsf_receiver: OcsfReceiverConfiguration | None = None
 
     @model_validator(mode="after")
     def valid_profiles(self) -> AgentSessionServiceConfiguration:
@@ -658,6 +734,9 @@ class AgentSessionServiceConfiguration(BaseModel):
                 self.sandbox_policy.access_request_scan_seconds
             ),
             access_request_watchers=self.sandbox_policy.writer != "none",
+            sandbox_audit=self.ocsf_receiver.settings()
+            if self.ocsf_receiver is not None
+            else None,
         )
 
     def _credentials(self) -> Any:

@@ -107,3 +107,6 @@ class SandboxPolicyWriterCodingEnvironmentAdapter(SandboxPolicyWriter):
         if self._writer is None:
             raise ValueError(f"No backend holds sandbox {sandbox_id}")
         return self._writer.watch_drafts(sandbox_id, after_cursor)
+
+    def gateway_identities(self) -> tuple[str, ...]:
+        return self._writer.gateway_identities() if self._writer is not None else ()
