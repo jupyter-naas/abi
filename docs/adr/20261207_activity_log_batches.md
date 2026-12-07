@@ -56,3 +56,21 @@ of the engine's profile is the activity log:
   wrong actor.
 - **Measurement:** the engine's share of the activity log has to be measured again at 150 users
   (#1797).
+- **Storage in one transaction (#1847):**
+  - Measured in #1797: the engine still stored a batch one event at a time, with one
+    `DocumentService.put` per event over NATS and one transaction each. That was the engine's
+    largest cost.
+  - A batch is now one `put_batch` of the Document Service: one call and one transaction, with
+    the events first, then each actor's `newest_seq`, or nothing on a conflict. See
+    [20261207_document_put_batch.md](20261207_document_put_batch.md).
+  - Point 3 above still holds, with one change: the actor document no longer lags behind a batch.
+- **Shutdown bound:**
+  - A graceful stop of an API process flushes its queue for up to 10 s, after uvicorn has
+    finished its requests.
+  - What is still queued after that, or after a batch fails while closing, is dropped. It is
+    counted and logged as one warning ("N activity log events dropped").
+  - A process killed before then (SIGKILL, a container stop grace period shorter than the
+    requests plus 10 s) loses its queue without a log. That is at most 10,000 events per process,
+    usually under 2 s of requests.
+  - With one transaction per batch, a full queue (50 batches) takes the engine a few seconds, so
+    it fits within the 10 s.

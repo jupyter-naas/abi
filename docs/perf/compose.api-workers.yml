@@ -63,3 +63,7 @@ services:
       timeout: 5s
       start_period: 3m
       retries: 6
+    # Uvicorn finishes the requests in flight, then each worker flushes its
+    # activity log queue for up to 10 s (ActivityLogBatcher): Docker's default
+    # 10 s would kill it first and lose what is queued, without a log.
+    stop_grace_period: 30s

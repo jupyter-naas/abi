@@ -62,9 +62,12 @@ increasing `seq` in the batch's order, as if recorded one by one. An event the
 store refuses keeps no other out (the adapter raises the first error once the
 others are stored); the service, like `record`, never raises. Over NATS it is
 one request (`record_many`, a `RecordManyRequest`). The document adapter
-stores each actor's events one at a time, create-only, each only once the one
-before it is stored, then moves the actor's `newest_seq` once per batch; the
-SQLite adapter writes each actor's events in one transaction.
+stores the batch in one `put_batch` of the Document Service (#1847): one call
+(one NATS request from an engine whose Document Service is remote) and one
+transaction, which creates each actor's events at its next seqs, then moves
+each actor document's `newest_seq` once by compare-and-set; a batch past
+1,000 writes or about 1 MiB of events is cut into several, one after the
+other. The SQLite adapter writes each actor's events in one transaction.
 
 Nexus records its `http.request` events this way: its middleware queues each
 event in the process (`ActivityLogBatcher`, bounded, the oldest dropped and
@@ -142,9 +145,12 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
 `ActivityLogDocumentAdapter` gets the Document Service through
 `ActivityLogService.set_services` (`wire_services`), as cache tiers do. In NATS
 mode that is the NATS facade. Each actor's `seq` is the next number after its
-newest event, written create-only, and retried on conflict, so two engines
-recording for one actor lose nothing. A batch moves `newest_seq` once per
-actor (the module docstring of `ActivityLogDocumentAdapter.py` has the rules).
+newest event, written create-only. A batch is one `put_batch` transaction:
+its events, then each actor document by compare-and-set, all stored or none.
+On a conflict (another engine wrote first) nothing is stored: the adapter
+reads the batch's actors again by key and retries, so two engines recording
+for one actor lose nothing and reuse no seq. The module docstring of
+`ActivityLogDocumentAdapter.py` has the rules.
 
 ## Copying the SQLite logs into documents
 
