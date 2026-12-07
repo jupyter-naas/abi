@@ -37,7 +37,7 @@ export default function WorkWorkflowsRoute() {
   ]);
 
   if (!shared) return null;
-  const { workflows, error } = shared;
+  const { workflows, workflowsError: error } = shared;
   const sorted = workflows ? [...workflows].sort(workflowOrder) : null;
 
   return (

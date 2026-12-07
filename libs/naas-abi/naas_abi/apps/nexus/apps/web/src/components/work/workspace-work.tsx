@@ -32,8 +32,10 @@ export interface WorkspaceWork {
   /** The workspace's workflows; null until read. */
   workflows: Workflow[] | null;
   canCreateWorkflow: boolean;
-  /** The last read's failure, in words. */
-  error: string | null;
+  /** The last projects read's failure, in words; null after a good one. */
+  projectsError: string | null;
+  /** The last workflows read's failure, in words; null after a good one. */
+  workflowsError: string | null;
   /** The live stream's state. */
   live: ChangesState | 'off';
   /** Read the projects (and the workflows) again now. */
@@ -79,7 +81,8 @@ export function WorkspaceWorkProvider({
   const [canCreateProject, setCanCreateProject] = useState(false);
   const [workflows, setWorkflows] = useState<Workflow[] | null>(null);
   const [canCreateWorkflow, setCanCreateWorkflow] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [workflowsError, setWorkflowsError] = useState<string | null>(null);
   const [live, setLive] = useState<ChangesState | 'off'>('off');
   const [reads, setReads] = useState({ projects: 0, workflows: 0 });
   const listeners = useRef(new Set<(event: WorkEvent) => void>());
@@ -90,7 +93,8 @@ export function WorkspaceWorkProvider({
     setWorkflows(null);
     setCanCreateProject(false);
     setCanCreateWorkflow(false);
-    setError(null);
+    setProjectsError(null);
+    setWorkflowsError(null);
   }, [workspaceId]);
 
   const watch = useCallback(() => {
@@ -109,10 +113,10 @@ export function WorkspaceWorkProvider({
         if (controller.signal.aborted) return;
         setProjects([...list.items].sort(byName));
         setCanCreateProject(list.allowed.includes('CreateProject'));
-        setError(null);
+        setProjectsError(null);
       },
       (err: unknown) => {
-        if (!controller.signal.aborted) setError(errorMessage(err));
+        if (!controller.signal.aborted) setProjectsError(errorMessage(err));
       },
     );
     return () => controller.abort();
@@ -126,9 +130,10 @@ export function WorkspaceWorkProvider({
         if (controller.signal.aborted) return;
         setWorkflows([...list.items].sort(byName));
         setCanCreateWorkflow(list.allowed.includes('CreateWorkflow'));
+        setWorkflowsError(null);
       },
       (err: unknown) => {
-        if (!controller.signal.aborted) setError(errorMessage(err));
+        if (!controller.signal.aborted) setWorkflowsError(errorMessage(err));
       },
     );
     return () => controller.abort();
@@ -191,7 +196,8 @@ export function WorkspaceWorkProvider({
             canCreateProject,
             workflows,
             canCreateWorkflow,
-            error,
+            projectsError,
+            workflowsError,
             live,
             reload,
             noteProject,
@@ -199,7 +205,22 @@ export function WorkspaceWorkProvider({
             watch,
           }
         : null,
-    [enabled, workspaceId, api, projects, canCreateProject, workflows, canCreateWorkflow, error, live, reload, noteProject, subscribe, watch],
+    [
+      enabled,
+      workspaceId,
+      api,
+      projects,
+      canCreateProject,
+      workflows,
+      canCreateWorkflow,
+      projectsError,
+      workflowsError,
+      live,
+      reload,
+      noteProject,
+      subscribe,
+      watch,
+    ],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

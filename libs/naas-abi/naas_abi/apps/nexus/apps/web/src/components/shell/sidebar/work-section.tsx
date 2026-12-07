@@ -32,7 +32,7 @@ export function WorkSection() {
   const search = params?.toString() ?? '';
   const route = parseWorkRoute(pathname, search);
   if (!shared) return null;
-  const { workspaceId, projects, error } = shared;
+  const { workspaceId, projects, projectsError: error } = shared;
   const query = parseBoardQuery(route.page === 'board' ? search : '');
   const canCreateTask = (projects ?? []).some((project) => may(project.allowed, 'CreateTask'));
   // "New task" in the project open, when the caller may make one there.

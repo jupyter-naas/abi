@@ -18,9 +18,18 @@ import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-wor
 import { errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import { columnOf, workflowIndex, workflowOfTask } from '@/lib/work/board-model';
-import type { TaskDetail } from '@/lib/work/types';
+import type { BoardChange, TaskDetail } from '@/lib/work/types';
 import '../../work.css';
 import './task.css';
+
+/**
+ * Whether a change asks the task page to read its task again: the change names the task, or
+ * says that its whole project changed (`all`).
+ */
+export function taskChangeReads(change: BoardChange, taskId: number, projectId: number | null): boolean {
+  const what = readsOf(change);
+  return what.tasks.has(taskId) || (projectId !== null && what.project === projectId);
+}
 
 export default function WorkTaskRoute() {
   const { taskId: raw } = useParams<{ taskId: string }>();
@@ -58,7 +67,7 @@ export default function WorkTaskRoute() {
 
   useWorkEvents((event) => {
     if (event.type === 'sync') return reload();
-    if (taskId !== null && readsOf(event.change).tasks.has(taskId)) reload();
+    if (taskId !== null && taskChangeReads(event.change, taskId, detail?.task.project_id ?? null)) reload();
   });
 
   const task = detail?.task ?? null;

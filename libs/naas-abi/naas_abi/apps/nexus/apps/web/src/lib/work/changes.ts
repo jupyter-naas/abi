@@ -10,7 +10,9 @@
  * the whole board again (`onSync`). Never use a gap in a sequence to decide it.
  *
  * A dropped stream (the network, a 5xx, a 429, the end the server gives every 10 minutes)
- * connects again after 1 s, then twice as long after each try that did not open, up to 30 s.
+ * connects again after 1 s, then twice as long after each failed try, up to 30 s. A try
+ * counts as good only when the stream gave a message or stayed open `STEADY_MS`: a 200 that
+ * closes at once is a failure too, so it never makes a connect (and full reads) each second.
  * A 404 or a 403 stops it: the feature is off for the caller, or the workspace is gone.
  */
 import { getApiUrl } from '@/lib/config';
@@ -24,8 +26,10 @@ export const RESET_EVENT = 'reset';
 
 export const FIRST_RETRY_MS = 1_000;
 export const MAX_RETRY_MS = 30_000;
+/** A stream open this long (or that gave a message) was a good try: the wait starts again at 1 s. */
+export const STEADY_MS = 5_000;
 
-/** The wait before the next try, after `failures` tries in a row that did not open. */
+/** The wait before the next try, after `failures` failed tries in a row. */
 export function retryDelay(failures: number): number {
   return Math.min(MAX_RETRY_MS, FIRST_RETRY_MS * 2 ** Math.max(0, failures - 1));
 }
@@ -41,6 +45,8 @@ export interface ChangesDeps {
   apiUrl: () => string;
   /** Waits `ms`, or less when `signal` aborts. */
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** The time in ms (`Date.now`). */
+  now?: () => number;
 }
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -61,6 +67,7 @@ const DEFAULT_DEPS: ChangesDeps = {
   withAuth,
   apiUrl: getApiUrl,
   sleep: abortableSleep,
+  now: () => Date.now(),
 };
 
 /** A change's data, checked: null for anything else (never stop the page for it). */
@@ -161,9 +168,14 @@ export async function followChanges({
   onState?: (state: ChangesState) => void;
   deps?: ChangesDeps;
 }): Promise<void> {
+  const now = deps.now ?? (() => Date.now());
   let failures = 0;
+  let first = true;
   while (!signal.aborted) {
-    onState?.(failures === 0 ? 'connecting' : 'reconnecting');
+    onState?.(first ? 'connecting' : 'reconnecting');
+    first = false;
+    let openedAt: number | null = null;
+    let heard = false;
     try {
       const url = `${deps.apiUrl()}${WORK_API}/workspaces/${encodeURIComponent(workspaceId)}/changes`;
       const res = await deps.fetch(
@@ -175,7 +187,7 @@ export async function followChanges({
         throw errorFromBody(res.status, body, res.headers?.get?.('Retry-After') ?? null);
       }
       // Open: what changed while it was closed is not sent. Read it all again.
-      failures = 0;
+      openedAt = now();
       onState?.('open');
       onSync('connect');
       const reader = res.body.getReader();
@@ -189,6 +201,7 @@ export async function followChanges({
           const { frames, rest } = parseSseFrames(buffer);
           buffer = rest;
           for (const frame of frames) {
+            heard = true;
             if (frame.event === RESET_EVENT) {
               onSync('reset');
             } else if (frame.event === CHANGED_EVENT) {
@@ -208,6 +221,8 @@ export async function followChanges({
       }
     }
     if (signal.aborted) break;
+    // A good try (a message, or open long enough) starts the waits again at 1 s.
+    if (heard || (openedAt !== null && now() - openedAt >= STEADY_MS)) failures = 0;
     failures += 1;
     onState?.('reconnecting');
     await deps.sleep(retryDelay(failures), signal);

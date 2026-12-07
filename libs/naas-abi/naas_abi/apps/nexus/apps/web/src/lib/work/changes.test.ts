@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   FIRST_RETRY_MS,
   MAX_RETRY_MS,
+  STEADY_MS,
   followChanges,
   readChange,
   readsOf,
@@ -37,7 +38,10 @@ function refused(status: number, detail: unknown = 'no'): Response {
 
 const change = (data: object) => `event: work.changed\ndata: ${JSON.stringify(data)}\n\n`;
 
-function harness(answers: ((signal: AbortSignal) => Response | Promise<Response>)[]) {
+function harness(
+  answers: ((signal: AbortSignal) => Response | Promise<Response>)[],
+  now: () => number = () => 0,
+) {
   const controller = new AbortController();
   const urls: string[] = [];
   const sleeps: number[] = [];
@@ -57,6 +61,7 @@ function harness(answers: ((signal: AbortSignal) => Response | Promise<Response>
     sleep: async (ms) => {
       sleeps.push(ms);
     },
+    now,
   };
   const run = () =>
     followChanges({
@@ -161,13 +166,15 @@ describe('followChanges', () => {
   });
 
   it('reads the board again after each reconnect, after a 1 s wait', async () => {
-    const h = harness([() => stream([]), () => stream([]), (signal) => stream([], signal)]);
+    // Each stream stays open STEADY_MS: each end is a good try.
+    let clock = 0;
+    const h = harness([() => stream([]), () => stream([]), (signal) => stream([], signal)], () => (clock += STEADY_MS));
     const done = h.run();
     await vi.waitFor(() => expect(h.calls()).toBe(3));
     h.controller.abort();
     await done;
     expect(h.events).toEqual(['sync:connect', 'sync:connect', 'sync:connect']);
-    // An end after an open is one failure: the wait starts again at 1 s.
+    // The end of a steady stream: the wait starts again at 1 s.
     expect(h.sleeps).toEqual([1000, 1000]);
     expect(h.states.slice(0, 4)).toEqual(['connecting', 'open', 'reconnecting', 'reconnecting']);
   });
@@ -180,15 +187,27 @@ describe('followChanges', () => {
         throw new TypeError('Failed to fetch');
       },
       () => refused(429),
-      () => stream([]),
+      () => stream([change({ workspace: 'ws 1', project: 1, documents: [] })]),
       (signal) => stream([], signal),
     ]);
     const done = h.run();
     await vi.waitFor(() => expect(h.calls()).toBe(6));
     h.controller.abort();
     await done;
+    // The fifth try gave a message: a good try, the wait starts again at 1 s.
     expect(h.sleeps).toEqual([1000, 2000, 4000, 8000, 1000]);
-    expect(h.events).toEqual(['sync:connect', 'sync:connect']);
+    expect(h.events).toEqual(['sync:connect', 'change:1', 'sync:connect']);
+  });
+
+  it('counts a 200 that closes at once as a failure, so the waits grow', async () => {
+    const h = harness([() => stream([]), () => stream([]), () => stream([': open\n\n']), (signal) => stream([], signal)]);
+    const done = h.run();
+    await vi.waitFor(() => expect(h.calls()).toBe(4));
+    h.controller.abort();
+    await done;
+    // Each open still reads the board again, but never once a second for ever.
+    expect(h.sleeps).toEqual([1000, 2000, 4000]);
+    expect(h.events).toEqual(['sync:connect', 'sync:connect', 'sync:connect', 'sync:connect']);
   });
 
   it('stops on a 404 or a 403', async () => {

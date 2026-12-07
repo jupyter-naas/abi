@@ -5,6 +5,7 @@ import { moveRowFocus } from './row-focus';
 import { upsertProject } from './workspace-work';
 import { WorkApiError } from '@/lib/work/api';
 import { projectWriteError } from '@/app/workspace/[workspaceId]/work/projects/projects';
+import { taskChangeReads } from '@/app/workspace/[workspaceId]/work/tasks/[taskId]/task';
 import type { Project } from '@/lib/work/types';
 
 afterEach(() => {
@@ -64,5 +65,18 @@ describe('projectWriteError', () => {
     expect(projectWriteError(new WorkApiError('forbidden', 403, 'x')).text).toBe('You may not change this project.');
     expect(projectWriteError(new WorkApiError('not_found', 404, 'x')).text).toBe('This project is gone.');
     expect(projectWriteError(new TypeError('Failed to fetch')).field).toBeNull();
+  });
+});
+
+describe('taskChangeReads', () => {
+  it('reads the task again when a change names it or its whole project', () => {
+    const named = { workspace: 'ws', project: 4, documents: [{ collection: 'task_bodies', id: '7' }] };
+    expect(taskChangeReads(named, 7, 4)).toBe(true);
+    expect(taskChangeReads(named, 8, 4)).toBe(false);
+    const all = { workspace: 'ws', project: 4, documents: [], all: true };
+    expect(taskChangeReads(all, 8, 4)).toBe(true);
+    expect(taskChangeReads(all, 8, 5)).toBe(false);
+    // Not read yet: its project is not known.
+    expect(taskChangeReads(all, 8, null)).toBe(false);
   });
 });

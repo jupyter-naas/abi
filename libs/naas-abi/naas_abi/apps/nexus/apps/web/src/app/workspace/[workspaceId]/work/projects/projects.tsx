@@ -59,7 +59,7 @@ export default function WorkProjectsRoute() {
   ]);
 
   if (!shared) return null;
-  const { projects, workflows, error, canCreateProject } = shared;
+  const { projects, workflows, projectsError: error, canCreateProject } = shared;
 
   return (
     <div className="work-page" data-testid="work-projects">
