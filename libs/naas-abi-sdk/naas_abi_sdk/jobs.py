@@ -1003,6 +1003,10 @@ MAX_LOG_LINE = 2000
 
 @dataclass
 class JobContext:
+    """A run's context. ``fired_at``: when the broker stored its trigger (a schedule
+    fired, or someone triggered it), ISO 8601 in UTC; the same on every attempt, and
+    on the broker's clock, not the host's. Empty when the host did not know it."""
+
     run_id: str
     job: str
     attempt: int
@@ -1011,6 +1015,7 @@ class JobContext:
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     logs: list[str] = field(default_factory=list)
     skipped: str | None = None
+    fired_at: str = ""
 
     def log(self, message: str) -> None:
         """Keep a bounded log on the run record."""

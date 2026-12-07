@@ -645,9 +645,10 @@ def _inject(headers):
 def test_a_run_records_when_its_trigger_fired():
     docs = Documents()
     fired = datetime(2026, 10, 2, 6, 0, 0, tzinfo=timezone.utc)
+    seen = []
 
     async def handler(ctx):
-        return None
+        seen.append(ctx.fired_at)
 
     msg = Msg(trigger="schedule")
     msg.metadata.timestamp = fired
@@ -655,6 +656,8 @@ def test_a_run_records_when_its_trigger_fired():
 
     run = docs.run("ingest:7")
     assert run["fired_at"] == fired.isoformat()
+    # The handler is told too: a job's own work can name the time its trigger was due.
+    assert seen == [fired.isoformat()]
     assert run["trace_id"] == ""  # no tracer configured
 
 

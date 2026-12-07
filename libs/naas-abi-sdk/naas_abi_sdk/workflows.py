@@ -829,7 +829,6 @@ class FlowContext(JobContext):
     """
 
     runtime: FlowRuntime | None = field(default=None, repr=False)
-    fired_at: str = ""
     host_context: Any = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
