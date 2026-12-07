@@ -32,6 +32,7 @@ import {
   isBackward,
   isFixedId,
   labelOf,
+  profileOfRecipe,
   relabelColumn,
   sameSelection,
   updateAgent,
@@ -59,6 +60,8 @@ export interface WorkflowPanelProps {
   others: Workflow[];
   /** The agent profiles that the caller may choose for a recipe. */
   profiles: RecipeOption[];
+  /** The profile that each agent provider id names (the engine's map). */
+  providers: Record<string, string>;
   /** The recipe of a new agent. */
   newRecipe: Recipe;
   editable: boolean;
@@ -297,6 +300,8 @@ function ColumnSettings({
   saved,
   limits,
   newRecipe,
+  profiles,
+  providers,
   editable,
   column,
   onChange,
@@ -445,7 +450,8 @@ function ColumnSettings({
                     <span className="work-flow-list-name">{agent.label || agent.id}</span>
                     <span className="work-flow-hint">
                       {ROLES.find((r) => r.role === agent.role)?.label} ·{' '}
-                      {STARTS.find((s) => s.start === agent.start)?.label.toLowerCase()} · {agent.recipe.provider}
+                      {STARTS.find((s) => s.start === agent.start)?.label.toLowerCase()} ·{' '}
+                      {profileOfRecipe(agent.recipe.provider, profiles, providers)}
                     </span>
                   </span>
                   <ChevronRight size={14} aria-hidden="true" />
@@ -540,6 +546,7 @@ function EdgeList({
 function AgentSettings({
   graph,
   profiles,
+  providers,
   editable,
   column,
   agent,
@@ -587,7 +594,7 @@ function AgentSettings({
         </Select>
       </Field>
       <Section title="Recipe">
-        <RecipeFields recipe={agent.recipe} profiles={profiles} disabled={off} onChange={(recipe) => set({ recipe })} />
+        <RecipeFields recipe={agent.recipe} profiles={profiles} providers={providers} disabled={off} onChange={(recipe) => set({ recipe })} />
       </Section>
       {editable && (
         <div className="work-flow-remove">
@@ -604,21 +611,26 @@ function AgentSettings({
  * The agent profile that the agent starts, a model of it that the workspace offers, its effort
  * when the profile's program takes one, and the prompt. A new profile goes back to its own
  * model and effort. A profile or a model that the caller may not choose stays as it is saved,
- * marked: the API refuses it only when it is chosen again.
+ * marked: the API refuses it only when it is chosen again. A recipe that names an agent provider
+ * (`claude`) shows the profile that the engine's map gives it, and keeps its provider until
+ * another profile is chosen.
  */
 export function RecipeFields({
   recipe,
   profiles,
+  providers,
   disabled,
   onChange,
 }: {
   recipe: Recipe;
   profiles: RecipeOption[];
+  providers?: Record<string, string>;
   disabled?: boolean;
   onChange: (recipe: Recipe) => void;
 }) {
   const id = useId();
-  const option = profiles.find((p) => p.id === recipe.provider);
+  const profile = profileOfRecipe(recipe.provider, profiles, providers);
+  const option = profiles.find((p) => p.id === profile);
   const models = option?.models ?? [];
   const efforts = option?.efforts ?? [];
   return (
@@ -630,11 +642,11 @@ export function RecipeFields({
       >
         <Select
           id={`${id}-profile`}
-          value={recipe.provider}
+          value={profile}
           disabled={disabled}
           onChange={(e) => onChange({ ...recipe, provider: e.target.value, model: null, effort: null })}
         >
-          {!option && <option value={recipe.provider}>{recipe.provider || 'None'}</option>}
+          {!option && <option value={profile}>{profile || 'None'}</option>}
           {profiles.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}

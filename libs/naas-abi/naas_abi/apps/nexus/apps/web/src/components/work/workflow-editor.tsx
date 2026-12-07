@@ -2,9 +2,9 @@
 
 /**
  * The workflow editor: the graph (`WorkflowCanvas`) and the side panel (`WorkflowPanel`) on
- * one draft of the workflow. Save sends the draft with the version that was read
- * (`saveWorkflow`): a 409 says that someone else saved and reads the workflow again; a 422
- * selects and flags the element that the refusal names.
+ * one draft of the workflow. Save sends the draft with the version that the draft started
+ * from (`workflow-draft.ts`), not that of a newer read: a 409 says that someone else saved and
+ * reads the workflow again; a 422 selects and flags the element that the refusal names.
  *
  * The editor is read only without `UpdateWorkflow` on the workflow, and on a phone (with a
  * notice). The keys are in `workflowEditorShortcuts`.
@@ -22,15 +22,14 @@ import {
   addColumn,
   arrowSelection,
   connect,
-  graphOf,
   moveColumn,
   removeSelected,
-  sameGraph,
   selectedColumn,
   selectionExists,
   type GraphSelection,
   type WorkflowGraph,
 } from '@/lib/work/workflow-graph';
+import { draftOf, edited, isDirty, readArrived, versionToSend, type WorkflowDraft } from '@/lib/work/workflow-draft';
 import { workflowEditorShortcuts } from '@/lib/work/workflow-keys';
 import { saveWorkflow } from '@/lib/work/workflow-save';
 import { WorkflowCanvas } from './workflow-canvas';
@@ -54,8 +53,13 @@ export interface WorkflowEditorProps {
 }
 
 export function WorkflowEditor({ api, workspaceId, workflow, options, others, editable, onSaved, onReload }: WorkflowEditorProps) {
-  const saved = useMemo(() => graphOf(workflow), [workflow]);
-  const [draft, setDraft] = useState<WorkflowGraph>(saved);
+  const [state, setState] = useState<WorkflowDraft>(() => draftOf(workflow));
+  const draft = state.draft;
+  // The read that the draft started from: a column that it has keeps its id.
+  const saved = state.base.graph;
+  const setDraft = useCallback((next: WorkflowGraph | ((current: WorkflowGraph) => WorkflowGraph)) => {
+    setState((current) => edited(current, typeof next === 'function' ? next(current.draft) : next));
+  }, []);
   const [selection, setSelection] = useState<GraphSelection>(WORKFLOW);
   const [panelOpen, setPanelOpen] = useState(false);
   const [refusal, setRefusal] = useState<PanelRefusal | null>(null);
@@ -64,9 +68,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   const panel = useRef<HTMLElement>(null);
   const connectField = useRef<HTMLSelectElement>(null);
   const focusAfter = useRef<'field' | 'connect' | null>(null);
-  const dirty = !sameGraph(draft, saved);
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
+  const dirty = isDirty(state);
   const limits = options?.limits ?? null;
   const canEdit = editable && limits !== null;
 
@@ -75,7 +77,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   useEffect(() => {
     if (lastRead.current === workflow) return;
     lastRead.current = workflow;
-    if (!dirtyRef.current) setDraft(graphOf(workflow));
+    setState((current) => readArrived(current, workflow));
   }, [workflow]);
 
   // A selection that the draft no longer has goes back to the workflow.
@@ -110,10 +112,13 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
     return { provider: first, model: null, effort: null, prompt: '' };
   }, [options, saved]);
 
-  const change = useCallback((next: WorkflowGraph, nextSelection?: GraphSelection) => {
-    setDraft(next);
-    if (nextSelection) setSelection(nextSelection);
-  }, []);
+  const change = useCallback(
+    (next: WorkflowGraph, nextSelection?: GraphSelection) => {
+      setDraft(next);
+      if (nextSelection) setSelection(nextSelection);
+    },
+    [setDraft],
+  );
 
   const select = useCallback((next: GraphSelection) => {
     setSelection(next);
@@ -157,8 +162,9 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
     setPanelOpen(true);
   };
 
+  // Discard starts again from the newest read.
   const discard = () => {
-    setDraft(saved);
+    setState(draftOf(lastRead.current));
     setRefusal(null);
     setNotice(null);
   };
@@ -167,20 +173,20 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
     if (!canEdit || !dirty || saving) return;
     setSaving(true);
     setNotice(null);
-    const outcome = await saveWorkflow(api, workspaceId, workflow.id, draft, workflow.version);
+    const outcome = await saveWorkflow(api, workspaceId, workflow.id, draft, versionToSend(state));
     setSaving(false);
     if (outcome.kind === 'saved') {
       setRefusal(null);
       lastRead.current = outcome.workflow;
-      setDraft(graphOf(outcome.workflow));
+      setState(draftOf(outcome.workflow));
       onSaved(outcome.workflow);
       toast({ title: `${outcome.workflow.name} is saved`, tone: 'success' });
     } else if (outcome.kind === 'conflict') {
       setRefusal(null);
       setNotice(outcome.message);
-      // The next read replaces the draft: its changes start from what the other person saved.
-      dirtyRef.current = false;
-      setDraft(saved);
+      // The draft starts again from the newest read, and the next read replaces it: changes
+      // start from what the other person saved.
+      setState(draftOf(lastRead.current));
       onReload();
     } else if (outcome.kind === 'invalid') {
       setRefusal({ message: outcome.message, at: outcome.at });
@@ -279,6 +285,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
             limits={limits ?? { columns: columns, agents_per_column: 0 }}
             others={others}
             profiles={options?.profiles ?? []}
+            providers={options?.providers ?? {}}
             newRecipe={newRecipe}
             editable={canEdit}
             onChange={change}

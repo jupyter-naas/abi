@@ -356,10 +356,13 @@ class RecipeOption(BaseModel):
 class WorkflowOptionsResponse(BaseModel):
     """What the workflow editor offers: the limits of a workflow, and the agent profiles
     the caller may use in the workspace (none without the ``agent_session`` service, or
-    for a caller who may not use agent sessions there)."""
+    for a caller who may not use agent sessions there). ``providers``: the profile that
+    each agent provider id names (``services.work.profiles``), as a recipe saved before
+    recipes named profiles gives it (``claude``)."""
 
     limits: WorkflowLimits
     profiles: list[RecipeOption]
+    providers: dict[str, str] = {}
 
 
 # -- errors --------------------------------------------------------------------------

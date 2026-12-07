@@ -69,6 +69,20 @@ export const STARTS: { start: AgentStart; label: string; detail: string }[] = [
 ];
 
 /** The draft of a workflow as read. */
+/**
+ * The profile a recipe's `provider` names: a profile of `profiles` by its id, else the one the
+ * engine's map gives the agent provider (`claude`, as Standard was seeded before recipes named
+ * profiles), else the provider as it is.
+ */
+export function profileOfRecipe(
+  provider: string,
+  profiles: readonly { id: string }[],
+  providers: Readonly<Record<string, string>> = {},
+): string {
+  if (profiles.some((p) => p.id === provider)) return provider;
+  return Object.prototype.hasOwnProperty.call(providers, provider) ? providers[provider] : provider;
+}
+
 export function graphOf(workflow: Workflow): WorkflowGraph {
   const d = workflow.definition;
   return {

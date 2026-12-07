@@ -25,6 +25,10 @@ INCOMING_LABEL = "Incoming"
 # The agent Standard's agents start: Claude Code. A recipe names it by the agent provider's id until the seed is given
 # the profile the engine maps it to (`SeedData.agent`).
 CLAUDE = "claude"
+# The `agent_session` profile of Claude Code (its built-in profile), and the map the engine starts from: a recipe that
+# names the provider `claude` (Standard, as seeded before recipes named profiles) runs on that profile.
+CLAUDE_CODE = "claude-code"
+DEFAULT_PROFILES: dict[str, str] = {CLAUDE: CLAUDE_CODE}
 
 
 def default_recipes(agent: str = CLAUDE) -> dict[str, Recipe]:

@@ -1169,6 +1169,7 @@ async def workflow_options(
     return WorkflowOptionsResponse(
         limits=WorkflowLimits(columns=limits.columns, agents_per_column=limits.agents_per_column),
         profiles=await _usable_profiles(sessions, user, workspace_id, names),
+        providers=dict(names.profiles),
     )
 
 

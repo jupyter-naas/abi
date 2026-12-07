@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -50,6 +51,9 @@ from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
     wait_for,
 )
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_WorkService import (
+    WorkServiceConfiguration,
+)
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreDocumentAdapter import (
     ProfileStoreDocumentAdapter,
@@ -129,19 +133,21 @@ def loop() -> Iterator[asyncio.AbstractEventLoop]:
     loop.close()
 
 
-def _profiles() -> ProfileCatalog:
+def _profiles(builtin: str = "fake") -> ProfileCatalog:
     return ProfileCatalog(
         programs=[FAKE_PROGRAM],
-        builtins=[("fake", FAKE_SPEC), (OTHER, replace(FAKE_SPEC, name="Other"))],
+        builtins=[(builtin, FAKE_SPEC), (OTHER, replace(FAKE_SPEC, name="Other"))],
         store=ProfileStoreDocumentAdapter(),
     )
 
 
-def _served_work(grouped: Grouped, root: Any, tmp_path: Any, agent: Any) -> WorkService:
+def _served_work(
+    grouped: Grouped, root: Any, tmp_path: Any, agent: Any, profiles: dict[str, str]
+) -> WorkService:
     """The core work service, serving, its recipes checked on ``agent``'s profiles."""
     store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
-    service = WorkService(None, InMemoryHistory(), profiles=PROFILES)
+    service = WorkService(None, InMemoryHistory(), profiles=profiles)
     host = WorkHost(
         store,
         objects,
@@ -156,8 +162,9 @@ def _served_work(grouped: Grouped, root: Any, tmp_path: Any, agent: Any) -> Work
     return service
 
 
-@pytest.fixture
-def world(tmp_path, loop) -> Iterator[World]:
+@contextmanager
+def _world(tmp_path: Any, loop: Any, profiles: dict[str, str], builtin: str) -> Iterator[World]:
+    """ws-1 served, the engine's map ``profiles``, Claude Code's built-in profile ``builtin``."""
     with grouped_iam() as grouped, document_root(tmp_path) as root, activity():
         nexus = grouped.nexus
         ws = workspace_container("org-1", "ws-1")
@@ -167,9 +174,9 @@ def world(tmp_path, loop) -> Iterator[World]:
         name = ProfileService.name(ws, OTHER).replace(ws, "${scope}", 1)
         nexus.deny("ada", ["agent_session:UseProfile"], [name], ws)
         agent = build_service(
-            tmp_path, nexus, root, offers=WorkspaceOfferCheck(loop), profiles=_profiles()
+            tmp_path, nexus, root, offers=WorkspaceOfferCheck(loop), profiles=_profiles(builtin)
         )
-        work = _served_work(grouped, root, tmp_path, agent)
+        work = _served_work(grouped, root, tmp_path, agent, profiles)
         app = build_app(nexus, work, agent)
         app.dependency_overrides[routes.get_profile_names] = lambda: work.recipe_binding(None).names
         try:
@@ -178,6 +185,19 @@ def world(tmp_path, loop) -> Iterator[World]:
         finally:
             work.host.stop()
             authz.AUTHZ.forget_offers()
+
+
+@pytest.fixture
+def world(tmp_path, loop) -> Iterator[World]:
+    with _world(tmp_path, loop, PROFILES, "fake") as world:
+        yield world
+
+
+@pytest.fixture
+def default_world(tmp_path, loop) -> Iterator[World]:
+    """No ``services.work.profiles`` configured: Claude Code's built-in profile ``claude-code``."""
+    with _world(tmp_path, loop, WorkServiceConfiguration().profiles, "claude-code") as world:
+        yield world
 
 
 def _agent(definition: dict[str, Any], agent_id: str) -> dict[str, Any]:
@@ -218,11 +238,30 @@ def test_standard_s_seeded_recipes_name_the_engine_s_profile_for_claude_code(wor
     assert _agent(definition, "review")["recipe"]["effort"] == "high"
 
 
+def test_with_no_map_standard_starts_the_built_in_profile_and_an_admin_saves_a_copy(
+    default_world,
+):
+    definition = default_world.standard()["definition"]
+    providers = {a["recipe"]["provider"] for c in definition["columns"] for a in c["agents"]}
+    assert providers == {"claude-code"}
+    copy = default_world.copy_of_standard()
+    saved = default_world.save(copy, {**copy["definition"], "send_back_limit": 4})
+    assert saved.status_code == 200, saved.text
+    # A recipe on the provider ``claude``, as Standard was seeded before: the same profile.
+    legacy = _with_lint(saved.json()["definition"], {"provider": "claude", "effort": "high"})
+    kept = default_world.save(saved.json(), legacy)
+    assert kept.status_code == 200, kept.text
+    options = default_world.client("ada").get(f"{PREFIX}/workspaces/ws-1/workflow-options")
+    assert [p["id"] for p in options.json()["profiles"]] == ["claude-code"]
+    assert options.json()["providers"] == {"claude": "claude-code"}
+
+
 def test_the_options_give_the_limits_and_the_profiles_the_caller_may_use(world):
     options = world.client("ada").get(f"{PREFIX}/workspaces/ws-1/workflow-options")
     assert options.status_code == 200, options.text
     body = options.json()
     assert body["limits"] == {"columns": 15, "agents_per_column": 4}
+    assert body["providers"] == PROFILES
     # ``other`` is refused to ada; the engine maps claude to ``fake``: Claude's efforts.
     assert [p["id"] for p in body["profiles"]] == ["fake"]
     assert body["profiles"][0]["models"] == [FAKE_MODEL]

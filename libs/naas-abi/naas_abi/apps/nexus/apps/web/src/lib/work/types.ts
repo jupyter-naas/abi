@@ -309,6 +309,8 @@ export interface RecipeOption {
 export interface WorkflowOptions {
   limits: { columns: number; agents_per_column: number };
   profiles: RecipeOption[];
+  /** The profile that each agent provider id names (`claude`, as Standard was seeded before recipes named profiles). */
+  providers?: Record<string, string>;
 }
 
 // -- live changes ------------------------------------------------------------------

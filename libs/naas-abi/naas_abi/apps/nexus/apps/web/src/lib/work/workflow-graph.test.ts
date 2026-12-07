@@ -15,6 +15,7 @@ import {
   isBackward,
   isFixedId,
   moveColumn,
+  profileOfRecipe,
   relabelColumn,
   removeAgent,
   removeColumn,
@@ -213,6 +214,21 @@ describe('agents', () => {
     const graph = updateAgent(GRAPH, 'build', 0, { recipe: { ...RECIPE, prompt: 'Be short.' } });
     expect(graph.columns[1].agents[0].recipe.prompt).toBe('Be short.');
     expect(removeAgent(graph, 'build', 0).columns[1].agents).toEqual([]);
+  });
+});
+
+describe('profileOfRecipe', () => {
+  const profiles = [{ id: 'claude-code' }, { id: 'codex' }];
+
+  it('gives a profile by its id, and the mapped profile of an agent provider', () => {
+    expect(profileOfRecipe('codex', profiles, { claude: 'claude-code' })).toBe('codex');
+    expect(profileOfRecipe('claude', profiles, { claude: 'claude-code' })).toBe('claude-code');
+  });
+
+  it('keeps a provider that is neither as it is', () => {
+    expect(profileOfRecipe('gone', profiles, { claude: 'claude-code' })).toBe('gone');
+    expect(profileOfRecipe('claude', profiles)).toBe('claude');
+    expect(profileOfRecipe('toString', profiles, {})).toBe('toString');
   });
 });
 

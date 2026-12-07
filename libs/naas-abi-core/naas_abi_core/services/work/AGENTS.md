@@ -227,9 +227,12 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   counts as busy: the agent gets its `stop_wait` before the stop. A helper that is asked to wind down and whose state
   cannot be read is not taken to have its note: its wait goes on.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
-  each agent provider (`claude: claude-code`); a provider it does not name is a profile id itself. It is the one map
-  from providers to profiles: the runs start sessions with it, and the recipes are checked with it (`ProfileNames`,
-  `workflows/domain/recipes.py`).
+  each agent provider; a provider it does not name is a profile id itself. The configuration always maps `claude` to
+  `claude-code`, Claude Code's built-in profile, unless it names `claude` itself (`DEFAULT_PROFILES`,
+  `workflows/domain/standard.py`): Standard is seeded on a profile that is there, and a recipe saved before recipes
+  named profiles (`claude`) runs on it. It is the one map from providers to profiles: the runs start sessions with
+  it, and the recipes are checked with it (`ProfileNames`, `workflows/domain/recipes.py`). The workflow editor reads
+  it as `providers` (`GET .../workflow-options`) to show such a recipe on its profile.
 - **Recipes on agent profiles.** A workflow agent's `Recipe.provider` names an `agent_session` profile (by id, or by
   an agent provider that the map names). `WorkService` binds `workflows.RecipeCheck` with `RecipeBinding`
   (`host/composition.py`): `ProfileRecipeCheck` over `AgentSessionProfiles`, the profiles of the workspace as the
@@ -241,8 +244,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   take (the efforts of the agent provider whose id, or whose mapped profile, is the profile's or its program's); a
   prompt over 10,000 characters. A profile kept from before is checked for its existence only: who may start it is
   checked again at each run's start. Profiles that cannot be read are `ProfilesUnavailable` (`WorkUnavailable`, 503).
-  `runs.OfferedModels` is `ProfileOfferedModels` on the same profiles (the profile's model when the workspace offers
-  it, else none). The work service never reads an offer itself: the `agent_session` service asks the `OfferCheck`
+  `ProfileOfferedModels` (`RecipeBinding.offered_models()`) is the adapter of `runs.OfferedModels` on the same
+  profiles (the profile's model when the workspace offers it, else none); no consumer is composed with it yet. The
+  work service never reads an offer itself: the `agent_session` service asks the `OfferCheck`
   that Nexus registers at its start. Without the `agent_session` service, `InMemoryRecipeCheck` accepts the agent
   providers and the profiles of the map. Standard is seeded with the profile the map gives `claude`
   (`SeedData.agent`).
@@ -300,6 +304,7 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
 | `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
 | The sandbox of a run's agent session (`SessionStart.branch`, `base`, `new_branch`, `setup`; `SessionStarted.base`) | `AgentSessionRuns` starts the session without them: no task branch, no base recorded | Landing: the task's sandbox and branch on the `source_control` adapters |
+| `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
@@ -711,6 +716,7 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
 | `runs.TaskIssues` | The issue sources |
 | `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
+| `runs.OfferedModels` | `ProfileOfferedModels` exists (`RecipeBinding.offered_models()`); no consumer is composed with it yet |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |
