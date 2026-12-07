@@ -46,6 +46,7 @@ OPERATIONS = {
         "collection_spec",
         "namespaces",
         "put",
+        "put_batch",
         "get",
         "delete",
         "find",

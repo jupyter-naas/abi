@@ -13,26 +13,34 @@ create-only: two writers never store the same ``seq``. A writer only picks n + 1
 after event n is stored, so readers paging by ``seq`` never miss an event stored
 late, and an actor's events are numbered 1..n without gaps.
 
-A batch (``record_many``) keeps these rules: each actor's events are stored
-one at a time, in the batch's order, each create-only at the next free ``seq``
-and only once the one before it is stored (another writer's events may fall
-in between). The actor document is moved once per actor and batch, after its
-last event, so it lags by up to the batch's size meanwhile.
+A batch (``record_many``, and ``record``, a batch of one) is one
+``put_batch``: one call to the Document Service (one NATS request when it is
+remote) and one transaction. It creates each actor's events at the actor's
+next seqs, in the batch's order (actors in sorted order), then moves each
+actor document's ``newest_seq`` to the last of them by compare-and-set on its
+version (create-only for a new actor). Everything is committed together or
+not at all: readers see an actor's events of a batch at once, and the actor
+document never lags behind what a batch stored. A batch larger than one
+``put_batch`` (``MAX_BATCH_WRITES`` writes, about ``MAX_BATCH_BYTES``) is
+stored in several, one after the other.
 
-The newest ``seq`` is read by key, never by scanning ``events``. After storing
-event n (the last of its batch), the writer moves the actor document's
-``newest_seq`` to n by compare-and-set on its version, never backwards. The
-actor document can lag (another writer stored events and has not moved it
-yet, or stopped in between): on a conflict, the writer reads the actor
-document again and probes ``events/<actor>#<n + 1>``, ``#<n + 2>``... by key
-up to the first free ``seq``. An actor document written before ``newest_seq``
-existed is read by the former query once, then holds the field.
+The newest ``seq`` and the actor document's version are kept in memory per
+actor and read by key otherwise, never by scanning ``events``. When the
+transaction conflicts (another writer stored an event or moved an actor
+document first), nothing of it is stored: the writer reads each actor
+document of the batch again, probes ``events/<actor>#<n + 1>``,
+``#<n + 2>``... by key up to the first free ``seq`` (an engine of an earlier
+version stores events before moving the actor document, which can lag), and
+tries again. An actor document written before ``newest_seq`` existed is read
+by the former query once; the batch then stores the field.
 """
 
 from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
@@ -42,14 +50,22 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityLogQuery,
     IActivityLogAdapter,
 )
+from naas_abi_core.services.document.adapters.secondary.document_codec import (
+    dumps,
+    encode,
+)
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_BATCH_WRITES,
     MAX_PAGE_SIZE,
     CollectionSpec,
     DocumentNotFound,
+    DocumentWrite,
     FieldSpec,
     Predicate,
     Value,
     VersionConflict,
+    validate_data,
+    validate_name,
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.iam.enforcement import own_storage
@@ -60,6 +76,18 @@ ACTORS = "actors"
 NEWEST_SEQ = "newest_seq"  # in the actor document
 MAX_ATTEMPTS = 20
 REMEMBERED_ACTORS = 10_000  # newest seq kept in memory per actor
+# The events of one ``put_batch``, by their stored JSON: well within the NATS
+# broker's limit (8 MiB) once encoded, without RPC overflow.
+MAX_BATCH_BYTES = 1024 * 1024
+EVENTS_SPEC = CollectionSpec(
+    name=EVENTS,
+    fields=(
+        FieldSpec(name="actor_id", type="string", indexed=True),
+        FieldSpec(name="seq", type="int", indexed=True),
+        FieldSpec(name="event_type", type="string", indexed=True),
+        FieldSpec(name="timestamp", type="datetime", indexed=True),
+    ),
+)
 
 
 def _event_id(actor_id: str, seq: int) -> str:
@@ -79,6 +107,35 @@ def _event_data(event: ActivityEvent) -> dict[str, Value]:
         "correlation_id": event.correlation_id,
         "attributes": event.attributes,
     }
+
+
+# One ``put_batch``: per actor, in actor order, its events' data in order.
+Chunk = dict[str, list[dict[str, Value]]]
+
+
+def _chunks(by_actor: dict[str, list[dict[str, Value]]]) -> Iterator[Chunk]:
+    """The batch cut into ``put_batch`` calls of at most ``MAX_BATCH_WRITES``
+    writes (each actor's events and its actor document) and about
+    ``MAX_BATCH_BYTES``. Actors in sorted order, so that two writers lock
+    rows in the same order; an actor's events stay in order, split across
+    consecutive chunks when they do not fit in one."""
+    chunk: Chunk = {}
+    writes = size = 0
+    for actor_id in sorted(by_actor):
+        for data in by_actor[actor_id]:
+            weight = len(dumps(encode(data)))
+            extra = 1 if actor_id in chunk else 2  # a new actor: its document too
+            if chunk and (
+                writes + extra > MAX_BATCH_WRITES or size + weight > MAX_BATCH_BYTES
+            ):
+                yield chunk
+                chunk, writes, size = {}, 0, 0
+                extra = 2
+            chunk.setdefault(actor_id, []).append(data)
+            writes += extra
+            size += weight
+    if chunk:
+        yield chunk
 
 
 class ActivityLogDocumentAdapter(IActivityLogAdapter):
@@ -109,17 +166,7 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
                 "The activity log's document adapter is not wired to a Document Service"
             )
         if not self._ensured:
-            documents.ensure_collection(
-                CollectionSpec(
-                    name=EVENTS,
-                    fields=(
-                        FieldSpec(name="actor_id", type="string", indexed=True),
-                        FieldSpec(name="seq", type="int", indexed=True),
-                        FieldSpec(name="event_type", type="string", indexed=True),
-                        FieldSpec(name="timestamp", type="datetime", indexed=True),
-                    ),
-                )
-            )
+            documents.ensure_collection(EVENTS_SPEC)
             documents.ensure_collection(CollectionSpec(name=ACTORS))
             self._ensured = True
         return documents
@@ -127,6 +174,16 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
     def _lock_for(self, actor_id: str) -> threading.Lock:
         with self._registry:
             return self._locks.setdefault(actor_id, threading.Lock())
+
+    @contextmanager
+    def _locked(self, actors: list[str]) -> Iterator[None]:
+        """This engine's locks of ``actors``, taken in sorted order: its own
+        batches never conflict with each other, nor wait on each other in a
+        cycle."""
+        with ExitStack() as stack:
+            for actor_id in sorted(actors):
+                stack.enter_context(self._lock_for(actor_id))
+            yield
 
     def _stored_newest(self, documents: DocumentService, actor_id: str) -> int:
         """The former query, for actor documents written before ``newest_seq``:
@@ -140,74 +197,29 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
         return int(newest[0].data["seq"]) if newest else 0  # type: ignore[arg-type]
 
     def _read_actor(self, documents: DocumentService, actor_id: str) -> tuple[int, int]:
-        """The actor document's ``newest_seq`` and version, read by key; the
-        document is created if missing and given the field if it lacks it."""
-        for _ in range(MAX_ATTEMPTS):
-            try:
-                document = documents.get(ACTORS, actor_id)
-            except DocumentNotFound:
-                try:
-                    created = documents.put(
-                        ACTORS,
-                        actor_id,
-                        {"actor_id": actor_id, NEWEST_SEQ: 0},
-                        if_version=0,
-                    )
-                except VersionConflict:
-                    continue  # created meanwhile, by this engine or another
-                return 0, created.version
-            stored = document.data.get(NEWEST_SEQ)
-            if type(stored) is int:
-                return stored, document.version
-            # Written before ``newest_seq``: query once, then store the field.
-            newest = self._stored_newest(documents, actor_id)
-            try:
-                updated = documents.put(
-                    ACTORS,
-                    actor_id,
-                    {**document.data, NEWEST_SEQ: newest},
-                    if_version=document.version,
-                )
-            except VersionConflict:
-                continue  # another writer stored it first: read theirs
-            return newest, updated.version
-        raise RuntimeError(
-            f"Could not read the activity log's actor {actor_id!r}: "
-            f"{MAX_ATTEMPTS} concurrent writes in a row"
-        )
+        """The actor document's ``newest_seq`` and version, read by key; ``(0,
+        0)`` for an actor without one (the batch creates it). A document
+        written before ``newest_seq`` is given it by the next batch."""
+        try:
+            document = documents.get(ACTORS, actor_id)
+        except DocumentNotFound:
+            return 0, 0
+        stored = document.data.get(NEWEST_SEQ)
+        if type(stored) is int:
+            return stored, document.version
+        return self._stored_newest(documents, actor_id), document.version
 
     def _catch_up(
-        self, documents: DocumentService, actor_id: str, taken: int
+        self, documents: DocumentService, actor_id: str, known: int
     ) -> tuple[int, int]:
-        """After event ``taken`` turned out stored by another writer: the newest
-        stored seq, from the actor document then by key past it."""
+        """After a conflict: the newest stored seq (at least ``known``, a seq
+        known stored), from the actor document then by key past it, and the
+        actor document's version."""
         stored, version = self._read_actor(documents, actor_id)
-        newest = max(stored, taken)
+        newest = max(stored, known)
         while documents.exists(EVENTS, _event_id(actor_id, newest + 1)):
             newest += 1
         return newest, version
-
-    def _advance(
-        self, documents: DocumentService, actor_id: str, version: int, seq: int
-    ) -> tuple[int, int]:
-        """Move the actor document's ``newest_seq`` to the stored ``seq`` by
-        compare-and-set, never backwards. Gives up after ``MAX_ATTEMPTS``: a
-        lagging actor document is caught up by key on the next conflict."""
-        for _ in range(MAX_ATTEMPTS):
-            try:
-                updated = documents.put(
-                    ACTORS,
-                    actor_id,
-                    {"actor_id": actor_id, NEWEST_SEQ: seq},
-                    if_version=version,
-                )
-            except VersionConflict:
-                stored, version = self._read_actor(documents, actor_id)
-                if stored >= seq:  # another writer is ahead
-                    return stored, version
-                continue
-            return seq, updated.version
-        return seq, version
 
     def _remember(self, actor_id: str, state: tuple[int, int]) -> None:
         with self._registry:
@@ -216,71 +228,95 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
             while len(self._newest) > REMEMBERED_ACTORS:
                 self._newest.popitem(last=False)
 
+    def _known(self, documents: DocumentService, actor_id: str) -> tuple[int, int]:
+        with self._registry:
+            state = self._newest.get(actor_id)
+        return state or self._read_actor(documents, actor_id)
+
     def record(self, event: ActivityEvent) -> None:
         self.record_many([event])
 
     def record_many(self, events: list[ActivityEvent]) -> None:
-        """Each actor's events of the batch stored in order, then its actor
-        document moved once. An event the store refuses (``ValueError``) keeps
-        no other out; the first error is raised once every actor is done."""
+        """The batch in one ``put_batch`` (more past its limits): each actor's
+        events at its next seqs, in order, and its actor document moved once.
+        An event the store would refuse (``ValueError``) keeps no other out;
+        the first error is raised once the others are stored."""
         documents = self._store()
-        by_actor: dict[str, list[ActivityEvent]] = {}
-        for event in events:
-            by_actor.setdefault(event.actor_id, []).append(event)
+        by_actor: dict[str, list[dict[str, Value]]] = {}
         error: Exception | None = None
-        for actor_id, batch in by_actor.items():
+        for event in events:
+            data = _event_data(event)
             try:
-                self._record_batch(documents, actor_id, batch)
-            except Exception as exc:  # noqa: BLE001 - the other actors still record
+                # What the Document Service checks: the ids, then the values
+                # against the collection's declared types.
+                validate_name(event.actor_id)
+                validate_data({**data, "seq": 0}, EVENTS_SPEC)
+            except ValueError as exc:
+                error = error or exc
+                continue
+            by_actor.setdefault(event.actor_id, []).append(data)
+        for chunk in _chunks(by_actor):
+            try:
+                self._record_chunk(documents, chunk)
+            except Exception as exc:  # noqa: BLE001 - the next chunks still record
                 error = error or exc
         if error is not None:
             raise error
 
-    def _record_batch(
-        self, documents: DocumentService, actor_id: str, events: list[ActivityEvent]
-    ) -> None:
-        """Store ``events`` as the actor's next seqs, one at a time: each
-        create-only, and only once the one before it is stored, so readers
-        paging by ``seq`` never miss one. Then move ``newest_seq`` once, to the
-        last seq this batch stored."""
-        with self._lock_for(actor_id):
-            with self._registry:
-                state = self._newest.get(actor_id)
-            newest, version = state or self._read_actor(documents, actor_id)
-            taken: int | None = None  # the newest seq this batch stored
-            refused: ValueError | None = None
-            try:
-                for event in events:
-                    data = _event_data(event)
-                    for _ in range(MAX_ATTEMPTS):
-                        seq = newest + 1
-                        try:
-                            documents.put(
+    def _record_chunk(self, documents: DocumentService, chunk: Chunk) -> None:
+        """One transaction: each actor's events create-only at its next seqs,
+        then each actor document by compare-and-set. On a conflict, nothing
+        is stored: catch up by key and try again."""
+        actors = list(chunk)
+        with self._locked(actors):
+            states = {actor_id: self._known(documents, actor_id) for actor_id in actors}
+            for _ in range(MAX_ATTEMPTS):
+                writes: list[DocumentWrite] = []
+                moved: list[DocumentWrite] = []  # the actor documents, after
+                newest_of: list[int] = []  # each one's new newest seq
+                for actor_id, batch in chunk.items():
+                    newest, version = states[actor_id]
+                    for data in batch:
+                        newest += 1
+                        writes.append(
+                            DocumentWrite(
                                 EVENTS,
-                                _event_id(actor_id, seq),
-                                {**data, "seq": seq},
+                                _event_id(actor_id, newest),
+                                {**data, "seq": newest},
                                 if_version=0,
                             )
-                        except VersionConflict:  # another engine recorded first
-                            newest, version = self._catch_up(documents, actor_id, seq)
-                            continue
-                        except ValueError as exc:  # a value the store refuses
-                            refused = refused or exc
-                            break
-                        newest = taken = seq
-                        break
-                    else:
-                        raise RuntimeError(
-                            f"Could not record an activity event for {actor_id!r}: "
-                            f"{MAX_ATTEMPTS} concurrent writes in a row"
                         )
-            finally:
-                if taken is not None:
-                    self._remember(
-                        actor_id, self._advance(documents, actor_id, version, taken)
+                    newest_of.append(newest)
+                    moved.append(
+                        DocumentWrite(
+                            ACTORS,
+                            actor_id,
+                            {"actor_id": actor_id, NEWEST_SEQ: newest},
+                            if_version=version,
+                        )
                     )
-            if refused is not None:
-                raise refused
+                # The events first (one INSERT on the SQL stores), then the
+                # actor documents: every writer touches rows in this order.
+                writes.extend(moved)
+                try:
+                    versions = documents.put_batch(writes)
+                except VersionConflict:  # another writer first: nothing stored
+                    states = {
+                        actor_id: self._catch_up(
+                            documents, actor_id, states[actor_id][0]
+                        )
+                        for actor_id in actors
+                    }
+                    continue
+                for write, newest, version in zip(
+                    moved, newest_of, versions[-len(moved) :], strict=True
+                ):
+                    self._remember(write.id, (newest, version))
+                return
+            raise RuntimeError(
+                f"Could not record activity events for {len(actors)} actors: "
+                f"{MAX_ATTEMPTS} concurrent writes in a row"
+            )
 
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None

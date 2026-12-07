@@ -260,3 +260,62 @@ def test_a_batch_over_nats_is_authorized_as_its_caller(h, log):
             facade.adapter.close()
             server.stop()
     assert stored(log) == {bob.id: [0, 1], carol.id: [1]}
+
+
+# -- on the Document Service (#1847) --------------------------------------------
+
+
+def test_on_documents_a_batch_is_stored_as_the_engine_in_one_put_batch(
+    h, tmp_path, monkeypatch
+):
+    """The log's documents are its own storage, sealed to the engine: a batch
+    recorded by ``api`` is authorized on the activity log (Record per actor),
+    then stored as the engine in one ``put_batch``, whose Put on each document
+    is one IAM filter, not one decision per event. No one else writes there."""
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogDocumentAdapter import (
+        NAMESPACE,
+        ActivityLogDocumentAdapter,
+    )
+    from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (
+        DocumentSecondaryAdapterSQLite,
+    )
+    from naas_abi_core.services.document.DocumentPort import (
+        DocumentNotFound,
+        DocumentWrite,
+    )
+    from naas_abi_core.services.document.DocumentService import DocumentService
+
+    root = DocumentService._for_engine(
+        DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    )
+    root.set_services(IEngine.Services(iam=h.iam))
+    log = wire(ActivityLogService(ActivityLogDocumentAdapter()), h.iam, document=root)
+    bob, carol = h.user("bob"), h.user("carol")
+    with as_service_account("api"):
+        log.record_many(events_of(bob.id, carol.id))  # both actors known
+    puts: list[str] = []
+    batches: list[int] = []
+    require, filter_ = h.iam.require, h.iam.filter
+
+    def counting_require(action, resource, **kwargs):
+        puts.append(action)
+        return require(action, resource, **kwargs)
+
+    def counting_filter(action, resources, *args, **kwargs):
+        batches.append(len(list(resources)))
+        return filter_(action, resources, *args, **kwargs)
+
+    monkeypatch.setattr(h.iam, "require", counting_require)
+    monkeypatch.setattr(h.iam, "filter", counting_filter)
+    with as_service_account("api"):
+        log.record_many(events_of(bob.id, carol.id, bob.id, carol.id, bob.id))
+    monkeypatch.undo()
+
+    assert [a for a in puts if a.startswith("document:")] == []
+    assert len(batches) <= 1
+    assert stored(log) == {bob.id: [0, 0, 2, 4], carol.id: [1, 1, 3]}
+    with h.as_(bob), pytest.raises(DocumentNotFound):
+        root.for_namespace(NAMESPACE).put_batch(
+            [DocumentWrite("events", f"{bob.id}#x", {"actor_id": bob.id})]
+        )
