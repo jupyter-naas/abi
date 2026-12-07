@@ -10,6 +10,7 @@ import threading
 import time
 import unicodedata
 import uuid
+import weakref
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import replace
@@ -665,6 +666,7 @@ def _invalidate_graph_cache(graph_uri: str) -> None:
 
 
 def _advance_graph(graph: str | None) -> None:
+    _CATALOG.drop()
     if graph is None:
         return
     with _GRAPH_GENERATIONS_LOCK:
@@ -672,6 +674,7 @@ def _advance_graph(graph: str | None) -> None:
 
 
 def _advance_scope(namespace: str | None) -> None:
+    _CATALOG.drop()
     if namespace is None:
         return
     with _GRAPH_GENERATIONS_LOCK:
@@ -680,9 +683,133 @@ def _advance_scope(namespace: str | None) -> None:
 
 def _advance_wipe(_key: str | None = None) -> None:
     global _GRAPH_CACHE_GENERATION
+    _CATALOG.drop()
     with _GRAPH_GENERATIONS_LOCK:
         _GRAPH_CACHE_GENERATION += 1
         _GRAPH_SCOPE_GENERATIONS.clear()
+
+
+# How long this process keeps Nexus's graph catalog when nothing drops it: the bound
+# on a change no invalidation reaches (the engine's own pipeline writing graph/nexus,
+# a broadcast lost while the bus restarts).
+CATALOG_TTL_SECONDS = 30.0
+
+
+class _CatalogCache:
+    """Nexus's graph catalog (the ``KnowledgeGraph`` rows of ``graph/nexus``), kept in
+    this API process per catalog store (#1849). Broadcast treatment (ADR
+    ``20261204_nexus_multi_process_state``, row 14a).
+
+    The rows are the same for every caller: the catalog is read as ``api`` for no user
+    (``NexusCatalogStore``), from the unscoped store, so no workspace's view enters
+    them. Each caller's view (``GraphService.list_graphs``) is applied to them on every
+    call. They are a tuple of frozen ``GraphInfoData``: a caller cannot change them.
+
+    Dropped by every change of the graph generations (``_advance_graph``,
+    ``_advance_scope``, ``_advance_wipe``): a write to any graph, a workspace's cache
+    reset and a full wipe, in this process or heard from another (``graph.*``
+    channels); otherwise kept ``CATALOG_TTL_SECONDS``. Concurrent misses share one
+    read (single flight); a read that overlaps a drop is returned to its callers but
+    not kept, and a failed one is not kept.
+    """
+
+    def __init__(self, ttl_seconds: float, clock: Callable[[], float] = time.monotonic) -> None:
+        self._ttl_seconds = ttl_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._rows: weakref.WeakKeyDictionary[Any, tuple[int, float, tuple[GraphInfoData, ...]]]
+        self._rows = weakref.WeakKeyDictionary()
+        # id(store) -> (generation, store, the read in flight)
+        self._reading: dict[int, tuple[int, Any, Future[tuple[GraphInfoData, ...]]]] = {}
+
+    def drop(self) -> None:
+        with self._lock:
+            self._generation += 1
+            self._rows.clear()
+
+    def rows(
+        self, store: Any, read: Callable[[Any], tuple[GraphInfoData, ...]]
+    ) -> tuple[GraphInfoData, ...]:
+        try:
+            weakref.ref(store)
+            hash(store)
+        except TypeError:  # a store that cannot be a key is read every time
+            return read(store)
+        with self._lock:
+            kept = self._rows.get(store)
+            if kept is not None and kept[0] == self._generation and self._clock() < kept[1]:
+                return kept[2]
+            generation = self._generation
+            flight = self._reading.get(id(store))
+            leading = flight is None or flight[0] != generation or flight[1] is not store
+            if leading:
+                future: Future[tuple[GraphInfoData, ...]] = Future()
+                self._reading[id(store)] = (generation, store, future)
+            else:
+                assert flight is not None
+                future = flight[2]
+        if not leading:
+            return future.result()
+        try:
+            found = tuple(read(store))
+        except BaseException as exc:
+            self._landed(store, future)
+            future.set_exception(exc)
+            raise
+        expires = self._clock() + self._ttl_seconds
+        self._landed(store, future)
+        with self._lock:
+            if self._generation == generation:
+                self._rows[store] = (generation, expires, found)
+        future.set_result(found)
+        return found
+
+    def _landed(self, store: Any, future: Future[tuple[GraphInfoData, ...]]) -> None:
+        with self._lock:
+            flight = self._reading.get(id(store))
+            if flight is not None and flight[2] is future:
+                del self._reading[id(store)]
+
+
+_CATALOG = _CatalogCache(CATALOG_TTL_SECONDS)
+
+
+def _read_catalog(store: Any) -> tuple[GraphInfoData, ...]:
+    """Every ``KnowledgeGraph`` of Nexus's catalog, one per row (label, role), as ``api``."""
+    query = f"""
+    PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+    PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+    PREFIX nexus: <http://ontology.naas.ai/nexus/>
+    SELECT DISTINCT ?uri ?label ?role_label
+    WHERE {{
+        GRAPH <{NEXUS_GRAPH_URI}> {{
+            ?uri rdf:type <{KnowledgeGraph._class_uri}> .
+            OPTIONAL {{ ?uri rdfs:label ?label . }}
+            OPTIONAL {{
+                ?uri nexus:hasKnowledgeGraphRole ?role_uri .
+                ?role_uri rdfs:label ?role_label .
+            }}
+        }}
+    }}
+    """
+    rows: list[GraphInfoData] = []
+    for row in NexusCatalogStore(store).query(query):
+        assert isinstance(row, ResultRow)
+        graph_uri = str(row.uri)
+        graph_id = graph_uri.split("/")[-1]
+        rows.append(
+            GraphInfoData(
+                id=graph_id,
+                uri=graph_uri,
+                label=str(row.label) if row.label else graph_id,
+                role_label=(
+                    str(row.role_label).strip().lower() if row.role_label is not None else "unknown"
+                )
+                or "unknown",
+            )
+        )
+    return tuple(rows)
 
 
 # What another API process wrote, reset or wiped moves this process's keys too: the
@@ -2264,42 +2391,13 @@ class GraphService:
         ]
 
     def _list_graphs_sync(self) -> list[GraphPackData]:
-        store = self._get_nexus_store()
-        query = f"""
-        PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
-        PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-        PREFIX nexus: <http://ontology.naas.ai/nexus/>
-        SELECT DISTINCT ?uri ?label ?role_label
-        WHERE {{
-            GRAPH <{NEXUS_GRAPH_URI}> {{
-                ?uri rdf:type <{KnowledgeGraph._class_uri}> .
-                OPTIONAL {{ ?uri rdfs:label ?label . }}
-                OPTIONAL {{
-                    ?uri nexus:hasKnowledgeGraphRole ?role_uri .
-                    ?role_uri rdfs:label ?role_label .
-                }}
-            }}
-        }}
-        """
+        """The packs before the caller's filter: Nexus's catalog (kept in this process,
+        ``_CATALOG``) and the graphs of the caller's view it does not list."""
         role_graphs: dict[str, list[GraphInfoData]] = {}
         seen_uris: set[str] = set()
-        for row in store.query(query):
-            assert isinstance(row, ResultRow)
-            graph_uri = str(row.uri)
-            graph_id = graph_uri.split("/")[-1]
-            graph_label = str(row.label) if row.label else graph_id
-            role_label = (
-                str(row.role_label).strip().lower() if row.role_label is not None else "unknown"
-            ) or "unknown"
-            seen_uris.add(graph_uri)
-            role_graphs.setdefault(role_label, []).append(
-                GraphInfoData(
-                    id=graph_id,
-                    uri=graph_uri,
-                    label=graph_label,
-                    role_label=role_label,
-                )
-            )
+        for graph in _CATALOG.rows(self._get_catalog_store(), _read_catalog):
+            seen_uris.add(graph.uri)
+            role_graphs.setdefault(graph.role_label, []).append(graph)
 
         # Policy grants (and owned graphs) that are not yet in the Nexus catalog.
         # Do not call store.list_graphs(): that enumerates every named graph and
@@ -2367,16 +2465,21 @@ class GraphService:
         ):
             store.create_graph(new_graph_uri)
         normalized_role = _normalize_role_label(role_label)
-        knowledge_graph_role = _get_or_create_knowledge_graph_role(nexus, normalized_role)
-        new_graph = KnowledgeGraph(
-            _uri=new_graph_uri,
-            label=graph_label,
-            creator=user_id,
-            has_knowledge_graph_role=[knowledge_graph_role],
-        )
-        if description:
-            new_graph.description = _slugify(description)
-        nexus.insert(new_graph.rdf(), graph_name=NEXUS_GRAPH_URI)
+        try:
+            knowledge_graph_role = _get_or_create_knowledge_graph_role(nexus, normalized_role)
+            new_graph = KnowledgeGraph(
+                _uri=new_graph_uri,
+                label=graph_label,
+                creator=user_id,
+                has_knowledge_graph_role=[knowledge_graph_role],
+            )
+            if description:
+                new_graph.description = _slugify(description)
+            nexus.insert(new_graph.rdf(), graph_name=NEXUS_GRAPH_URI)
+        finally:
+            # The catalog lists it (``_CATALOG``), here and in the other processes;
+            # also when the insert failed late (a timeout may hide a completed write).
+            _invalidate_graph_cache(str(new_graph_uri))
         return GraphInfoData(
             id=graph_id,
             uri=str(new_graph_uri),
@@ -2512,22 +2615,26 @@ class GraphService:
         for row in nexus.query(current_query):
             assert isinstance(row, ResultRow)
             to_remove.add((uri, row.p, row.o))
-        if len(to_remove) > 0:
-            nexus.remove(to_remove, graph_name=NEXUS_GRAPH_URI)
-
-        knowledge_graph_role = _get_or_create_knowledge_graph_role(nexus, normalized_role)
-        to_add = Graph()
-        # Ensure the graph is registered as a KnowledgeGraph (idempotent for already-typed
-        # graphs; upgrades stray store-only graphs so list_graphs shows the chosen role).
-        to_add.add((uri, RDF.type, URIRef(KnowledgeGraph._class_uri)))
-        to_add.add((uri, RDF.type, OWL.NamedIndividual))
-        to_add.add((uri, RDFS.label, Literal(graph_label)))
         clean_description = (description or "").strip()
-        if clean_description:
-            to_add.add((uri, description_uri, Literal(clean_description)))
-        to_add.add((uri, role_link_uri, URIRef(str(knowledge_graph_role._uri))))
-        nexus.insert(to_add, graph_name=NEXUS_GRAPH_URI)
-        _invalidate_graph_cache(graph_uri)
+        try:
+            if len(to_remove) > 0:
+                nexus.remove(to_remove, graph_name=NEXUS_GRAPH_URI)
+
+            knowledge_graph_role = _get_or_create_knowledge_graph_role(nexus, normalized_role)
+            to_add = Graph()
+            # Ensure the graph is registered as a KnowledgeGraph (idempotent for
+            # already-typed graphs; upgrades stray store-only graphs so list_graphs
+            # shows the chosen role).
+            to_add.add((uri, RDF.type, URIRef(KnowledgeGraph._class_uri)))
+            to_add.add((uri, RDF.type, OWL.NamedIndividual))
+            to_add.add((uri, RDFS.label, Literal(graph_label)))
+            if clean_description:
+                to_add.add((uri, description_uri, Literal(clean_description)))
+            to_add.add((uri, role_link_uri, URIRef(str(knowledge_graph_role._uri))))
+            nexus.insert(to_add, graph_name=NEXUS_GRAPH_URI)
+        finally:
+            # Also when the remove landed and the insert did not.
+            _invalidate_graph_cache(graph_uri)
 
         return GraphDetailData(
             id=graph_uri.split("/")[-1],
@@ -2585,13 +2692,15 @@ class GraphService:
             raise GraphProtectedError("Schema or Nexus graph cannot be deleted.")
         # The kernel drops the graph and its placement; what Nexus kept about it goes too.
         await asyncio.to_thread(self._get_catalog_store().drop_graph, uri)
-        await asyncio.to_thread(
-            self._remove_subject_and_object_triples,
-            self._get_nexus_store(),
-            uri,
-            NEXUS_GRAPH_URI,
-        )
-        _invalidate_graph_cache(graph_uri)
+        try:
+            await asyncio.to_thread(
+                self._remove_subject_and_object_triples,
+                self._get_nexus_store(),
+                uri,
+                NEXUS_GRAPH_URI,
+            )
+        finally:
+            _invalidate_graph_cache(graph_uri)
 
     @workspace_graph_operation(write=True)
     async def create_individual(
