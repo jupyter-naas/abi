@@ -1313,7 +1313,7 @@ class WorkspaceActivityModel(Base):
     # created, updated, deleted, run, paused, resumed
     action = Column(String(32), nullable=False)
     # graph, ontology, dataset, slides, documents, sheets, task, file, app, orchestration,
-    # work_project, work_task, work_workflow
+    # work_project, work_task, work_workflow, work_schedule
     resource_type = Column(String(32), nullable=False)
     resource_id = Column(String(1024), nullable=False)
     summary = Column(String(500), nullable=False, default="")
