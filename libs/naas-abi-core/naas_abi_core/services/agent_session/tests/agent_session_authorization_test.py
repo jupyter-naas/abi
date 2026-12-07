@@ -26,9 +26,11 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSeconda
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
+    NotTakenOverError,
     Session,
     SessionNotFoundError,
     SessionState,
+    TakeoverUnsupportedError,
 )
 from naas_abi_core.services.agent_session.tests.nats_support import (
     RemoteService,
@@ -36,6 +38,8 @@ from naas_abi_core.services.agent_session.tests.nats_support import (
     workspace_container,
 )
 from naas_abi_core.services.agent_session.tests.support import (
+    FAKE,
+    FAKE_TUI,
     build,
     wait_state,
 )
@@ -188,6 +192,29 @@ class TestCancel(AgentSessionContract):
         return service.cancel(self.session)
 
 
+class TestTakeOver(AgentSessionContract):
+    """``TakeOver`` guards the takeover, the give-back and the terminal: a
+    write of the caller's own session. The stored session's profile has no
+    TUI and no agent runs: a caller past the check gets the service's own
+    refusal, not IAM's."""
+
+    ACTION = "agent_session:TakeOver"
+
+    def prepare(self, owner):
+        self.session = self.stored(owner, self.who)
+
+    def resource(self, owner):
+        return f"abi:agent_session:session/{self.who}/{self.session}"
+
+    def call(self, service):
+        with pytest.raises(TakeoverUnsupportedError):
+            service.take_over(self.session)
+        with pytest.raises(NotTakenOverError):
+            service.give_back(self.session)
+        with pytest.raises(NotTakenOverError):
+            service.attach_terminal(self.session, cols=80, rows=24)
+
+
 # -- ownership, placement, the admin view -----------------------------------------------
 
 
@@ -236,6 +263,9 @@ def test_another_user_gets_not_found_and_the_owner_acts(world):
             lambda: service.cancel(session.id),
             lambda: service.resume(session.id),
             lambda: service.close(session.id),
+            lambda: service.take_over(session.id),
+            lambda: service.give_back(session.id),
+            lambda: service.attach_terminal(session.id, cols=80, rows=24),
         ):
             with pytest.raises(SessionNotFoundError):
                 call()
@@ -270,6 +300,9 @@ def test_a_platform_admin_lists_every_session_and_reads_it_only(world):
             lambda: service.resume(session.id),
             lambda: service.close(session.id),
             lambda: service.answer(session.id, "r", Answer(option_id="allow")),
+            lambda: service.take_over(session.id),
+            lambda: service.give_back(session.id),
+            lambda: service.attach_terminal(session.id, cols=80, rows=24),
         ):
             with pytest.raises(PermissionDeniedError):
                 call()
@@ -358,6 +391,9 @@ def test_over_nats_another_user_gets_not_found_and_the_owner_acts(remote_world):
             lambda: client.cancel(session.id),
             lambda: client.resume(session.id),
             lambda: client.close(session.id),
+            lambda: client.take_over(session.id),
+            lambda: client.give_back(session.id),
+            lambda: client.attach_terminal(session.id, cols=80, rows=24),
         ):
             with pytest.raises(SessionNotFoundError):
                 call()
@@ -396,3 +432,116 @@ def test_over_nats_a_delegated_token_acts_for_its_user_only(remote_world):
         with pytest.raises(SessionNotFoundError):
             module.get(mine.id)
         assert module.list().items == []
+
+
+# -- terminal takeover: only the owner holds a terminal ------------------------------
+
+
+def _with_a_tui(service, h, owner):
+    """A session of ``owner`` with a TUI, its first turn ended."""
+    with h.as_(actor="api", on_behalf_of=owner):
+        session = service.start(
+            workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+        )
+    wait_state(service, session.id, "idle")
+    return session
+
+
+def _terminal_world(tmp_path, iam):
+    service = wire(build(tmp_path, profiles=(FAKE, FAKE_TUI)), iam)
+    service.start_runner("engine-1")
+    return service
+
+
+def test_only_the_owner_takes_over_and_holds_a_terminal(tmp_path):
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    service = _terminal_world(tmp_path, iam)
+    try:
+        alice, bob, admin = h.user("alice"), h.user("bob"), h.user("root")
+        _own_sessions(h, alice.id)
+        _own_sessions(h, bob.id)
+        h.attach(PLATFORM_ADMIN, admin.id)
+        session = _with_a_tui(service, h, alice)
+        with h.as_(actor="api", on_behalf_of=alice):
+            assert service.take_over(session.id).state == SessionState.TAKEN_OVER
+        with h.as_(actor="api", on_behalf_of=bob):
+            for call in (
+                lambda: service.attach_terminal(session.id, cols=80, rows=24),
+                lambda: service.give_back(session.id),
+            ):
+                with pytest.raises(SessionNotFoundError):
+                    call()
+        with h.as_(actor="api", on_behalf_of=admin):
+            # It lists and reads the session, lease included; no terminal.
+            listed = service.list_all().items
+            assert [s.lease.holder for s in listed if s.lease] == [alice.id]
+            for call in (
+                lambda: service.attach_terminal(session.id, cols=80, rows=24),
+                lambda: service.give_back(session.id),
+            ):
+                with pytest.raises(PermissionDeniedError):
+                    call()
+        with h.as_(actor="api", on_behalf_of=alice):
+            with service.attach_terminal(session.id, cols=80, rows=24) as tab:
+                assert tab.receive(timeout=10) is not None
+            assert service.give_back(session.id).state == SessionState.IDLE
+    finally:
+        service.stop_runner()
+
+
+def test_over_nats_only_the_owner_takes_over_and_holds_a_terminal(tmp_path):
+    with nats_server() as url:
+        iam = contract_iam()
+        h = IAMHarness(iam)
+        iam._register_catalog(NEXUS)
+        ws = h.register("ws-1")
+        service = _terminal_world(tmp_path, iam)
+        served = Served(service, url)
+        try:
+            client = served.client("api")
+            alice, bob, admin = h.user("alice"), h.user("bob"), h.user("root")
+            _own_sessions(h, alice.id)
+            _own_sessions(h, bob.id)
+            h.attach(PLATFORM_ADMIN, admin.id)
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                session = client.start(
+                    workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+                )
+            wait_state(service, session.id, "idle")
+            with (
+                _in(h, ws, actor="api", on_behalf_of=bob),
+                pytest.raises(SessionNotFoundError),
+            ):
+                client.take_over(session.id)
+            with (
+                _in(h, ws, actor="api", on_behalf_of=admin),
+                pytest.raises(PermissionDeniedError),
+            ):
+                client.take_over(session.id)
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                taken = client.take_over(session.id)
+                assert taken.lease is not None and taken.lease.holder == alice.id
+            for who, refused in (
+                (bob, SessionNotFoundError),
+                (admin, PermissionDeniedError),
+            ):
+                with _in(h, ws, actor="api", on_behalf_of=who):
+                    for call in (
+                        lambda: client.attach_terminal(session.id, cols=80, rows=24),
+                        lambda: client.give_back(session.id),
+                    ):
+                        with pytest.raises(refused):
+                            call()
+            with (
+                _in(h, ws, actor="api", on_behalf_of=alice),
+                client.attach_terminal(session.id, cols=80, rows=24) as tab,
+            ):
+                assert tab.receive(timeout=10) is not None
+                tab.give_back()
+                while not tab.ended:
+                    tab.receive(timeout=10)
+            wait_state(service, session.id, "idle")
+        finally:
+            served.stop()
+            service.stop_runner()

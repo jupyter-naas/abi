@@ -34,6 +34,9 @@ OPERATIONS = frozenset(
         "get",
         "events",
         "stream",
+        "take_over",
+        "give_back",
+        "attach_terminal",
     }
 )
 

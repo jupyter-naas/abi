@@ -86,3 +86,58 @@ def test_a_module_starts_prompts_answers_and_follows_through_the_sdk(tmp_path):
         finally:
             served.stop()
             service.stop_runner()
+
+
+async def _take_over(url: str) -> None:
+    client = ABIClient(url, TEST_TOKENS.token(MODULE))
+    sessions = ServicesProxy(
+        client, ModuleDependencies(services=("agent_session",)), MODULE
+    ).agent_session
+    try:
+        with inside(workspace_container("ws-1")):
+            session = await sessions.start(
+                workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+            )
+        for _ in range(300):
+            if (await sessions.get(session.id)).state == "idle":
+                break
+            await asyncio.sleep(0.05)
+        with inside(workspace_container("ws-1")):
+            views = await sessions.list_profiles(workspace_id="ws-1")
+        profiles = {v.profile.id: v.terminal for v in views}
+        assert profiles == {"fake": False, "fake-tui": True}
+        taken = await sessions.take_over(session.id)
+        assert taken.state == "taken_over" and taken.lease.holder == MODULE
+        async with await sessions.attach_terminal(session.id, cols=100, rows=30) as tab:
+            screen = bytearray()
+            status = await asyncio.wait_for(tab.receive(), 10)
+            assert status.writer is True and status.holder == MODULE
+            while b"> " not in screen:
+                message = await asyncio.wait_for(tab.receive(), 10)
+                if isinstance(message, bytes):
+                    screen.extend(message)
+            assert await tab.send(b"/size\r")
+            while b"30 100" not in screen:
+                screen.extend(await asyncio.wait_for(tab.receive(), 10))
+            await tab.give_back()
+            while not tab.ended:
+                await asyncio.wait_for(tab.receive(), 10)
+            assert (await tab.receive()).reason == "button"
+        back = await sessions.get(session.id)
+        assert back.state == "idle" and back.lease is None
+    finally:
+        await client.close()
+
+
+def test_a_module_takes_a_session_over_through_the_sdk(tmp_path):
+    from naas_abi_core.services.agent_session.tests.support import FAKE, FAKE_TUI
+
+    with nats_server() as url:
+        service = build(tmp_path, profiles=(FAKE, FAKE_TUI))
+        service.start_runner("engine-1")
+        served = Served(service, url)
+        try:
+            asyncio.run(_take_over(url))
+        finally:
+            served.stop()
+            service.stop_runner()

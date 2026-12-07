@@ -34,11 +34,21 @@ container (``workspace_of``), never a request field: a call outside a
 workspace, or a ``workspace_id`` that names another one, is
 ``INVALID_REQUEST``. A spec's fields are checked as a Nexus request's are
 (``spec_from_input``).
+
+**Terminal takeover.** ``take_over`` and ``give_back`` call the service.
+``attach_terminal`` attaches one tab (``AgentSessions.attach_terminal``, as
+the caller: ``TakeOver`` on the session) and bridges it to app.v1 frames
+(``TerminalBridge``): the engine holds the TUI's output on a stream inbox of
+its own connection, which the caller pulls; it pulls the caller's input from
+the caller's stream inbox (``frames_inbox``, checked with
+``is_stream_inbox``). Bytes pass through memory only: never a log line, an
+error text or a span attribute.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -50,6 +60,8 @@ from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 from naas_abi_proto.node import contract as node_contract
 from naas_abi_proto.node.v1 import node_pb2
+from naas_abi_sdk.app_frames import NORMAL, FrameReader, FrameSource, PeerGone
+from naas_abi_sdk.messages import is_stream_inbox
 from nats.micro.request import Request
 
 from naas_abi_core import logger
@@ -88,14 +100,25 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     SERVICE_NAME,
     SERVICE_VERSION,
     SUBJECT_PREFIX,
+    TERMINAL_ENDED,
+    TERMINAL_GIVE_BACK,
+    TERMINAL_RESIZE,
+    TERMINAL_STATUS,
+    TERMINAL_TAKE_KEYBOARD,
     TRANSFER_PREFIX,
+    read_terminal_control,
+    terminal_control,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    TERMINAL_MESSAGE_BYTES,
     AgentSessionError,
     AgentSessions,
     InvalidContentError,
+    ServiceNotRunningError,
     SessionEventStream,
     SessionState,
+    TerminalStatus,
+    TerminalStream,
 )
 from naas_abi_core.services.agent_session.MachinePorts import NodeFacts
 from naas_abi_core.services.agent_session.ProfilePorts import spec_from_input
@@ -127,6 +150,10 @@ FOLLOW_POLL_SECONDS = 0.25
 FOLLOW_QUEUED = 2
 # How long it waits for more events to join a frame.
 FOLLOW_BATCH_SECONDS = 0.01
+# How long an attach waits for its frames to be set up on the NATS loop.
+TERMINAL_SETUP_SECONDS = 10.0
+# How long the end of a tab's output waits for the caller to take it.
+TERMINAL_LINGER_SECONDS = 5.0
 
 
 def _error(exc: BaseException) -> tuple[str, str, bool, int | None] | None:
@@ -268,6 +295,112 @@ def _produce_follow(
                 return
 
 
+def _size(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+class TerminalBridge:
+    """One terminal tab over NATS, on the NATS loop: the tab's output goes to
+    ``source`` (the caller pulls it), the caller's frames (``reader``) go to
+    the tab. Binary frames are terminal bytes; text frames are control
+    messages (``agent_session_nats_contract``). It ends when the tab ends
+    (after its ``ended`` message and the close), when the caller closes its
+    direction or is gone, or at ``stop``; then it detaches the tab."""
+
+    def __init__(
+        self, tab: TerminalStream, source: FrameSource, reader: FrameReader
+    ) -> None:
+        self._tab = tab
+        self._source = source
+        self._reader = reader
+
+    async def run(self) -> None:
+        output = asyncio.create_task(self._output())
+        incoming = asyncio.create_task(self._input())
+        gone = asyncio.create_task(self._source.gone.wait())
+        tasks = {output, incoming, gone}
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            ended = (
+                output.done()
+                and not output.cancelled()
+                and output.exception() is None
+                and output.result()
+            )
+            if ended:
+                # The tab ended: let the caller take the end and the close.
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(
+                        self._source.settled(), TERMINAL_LINGER_SECONDS
+                    )
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._tab.close()
+            await self._reader.stop()
+            await self._source.stop()
+
+    async def _output(self) -> bool:
+        """The tab's messages to the caller. True once the end is sent."""
+        try:
+            while True:
+                message = await self._tab.areceive()
+                if isinstance(message, bytes):
+                    await self._source.send(message)
+                elif isinstance(message, TerminalStatus):
+                    await self._source.send(
+                        terminal_control(
+                            TERMINAL_STATUS,
+                            state=message.state,
+                            writer=message.writer,
+                            holder=message.holder,
+                        ),
+                        text=True,
+                    )
+                elif message is not None:  # TerminalEnded: the last one
+                    await self._source.send(
+                        terminal_control(TERMINAL_ENDED, reason=message.reason),
+                        text=True,
+                    )
+                    self._source.send_close(NORMAL, message.reason)
+                    return True
+        except PeerGone:
+            return False
+
+    async def _input(self) -> None:
+        """The caller's frames to the tab, until it closes its direction."""
+        while True:
+            received = await self._reader.receive()
+            if received.closed:
+                return
+            if not received.text:
+                # Dropped when this tab is not the writer, or the input is full.
+                with contextlib.suppress(InvalidContentError):
+                    self._tab.send(received.data)
+                continue
+            control = read_terminal_control(received.data)
+            if control is None:
+                continue  # not a control message: ignored
+            kind = control["type"]
+            if kind == TERMINAL_RESIZE:
+                cols, rows = _size(control.get("cols")), _size(control.get("rows"))
+                if cols is not None and rows is not None:
+                    with contextlib.suppress(InvalidContentError):
+                        self._tab.resize(cols, rows)
+            elif kind == TERMINAL_TAKE_KEYBOARD:
+                self._tab.take_keyboard()
+            elif kind == TERMINAL_GIVE_BACK:
+                try:
+                    # The caller's give_back (checked again): it waits.
+                    await asyncio.to_thread(self._tab.give_back)
+                except Exception as exc:  # noqa: BLE001 - the tab gets the end
+                    logger.debug(
+                        f"AgentSessionPrimaryAdapterNATS: give back refused: "
+                        f"{type(exc).__name__}"
+                    )
+
+
 class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
     """Serves ``AgentSessions`` (the serving engine's ``AgentSessionService``)."""
 
@@ -356,9 +489,20 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.DeleteProfileResponse,
                 self._delete_profile,
             ),
+            "take_over": (pb.TakeOverRequest, pb.TakeOverResponse, self._take_over),
+            "give_back": (pb.GiveBackRequest, pb.GiveBackResponse, self._give_back),
+            "attach_terminal": (
+                pb.AttachTerminalRequest,
+                pb.AttachTerminalResponse,
+                self._attach_terminal,
+            ),
         }
         self._heartbeats: Any = None
         self._nc: Any = None
+        # The terminal tabs' frames go on the service's own connection.
+        self._frames_nc: Any = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._bridges: set[asyncio.Task] = set()
         assert set(self._calls) == set(OPERATIONS)
 
     async def start(self, nc: nats.NATS) -> None:
@@ -378,6 +522,8 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 handler=partial(self._handle, operation),
             )
         self._service = service
+        self._frames_nc = nc
+        self._loop = asyncio.get_running_loop()
         await self._transfer.start(nc)
         machines = getattr(self._sessions, "machines", None)
         if callable(getattr(machines, "heartbeat", None)):
@@ -398,6 +544,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     async def stop(self) -> None:
         self._draining.set()
+        self._frames_nc = None
+        bridges = list(self._bridges)
+        for task in bridges:
+            task.cancel()
+        await asyncio.gather(*bridges, return_exceptions=True)
         nc, self._nc = self._nc, None
         detach = getattr(self._sessions, "detach_nodes", None)
         if nc is not None and callable(detach):
@@ -683,3 +834,45 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             version=req.version if req.HasField("version") else None,
         )
         return pb.DeleteProfileResponse()
+
+    # -- terminal takeover ---------------------------------------------------------
+
+    def _take_over(self, req: pb.TakeOverRequest) -> pb.TakeOverResponse:
+        session = self._sessions.take_over(req.session_id, cancel_turn=req.cancel_turn)
+        return pb.TakeOverResponse(session=session_to_pb(session))
+
+    def _give_back(self, req: pb.GiveBackRequest) -> pb.GiveBackResponse:
+        return pb.GiveBackResponse(
+            session=session_to_pb(self._sessions.give_back(req.session_id))
+        )
+
+    def _attach_terminal(
+        self, req: pb.AttachTerminalRequest
+    ) -> pb.AttachTerminalResponse:
+        """As the caller: attach a tab, then bridge it on the NATS loop."""
+        if not is_stream_inbox(req.frames_inbox):
+            raise InvalidContentError("frames_inbox must be a stream inbox")
+        loop, nc = self._loop, self._frames_nc
+        if loop is None or nc is None:
+            raise ServiceNotRunningError("This engine does not serve terminals")
+        tab = self._sessions.attach_terminal(
+            req.session_id, cols=req.cols, rows=req.rows
+        )
+        try:
+            inbox = asyncio.run_coroutine_threadsafe(
+                self._bridge(nc, tab, req.frames_inbox), loop
+            ).result(TERMINAL_SETUP_SECONDS)
+        except BaseException:
+            tab.close()
+            raise
+        return pb.AttachTerminalResponse(frames_inbox=inbox, tab_id=tab.id)
+
+    async def _bridge(self, nc: Any, tab: TerminalStream, inbox: str) -> str:
+        source = FrameSource(nc)
+        await source.start()
+        reader = FrameReader(nc, inbox, max_message_bytes=TERMINAL_MESSAGE_BYTES)
+        reader.start()
+        task = asyncio.create_task(TerminalBridge(tab, source, reader).run())
+        self._bridges.add(task)
+        task.add_done_callback(self._bridges.discard)
+        return source.inbox

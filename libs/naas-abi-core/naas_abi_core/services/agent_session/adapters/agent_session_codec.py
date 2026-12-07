@@ -21,6 +21,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionEvent,
     SessionState,
+    TerminalLease,
 )
 from naas_abi_core.services.agent_session.MachinePorts import Machine, MachineState
 from naas_abi_core.services.agent_session.ProfilePorts import (
@@ -70,6 +71,14 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         value = getattr(session, name)
         if value is not None:
             setattr(message, name, value)
+    lease = session.lease
+    if lease is not None:
+        message.lease.holder = lease.holder
+        message.lease.since.FromDatetime(lease.since)
+        if lease.writer is not None:
+            message.lease.writer = lease.writer
+        if lease.browser_at is not None:
+            message.lease.browser_at.FromDatetime(lease.browser_at)
     if session.agent is not None:
         message.agent.CopyFrom(
             pb.AgentInfo(
@@ -95,6 +104,16 @@ def pb_to_session(message: pb.AgentSession) -> Session:
             protocol_version=message.agent.protocol_version,
             load_session=message.agent.load_session,
         )
+    lease = None
+    if message.HasField("lease"):
+        lease = TerminalLease(
+            holder=message.lease.holder,
+            since=message.lease.since.ToDatetime(tzinfo=UTC),
+            writer=_optional(message.lease, "writer"),
+            browser_at=message.lease.browser_at.ToDatetime(tzinfo=UTC)
+            if message.lease.HasField("browser_at")
+            else None,
+        )
     return Session(
         id=message.id,
         owner=message.owner,
@@ -119,6 +138,7 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         environment_id=_optional(message, "environment_id"),
         repository=_optional(message, "repository"),
         branch=_optional(message, "branch"),
+        lease=lease,
     )
 
 
@@ -344,6 +364,7 @@ def view_to_pb(view: ProfileView) -> pb.ProfileView:
         profile=profile_to_pb(view.profile),
         usable=view.usable,
         model_offered=view.model_offered,
+        terminal=view.terminal,
     )
 
 
@@ -352,4 +373,5 @@ def pb_to_view(message: pb.ProfileView) -> ProfileView:
         profile=pb_to_profile(message.profile),
         usable=message.usable,
         model_offered=message.model_offered,
+        terminal=message.terminal,
     )

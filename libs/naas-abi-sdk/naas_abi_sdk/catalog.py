@@ -24,6 +24,9 @@ OPERATIONS = {
         "create_profile",
         "update_profile",
         "delete_profile",
+        "take_over",
+        "give_back",
+        "attach_terminal",
     ],
     "cache": [
         "get",

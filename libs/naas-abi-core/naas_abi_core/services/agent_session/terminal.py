@@ -174,7 +174,7 @@ class TerminalTab(TerminalStream):
                 return None
             try:
                 await asyncio.wait_for(future, wait)
-            except TimeoutError:
+            except TimeoutError:  # not the built-in one before 3.11
                 return None
 
     def send(self, data: bytes) -> bool:

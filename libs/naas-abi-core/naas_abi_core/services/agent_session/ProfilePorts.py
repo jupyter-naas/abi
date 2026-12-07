@@ -355,11 +355,13 @@ class AgentProfile:
 @dataclass(frozen=True)
 class ProfileView:
     """A profile as a caller lists it: ``usable`` (the caller may start it,
-    ``UseProfile``) and ``model_offered`` (the workspace offers its model)."""
+    ``UseProfile``), ``model_offered`` (the workspace offers its model) and
+    ``terminal`` (its program has a TUI: its session may be taken over)."""
 
     profile: AgentProfile
     usable: bool
     model_offered: bool
+    terminal: bool = False
 
 
 def check_profile_id(profile_id: str) -> None:

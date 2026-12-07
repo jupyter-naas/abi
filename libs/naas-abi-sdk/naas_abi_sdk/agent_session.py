@@ -134,3 +134,22 @@ class AgentSessionClient:
         return await self._transport.call(
             "abi.svc.agent_session.v1.delete_profile", request, pb.DeleteProfileResponse
         )
+
+    async def take_over(self, request: pb.TakeOverRequest) -> pb.TakeOverResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.take_over", request, pb.TakeOverResponse
+        )
+
+    async def give_back(self, request: pb.GiveBackRequest) -> pb.GiveBackResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.give_back", request, pb.GiveBackResponse
+        )
+
+    async def attach_terminal(
+        self, request: pb.AttachTerminalRequest
+    ) -> pb.AttachTerminalResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.attach_terminal",
+            request,
+            pb.AttachTerminalResponse,
+        )

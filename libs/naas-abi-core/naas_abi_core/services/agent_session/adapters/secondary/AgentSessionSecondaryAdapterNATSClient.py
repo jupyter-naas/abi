@@ -33,6 +33,10 @@ and drops what it got already: no gap and no duplicate.
 - Close the stream after use (a context manager); ``close`` from another
   thread makes a blocked ``read`` return None. A stream that is dropped
   without ``close`` stops its thread when it is garbage collected.
+
+``take_over`` and ``give_back`` are calls; ``attach_terminal`` returns a
+``NatsTerminalStream`` (``terminal_nats_stream.py``): the tab's frames on this
+client's own connection.
 """
 
 from __future__ import annotations
@@ -75,6 +79,9 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     raise_for_machine_error,
     raise_for_start_on_machine,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.terminal_nats_stream import (
+    NatsTerminalStream,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
     AgentSessions,
@@ -85,6 +92,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEventStream,
     SessionPage,
     SessionState,
+    TerminalSize,
+    TerminalStream,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
     EnrolCode,
@@ -132,7 +141,16 @@ class _Left(Exception):
 
 
 class _AgentSessionRPC(NatsRPCClient):
-    """The wire: request and reply, and ``follow`` transfers."""
+    """The wire: request and reply, ``follow`` transfers, and the frames of
+    terminal tabs on the client's loop (``run``, ``connection``)."""
+
+    def run(self, coro: Any, timeout: float | None = None) -> Any:
+        """Run ``coro`` on the client's loop; its result."""
+        return self._run_coro(coro, timeout)
+
+    async def connection(self) -> Any:
+        """The client's NATS connection (on its loop)."""
+        return await self._ensure_connection_async()
 
     def call(
         self,
@@ -336,6 +354,26 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
     def stream(self, session_id: str, *, after_seq: int = 0) -> SessionEventStream:
         return FollowStream(
             self._rpc, session_id, max(0, after_seq), self.reconnect_seconds
+        )
+
+    # -- terminal takeover ---------------------------------------------------------
+
+    def take_over(self, session_id: str, *, cancel_turn: bool = False) -> Session:
+        request = pb.TakeOverRequest(session_id=session_id, cancel_turn=cancel_turn)
+        response = self._rpc.call("take_over", request, pb.TakeOverResponse, session_id)
+        return pb_to_session(response.session)
+
+    def give_back(self, session_id: str) -> Session:
+        request = pb.GiveBackRequest(session_id=session_id)
+        response = self._rpc.call("give_back", request, pb.GiveBackResponse, session_id)
+        return pb_to_session(response.session)
+
+    def attach_terminal(
+        self, session_id: str, *, cols: int, rows: int
+    ) -> TerminalStream:
+        size = TerminalSize(cols, rows)
+        return NatsTerminalStream.open(
+            self._rpc, session_id, size, lambda: self.give_back(session_id)
         )
 
     # -- profiles ------------------------------------------------------------------
