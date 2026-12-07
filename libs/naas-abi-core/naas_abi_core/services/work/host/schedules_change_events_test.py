@@ -5,6 +5,7 @@ each project's partition. The due index (the platform's partition) puts none."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import Any, cast
 
 import pytest
 
@@ -44,9 +45,8 @@ def schedule_events(host: WorkHost, partition: Partition) -> list[dict]:
     found = []
     for event in adapter.outbox_events(NAMESPACE, partition.value, 1000):
         assert (event.type, event.delivery) == (EVENT_TYPE, "publish")
-        documents = [
-            d for d in event.payload["documents"] if d["collection"] == "schedules"
-        ]
+        listed = cast(list[dict[str, Any]], event.payload["documents"])
+        documents = [d for d in listed if d["collection"] == "schedules"]
         if documents:
             found.append({**event.payload, "documents": documents})
     adapter.delete_outbox_events(NAMESPACE, partition.value, 10**9)
