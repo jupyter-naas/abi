@@ -153,7 +153,7 @@ def test_a_group_is_read_once(h, monkeypatch):
 
 def test_group_listings_read_each_group_record_once(h, monkeypatch):
     """The listings of groups and members read the groups they name through the
-    cache; who is in which group is read from the store each time."""
+    cache (who is in which group too, #1850: IAMService_membership_cache_test)."""
     w1 = h.register("ws-1")
     team = h.admin("create_group", "team", scope=w1, membership_of=w1)
     bob = h.user()
