@@ -197,7 +197,7 @@ def test_preview_token_is_the_only_key(client: TestClient) -> None:
     token = path.split("/")[2]
 
     assert client.get("/app-preview/forged-token/").status_code == 401
-    from jose import jwt
+    import jwt
 
     old_session = jwt.encode(
         {"sub": "u-1", "aud": "abi:session", "jti": "j"},

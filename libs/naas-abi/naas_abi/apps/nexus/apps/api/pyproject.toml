@@ -27,7 +27,7 @@ dependencies = [
     # HTTP client
     "httpx>=0.26.0",
     # Authentication
-    "python-jose[cryptography]>=3.3.0",
+    "pyjwt[crypto]>=2.11.0",
     "bcrypt>=4.0.0",
     "python-multipart>=0.0.6",
     "email-validator>=2.0.0",
@@ -67,7 +67,6 @@ dev = [
     "types-redis>=4.6.0.20241004",
     "types-pyyaml>=6.0.12.20250915",
     "types-boto3>=1.42.42",
-    "types-python-jose>=3.5.0.20250531",
     "types-python-dateutil>=2.9.0.20260124",
 ]
 
@@ -96,7 +95,7 @@ known-first-party = ["app"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-# Type stubs are installed for: redis, PyYAML, boto3, python-jose, python-dateutil
+# Type stubs are installed for: redis, PyYAML, boto3, python-dateutil
 # FastAPI has built-in type hints (py.typed marker), no separate stub package exists
 # Set to false to allow mypy to properly check FastAPI and other typed packages
 ignore_missing_imports = false
