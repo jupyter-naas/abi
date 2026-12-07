@@ -874,6 +874,25 @@ async def read_file(
     return StreamingResponse(_pieces(content.data), media_type=media, headers=headers)
 
 
+@router.delete(
+    "/tasks/{task_id}/files/{file_id}",
+    response_model=FileResponse,
+    dependencies=[declares("work:AddFile")],
+)
+async def remove_file(
+    task_id: int = TaskId,
+    file_id: int = Path(ge=1, le=MAX_ID),
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> FileResponse:
+    """Remove a file of the task (``AddFile``): the answer is the file removed. A file
+    of another task is not found."""
+    detail = await _task(service, user, task_id)
+    removed = await _call(service.remove_file, task_id, file_id)
+    await _task_changed(detail.task, "updated", f"Removed the file {removed.name}")
+    return FileResponse.model_validate(removed)
+
+
 # links
 
 

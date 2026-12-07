@@ -471,6 +471,7 @@ def test_over_nats_a_workspace_that_caps_work_at_read_refuses_each_write(world: 
         "add_file": lambda: work.add_file(task.id, "b.txt", "text/plain", b"b"),
         "link_tasks": lambda: work.link_tasks(other.id, task.id),
         "unlink_tasks": lambda: work.unlink_tasks(task.id, other.id),
+        "remove_file": lambda: work.remove_file(task.id, added.id),
         "approve_stage": lambda: work.approve_stage(task.id),
         "start_run": lambda: work.start_run(other.id, "scoping"),
         "stop_run": lambda: work.stop_run(task.id, "r1"),

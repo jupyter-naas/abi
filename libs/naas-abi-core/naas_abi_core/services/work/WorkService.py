@@ -654,6 +654,22 @@ class WorkService(ServiceBase):
         )
         return FileContent(_file(found), data)
 
+    def remove_file(self, task_id: int, file_id: int) -> File:
+        """Removes a file of the task: `AddFile` on it, as the caller. No such file: `WorkNotFound`."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("AddFile", card, workspace)
+        removed = self._in(
+            workspace, lambda work: work.board.remove_file(task_id, file_id)
+        )
+        self._record(
+            "remove_file",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            file=file_id,
+        )
+        return _file(removed)
+
     def link_tasks(self, task_id: int, other_id: int, kind: str = "starts") -> Link:
         card, workspace = self._task_place(task_id)
         self._require_task("LinkTasks", card, workspace)

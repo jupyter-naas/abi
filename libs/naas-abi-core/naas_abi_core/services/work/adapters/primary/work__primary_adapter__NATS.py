@@ -192,6 +192,11 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.UnlinkTasksResponse,
                 self._unlink_tasks,
             ),
+            "remove_file": (
+                pb.RemoveFileRequest,
+                pb.RemoveFileResponse,
+                self._remove_file,
+            ),
             "approve_stage": (
                 pb.ApproveStageRequest,
                 pb.ApproveStageResponse,
@@ -403,6 +408,10 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     def _unlink_tasks(self, req: pb.UnlinkTasksRequest) -> pb.UnlinkTasksResponse:
         self._work.unlink_tasks(req.task_id, req.other_id)
         return pb.UnlinkTasksResponse()
+
+    def _remove_file(self, req: pb.RemoveFileRequest) -> pb.RemoveFileResponse:
+        removed = self._work.remove_file(req.task_id, req.file_id)
+        return pb.RemoveFileResponse(file=to_pb(removed, pb.TaskFile))
 
     def _approve_stage(self, req: pb.ApproveStageRequest) -> pb.ApproveStageResponse:
         task = self._work.approve_stage(

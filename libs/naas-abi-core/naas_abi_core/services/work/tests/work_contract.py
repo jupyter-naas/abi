@@ -273,6 +273,24 @@ class WorkContract:
         with pytest.raises(WorkNotFound):
             work.read_file(task.id, 999_999)
 
+    def test_a_removed_file_is_gone_and_an_unknown_one_is_not_found(
+        self, work: Work, project: Project
+    ):
+        task = work.create_task(project.id, NewTask("Fix the login"))
+        kept = work.add_file(task.id, "keep.txt", "text/plain", b"keep")
+        gone = work.add_file(task.id, "gone.txt", "text/plain", b"gone")
+
+        removed = work.remove_file(task.id, gone.id)
+
+        assert removed == gone
+        assert [f.id for f in work.get_task(task.id).files] == [kept.id]
+        with pytest.raises(WorkNotFound):
+            work.read_file(task.id, gone.id)
+        with pytest.raises(WorkNotFound):
+            work.remove_file(task.id, gone.id)
+        with pytest.raises(WorkNotFound):
+            work.remove_file(999_999, kept.id)
+
     def test_a_file_over_25_mb_is_refused(self, work: Work, project: Project):
         task = work.create_task(project.id, NewTask("Fix the login"))
         with pytest.raises(WorkInvalid, match="at most 25 MB"):

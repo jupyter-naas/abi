@@ -470,6 +470,14 @@ class WorkSecondaryAdapterNATSClient(Work):
             pb.UnlinkTasksResponse,
         )
 
+    def remove_file(self, task_id: int, file_id: int) -> File:
+        response = self._call(
+            "remove_file",
+            pb.RemoveFileRequest(task_id=task_id, file_id=file_id),
+            pb.RemoveFileResponse,
+        )
+        return file_from_pb(response.file)
+
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
         request = pb.ApproveStageRequest(task_id=task_id, stage=stage)
         return from_pb(

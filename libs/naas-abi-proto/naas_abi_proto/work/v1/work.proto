@@ -404,6 +404,19 @@ message UnlinkTasksResponse {
   optional ConflictDetail conflict_detail = 15;
 }
 
+// Removes a file from the task; the answer is the file removed.
+message RemoveFileRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+  int64 file_id = 3;
+}
+
+message RemoveFileResponse {
+  abi.common.v1.CallError error = 1;
+  TaskFile file = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
 // Moves the task over the edge of its column that waits for you: to stage, or
 // the only one.
 message ApproveStageRequest {

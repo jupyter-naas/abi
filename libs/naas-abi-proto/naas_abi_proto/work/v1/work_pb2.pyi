@@ -628,6 +628,26 @@ class UnlinkTasksResponse(_message.Message):
     conflict_detail: ConflictDetail
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
+class RemoveFileRequest(_message.Message):
+    __slots__ = ("context", "task_id", "file_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    FILE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    task_id: int
+    file_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ..., file_id: _Optional[int] = ...) -> None: ...
+
+class RemoveFileResponse(_message.Message):
+    __slots__ = ("error", "file", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    file: TaskFile
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., file: _Optional[_Union[TaskFile, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
 class ApproveStageRequest(_message.Message):
     __slots__ = ("context", "task_id", "stage")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

@@ -329,6 +329,7 @@ WRITES: list[tuple[str, str, dict[str, Any]]] = [
     ),
     ("POST", "/workspaces/{workspace_id}/workflows/{workflow_id}/default", {}),
     ("DELETE", "/workspaces/{workspace_id}/workflows/{workflow_id}", {}),
+    ("DELETE", "/tasks/{task_id}/files/{file_id}", {}),
 ]
 READS: list[str] = [
     "/workspaces/{workspace_id}/projects",
@@ -580,6 +581,34 @@ def test_a_caller_who_may_not_add_a_file_is_refused_before_the_upload_is_read(wo
     assert answer.status_code == 403, answer.text
 
 
+def test_a_member_removes_a_file_and_a_viewer_may_not(world):
+    seeded = seed(world.as_)
+    max_, vera = world.as_("max"), world.as_("vera")
+    path = f"/tasks/{seeded.task}/files/{seeded.file}"
+
+    # A Viewer reads the file and may not remove it.
+    assert vera.get(path).status_code == 200
+    assert vera.delete(path).status_code == 403
+
+    removed = max_.delete(path)
+    assert removed.status_code == 200, removed.text
+    assert (removed.json()["id"], removed.json()["name"]) == (seeded.file, "spec.md")
+    assert max_.get(f"/tasks/{seeded.task}/files").json()["items"] == []
+    assert max_.get(path).status_code == 404
+    # Removed already, or never there: not found.
+    assert max_.delete(path).status_code == 404
+    assert max_.delete(f"/tasks/{seeded.task}/files/999999").status_code == 404
+    # A file of another task, named through this task, is not found and stays.
+    kept = max_.post(
+        f"/tasks/{seeded.other}/files",
+        params={"name": "notes.txt"},
+        content=b"kept",
+        headers={"Content-Type": "text/plain"},
+    ).json()
+    assert max_.delete(f"/tasks/{seeded.task}/files/{kept['id']}").status_code == 404
+    assert max_.get(f"/tasks/{seeded.other}/files/{kept['id']}").content == b"kept"
+
+
 def test_a_member_s_create_past_a_gate_of_you_is_refused(world):
     """A task made in Done (past QA to Done, on Standard) is an approval, as a move there
     is: a Member's create is a 403 and makes nothing; an Admin's is made. Made in In
@@ -682,6 +711,7 @@ def test_each_write_route_records_one_change(world, monkeypatch):
         ),
         (WRITES[1], ("updated", WORK_PROJECT, str(seeded.project))),
         (WRITES[18], ("updated", WORK_WORKFLOW, str(seeded.workflow))),
+        (WRITES[-1], ("updated", WORK_TASK, task)),  # removes the seeded file
         (WRITES[5], ("deleted", WORK_TASK, task)),
     ]
     ids = _ids(seeded)
@@ -788,6 +818,8 @@ def test_the_routes_have_typed_request_and_response_models(world):
     assert "application/octet-stream" in upload["requestBody"]["content"]
     assert ref(upload["responses"]["201"]) == "FileResponse"
     assert ref(upload["responses"]["413"]) == "ErrorResponse"
+    removal = paths[f"{work}/tasks/{{task_id}}/files/{{file_id}}"]["delete"]
+    assert ref(removal["responses"]["200"]) == "FileResponse"
     workflow = paths[f"{work}/workspaces/{{workspace_id}}/workflows/{{workflow_id}}"]
     assert ref(workflow["put"]["requestBody"]) == "WorkflowChangesRequest"
     assert ref(workflow["put"]["responses"]["409"]) == "ErrorResponse"

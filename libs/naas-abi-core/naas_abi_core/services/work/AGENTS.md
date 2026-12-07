@@ -64,9 +64,10 @@ Each domain is hexagonal:
 
 **The service layer.** `WorkPorts.Work` is the one interface of the service: projects (list, get, create, update,
 delete), the board (read it by workspace, project and stage; a task with its notes, files, links, history and runs;
-create, update, move, archive, unarchive, delete, add a note, add a file, read a file, link, unlink, approve a stage),
-runs (start, stop) and workflows (list, get, create, update, delete, set the default). It is sync and its models hold
-plain values, so the NATS adapter, the routes and an SDK client can carry them. `WorkService` binds it.
+create, update, move, archive, unarchive, delete, add a note, add, read and remove a file (`AddFile` removes one), link,
+unlink, approve a stage), runs (start, stop) and workflows (list, get, create, update, delete, set the default). It is
+sync and its models hold plain values, so the NATS adapter, the routes and an SDK client can carry them.
+`WorkService` binds it.
 
 - **IAM.** Each operation checks the caller's `work:<Action>` with the call's `CallContext`, before it reads or
   writes, on the stored resource: a project is the IAM container `.../nexus:workspace/W/work:project/P` of the

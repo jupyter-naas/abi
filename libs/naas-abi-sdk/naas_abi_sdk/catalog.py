@@ -296,6 +296,7 @@ OPERATIONS = {
         "add_note",
         "link_tasks",
         "unlink_tasks",
+        "remove_file",
         "approve_stage",
         "start_run",
         "stop_run",
