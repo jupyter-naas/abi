@@ -1,8 +1,8 @@
 """Agent sessions over HTTP: ``/api/agent-sessions``.
 
 The routes of the core ``agent_session`` service (``naas_abi_core.services.
-agent_session``): start, list, get, prompt, answer, cancel, resume, close, a page
-of stored events, and the events as Server-Sent Events
+agent_session``): start, list, get, prompt, answer, cancel, resume, close, add a
+file, a page of stored events, and the events as Server-Sent Events
 (``agent_sessions__primary_adapter__streaming``).
 
 Off unless both are true; else every route is a 404, as for a session that does
@@ -37,6 +37,15 @@ first (with the user's email and name), and a deployment with no
 In a view (``view_as``), the person's sessions are private: the list
 is empty and a session is a 404.
 
+**Files.** ``POST /{id}/files`` takes one file (multipart, field ``file``) and
+writes it into the session's sandbox, outside its clone; 201 with the ACP
+``resource_link`` block of the file. A next prompt gives that block next to its
+text: the agent reads the file with its own tools. Only the session's owner
+adds a file (``agent_session:AddFile``), to a session that is not closed or
+failed; a file over the service's ``max_file_bytes`` is ``FILE_TOO_BIG`` (413),
+a write that fails ``FILE_WRITE_FAILED`` (502). Nothing goes to object storage:
+there is no download.
+
 Errors of the service keep their code: ``{"detail": {"code": ..., "message":
 ...}}`` with its status (``TURN_RUNNING`` and ``REQUEST_NOT_OPEN`` 409,
 ``INVALID_ANSWER`` and ``INVALID_REQUEST`` 422, ``CAPACITY`` 503, ...).
@@ -49,9 +58,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Annotated, Any, Literal, TypeVar
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
@@ -81,10 +99,15 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
 )
 from naas_abi_core.services.agent_session.MachinePorts import MachineNotFoundError
+from naas_abi_core.services.agent_session.paste_files import (
+    FILE_CHUNK_BYTES,
+    max_file_bytes_of,
+)
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
 from naas_abi_core.services.source_control.SourceControlService import SourceControlService
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import UploadFile
 
 FEATURE = "agent_session"
 T = TypeVar("T")
@@ -235,14 +258,31 @@ class TextBlock(BaseModel):
     text: str = Field(min_length=1)
 
 
-# A prompt says something: an empty text, or no block, is a 422.
-Content = Annotated[str, Field(min_length=1)] | Annotated[list[TextBlock], Field(min_length=1)]
+class ResourceLinkBlock(BaseModel):
+    """A link to a file of the session, as ``POST /{id}/files`` gave it. The
+    service checks that it points into the session's own paste folder."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["resource_link"]
+    uri: str = Field(min_length=1, max_length=4096)
+    name: str = Field(min_length=1, max_length=255)
+    mimeType: str | None = Field(default=None, max_length=127)  # noqa: N815 - ACP's key
+    size: int | None = Field(default=None, ge=0)
+
+
+# A prompt says something: an empty text, or no block, is a 422. Links only
+# are a prompt too.
+Content = (
+    Annotated[str, Field(min_length=1)]
+    | Annotated[list[TextBlock | ResourceLinkBlock], Field(min_length=1)]
+)
 
 
 def _content(content: Content) -> str | list[dict[str, Any]]:
     if isinstance(content, str):
         return content
-    return [block.model_dump() for block in content]
+    return [block.model_dump(exclude_none=True) for block in content]
 
 
 class StartRequest(BaseModel):
@@ -429,6 +469,92 @@ async def close_session(
     """Stop the agent and close the session (read only from then). Can be done again."""
     await _session(service, user, session_id)
     return session_json(await _call(service.close, session_id))
+
+
+# A multipart body holds its boundaries and part headers around the file: a
+# body longer than the limit by more than this cannot hold a file within it.
+MULTIPART_MARGIN_BYTES = 64 * 1024
+_FILE_FORM = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {"file": {"type": "string", "format": "binary"}},
+                }
+            }
+        },
+    }
+}
+
+
+def _file_too_big(limit: int) -> HTTPException:
+    return HTTPException(
+        status_code=413,
+        detail={"code": "FILE_TOO_BIG", "message": f"A file has at most {limit} bytes"},
+    )
+
+
+@router.post(
+    "/{session_id}/files",
+    status_code=201,
+    dependencies=[declares("agent_session:AddFile")],
+    openapi_extra=_FILE_FORM,
+)
+async def add_file(
+    session_id: str,
+    request: Request,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessions = Depends(_service),
+) -> dict[str, Any]:
+    """Write one file (the multipart part ``file``) into the session's sandbox;
+    its ``resource_link`` block, for a next prompt. Every state but ``closed``
+    and ``failed``: on ``stopped``, no agent starts. The body is read only after
+    the session check and, by its ``Content-Length``, the size check."""
+    await _session(service, user, session_id)
+    limit = max_file_bytes_of(service)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit + MULTIPART_MARGIN_BYTES:
+        raise _file_too_big(limit)
+    try:
+        form = await request.form(max_files=1, max_fields=0)
+    except Exception:  # noqa: BLE001 - a body that is not one file part
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_REQUEST", "message": "Send one file, as the part 'file'"},
+        ) from None
+    try:
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "INVALID_REQUEST", "message": "Send one file, as the part 'file'"},
+            )
+        source = file.file
+        size = file.size
+        if size is None:  # a parser that did not count it: count it here
+            source.seek(0, 2)
+            size = source.tell()
+        if size > limit:
+            raise _file_too_big(limit)
+        source.seek(0)
+        # In pieces from the spooled upload: the service, or its NATS upload,
+        # never holds the whole file.
+        pieces = iter(partial(source.read, FILE_CHUNK_BYTES), b"")
+        return await _call(
+            partial(
+                service.add_file,
+                session_id,
+                name=file.filename or "",
+                content_type=file.content_type,
+                data=pieces,
+                size=size,
+            )
+        )
+    finally:
+        await form.close()  # its spooled file goes
 
 
 @router.get("/{session_id}/events", dependencies=[declares("agent_session:ReadEvents")])

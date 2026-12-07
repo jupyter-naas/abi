@@ -39,6 +39,9 @@ Words in the prompt choose what it does, in their order:
 ``ask``         calls the tool ``ask`` of the MCP server ``abi`` (``Which
                 colour?``, red or blue) and says its answer; a cancel of the
                 turn stops the call
+``files``       says one line for each ``resource_link`` of the prompt: its
+                name, the size and the sha256 of the file at the link's path
+                (``file://``), or ``missing``; a blank line between them
 ==============  ===========================================================
 
 With no known word, it answers ``echo: <the prompt>``.
@@ -52,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -59,6 +63,7 @@ import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import unquote, urlparse
 
 from acp import PROTOCOL_VERSION, RequestError, run_agent
 from acp.agent.connection import AgentSideConnection
@@ -151,6 +156,8 @@ class FakeAcpAgent:
         self._system: dict[str, Any] = {}
         # The MCP servers of each session's new or load, as given.
         self._mcp: dict[str, list[dict[str, Any]]] = {}
+        # The blocks of each session's prompt that runs.
+        self._prompts: dict[str, list[Any]] = {}
         self._tools = 0
 
     def on_connect(self, conn: AgentSideConnection) -> None:
@@ -250,6 +257,7 @@ class FakeAcpAgent:
     ) -> PromptResponse:
         self._history(session_id)  # validates the id
         cancelled = self._cancelled[session_id] = asyncio.Event()
+        self._prompts[session_id] = list(prompt)
         text = " ".join(getattr(block, "text", "") for block in prompt).strip()
         await self._send(session_id, UserMessageChunk(content=_text(text)))
         words = [w.strip(".,!?").lower() for w in text.split()]
@@ -467,6 +475,19 @@ class FakeAcpAgent:
         """Say the MCP servers of this session's new or load."""
         await self._say(session_id, json.dumps({"mcp": self._mcp.get(session_id, [])}))
 
+    async def _do_files(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """Say the name, the size and the sha256 of each linked file."""
+        lines = []
+        for block in self._prompts.get(session_id, []):
+            if getattr(block, "type", None) != "resource_link":
+                continue
+            uri = urlparse(block.uri)
+            path = Path(unquote(uri.path)) if uri.scheme == "file" else None
+            summary = await asyncio.to_thread(_digest, path)
+            lines.append(f"{block.name} {summary}")
+        # A blank line between them: the page shows Markdown, which joins single lines.
+        await self._say(session_id, "\n\n".join(lines) or "no files")
+
     async def _do_stderr(self, session_id: str, cancelled: asyncio.Event) -> None:
         line = "fake-acp-agent: a line on stderr\n"
         if self._stderr is not None:
@@ -551,6 +572,19 @@ class FakeAcpAgent:
             await asyncio.Event().wait()  # stopped from outside
         sys.stderr.flush()
         os._exit(3)
+
+
+def _digest(path: Path | None) -> str:
+    """``<size> <sha256>`` of the file at ``path``, or ``missing``."""
+    if path is None or not path.is_file():
+        return "missing"
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return f"{size} {digest.hexdigest()}"
 
 
 async def _call_tool(

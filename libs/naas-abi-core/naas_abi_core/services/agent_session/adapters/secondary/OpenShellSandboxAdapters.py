@@ -10,7 +10,8 @@ Three adapters share one sandbox for each session:
   processes see placeholders only, and the sandbox's proxy puts the value in
   place at the provider's endpoints;
 * ``AgentTransportOpenShellAdapter`` (``AgentTransport``) starts the agent in
-  it (``coding_environment.open_process``).
+  it (``coding_environment.open_process``), and writes a person's files to
+  ``/sandbox/.pastes/<session id>/<file id>/<name>``, outside the clone.
 
 Each call to coding_environment acts for the session's owner: the engine's
 service account on behalf of the owner, in the container of the session's
@@ -22,8 +23,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import secrets
 from collections import deque
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from naas_abi_core import logger
@@ -39,11 +41,18 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     PLACEMENT_WORKDIR,
     AgentConnection,
     AgentTransport,
+    FileTarget,
+    FileWriteError,
     LaunchSpec,
     Profile,
     Session,
     SessionSandbox,
     SessionSandboxes,
+)
+from naas_abi_core.services.agent_session.paste_files import (
+    FILE_CHUNK_BYTES,
+    PASTES_FOLDER,
+    new_file_id,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
 
@@ -59,6 +68,20 @@ MCP_KEY_HEADER = "Authorization"
 SANDBOX_PURPOSE = "agent-session"
 STDERR_TAIL_BYTES = 4096
 CLOSE_GRACE_SECONDS = 5.0
+
+# A person's files. Fixed scripts: the paths come as arguments (``$1``: the
+# file's folder, ``$2``: the hidden part, ``$3``: the name, ``$4``: the size),
+# relative to the sandbox's home; no name and no byte of a file goes in a
+# script's text. The bytes come on stdin. The part is renamed only by a second
+# script, once its size is the size sent: a stream cut before its end (stdin
+# closed by a lost connection) never becomes the file.
+FILE_WRITE_SCRIPT = 'umask 077 && mkdir -p -- "$1" && exec cat > "$1/$2"'
+FILE_COMMIT_SCRIPT = (
+    'size=$(wc -c < "$1/$2") && [ "$size" -eq "$4" ] && mv -f -- "$1/$2" "$1/$3"'
+)
+FILE_REMOVE_SCRIPT = 'rm -rf -- "$1"'
+# How long a script that writes nothing waits for its end.
+FILE_SCRIPT_SECONDS = 60.0
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -462,3 +485,139 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
                 workdir=workdir,
             )
         return _SandboxConnection(process, workdir)
+
+    # -- a person's files -------------------------------------------------------------
+
+    @staticmethod
+    def _pastes(session_id: str) -> str:
+        """The session's paste folder, relative to the sandbox's home."""
+        if not session_id or "/" in session_id or session_id in (".", ".."):
+            raise ValueError("Invalid session id for a folder name")
+        return f"{PASTES_FOLDER}/{session_id}"
+
+    def paste_folder(self, target: FileTarget) -> str | None:
+        return f"{SANDBOX_HOME}/{self._pastes(target.session_id)}"
+
+    async def _script(self, target: FileTarget, script: str, *args: str) -> Any:
+        """Start a fixed ``sh`` script in the session's sandbox, as its owner,
+        in the sandbox's home; ``args`` are its ``$1``..."""
+        environment = target.placement.get(PLACEMENT_ENVIRONMENT)
+        if not environment:
+            raise SandboxUnavailableError(
+                f"Session {target.session_id} has no sandbox for its files"
+            )
+        context = CallContext(
+            principal=service_account("engine"),
+            on_behalf_of=user(target.owner),
+            container=target.container,
+            trace_id=current_call_context().trace_id,
+        )
+        with use_call_context(context):
+            return await self.service.open_process(
+                workspace_id=environment,
+                argv=["sh", "-c", script, "sh", *args],
+                env={},
+                workdir=SANDBOX_HOME,
+            )
+
+    @staticmethod
+    async def _exit_of(process: Any) -> int:
+        """Read the process to its end: its exit code (-1 when lost). Its
+        output is dropped: it is never logged."""
+        code = -1
+        while (item := await process.read()) is not None:
+            if item.stream == "exit":
+                code = item.exit_code if item.exit_code is not None else -1
+        return code
+
+    async def _run(self, target: FileTarget, script: str, *args: str) -> int:
+        """Run a script with no input: its exit code. A failure to run it is
+        ``FileWriteError``, by its type only."""
+        try:
+            process = await self._script(target, script, *args)
+        except Exception as exc:  # noqa: BLE001 - its type only: no data
+            raise FileWriteError(
+                f"The sandbox did not run the file script ({type(exc).__name__})"
+            ) from None
+        try:
+            await process.close_stdin()
+            return await asyncio.wait_for(self._exit_of(process), FILE_SCRIPT_SECONDS)
+        except TimeoutError:
+            raise FileWriteError("The sandbox did not end the file script") from None
+        except Exception as exc:  # noqa: BLE001 - its type only: no data
+            raise FileWriteError(
+                f"The sandbox did not end the file script ({type(exc).__name__})"
+            ) from None
+        finally:
+            with contextlib.suppress(Exception):
+                await process.kill()
+
+    async def put_file(
+        self, target: FileTarget, *, name: str, chunks: AsyncIterator[bytes]
+    ) -> str:
+        if not name or "/" in name or name in (".", ".."):
+            raise FileWriteError("The name of a file is one clean name")
+        folder = f"{self._pastes(target.session_id)}/{new_file_id()}"
+        part = f".part-{secrets.token_hex(6)}"
+        try:
+            process = await self._script(target, FILE_WRITE_SCRIPT, folder, part)
+        except Exception as exc:  # noqa: BLE001 - its type only: no data
+            raise FileWriteError(
+                f"The sandbox did not take the file ({type(exc).__name__})"
+            ) from None
+        size = 0
+        written = False
+        try:
+            try:
+                async for chunk in chunks:
+                    for offset in range(0, len(chunk), FILE_CHUNK_BYTES):
+                        piece = chunk[offset : offset + FILE_CHUNK_BYTES]
+                        try:
+                            await process.write(piece)
+                        except Exception as exc:  # noqa: BLE001 - its type only
+                            raise FileWriteError(
+                                f"The sandbox did not take the file ({type(exc).__name__})"
+                            ) from None
+                        size += len(piece)
+                try:
+                    await process.close_stdin()
+                    code = await asyncio.wait_for(
+                        self._exit_of(process), FILE_SCRIPT_SECONDS
+                    )
+                except TimeoutError:
+                    raise FileWriteError("The sandbox did not end the file") from None
+                except Exception as exc:  # noqa: BLE001 - its type only: no data
+                    raise FileWriteError(
+                        f"The sandbox did not end the file ({type(exc).__name__})"
+                    ) from None
+            finally:
+                with contextlib.suppress(Exception):
+                    await process.kill()
+            if code != 0:
+                raise FileWriteError(f"The sandbox did not take the file (exit {code})")
+            code = await self._run(
+                target, FILE_COMMIT_SCRIPT, folder, part, name, str(size)
+            )
+            if code != 0:
+                raise FileWriteError(f"The sandbox did not take the file (exit {code})")
+            written = True
+        finally:
+            if not written:
+                # Nothing stays of a file that did not end: its folder goes.
+                try:
+                    await asyncio.shield(self._run(target, FILE_REMOVE_SCRIPT, folder))
+                except Exception as exc:  # noqa: BLE001 - logged by type only
+                    logger.warning(
+                        f"agent_session {target.session_id}: a cut file was not "
+                        f"removed from its sandbox ({type(exc).__name__})"
+                    )
+        return f"{SANDBOX_HOME}/{folder}/{name}"
+
+    async def remove_files(self, target: FileTarget) -> None:
+        if not target.placement.get(PLACEMENT_ENVIRONMENT):
+            return  # no sandbox: no file
+        code = await self._run(
+            target, FILE_REMOVE_SCRIPT, self._pastes(target.session_id)
+        )
+        if code != 0:
+            raise FileWriteError(f"The session's files were not removed (exit {code})")

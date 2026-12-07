@@ -126,8 +126,16 @@ export interface TokenUsage {
   cache_write?: number;
 }
 
+/** A file that a person's message links to (an ACP `resource_link`). */
+export interface FileLink {
+  uri: string;
+  name: string;
+  mimeType: string | null;
+  size: number | null;
+}
+
 export type TimelineItem =
-  | { type: 'user'; seq: number; text: string; truncated: boolean }
+  | { type: 'user'; seq: number; text: string; files: FileLink[]; truncated: boolean }
   | { type: 'text'; seq: number; role: 'agent' | 'thought'; text: string; truncated: boolean }
   | { type: 'tool'; seq: number; toolCallId: string }
   | { type: 'request'; seq: number; requestId: string }
@@ -191,6 +199,15 @@ function textOfContent(content: unknown): string {
     .map((block) => (isRecord(block) && typeof block.text === 'string' ? block.text : ''))
     .filter(Boolean)
     .join('\n');
+}
+
+function linksOfContent(content: unknown): FileLink[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block) =>
+    isRecord(block) && block.type === 'resource_link' && typeof block.uri === 'string' && typeof block.name === 'string'
+      ? [{ uri: block.uri, name: block.name, mimeType: strOrNull(block.mimeType), size: num(block.size) }]
+      : [],
+  );
 }
 
 function contentItems(value: unknown): ToolContentItem[] {
@@ -457,6 +474,7 @@ function apply(view: SessionView, event: SessionEvent): SessionView {
         type: 'user',
         seq: event.seq,
         text: textOfContent(data.content),
+        files: linksOfContent(data.content),
         truncated: data.truncated === true,
       });
     case 'text':

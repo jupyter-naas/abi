@@ -34,6 +34,7 @@ OPERATIONS = frozenset(
         "get",
         "events",
         "stream",
+        "add_file",
     }
 )
 

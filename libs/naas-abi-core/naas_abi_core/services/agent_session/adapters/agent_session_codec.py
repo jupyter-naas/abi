@@ -158,15 +158,20 @@ def decode_frame(frame: bytes) -> tuple[list[SessionEvent], bool]:
 
 
 def content_to_pb(content: str | list[dict[str, Any]]) -> list[pb.ContentBlock]:
-    """A prompt's blocks. The service checks them: only text blocks pass."""
+    """A prompt's blocks. The service checks them: text blocks, and links to
+    the session's own files."""
     if isinstance(content, str):
         return [pb.ContentBlock(type="text", text=content)]
     blocks = []
     for block in content:
         message = pb.ContentBlock(type=str(block.get("type", "text")))
-        text = block.get("text")
-        if isinstance(text, str):
-            message.text = text
+        for field, key in _BLOCK_STRINGS:
+            value = block.get(key)
+            if isinstance(value, str):
+                setattr(message, field, value)
+        size = block.get("size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            message.size = size
         blocks.append(message)
     return blocks
 
@@ -174,11 +179,27 @@ def content_to_pb(content: str | list[dict[str, Any]]) -> list[pb.ContentBlock]:
 def pb_to_content(blocks: Iterable[pb.ContentBlock]) -> list[dict[str, Any]]:
     content: list[dict[str, Any]] = []
     for block in blocks:
-        value: dict[str, Any] = {"type": block.type}
-        if block.HasField("text"):
-            value["text"] = block.text
-        content.append(value)
+        content.append(block_to_content(block))
     return content
+
+
+def block_to_content(block: pb.ContentBlock) -> dict[str, Any]:
+    value: dict[str, Any] = {"type": block.type}
+    for field, key in _BLOCK_STRINGS:
+        if block.HasField(field):
+            value[key] = getattr(block, field)
+    if block.HasField("size"):
+        value["size"] = block.size
+    return value
+
+
+# A block's string fields, and their keys in an ACP block.
+_BLOCK_STRINGS = (
+    ("text", "text"),
+    ("uri", "uri"),
+    ("name", "name"),
+    ("mime_type", "mimeType"),
+)
 
 
 def answer_to_pb(answer: Answer, request: pb.AnswerRequest) -> pb.AnswerRequest:

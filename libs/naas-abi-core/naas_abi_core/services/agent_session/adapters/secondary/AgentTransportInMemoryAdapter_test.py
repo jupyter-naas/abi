@@ -20,7 +20,9 @@ class TestInMemoryTransport(GenericAgentTransportTest):
 
     @pytest.fixture
     def transport(self, tmp_path: Path):
-        return AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents"))
+        return AgentTransportInMemoryAdapter(
+            state_root=str(tmp_path / "agents"), files_root=str(tmp_path / "files")
+        )
 
     def spec(self, owner: str = "alice", session_id: str = "s1") -> LaunchSpec:
         return LaunchSpec(command="fake-acp-agent", owner=owner, session_id=session_id)

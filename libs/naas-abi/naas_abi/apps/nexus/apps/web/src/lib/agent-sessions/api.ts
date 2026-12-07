@@ -8,7 +8,9 @@ import type {
   AgentSession,
   AnswerInput,
   BranchItem,
+  ContentBlock,
   RepoItem,
+  ResourceLink,
   SessionEvent,
   SessionPage,
   SessionState,
@@ -24,6 +26,7 @@ export type AgentSessionErrorKind =
   | 'request_not_open'
   | 'conflict'
   | 'invalid'
+  | 'too_big'
   | 'capacity'
   | 'unavailable'
   | 'other';
@@ -58,6 +61,7 @@ export function errorKind(status: number, code: string | null): AgentSessionErro
   if (status === 409 && code === 'REQUEST_NOT_OPEN') return 'request_not_open';
   if (status === 409) return 'conflict';
   if (status === 422) return 'invalid';
+  if (status === 413) return 'too_big';
   if (status === 503 && code === 'CAPACITY') return 'capacity';
   if (status === 503) return 'unavailable';
   return 'other';
@@ -66,6 +70,7 @@ export function errorKind(status: number, code: string | null): AgentSessionErro
 const FALLBACK_MESSAGE: Partial<Record<AgentSessionErrorKind, string>> = {
   not_found: 'Not found',
   forbidden: 'You may not do this',
+  too_big: 'The file is too big',
   capacity: 'No free agent slot. Try again later.',
   unavailable: 'The agent service is not available here',
 };
@@ -113,7 +118,8 @@ const id = (value: string) => encodeURIComponent(value);
 export function createAgentSessionsApi(fetchFn: FetchFn) {
   async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
-    if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+    // A form sets its own multipart type, with its boundary.
+    if (init.body !== undefined && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
     const res = await fetchFn(url, { ...init, headers });
     if (!res.ok) {
       const body = await res.json().catch(() => null);
@@ -133,8 +139,14 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
       ),
     get: (sessionId: string, signal?: AbortSignal) => call<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}`, { signal }),
     start: (input: StartInput) => post<AgentSession>(AGENT_SESSIONS_API, input),
-    prompt: (sessionId: string, content: string) =>
+    prompt: (sessionId: string, content: string | ContentBlock[]) =>
       post<{ turn_id: string }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/prompt`, { content }),
+    /** Write one file into the session's sandbox; its link, for a next prompt. */
+    addFile: (sessionId: string, file: File, signal?: AbortSignal) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return call<ResourceLink>(`${AGENT_SESSIONS_API}/${id(sessionId)}/files`, { method: 'POST', body: form, signal });
+    },
     answer: (sessionId: string, requestId: string, answer: AnswerInput) =>
       post<void>(`${AGENT_SESSIONS_API}/${id(sessionId)}/answers/${id(requestId)}`, answer),
     cancel: (sessionId: string) => post<{ cancelled: boolean }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/cancel`),

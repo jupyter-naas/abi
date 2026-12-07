@@ -179,7 +179,9 @@ def build_service(
     not start). ``offers``: every workspace offers every model unless given.
     ``mcp``: ``credentials``, ``mcp_keys``, ``mcp_url``, ``clock``, ``settings``
     for ABI's MCP tools."""
-    transport: Any = AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents"))
+    transport: Any = AgentTransportInMemoryAdapter(
+        state_root=str(tmp_path / "agents"), files_root=str(tmp_path / "files")
+    )
     if machines:
         transport = AgentTransportRoutingAdapter(transport, AgentTransportMachineAdapter())
     service = AgentSessionService(
