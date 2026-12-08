@@ -141,7 +141,7 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
             TRANSFER_PREFIX,
             verifier,
             self._transfer_frames,
-            operations=("query",),
+            operations=("query", "query_across"),
             chunk_bytes=1024 * 1024,
             error_mapper=_transfer_error,
         )
@@ -317,14 +317,29 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
 
     # ------------------------------------------------------------------
     # Streamed queries: one transfer session per query, produced on its own
-    # thread one frame at a time (activity_log_stream_codec.py).
+    # thread one frame at a time (activity_log_stream_codec.py). Operation
+    # ``query`` reads one actor's log; ``query_across`` every actor's, by time,
+    # through the wrapped service, which keeps the actors the caller may read.
     # ------------------------------------------------------------------
 
     def _transfer_frames(
         self, operation: str, metadata: bytes, source: Any
     ) -> AsyncIterator[bytes]:
+        if operation == "query_across":
+            across = activity_log_pb2.QueryAcross.FromString(metadata)
+            return thread_frames(partial(self._produce_across, across))
         request = activity_log_pb2.QueryRequest.FromString(metadata)
         return thread_frames(partial(self._produce_query, request))
+
+    def _produce_across(
+        self, request: activity_log_pb2.QueryAcross, emit: Callable[[bytes], bool]
+    ) -> None:
+        query = _pb_to_query(request.filter) if request.HasField("filter") else None
+        actors = list(request.actors) if request.some_actors else None
+        with self._adapter.query_across(query, actors) as events:
+            for frame in activity_frames(events):
+                if not emit(frame):
+                    return
 
     def _produce_query(
         self, request: activity_log_pb2.QueryRequest, emit: Callable[[bytes], bool]

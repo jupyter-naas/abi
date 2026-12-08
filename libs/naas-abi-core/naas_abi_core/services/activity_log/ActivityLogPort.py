@@ -1,9 +1,9 @@
 import heapq
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
-from itertools import islice
+from itertools import chain
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -129,14 +129,21 @@ def merged_actors(
     query: ActivityLogQuery | None,
 ) -> Iterator[Iterator[ActivityEvent]]:
     """``query_across`` for a store that keeps each actor's log apart: each
-    actor's ``stream`` (in ``seq`` order, taken to follow its timestamps),
-    merged by ``timeline_key``. Every actor's stream stays open in the block."""
+    actor's ``stream`` read in turn, one open at a time (a remote store bounds
+    the streams a caller holds open), then ordered by ``timeline_key``. With a
+    ``limit``, only that many events are held; without one, every match is."""
     query = across_filters(query)
     per_actor = query.model_copy(update={"limit": None})
-    with ExitStack() as stack:
-        streams = [stack.enter_context(stream(actor, per_actor)) for actor in actors]
-        merged = heapq.merge(*streams, key=timeline_key, reverse=query.newest_first)
-        yield islice(merged, query.limit) if query.limit is not None else merged
+    keep = heapq.nlargest if query.newest_first else heapq.nsmallest
+    held: list[ActivityEvent] = []
+    for actor in actors:
+        with stream(actor, per_actor) as events:
+            if query.limit is None:
+                held.extend(events)
+            else:
+                held = keep(query.limit, chain(held, events), key=timeline_key)
+    held.sort(key=timeline_key, reverse=query.newest_first)
+    yield iter(held)
 
 
 class IActivityLogAdapter(ABC):

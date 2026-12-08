@@ -185,6 +185,39 @@ def test_query_across_reads_only_the_actors_the_caller_may_read(h, log):
         assert [e.actor_id for e in events] == [bob.id]
 
 
+def test_query_across_over_nats_reads_only_the_actors_the_caller_may_read(h, log):
+    """Over NATS the engine reads across actors in one stream and keeps those
+    the caller its token names may ``QueryStream``, as in process."""
+    bob, carol = h.user("bob"), h.user("carol")
+    for who in (bob, carol):
+        with h.as_(actor="api", on_behalf_of=who):
+            log.record(ActivityEvent(actor_id="x", event_type="x"))
+    admin = h.user("admin")
+    h.grant(
+        admin.id, statement("Allow", ["activity_log:QueryStream"], [actor(carol.id)])
+    )
+    with nats_server() as nats_url:
+        server = PrimaryServer(nats_url, ActivityLogPrimaryAdapterNATS(log, JWT_SECRET))
+        server.start()
+        client = ActivityLogSecondaryAdapterNATSClient(
+            nats_url, TEST_TOKENS.source("api")
+        )
+        try:
+            with h.as_(actor="api", on_behalf_of=admin):
+                with client.query_across() as events:
+                    assert [e.actor_id for e in events] == [carol.id]
+                with client.query_across(actors=[bob.id, carol.id]) as events:
+                    assert [e.actor_id for e in events] == [carol.id]
+            with (
+                h.as_(actor="api", on_behalf_of=bob),
+                client.query_across() as events,
+            ):
+                assert [e.actor_id for e in events] == [bob.id]
+        finally:
+            client.close()
+            server.stop()
+
+
 def test_shutdown_is_an_admin_action(h, log):
     bob = h.user()
     with h.as_(actor="api", on_behalf_of=bob), pytest.raises(ResourceNotFoundError):
