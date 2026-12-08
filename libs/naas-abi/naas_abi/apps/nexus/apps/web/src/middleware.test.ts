@@ -62,6 +62,8 @@ describe('middleware auth redirects', () => {
       '/settings/access/policies',
       '/settings/access/policies/builtin.owner',
       '/settings/users/usr_1',
+      '/settings/features/datasets',
+      '/settings/features/vectors',
     ]) {
       const response = middleware(requestFor(path, { 'nexus-auth-flag': 'true' }));
       expect(response.headers.get('location')).toBeNull();
@@ -128,6 +130,20 @@ describe('middleware auth redirects', () => {
     expect(events.headers.get('location')).toBe('https://nexus.example.com/settings/activity/events');
     const data = middleware(requestFor('/settings/system/data?service=cache', cookies));
     expect(data.headers.get('location')).toBe('https://nexus.example.com/settings/data/cache');
+  });
+
+  it('sends the old Access › Datasets and Vectors pages to Features (#1911)', () => {
+    process.env.NODE_ENV = 'production';
+
+    const response = middleware(requestFor('/settings/access/datasets?org=org-1', { 'nexus-auth-flag': 'true' }));
+    expect(response.headers.get('location')).toBe('https://nexus.example.com/settings/features/datasets?org=org-1');
+  });
+
+  it('keeps sending the bare /settings/features, a workspace link, to the workspace', () => {
+    process.env.NODE_ENV = 'production';
+
+    const response = middleware(requestFor('/settings/features', { 'nexus-auth-flag': 'true' }));
+    expect(response.headers.get('location')).toMatch(/\/workspace\/.+\/settings\/features$/);
   });
 
   it('keeps redirecting legacy workspace settings links', () => {

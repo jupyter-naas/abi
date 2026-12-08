@@ -12,6 +12,7 @@ import {
   systemViewPath,
 } from '../system/system-tabs';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
+import { PLATFORM_FEATURE_PAGES, isPlatformFeaturePath } from '../features/features-paths';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
 import { PLATFORM_THEME_PATH } from '../theme/theme-model';
@@ -25,6 +26,12 @@ import {
 
 /** Modules & features, removed with the sets: what a user may use is policies' alone. */
 const OLD_MODULES_PATH = '/settings/modules';
+
+/** Access › Datasets and Vectors, the detail of a feature: under Features now (#1911). */
+const MOVED_TO_FEATURES: ReadonlyMap<string, string> = new Map([
+  [`${PLATFORM_ACCESS_PATH}/datasets`, PLATFORM_FEATURE_PAGES.datasets],
+  [`${PLATFORM_ACCESS_PATH}/vectors`, PLATFORM_FEATURE_PAGES.vectors],
+]);
 
 /** The Console, whose pages are the Platform tab's again. */
 const OLD_CONSOLE_PATH = '/settings/console';
@@ -66,6 +73,7 @@ const OLD_USERS_ROW = /^\/settings\/users\/(user-[^/]+)$/;
  * - `/settings/system/jobs` → `/settings/system/orchestrations` (renamed);
  * - `/settings/modules` (Modules & features, removed) → Platform › Access;
  * - `/settings/console` (the Console, removed) → `/settings`;
+ * - `/settings/access/{datasets,vectors}` → `/settings/features/{datasets,vectors}`, the query kept;
  * - `/settings/<table>[/<row id>]` → `/settings/tables/<table>[/<row id>]` (`<name>_table`
  *   was the slug of a table named like a legacy workspace settings path);
  * - `/settings/users/user-<hex>` (a users row) → `/settings/tables/users/<row id>`
@@ -74,6 +82,9 @@ const OLD_USERS_ROW = /^\/settings\/users\/(user-[^/]+)$/;
 export function platformSettingsRedirect(pathname: string, search = ''): string | null {
   const params = new URLSearchParams(search);
   const query = params.toString() ? `?${params.toString()}` : '';
+
+  const feature = MOVED_TO_FEATURES.get(pathname.replace(/\/$/, ''));
+  if (feature) return `${feature}${query}`;
 
   const roles = oldAccessRedirect(pathname, search);
   if (roles) return roles;
@@ -112,6 +123,7 @@ export function platformSettingsRedirect(pathname: string, search = ''): string 
 /** Whether Platform Settings serves this path (it is never a legacy workspace link). */
 export function isPlatformSettingsPath(pathname: string): boolean {
   if (pathname === '/settings' || pathname === '/settings/') return true;
+  if (isPlatformFeaturePath(pathname)) return true;
   return PLATFORM_SETTINGS_SECTIONS.some(
     (section) => pathname === `/settings/${section}` || pathname.startsWith(`/settings/${section}/`)
   );

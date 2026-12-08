@@ -74,4 +74,23 @@ describe('Platform › Access › Features, the platform picked', () => {
     await mounted.flush();
     expect(save).toHaveBeenCalledWith('new-organizations', [{ feature: 'chat', choice: 'nobody', principals: [] }]);
   });
+
+  it("links Datasets and Vectors to their page under Features for new organizations, not for the platform (#1911)", async () => {
+    const rows = [row('chat', 'Chat', 'everyone'), row('datasets', 'Datasets', 'everyone'), row('vectors', 'Vectors', 'nobody')];
+    const configure = (key: string) =>
+      mounted!.host.querySelector(`[data-feature="${key}"] [data-action="configure"]`)?.getAttribute('href') ?? null;
+    const api = { read: vi.fn(async () => state(rows)), save: vi.fn() } as unknown as FeatureAccessApi;
+
+    mounted = await mount(PlatformFeatures, { api, target: 'new-organizations' });
+    await mounted.flush();
+    expect(configure('datasets')).toBe('/settings/features/datasets?org=new-organizations');
+    expect(configure('vectors')).toBe('/settings/features/vectors?org=new-organizations');
+    expect(configure('chat')).toBeNull();
+    await mounted.unmount();
+
+    // The platform's own offer ("Platform access") names no namespace or collection.
+    mounted = await mount(PlatformFeatures, { api });
+    await mounted.flush();
+    expect(configure('datasets')).toBeNull();
+  });
 });
