@@ -65,6 +65,24 @@ export interface MovePlan {
   skills_kept: { id: string; name: string }[];
   analytics_history: boolean;
   active_views: number;
+  /** Who reaches the workspace only through their role in its organization: the move takes it
+   * from them, unless it keeps them as members (`moveWorkspace`'s `keep`). */
+  losing?: LosingPerson[];
+}
+
+/** Someone the move takes out of the workspace (`MovePlan.losing`). */
+export interface LosingPerson {
+  user_id: string;
+  name: string | null;
+  email: string | null;
+  role: string;
+}
+
+/** A person of `losing`, as the confirmation names them: name and email, and their role there. */
+export function losingLabel(person: LosingPerson, fromLabel: string): string {
+  const who = person.name?.trim() || person.email?.trim() || person.user_id;
+  const email = person.name?.trim() && person.email?.trim() ? ` · ${person.email.trim()}` : '';
+  return `${who}${email} (${person.role} of ${fromLabel})`;
 }
 
 /** The answer of the plan or of the move: the plan, or why it is refused. */
@@ -109,17 +127,24 @@ export async function fetchMovePlan(workspaceId: string, organizationId: string)
   }
 }
 
-/** Move it. The permission cache and every kept resource answer are cleared by `authFetch`. */
+/**
+ * Move it. The permission cache and every kept resource answer are cleared by `authFetch`.
+ * `keep`: of the plan's `losing`, the user ids kept as members of the workspace (left out: the
+ * API keeps every one of them). No mail is sent to them.
+ */
 export async function moveWorkspace(
   workspaceId: string,
-  organizationId: string
-): Promise<MoveAnswer<{ from_organization: string | null; to_organization: string }>> {
+  organizationId: string,
+  keep?: string[]
+): Promise<MoveAnswer<{ from_organization: string | null; to_organization: string; kept?: string[] }>> {
+  const body: { organization_id: string; keep?: string[] } = { organization_id: organizationId };
+  if (keep) body.keep = keep;
   try {
     return answer(
       await authFetch(movePath(workspaceId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organization_id: organizationId }),
+        body: JSON.stringify(body),
       })
     );
   } catch {

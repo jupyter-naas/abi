@@ -13,6 +13,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     InvitationModel,
     OrganizationModel,
     SkillModel,
+    UserModel,
     WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.view_as.adapters.secondary.sql import VIEWS
@@ -133,6 +134,14 @@ class WorkspaceMoveRowsSql(MoveRowsPort):
             .values(ended_at=at)
         )
         return int(getattr(ended, "rowcount", 0) or 0)
+
+    async def people(self, user_ids: tuple[str, ...]) -> dict[str, tuple[str | None, str | None]]:
+        if not user_ids:
+            return {}
+        rows = await self.db.execute(
+            select(UserModel.id, UserModel.name, UserModel.email).where(UserModel.id.in_(user_ids))
+        )
+        return {str(r.id): (r.name or None, r.email or None) for r in rows}
 
     async def cancel_invitation(
         self, invitation: InvitationRow, *, whole: bool, kept_grants: tuple[str, ...], at: datetime

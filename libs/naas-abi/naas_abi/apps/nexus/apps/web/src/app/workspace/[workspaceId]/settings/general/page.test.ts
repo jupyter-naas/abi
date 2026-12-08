@@ -210,6 +210,41 @@ describe('Workspace › General', () => {
     useWorkspaceStore.setState({ fetchWorkspaces: realFetchWorkspaces });
   });
 
+  it('keeps the people the move takes out, ticked, and moves without the one unticked', async () => {
+    useWorkspaceStore.setState({ workspaces: [{ ...WORKSPACE, organizationId: 'org-1' }], currentWorkspaceId: 'ws-1' });
+    orgs.state.organizations[0].currentUserRole = 'admin';
+    orgs.state.organizations[1].currentUserRole = 'admin';
+    move.fetchMovePlan.mockResolvedValue({
+      ok: true,
+      value: {
+        ...plan(),
+        losing: [
+          { user_id: 'u-1', name: 'Ada', email: 'ada@example.org', role: 'admin' },
+          { user_id: 'u-2', name: 'Bo', email: 'bo@example.org', role: 'owner' },
+        ],
+      },
+    });
+    move.moveWorkspace.mockResolvedValue({ ok: true, value: { from_organization: 'org-1', to_organization: 'org-2' } });
+    const m = await open();
+
+    await m.select(m.host.querySelector('#workspace-organization'), 'org-2');
+    await m.flush();
+    const losing = document.querySelector('[data-move-losing]');
+    expect(losing?.textContent).toContain('Reach it through Acme only');
+    expect(losing?.textContent).toContain('Ada · ada@example.org (admin of Acme)');
+    expect(losing?.textContent).toContain('No mail is sent');
+    const boxes = [...document.querySelectorAll('[data-move-keep]')] as HTMLInputElement[];
+    expect(boxes.map((b) => [b.dataset.moveKeep, b.checked])).toEqual([
+      ['u-1', true],
+      ['u-2', true],
+    ]);
+
+    await m.click(boxes[0]);
+    await m.click(document.querySelector('[data-move-confirm]'));
+    await m.flush();
+    expect(move.moveWorkspace).toHaveBeenCalledWith('ws-1', 'org-2', ['u-2']);
+  });
+
   it('disables Confirm on a blocker, and says why', async () => {
     useWorkspaceStore.setState({ workspaces: [{ ...WORKSPACE, organizationId: 'org-1' }], currentWorkspaceId: 'ws-1' });
     orgs.state.organizations[0].currentUserRole = 'admin';

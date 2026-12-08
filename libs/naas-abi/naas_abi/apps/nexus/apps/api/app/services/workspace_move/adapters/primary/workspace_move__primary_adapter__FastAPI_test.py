@@ -76,11 +76,14 @@ class Api:
             f"/api/workspaces/{workspace}/move", params={"organization_id": to}
         )
 
-    async def move(self, to: str, *, user: str = "boss", workspace: str = WS) -> httpx.Response:
+    async def move(
+        self, to: str, *, user: str = "boss", workspace: str = WS, keep: list[str] | None = None
+    ) -> httpx.Response:
         self.user = user
-        return await self.client.post(
-            f"/api/workspaces/{workspace}/move", json={"organization_id": to}
-        )
+        body: dict = {"organization_id": to}
+        if keep is not None:
+            body["keep"] = keep
+        return await self.client.post(f"/api/workspaces/{workspace}/move", json=body)
 
     async def organization_of(self, workspace: str = WS) -> str | None:
         async with self.sessions() as db:
@@ -105,6 +108,9 @@ async def test_the_plan_says_what_the_move_changes(api, world):
     assert {"section": "org_files", "item": "read"} in plan["dropped"]
     assert [i["id"] for i in plan["invitations"]] == ["inv-ws", "inv-both"]
     assert plan["skills_kept"] == [{"id": "sk-1", "name": "Quote"}]
+    assert plan["losing"] == [
+        {"user_id": "half", "name": "Half", "email": "half@example.org", "role": "admin"}
+    ]
     assert await api.organization_of() == O1
 
 
@@ -140,6 +146,14 @@ async def test_the_move_is_made_and_recorded(api, world):
     assert [e.event_type for e in api.log.events] == [MOVED_EVENT]
     # Its plan now says it is there.
     assert (await api.plan(O2)).json()["detail"]["reason"] == "same_organization"
+
+
+@pytest.mark.parametrize("keep, kept", [(None, ["half"]), ([], []), (["half"], ["half"])])
+async def test_the_move_keeps_whom_it_is_asked_to(api, world, keep, kept):
+    response = await api.move(O2, keep=keep)
+    assert response.status_code == 200
+    assert response.json()["kept"] == kept
+    assert api.log.events[0].attributes["kept"] == kept
 
 
 async def test_the_platform_admin_moves_it(api, world):

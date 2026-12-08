@@ -18,11 +18,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     ContainerDefaults,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.levels import MEMBER
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS, Memberships
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     ORGANIZATION,
     SERVICE,
     WORKSPACE,
+    org_below,
     org_container,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspace_move.offer_cut import next_document
@@ -113,6 +115,49 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
 
         return await self._run(work)
 
+    async def losing(
+        self, container: str, from_organization: str | None, to_organization: str
+    ) -> list[tuple[str, str]]:
+        if from_organization is None:
+            return []
+        inherited = await self.memberships.members(org_below(from_organization))
+        if not inherited:
+            return []
+        stay = {m.user_id for m in await self.memberships.members(container)}
+        stay |= {m.user_id for m in await self.memberships.members(org_below(to_organization))}
+        stay |= await self.memberships.platform_admins()
+        return [(m.user_id, m.role) for m in inherited if m.user_id not in stay]
+
+    async def keep(
+        self, before: str, after: str, user_ids: tuple[str, ...], snapshot: AccessSnapshot
+    ) -> None:
+        # The record is still under its old name: the rows follow the move later.
+        record = await self.defaults.record_of(before)
+        grouped = record is not None and await self.defaults.is_grouped(record)
+        for user_id in user_ids:
+            if not grouped:
+                # A workspace recorded before #1585: the member role attached at it.
+                await self.memberships.grant(user_id, MEMBER, after)
+                snapshot.roles.append((user_id, after))
+                continue
+            group = str(record.members_group_id)  # type: ignore[union-attr]
+            principal = await self.memberships.principal_id(user_id)
+
+            def join(iam: Any, group: str = group, principal: str = principal) -> bool:
+                # As Nexus for no user: the move's caller was decided first, and the
+                # person's first tie to O2 is this membership.
+                if principal in iam.list_group_members(group):
+                    return False
+                iam.add_group_member(group, principal)
+                return True
+
+            if await self._run(join):
+                snapshot.joined.append((group, principal))
+            if await self.memberships.level_of(user_id) is None:
+                # In a workspace, someone with no level is a Member.
+                await self.memberships.set_level(user_id, MEMBER, by=None)
+                snapshot.levels.append(user_id)
+
     async def grants_at(self, grant_ids: tuple[str, ...], container: str) -> tuple[str, ...]:
         def work(iam: Any) -> tuple[str, ...]:
             found = []
@@ -176,7 +221,14 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
         await self._run(work)
 
     async def restore(self, snapshot: AccessSnapshot) -> None:
+        for user_id in snapshot.levels:
+            await self.memberships.clear_level(user_id)
+        for user_id, container in snapshot.roles:
+            await self.memberships.revoke(user_id, container)
+
         def work(iam: Any) -> None:
+            for group, principal in snapshot.joined:
+                iam.remove_group_member(group, principal)
             if snapshot.moved_to is not None:
                 iam.move_container(snapshot.moved_to, snapshot.parent)
                 snapshot.moved_to = None

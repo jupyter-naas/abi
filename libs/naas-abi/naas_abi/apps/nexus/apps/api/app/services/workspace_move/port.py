@@ -79,6 +79,18 @@ class KeptSkill:
 
 
 @dataclass(frozen=True)
+class LosingPerson:
+    """Someone who reaches the workspace only through their role in the old organization
+    (its owners and admins reach each of its workspaces): the move takes the workspace
+    from them. Kept, they become a member of it in the new organization (``keep``)."""
+
+    user_id: str
+    name: str | None
+    email: str | None
+    role: str
+
+
+@dataclass(frozen=True)
 class MovePlan:
     """What moving ``workspace_id`` to ``to_organization`` changes, and what blocks it.
     A plan with blockers names nothing else when the caller may not move it."""
@@ -99,6 +111,8 @@ class MovePlan:
     analytics_history: bool = False
     # View-as sessions on the workspace that the move ends.
     active_views: int = 0
+    # Who reaches it through the old organization only: kept as members unless asked not.
+    losing: tuple[LosingPerson, ...] = ()
 
     @property
     def allowed(self) -> bool:
@@ -150,6 +164,11 @@ class AccessSnapshot:
     detached: list[Any] = field(default_factory=list)
     grants: list[Any] = field(default_factory=list)
     moved_to: str | None = None
+    # The people kept: (membership group, principal) joined, users given a level, and
+    # (user, container) given the member role where the workspace has no groups.
+    joined: list[tuple[str, str]] = field(default_factory=list)
+    levels: list[str] = field(default_factory=list)
+    roles: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -161,6 +180,8 @@ class MovedWorkspace:
     after: str
     plan: MovePlan
     at: datetime | None = None
+    # Of ``plan.losing``, those kept as members.
+    kept: tuple[str, ...] = ()
 
 
 class WorkspaceMoveRefused(ValueError):
@@ -208,6 +229,10 @@ class MoveRowsPort(ABC):
     async def end_views(self, workspace_id: str, at: datetime) -> int: ...
 
     @abstractmethod
+    async def people(self, user_ids: tuple[str, ...]) -> dict[str, tuple[str | None, str | None]]:
+        """``{user id: (name, email)}`` of those of ``user_ids`` Nexus knows."""
+
+    @abstractmethod
     async def cancel_invitation(
         self, invitation: InvitationRow, *, whole: bool, kept_grants: tuple[str, ...], at: datetime
     ) -> None:
@@ -243,6 +268,22 @@ class MoveAccessPort(ABC):
         self, container: str, from_organization: str | None, to_access: str | None
     ) -> AccessChange:
         """What happens to "<W> access" and the attachments at the workspace."""
+
+    @abstractmethod
+    async def losing(
+        self, container: str, from_organization: str | None, to_organization: str
+    ) -> list[tuple[str, str]]:
+        """``(user id, role)`` of whoever reaches ``container`` through their role in
+        ``from_organization`` alone: not a member of it, not an owner or admin of
+        ``to_organization``, not the platform admin."""
+
+    @abstractmethod
+    async def keep(
+        self, before: str, after: str, user_ids: tuple[str, ...], snapshot: AccessSnapshot
+    ) -> None:
+        """Make each of ``user_ids`` a member of the workspace, now at ``after`` (its
+        defaults recorded under ``before``): its membership group, their level kept (the
+        member level for one with none). No mail. Recorded in ``snapshot``."""
 
     @abstractmethod
     async def grants_at(self, grant_ids: tuple[str, ...], container: str) -> tuple[str, ...]:

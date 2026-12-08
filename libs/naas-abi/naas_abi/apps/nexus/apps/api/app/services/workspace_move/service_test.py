@@ -40,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     ContainerDefaults,
     widen_offer,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     ORGANIZATION,
     SERVICE,
@@ -72,6 +73,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_move.port import (
     UNKNOWN_WORKSPACE,
     CancelledInvitation,
     KeptSkill,
+    LosingPerson,
     OfferItem,
     WorkspaceMoveRefused,
 )
@@ -204,6 +206,7 @@ class World:
     async def rows(self, sessions: async_sessionmaker) -> None:
         async with sessions() as db:
             db.add(UserModel(id="boss", email="boss@example.org", name="Boss"))
+            db.add(UserModel(id="half", email="half@example.org", name="Half"))
             await db.flush()
             for org in (O1, O2, O3):
                 db.add(OrganizationModel(id=org, name=org, slug=org, owner_id="boss"))
@@ -327,7 +330,23 @@ def _iam_state(iam: Any) -> tuple:
         ),
         sorted((a.policy_id, a.principal_id, a.scope or "") for a in store.list_attachments()),
         sorted((g.id, g.email, g.policy_id, g.scope or "") for g in store.list_pending_grants()),
+        sorted(
+            (group.id, member)
+            for group in _groups(store)
+            for member in store.list_group_members(group.id)
+        ),
     )
+
+
+def _groups(store: Any) -> list[Any]:
+    found: list[Any] = []
+    after = None
+    while True:
+        page = store.list_principals("group", limit=1000, after=after)
+        found += page.items
+        if not page.next_after:
+            return found
+        after = page.next_after
 
 
 def _policies(store: Any) -> list[Any]:
@@ -401,6 +420,9 @@ async def test_the_plan_names_what_the_move_changes_and_changes_nothing(world, s
     )
     assert plan.skills_kept == (KeptSkill("sk-1", "Quote"),)
     assert plan.analytics_history is True and plan.active_views == 1
+    # An admin of org-1 alone reaches ws-1 through that role: the move takes it away.
+    # Not the owner of both, not the platform admin, not the workspace's own member.
+    assert plan.losing == (LosingPerson("half", "Half", "half@example.org", "admin"),)
     assert plan.to_dict()["allowed"] is True
     assert await _state(world, sessions) == before
 
@@ -432,6 +454,7 @@ async def test_a_caller_who_may_not_move_it_learns_nothing_of_it(world, sessions
         plan = await service.plan(WS, O2, "half")
     assert plan.from_organization is None and plan.workspace_name is None
     assert plan.dropped == plan.trimmed == plan.detached == plan.invitations == ()
+    assert plan.losing == ()
 
 
 # -- the move ------------------------------------------------------------------------
@@ -474,6 +497,24 @@ async def test_the_move_changes_iam_the_rows_and_the_caches(world, sessions):
     assert await CONTAINER_DEFAULTS.record_of(world.before) is None
     assert [e.event_type for e in log.events] == [MOVED_EVENT]
     assert log.events[0].attributes["to_organization"] == O2
+    # The person the move took out is kept, a member of the workspace in org-2.
+    assert moved.kept == ("half",)
+    assert log.events[0].attributes["kept"] == ["half"]
+    assert await MEMBERSHIPS.role_at("half", world.after) == "member"
+    assert await MEMBERSHIPS.role_at("half", org_container(O2)) is None
+
+
+async def test_the_people_a_move_takes_out_are_kept_as_asked(world, sessions):
+    await world.rows(sessions)
+    async with _service(sessions) as (service, _db):
+        moved = await service.move(WS, O2, "boss", keep=[])
+    assert moved.kept == ()
+    assert await MEMBERSHIPS.role_at("half", world.after) is None
+    # Someone not listed is never kept: the move adds no one else.
+    async with _service(sessions) as (service, _db):
+        back = await service.move(WS, O1, "root", keep=["stranger"])
+    assert back.kept == ()
+    assert await MEMBERSHIPS.role_at("stranger", world.before) is None
 
 
 async def test_another_api_process_forgets_the_workspace_it_remembered(world, sessions):
@@ -526,7 +567,7 @@ async def test_a_lost_activity_record_leaves_the_move_made(world, sessions):
 
 # -- a failure at each step ----------------------------------------------------------
 
-ACCESS_STEPS = ("move_container", "apply", "drop_grants")
+ACCESS_STEPS = ("move_container", "apply", "keep", "drop_grants")
 ROW_STEPS = ("set_organization", "move_defaults", "end_views", "cancel_invitation", "commit")
 
 

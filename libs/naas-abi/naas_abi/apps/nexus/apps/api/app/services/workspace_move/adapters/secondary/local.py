@@ -9,7 +9,8 @@ own TTL. IAM's own caches are forgotten by IAM (``move_container``) here, and by
 store's revision elsewhere; the settings cache follows IAM's revision.
 
 ``ActivityLogMoveActivity`` records ``workspace.moved`` in the engine's activity log
-(``ActivityLogService``), with the workspace, the organizations and the caller.
+(``ActivityLogService``), with the workspace, the organizations, the caller and the
+people kept as members.
 """
 
 from __future__ import annotations
@@ -64,6 +65,8 @@ class ActivityLogMoveActivity(MoveActivityPort):
             "from_container": moved.before,
             "to_container": moved.after,
             "by": caller,
+            # Those the move took out of the workspace and kept as its members.
+            "kept": list(moved.kept),
         }
         logger.info(f"{MOVED_EVENT}: {attributes}")
         try:

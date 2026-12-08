@@ -12,7 +12,9 @@ what the move would do:
 - the O1-owned policies attached at W, detached;
 - the pending invitations to W, cancelled;
 - what stays with O1 by design (its organization-scoped skills, the analytics history);
-- the view-as sessions on W, ended.
+- the view-as sessions on W, ended;
+- the people who reach W only through their owner or admin role in O1 (``losing``): the
+  move takes W from them, unless it keeps them.
 
 For a caller who may not move the workspace it names nothing but the blocker.
 
@@ -21,6 +23,9 @@ order:
 1. IAM moves W's container under O2 (``move_container``: every name below it);
 2. "<W> access" becomes a sub-policy of "<O2> access", with its new document, and the
    O1-owned attachments at W are detached;
+2b. the people of ``losing`` the caller keeps (``keep``; None: all of them) become
+   members of W in O2: its membership group, their level kept, no mail; never an
+   owner or admin, of W or of O2;
 3. the rows: ``workspaces.organization_id`` (through the ORM, so the identity events
    see it), ``container_defaults`` under W's new name, the view-as sessions on W ended,
    the invitations cancelled (and their pending grants at W dropped from IAM);
@@ -39,7 +44,7 @@ scheduled sync).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -53,6 +58,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_move.port import (
     AccessSnapshot,
     CancelledInvitation,
     InvitationRow,
+    LosingPerson,
     MoveAccessPort,
     MoveActivityPort,
     MoveCachesPort,
@@ -137,6 +143,15 @@ class WorkspaceMoveService:
                     at_workspace,
                 )
             )
+        losing = await self.access.losing(container, from_organization, to_organization)
+        known = await self.rows.people(tuple(user_id for user_id, _role in losing))
+        people = sorted(
+            (
+                LosingPerson(user_id, *known.get(user_id, (None, None)), role)
+                for user_id, role in losing
+            ),
+            key=lambda p: ((p.name or p.email or p.user_id).lower(), p.user_id),
+        )
         plan = MovePlan(
             workspace_id,
             to_organization,
@@ -149,29 +164,43 @@ class WorkspaceMoveService:
             skills_kept=tuple(await self.rows.organization_skills(workspace_id)),
             analytics_history=await self.rows.has_analytics(workspace_id),
             active_views=await self.rows.active_views(workspace_id, self._clock()),
+            losing=tuple(people),
         )
         return _Prepared(plan, container, change, tuple(invitations))
 
-    async def move(self, workspace_id: str, to_organization: str, caller: str) -> MovedWorkspace:
+    async def move(
+        self,
+        workspace_id: str,
+        to_organization: str,
+        caller: str,
+        *,
+        keep: Iterable[str] | None = None,
+    ) -> MovedWorkspace:
         """Move it, all or nothing: ``WorkspaceMoveRefused`` on a blocker (nothing
-        done) or on a failed step (everything undone)."""
+        done) or on a failed step (everything undone). ``keep``: of the plan's
+        ``losing``, the user ids kept as members (None: every one; anyone else is
+        ignored)."""
         found = await self._prepare(workspace_id, to_organization, caller)
         if not isinstance(found, _Prepared):
             raise WorkspaceMoveRefused(found.blockers[0], found)
         plan, before = found.plan, found.container
+        asked = None if keep is None else set(keep)
+        kept = tuple(p.user_id for p in plan.losing if asked is None or p.user_id in asked)
         snapshot = await self.access.snapshot(before, found.change)
         now = self._clock()
         try:
             after = await self.access.move_container(snapshot, to_organization)
             await self.access.apply(after, found.change, snapshot)
+            if kept:
+                await self.access.keep(before, after, kept, snapshot)
             await self.rows.set_organization(workspace_id, to_organization)
             await self.rows.move_defaults(before, after)
             await self.rows.end_views(workspace_id, now)
             for invitation, cancelled, at_workspace in found.invitations:
                 dropped = invitation.grant_ids if cancelled.whole else at_workspace
-                kept = tuple(g for g in invitation.grant_ids if g not in dropped)
+                kept_grants = tuple(g for g in invitation.grant_ids if g not in dropped)
                 await self.rows.cancel_invitation(
-                    invitation, whole=cancelled.whole, kept_grants=kept, at=now
+                    invitation, whole=cancelled.whole, kept_grants=kept_grants, at=now
                 )
                 await self.access.drop_grants(dropped, snapshot)
             await self.rows.commit()
@@ -187,6 +216,7 @@ class WorkspaceMoveService:
             after,
             plan,
             now,
+            kept,
         )
         self._forget(workspace_id, before, after)
         try:
