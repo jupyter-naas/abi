@@ -28,7 +28,6 @@ export const SECTION_PATHS: Record<ServicePageSection, string> = {
 export const SERVICE_PAGES: readonly ServicePage[] = [
   { service: 'discovery', section: 'system', slug: 'discovery', label: 'Discovery' },
   { service: 'bus', section: 'system', slug: 'bus', label: 'Bus' },
-  { service: 'activity_log', section: 'activity', slug: 'log', label: 'Activity log' },
   { service: 'model_registry', section: 'resources', slug: 'models', label: 'Models' },
   { service: 'secret', section: 'resources', slug: 'secrets', label: 'Secrets' },
   { service: 'email', section: 'resources', slug: 'email', label: 'Email' },
@@ -50,11 +49,13 @@ export const SERVICE_PAGES: readonly ServicePage[] = [
 
 /**
  * Services read by a page of their own rather than the generic browser: the event log is the
- * Activity page's (#1871), its Types listing what the Event store browsed. They never open
- * under Data by name.
+ * Activity page's (#1871), its Types listing what the Event store browsed; the activity log is
+ * the Requests page's (#1873), what the Activity log page browsed. They never open under Data
+ * by name.
  */
 export const SERVICE_HOMES: Readonly<Record<string, string>> = {
   event: `${SECTION_PATHS.activity}?view=types`,
+  activity_log: `${SECTION_PATHS.activity}/requests`,
 };
 
 export function servicePagesIn(section: ServicePageSection): ServicePage[] {

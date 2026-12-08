@@ -154,13 +154,17 @@ export interface TimelineBar {
   segments: TimelineSegment[];
 }
 
+/** What a timeline draws: its series (most first) and its buckets. The event log's summary, or
+ *  another page's figures in the same shape (Requests: one series per status class). */
+export type TimelineSource = Pick<EventSummary, 'since' | 'until' | 'services' | 'timeline'>;
+
 /** The services of a frame, most events first: the timeline stacks and colours them in this order. */
-export function timelineServices(summary: EventSummary): string[] {
+export function timelineServices(summary: TimelineSource): string[] {
   return summary.services.map((s) => s.service);
 }
 
 /** The timeline's bars: each bucket's events, stacked by service, scaled to the tallest. */
-export function timelineBars(summary: EventSummary): TimelineBar[] {
+export function timelineBars(summary: TimelineSource): TimelineBar[] {
   const order = timelineServices(summary);
   const totals = summary.timeline.map((bucket) => Object.values(bucket.counts).reduce((n, c) => n + c, 0));
   const tallest = Math.max(0, ...totals);

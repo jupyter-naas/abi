@@ -464,3 +464,112 @@ async def _attach_identities(engine: Any, events: list[dict[str, Any]]) -> None:
         await asyncio.to_thread(enrich_events, events, IdentityResolver(query=triple_store.query))
     except Exception:
         logger.exception("admin events recent: identity resolution failed")
+
+
+# --- Requests (#1873): the activity log's HTTP requests, across actors -------------------
+
+
+def _activity_log() -> Any | None:
+    """The engine's activity log, or None when the engine or its log is not there."""
+    try:
+        from naas_abi import ABIModule
+
+        engine = ABIModule.get_instance().engine
+    except Exception:
+        logger.exception("admin requests: engine unavailable")
+        return None
+    if not engine.services.activity_log_available():
+        return None
+    return engine.services.activity_log
+
+
+def _request_frame(since: str | None, until: str | None) -> Any:
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
+        InvalidFrameError,
+        frame_of,
+    )
+
+    try:
+        return frame_of(since, until)
+    except InvalidFrameError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/requests/summary")
+async def admin_requests_summary(
+    since: str | None = Query(
+        None, description="Start of the frame (ISO 8601). Default: 24 h before its end."
+    ),
+    until: str | None = Query(None, description="End of the frame (ISO 8601). Default: now."),
+    actor: str | None = Query(None, description="Only this actor's requests."),
+    _: User = Depends(require_superadmin),
+) -> dict[str, Any]:
+    """The frame's figures for the Requests page's Overview and Actors
+    (``activity_log.requests.summarize_requests``): requests, errors (5xx), error rate, p95,
+    actors, the requests per status class along a timeline, and the actors, most requests
+    first, named when the identity graph knows them. At most ``MAX_SUMMARY_REQUESTS`` are
+    read (``truncated`` then says the figures are partial)."""
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
+        read_requests,
+        summarize_requests,
+    )
+
+    frame = _request_frame(since, until)
+    log = _activity_log()
+    if log is None:
+        return summarize_requests([], frame)
+    try:
+        summary = await asyncio.to_thread(
+            lambda: summarize_requests(read_requests(log, frame, actor=actor or None), frame)
+        )
+    except Exception as exc:
+        logger.exception("admin requests summary: query failed")
+        raise HTTPException(status_code=503, detail="The activity log cannot be read") from exc
+    await _name_actors(summary["top_actors"])
+    return summary
+
+
+@router.get("/requests/recent")
+async def admin_requests_recent(
+    limit: int = Query(100, ge=1, le=500),
+    since: str | None = Query(None, description="Only requests at or after this time."),
+    until: str | None = Query(None, description="Only requests at or before this time."),
+    actor: str | None = Query(None, description="Only this actor's requests."),
+    q: str | None = Query(
+        None, description="Searched in each request's method, path, status, actor and ids."
+    ),
+    before: str | None = Query(None, description="The cursor of the next page (``next``)."),
+    _: User = Depends(require_superadmin),
+) -> dict[str, Any]:
+    """The newest HTTP requests of every actor (or one), merged newest first, ``limit`` at a
+    time; ``next`` is the cursor of the older page, null on the last. Each request carries
+    its actor's name when the identity graph knows it (``actor_name``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
+        InvalidCursorError,
+        parse_cursor,
+        recent_requests,
+    )
+
+    try:
+        cursor = parse_cursor(before) if before else None
+    except InvalidCursorError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    frame = _request_frame(since, until)
+    log = _activity_log()
+    if log is None:
+        return {"requests": [], "next": None}
+    try:
+        rows, following = await asyncio.to_thread(
+            lambda: recent_requests(
+                log, frame=frame, limit=limit, before=cursor, actor=actor or None, q=q or ""
+            )
+        )
+    except Exception as exc:
+        logger.exception("admin requests recent: query failed")
+        raise HTTPException(status_code=503, detail="The activity log cannot be read") from exc
+    actors = [{"actor": one} for one in dict.fromkeys(row["actor"] for row in rows)]
+    await _name_actors(actors)
+    names = {a["actor"]: a["name"] for a in actors if a.get("name")}
+    for row in rows:
+        row["actor_name"] = names.get(row["actor"])
+    return {"requests": rows, "next": following}

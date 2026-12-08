@@ -10,6 +10,7 @@ import {
   legacyDataPath,
   legacySystemTabPath,
   movedActivityPath,
+  movedRequestsPath,
   movedTracesPath,
   systemViewPath,
 } from '../system/system-tabs';
@@ -54,6 +55,8 @@ const OLD_SYSTEM_PAGE = /^\/settings\/system\/([^/]+)\/?$/;
 const OLD_ACTIVITY_TRACES = /^\/settings\/activity\/(traffic|traces)\/?$/;
 // `/settings/activity/{events,event-store}`: the Activity pages before they were one (#1871).
 const OLD_ACTIVITY_PAGE = /^\/settings\/activity\/(events|event-store)\/?$/;
+// `/settings/activity/log`: the Activity log, Requests since (#1873).
+const OLD_ACTIVITY_LOG = /^\/settings\/activity\/log\/?$/;
 // `/settings/<table slug>[/<row id>]`, the table pages before the Nexus tables page.
 const OLD_TABLE_PAGE = /^\/settings\/([A-Za-z0-9_]+)(\/.*)?$/;
 // `/settings/users/<row id>`, a row of the users table before Users was a page of its own. A
@@ -71,6 +74,7 @@ const OLD_USERS_ROW = /^\/settings\/users\/(user-[^/]+)$/;
  * - `/settings/system/events` → the Activity page (`/settings/activity`);
  * - `/settings/activity/events` → the Activity page, `/settings/activity/event-store` → its
  *   Types (or the event its `item` named), their query kept (#1871);
+ * - `/settings/activity/log` (the Activity log) → Requests, its actor and event kept (#1873);
  * - `/settings/system/traffic`, `/settings/activity/traffic` (Live traffic) → Traces' Live mode,
  *   `/settings/activity/traces` → Traces under System, their query kept;
  * - `/settings/system/jobs` → `/settings/system/orchestrations` (renamed);
@@ -103,6 +107,7 @@ export function platformSettingsRedirect(pathname: string, search = ''): string 
 
   const activityPage = OLD_ACTIVITY_PAGE.exec(pathname)?.[1];
   if (activityPage === 'events' || activityPage === 'event-store') return movedActivityPath(activityPage, params);
+  if (OLD_ACTIVITY_LOG.test(pathname)) return movedRequestsPath(params);
 
   const systemPage = OLD_SYSTEM_PAGE.exec(pathname)?.[1];
   if (systemPage === 'data') return legacyDataPath(params);

@@ -37,7 +37,7 @@ describe('old table pages', () => {
       '/settings/system/bus',
       '/settings/system/traces',
       '/settings/activity',
-      '/settings/activity/log',
+      '/settings/activity/requests',
       '/settings/resources/models',
       '/settings/data/documents',
       '/settings/access',
@@ -93,9 +93,21 @@ describe('old System links', () => {
     expect(platformSettingsRedirect('/workspace/ws-1/admin/system', '?tab=traffic')).toBe(
       '/settings/system/traces?view=live'
     );
-    // The Activity page and the Activity log stay where they are.
+    // The Activity page and Requests stay where they are.
     expect(platformSettingsRedirect('/settings/activity')).toBeNull();
-    expect(platformSettingsRedirect('/settings/activity/log')).toBeNull();
+    expect(platformSettingsRedirect('/settings/activity/requests')).toBeNull();
+  });
+
+  it('opens Requests for a link to the Activity log, its actor and event kept (#1873)', () => {
+    expect(platformSettingsRedirect('/settings/activity/log')).toBe('/settings/activity/requests');
+    expect(platformSettingsRedirect('/settings/activity/log/', '?in=usr_a')).toBe(
+      '/settings/activity/requests?actor=usr_a&view=requests'
+    );
+    // The data browser's event id: the actor percent-encoded, then its seq.
+    expect(platformSettingsRedirect('/settings/activity/log', '?in=svc%2Fworker&item=svc%252Fworker%2F12')).toBe(
+      '/settings/activity/requests?actor=svc%2Fworker&request=svc%2Fworker%2F12&view=requests'
+    );
+    expect(platformSettingsRedirect('/settings/system/requests')).toBe('/settings/activity/requests');
   });
 
   it('send Events and the Event store to the one Activity page, their query kept (#1871)', () => {

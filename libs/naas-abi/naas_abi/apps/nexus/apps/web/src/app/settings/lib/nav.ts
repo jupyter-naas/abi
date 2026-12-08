@@ -29,7 +29,7 @@ import {
   PackageCheck,
   Palette,
   Radar,
-  ScrollText,
+  ArrowLeftRight,
   Server,
   Database,
   SlidersHorizontal,
@@ -108,13 +108,13 @@ const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   nats: Cable,
   traces: Waypoints,
   events: Activity,
+  requests: ArrowLeftRight,
 };
 
 /** The icon of each service's page: its view's icon (services/), one per page of the sidebar. */
 export const SERVICE_ICONS: Record<string, LucideIcon> = {
   discovery: Radar,
   bus: MessagesSquare,
-  activity_log: ScrollText,
   model_registry: Cpu,
   secret: LockKeyhole,
   email: Mail,
@@ -333,7 +333,8 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
     items: [
       // What happened: the event log, its figures and its types (#1871).
       systemItem('events'),
-      serviceItem('activity_log'),
+      // Who called the API: the activity log's requests (#1873, the Activity log page before).
+      systemItem('requests'),
     ],
   },
   {

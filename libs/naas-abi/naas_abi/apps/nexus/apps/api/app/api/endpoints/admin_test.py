@@ -368,3 +368,82 @@ def test_the_most_active_actors_are_named_when_the_identity_graph_knows_them(mon
     unnamed = [{"actor": "usr_c", "count": 1}]
     asyncio.run(admin._name_actors(unnamed))
     assert unnamed == [{"actor": "usr_c", "count": 1}]
+
+
+def test_the_request_log_routes_are_superadmin_only() -> None:
+    client = _client(superadmin=False, auth_service=AsyncMock())
+
+    assert client.get("/api/admin/requests/summary").status_code == 403
+    assert client.get("/api/admin/requests/recent").status_code == 403
+
+
+def test_the_requests_summary_sums_every_actor_of_the_frame_and_names_them(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests_test import (
+        FakeLog,
+        request,
+    )
+
+    log = FakeLog([request("usr_a", 1, 1), request("svc", 2, 1, status_code=500)])
+    monkeypatch.setattr(admin, "_activity_log", lambda: log)
+
+    async def name(actors):
+        for actor in actors:
+            if actor["actor"] == "usr_a":
+                actor["name"] = "Ada"
+
+    monkeypatch.setattr(admin, "_name_actors", name)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    body = client.get(
+        "/api/admin/requests/summary",
+        params={"since": "2026-12-08T09:00:00Z", "until": "2026-12-08T11:00:00Z"},
+    ).json()
+
+    assert (body["total"], body["errors"], body["actors"]) == (2, 1, 2)
+    assert {a["actor"]: a.get("name") for a in body["top_actors"]} == {"usr_a": "Ada", "svc": None}
+    one = client.get(
+        "/api/admin/requests/summary",
+        params={"since": "2026-12-08T09:00:00Z", "until": "2026-12-08T11:00:00Z", "actor": "svc"},
+    ).json()
+    assert one["total"] == 1
+
+
+def test_recent_requests_page_on_with_their_cursor_and_a_bad_one_is_422(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests_test import (
+        FakeLog,
+        request,
+    )
+
+    log = FakeLog([request("usr_a", m, s) for s, m in enumerate([1, 2, 3], start=1)])
+    monkeypatch.setattr(admin, "_activity_log", lambda: log)
+
+    async def name(actors):
+        for actor in actors:
+            actor["name"] = "Ada"
+
+    monkeypatch.setattr(admin, "_name_actors", name)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+    frame = {"since": "2026-12-08T09:00:00Z", "until": "2026-12-08T11:00:00Z"}
+
+    first = client.get("/api/admin/requests/recent", params={**frame, "limit": 2}).json()
+    assert [r["seq"] for r in first["requests"]] == [3, 2]
+    assert first["requests"][0]["actor_name"] == "Ada"
+    older = client.get(
+        "/api/admin/requests/recent", params={**frame, "limit": 2, "before": first["next"]}
+    ).json()
+    assert ([r["seq"] for r in older["requests"]], older["next"]) == ([1], None)
+    assert (
+        client.get("/api/admin/requests/recent", params={"before": "nonsense"}).status_code == 422
+    )
+
+
+def test_without_an_activity_log_the_request_pages_are_empty(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    monkeypatch.setattr(admin, "_activity_log", lambda: None)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    assert client.get("/api/admin/requests/summary").json()["total"] == 0
+    assert client.get("/api/admin/requests/recent").json() == {"requests": [], "next": None}

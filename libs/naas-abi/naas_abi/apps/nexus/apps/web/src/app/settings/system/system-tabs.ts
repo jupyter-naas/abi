@@ -7,6 +7,7 @@
  * No React here: src/middleware.ts imports it.
  */
 import { PLATFORM_ACCESS_PATH } from '@/components/access/access-paths';
+import { safeDecode } from '../lib/page-helpers';
 import { SECTION_PATHS, servicePagePath } from '../lib/service-pages';
 
 export type SystemView =
@@ -17,7 +18,8 @@ export type SystemView =
   | 'modules'
   | 'nats'
   | 'traces'
-  | 'events';
+  | 'events'
+  | 'requests';
 
 export const SYSTEM_PATH = SECTION_PATHS.system;
 export const ACTIVITY_PATH = SECTION_PATHS.activity;
@@ -35,10 +37,11 @@ export const SYSTEM_VIEWS: { id: SystemView; label: string; description: string 
   { id: 'nats', label: 'NATS', description: 'The broker, its connections and JetStream' },
   { id: 'traces', label: 'Traces', description: 'Search traces and read their spans, or follow calls live' },
   { id: 'events', label: 'Activity', description: 'What happened on the platform: the event log, its figures and its types' },
+  { id: 'requests', label: 'Requests', description: 'Who called the API: every request, its status and duration, by actor' },
 ];
 
 /** The views of the Activity group: what happened, rather than what runs or how it ran. */
-export const ACTIVITY_VIEWS: readonly SystemView[] = ['events'];
+export const ACTIVITY_VIEWS: readonly SystemView[] = ['events', 'requests'];
 
 /** The modes of the Traces page, in `?view=`: Search (the default, no parameter) and Live. */
 export type TracesMode = 'search' | 'live';
@@ -121,6 +124,28 @@ export function movedActivityPath(old: OldActivityPage, params: URLSearchParams)
   }
   const query = rest.toString();
   return query ? `${ACTIVITY_PATH}?${query}` : ACTIVITY_PATH;
+}
+
+/**
+ * Where a link to the old Activity log page goes: Requests (#1873), its query kept. The data
+ * browser's place in it reads as the Requests page's: an actor (`in`) narrows the requests to
+ * it, an event (`item`, `<encoded actor>/<seq>`) opens that request.
+ */
+export function movedRequestsPath(params: URLSearchParams): string {
+  const rest = new URLSearchParams(params);
+  const actor = rest.get('in');
+  const item = rest.get('item');
+  rest.delete('in');
+  rest.delete('item');
+  if (actor) rest.set('actor', safeDecode(actor));
+  if (item) {
+    const cut = item.lastIndexOf('/');
+    rest.set('request', cut > 0 ? `${safeDecode(item.slice(0, cut))}${item.slice(cut)}` : safeDecode(item));
+  }
+  if ((actor || item) && !rest.has('view')) rest.set('view', 'requests');
+  const query = rest.toString();
+  const path = systemViewPath('requests');
+  return query ? `${path}?${query}` : path;
 }
 
 /**
