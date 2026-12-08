@@ -1008,7 +1008,10 @@ class ContainerDefaults:
 
     def moved(self, before: str, after: str) -> None:
         """The container ``before`` is ``after`` now (a workspace moved to another
-        organization, ``workspace_move``): its record is kept under its new name."""
+        organization, ``workspace_move``): its record is kept under its new name here.
+        Every other API process forgets both names: the record under ``before`` (with
+        those below it), and a miss of ``after`` it may hold for ``MISS_SECONDS``; it
+        reads the record again under ``after``."""
         for container in (before, after):
             self._missing.pop(container, None)
             self._grouped.pop(container, None)
@@ -1017,6 +1020,8 @@ class ContainerDefaults:
         record = self._known.pop(before, None)
         if record is not None:
             self.remember(replace(record, container=after))
+        INVALIDATION.tell_others(CHANNEL, before)
+        INVALIDATION.tell_others(CHANNEL, after)
 
     def forget_grouped(self, container: str | None = None) -> None:
         """Read the kind of ``container``'s groups (every one's) again, in every API
