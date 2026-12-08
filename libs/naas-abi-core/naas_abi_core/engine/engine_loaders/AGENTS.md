@@ -15,6 +15,8 @@ Load configured domain owners and modules, then inject service dependencies.
   and owned client cleanup. A few owners go in the container themselves, never
   a facade: IAM, identity, agent sessions, work, and the coding environment
   when its adapter runs sandboxes (its sandbox calls are in process only).
+  The secret view reads through NATS, but its `use` runs on the engine's own
+  secret service (`secret:Use` checked in process, no `Get` needed).
 - EngineModuleLoader.py: core module dependency resolution and lifecycle.
 - EngineJobLoader.py: one SDK `JobHost` per module with jobs or workflows, on a
   dedicated loop thread; `SyncJobRunner.py` runs sync handlers in their own thread.

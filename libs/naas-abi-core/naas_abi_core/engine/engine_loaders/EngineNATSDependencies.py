@@ -259,7 +259,10 @@ class EngineNATSDependencies:
                 elif not local_route:
                     local_route = True
                     routes.append(self._client(SecretSecondaryAdapterNATSClient))
-            values["secret"] = Secret(routes)
+            # ``use`` (a credential of one sandbox) stays in this engine: the
+            # owner checks the caller's ``secret:Use`` and reads its adapters,
+            # so a user who may use a key without reading it can.
+            values["secret"] = Secret(routes, use_in=owners.secret)
         if owners.triple_store_available():
             values["triple_store"] = RemoteTripleStoreService(
                 self._adapter(

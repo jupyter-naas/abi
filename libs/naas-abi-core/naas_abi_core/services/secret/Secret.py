@@ -58,11 +58,16 @@ class Secret(ServiceBase, ISecretService):
 
     __adapters: list[ISecretAdapter]
 
-    def __init__(self, adapters: list[ISecretAdapter]):
+    def __init__(
+        self, adapters: list[ISecretAdapter], *, use_in: "Secret | None" = None
+    ):
         super().__init__()
         self.__adapters = adapters
         # Wired into an engine, every operation is authorized per key.
         self._guard = ResourceGuard.of(CATALOG, self)
+        # The engine's own service, when these adapters reach it over NATS (a
+        # NATS engine's dependency container): ``use`` asks it in process.
+        self.__use_in = use_in
 
     @property
     def adapters(self) -> list[ISecretAdapter]:
@@ -129,6 +134,11 @@ class Secret(ServiceBase, ISecretService):
         for a missing key; a key the user may see but not use raises
         ``PermissionDeniedError``. Never send the value to a remote caller.
         """
+        if self.__use_in is not None:
+            # In a NATS engine's container, the engine's own service checks
+            # ``Use`` for the caller and reads its adapters: over NATS, the
+            # value would cross the bus, and its owner would check ``Get``.
+            return self.__use_in.use(key)
         if not SECRET_KEY_PATTERN.fullmatch(key if isinstance(key, str) else ""):
             return None
         context = current_call_context()

@@ -641,8 +641,12 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   sandboxes, the transport, the credentials and the writer reach it in
   process, the writer has its backend, and the engine hosts the reconcile
   job. Another backend (Coder, a local folder) keeps the NATS client: the
-  writer then has no backend. `tests/agent_session_nats_wiring_test.py`
-  wires the engine so and starts a session in a sandbox.
+  writer then has no backend. The profile's secrets are given in process
+  too (`Secret.use` on the engine's own secret service): the session's owner
+  needs `secret:Use` on the key, never `secret:Get`.
+  `tests/agent_session_nats_wiring_test.py` wires the engine so, starts a
+  session in a sandbox with `Use` on the key, and checks that a start without
+  it is refused.
 
 **Audit** (the activity log, best effort: a failure to record never stops a
 save):
