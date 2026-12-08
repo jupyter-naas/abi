@@ -137,7 +137,7 @@ const ALL_PLATFORM = ['nexus:ReadSystem', 'nexus:ListUsers', 'nexus:ListDrives',
 const IAM_CONTAINER = ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListGroups', 'iam:ListAttachments'];
 // The first group has no heading: the test names it after its level (Platform).
 const PLATFORM_GROUPS = ['Platform', 'Access', 'System', 'Activity', 'Resources', 'Data'];
-const PLATFORM_ACCESS = ['Policies', 'Features', 'Core Services', 'Modules', 'Service accounts', 'Module approvals', 'Simulator', 'Audit', 'Models'];
+const PLATFORM_ACCESS = ['Policies', 'Features', 'Core Services', 'Modules', 'Datasets', 'Vectors', 'Service accounts', 'Module approvals', 'Simulator', 'Audit', 'Models'];
 
 describe('who sees what in Settings', () => {
   it('a platform admin: the four tabs, Settings opening on the workspace, the Platform tab with every group', async () => {
@@ -273,7 +273,7 @@ describe('who sees what in Settings', () => {
       tabs: [],
       opens: {},
       level: 'Account',
-      column: { Account: ['Profile', 'Appearance'] },
+      column: { Account: ['Profile', 'Appearance', 'API Keys'] },
     };
     expect(await seenBy(dave)).toEqual(expected);
     // A page they may not open: the layout refuses it, the column still lists their account.
@@ -289,7 +289,7 @@ describe('who sees what in Settings', () => {
       tabs: [],
       opens: {},
       level: 'Account',
-      column: { Account: ['Profile', 'Appearance'] },
+      column: { Account: ['Profile', 'Appearance', 'API Keys'] },
     });
   });
 
@@ -335,7 +335,7 @@ describe('who sees what in Settings', () => {
     expect(platform.level).toBe('Platform');
     expect(Object.keys(platform.column)).toEqual(PLATFORM_GROUPS);
     expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations']);
-    expect(platform.column.Access).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
+    expect(platform.column.Access).toEqual(['Features', 'Core Services', 'Modules', 'Datasets', 'Vectors', 'Audit']);
     expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Layers', 'Diagrams']));
     expect(platform.column.Resources).toContain('Models');
   });

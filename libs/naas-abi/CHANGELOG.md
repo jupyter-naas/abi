@@ -121,6 +121,41 @@
 
 <!-- version list -->
 
+## v7.21.0 (2026-12-08)
+
+
+## v7.20.3 (2026-12-08)
+
+### Bug Fixes
+
+- **home**: Show the workspace wallpaper without a colour filter
+  ([`b44062a`](https://github.com/jupyter-naas/abi/commit/b44062a3fa4b6865a7a63724ec43514912276a7e))
+
+
+## v7.20.2 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: The Account menu lists API Keys
+  ([#1891](https://github.com/jupyter-naas/abi/pull/1891),
+  [`5ff0919`](https://github.com/jupyter-naas/abi/commit/5ff09193cf3536ed8d4ebd2a95822cc09dcd51a8))
+
+
+## v7.20.1 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: Coordination starts on the engine's bus and key-value store
+  ([#1888](https://github.com/jupyter-naas/abi/pull/1888),
+  [`35f207c`](https://github.com/jupyter-naas/abi/commit/35f207c88aff761a191bf2758465261db09c9a88))
+
+### Chores
+
+- **nexus**: Remove the orphaned Events UI and the unused admin_events relay
+  ([#1855](https://github.com/jupyter-naas/abi/pull/1855),
+  [`b73da91`](https://github.com/jupyter-naas/abi/commit/b73da910e75575197149b9c671e9d5a6735868d1))
+
+
 ## v7.20.0 (2026-12-08)
 
 ### Bug Fixes

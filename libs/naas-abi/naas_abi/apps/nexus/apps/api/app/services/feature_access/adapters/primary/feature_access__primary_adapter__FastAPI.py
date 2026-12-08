@@ -26,6 +26,7 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.runtime import (
     get_feature_access_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
+    DEFAULT_ORGANIZATION,
     FeatureAccessService,
     OfferChange,
 )
@@ -443,6 +444,101 @@ async def save_platform_feature_access(
         FeatureChange(c.feature, c.choice, tuple(dict.fromkeys(c.principals))) for c in body.changes
     ]
     return await _call(service.save(user, PLATFORM, changes))
+
+
+# -- Platform settings › Access › New organizations: "Default organization access" --------
+# The offer a new organization copies (``default_org_offer``), edited with the pages that
+# edit an organization's offer, at the platform.
+
+
+@platform_router.get("/default-organization/feature-access", dependencies=[READ_PLATFORM])
+async def read_default_org_feature_access(
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """Every known feature, and whether a new organization starts offering it."""
+    return await _call(service.read(user, DEFAULT_ORGANIZATION))
+
+
+@platform_router.put(
+    "/default-organization/feature-access",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_feature_access(
+    body: SaveBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """Offer features to every new organization (Everyone) or not (Nobody), as the
+    caller; an organization made before keeps its own offer."""
+    changes = [
+        FeatureChange(c.feature, c.choice, tuple(dict.fromkeys(c.principals))) for c in body.changes
+    ]
+    return await _call(service.save(user, DEFAULT_ORGANIZATION, changes))
+
+
+@platform_router.get("/default-organization/offer", dependencies=[READ_PLATFORM])
+async def read_default_org_offer(
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The agents, apps, workflows and pipelines a new organization starts offering."""
+    return await _call(service.read_offer(user, DEFAULT_ORGANIZATION))
+
+
+@platform_router.put(
+    "/default-organization/offer",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_offer(
+    body: OfferBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    changes = [OfferChange(c.kind, c.module, c.name, c.offered) for c in body.changes]
+    return await _call(service.save_offer(user, DEFAULT_ORGANIZATION, changes))
+
+
+@platform_router.get("/default-organization/offer/datasets", dependencies=[READ_PLATFORM])
+async def read_default_org_datasets(
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The dataset namespaces a new organization starts closing for its workspaces."""
+    return await _call(service.read_datasets(user, DEFAULT_ORGANIZATION))
+
+
+@platform_router.put(
+    "/default-organization/offer/datasets",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_datasets(
+    body: DatasetsBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    return await _call(service.set_datasets(user, DEFAULT_ORGANIZATION, body.changes))
+
+
+@platform_router.get("/default-organization/offer/vectors", dependencies=[READ_PLATFORM])
+async def read_default_org_vectors(
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The vector collections a new organization starts closing for its workspaces."""
+    return await _call(service.read_vectors(user, DEFAULT_ORGANIZATION))
+
+
+@platform_router.put(
+    "/default-organization/offer/vectors",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_vectors(
+    body: VectorsBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    return await _call(service.set_vectors(user, DEFAULT_ORGANIZATION, body.changes))
 
 
 # -- Organization › Access: the same pages on "<O> access" ---------------------------------

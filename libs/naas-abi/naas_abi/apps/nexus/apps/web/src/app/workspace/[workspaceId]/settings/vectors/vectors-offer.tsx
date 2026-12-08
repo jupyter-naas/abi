@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import '@/components/access/offer/offer.css';
 import { ownerHref } from '@/components/access/policies/policy-owners';
@@ -20,7 +20,7 @@ import {
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
-import { isOrgTarget } from '@/lib/access-model/target';
+import { isNewOrganizationsTarget, isOrgOfferTarget } from '@/lib/access-model/target';
 import { createVectorsOfferApi, type VectorsOfferApi } from './vectors-offer-api';
 import {
   VECTOR_OFFER_COLUMNS,
@@ -56,11 +56,14 @@ export function VectorsOffer({
   target,
   policyId = null,
   api = DEFAULT_API,
+  pickerPrefix,
 }: {
   target: string;
   /** The policy picked in the Settings column (`?policy=`); "<W> access" when null. */
   policyId?: string | null;
   api?: VectorsOfferApi;
+  /** Platform settings › Access: the Organization picker (an organization, or New organizations). */
+  pickerPrefix?: ReactNode;
 }) {
   const [state, setState] = useState<VectorsOfferState | null>(null);
   const [error, setError] = useState('');
@@ -82,7 +85,8 @@ export function VectorsOffer({
     void load();
   }, [load]);
 
-  const org = isOrgTarget(target);
+  const org = isOrgOfferTarget(target);
+  const newOrganizations = isNewOrganizationsTarget(target);
   const rows = useMemo(() => state?.rows ?? [], [state]);
   const table = useSettingsTable({
     rows,
@@ -141,7 +145,12 @@ export function VectorsOffer({
         badge={state ? `${rows.length} collection${rows.length === 1 ? '' : 's'}` : undefined}
         description={
           <>
-            The platform&apos;s vector collections {org ? 'the workspaces of this organization may use' : 'this workspace uses'}
+            The platform&apos;s vector collections{' '}
+            {newOrganizations
+              ? 'a new organization starts offering its workspaces (a copy, made once)'
+              : org
+                ? 'the workspaces of this organization may use'
+                : 'this workspace uses'}
             {accessHref && access ? (
               <>
                 {' '}
@@ -153,6 +162,13 @@ export function VectorsOffer({
         }
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
+
+      {/* The Organization picker of Platform settings › Access, under the page's words, at its left. */}
+      {pickerPrefix ? (
+        <div className="-mt-3 flex flex-wrap items-center justify-start gap-4" data-policy-picker="">
+          {pickerPrefix}
+        </div>
+      ) : null}
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>

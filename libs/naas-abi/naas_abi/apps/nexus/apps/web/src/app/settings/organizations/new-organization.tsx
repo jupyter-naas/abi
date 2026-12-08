@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useState } from 'react';
-import { AlertCircle, Mail, MapPin, Plus } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { AlertCircle, Mail, MapPin, Package, Plus } from 'lucide-react';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { OrgSettingsSectionCard } from '@/app/organizations/[orgId]/settings/components/org-settings-section-card';
 import { Notice } from '@/components/ui/notice';
@@ -18,8 +18,8 @@ import {
   type IdentityFieldSpec,
   type OrganizationIdentity,
 } from '@/app/organizations/[orgId]/settings/general/identity';
-import { createOrganization, type Fetcher } from './organizations-api';
-import { PLATFORM_ORGANIZATIONS_PATH, slugFromName } from './organizations-model';
+import { createOrganization, listOrganizations, type Fetcher } from './organizations-api';
+import { PLATFORM_ORGANIZATIONS_PATH, slugFromName, type PlatformOrganization } from './organizations-model';
 import { organizationSettingsHref } from './organizations';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 import '@/app/organizations/[orgId]/settings/general/general.css';
@@ -30,9 +30,10 @@ import './organizations.css';
 const SLUG = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 
 /**
- * Platform Settings › Organizations › New: the organization's name and slug, and its
- * general information (the same fields as its General settings). Created, it opens
- * the organization's own settings, the caller its owner.
+ * Platform Settings › Organizations › New: the organization's name and slug, its
+ * general information (the same fields as its General settings), and the offer it
+ * starts with: a copy of the platform's default for new organizations, or of another
+ * organization's. Created, it opens the organization's own settings, the caller its owner.
  */
 export function NewOrganization({
   fetcher,
@@ -46,6 +47,22 @@ export function NewOrganization({
   const [slugEdited, setSlugEdited] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The organizations whose offer it may copy: those the caller lists (the API refuses
+  // one whose access the caller may not read).
+  const [sources, setSources] = useState<PlatformOrganization[]>([]);
+  const [offerFrom, setOfferFrom] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    void listOrganizations(fetcher).then((answer) => {
+      if (live && answer.ok) {
+        setSources([...answer.data].sort((a, b) => a.name.localeCompare(b.name)));
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [fetcher]);
 
   const name = values.name.trim();
   const slugValid = SLUG.test(slug);
@@ -60,7 +77,13 @@ export function NewOrganization({
     if (!ready) return;
     setCreating(true);
     setError(null);
-    const answer = await createOrganization(name, slug, fetcher, identityCreateFields(values));
+    const answer = await createOrganization(
+      name,
+      slug,
+      fetcher,
+      identityCreateFields(values),
+      offerFrom || undefined
+    );
     setCreating(false);
     if (!answer.ok) {
       setError(answer.error);
@@ -158,6 +181,39 @@ export function NewOrganization({
           <div className="org-settings-general-grid">{ORGANIZATION_FIELDS.slice(1).map(renderField)}</div>
         </div>
       </OrgSettingsSectionCard>
+
+      <Card
+        title={
+          <span className="flex items-center gap-2">
+            <Package size={16} className="text-muted-foreground" />
+            Offer
+          </span>
+        }
+      >
+        <div className="org-settings-field">
+          <label className="org-settings-field-label" htmlFor="new-org-offer_from">
+            Starts with the offer of
+          </label>
+          <select
+            id="new-org-offer_from"
+            data-field="offer_from"
+            value={offerFrom}
+            onChange={(event) => setOfferFrom(event.target.value)}
+            className="org-settings-input"
+          >
+            <option value="">Platform default for new organizations</option>
+            {sources.map((organization) => (
+              <option key={organization.id} value={organization.id}>
+                {organization.name}
+              </option>
+            ))}
+          </select>
+          <p className="org-settings-field-hint">
+            A copy, made once: changing the source later changes nothing here. Its admins then
+            narrow or widen it in Access.
+          </p>
+        </div>
+      </Card>
 
       <Card
         title={

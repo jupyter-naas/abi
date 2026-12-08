@@ -78,9 +78,11 @@ from naas_abi_core.services.iam.exchange import TokenExchanger
 from naas_abi_core.services.iam.iam_catalog import CATALOG, SEALS
 from naas_abi_core.services.iam.IAMPorts import (
     KIND_PREFIXES,
+    MOVE_COUNTS,
     Attachment,
     AuditEvent,
     Bound,
+    ContainerMove,
     ContainerRecord,
     CreatedKey,
     Decision,
@@ -120,6 +122,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     Subject,
     TokenExchange,
     ViewAsVerdict,
+    container_move,
     new_id,
 )
 from naas_abi_core.services.iam.names import (
@@ -1606,6 +1609,57 @@ class IAMService(IIAMService, PolicySource):
             self._leave_groups_of(principal_id, top)
         self._changed()
         return True
+
+    def move_container(self, name: str, parent: str) -> ContainerMove:
+        """Put the registered container ``name`` in ``parent`` (the platform or a
+        registered container), in one store transaction: every name at or below
+        its path is written at its new one (``IAMStore.move_container``: the
+        containers below it, the policies and groups it owns or that are owned
+        below it, their documents, ``membership_of`` markers, attachments, pending
+        grants, placements, keys' narrowing and manifests). The statements of
+        policies owned elsewhere are left as they are: their owner decides. In
+        process only.
+
+        Needs the type's delete action on ``name`` and its create action on the
+        new name: the container leaves one place and is created in the other.
+        Again into the parent it is in changes nothing. Refused, nothing changed:
+        ``IAMNotFoundError`` for an unknown container (under that path) or
+        parent; ``ValueError`` when ``parent`` is the container or below it, or
+        a parent its type does not sit in (``ResourceType.parents``);
+        ``IAMConflictError`` when the destination is taken or it moved
+        meanwhile."""
+        steps = parse_container(name)
+        last = steps[-1]
+        catalog = self._container_type(last.service, last.type)
+        delete = catalog.container_action(last.type, "deletes")
+        create = catalog.container_action(last.type, "creates")
+        if delete is None or create is None:
+            raise ValueError(
+                f"{last.service}:{last.type} declares no action that deletes one"
+            )
+        self.require(catalog.qualified(delete.name), name)
+        found = self.store.get_container(last.service, last.type, last.value)
+        if found is None or found.name != name:
+            raise IAMNotFoundError(f"No container {name}")
+        before, after = container_move(found, parent)  # ValueError: a cycle
+        self.require(catalog.qualified(create.name), after)
+        if parent == found.parent:
+            return ContainerMove(before, before, dict.fromkeys(MOVE_COUNTS, 0))
+        if self._known_container(parent) != parent:
+            raise IAMNotFoundError(f"No container {parent}")
+        declared = catalog.resource_type(last.type)
+        if declared is not None and declared.parents:
+            at = parse_container(parent)
+            where = f"{at[-1].service}:{at[-1].type}" if at else "-"
+            if where not in declared.parents:
+                raise ValueError(
+                    f"A {last.service}:{last.type} sits in "
+                    f"{', '.join(declared.parents)}, not in {parent}"
+                )
+        counts = self.store.move_container(found, parent)
+        self._changed()
+        logger.info(f"IAM moved the container {before} to {after}: {counts}")
+        return ContainerMove(before, after, counts)
 
     def _detach_at(self, containers: set[str]) -> set[str]:
         """Detach every attachment at one of ``containers`` (below it too); the

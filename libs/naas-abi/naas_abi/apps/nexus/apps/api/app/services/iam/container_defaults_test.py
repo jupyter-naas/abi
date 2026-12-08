@@ -478,6 +478,47 @@ async def test_the_delete_route_is_the_platform_admins_and_refuses_while_workspa
         assert (await http.delete(f"/api/organizations/{beta}")).status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_a_new_organization_copies_the_offer_of_one_its_creator_may_read(
+    api,  # noqa: F811
+    team,
+):
+    """#1895: ``offer_from`` copies another organization's "<O> access" (a copy, never a
+    child); one the creator may not read, or with none, is refused with nothing made."""
+    team.may_create_organizations("admin")
+    team.may_create_organizations("bob")
+    async with api("admin") as http:
+        made = await http.post("/api/organizations", json={"name": "Alpha", "slug": "alpha"})
+        assert made.status_code == 200, made.text
+        alpha = made.json()["id"]
+    source_record = await container_defaults.CONTAINER_DEFAULTS.record_of(org_container(alpha))
+    team.platform_admin("root")
+    with use_call_context(NexusIam.context("root")):
+        source = team.iam.get_policy(source_record.access_policy_id)
+        team.iam.update_policy(
+            source.id, expected_revision=source.revision, document=_agents("Pricer")
+        )
+
+    def body(slug: str, offer_from: str) -> dict:
+        return {"name": slug.title(), "slug": slug, "offer_from": offer_from}
+
+    async with api("bob") as http:  # no role in Alpha
+        assert (await http.post("/api/organizations", json=body("beta", alpha))).status_code == 404
+    async with api("admin") as http:
+        # Unknown, and known but with no offer of its own (org-1 has no defaults here).
+        for source_id in ("nowhere", "org-1"):
+            refused = await http.post("/api/organizations", json=body("gamma", source_id))
+            assert refused.status_code == 404, refused.text
+        made = await http.post("/api/organizations", json=body("beta", alpha))
+        assert made.status_code == 200, made.text
+        beta = made.json()["id"]
+    record = await container_defaults.CONTAINER_DEFAULTS.record_of(org_container(beta))
+    with as_service_account("api"):
+        copied = team.iam.get_policy(record.access_policy_id)
+    assert copied.id != source.id and copied.parent_id is None
+    assert copied.document.to_dict()["statements"] == _agents("Pricer")["statements"]
+
+
 # -- the upgrade --------------------------------------------------------------------------
 
 
