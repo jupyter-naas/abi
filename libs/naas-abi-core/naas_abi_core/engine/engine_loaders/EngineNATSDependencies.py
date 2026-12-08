@@ -31,6 +31,9 @@ from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.coding_environment.adapters.secondary.CodingEnvironmentSecondaryAdapterNATSClient import (
     CodingEnvironmentSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    ISandboxAdapter,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
 )
@@ -203,12 +206,21 @@ class EngineNATSDependencies:
                 )
             )
         if owners.coding_environment_available():
-            values["coding_environment"] = CodingEnvironmentService(
-                self._adapter(
-                    owners.coding_environment,
-                    CodingEnvironmentSecondaryAdapterNATSClient,
+            if isinstance(owners.coding_environment.adapter, ISandboxAdapter):
+                # The owner itself when it runs sandboxes (OpenShell): its
+                # in-process calls (a clone or a purpose at provision,
+                # open_process, grant_secret, grant_credential,
+                # use_mcp_endpoint, sandbox_policy_writer) have no NATS
+                # subject, and agent_session needs them in this engine. As for
+                # IAM, its checks read the caller's CallContext in this process.
+                values["coding_environment"] = owners.coding_environment
+            else:
+                values["coding_environment"] = CodingEnvironmentService(
+                    self._adapter(
+                        owners.coding_environment,
+                        CodingEnvironmentSecondaryAdapterNATSClient,
+                    )
                 )
-            )
         if owners.agent_session_available():
             # The owner itself, as IAM: it checks the caller's CallContext in
             # this process, and its runner is this engine's.

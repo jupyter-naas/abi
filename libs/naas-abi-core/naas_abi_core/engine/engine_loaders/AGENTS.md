@@ -12,7 +12,9 @@ Load configured domain owners and modules, then inject service dependencies.
   `expose_overflow` starts the process's RPC overflow host (`nats_overflow`,
   `nats.rpc_overflow`) once primaries are exposed; shutdown stops it with them.
 - EngineNATSDependencies.py: NATS-backed service facades, ordered cache tiers,
-  and owned client cleanup.
+  and owned client cleanup. A few owners go in the container themselves, never
+  a facade: IAM, identity, agent sessions, work, and the coding environment
+  when its adapter runs sandboxes (its sandbox calls are in process only).
 - EngineModuleLoader.py: core module dependency resolution and lifecycle.
 - EngineJobLoader.py: one SDK `JobHost` per module with jobs or workflows, on a
   dedicated loop thread; `SyncJobRunner.py` runs sync handlers in their own thread.
