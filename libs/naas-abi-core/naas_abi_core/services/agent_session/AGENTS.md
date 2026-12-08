@@ -635,11 +635,18 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   policies (OpenShell). Without it, the wiring logs a warning once
   (`sandbox policies are stored but not enforced`), a save stores the
   document and updates no sandbox, and the engine hosts no reconcile job.
-- **Limit (NATS mode).** The NATS wiring gives `agent_session` a NATS
-  client of the coding environment (`EngineNATSDependencies.build`), also
-  when the coding environment runs in the same engine. That client writes
-  no policy, so in NATS mode the writer has no backend and no reconcile job
-  is hosted, until `agent_session` gets the engine's own coding environment.
+- **NATS mode.** When the engine runs the coding environment with a
+  sandbox adapter (OpenShell), the NATS wiring gives `agent_session` that
+  service itself, not its NATS client (`EngineNATSDependencies.build`): the
+  sandboxes, the transport, the credentials and the writer reach it in
+  process, the writer has its backend, and the engine hosts the reconcile
+  job. Another backend (Coder, a local folder) keeps the NATS client: the
+  writer then has no backend. The profile's secrets are given in process
+  too (`Secret.use` on the engine's own secret service): the session's owner
+  needs `secret:Use` on the key, never `secret:Get`.
+  `tests/agent_session_nats_wiring_test.py` wires the engine so, starts a
+  session in a sandbox with `Use` on the key, and checks that a start without
+  it is refused.
 
 **Audit** (the activity log, best effort: a failure to record never stops a
 save):

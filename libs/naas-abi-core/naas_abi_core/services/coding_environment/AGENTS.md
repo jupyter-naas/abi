@@ -378,7 +378,9 @@ coding_environment_adapter:
   no NATS field sets `provision`'s `purpose`:
   the NATS client and a service on another adapter raise
   `NotImplementedError`. An agent session service runs in the engine that owns
-  the adapter and speaks ACP over the `SandboxProcess` stream.
+  the adapter and speaks ACP over the `SandboxProcess` stream. In NATS mode
+  that engine's dependency container holds this service itself, not its NATS
+  client, when the adapter runs sandboxes (`EngineNATSDependencies.build`).
 - **Tests.** `adapters/secondary/OpenShellAdapter_test.py` runs against
   `naas_abi_sdk/openshell/fake_gateway.py`, a gRPC servicer in the test process (local
   processes stand for the sandbox's): no Docker. The generic contract is

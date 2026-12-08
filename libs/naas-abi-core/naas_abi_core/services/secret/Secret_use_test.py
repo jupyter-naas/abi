@@ -89,3 +89,25 @@ def test_use_without_iam_still_needs_a_first_party_service_for_a_user():
     adapter = MemorySecrets()
     adapter.values[KEY] = VALUE
     assert Secret([adapter]).use(KEY) is None
+
+
+class _NoRead(MemorySecrets):
+    """A route that must not be read (a NATS client of the engine's own
+    endpoint, whose owner would check ``Get``)."""
+
+    def get(self, key, default=None):
+        raise AssertionError("use read the route")
+
+
+def test_a_view_with_use_in_gives_the_secret_of_the_engines_own_service():
+    owner, h = _service()
+    view = Secret([_NoRead()], use_in=owner)
+    alice, bob = h.user("alice"), h.user("bob")
+    _may(h, alice.id, "Use")
+    with h.as_(actor="api", on_behalf_of=alice):
+        assert view.use(KEY) == VALUE
+    with h.as_(actor="api", on_behalf_of=bob):
+        assert view.use(KEY) is None
+    with h.as_(alice):
+        # Only a first-party service for a user, as on the owner.
+        assert view.use(KEY) is None
