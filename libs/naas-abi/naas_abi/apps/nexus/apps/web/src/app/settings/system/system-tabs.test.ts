@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  OBSERVABILITY_VIEWS,
   SYSTEM_VIEWS,
   isSystemView,
   legacyDataPath,
@@ -39,6 +40,14 @@ describe('system views', () => {
     // Requests (#1873, the Activity log before) is an Activity page of its own.
     expect(systemViewPath('requests')).toBe('/settings/activity/requests');
     expect(systemTracePath('a b')).toBe('/settings/system/traces?trace=a%20b');
+  });
+
+  it('groups Activity, Requests and Traces as Observability, each at the URL it had', () => {
+    expect(OBSERVABILITY_VIEWS.map(systemViewPath)).toEqual([
+      '/settings/activity',
+      '/settings/activity/requests',
+      '/settings/system/traces',
+    ]);
   });
 
   it('opens Traces in Search by default and in Live with ?view=live', () => {

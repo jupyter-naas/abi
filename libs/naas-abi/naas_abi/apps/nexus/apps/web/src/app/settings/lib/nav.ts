@@ -49,6 +49,7 @@ import { ACCESS_SECTIONS, type AccessSection } from '@/components/access/access-
 import {
   INFRASTRUCTURE_DIAGRAMS_PATH,
   INFRASTRUCTURE_LAYERS_PATH,
+  OBSERVABILITY_VIEWS,
   SYSTEM_VIEWS,
   systemViewPath,
   type SystemView,
@@ -327,20 +328,16 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       systemItem('orchestrations'),
       systemItem('nats'),
       serviceItem('bus'),
-      // How it ran: every call end to end, searched or live (#1872).
-      systemItem('traces'),
       LAYERS_ITEM,
       DIAGRAMS_ITEM,
     ],
   },
   {
-    label: 'Activity',
-    items: [
-      // What happened: the event log, its figures and its types (#1871).
-      systemItem('events'),
-      // Who called the API: the activity log's requests (#1873, the Activity log page before).
-      systemItem('requests'),
-    ],
+    // What happened: the event log, its figures and its types (#1871). Who called the API: the
+    // activity log's requests (#1873). How it ran: every call end to end, searched or live
+    // (#1872). One group since #1916; their URLs stay where they were.
+    label: 'Observability',
+    items: OBSERVABILITY_VIEWS.map(systemItem),
   },
   {
     label: 'Resources',

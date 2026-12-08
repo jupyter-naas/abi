@@ -8,10 +8,14 @@
  * the open request (`request`) are in the URL too, so any state of the page is a link.
  *
  * `scope` and `api` are props from the start (#1877): the platform's whole log today.
+ *
+ * As Activity (#1916): one header, Refresh (an icon) then the page's one Live / Paused,
+ * right-most. Overview and Requests report their stream's state to it; Actors has none, and a
+ * frame that does not end now says live follows the present.
  */
 import '@/components/activity/activity.css';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { ArrowLeftRight, BarChart3, List, Lock, RefreshCw, Users } from 'lucide-react';
@@ -25,10 +29,12 @@ import type { Failure } from '@/app/settings/system/data/data-api';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
 import { systemTracePath } from '@/app/settings/system/system-tabs';
 import { createTracesApi, type TracesApi } from '@/app/settings/system/traces/traces-api';
+import { LiveToggle, useLiveStream, type LiveState } from '@/components/activity/activity-live-ui';
 import { frameBounds } from '@/components/activity/activity-model';
 import { useAuthStore } from '@/stores/auth';
 import { createRequestsApi, type RequestsApi } from './requests-api';
 import { RequestInspector } from './request-inspector';
+import { addRequestsToSummary, mergeLiveRequests, newestAt, streamRequests } from './requests-live';
 import { RequestsActorsDatabase } from './requests-actors-database';
 import {
   REQUESTS_TABS,
@@ -90,6 +96,12 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [opened, setOpened] = useState<RequestRow | null>(null);
   const { window: frameWindow, offset } = location;
+  // Live / Paused: one switch for the page (its header's corner) over Overview and Requests;
+  // the tab shown reports its stream's state. A frame that does not end now has no live.
+  const [paused, setPaused] = useState(false);
+  const [liveState, setLiveState] = useState<LiveState>({ state: 'connecting' });
+  const live = api.live ?? streamRequests;
+  const refresh = useCallback(() => setRefreshed((n) => n + 1), []);
 
   const go = useCallback(
     (patch: Partial<RequestsLocation>) => {
@@ -163,6 +175,33 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
     return () => window.removeEventListener('keydown', onKey);
   }, [requestId, closeRequest]);
 
+  // The Overview live: the requests recorded from now on counted into its figures and on top
+  // of its last requests, without reading again.
+  // Each request is counted once: the ones the Overview read are known by id.
+  const counted = useRef(new Set<string>());
+  useEffect(() => {
+    counted.current = new Set((last ?? []).map((row) => row.id));
+    // Only when a read answers, not as live adds to the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [last === null]);
+  const onOverviewLive = useCallback((incoming: RequestRow[]) => {
+    const fresh = incoming.filter((row) => !counted.current.has(row.id));
+    if (fresh.length === 0) return;
+    for (const row of fresh) counted.current.add(row.id);
+    setSummary((current) => (current ? addRequestsToSummary(current, fresh) : current));
+    setLast((current) => (current ? mergeLiveRequests(current, fresh, LAST_REQUESTS) : current));
+  }, []);
+  const overviewLive = useLiveStream({
+    stream: live,
+    enabled: location.view === 'overview' && !paused && offset === 0 && summary !== null && last !== null,
+    query: { after: newestAt(last ?? []) ?? summary?.until ?? null },
+    queryKey: `overview|${frameWindow}|${nonce}`,
+    onEvents: onOverviewLive,
+  });
+  useEffect(() => {
+    if (location.view === 'overview') setLiveState(overviewLive);
+  }, [location.view, overviewLive]);
+
   const meta = REQUESTS_TABS.find((tab) => tab.id === location.view);
   const denied = failure && (failure.status === 401 || failure.status === 403);
 
@@ -180,9 +219,29 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
           badge={summary ? requestsBadge(summary.total) : undefined}
           description={meta?.description}
           actions={
-            <Button variant="secondary" size="sm" onClick={() => setRefreshed((n) => n + 1)}>
-              <RefreshCw size={14} aria-hidden="true" /> Refresh
-            </Button>
+            <div className="activity-head-actions" data-page-actions="">
+              {/* Refresh reads the frame and the requests again (live adds to the Overview's
+                  figures, Refresh recounts them) and tries live again when it was unavailable. */}
+              <Button
+                variant="secondary"
+                size="icon"
+                aria-label="Refresh"
+                title="Refresh: read the frame and the requests again"
+                onClick={refresh}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+              </Button>
+              {location.view === 'actors' || denied ? null : (
+                <LiveToggle
+                  live={liveState}
+                  paused={paused}
+                  onPaused={setPaused}
+                  onRetry={refresh}
+                  noun="requests"
+                  off={offset !== 0 ? 'Live follows the present: go back to now' : undefined}
+                />
+              )}
+            </div>
           }
         />
         {denied ? (
@@ -218,6 +277,9 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
             onFrame={onFrame}
             onOpen={openRequest}
             onRows={setRows}
+            live={live}
+            paused={paused || offset !== 0}
+            onLiveState={setLiveState}
           />
         ) : failure ? (
           <Notice tone="error">The request log cannot be read: {failure.reason}</Notice>

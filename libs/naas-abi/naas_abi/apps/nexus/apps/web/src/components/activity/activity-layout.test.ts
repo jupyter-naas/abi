@@ -21,7 +21,7 @@ describe('Activity layout', () => {
 
   it('never squeezes a tab to fit: the main column scrolls it', () => {
     expect(rule('.activity-main > *')).toMatch(/flex-shrink: 0;/);
-    for (const tab of ['.activity-events', '.activity-events-db', '.activity-graph-db']) {
+    for (const tab of ['.activity-events', '.activity-events-db', '.activity-graph-db', '.activity-requests-db']) {
       expect(rule(tab), tab).not.toMatch(/min-height: 0;/);
       expect(rule(tab), tab).toMatch(/flex: none;/);
     }

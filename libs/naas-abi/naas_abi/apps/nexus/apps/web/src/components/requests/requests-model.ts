@@ -122,6 +122,11 @@ export function requestFields(row: RequestRow): RequestField[] {
 /** The status classes in the order the timeline stacks them. */
 export const STATUS_ORDER = ['2xx', '3xx', '4xx', '5xx', 'other'];
 
+/** A response's status class, as the API counts them (`status_class`): 2xx to 5xx, else other. */
+export function statusClass(status: number | null): string {
+  return status === null || status < 200 || status >= 600 ? 'other' : `${Math.floor(status / 100)}xx`;
+}
+
 /** The frame as the Activity timeline draws it: one series per status class. */
 export function requestsTimeline(summary: RequestsSummary): {
   since: string;

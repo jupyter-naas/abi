@@ -1,7 +1,9 @@
 """The request log over a frame of time, as the Requests page reads it (#1873).
 
 The activity log keeps each actor's ``http.request`` events apart (``ActivityLogService``:
-one log per actor, paged by ``seq``). The Requests page reads them across actors:
+one log per actor, paged by ``seq``). The Requests page reads them across actors, in one
+stream ordered by time (``query_across``, #1916: a range of the log's time index, never a
+read of each actor's log):
 
 - ``read_requests``: a frame's requests, from every actor or one;
 - ``summarize_requests``: its figures (requests, errors, error rate, p95, actors), the
@@ -19,12 +21,10 @@ Permissions bridge (#1864).
 from __future__ import annotations
 
 import base64
-import heapq
 import json
 import math
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -43,8 +43,8 @@ REQUEST_TYPE = "http.request"
 MAX_SUMMARY_REQUESTS = 100_000
 # The actors a summary lists, most requests first.
 MAX_ACTORS = 200
-# A search reads at most this many requests of each actor.
-SEARCH_SCAN = 5_000
+# A search reads at most this many requests of the frame, newest first.
+SEARCH_SCAN = 20_000
 STATUS_CLASSES = ("2xx", "3xx", "4xx", "5xx", "other")
 
 Cursor = tuple[str, str, int]
@@ -107,11 +107,22 @@ def _query(frame: Frame, **extra: Any) -> ActivityLogQuery:
     return ActivityLogQuery(event_type=REQUEST_TYPE, since=frame.since, until=frame.until, **extra)
 
 
-def read_requests(log: Any, frame: Frame, *, actor: str | None = None) -> Iterator[Any]:
-    """The frame's requests, actor by actor (each in ``seq`` order)."""
-    for one in [actor] if actor else log.list_actors():
-        with log.query_stream(one, _query(frame)) as events:
-            yield from events
+def read_requests(
+    log: Any, frame: Frame, *, actor: str | None = None, limit: int | None = None
+) -> Iterator[Any]:
+    """The frame's requests of every actor (or one) in one stream, oldest first, at most
+    ``limit``: one read of the log's time index (``query_across``), not one per actor."""
+    query = _query(frame, limit=limit)
+    with log.query_across(query, actors=[actor] if actor else None) as events:
+        yield from events
+
+
+def requests_since(log: Any, since: datetime, limit: int) -> list[dict[str, Any]]:
+    """The requests of every actor at or after ``since``, oldest first, at most ``limit``, as
+    the page shows them (the live tail's read)."""
+    query = ActivityLogQuery(event_type=REQUEST_TYPE, since=since, limit=limit)
+    with log.query_across(query) as events:
+        return [request_view(event) for event in events]
 
 
 def _p95(durations: list[float]) -> float | None:
@@ -239,37 +250,6 @@ def matches(view: dict[str, Any], q: str) -> bool:
     return any(needle in str(field).lower() for field in fields if field is not None)
 
 
-def _actor_rows(
-    log: Any, actor: str, frame: Frame, limit: int, before: Cursor | None, q: str
-) -> list[dict[str, Any]]:
-    """An actor's newest requests in the frame below ``before``: at most ``limit`` matching."""
-    until = frame.until
-    if before is not None:
-        until = min(until, datetime.fromisoformat(before[0]))
-    if until < frame.since:
-        return []
-    bounded = Frame(since=frame.since, until=until)
-    rows: list[dict[str, Any]] = []
-    with ExitStack() as stack:
-        if q:
-            candidates: Iterable[Any] = stack.enter_context(
-                log.query_stream(actor, _query(bounded, newest_first=True, limit=SEARCH_SCAN))
-            )
-        else:
-            # One more than the page: rows at the cursor's instant may be dropped below.
-            candidates = log.query(actor, _query(bounded, newest_first=True, limit=limit + 1))
-        for event in candidates:
-            view = request_view(event)
-            if before is not None and _key(view) >= before:
-                continue
-            if q and not matches(view, q):
-                continue
-            rows.append(view)
-            if len(rows) >= limit:
-                break
-    return rows
-
-
 def recent_requests(
     log: Any,
     *,
@@ -280,16 +260,38 @@ def recent_requests(
     q: str = "",
 ) -> tuple[list[dict[str, Any]], str | None]:
     """The newest requests of the frame across actors (or of one), below ``before``, and the
-    cursor of the next page (None when this one is the last)."""
+    cursor of the next page (None when this one is the last).
+
+    One stream of the log, newest first (``query_across``), read until the page is full and
+    one older request is seen. A search reads at most ``SEARCH_SCAN`` requests: past them,
+    the cursor resumes below the last one read."""
     q = q.strip()
-    per_actor = [
-        _actor_rows(log, one, frame, limit, before, q)
-        for one in ([actor] if actor else log.list_actors())
-    ]
-    merged = list(heapq.merge(*per_actor, key=_key, reverse=True))
-    page = merged[:limit]
-    more = len(merged) > limit or any(len(rows) >= limit for rows in per_actor)
-    return page, (cursor_of(page[-1]) if page and more else None)
+    until = frame.until
+    if before is not None:
+        until = min(until, datetime.fromisoformat(before[0]))
+    if until < frame.since:
+        return [], None
+    query = _query(Frame(since=frame.since, until=until), newest_first=True)
+    rows: list[dict[str, Any]] = []
+    last_read: dict[str, Any] | None = None
+    more = False
+    with log.query_across(query, actors=[actor] if actor else None) as events:
+        for read, event in enumerate(events):
+            if len(rows) == limit or (q and read >= SEARCH_SCAN):
+                more = True
+                break
+            view = request_view(event)
+            last_read = view
+            # The cursor's instant is read again: the rows at or above the cursor are left.
+            if before is not None and _key(view) >= before:
+                continue
+            if q and not matches(view, q):
+                continue
+            rows.append(view)
+    if not more:
+        return rows, None
+    resume = rows[-1] if len(rows) == limit else last_read
+    return rows, (cursor_of(resume) if resume is not None else None)
 
 
 __all__ = [
@@ -303,6 +305,7 @@ __all__ = [
     "read_requests",
     "recent_requests",
     "request_view",
+    "requests_since",
     "status_class",
     "summarize_requests",
 ]
