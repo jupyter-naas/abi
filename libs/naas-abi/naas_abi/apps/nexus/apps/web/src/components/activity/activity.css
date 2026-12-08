@@ -224,6 +224,15 @@
   border: none;
 }
 
+/* Events is a database view: no frame of its own, as the other database pages (Vectors,
+   Datasets): the view bar, then the table, a gap between them. */
+.activity-events-db {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
 .activity-row {
   cursor: pointer;
 }

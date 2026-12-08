@@ -246,7 +246,7 @@ export function ActivityEvents({
   const narrowed = hasFacets(facets) || Boolean(q);
 
   return (
-    <section className="activity-events" aria-label="Events" data-events="">
+    <section className="activity-events-db" aria-label="Events" data-events="">
       <ViewBar
         api={barApi}
         schema={EVENTS_SCHEMA}
