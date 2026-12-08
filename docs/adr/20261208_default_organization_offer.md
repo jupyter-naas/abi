@@ -32,12 +32,15 @@ offers, and is deliberately not the IAM parent of the organizations' offers (its
    creator must be able to read the source's offer (`ListOrganizationCatalog` on it); one they cannot read,
    one that does not exist, or one with no offer of its own answers 404, and nothing is made.
 4. **Edited with the pages that edit an organization's offer**, at the platform: Platform settings ›
-   Access › Features and Modules list "New organizations" in their Organization picker
-   (`/api/platform/default-organization/feature-access` and `/offer`). Written as the caller: IAM's
-   `iam:UpdatePolicy` decides (a platform admin). A feature the platform does not offer cannot be added to
-   it (the ceiling Features shows is "Platform access", applied by Nexus as for every organization).
-   Datasets, vectors and access levels are not edited there: a new organization starts with every dataset
-   and collection open and its admins set the levels.
+   Access › Features, Modules, Datasets and Vectors list "New organizations" in their Organization picker
+   (`/api/platform/default-organization/feature-access`, `/offer`, `/offer/datasets` and
+   `/offer/vectors`). Written as the caller: IAM's `iam:UpdatePolicy` decides (a platform admin). A
+   feature the platform does not offer cannot be added to it (the ceiling Features shows is "Platform
+   access", applied by Nexus as for every organization). The dataset namespaces (or single datasets) and
+   vector collections it closes (`OfferDatasetsDeny`, `OfferVectorsDeny`, written within `${scope}`) are
+   copied with the rest: a new organization starts with them closed for its workspaces, and its own
+   admins (or the platform admin) reopen them in its offer. Access levels are not edited there: an
+   organization's admins set them.
 5. **A move keeps Settings.** The move's plan no longer lists Settings among the features the new
    organization does not offer: no offer switches it (`feature_flags.PINNED_FEATURES`), so it is kept and
    never named as trimmed.
@@ -45,7 +48,9 @@ offers, and is deliberately not the IAM parent of the organizations' offers (its
 ## Consequences
 
 - A platform admin sets the default once; every organization made afterwards starts with it, and a
-  workspace moved into one keeps what that default offers.
+  workspace moved into one keeps what that default offers. Its dataset and vector closures included: a
+  namespace or a collection the default closes stays closed in an organization made from it until that
+  organization's offer reopens it.
 - Two organizations made from the same default drift apart as their admins change them: by design.
 - Organizations made before this change keep their offer; the default does not reach them. An organization
   made while the moves are pending (or by the start-up pass, for one with no record) still starts offering

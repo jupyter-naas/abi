@@ -4,9 +4,11 @@
 A new organization's "<O> access" used to offer nothing until a platform admin widened it,
 organization by organization. The platform now keeps a template: "Default organization
 access", a policy the platform owns, attached to nobody and the parent of nothing, in the
-offer's form (``workspace_offer``). It is made once, at the first start that finds none,
+offer's form (``workspace_offer``): features, modules, and the dataset namespaces and vector
+collections it closes (written within ``${scope}``, so they close the new organization's). It is made once, at the first start that finds none,
 offering nothing: nothing changes on deploy. The platform admin edits it in Platform
-settings › Access › New organizations, with the pages that edit an organization's offer.
+settings › Access (Features, Modules, Datasets, Vectors: New organizations), with the pages
+that edit an organization's offer.
 
 A new organization's "<O> access" is a **copy** of it, made once (``document_for``): never
 its child, so a later change of the template changes no organization made before, and an

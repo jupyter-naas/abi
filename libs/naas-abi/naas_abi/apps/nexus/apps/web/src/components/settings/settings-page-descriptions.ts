@@ -84,6 +84,8 @@ export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, string> = {
   'access-features': 'The Nexus features an organization offers its workspaces',
   'access-core-services': 'How far an organization’s people go with each engine service',
   'access-modules': 'What an organization offers of each module',
+  'access-datasets': 'The dataset namespaces an organization closes for its workspaces',
+  'access-vectors': 'The vector collections an organization closes for its workspaces',
   'access-service-accounts': 'The accounts modules and scripts act as',
   'access-approvals': 'What each module asks to do, approved before it runs',
   'access-simulator': 'Ask whether someone may do something, and why',
