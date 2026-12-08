@@ -447,3 +447,167 @@ def test_without_an_activity_log_the_request_pages_are_empty(monkeypatch) -> Non
 
     assert client.get("/api/admin/requests/summary").json()["total"] == 0
     assert client.get("/api/admin/requests/recent").json() == {"requests": [], "next": None}
+
+
+class _FilteringEvents:
+    """The engine's event service for the Events tab: it keeps what its filter matches."""
+
+    def __init__(self, events, stored_types=()):
+        self.events = events
+        self.stored_types = list(stored_types)
+        self.asked: dict = {}
+
+    def event_types(self):
+        return self.stored_types
+
+    def query(self, **kwargs):
+        from naas_abi_core.services.event.EventCodec import to_event_dict
+        from naas_abi_core.services.event.EventFilter import matches
+
+        self.asked = kwargs
+        kept = [
+            e
+            for e in self.events
+            if matches(to_event_dict(e), kwargs.get("filter") or {}, event_type=e._class_uri)
+        ]
+        kept.sort(key=lambda e: e._seq, reverse=True)
+        return kept[: kwargs.get("limit")]
+
+
+def _engine_with(monkeypatch, events) -> None:
+    from types import SimpleNamespace
+
+    from naas_abi import ABIModule
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    engine = SimpleNamespace(
+        services=SimpleNamespace(
+            events_available=lambda: True,
+            events=events,
+            triple_store=SimpleNamespace(query=lambda q: []),
+        )
+    )
+    monkeypatch.setattr(
+        ABIModule, "get_instance", classmethod(lambda cls: SimpleNamespace(engine=engine))
+    )
+    monkeypatch.setattr(admin, "_registered_event_types", lambda: {})
+
+
+def _log(seq: int, **fields):
+    from naas_abi_core.services.event.ontologies.modules.EventOntology import LogProcess
+
+    event = LogProcess(**fields)
+    event._seq = seq
+    return event
+
+
+def test_recent_events_are_narrowed_on_the_server_by_their_facets(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    events = _FilteringEvents(
+        [
+            _log(1, actor_user_id="usr_a", actor_container="abi:nexus:workspace/w1"),
+            _log(2, actor_user_id="usr_b", actor_container="abi:nexus:workspace/w1"),
+            _log(3, actor_user_id="usr_a", actor_workspace_id="w2"),
+            _log(4, actor_user_id="usr_c"),
+        ],
+        # ``platform`` is the types of no service the log knows.
+        stored_types=[SimpleNamespace(event_type="http://ontology.naas.ai/abi/LogProcess")],
+    )
+    _engine_with(monkeypatch, events)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    def seqs(**params) -> list[int]:
+        response = client.get("/api/admin/events/recent", params=params)
+        assert response.status_code == 200, response.text
+        return [e["_seq"] for e in response.json()]
+
+    assert seqs() == [1, 2, 3, 4]
+    assert events.asked["filter"] is None
+    assert seqs(actor="usr_a") == [1, 3]
+    assert seqs(actor=["usr_a", "usr_b"], workspace="w1") == [1, 2]
+    assert seqs(not_actor="usr_a", not_workspace="w1") == [4]
+    assert seqs(service="platform") == [1, 2, 3, 4]
+    assert seqs(service="bus") == []
+    # The limit counts the matches: the last N of them.
+    assert seqs(actor="usr_a", limit=1) == [3]
+
+    every = client.get("/api/admin/events/recent").json()
+    assert [e["_workspace"] for e in every] == ["w1", "w1", "w2", None]
+
+
+def test_a_summary_offers_the_frames_actors_and_workspaces_named(monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    kv = "http://ontology.naas.ai/abi/keyvalue/KeyValueSet"
+    rows = [
+        SimpleNamespace(
+            event_type=kv,
+            timestamp="2026-12-08T11:30:00+00:00",
+            payload=json.dumps({"actor_user_id": f"usr_{i}", "target_workspace_id": "w1"}).encode(),
+        )
+        for i in range(12)
+    ]
+    monkeypatch.setattr(admin, "_event_service", lambda: _FakeEvents(rows))
+    named: dict[str, list] = {}
+
+    async def name_actors(actors):
+        named["actors"] = [a["actor"] for a in actors]
+
+    async def name_workspaces(workspaces):
+        for workspace in workspaces:
+            workspace["name"] = "Research"
+
+    monkeypatch.setattr(admin, "_name_actors", name_actors)
+    monkeypatch.setattr(admin, "_name_workspaces", name_workspaces)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    body = client.get(
+        "/api/admin/events/summary",
+        params={"since": "2026-12-08T11:00:00Z", "until": "2026-12-08T12:00:00Z"},
+    ).json()
+
+    # Every actor of the frame is a choice, not only the eight most active.
+    assert len(body["top_actors"]) == 8 and len(body["facets"]["actors"]) == 12
+    assert len(named["actors"]) == 20
+    assert body["facets"]["workspaces"] == [{"workspace": "w1", "count": 12, "name": "Research"}]
+
+
+def test_workspace_names_come_from_the_identity_graph_and_its_failure_keeps_the_ids(
+    monkeypatch,
+) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi.apps.nexus.apps.api.app.services.identity_graph import resolver
+
+    _engine_with(monkeypatch, _FilteringEvents([]))
+
+    class Resolver:
+        def __init__(self, query):
+            self.query = query
+
+        def resolve(self, workspace_ids=()):
+            assert list(workspace_ids) == ["w1", "w2"]
+            return SimpleNamespace(workspaces={"w1": SimpleNamespace(name="Research")})
+
+    monkeypatch.setattr(resolver, "IdentityResolver", Resolver)
+    workspaces = [{"workspace": "w1", "count": 2}, {"workspace": "w2", "count": 1}]
+    asyncio.run(admin._name_workspaces(workspaces))
+    assert workspaces == [
+        {"workspace": "w1", "count": 2, "name": "Research"},
+        {"workspace": "w2", "count": 1},
+    ]
+
+    class Broken(Resolver):
+        def resolve(self, workspace_ids=()):
+            raise RuntimeError("no graph")
+
+    monkeypatch.setattr(resolver, "IdentityResolver", Broken)
+    unnamed = [{"workspace": "w3", "count": 1}]
+    asyncio.run(admin._name_workspaces(unnamed))
+    assert unnamed == [{"workspace": "w3", "count": 1}]

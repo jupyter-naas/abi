@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
+    MAX_FACET_CHOICES,
     MAX_SUMMARY_EVENTS,
     InvalidFrameError,
     actor_of,
@@ -127,6 +128,36 @@ def test_a_frame_past_the_cap_says_it_is_partial_and_bad_payloads_count_without_
     summary = summarize(rows, frame, limit=2)
     assert (summary["total"], summary["actors"], summary["truncated"]) == (2, 0, True)
     assert MAX_SUMMARY_EVENTS >= 10_000
+
+
+def test_a_frame_lists_every_actor_and_workspace_it_holds_for_the_filters():
+    at = NOW - timedelta(hours=1)
+    rows = [
+        row(
+            KV_SET,
+            at,
+            actor_user_id=f"usr_{i % 3}",
+            actor_container=f"abi:nexus:workspace/w{i % 2}",
+        )
+        for i in range(30)
+    ]
+    rows += [row(LOG, at, user_id="usr_9", target_workspace_id="w7"), row(LOG, at)]
+    rows += [row(BUS_ERROR, at, actor_user_id=f"many_{i}") for i in range(MAX_FACET_CHOICES + 5)]
+
+    facets = summarize(rows, frame_of(None, None, now=NOW))["facets"]
+
+    assert facets["actors"][:4] == [
+        {"actor": "usr_0", "count": 10},
+        {"actor": "usr_1", "count": 10},
+        {"actor": "usr_2", "count": 10},
+        {"actor": "many_0", "count": 1},
+    ]
+    assert len(facets["actors"]) == MAX_FACET_CHOICES
+    assert facets["workspaces"] == [
+        {"workspace": "w0", "count": 15},
+        {"workspace": "w1", "count": 15},
+        {"workspace": "w7", "count": 1},
+    ]
 
 
 def test_types_join_the_registered_and_the_stored():
