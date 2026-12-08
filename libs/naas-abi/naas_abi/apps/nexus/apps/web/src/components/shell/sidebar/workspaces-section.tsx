@@ -83,16 +83,11 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
             />
           ))
         ) : (
-          sections
-            .flatMap((section) => section.groups)
-            .map((group) => (
-              <GroupBlock
-                key={group.group}
-                group={group}
-                currentWorkspaceId={currentWorkspaceId}
-                onPick={pick}
-              />
-            ))
+          <GroupList
+            groups={sections.flatMap((section) => section.groups)}
+            currentWorkspaceId={currentWorkspaceId}
+            onPick={pick}
+          />
         )}
       </div>
     </div>
@@ -111,8 +106,6 @@ function OrganizationBlock({
   onPick: (workspace: Workspace) => void;
 }) {
   const count = section.groups.reduce((total, group) => total + group.workspaces.length, 0);
-  // An organization whose workspaces have no group lists them without an "Others" subheading.
-  const flat = section.groups.length === 1 && section.groups[0].group === OTHERS_GROUP;
   // The organization is the parent: its heading reads larger than the rows it holds, and its
   // workspaces (and their groups) sit indented under it, along a guide line.
   return (
@@ -142,25 +135,49 @@ function OrganizationBlock({
         aria-label={`Workspaces of ${section.name}`}
         className="ml-5 flex flex-col gap-1 border-l border-border/70 pl-1"
       >
-        {flat
-          ? section.groups[0].workspaces.map((workspace) => (
-              <WorkspaceRow
-                key={workspace.id}
-                workspace={workspace}
-                current={workspace.id === currentWorkspaceId}
-                onPick={onPick}
-              />
-            ))
-          : section.groups.map((group) => (
-              <GroupBlock
-                key={group.group}
-                group={group}
-                currentWorkspaceId={currentWorkspaceId}
-                onPick={onPick}
-              />
-            ))}
+        {/* An organization whose workspaces have no group lists them without "Others". */}
+        <GroupList groups={section.groups} currentWorkspaceId={currentWorkspaceId} onPick={onPick} />
       </div>
     </section>
+  );
+}
+
+/** Groups of workspaces; with no named group, the workspaces alone, without an "Others"
+ * subheading (the same rule as an organization's, ``OrganizationBlock``). */
+function GroupList({
+  groups,
+  currentWorkspaceId,
+  onPick,
+}: {
+  groups: WorkspaceGroup<Workspace>[];
+  currentWorkspaceId: string | null;
+  onPick: (workspace: Workspace) => void;
+}) {
+  if (groups.length === 1 && groups[0].group === OTHERS_GROUP) {
+    return (
+      <>
+        {groups[0].workspaces.map((workspace) => (
+          <WorkspaceRow
+            key={workspace.id}
+            workspace={workspace}
+            current={workspace.id === currentWorkspaceId}
+            onPick={onPick}
+          />
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      {groups.map((group) => (
+        <GroupBlock
+          key={group.group}
+          group={group}
+          currentWorkspaceId={currentWorkspaceId}
+          onPick={onPick}
+        />
+      ))}
+    </>
   );
 }
 
