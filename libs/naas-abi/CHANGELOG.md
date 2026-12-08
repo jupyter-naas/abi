@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v7.20.1 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: Coordination starts on the engine's bus and key-value store
+  ([#1888](https://github.com/jupyter-naas/abi/pull/1888),
+  [`35f207c`](https://github.com/jupyter-naas/abi/commit/35f207c88aff761a191bf2758465261db09c9a88))
+
+### Chores
+
+- **nexus**: Remove the orphaned Events UI and the unused admin_events relay
+  ([#1855](https://github.com/jupyter-naas/abi/pull/1855),
+  [`b73da91`](https://github.com/jupyter-naas/abi/commit/b73da910e75575197149b9c671e9d5a6735868d1))
+
+
 ## v7.20.0 (2026-12-08)
 
 ### Bug Fixes
