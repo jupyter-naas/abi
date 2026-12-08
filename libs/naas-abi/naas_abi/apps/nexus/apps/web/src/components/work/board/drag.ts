@@ -20,6 +20,8 @@ import {
   rectIntersection,
   useSensor,
   useSensors,
+  type ClientRect,
+  type Collision,
   type CollisionDetection,
   type UniqueIdentifier,
 } from '@dnd-kit/core';
@@ -42,15 +44,40 @@ export function parseDropId(id: UniqueIdentifier | null | undefined): DropTarget
   return null;
 }
 
+const isCard = (id: UniqueIdentifier) => String(id).startsWith('task:');
+
 /** Cards before columns; else the order the detection gave. */
-const cardsFirst = (found: ReturnType<CollisionDetection>) =>
-  [...found].sort((a, b) => Number(String(b.id).startsWith('task:')) - Number(String(a.id).startsWith('task:')));
+const cardsFirst = (found: Collision[]) => [...found].sort((a, b) => Number(isCard(b.id)) - Number(isCard(a.id)));
+
+/** Whether the middle of `inner` is in `outer`. */
+function centreIn(inner: ClientRect, outer: ClientRect): boolean {
+  const x = inner.left + inner.width / 2;
+  const y = inner.top + inner.height / 2;
+  return x >= outer.left && x <= outer.right && y >= outer.top && y <= outer.bottom;
+}
+
+/**
+ * `covered` (most covered first) with the column covered most first, and before it the cards
+ * in that column, most covered first: a card of another column never wins over the column
+ * that the lifted card covers most. With no column covered, the order stays.
+ */
+export function coveredColumnFirst(covered: Collision[], rects: ReadonlyMap<UniqueIdentifier, ClientRect | undefined>): Collision[] {
+  const column = covered.find((found) => !isCard(found.id));
+  const area = column ? rects.get(column.id) : undefined;
+  if (!column || !area) return covered;
+  const cards = covered.filter((found) => {
+    const card = isCard(found.id) ? rects.get(found.id) : undefined;
+    return card !== undefined && centreIn(card, area);
+  });
+  return [...cards, column, ...covered.filter((found) => found !== column && !cards.includes(found))];
+}
 
 /**
  * What a card is dropped on: the card under the pointer, else the column under it. With no
- * pointer over a card or a column (the keyboard, or the gap between columns): the card or the
- * column that the lifted card covers most, else the closest corners. A card wins over its
- * column, so a drop in a column takes the place of the card it is over.
+ * pointer over a card or a column (the keyboard, or the gap between columns): the column that
+ * the lifted card covers most, or a card that it covers in that column, else the closest
+ * corners. A card wins over its column, so a drop in a column takes the place of the card it
+ * is over; a card of another column that it hardly covers does not.
  *
  * The closest corners alone are not enough for the keyboard: a card carried over an empty
  * column is nearer, by its corners, to its own place than to that tall column, so the drop
@@ -60,7 +87,7 @@ export const boardCollisions: CollisionDetection = (args) => {
   const under = pointerWithin(args);
   if (under.length > 0) return cardsFirst(under);
   const covered = rectIntersection(args);
-  if (covered.length > 0) return cardsFirst(covered);
+  if (covered.length > 0) return coveredColumnFirst(covered, args.droppableRects);
   return closestCorners(args);
 };
 

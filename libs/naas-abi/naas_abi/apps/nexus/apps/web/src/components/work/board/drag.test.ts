@@ -49,6 +49,19 @@ describe('boardCollisions', () => {
     expect(ids(boardCollisions(lifted))[0]).toBe(taskKey(2));
   });
 
+  it('drops a card that hardly covers a card of one column in the column that it covers most', () => {
+    // No pointer: the lifted card covers 7 px of #1 (Review) and most of Security.
+    const lifted = args(rect(620, 132, 264, 104), { [taskKey(1)]: CARD_1, [columnDropKey('review')]: REVIEW, [columnDropKey('security')]: SECURITY }, null);
+    expect(ids(boardCollisions(lifted))[0]).toBe(columnDropKey('security'));
+  });
+
+  it('takes a card in the column that the lifted card covers most before that column', () => {
+    const card3 = rect(647, 132, 264, 104);
+    // It covers #3 (in Security) a little and Security most; it also touches #1 (in Review).
+    const lifted = args(rect(620, 180, 264, 104), { [taskKey(1)]: CARD_1, [taskKey(3)]: card3, [columnDropKey('review')]: REVIEW, [columnDropKey('security')]: SECURITY }, null);
+    expect(ids(boardCollisions(lifted)).slice(0, 2)).toEqual([taskKey(3), columnDropKey('security')]);
+  });
+
   it('takes the card under the pointer before its column', () => {
     const dragged = args(rect(600, 250, 264, 104), { [taskKey(2)]: CARD_2, [columnDropKey('review')]: REVIEW, [columnDropKey('security')]: SECURITY }, { x: 400, y: 280 });
     expect(ids(boardCollisions(dragged))).toEqual([taskKey(2), columnDropKey('review')]);
