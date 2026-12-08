@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v7.20.3 (2026-12-08)
+
+### Bug Fixes
+
+- **home**: Show the workspace wallpaper without a colour filter
+  ([`b44062a`](https://github.com/jupyter-naas/abi/commit/b44062a3fa4b6865a7a63724ec43514912276a7e))
+
+
 ## v7.20.2 (2026-12-08)
 
 ### Bug Fixes
