@@ -173,9 +173,15 @@ export function notesInOrder(notes: readonly Note[]): Note[] {
   return [...notes].sort((a, b) => at(a.created_at) - at(b.created_at) || a.id - b.id);
 }
 
-/** History, newest first. */
+/**
+ * History, newest first. Two events of the same time keep the order the work service wrote
+ * them in (it gives them oldest first): the later one is the newer.
+ */
 export function historyInOrder(events: readonly TaskEvent[]): TaskEvent[] {
-  return [...events].sort((a, b) => at(b.at) - at(a.at));
+  return events
+    .map((event, index) => ({ event, index }))
+    .sort((a, b) => at(b.event.at) - at(a.event.at) || b.index - a.index)
+    .map(({ event }) => event);
 }
 
 // -- runs ------------------------------------------------------------------------------------

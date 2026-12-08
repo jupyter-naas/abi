@@ -135,6 +135,9 @@ describe('who did it', () => {
     expect(notesInOrder(notes).map((n) => n.id)).toEqual([1, 2]);
     const events = [fakeEvent('old', { at: '2026-12-01T00:00:00Z' }), fakeEvent('new', { at: '2026-12-03T00:00:00Z' })];
     expect(historyInOrder(events).map((e) => e.id)).toEqual(['new', 'old']);
+    // The same time: the later one the work service gave (oldest first) is the newer.
+    const same = [fakeEvent('first', { at: '2026-12-01T00:00:00Z' }), fakeEvent('second', { at: '2026-12-01T00:00:00Z' })];
+    expect(historyInOrder(same).map((e) => e.id)).toEqual(['second', 'first']);
   });
 });
 
