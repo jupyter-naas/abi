@@ -16,7 +16,6 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { useAuthStore } from '@/stores/auth';
 import { timeAgo } from '@/lib/notifications/inbox-model';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import {
@@ -65,7 +64,8 @@ export function useOwnedSessions(api: AgentSessionsApi, sessionIds: readonly str
 
 export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsApi: AgentSessionsApi }) {
   const { api, task, detail, definition, allowed, workspaceId } = panel;
-  const me = useAuthStore((s) => s.user?.id ?? null);
+  // An agent session's owner is the caller's IAM principal, not the Nexus user id.
+  const me = detail.you ?? null;
   const groups = groupRuns(detail.runs, definition);
   const owned = useOwnedSessions(
     sessionsApi,

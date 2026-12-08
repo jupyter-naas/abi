@@ -36,6 +36,8 @@ export interface BoardState {
   states: ReadonlyMap<number, TaskState>;
   /** The caller's agent sessions that wait for the caller's answer. */
   waiting: ReadonlySet<string>;
+  /** The caller's id as a task's `owner_id` gives it, from the board read; null until then. */
+  you: string | null;
   /** True until the first read ends. */
   loading: boolean;
   error: string | null;
@@ -67,14 +69,31 @@ export function mergeStates(
   return next;
 }
 
-/** `states` with the read's states of the tasks `ids`: a named task the read leaves out has none. */
+/**
+ * Whether a read of the tasks `ids` that did not bring task `id` removes it: unless the kept
+ * copy is newer than the read (`since`: the kept versions when the read began).
+ */
+function goneAfterRead(map: TaskMap, since: TaskMap, id: number): boolean {
+  const kept = map.get(id);
+  if (!kept) return true;
+  const before = since.get(id);
+  return before !== undefined && kept.version <= before.version;
+}
+
+/**
+ * `states` with the read's states of the tasks `ids`. A named task the read leaves out loses its
+ * state only when its card goes too (`replaceNamedTasks`): a card kept as newer keeps its state.
+ */
 export function mergeNamedStates(
   states: ReadonlyMap<number, TaskState>,
   board: Pick<Board, 'states'>,
   ids: Iterable<number>,
+  map: TaskMap,
+  since: TaskMap,
 ): ReadonlyMap<number, TaskState> {
   const next = new Map(states);
-  for (const id of ids) next.delete(id);
+  const brought = new Set((board.states ?? []).map((state) => state.task_id));
+  for (const id of ids) if (!brought.has(id) && goneAfterRead(map, since, id)) next.delete(id);
   for (const state of board.states ?? []) next.set(state.task_id, state);
   return next;
 }
@@ -89,10 +108,7 @@ export function replaceNamedTasks(map: TaskMap, read: readonly Task[], since: Ta
   let next = mergeTasks(map, read);
   const brought = new Set(read.map((task) => task.id));
   for (const id of ids) {
-    if (brought.has(id)) continue;
-    const kept = next.get(id);
-    const before = since.get(id);
-    if (!kept || !before || kept.version > before.version) continue;
+    if (brought.has(id) || !next.has(id) || !goneAfterRead(next, since, id)) continue;
     next = removeTask(next, id);
   }
   return next;
@@ -114,6 +130,7 @@ export function useBoard(
   const [allowed, setAllowed] = useState<Record<string, string[]>>({});
   const [states, setStates] = useState<ReadonlyMap<number, TaskState>>(NO_STATES);
   const [waiting, setWaiting] = useState<ReadonlySet<string>>(NO_SESSIONS);
+  const [you, setYou] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
@@ -198,7 +215,7 @@ export function useBoard(
           const tasks = board.tasks.filter((task) => mine.has(task.id));
           const states = (board.states ?? []).filter((state) => mine.has(state.task_id));
           setTasks((map) => replaceNamedTasks(map, tasks, since, mine));
-          setStates((kept) => mergeNamedStates(kept, { states }, mine));
+          setStates((kept) => mergeNamedStates(kept, { states }, mine, current.current, since));
           setAllowed((kept) => ({ ...kept, ...board.allowed }));
         },
         () => {
@@ -277,6 +294,7 @@ export function useBoard(
         setTasks((map) => replaceTasks(map, board.tasks, since));
         setStates((kept) => mergeStates(kept, board, null, current.current));
         setAllowed(board.allowed);
+        setYou(board.you ?? null);
         setError(null);
         setLoading(false);
       },
@@ -310,5 +328,5 @@ export function useBoard(
 
   const apply = useCallback((written: Task[]) => setTasks((map) => mergeTasks(map, written)), []);
 
-  return { tasks, allowed, states, waiting, loading, error, reload, apply };
+  return { tasks, allowed, states, waiting, you, loading, error, reload, apply };
 }

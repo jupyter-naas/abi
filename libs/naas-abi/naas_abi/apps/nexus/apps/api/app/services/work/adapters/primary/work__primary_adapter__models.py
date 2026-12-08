@@ -242,7 +242,8 @@ class RunResponse(_Response):
 
 
 class TaskDetailResponse(_Response):
-    """The task panel: the task with its notes, files, links, history and runs."""
+    """The task panel: the task with its notes, files, links, history and runs. ``you``:
+    the caller's id as a task's ``owner_id`` and a run's agent session owner give it."""
 
     task: TaskResponse
     notes: list[NoteResponse]
@@ -250,6 +251,9 @@ class TaskDetailResponse(_Response):
     links: list[LinkResponse]
     history: list[EventResponse]
     runs: list[RunResponse]
+    you: str | None = Field(
+        default=None, description="The caller's id as a task's owner_id gives it."
+    )
 
 
 class TaskStateResponse(_Response):
@@ -272,11 +276,15 @@ class BoardResponse(_Response):
     newest first). ``allowed``: by project id, the caller's actions on the project's
     tasks (decided on its new task's name, as roles give them); a grant or a refusal on
     one task alone shows in that task's own read. ``states``: one per task, in the same
-    order (an archived task's holds nothing and runs nothing)."""
+    order (an archived task's holds nothing and runs nothing). ``you``: the caller's id as
+    a task's ``owner_id`` gives it (their IAM principal, not their Nexus user id)."""
 
     tasks: list[TaskResponse]
     allowed: dict[int, list[str]] = Field(default_factory=dict)
     states: list[TaskStateResponse] = Field(default_factory=list)
+    you: str | None = Field(
+        default=None, description="The caller's id as a task's owner_id gives it."
+    )
 
 
 class NoteList(BaseModel):

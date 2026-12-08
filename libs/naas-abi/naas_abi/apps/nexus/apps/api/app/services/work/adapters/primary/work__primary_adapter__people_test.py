@@ -303,3 +303,32 @@ async def test_a_linked_platform_admin_is_named_and_iam_is_asked_only_for_the_re
     assert found == {"usr_linked": "Old Admin", legacy: "Max"}
     assert asked_iam == [[legacy]]
     assert sorted(roles.asked) == ["max", "u-old", "usr_linked"]
+
+
+def test_the_board_gives_the_caller_as_a_task_owner_id_names_them(world: World) -> None:
+    """The board's "Mine" filter compares ``owner_id`` with ``you``: the caller's IAM
+    principal, which is not their Nexus user id."""
+    project = world.as_("ada").post("/workspaces/ws-1/projects", json={"name": "web"})
+    assert project.status_code == 201, project.text
+    created = world.as_("max").post(
+        f"/projects/{project.json()['id']}/tasks", json={"title": "Fix the login"}
+    )
+    assert created.status_code == 201, created.text
+    max_ = world.nexus.principal("max")
+    assert max_ != "max"
+
+    board = world.as_("max").get("/workspaces/ws-1/board")
+    assert board.status_code == 200, board.text
+    assert board.json()["you"] == max_
+    (task,) = board.json()["tasks"]
+    assert task["owner_id"] == board.json()["you"]
+
+    other = world.as_("vera").get("/workspaces/ws-1/board").json()
+    assert other["you"] == world.nexus.principal("vera")
+    assert [t["owner_id"] for t in other["tasks"]] != [other["you"]]
+
+    named = world.as_("max").get(f"/workspaces/ws-1/board?task_id={task['id']}").json()
+    assert named["you"] == max_
+    # The task panel gives it too: a run's agent session names its owner the same way.
+    detail = world.as_("max").get(f"/tasks/{task['id']}").json()
+    assert detail["you"] == max_

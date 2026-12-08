@@ -28,12 +28,34 @@ describe("the board's reads", () => {
       [2, state(2, 'Held.')],
       [3, state(3)],
     ]);
+    const before = new Map([
+      [1, task(1, 1, 3)],
+      [2, task(2, 1, 1)],
+      [3, task(3, 1, 1)],
+    ]);
     // Task 1 is read again with no hold; task 2 is named but not brought: it has no state now.
-    const next = mergeNamedStates(kept, { states: [state(1)] }, [1, 2]);
+    const next = mergeNamedStates(kept, { states: [state(1)] }, [1, 2], before, before);
     expect([...next.entries()].sort()).toEqual([
       [1, state(1)],
       [3, state(3)],
     ]);
+  });
+
+  it('keeps the state of a named task that the read leaves out but whose newer card stays', () => {
+    const kept = new Map([
+      [2, state(2, 'Held.')],
+      [4, state(4, 'Held.')],
+    ]);
+    const before = new Map([
+      [2, task(2, 1, 1)],
+      [4, task(4, 1, 1)],
+    ]);
+    // Task 4 changed (version 2) while the read ran: its card stays (`replaceNamedTasks`), so does its state.
+    const map = new Map([...before, [4, task(4, 1, 2)]]);
+    const next = mergeNamedStates(kept, { states: [] }, [2, 4], map, before);
+    expect([...next.keys()]).toEqual([4]);
+    expect(next.get(4)?.held).toBe('Held.');
+    expect([...replaceNamedTasks(map, [], before, [2, 4]).keys()]).toEqual([4]);
   });
 
   it('merges the tasks read, and removes a named one the read does not bring', () => {

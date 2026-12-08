@@ -101,6 +101,14 @@ describe('useBoard', () => {
     expect(seen.current?.tasks.get(2)).toEqual(other);
   });
 
+  it("gives the caller's id as the board read names a task's owner, not the Nexus user id", async () => {
+    const mine = fakeTask(1, { owner_id: 'principal-max' });
+    const board = vi.fn(async (): Promise<Board> => ({ tasks: [mine], states: [state(1)], allowed: {}, you: 'principal-max' }));
+    const seen = await render(board as unknown as WorkApi['board']);
+    expect(seen.current?.you).toBe('principal-max');
+    expect(seen.current?.tasks.get(1)?.owner_id).toBe(seen.current?.you);
+  });
+
   it('reads the tasks named within the delay at once, and the project of a change of it all', async () => {
     const reads: Array<{ projectId?: number | null; taskIds?: readonly number[] }> = [];
     const board = vi.fn(async (_ws: string, params: { projectId?: number | null; taskIds?: readonly number[] } = {}): Promise<Board> => {

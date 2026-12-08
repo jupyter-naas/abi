@@ -168,7 +168,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
     record_activity,
     settings_summary,
 )
-from naas_abi_core.engine.call_context import inside
+from naas_abi_core.engine.call_context import call_subject, inside
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
 from naas_abi_core.services.work.host.composition import profile_names
@@ -604,6 +604,7 @@ async def board(
         tasks=[TaskResponse.model_validate(t) for t in found.tasks],
         allowed=await may.for_project_tasks(user, workspace_id, sorted(projects)),
         states=[TaskStateResponse.model_validate(s) for s in found.states],
+        you=call_subject(),
     )
 
 
@@ -698,6 +699,7 @@ async def get_task(
             "task": task,
             "notes": named(found.notes, names),
             "history": named(found.history, names),
+            "you": call_subject(),
         }
     )
 

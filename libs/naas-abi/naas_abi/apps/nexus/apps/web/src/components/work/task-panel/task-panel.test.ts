@@ -91,11 +91,15 @@ function fakeApi(start: TaskDetail) {
   return { api, state };
 }
 
-/** Sessions: the person owns `session-mine`; the others' are refused, as the API refuses them. */
+/**
+ * Sessions: the person (`u1` in Nexus, `principal-u1` in IAM) owns `session-mine`; `session-x`
+ * is read (as a platform admin may) but is another's; the others' are refused, as the API does.
+ */
 function fakeSessions(): AgentSessionsApi {
   return {
     get: vi.fn(async (id: string) => {
-      if (id === 'session-mine') return { id, owner: 'u1' };
+      if (id === 'session-mine') return { id, owner: 'principal-u1' };
+      if (id === 'session-x') return { id, owner: 'principal-u2' };
       throw new Error('not found');
     }),
   } as unknown as AgentSessionsApi;
@@ -283,7 +287,8 @@ describe('TaskPanel: runs', () => {
   ];
 
   it('groups them by column, newest first, and links the session for its owner only', async () => {
-    const { api } = fakeApi(fakeDetail(task(), { runs }));
+    // The task read names the caller as a session's owner does: not by the Nexus user id.
+    const { api } = fakeApi(fakeDetail(task(), { runs, you: 'principal-u1' }));
     await render(api);
     await mounted!.flush();
     const groups = $$('work-run-group').map((group) => [

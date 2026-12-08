@@ -199,6 +199,8 @@ export interface TaskDetail {
   links: TaskLink[];
   history: TaskEvent[];
   runs: Run[];
+  /** The caller's id as a task's `owner_id` and an agent session's `owner` give it (not the Nexus user id). */
+  you?: string | null;
 }
 
 /** What a card shows of a task beyond the task itself: read with the board only. */
@@ -223,6 +225,8 @@ export interface Board {
   allowed: Record<string, string[]>;
   /** One per task, in the same order (an archived task's holds nothing and runs nothing). */
   states?: TaskState[];
+  /** The caller's id as a task's `owner_id` gives it (not the Nexus user id): "Mine" compares on it. */
+  you?: string | null;
 }
 
 // -- workflows ---------------------------------------------------------------------

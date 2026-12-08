@@ -38,7 +38,6 @@ import { NewTaskDialog, creatableProjects } from '@/components/work/board/new-ta
 import { boardShortcuts, stepColumn, stepIn } from '@/components/work/board/board-keys';
 import type { CardInfo } from '@/components/work/board/task-card';
 import { isMobileViewport } from '@/hooks/use-is-mobile';
-import { useAuthStore } from '@/stores/auth';
 import { errorMessage } from '@/lib/work/api';
 import {
   BOARD_VIEWS,
@@ -92,8 +91,9 @@ export default function WorkBoardRoute() {
   const search = params?.toString() ?? '';
   const query = useMemo(() => parseBoardQuery(search), [search]);
   const shared = useWorkspaceWork();
-  const me = useAuthStore((s) => s.user?.id ?? null);
   const board = useBoard(shared, { projectId: query.project, archived: query.archived });
+  // The work service names a task's owner by the caller's IAM principal, not the Nexus user id.
+  const me = board.you;
   const workspaceId = shared?.workspaceId ?? null;
   const api = shared?.api ?? null;
   const searchBox = useRef<HTMLInputElement>(null);
