@@ -76,7 +76,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `modules.py` | Module accounts `module/<project>/<module_id>`, manifest hashing, variable binding, namespace placements |
 | `broker.py` | `BrokerPermissions` of an account, derived from its effective policy |
 | `IAMPorts.py` | Records, errors, `IAMStore`, `IAuthorizer`, `PolicySource`, `IIAMService` |
-| `IAMService.py` | The domain service: decisions, cached effective policies, self-authorized CRUD, bootstrap |
+| `IAMService.py` | The domain service: decisions, cached effective policies and records (`CachedRecords`), self-authorized CRUD, bootstrap |
 | `IAMFactory.py` | Composition: store + authorizer + bootstrap; SQLite/PostgreSQL/memory helpers |
 | `adapters/secondary/iam_sql.py` | The SQL store on SQLAlchemy Core, shared by SQLite and PostgreSQL |
 | `adapters/secondary/IAMStoreSQLite.py`, `IAMStorePostgreSQL.py`, `IAMStoreMemory.py` | Store adapters |
@@ -94,6 +94,8 @@ model_registry, discovery, source_control, coding_environment) use
 | `tests/view_as_contract.py` | Viewing as a principal: the scenario's cast (Root, Acme, Alpha, Bravo, Olivia, Bob, Carol, Dave), what is allowed and refused, groups, the budget and what the roles give, in process |
 | `tests/sub_policy_contract.py` | Sub-policies: what they grant, live narrowing, inherited Denies, `explain`, the refusals, deriving, deleting, in process and over NATS |
 | `IAMService_given_test.py` | Given statements: members of any membership group receive them while members, capped by their level, unbounded by the chain, `explain`; writing, attaching and narrowing them, no re-giving, the refusals |
+| `IAMService_record_cache_test.py` | Principal, attachment and policy records through the caches (#1833): read once, decided per caller, a change here seen at once, another service's within the revision check, never past `cache_ttl_seconds`, immutable, `_TTLCache.get_many` |
+| `IAMService_membership_cache_test.py` | Who is in which group through the caches (#1850): read once, a batch reads only what is not cached, one read for concurrent readers, decided per caller, adds, removals, group and principal deletion and container changes seen at once here and by another service (SQLite, PostgreSQL) within the revision check and not before, never past `cache_ttl_seconds`, an unreadable revision drops them, immutable |
 | `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception, markers, listing, `grantable` |
 
 ## Ports
@@ -108,7 +110,8 @@ policies with optimistic revisions and their parents (`list_sub_policies`; a
 parent is not deleted while it has sub-policies), attachments (unique per policy, principal
 and scope; read by principal, by policy, or for several principals or policies at once:
 `attachments_for`, `attachments_of`), containers (unique per type and id, with their parent), placements, catalogs, keys (hashed), manifests (one row
-per submitted version) and signing keys (public half and schedule). What an older version
+per submitted version), token floors (with their principals' issuer and subject in one read:
+`list_token_floors`, #1819) and signing keys (public half and schedule). What an older version
 recorded of the sets of orgs and workspaces (`iam_scope_sets`) is read as stored
 (`legacy_scope_sets`) and dropped (`drop_legacy_scope_sets`) by whoever moves it into policies,
 and by nothing else. Every write bumps `revision()` in
@@ -831,8 +834,59 @@ service compares the store's revision (every such write bumps it) at most every
 2 seconds (`revision_check_seconds`, never more than `cache_ttl_seconds`) and drops
 its caches when it moved, or when it cannot be read. An unchanged subject is kept
 up to ten minutes (`subject_ttl_seconds`); placements and token floors expire after
-`cache_ttl_seconds` (60). Group membership carried in a token's `grp` lasts until
+`cache_ttl_seconds` (60). An entry missing or expired is computed once per key at a time:
+the callers that ask meanwhile wait for that compute and get its value or its error
+(nothing is stored on an error); a compute a change straddled answers only the calls
+already waiting for it and is not stored (#1819). Group membership carried in a token's `grp` lasts until
 the token expires (ten minutes at most).
+
+The records the read operations answer with are cached the same way (#1833):
+principals by id (`get_principal`, `get_principals`, `get_group`, `get_groups`, and
+the groups `list_group_members`, `list_group_member_dates`, `list_principal_groups`,
+`list_memberships`, `list_memberships_of`, `list_container_members` and
+`list_idp_group_mappings` name; an unknown id too), attachments by principal and/or
+policy (`list_attachments`; the listing of every attachment is not kept) and policies
+by id (`get_policy`, the cache the subjects read). Each read runs the revision check
+first, `invalidate` drops them with the subjects, and principals and attachments
+expire after `cache_ttl_seconds` (policies with the subjects): a change made through
+the service is seen at once, one another process made within
+`revision_check_seconds` (or at its change notice). A batch
+(`get_principals`, `attachments_for`) reads the ids not cached in one store read
+(`_TTLCache.get_many`, one compute per key as above). Only records are shared: each
+call is still decided for its caller (`require`, `filter`) on the cached record.
+The records are frozen and the lists copies, so a caller changes nothing another
+reads. A write reads the store itself (`_get_principal`, `_find_group`,
+`_find_policy`): it decides on the record as it is. `IAMService.records`
+(`CachedRecords`) reads the same cached records without a decision, as `store`
+does, for in-process code that reads the store already (Nexus's people lists, which
+their routes authorized); it writes nothing.
+
+Who is in which group is cached the same way (#1850): the members of a group with
+when each joined, by group (`list_group_members`, `list_group_member_dates`,
+`list_groups_member_dates`, `list_container_members`); the groups of a member, by
+member (`list_principal_groups`, `list_memberships`, `list_memberships_of`,
+`CachedRecords.groups_of` and `groups_of_members`); and the membership groups of a
+container, by container (`list_container_members`). Same revision check first, same
+`invalidate`, expiry after `cache_ttl_seconds`, one compute per key; a batch
+(`list_groups_member_dates`, `list_memberships_of`, `groups_of_members`, a
+container's groups) reads the keys not cached in one store read. A membership read
+combines them with the cached group records (`list_memberships` is a member's
+groups that are membership groups, not deleted), which `invalidate` drops together.
+They are kept as tuples and each call builds its own lists and dicts. Every write
+that changes who is in which group goes through the service and calls `_changed`:
+`add_group_member`, `remove_group_member`, `delete_group` and `delete_principal`
+(`_unlink` drops the memberships), linking an identity (`link_user`: `_merge_user` moves them),
+`create_group` and `mark_group` (a group's `membership_of`), `delete_container`
+(its groups' markers dropped, its users leaving the groups owned there), detaching
+a role's last attachment in a container (`_leave_groups_of`), `rewrite_names`; the
+bulk paths (Nexus's seeds, invitations, access migration, default groups) call
+those operations. IdP group mappings write no membership (the mapped groups ride
+in the token's `grp`); `map_idp_group` and `unmap_idp_group` call `_changed` too.
+The SQL store bumps the revision in the transaction of each of those writes
+(`_change`, `_delete`), so another process sees them within
+`revision_check_seconds`. Suspending a principal keeps its memberships.
+The write paths and the subjects' own computes still read memberships from the
+store (`store.list_group_members`, `store.memberships_of`, `store.groups_of`).
 
 ## Action catalogs
 
@@ -2263,9 +2317,12 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
 - **Logs hold no key.** `PresentedKey`, `NewKey` and `CreatedKey` keep the key out of
   their `repr`, and failing decisions are logged by exception type.
 
-**Caching.** Effective statements per principal, policies and placements are
-cached for at most `cache_ttl_seconds` (60) and dropped on every change made
-through the service. Listeners (`add_change_listener`) hear each new revision;
+**Caching.** Effective statements per principal, policies, placements, the
+principal and attachment records and who is in which group are cached (see
+"Freshness": an unchanged subject
+and the policies up to `subject_ttl_seconds`, the rest at most `cache_ttl_seconds`,
+60), checked against the store's revision before they are read, and dropped on
+every change made through the service. Listeners (`add_change_listener`) hear each new revision;
 the NATS primary publishes it on `abi.iam.v1.changed` (`ChangeEvent`, a core NATS
 fan-out with a monotonically increasing revision). An engine treats a change notice as a
 hint: it reads the store's revision and drops its caches when that differs from the last it

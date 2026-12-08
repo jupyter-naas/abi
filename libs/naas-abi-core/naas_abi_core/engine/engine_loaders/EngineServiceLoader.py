@@ -1,3 +1,5 @@
+from typing import Any
+
 from naas_abi_core import logger
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     EngineConfiguration,
@@ -213,6 +215,24 @@ class EngineServiceLoader:
         if self.__configuration.nats is None:
             services.wire_services()
         return services
+
+    def load_identity_services(self) -> tuple[Any, Any]:
+        """IAM and identity alone, in process, for an engine of role ``api``:
+        on the configured store (the serving engine's, shared), with the signing
+        keys of this host's own secret adapters. Wired as ``load_services``
+        wires them."""
+        from naas_abi_core.services.iam.adapters.secondary.IAMSecretsSecretService import (
+            IAMSecretsSecretService,
+        )
+
+        iam = self.__configuration.services.iam.load(
+            secrets=IAMSecretsSecretService(
+                self.__configuration.services.secret.load_local
+            )
+        )
+        identity = self.__configuration.identity.load(iam)
+        self._wire_identity_exchange(IEngine.Services(iam=iam, identity=identity))
+        return iam, identity
 
     @staticmethod
     def _wire_identity_exchange(services: IEngine.Services) -> None:

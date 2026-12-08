@@ -5,12 +5,15 @@ PostgreSQL-only async database with SQLAlchemy 2.0 ORM.
 Uses asyncpg for production-grade performance.
 """
 
+import os
 import re
 from collections.abc import AsyncGenerator
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.released_session import ReleasingAsyncSession
+from naas_abi_core.engine.api_workers import current_api_workers, per_process_pool
+from naas_abi_core.engine.pool_budget import PoolShare
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -263,14 +266,42 @@ class Base(DeclarativeBase):
 _is_sqlite = settings.database_url.startswith("sqlite")
 
 
-def engine_options(config: Any, *, sqlite: bool) -> dict:
-    """The async engine's keyword arguments, from the pool settings (``config``)."""
+def pool_limits(config: Any, workers: int) -> tuple[int, int]:
+    """The pool's size and overflow in one API process of ``workers`` (#1797).
+
+    ``DATABASE_POOL_SIZE`` / ``DATABASE_MAX_OVERFLOW`` (environment or ``.env``)
+    are kept as set; unset, several workers each take 5 + 5 instead of 10 + 20,
+    so N workers do not open N times one process's pool.
+    """
+    fields_set = getattr(config, "model_fields_set", set())
+    return per_process_pool(
+        config.database_pool_size,
+        config.database_max_overflow,
+        size_set="database_pool_size" in fields_set,
+        overflow_set="database_max_overflow" in fields_set,
+        workers=workers,
+    )
+
+
+def nexus_pool_share(config: Any, *, workers: int) -> PoolShare | None:
+    """Nexus's pool in the deployment's connection count: one per API worker
+    (the engine process opens none). None on SQLite."""
+    if str(config.database_url).startswith("sqlite"):
+        return None
+    size, overflow = pool_limits(config, workers)
+    return PoolShare("Nexus database", size, overflow, workers)
+
+
+def engine_options(config: Any, *, sqlite: bool, workers: int | None = None) -> dict:
+    """The async engine's keyword arguments, from the pool settings (``config``),
+    sized for one of ``workers`` API processes (default: this API's count)."""
     options: dict = {"echo": False, "pool_pre_ping": True}
     if sqlite:
         # SQLite/aiosqlite uses SingletonThreadPool/NullPool and rejects these kwargs.
         return options
-    options["pool_size"] = config.database_pool_size
-    options["max_overflow"] = config.database_max_overflow
+    if workers is None:
+        workers = current_api_workers(os.environ)
+    options["pool_size"], options["max_overflow"] = pool_limits(config, workers)
     options["pool_timeout"] = config.database_pool_timeout
     timeout_ms = config.database_idle_in_transaction_timeout_ms
     if timeout_ms and config.database_url.startswith("postgresql+asyncpg"):

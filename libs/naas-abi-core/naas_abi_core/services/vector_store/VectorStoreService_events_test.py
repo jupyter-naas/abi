@@ -44,7 +44,10 @@ class _MemoryAdapter(IVectorStorePort):
         self.collections.setdefault(collection_name, {})
 
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         pass
 
@@ -102,7 +105,8 @@ class _MemoryAdapter(IVectorStorePort):
         existing = coll.get(vector_id)
         if existing is None:
             existing = VectorDocument(
-                id=vector_id, vector=vector if vector is not None else np.array([]),
+                id=vector_id,
+                vector=vector if vector is not None else np.array([]),
                 metadata=metadata or {},
             )
         if vector is not None:
@@ -111,9 +115,7 @@ class _MemoryAdapter(IVectorStorePort):
             existing.metadata = metadata
         coll[vector_id] = existing
 
-    def delete_vectors(
-        self, collection_name: str, vector_ids: list[str]
-    ) -> None:
+    def delete_vectors(self, collection_name: str, vector_ids: list[str]) -> None:
         coll = self.collections.get(collection_name, {})
         for vid in vector_ids:
             coll.pop(vid, None)
@@ -217,9 +219,7 @@ def test_add_documents_emits_documents_added_with_count() -> None:
     svc.ensure_collection("col", 4)
     events.published.clear()
 
-    svc.add_documents(
-        "col", ["a", "b", "c"], [np.zeros(4), np.ones(4), np.zeros(4)]
-    )
+    svc.add_documents("col", ["a", "b", "c"], [np.zeros(4), np.ones(4), np.zeros(4)])
 
     added = [e for e in events.published if isinstance(e, DocumentsAdded)]
     assert len(added) == 1
@@ -244,9 +244,7 @@ def test_update_document_emits_document_updated() -> None:
 def test_delete_documents_emits_documents_deleted_with_count() -> None:
     svc, events = _wired()
     svc.ensure_collection("col", 4)
-    svc.add_documents(
-        "col", ["a", "b"], [np.zeros(4), np.zeros(4)]
-    )
+    svc.add_documents("col", ["a", "b"], [np.zeros(4), np.zeros(4)])
     events.published.clear()
 
     svc.delete_documents("col", ["a", "b"])

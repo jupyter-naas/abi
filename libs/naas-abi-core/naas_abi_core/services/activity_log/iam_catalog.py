@@ -1,9 +1,10 @@
 """The ``activity_log`` action catalog.
 
-An actor's log is a personal resource: ``actor/<principal id>``. The actor of a
-recorded event is the call's user (or, for no user, the calling service
-account), never a request field. Every user reads their own log through
-``builtin.self``.
+An actor's log is a personal resource: ``actor/<principal id>``. The actor of an
+event passed to ``record`` is the call's user (or, for no user, the calling
+service account), never a request field; a batch (``record_many``) names each
+event's actor, and the caller needs ``Record`` on each. Every user reads and
+records their own log through ``builtin.self``.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ CATALOG = ActionCatalog(
         _action("ListActors", "list", ("actor",), "list_actors"),
         _action("Query", "read", ("actor",), "query"),
         _action("QueryStream", "read", ("actor",), *STREAM),
-        _action("Record", "write", ("actor",), "record"),
+        _action("Record", "write", ("actor",), "record", "record_many"),
         _action("Shutdown", "admin", ("service",), "shutdown"),
     ),
 )

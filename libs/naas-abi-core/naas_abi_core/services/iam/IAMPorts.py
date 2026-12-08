@@ -608,6 +608,17 @@ class ManifestSubmission:
 
 
 @dataclass(frozen=True)
+class TokenFloorRecord:
+    """A principal's token floor, with the issuer and subject of the principal
+    (``None`` for a principal without them, such as a service account)."""
+
+    principal_id: str
+    not_before: datetime
+    issuer: str | None = None
+    subject: str | None = None
+
+
+@dataclass(frozen=True)
 class SigningKeyRecord:
     """The public half and the schedule of a token signing key.
 
@@ -970,6 +981,12 @@ class IAMStore(ABC):
     @abstractmethod
     def token_floors(self) -> dict[str, datetime]:
         """Every principal's floor, by principal id."""
+
+    @abstractmethod
+    def list_token_floors(self) -> list[TokenFloorRecord]:
+        """Every floor with its principal's issuer and subject, in one read (a
+        join): what maps the subject a legacy login's tokens carry to its floor
+        without a read per principal. In no particular order."""
 
     # -- manifests --------------------------------------------------------------
 

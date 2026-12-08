@@ -32,12 +32,14 @@ class IAMStorePostgreSQL(IAMStoreSQL):
         connect_timeout: int = 5,
         statement_timeout_ms: int = 30000,
         pool_size: int = 5,
+        max_overflow: int = 10,
     ) -> None:
         if not _SCHEMA.match(schema):
             raise ValueError(f"Invalid PostgreSQL schema name {schema!r}")
         engine = create_engine(
             sqlalchemy_url(dsn),
             pool_size=pool_size,
+            max_overflow=max_overflow,
             pool_pre_ping=True,
             connect_args={
                 "connect_timeout": connect_timeout,

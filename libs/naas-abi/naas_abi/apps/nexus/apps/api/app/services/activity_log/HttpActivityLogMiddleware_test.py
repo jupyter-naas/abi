@@ -1,19 +1,24 @@
-import threading
 from typing import Any, ClassVar
 from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from naas_abi.apps.nexus.apps.api.app.services.activity_log import (
+    HttpActivityLogMiddleware as middleware_module,
+)
 from naas_abi.apps.nexus.apps.api.app.services.activity_log.HttpActivityLogMiddleware import (
+    BATCHER_STATE,
     REDACTED,
     HttpActivityLogMiddleware,
+    flush_activity_log,
     redact_recorded,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_events.middleware import (
     RequestIdentityMiddleware,
 )
 from naas_abi_core.services.activity_log.ActivityLogFactory import ActivityLogFactory
+from naas_abi_core.services.activity_log.ActivityLogService import call_actor
 from pydantic import BaseModel, ConfigDict
 
 
@@ -34,6 +39,20 @@ class Kept(BaseModel):
         "value",
     )
     model_config = ConfigDict(extra="allow")
+
+
+class _ReadsFlushed:
+    """The log as the tests read it: what the app queued is recorded first."""
+
+    def __init__(self, app, service) -> None:
+        self._app, self._service = app, service
+
+    def query(self, *args, **kwargs):
+        flush_activity_log(self._app)
+        return self._service.query(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._service, name)
 
 
 def _build_app(tmp_path, **mw_kwargs):
@@ -88,7 +107,7 @@ def _build_app(tmp_path, **mw_kwargs):
     def _boom():
         raise RuntimeError("boom")
 
-    return app, service
+    return app, _ReadsFlushed(app, service)
 
 
 @pytest.fixture
@@ -168,26 +187,62 @@ def test_health_probes_are_not_recorded(app_with_middleware):
     assert service.query("anonymous") == []
 
 
-def test_recording_runs_off_the_event_loop_thread():
-    recorded_on: list[threading.Thread] = []
+class _BatchSink:
+    """An activity log service that keeps each batch, with the actor of the
+    call that recorded it."""
 
-    class _Service:
-        def record(self, event):
-            recorded_on.append(threading.current_thread())
+    def __init__(self) -> None:
+        self.batches: list[tuple[str | None, list]] = []
 
+    def record_many(self, events) -> None:
+        self.batches.append((call_actor(), list(events)))
+
+
+def _sink_app() -> tuple[FastAPI, _BatchSink]:
+    sink = _BatchSink()
     app = FastAPI()
-    app.state.activity_log_service = _Service()
+    app.state.activity_log_service = sink
     app.add_middleware(HttpActivityLogMiddleware)
-    loop_threads: list[threading.Thread] = []
+    app.add_middleware(RequestIdentityMiddleware)
 
     @app.get("/hello")
     async def _hello():
-        loop_threads.append(threading.current_thread())
         return {"ok": True}
 
-    assert TestClient(app).get("/hello").status_code == 200
-    assert len(recorded_on) == 1
-    assert recorded_on[0] is not loop_threads[0]
+    return app, sink
+
+
+def test_a_request_queues_its_event_without_a_thread_or_a_round_trip():
+    app, sink = _sink_app()
+
+    def no_thread(*args, **kwargs):
+        raise AssertionError("no thread per request")
+
+    with patch.object(middleware_module.asyncio, "to_thread", no_thread):
+        for _ in range(3):
+            assert TestClient(app).get("/hello").status_code == 200
+
+    assert sink.batches == []  # nothing sent by the requests themselves
+    assert getattr(app.state, BATCHER_STATE).pending == 3
+    flush_activity_log(app)
+    [(recorder, events)] = sink.batches
+    # One batch, recorded by Nexus as itself; each event names its actor.
+    assert recorder == "api"
+    assert [(e.actor_id, e.attributes["anonymous"]) for e in events] == [("api", True)] * 3
+
+
+def test_the_app_s_shutdown_records_what_is_queued():
+    app, sink = _sink_app()
+
+    with TestClient(app) as client:
+        assert client.get("/hello").status_code == 200
+        assert client.get("/hello").status_code == 200
+
+    assert [len(events) for _, events in sink.batches] == [2]
+    # Started again, the app queues anew.
+    with TestClient(app) as client:
+        assert client.get("/hello").status_code == 200
+    assert [len(events) for _, events in sink.batches] == [2, 1]
 
 
 def test_missing_activity_log_service_does_not_break_requests(tmp_path):
