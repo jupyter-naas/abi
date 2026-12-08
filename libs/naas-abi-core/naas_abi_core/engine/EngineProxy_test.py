@@ -455,3 +455,55 @@ def test_only_the_unlocked_proxy_reaches_the_engines_service_credentials():
         EngineProxy(
             engine=engine, module_name="other", module_dependencies=deps
         ).service_credentials("api")
+
+
+def test_engine_proxy_reports_the_bus_and_the_key_value_store():
+    """#1888: Nexus's coordination asks a module's proxy whether the engine has a
+    bus and a key-value store before it shares caches and limits across processes."""
+    from unittest.mock import MagicMock
+
+    from naas_abi_core.services.bus.BusService import BusService
+    from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
+
+    bus = BusService(MagicMock())
+    kv = KeyValueService(MagicMock())
+    engine = _DummyEngine(services=IEngine.Services(bus=bus, kv=kv))
+
+    declared = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(
+            modules=[], services=[BusService, KeyValueService]
+        ),
+    )
+    assert declared.services.bus_available() is True
+    assert declared.services.kv_available() is True
+    assert declared.services.bus is bus
+    assert declared.services.kv is kv
+
+    undeclared = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    )
+    assert undeclared.services.bus_available() is False
+    assert undeclared.services.kv_available() is False
+
+    unlocked = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+        unlocked=True,
+    )
+    assert unlocked.services.bus_available() is True
+    assert unlocked.services.kv_available() is True
+
+    absent = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services()),
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(
+            modules=[], services=[BusService, KeyValueService]
+        ),
+    )
+    assert absent.services.bus_available() is False
+    assert absent.services.kv_available() is False
