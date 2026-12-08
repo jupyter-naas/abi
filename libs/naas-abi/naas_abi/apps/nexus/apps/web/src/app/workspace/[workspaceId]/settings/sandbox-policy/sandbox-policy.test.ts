@@ -69,7 +69,7 @@ const EFFECTIVE: EffectivePolicy = {
         note: '',
       },
       reason: 'blocked',
-      detail: 'Blocked by the organisation (*.evil.example.com)',
+      detail: 'Blocked by the organization (*.evil.example.com)',
     },
   ],
 };
@@ -146,7 +146,7 @@ describe('Workspace settings › Sandbox policy', () => {
     const inactive = part(mounted, 'sandbox-policy-inactive');
     expect(inactive?.textContent).toContain('old.evil.example.com:443');
     expect(inactive?.textContent).toContain('Blocked');
-    expect(inactive?.textContent).toContain('Blocked by the organisation (*.evil.example.com)');
+    expect(inactive?.textContent).toContain('Blocked by the organization (*.evil.example.com)');
   });
 
   it('adds an allowed host, and shows why the service refuses one', async () => {
@@ -155,7 +155,7 @@ describe('Workspace settings › Sandbox policy', () => {
         throw errorFromBody(422, {
           detail: {
             code: 'INVALID_REQUEST',
-            message: "other.test:443 is outside the organisation's boundary (may_allow: *.example.com)",
+            message: "other.test:443 is outside the organization's boundary (may_allow: *.example.com)",
           },
         });
       }),
@@ -175,7 +175,7 @@ describe('Workspace settings › Sandbox policy', () => {
       blocked: [],
       if_version: 1,
     });
-    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain("outside the organisation's boundary");
+    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain("outside the organization's boundary");
   });
 
   it('answers a pending request, and lists the recent decisions', async () => {
@@ -210,7 +210,7 @@ describe('Workspace settings › Sandbox policy', () => {
       binaries: ['/usr/bin/curl'],
       protocol: 'rest' as const,
       access: 'read-write' as const,
-      note: 'Access request ar_1',
+      note: 'Allowed from an access request by /usr/bin/curl on 2026-12-08',
     };
     const after: PolicyRead = { ...ADMIN, policy: { ...POLICY, allowed: [...POLICY.allowed, approved], version: 2 } };
     const workspace = vi.fn().mockResolvedValueOnce(ADMIN).mockResolvedValue(after);

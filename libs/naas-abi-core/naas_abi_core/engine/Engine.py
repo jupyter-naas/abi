@@ -868,9 +868,13 @@ class Engine(IEngine):
             else None
         )
         # A client engine holds the NATS client: the serving engine runs them.
+        # Without NATS no job host runs the sandbox policy reconcile: the
+        # runner runs it.
         if sessions is not None and hasattr(sessions, "start_runner"):
             with as_service_account("engine"):
-                sessions.start_runner(self.__instance_id)
+                sessions.start_runner(
+                    self.__instance_id, reconcile=self.__configuration.nats is None
+                )
 
     def __stop_agent_sessions(self) -> None:
         """Before the lease goes: running turns end ``interrupted``, waits close,

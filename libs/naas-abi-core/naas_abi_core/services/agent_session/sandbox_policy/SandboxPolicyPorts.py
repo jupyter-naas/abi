@@ -164,7 +164,7 @@ def placement_of(container: str | None) -> Placement:
     """The placement of an organisation, a workspace or a project container,
     else ``InvalidContentError``."""
     refused = InvalidContentError(
-        "A sandbox policy belongs to an organisation, a workspace or a project: "
+        "A sandbox policy belongs to an organization, a workspace or a project: "
         "make the call in its container"
     )
     if not container or container in (PLATFORM, UNRESOLVED):
@@ -411,20 +411,41 @@ def _unique(items: Iterable[Any]) -> tuple[Any, ...]:
     return tuple(found)
 
 
+def _what_it_allows(entry: AllowedHost) -> AllowedHost:
+    """The entry without its note: what the sandbox enforces."""
+    return replace(entry, note="")
+
+
+def _normalised(entries: Iterable[AllowedHost]) -> Iterator[AllowedHost]:
+    """What each entry allows, as a check normalises it; one that does not
+    pass is left out (it is no stored entry then)."""
+    for entry in entries:
+        try:
+            yield _what_it_allows(check_allowed(entry, "kept"))
+        except InvalidContentError:
+            continue
+
+
 def check_document(
-    document: SandboxPolicyDocument, floor: SandboxPolicyDocument | None = None
+    document: SandboxPolicyDocument,
+    floor: SandboxPolicyDocument | None = None,
+    kept: Iterable[AllowedHost] = (),
 ) -> SandboxPolicyDocument:
     """The document, normalised (lowercase hosts, sorted binaries, no
     duplicate), else ``InvalidContentError``. ``floor``: the organisation's
-    document, for a workspace's or a project's: an allowed entry that the
-    organisation blocks, or that is outside its non-empty boundary, is
-    refused. The organisation's own allowed entries must be inside its own
-    boundary too."""
+    document, for a workspace's or a project's: an added or changed allowed
+    entry that the organisation blocks, or that is outside its non-empty
+    boundary, is refused. ``kept``: the allowed entries of the document as
+    stored. A workspace or a project keeps such an entry when the
+    organisation blocks it later: it stays, inactive (the composer leaves it
+    out, with its reason), and a save of other changes is not refused for it.
+    The organisation's own allowed entries must be inside its own boundary
+    too."""
     container = canonical_container(document.container)
     level = placement_of(container).level
     if level != ORGANIZATION and (document.may_allow or not document.access_requests):
         raise InvalidContentError(
-            "Only the organisation's sandbox policy sets may_allow and access_requests"
+            "Only the organization's sandbox policy sets may_allow and access_requests"
         )
     for name in ("allowed", "blocked", "may_allow"):
         if len(getattr(document, name)) > MAX_ENTRIES:
@@ -438,21 +459,25 @@ def check_document(
     may_allow = _unique(
         check_pattern(e, f"may_allow[{i}]") for i, e in enumerate(document.may_allow)
     )
+    old: frozenset[AllowedHost] = frozenset()
     if level == ORGANIZATION:
         floor_blocked: tuple[HostPattern, ...] = ()
         boundary = may_allow
     else:
         floor_blocked = floor.blocked if floor is not None else ()
         boundary = floor.may_allow if floor is not None else ()
+        old = frozenset(_normalised(kept))
     for entry in allowed:
+        if _what_it_allows(entry) in old:
+            continue  # stored already: inactive while the floor refuses it
         pattern = blocked_by(floor_blocked, entry)
         if pattern is not None:
             raise InvalidContentError(
-                f"{entry.label} is blocked by the organisation ({pattern.label})"
+                f"{entry.label} is blocked by the organization ({pattern.label})"
             )
         if not inside_boundary(boundary, entry):
             raise InvalidContentError(
-                f"{entry.label} is outside the organisation's boundary "
+                f"{entry.label} is outside the organization's boundary "
                 f"(may_allow: {', '.join(p.label for p in boundary)})"
             )
     return document.but(

@@ -114,6 +114,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     StoredSessionNotFound,
 )
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    MAX_NOTE,
     ORGANIZATION,
     PROJECT,
     WORKSPACE,
@@ -146,7 +147,7 @@ ENGINE = "engine"
 # The reason a rejection gives the sandbox.
 REJECTED_REASON = "Rejected in ABI"
 
-_OWNER = {ORGANIZATION: "organisation", WORKSPACE: "workspace", PROJECT: "project"}
+_OWNER = {ORGANIZATION: "organization", WORKSPACE: "workspace", PROJECT: "project"}
 
 # ``(session id, kind, data) -> written``: the runner's ``note_event``.
 NoteEvent = Callable[[str, EventKind, dict[str, Any]], bool]
@@ -154,6 +155,16 @@ Record = Callable[[str, dict[str, Any]], None]
 
 # The locks of the requests: a request takes one of these by its id.
 _LOCKS = 64
+
+
+def approval_note(request: AccessRequest) -> str:
+    """The note of a level's entry that an approval adds: what a person reads
+    in the list (the request's id stays in the audit record)."""
+    who = f" by {request.binary}" if request.binary else ""
+    when = (
+        f" on {request.decided_at:%Y-%m-%d}" if request.decided_at is not None else ""
+    )
+    return f"Allowed from an access request{who}{when}"[:MAX_NOTE]
 
 
 class _Closed(Exception):
@@ -238,14 +249,14 @@ class AccessRequestService:
         documents = {d.level: d for d in self.policy._documents(placement)}
         floor = documents.get(ORGANIZATION)
         if floor is not None and not floor.access_requests:
-            return "The organisation does not take access requests"
+            return "The organization does not take access requests"
         for level in (ORGANIZATION, WORKSPACE, PROJECT):
             document = documents.get(level)
             pattern = blocked_by(document.blocked, entry) if document else None
             if pattern is not None:
                 return f"Blocked by the {_OWNER[level]} ({pattern.label})"
         if floor is not None and not inside_boundary(floor.may_allow, entry):
-            return "Outside the organisation's boundary (may_allow: " + (
+            return "Outside the organization's boundary (may_allow: " + (
                 ", ".join(p.label for p in floor.may_allow) + ")"
             )
         return None
@@ -632,7 +643,7 @@ class AccessRequestService:
             # sandboxes, this one too, also when the chunk then goes.
             self.policy.allow(
                 scope_container,
-                request.entry(note=f"Access request {request.id}"),
+                request.entry(note=approval_note(request)),
                 access_request=request.id,
             )
             try:

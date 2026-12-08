@@ -525,11 +525,17 @@ label under the domain, as the sandbox matches it; in a `blocked` or a
 
 **Checks at a save** (`check_document`, `InvalidContentError`, 422): the
 fields above, 200 entries a list at most, and for a workspace's or a
-project's document, each `allowed` entry against the floor. An entry that
-the organisation blocks is refused; an entry outside a non-empty boundary is
-refused, and the message names the boundary (`... is outside the
-organisation's boundary (may_allow: *.example.com)`). The organisation's own
-`allowed` entries must be inside its own boundary.
+project's document, each **new or changed** `allowed` entry against the
+floor. An entry that the organisation blocks is refused; an entry outside a
+non-empty boundary is refused, and the message names the boundary (`... is
+outside the organization's boundary (may_allow: *.example.com)`). An entry
+that the document stores already (the same host, port, binaries, protocol
+and access) is not checked again: when the organisation blocks it later, or
+puts it outside its boundary, it stays, inactive with its reason, and does
+not stop a save of the other entries. The organisation's own `allowed`
+entries must be inside its own boundary. The messages and reasons that a
+person reads (these checks, the inactive reasons, the floor's reasons of an
+access request) write "organization", as Nexus does.
 
 **The composer** (`SandboxPolicyComposer.compose`, a pure function):
 
@@ -616,9 +622,14 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   and writes the ones whose policy hash is not the composed one (a write
   that a save missed, a sandbox that was down). Its result counts
   `checked`, `repaired` and `failed`. Then it forgets the recorded write
-  failures of the sandboxes that are gone (`forget_failures`). The engine
-  hosts it in NATS mode only (`Engine.job_owners`), and not with `writer:
-  none`, nor when the writer found no backend at the wiring.
+  failures of the sandboxes that are gone (`forget_failures`). It runs on
+  the engine that owns the service, and not with `writer: none`, nor when
+  the writer found no backend at the wiring. In NATS mode the job host runs
+  it (`Engine.job_owners`). Without NATS there is no job host: the process
+  that serves the agent sessions runs the same reconcile on a thread
+  (`InProcessReconcile`), which `start_runner(..., reconcile=True)` starts
+  and `stop_runner` stops (`Engine` passes `reconcile` when it has no
+  NATS). A run that fails is logged; the next one tries again.
 - **A writer with no backend.** `writer: coding_environment` needs the
   coding environment in the same engine, with a backend that writes
   policies (OpenShell). Without it, the wiring logs a warning once
@@ -777,7 +788,9 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
        `allowed` list (`SandboxPolicyService.allow`: the same checks and
        compare-and-set as a save, audited as `sandbox_policy.updated` with
        `access_request`), so each live sandbox of that level gets it, then
-       `ApproveDraftChunk`. It is not a grant.
+       `ApproveDraftChunk`. It is not a grant. The entry's note is for a
+       person (`approval_note`: `Allowed from an access request by
+       <binary> on <date>`); the request's id is in the audit record.
    - **A rejection**: `RejectDraftChunk` (`Rejected in ABI`).
    - Then an `access_answer` event, the item closes, and the activity log
      gets `sandbox_access.approved` (with `scope`) or
@@ -1847,7 +1860,7 @@ services:
     machines: false              # true: sessions may run on enrolled machines
     sandbox_policy:              # the network policy of the agents' sandboxes
       writer: coding_environment # the coding environment's backend (OpenShell), in_memory or none
-      reconcile_seconds: 300     # the reconcile job (10 to 86400); NATS mode only
+      reconcile_seconds: 300     # the reconcile (10 to 86400): the job (NATS) or the runner's thread
       max_write_attempts: 3      # writes of one sandbox that meet another writer (1 to 10)
       write_workers: 8           # the sandboxes a save writes at a time (1 to 64)
       apply_seconds: 5           # a save answers after this at most (above 0, 8 at most)
@@ -2005,11 +2018,13 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   from `CredentialDelivery` and their revoke; a workspace admin manages
   profiles, a member lists and uses them; the workspace is the container's.
 - `agent_session_sandbox_policy_test.py` (a real IAM and activity log): the
-  floor, the boundary and blocks at a save (422 that names the boundary),
+  floor, the boundary and blocks at a save (422 that names the boundary; an
+  entry stored before a block stays inactive and does not stop a save),
   compare-and-set (409), the call's container, an organisation's, a
   workspace's and a project's admin, a viewer, the writes after a save with
   their counts, a write that meets another writer, a failure recorded once,
-  the reconcile, and `sandbox_policy.updated` by the person.
+  the reconcile (and its thread without NATS), and `sandbox_policy.updated`
+  by the person.
   `sandbox_policy/SandboxPolicyComposer_test.py` and
   `SandboxPolicyPorts_test.py`: the composer (blocks, ABI's rules, the
   boundary, grants, names, the hash) and the checks and matching.

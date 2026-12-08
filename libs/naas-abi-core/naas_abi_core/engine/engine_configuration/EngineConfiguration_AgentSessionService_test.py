@@ -142,13 +142,24 @@ def test_without_nats_only_the_serving_process_runs_agents():
     # with the same configuration never does.
     engine = _bare_engine(nats=None)
     engine.serve_agent_sessions()
-    engine.services.agent_session.start_runner.assert_called_once_with("engine-1")
+    # No job host without NATS: the runner runs the sandbox policy reconcile.
+    engine.services.agent_session.start_runner.assert_called_once_with(
+        "engine-1", reconcile=True
+    )
 
 
 def test_with_nats_the_lease_decides():
     engine = _bare_engine(nats=MagicMock())
     engine.serve_agent_sessions()
     engine.services.agent_session.start_runner.assert_not_called()
+
+
+def test_with_nats_the_job_host_runs_the_reconcile_and_not_the_runner():
+    engine = _bare_engine(nats=MagicMock())
+    engine._Engine__start_agent_sessions()  # type: ignore[attr-defined]
+    engine.services.agent_session.start_runner.assert_called_once_with(
+        "engine-1", reconcile=False
+    )
 
 
 def test_the_api_process_serves_agent_sessions(monkeypatch):

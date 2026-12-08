@@ -56,7 +56,7 @@ describe('the sandbox policy calls', () => {
 
   it('give a refusal its kind and message', async () => {
     const api = createSandboxPolicyApi(async () =>
-      json(422, { detail: { code: 'INVALID_REQUEST', message: "evil.test:443 is outside the organisation's boundary" } }),
+      json(422, { detail: { code: 'INVALID_REQUEST', message: "evil.test:443 is outside the organization's boundary" } }),
     );
     await expect(api.saveWorkspace('w1', { allowed: [], blocked: [], if_version: 0 })).rejects.toMatchObject({
       kind: 'invalid',
@@ -105,7 +105,7 @@ describe('a page draft', () => {
     const before = { ...POLICY, allowed: [python] };
     const draft = { ...draftOf(before), blocked: [{ host: 'x.example.com', port: null }] };
     // "Allow in this workspace" for curl on the same host and port.
-    const curl = { ...python, binaries: ['/usr/bin/curl'], note: 'Access request ar_1' };
+    const curl = { ...python, binaries: ['/usr/bin/curl'], note: 'Allowed from an access request by /usr/bin/curl on 2026-12-08' };
     const after = { ...before, allowed: [python, curl], version: 4 };
     const merged = draftWithNewEntries(draft, before, after);
     expect(merged.allowed).toEqual([python, curl]);
@@ -123,8 +123,8 @@ describe('a page draft', () => {
       'changed since you opened it',
     );
     expect(
-      saveErrorMessage(errorFromBody(422, { detail: { code: 'INVALID_REQUEST', message: 'a.test:443 is blocked by the organisation' } })),
-    ).toBe('a.test:443 is blocked by the organisation');
+      saveErrorMessage(errorFromBody(422, { detail: { code: 'INVALID_REQUEST', message: 'a.test:443 is blocked by the organization' } })),
+    ).toBe('a.test:443 is blocked by the organization');
     expect(saveErrorMessage(errorFromBody(403, { detail: { code: 'FORBIDDEN', message: 'no' } }))).toBe(
       'You may not change this policy.',
     );

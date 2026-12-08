@@ -284,14 +284,14 @@ def test_a_host_name_is_kept_in_lower_case(world):
                 container="", blocked=(HostPattern("*.bad.example"),)
             ),
             "x.bad.example",
-            "Blocked by the organisation",
+            "Blocked by the organization",
         ),
         (
             SandboxPolicyDocument(
                 container="", may_allow=(HostPattern("*.example.com"),)
             ),
             "pypi.org",
-            "Outside the organisation's boundary",
+            "Outside the organization's boundary",
         ),
         (
             SandboxPolicyDocument(container="", access_requests=False),
@@ -355,7 +355,7 @@ def test_the_floor_is_checked_again_before_a_late_announce(world):
     assert world.writer.answers == []
     world.drain(session)
     held = world.requests.get(request.id)
-    assert held.state == REFUSED and "Blocked by the organisation" in held.reason
+    assert held.state == REFUSED and "Blocked by the organization" in held.reason
     assert world.events(session, EventKind.ACCESS_REQUEST) == []
     assert world.inbox.history == []
     assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
@@ -526,6 +526,10 @@ def test_an_approval_for_the_workspace_goes_in_its_allowed_list(world):
     document = world.policies.get(world.ws_1)
     assert [e.host for e in document.allowed] == ["api.example.com"]
     assert document.allowed[0].binaries == ("/usr/bin/curl",)
+    # The note is for a person: what asked and when, not the request's id.
+    note = document.allowed[0].note
+    assert note.startswith("Allowed from an access request by /usr/bin/curl on ")
+    assert "ar_" not in note
     assert "api.example.com" in hosts(world, "w1.a")
     assert "api.example.com" in hosts(world, "w1.b")
     assert "api.example.com" not in hosts(world, "w2.c")

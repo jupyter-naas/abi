@@ -534,6 +534,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         )
         self.access_request_watchers = access_request_watchers
         self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds
+        # The reconcile of an engine without NATS (``start_runner``).
+        self.in_process_reconcile: Any = None
         # The receiver of the sandbox backend's records (OCSF over OTLP/HTTP),
         # which a host (Nexus) serves; None when it is not configured.
         self.sandbox_audit: SandboxAuditReceiver | None = (
@@ -695,15 +697,27 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     # -- the runner (the serving engine) ------------------------------------------------
 
-    def start_runner(self, instance_id: str) -> None:
+    def start_runner(self, instance_id: str, *, reconcile: bool = False) -> None:
         """This engine serves: run agents, and clean a crashed runner's
         sessions; follow the drafts of the sandboxes (access requests) when a
-        backend writes the policies."""
+        backend writes the policies. ``reconcile``: the engine has no job
+        host (no NATS), so the runner runs the sandbox policy reconcile on a
+        thread of its own (``InProcessReconcile``), when one is configured
+        and a backend writes the policies."""
         self.runner.start(instance_id)
         if self.access_request_watchers and getattr(
             self.policy_ops.writer, "wired", True
         ):
             self.access_watchers.start()
+        interval = self.sandbox_policy_reconcile_interval()
+        if reconcile and interval:
+            from naas_abi_core.services.agent_session.AgentSessionJobs import (
+                InProcessReconcile,
+            )
+
+            if self.in_process_reconcile is None:
+                self.in_process_reconcile = InProcessReconcile(self, interval)
+            self.in_process_reconcile.start()
 
     def stop_runner(self) -> None:
         """Before the lease goes: end running turns with ``interrupted``.
@@ -713,6 +727,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         still in an event write after the wait (it can wait
         ``2 * ACCESS_NOTE_SECONDS``) ends it on its own: the runner's stop
         does not wait for it."""
+        if self.in_process_reconcile is not None:
+            self.in_process_reconcile.stop()
         self.access_watchers.signal()
         if not self.access_watchers.join():
             logger.warning(
@@ -1523,5 +1539,6 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def reconcile_sandbox_policies(self) -> dict[str, int]:
         """Write the composed policy of each live sandbox whose policy hash is
-        not the composed one (the reconcile job; in process only)."""
+        not the composed one (the reconcile job in NATS mode, the runner's
+        thread without NATS; on the engine that owns the service)."""
         return self.policy_ops.reconcile()

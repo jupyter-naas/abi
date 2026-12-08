@@ -99,7 +99,7 @@ TLS_KEYS = {
     "OPENSHELL_CLIENT_KEY": "client/tls.key",
 }
 ASKED = "example.com"  # denied, asked for, approved for the sandbox
-ADDED = "example.org"  # allowed by the workspace, then blocked by the organisation
+ADDED = "example.org"  # allowed by the workspace, then blocked by the organization
 PROVIDED = "example.net"  # the endpoint of a provider attached to the sandbox
 PROVIDER_PROFILE = {
     "id": "ospol-live-provider",

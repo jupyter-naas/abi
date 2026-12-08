@@ -255,7 +255,7 @@ def test_the_floor_and_the_boundary_bind_a_workspace(world):
             world.service.update_sandbox_policy(
                 floor(allowed=(AllowedHost("evil.test"),))
             )
-        with pytest.raises(InvalidContentError, match="blocked by the organisation"):
+        with pytest.raises(InvalidContentError, match="blocked by the organization"):
             world.service.update_sandbox_policy(
                 floor(allowed=(AllowedHost("x.bad.example"),))
             )
@@ -271,6 +271,46 @@ def test_the_floor_and_the_boundary_bind_a_workspace(world):
     assert [r.name for r in effective.policy.rules] == ["abi_git"]
     assert [(i.rule.name, i.reason) for i in effective.policy.inactive] == [
         ("abi_egress_0", BLOCKED)
+    ]
+
+
+def test_an_entry_the_organisation_blocks_later_stays_and_does_not_stop_a_save(world):
+    """The workspace allows a host, then the organisation blocks it: the
+    entry stays, inactive, and the workspace saves other changes. A new or
+    changed entry that the organisation blocks is still refused."""
+    owner, admin = world.h.user("ada"), world.h.user("bob")
+    world.h.attach(ADMIN, owner.id, scope=world.org_scope)
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    kept = AllowedHost("example.org", binaries=("/usr/bin/curl",))
+    with world.call(world.ws_1, admin):
+        world.service.update_sandbox_policy(floor(allowed=(kept,)))
+    with world.call(world.org, owner):
+        world.service.update_sandbox_policy(
+            floor(blocked=(HostPattern("example.org"),))
+        )
+    added = AllowedHost("pypi.org")
+    with world.call(world.ws_1, admin):
+        saved = world.service.update_sandbox_policy(floor(allowed=(kept, added)))
+        assert [e.host for e in saved.document.allowed] == ["example.org", "pypi.org"]
+        # A new note does not change what the entry allows: it is kept too.
+        noted = AllowedHost("example.org", binaries=("/usr/bin/curl",), note="CI")
+        world.service.update_sandbox_policy(floor(allowed=(noted, added)))
+        effective = world.service.effective_sandbox_policy().policy
+        # Changed (another binary) or new: checked against the organisation.
+        for blocked in (
+            AllowedHost("example.org", binaries=("/usr/bin/python3",)),
+            AllowedHost("example.org", port=8443),
+        ):
+            with pytest.raises(
+                InvalidContentError, match="blocked by the organization"
+            ):
+                world.service.update_sandbox_policy(
+                    floor(allowed=(kept, added, blocked))
+                )
+    assert "pypi.org" in {r.host for r in effective.rules}
+    assert "example.org" not in {r.host for r in effective.rules}
+    assert [(i.rule.host, i.reason) for i in effective.inactive] == [
+        ("example.org", BLOCKED)
     ]
 
 
@@ -497,6 +537,80 @@ def test_the_reconcile_repairs_an_old_hash(world):
     )
     assert world.service.reconcile_sandbox_policies()["repaired"] == 1
     assert {r.name for r in world.writer.policies["w1.a"].rules} == {"abi_git"}
+
+
+def _until(check: Any, seconds: float = 5.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_without_a_job_host_a_thread_runs_the_reconcile(world):
+    from naas_abi_core.services.agent_session.AgentSessionJobs import (
+        InProcessReconcile,
+    )
+
+    world.writer.add("w1.a", Placement("org-1", "ws-1"), policy_hash="old")
+    reconcile = InProcessReconcile(world.service, 0.02)
+    reconcile.start()
+    try:
+        assert _until(lambda: "w1.a" in world.writer.policies)
+        assert (
+            world.writer.sandboxes["w1.a"].policy_hash
+            == world.writer.policies["w1.a"].hash
+        )
+    finally:
+        reconcile.stop()
+    assert not reconcile.running
+
+
+def test_a_failed_reconcile_run_does_not_stop_the_thread(world, monkeypatch):
+    from naas_abi_core.services.agent_session.AgentSessionJobs import (
+        InProcessReconcile,
+    )
+
+    calls: list[str] = []
+
+    def reconcile() -> dict[str, int]:
+        calls.append("run")
+        if len(calls) == 1:
+            raise RuntimeError("the gateway is down")
+        return {"checked": 0, "repaired": 0, "failed": 0}
+
+    monkeypatch.setattr(world.service, "reconcile_sandbox_policies", reconcile)
+    thread = InProcessReconcile(world.service, 0.02)
+    thread.start()
+    try:
+        assert _until(lambda: len(calls) >= 2)
+    finally:
+        thread.stop()
+
+
+def test_the_runner_runs_the_reconcile_only_when_the_engine_says_so(world):
+    world.service.sandbox_policy_reconcile_seconds = 300
+    world.service.start_runner("engine-1")
+    try:
+        assert world.service.in_process_reconcile is None
+    finally:
+        world.service.stop_runner()
+    world.service.start_runner("engine-1", reconcile=True)
+    try:
+        assert world.service.in_process_reconcile.running
+    finally:
+        world.service.stop_runner()
+    assert not world.service.in_process_reconcile.running
+
+
+def test_the_runner_runs_no_reconcile_without_an_interval(world):
+    world.service.sandbox_policy_reconcile_seconds = None
+    world.service.start_runner("engine-1", reconcile=True)
+    try:
+        assert world.service.in_process_reconcile is None
+    finally:
+        world.service.stop_runner()
 
 
 def test_a_start_writes_the_composed_policy(world):
