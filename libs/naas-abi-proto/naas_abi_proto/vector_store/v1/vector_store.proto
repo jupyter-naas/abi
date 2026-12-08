@@ -130,13 +130,16 @@ message CreateCollectionResponse {
 // checked as `create_collection` (CreateCollection on the collection). Unset clears it. The
 // model already recorded is a no-op; a first model on a collection that records none is
 // written even when it holds vectors; replacing or clearing a recorded one is refused with
-// EMBEDDING_MODEL_LOCKED while the collection holds vectors. A client that finds nobody
+// EMBEDDING_MODEL_LOCKED while the collection holds vectors, unless `correct` is set: the
+// caller corrects a wrong record (the store never embeds, the vectors are left as they are).
+// An engine older than `correct` ignores it and refuses as before. A client that finds nobody
 // serving the subject (an engine older than it) raises NotImplementedError.
 
 message SetCollectionEmbeddingModelRequest {
   abi.common.v1.CallContext context = 1;
   string collection_name = 2;
   optional string embedding_model = 3;
+  bool correct = 4;  // replace or clear a recorded model even while the collection holds vectors
 }
 message SetCollectionEmbeddingModelResponse {
   optional abi.common.v1.CallError error = 1;

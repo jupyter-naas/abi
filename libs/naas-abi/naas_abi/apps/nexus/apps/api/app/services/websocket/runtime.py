@@ -24,13 +24,20 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as import runtime as view_as
 
 logger = logging.getLogger(__name__)
 
+# WebSocket only, no long-polling (#1797): with several API workers, each poll
+# of a polling session could land on a worker that does not know the session, so
+# polling would need sticky sessions at the proxy. A WebSocket is one connection
+# to one worker; rooms reach every worker through ``BroadcastSocketIOManager``.
+# The web client asks for the same (``contexts/websocket-context.tsx``).
+TRANSPORTS = ["websocket"]
+
 # Create Socket.IO server with proper CORS (align with API CORS settings)
 sio = socketio.AsyncServer(
     async_mode="asgi",
     cors_allowed_origins=[],
     logger=True,
     engineio_logger=True,
-    allow_upgrades=True,
+    transports=TRANSPORTS,
 )
 
 # In-memory presence tracking

@@ -40,6 +40,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     RevisionConflictError,
     ScopedRow,
     SigningKeyRecord,
+    TokenFloorRecord,
     plan_scope_rewrite,
 )
 from naas_abi_core.services.iam.names import (
@@ -2119,6 +2120,29 @@ class IAMStoreSQL(IAMStore):
                 row.principal_id: _aware(row.not_before)  # type: ignore[misc]
                 for row in conn.execute(select(token_floors))
             }
+
+    def list_token_floors(self) -> list[TokenFloorRecord]:
+        # An outer join: a floor is listed even if its principal could not be read.
+        query = select(
+            token_floors.c.principal_id,
+            token_floors.c.not_before,
+            principals.c.issuer,
+            principals.c.subject,
+        ).select_from(
+            token_floors.outerjoin(
+                principals, principals.c.id == token_floors.c.principal_id
+            )
+        )
+        with self._read() as conn:
+            return [
+                TokenFloorRecord(
+                    row.principal_id,
+                    _aware(row.not_before),  # type: ignore[arg-type]
+                    row.issuer,
+                    row.subject,
+                )
+                for row in conn.execute(query)
+            ]
 
     # -- manifests --------------------------------------------------------------------
 

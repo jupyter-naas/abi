@@ -108,6 +108,22 @@ class ActivityLogSecondaryAdapterNATSClient(NatsRPCClient, IActivityLogAdapter):
         if response.HasField("error"):
             _raise_for_error(response.error)
 
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """One round trip for the batch. The engine checks it as this call's
+        caller (its user, else the client's own identity), once per actor."""
+        if not events:
+            return
+        request = activity_log_pb2.RecordManyRequest(
+            context=self._context(), events=[event_to_pb(event) for event in events]
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.record_many",
+            request,
+            activity_log_pb2.RecordManyResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None
     ) -> list[ActivityEvent]:

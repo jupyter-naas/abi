@@ -6,6 +6,12 @@ Wraps the downstream ASGI app to:
 - record one ``http.request`` ActivityEvent per request,
 without disrupting the downstream handler.
 
+Recording is off the request path: the event is queued in the process's
+``ActivityLogBatcher`` (``app.state.activity_log_batcher``), and a flusher thread
+records batches through ``ActivityLogService.record_many``, one round trip per
+batch. The app's lifespan shutdown records what is left before the app's own
+shutdown runs.
+
 A request body is recorded only for a route that opts in: its JSON body model names
 the fields the log keeps (``activity_log_fields``, a class attribute). Those fields
 are kept, any key that names a credential redacted within them; every other body is
@@ -19,9 +25,10 @@ request is (ASGI); core knows nothing about it.
 
 The actor is never read from the request: it is the request's verified
 caller, set by ``RequestIdentityMiddleware`` around this one (``api`` on
-behalf of the signed-in user), and the activity log records under the call's
-user. A request with no signed-in user is recorded as Nexus's own ``api``
-account, with ``anonymous: true``, so failed sign-ins stay on the record.
+behalf of the signed-in user), read from the call when the event is queued:
+the call's user. A request with no signed-in user is recorded as Nexus's own
+``api`` account, with ``anonymous: true``, so failed sign-ins stay on the
+record. Batches are recorded as ``api``, which may record for every actor.
 
 During a view (``services/view_as``) the call is the person's, but the request is the
 viewer's act: the event is recorded under the viewer, with the person and the workspace
@@ -35,11 +42,16 @@ import json
 import time
 from collections.abc import Iterable
 from dataclasses import replace
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qsl
 
+from naas_abi.apps.nexus.apps.api.app.services.activity_log.ActivityLogBatcher import (
+    ActivityLogBatcher,
+)
 from naas_abi.apps.nexus.apps.api.app.services.apps.remote.grant import redact_grant_path
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import current_view
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     Principal,
     as_service_account,
@@ -185,8 +197,39 @@ def redact_recorded(
     return attrs
 
 
-# The account an anonymous request is recorded under: Nexus's own.
+# The account an anonymous request is recorded under: Nexus's own. It also
+# records every batch, each event under its own actor.
 ANONYMOUS_REQUEST_ACCOUNT = "api"
+# Where an app keeps its queue of events (``app.state``): one per process.
+BATCHER_STATE = "activity_log_batcher"
+
+
+def _record_batch(app: Any, events: list[ActivityEvent]) -> None:
+    service = HttpActivityLogMiddleware._service_of(app)
+    if service is None:
+        return
+    # Nexus records the batch as itself: the engine checks that it may record
+    # for each actor the batch names.
+    with as_service_account(ANONYMOUS_REQUEST_ACCOUNT):
+        service.record_many(events)
+
+
+def batcher_of(app: Any) -> ActivityLogBatcher:
+    """The app's queue of events, made with its first event."""
+    state = app.state
+    batcher = getattr(state, BATCHER_STATE, None)
+    if batcher is None:
+        batcher = ActivityLogBatcher(partial(_record_batch, app))
+        setattr(state, BATCHER_STATE, batcher)
+    return batcher
+
+
+def flush_activity_log(app: Any) -> None:
+    """Record what the app has queued now (tests, and callers that read their
+    own requests back at once)."""
+    batcher = getattr(getattr(app, "state", None), BATCHER_STATE, None)
+    if batcher is not None:
+        batcher.flush()
 
 
 class HttpActivityLogMiddleware:
@@ -211,6 +254,9 @@ class HttpActivityLogMiddleware:
         self.capture_request_body = capture_request_body
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            await self._lifespan(scope, receive, send)
+            return
         if scope["type"] != "http" or scope.get("path", "") in self.skip_record_paths:
             await self.app(scope, receive, send)
             return
@@ -298,49 +344,68 @@ class HttpActivityLogMiddleware:
                         viewer = None
                     if exc is not None:
                         attrs["error"] = type(exc).__name__
-                    # record() is a blocking call (it may cross the bus): keep it
-                    # off the event loop so a slow log cannot stall every request.
-                    # to_thread copies the context, so the caller's identity follows.
-                    await asyncio.to_thread(self._record, service, headers, attrs, viewer)
+                    # Queued, never sent here: the flusher records it with
+                    # others, off the request path (ActivityLogBatcher).
+                    batcher_of(scope["app"]).add(self._event(headers, attrs, viewer))
             except Exception:
                 # Activity logging must never break the request path.
                 pass
 
+    async def _lifespan(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """At shutdown, what is queued is recorded before the app's own
+        shutdown runs (the engine's services stop there)."""
+
+        async def receive_wrapper() -> Message:
+            message = await receive()
+            app = scope.get("app")
+            state = getattr(app, "state", None)
+            batcher = getattr(state, BATCHER_STATE, None)
+            if batcher is not None:
+                if message["type"] == "lifespan.startup" and batcher.closed:
+                    setattr(state, BATCHER_STATE, None)  # a restarted app queues anew
+                elif message["type"] == "lifespan.shutdown":
+                    try:
+                        await asyncio.to_thread(batcher.close)
+                    except Exception:  # noqa: BLE001 - never blocks the shutdown
+                        logger.opt(exception=True).warning(
+                            "The activity log could not record its last events"
+                        )
+            return message
+
+        await self.app(scope, receive_wrapper, send)
+
     @staticmethod
-    def _record(
-        service: ActivityLogService,
+    def _event(
         headers: Headers,
         attrs: dict[str, Any],
         viewer: Principal | None = None,
-    ) -> None:
-        def record() -> None:
-            # The service names the actor from the call; this is its fallback
-            # for a log not wired with IAM.
-            service.record(
-                ActivityEvent(
-                    actor_id=call_actor() or ANONYMOUS_REQUEST_ACCOUNT,
-                    event_type="http.request",
-                    correlation_id=headers.get("x-request-id"),
-                    attributes=attrs,
-                )
-            )
-
+    ) -> ActivityEvent:
+        """The request's event, under the actor the request was made for (read
+        from the call here; the batch is recorded later as ``api``)."""
         if viewer is not None:
             # During a view the call is the person's, but the request is the viewer's act:
             # the event names the viewer, and the person only as an attribute.
             with use_call_context(replace(current_call_context(), on_behalf_of=viewer)):
-                record()
-            return
-        if current_call_context().principal.kind != "anonymous":
-            record()
-            return
-        attrs["anonymous"] = True
-        with as_service_account(ANONYMOUS_REQUEST_ACCOUNT):
-            record()
+                actor = call_actor()
+        elif current_call_context().principal.kind != "anonymous":
+            actor = call_actor()
+        else:
+            attrs["anonymous"] = True
+            with as_service_account(ANONYMOUS_REQUEST_ACCOUNT):
+                actor = call_actor()
+        return ActivityEvent(
+            actor_id=actor or ANONYMOUS_REQUEST_ACCOUNT,
+            event_type="http.request",
+            correlation_id=headers.get("x-request-id"),
+            attributes=attrs,
+        )
 
     @staticmethod
     def _resolve_service(scope: Scope) -> ActivityLogService | None:
-        app = scope.get("app")
+        return HttpActivityLogMiddleware._service_of(scope.get("app"))
+
+    @staticmethod
+    def _service_of(app: Any) -> ActivityLogService | None:
         if app is None:
             return None
         state = getattr(app, "state", None)
