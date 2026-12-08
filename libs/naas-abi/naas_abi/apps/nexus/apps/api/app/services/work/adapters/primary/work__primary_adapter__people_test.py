@@ -20,6 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     NoteResponse,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__people import (  # noqa: E501
+    PeopleNames,
     Person,
     SqlPeople,
     named,
@@ -222,7 +223,13 @@ async def test_nexus_users_are_found_by_their_id_or_their_principal() -> None:
         await conn.run_sync(lambda sync: cast(Any, UserModel.__table__).create(sync))
     now = datetime(2026, 1, 1)
     async with AsyncSession(engine) as db:
-        for uid, principal in (("u-old", "usr_linked"), ("usr_idp", "usr_idp"), ("u-other", None)):
+        people = (
+            ("u-old", "usr_linked", None),
+            ("usr_idp", "usr_idp", None),
+            ("u-other", None, None),
+            ("usr_gone", "usr_gone", now),  # a deleted account: its row stays
+        )
+        for uid, principal, deleted in people:
             db.add(
                 UserModel(
                     id=uid,
@@ -231,10 +238,11 @@ async def test_nexus_users_are_found_by_their_id_or_their_principal() -> None:
                     principal_id=principal,
                     created_at=now,
                     updated_at=now,
+                    deleted_at=deleted,
                 )
             )
         await db.commit()
-        found = await SqlPeople(db)(["usr_linked", "usr_idp", "nobody"])
+        found = await SqlPeople(db)(["usr_linked", "usr_idp", "usr_gone", "nobody"])
         assert sorted(found, key=lambda p: p.id) == [
             Person("u-old", "usr_linked", "U-OLD", "u-old@example.com"),
             Person("usr_idp", "usr_idp", "USR_IDP", "usr_idp@example.com"),
@@ -246,3 +254,52 @@ async def test_nexus_users_are_found_by_their_id_or_their_principal() -> None:
 def test_a_person_without_a_name_is_named_by_their_email() -> None:
     assert Person("u", None, " ", "u@example.com").label == "u@example.com"
     assert Person("u", None, None, None).label is None
+
+
+class _Roles:
+    """``WorkspaceService.roles_in`` that gives the roles it is told, and keeps what it
+    was asked."""
+
+    def __init__(self, held: dict[str, str]) -> None:
+        self.held = held
+        self.asked: list[str] = []
+
+    async def roles_in(self, workspace_id: str, user_ids: Any) -> dict[str, str]:
+        self.asked.extend(user_ids)
+        return {u: self.held[u] for u in user_ids if u in self.held}
+
+
+@pytest.mark.asyncio
+async def test_a_linked_platform_admin_is_named_and_iam_is_asked_only_for_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A linked user (row id ``u-old``, principal ``usr_linked``) that IAM names a
+    platform admin by their principal is named. The users table names them: IAM is not
+    asked for their subject. A legacy principal the table does not name is."""
+    from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+        work__primary_adapter__people as people_module,
+    )
+
+    legacy = "usr_" + "0" * 26
+    asked_iam: list[list[str]] = []
+
+    def subjects(principal_ids: Any) -> dict[str, str]:
+        asked_iam.append(list(principal_ids))
+        return {legacy: "max"}
+
+    async def allowed(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(people_module, "_subjects", subjects)
+    monkeypatch.setattr(people_module.authz.AUTHZ, "allowed", allowed)
+    directory = Directory()
+    directory.users["u-old"] = Person("u-old", "usr_linked", "Old Admin", "old@example.com")
+    directory.add("max")
+    roles = _Roles({"usr_linked": "admin", "max": "member"})
+    names = PeopleNames(directory, cast(Any, roles))
+
+    found = await names(None, "ws-1", ["usr_linked", legacy, None])
+
+    assert found == {"usr_linked": "Old Admin", legacy: "Max"}
+    assert asked_iam == [[legacy]]
+    assert sorted(roles.asked) == ["max", "u-old", "usr_linked"]

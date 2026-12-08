@@ -70,7 +70,8 @@ class People(Protocol):
 
 
 class SqlPeople:
-    """Nexus's ``users`` table."""
+    """Nexus's ``users`` table, without the deleted accounts (their row stays as the
+    author of what they wrote, their email released): a deleted person is not named."""
 
     def __init__(self, db: AsyncSession) -> None:
         self._db = db
@@ -80,7 +81,8 @@ class SqlPeople:
             return []
         rows = await self._db.execute(
             select(UserModel.id, UserModel.principal_id, UserModel.name, UserModel.email).where(
-                or_(UserModel.id.in_(ids), UserModel.principal_id.in_(ids))
+                or_(UserModel.id.in_(ids), UserModel.principal_id.in_(ids)),
+                UserModel.deleted_at.is_(None),
             )
         )
         return [Person(r.id, r.principal_id, r.name, r.email) for r in rows]
@@ -134,26 +136,46 @@ class PeopleNames:
             return {}
 
     async def _read(self, user: Any, workspace_id: str, ids: list[str]) -> dict[str, str | None]:
-        subjects = await run_in_threadpool(
-            _subjects, [one for one in ids if is_user_principal_id(one)]
-        )
-        rows = await self._people(sorted({*ids, *subjects.values()}))
-        by_id = {row.id: row for row in rows}
-        by_principal = {row.principal_id: row for row in rows if row.principal_id}
-        found: dict[str, Person] = {}
-        for one in ids:
-            row = by_principal.get(one) or by_id.get(one) or by_id.get(subjects.get(one, ""))
-            if row is not None:
-                found[one] = row
+        found = self._match(ids, await self._people(ids))
+        # IAM is asked only for the user principals the users table does not name: users of
+        # the built-in login, whose Nexus id is their principal's subject.
+        rest = [one for one in ids if one not in found and is_user_principal_id(one)]
+        subjects = await run_in_threadpool(_subjects, rest) if rest else {}
+        if subjects:
+            rows = await self._people(sorted(set(subjects.values())))
+            by_id = {row.id: row for row in rows}
+            for one, subject in subjects.items():
+                if subject in by_id:
+                    found[one] = by_id[subject]
         if not found:
             return {}
         seen: set[str] = set()
         if await authz.AUTHZ.allowed(
             "ListWorkspaceMembers", user=user, workspace=workspace_id, id="-"
         ):
-            members = sorted({row.id for row in found.values()})
-            seen = set(await self._workspaces.roles_in(workspace_id, members))
-        return {one: (row.label if row.id in seen else None) for one, row in found.items()}
+            # Both of a linked user's ids: IAM names a platform admin by one or the other.
+            members = {key for row in found.values() for key in _keys(row)}
+            seen = set(await self._workspaces.roles_in(workspace_id, sorted(members)))
+        return {
+            one: (row.label if seen.intersection(_keys(row)) else None)
+            for one, row in found.items()
+        }
+
+    @staticmethod
+    def _match(ids: Sequence[str], rows: Sequence[Person]) -> dict[str, Person]:
+        by_id = {row.id: row for row in rows}
+        by_principal = {row.principal_id: row for row in rows if row.principal_id}
+        found: dict[str, Person] = {}
+        for one in ids:
+            row = by_principal.get(one) or by_id.get(one)
+            if row is not None:
+                found[one] = row
+        return found
+
+
+def _keys(row: Person) -> set[str]:
+    """The ids a person's roles may be read by: their Nexus id and their principal."""
+    return {row.id, *([row.principal_id] if row.principal_id else [])}
 
 
 def get_people_names(

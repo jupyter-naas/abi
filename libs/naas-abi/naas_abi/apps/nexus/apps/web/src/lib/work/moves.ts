@@ -9,8 +9,8 @@
  */
 import { WorkApiError, errorMessage, isWorkError, type WorkApi } from './api';
 import { columnOf, rankAt, type TaskMap } from './board-model';
-import { personName } from './task-panel';
-import type { Task, TaskDetail, WorkflowDefinition } from './types';
+import { authorLabel, historyInOrder, personName } from './task-panel';
+import type { Task, TaskDetail, TaskEvent, WorkflowDefinition } from './types';
 
 export interface PendingMove {
   taskId: number;
@@ -65,6 +65,18 @@ export interface MoveRefusal {
 }
 
 /**
+ * " by …" for the newest change, whoever made it: "you", the person's name, Work or the agent.
+ * A person the reader may not see (no name) gives nothing: never another line's author.
+ */
+function changedBy(event: TaskEvent, definition: WorkflowDefinition | null): string {
+  if (event.by_you) return ' by you';
+  const name = personName(event);
+  if (name) return ` by ${name}`;
+  if (event.author === 'you' || !event.author) return '';
+  return ` by ${authorLabel(event, definition)}`;
+}
+
+/**
  * What to tell the person when the route refuses a move. A 409 (`conflict`) says which change
  * won: the task as read again after it (`current`), in its column now.
  */
@@ -77,8 +89,8 @@ export function moveRefusal(
   if (isWorkError(error, 'conflict')) {
     if (!current) return { title: `#${task.id} changed since you read it`, detail: 'Your move was not made.' };
     const where = columnOf(definition, current.task.stage)?.label ?? current.task.stage;
-    const last = [...current.history].reverse().find((event) => event.by_you || personName(event));
-    const by = last ? ` by ${last.by_you ? 'you' : personName(last)}` : '';
+    const [last] = historyInOrder(current.history);
+    const by = last ? changedBy(last, definition) : '';
     return {
       title: `#${task.id} changed${by} before your move`,
       detail: `That change was kept: the task is in ${where}. Your move was not made.`,

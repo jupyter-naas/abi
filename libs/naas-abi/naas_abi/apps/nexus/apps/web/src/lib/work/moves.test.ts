@@ -33,8 +33,8 @@ function task(id: number, extra: Partial<Task> = {}): Task {
 
 const DEFINITION = {
   columns: [
-    { id: 'ready', label: 'Ready' },
-    { id: 'review', label: 'Review' },
+    { id: 'ready', label: 'Ready', agents: [] },
+    { id: 'review', label: 'Review', agents: [{ id: 'review', label: 'Reviewer' }] },
   ],
   edges: [],
 } as unknown as WorkflowDefinition;
@@ -146,6 +146,34 @@ describe('moveRefusal', () => {
     expect(moveRefusal(conflict(), task(1), detail(task(1, { stage: 'review' }), null), DEFINITION).title).toBe('#1 changed before your move');
     expect(moveRefusal(conflict(), task(1), detail(task(1, { stage: 'gone' })), null).detail).toBe(
       'That change was kept: the task is in gone. Your move was not made.',
+    );
+  });
+
+  it('names the author of the newest change only, never an older line\'s', () => {
+    const stage = task(1, { stage: 'qa' });
+    const named = event('Max', { id: 'old', by_id: 'usr_max', by_you: true, at: '2026-12-01T10:00:00Z' });
+    const newest = (extra: Partial<TaskEvent>) => ({
+      task: stage,
+      history: [named, event(null, { id: 'new', at: '2026-12-01T11:00:00Z', ...extra })],
+    });
+    // A person the reader may not see (one who left): no "by".
+    expect(moveRefusal(conflict(), task(1), newest({ author: 'you', by_id: 'usr_gone' }), DEFINITION).title).toBe(
+      '#1 changed before your move',
+    );
+    // An id given as the name is no name either.
+    expect(
+      moveRefusal(conflict(), task(1), newest({ author: 'you', by_id: 'usr_gone', by_name: 'usr_gone' }), DEFINITION).title,
+    ).toBe('#1 changed before your move');
+    // Work and an agent are named as the panel names them.
+    expect(moveRefusal(conflict(), task(1), newest({ author: 'work', by_id: 'work', by_name: 'work' }), DEFINITION).title).toBe(
+      '#1 changed by Work before your move',
+    );
+    expect(moveRefusal(conflict(), task(1), newest({ author: 'review', by_id: 'work' }), DEFINITION).title).toBe(
+      '#1 changed by Reviewer before your move',
+    );
+    // The newest line's person, by name.
+    expect(moveRefusal(conflict(), task(1), newest({ author: 'you', by_id: 'usr_ada', by_name: 'Ada' }), DEFINITION).title).toBe(
+      '#1 changed by Ada before your move',
     );
   });
 
