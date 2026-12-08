@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v6.11.1 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: Coordination starts on the engine's bus and key-value store
+  ([#1888](https://github.com/jupyter-naas/abi/pull/1888),
+  [`35f207c`](https://github.com/jupyter-naas/abi/commit/35f207c88aff761a191bf2758465261db09c9a88))
+
+
 ## v6.11.0 (2026-12-08)
 
 ### Features
