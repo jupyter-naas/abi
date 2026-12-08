@@ -116,6 +116,7 @@ def test_a_read_cap_refuses_every_write_of_an_admin_and_allows_every_read(h, wor
         "add_file": lambda: work.add_file(task.id, "b.txt", "text/plain", b"b"),
         "link_tasks": lambda: work.link_tasks(other.id, task.id),
         "unlink_tasks": lambda: work.unlink_tasks(task.id, other.id),
+        "remove_file": lambda: work.remove_file(task.id, added.id),
         "approve_stage": lambda: work.approve_stage(task.id),
         "start_run": lambda: work.start_run(other.id, "scoping"),
         "stop_run": lambda: work.stop_run(task.id, "r1"),

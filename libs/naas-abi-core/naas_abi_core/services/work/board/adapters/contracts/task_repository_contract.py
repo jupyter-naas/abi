@@ -224,6 +224,29 @@ class TaskRepositoryContract:
             c.id,
         }
 
+    async def test_a_family_is_read_without_the_rest_of_its_project(self, repository):
+        parent = await repository.add(1, "parent", "", (), "scoping", 1.0, T0)
+        other = await repository.add(1, "other", "", (), "ready", 1.0, T0)
+        a, b = [
+            await repository.add(1, name, "", (), "ready", 1.0, T0) for name in "ab"
+        ]
+        await repository.save_many(
+            [
+                Task(**{**a.__dict__, "parent_id": parent.id}),
+                Task(**{**b.__dict__, "parent_id": parent.id}),
+            ]
+        )
+
+        family = await repository.of_family(parent.id)
+
+        assert sorted(t.id for t in family) == sorted([parent.id, a.id, b.id])
+        assert {t.id: t.version for t in family} == {
+            t.id: (await repository.get(t.id)).version for t in family
+        }
+        assert [t.id for t in await repository.of_family(other.id)] == [other.id]
+        assert [t.id for t in await repository.of_family(a.id)] == [a.id]
+        assert await repository.of_family(999_999) == []
+
     async def test_subtasks_are_added_together_with_their_links(self, repository):
         parent = await repository.add(2, "parent", "", (), "scoping", 1.0, T0)
         sibling = await repository.add(2, "sibling", "", (), "ready", 1.0, T0)

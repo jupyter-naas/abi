@@ -36,6 +36,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Task,
     TaskChanges,
     TaskDetail,
+    TaskState,
     Workflow,
 )
 
@@ -55,6 +56,7 @@ MODELS: dict[str, type] = {
     "TaskEvent": Event,
     "TaskRun": Run,
     "TaskDetail": TaskDetail,
+    "TaskState": TaskState,
     "BoardWorkflow": Workflow,
 }
 _TIMESTAMP = "google.protobuf.Timestamp"

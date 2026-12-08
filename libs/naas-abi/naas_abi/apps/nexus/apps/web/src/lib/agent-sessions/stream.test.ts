@@ -145,6 +145,24 @@ describe('followSession', () => {
     expect(d.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("follows another stream of the events (a work run's), and stops at its end message", async () => {
+    const controller = new AbortController();
+    const seen: number[] = [];
+    const end = `event: end\ndata: ${JSON.stringify({ run_id: 'r1' })}\n\n`;
+    // The stream stays open after `end`: the follower lets it go, with no new try.
+    const d = deps([(init) => streamResponse([frame(1), frame(2), end], { hang: true, signal: init.signal ?? undefined })]);
+    await followSession({
+      sessionId: 's1',
+      path: '/api/work/tasks/7/runs/r1/events',
+      signal: controller.signal,
+      deps: d,
+      onEvent: (e) => seen.push(e.seq),
+    });
+    expect(seen).toEqual([1, 2]);
+    expect(d.urls).toEqual(['https://api.test/api/work/tasks/7/runs/r1/events?after_seq=0']);
+    expect(d.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('gives up on a 404', async () => {
     const controller = new AbortController();
     const d = deps([() => new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })]);
