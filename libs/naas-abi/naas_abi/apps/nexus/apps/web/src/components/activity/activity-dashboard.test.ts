@@ -194,6 +194,8 @@ describe('Activity page', () => {
     const rows = [...document.querySelectorAll('[data-events] [data-event]')];
     expect(rows.map((r) => r.getAttribute('data-event'))).toEqual([event(2)._uri, event(1)._uri]);
     expect(document.querySelector('[data-events] table')?.textContent).toContain('usr_a');
+    // A database page like Vectors and Datasets: no framed card around the view bar and table.
+    expect(document.querySelector('[data-events]')?.className).toBe('activity-events-db');
     await mounted!.click(rows[1]);
     expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(1)._uri)}`);
   });
