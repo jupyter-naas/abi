@@ -42,4 +42,27 @@ describe('Workspaces panel', () => {
     expect([...nested!.querySelectorAll('button .truncate')].map((b) => b.textContent)).toEqual(['Bravo', 'Charlie']);
     expect(nested!.querySelector('h3')?.textContent).toBe('Audit2');
   });
+
+  const names = (m: Mounted) => [...m.host.querySelectorAll('button .truncate')].map((b) => b.textContent);
+  const subheadings = (m: Mounted) => [...m.host.querySelectorAll('h3')].map((h) => h.textContent);
+
+  it('lists the workspaces of one organization with no group without an "Others" subheading', async () => {
+    useWorkspaceStore.setState({
+      workspaces: [workspace('ws-1', 'Alpha', 'org-1', 'Acme'), workspace('ws-2', 'Bravo', 'org-1', 'Acme')],
+      currentWorkspaceId: 'ws-1',
+    });
+    mounted = await mount(WorkspacesSection, {});
+    expect(mounted.host.querySelector('section[data-organization]')).toBeNull();
+    expect(subheadings(mounted)).toEqual([]);
+    expect(names(mounted)).toEqual(['Alpha', 'Bravo']);
+  });
+
+  it('keeps "Others" in one organization when named groups sit beside it', async () => {
+    useWorkspaceStore.setState({
+      workspaces: [workspace('ws-1', 'Alpha', 'org-1', 'Acme', 'Audit'), workspace('ws-2', 'Bravo', 'org-1', 'Acme')],
+      currentWorkspaceId: 'ws-1',
+    });
+    mounted = await mount(WorkspacesSection, {});
+    expect(subheadings(mounted)).toEqual(['Audit1', 'Others1']);
+  });
 });
