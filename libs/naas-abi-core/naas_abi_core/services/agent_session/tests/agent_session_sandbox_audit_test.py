@@ -282,6 +282,35 @@ def test_stale_identity_failures_of_a_deleted_sandbox_are_dropped(world: World):
     assert world.engine_entries() == []
 
 
+def test_stale_tokens_that_name_no_sandbox_after_a_delete_are_dropped(world: World):
+    """OpenShell 0.1.10 names no sandbox in them (an ``Unknown`` principal):
+    dropped when a sandbox that ABI saw live went a short time ago."""
+    # No sandbox went: kept.
+    ok(world.post(samples.stale_token_failure()))
+    (kept,) = world.engine_entries()
+    assert kept.event_type == OcsfRecords.AUTHENTICATION_FAILED
+    ok(world.post(samples.network(ALICE_SANDBOX)))  # ABI sees it live
+    world.writer.remove("w-org-ws.agent-a")
+    world.receiver.directory._listed_at = None  # the sandbox list is read again
+    ok(world.post(*(samples.stale_token_failure() for _ in range(5))))
+    assert len(world.engine_entries()) == 1
+
+
+def test_a_stale_token_long_after_a_delete_is_kept(world: World):
+    from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+        STALE_RETRY_SECONDS,
+    )
+
+    now = [1000.0]
+    world.receiver.directory._monotonic = lambda: now[0]
+    ok(world.post(samples.network(ALICE_SANDBOX)))  # seen live at 1000
+    world.writer.remove("w-org-ws.agent-a")
+    now[0] += world.receiver.settings.sandbox_cache_seconds + STALE_RETRY_SECONDS + 1
+    ok(world.post(samples.stale_token_failure()))
+    (kept,) = world.engine_entries()
+    assert kept.event_type == OcsfRecords.AUTHENTICATION_FAILED
+
+
 def test_a_stale_identity_of_a_sandbox_that_abi_never_had_is_kept(world: World):
     # Not ABI's sandbox (or no OpenShell writer): not "a sandbox ABI deleted".
     ok(world.post(samples.authentication_failure(UNKNOWN_SANDBOX)))

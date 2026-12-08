@@ -174,6 +174,19 @@ def authentication_failure(
     }
 
 
+def stale_token_failure(*, uid: str | None = None) -> dict[str, Any]:
+    """The gateway refused a token whose sandbox it has no more (the
+    supervisor of a deleted sandbox retries for a short time). OpenShell
+    0.1.10 names no sandbox then: the principal is ``Unknown``."""
+    record = authentication_failure("", uid=uid)
+    record["user"] = {"name": "unknown", "type": "Unknown", "type_id": 0}
+    record["http_request"] = {
+        "http_method": "POST",
+        "url": {"path": "/openshell.v1.OpenShell/SubmitPolicyAnalysis"},
+    }
+    return record
+
+
 def api_call(
     identity: str,
     *,

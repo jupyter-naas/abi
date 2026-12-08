@@ -150,6 +150,54 @@ def test_the_filter_table(data, event_type, dropped):
     assert decision.dropped == dropped
 
 
+def test_abi_as_a_plain_mtls_client_is_a_user():
+    """On a gateway with the Docker driver and no OIDC, ABI's certificate is
+    no operator: the gateway names its calls ``User``. ``user:<subject>``
+    names that identity; the same subject as an ``Admin`` is not it."""
+    identities = {f"user:{ABI}"}
+
+    def as_user(data: dict) -> OcsfRecords.Decision:
+        return classify(
+            parse(json.dumps(data)), abi_identities=identities, sandbox_gone=bool
+        )
+
+    assert as_user(samples.api_call(ABI, admin=False)).dropped == ABI_IDENTITY
+    assert as_user(samples.api_call(ABI)).event_type == GATEWAY_CHANGE
+    assert (
+        as_user(samples.api_call("someone", admin=False)).event_type == GATEWAY_CHANGE
+    )
+    assert as_user(samples.api_call("", admin=False)).event_type == GATEWAY_CHANGE
+
+
+def test_a_deleted_sandbox_s_stale_token_names_no_sandbox():
+    """OpenShell 0.1.10 names no sandbox in these failures: they are dropped
+    when a sandbox that ABI had went a short time ago (F11), else kept."""
+
+    def decided(data: dict, went: bool) -> OcsfRecords.Decision:
+        return classify(
+            parse(json.dumps(data)),
+            abi_identities={ABI},
+            sandbox_gone=lambda uid: False,
+            sandbox_went=lambda: went,
+        )
+
+    stale = samples.stale_token_failure()
+    assert decided(stale, True).dropped == DELETED_SANDBOX
+    assert decided(stale, False).event_type == AUTHENTICATION_FAILED
+    mtls = {**stale, "auth_protocol": "mtls"}
+    assert decided(mtls, True).event_type == AUTHENTICATION_FAILED
+    other = samples.stale_token_failure()
+    other["status_detail"] = "invalid_credential"
+    assert decided(other, True).event_type == AUTHENTICATION_FAILED
+    named = samples.stale_token_failure()
+    named["user"] = {"type": "Unknown", "type_id": 0, "uid": "someone"}
+    assert decided(named, True).event_type == AUTHENTICATION_FAILED
+    # A sandbox it names that is live: kept, whatever went.
+    assert decided(samples.authentication_failure(SANDBOX), True).event_type == (
+        AUTHENTICATION_FAILED
+    )
+
+
 def test_classes_that_are_no_decision_are_dropped():
     for class_uid in (0, 1007, 2004, 4007, 6002):
         data = samples.network(SANDBOX) | {"class_uid": class_uid}

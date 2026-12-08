@@ -46,6 +46,7 @@ services:
       write_workers: 8         # the sandboxes a save writes at a time
       apply_seconds: 5         # a save answers after this at most; the writes go on
       access_request_scan_seconds: 30  # the watchers of the sandboxes' drafts: their scan
+      access_request_poll_seconds: 5   # how often they read each sandbox's pending drafts
     ocsf_receiver:             # OpenShell's OCSF records to the activity log (off unless set)
       path: /otlp/openshell    # Nexus serves POST <path>/v1/logs (OTLP/HTTP, protobuf)
       token_secret: OPENSHELL_OTLP_TOKEN  # the name of the secret that holds the bearer token
@@ -391,7 +392,9 @@ class SandboxPolicyConfiguration(BaseModel):
     store's read and write. ``access_request_scan_seconds``: how often the
     serving engine looks for new live sandboxes to follow, and closes the
     access requests of the sessions and sandboxes that ended (no watcher
-    with the writer ``none``)."""
+    with the writer ``none``). ``access_request_poll_seconds``: how often the
+    watchers read the pending drafts of each followed sandbox (OpenShell
+    0.1.10 sends no draft update on its stream)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -401,6 +404,7 @@ class SandboxPolicyConfiguration(BaseModel):
     write_workers: int = Field(default=8, ge=1, le=64)
     apply_seconds: float = Field(default=5.0, gt=0, le=8)
     access_request_scan_seconds: int = Field(default=30, ge=5, le=3600)
+    access_request_poll_seconds: float = Field(default=5.0, ge=1, le=3600)
 
     def store(self, kind: str) -> Any:
         if kind == "document":
@@ -463,7 +467,8 @@ class OcsfReceiverConfiguration(BaseModel):
     the bearer token the gateway sends (its value is never in the
     configuration). ``abi_identities``: gateway subjects whose records are
     ABI's own calls, besides the subject of the coding environment's client
-    certificate."""
+    certificate: ``<subject>`` for an mTLS operator (``Admin``),
+    ``user:<subject>`` for another mTLS client (``User``)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -732,6 +737,9 @@ class AgentSessionServiceConfiguration(BaseModel):
             access_request_inbox=self.sandbox_policy.access_request_inbox(),
             access_request_scan_seconds=float(
                 self.sandbox_policy.access_request_scan_seconds
+            ),
+            access_request_poll_seconds=float(
+                self.sandbox_policy.access_request_poll_seconds
             ),
             access_request_watchers=self.sandbox_policy.writer != "none",
             sandbox_audit=self.ocsf_receiver.settings()

@@ -10,7 +10,8 @@
   ``backend_id`` is the gateway's sandbox id (``metadata.id``), which its OCSF
   records name.
 - ``gateway_identities()``: the subject (CN) of ABI's client certificate,
-  under which the gateway's records name ABI's own calls.
+  under which the gateway's records name ABI's own calls: as an ``Admin``
+  when ABI is an mTLS operator, else as a ``User`` (``user:<subject>``).
 - ``write(sandbox, policy)``: ``UpdateConfig`` with the whole policy, at the
   sandbox's ``metadata.resource_version`` (compare-and-set), with the new hash
   as an annotation. A sandbox changed meanwhile (``ABORTED``) or gone
@@ -127,8 +128,14 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
         self._adapter.use_sandbox_policy(source)
 
     def gateway_identities(self) -> tuple[str, ...]:
+        """ABI's identity as the gateway's records name it: the subject of
+        its client certificate, an ``Admin`` when it is an mTLS operator, else
+        a ``User`` (``user:<subject>``: a gateway with the Docker driver and
+        no OIDC)."""
         subject = self._adapter.operator_subject()
-        return (subject,) if subject else ()
+        if not subject:
+            return ()
+        return (subject,) if self._client.is_operator() else (f"user:{subject}",)
 
     # -- reads ----------------------------------------------------------------------
 

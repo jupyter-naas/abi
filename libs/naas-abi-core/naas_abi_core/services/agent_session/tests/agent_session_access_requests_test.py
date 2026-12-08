@@ -92,7 +92,11 @@ WS_1 = Placement("org-1", "ws-1")
 
 
 class World:
-    def __init__(self, tmp_path: Path, *, watchers: bool = False) -> None:
+    def __init__(
+        self, tmp_path: Path, *, watchers: bool = False, poll_seconds: float = 3600.0
+    ) -> None:
+        """``poll_seconds``: the watchers' poll (none in the time of a test,
+        unless given)."""
         self.iam = contract_iam()
         self.h = IAMHarness(self.iam)
         self.iam._register_catalog(NEXUS)
@@ -118,6 +122,7 @@ class World:
                 access_requests=self.requests,
                 access_request_inbox=self.inbox,
                 access_request_scan_seconds=0.05,
+                access_request_poll_seconds=poll_seconds,
                 access_request_watchers=watchers,
             ),
             self.iam,
@@ -989,6 +994,35 @@ def test_a_dropped_watch_reconnects_and_reads_the_pending_chunks(watched):
         5,
         "the second event",
     )
+
+
+def test_the_poll_reads_a_chunk_that_no_update_announced(tmp_path):
+    """OpenShell 0.1.10's gateway sends no draft update on the stream: a new
+    chunk is found by the poll, once."""
+    silent = World(tmp_path / "silent", watchers=True)
+    try:
+        session = silent.session("w1.a")
+        wait_for(lambda: silent.writer.watching >= 1, 5, "a watch")
+        silent.writer.propose("w1.a", "api.example.com", update=False)
+        time.sleep(0.3)  # scans, and no poll
+        assert silent.events(session, EventKind.ACCESS_REQUEST) == []
+    finally:
+        silent.close()
+    world = World(tmp_path / "polled", watchers=True, poll_seconds=0.05)
+    try:
+        session = world.session("w1.a")
+        wait_for(lambda: world.writer.watching >= 1, 5, "a watch")
+        world.writer.propose("w1.a", "api.example.com", update=False)
+        wait_for(
+            lambda: world.events(session, EventKind.ACCESS_REQUEST), 5, "the event"
+        )
+        time.sleep(0.2)  # more polls of the same chunk
+        (event,) = world.events(session, EventKind.ACCESS_REQUEST)
+        assert event.data["host"] == "api.example.com"
+        assert len(world.requests.list(placement=WS_1).items) == 1
+    finally:
+        world.close()
+    assert world.service.access_watchers.followed == set()
 
 
 def test_the_watchers_stop_with_the_runner(watched):

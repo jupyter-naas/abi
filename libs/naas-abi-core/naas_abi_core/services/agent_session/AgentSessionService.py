@@ -412,6 +412,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         access_requests: AccessRequestStore | None = None,
         access_request_inbox: AccessRequestInbox | None = None,
         access_request_scan_seconds: float = 30.0,
+        access_request_poll_seconds: float = 5.0,
         access_request_watchers: bool = True,
         sandbox_audit: SandboxAuditSettings | None = None,
     ) -> None:
@@ -436,7 +437,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
         ``access_requests``: the access requests (in memory by default);
         ``access_request_inbox``: the approvers' "Needs you" items (none by
         default); ``access_request_scan_seconds``: the interval of the
-        watchers' scan; ``access_request_watchers=False``: the serving engine
+        watchers' scan; ``access_request_poll_seconds``: how often they read
+        the pending drafts of each followed sandbox;
+        ``access_request_watchers=False``: the serving engine
         follows no sandbox (tests drive ``access_watchers`` themselves).
         ``sandbox_audit``: the receiver of OpenShell's OCSF records
         (``sandbox_audit``; None: no receiver)."""
@@ -527,6 +530,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             ops=self.access_ops,
             sessions=store,
             scan_seconds=access_request_scan_seconds,
+            poll_seconds=access_request_poll_seconds,
         )
         self.access_request_watchers = access_request_watchers
         self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds

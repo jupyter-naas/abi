@@ -71,6 +71,9 @@ IDENTITY_RETRY_SECONDS = 60.0
 #: How long the directory remembers a sandbox that it saw live: a record of a
 #: sandbox that is gone is dropped only when ABI saw it live in that time.
 SEEN_SECONDS = RECORD_MARK_DAYS * 86400.0
+#: How long the supervisor of a deleted sandbox may retry with its old token
+#: (``stale_identity``, F11): seconds after the last list that saw it live.
+STALE_RETRY_SECONDS = 600.0
 
 # google.rpc.Code
 _INVALID_ARGUMENT, _UNAUTHENTICATED, _UNAVAILABLE = 3, 16, 14
@@ -81,7 +84,9 @@ class SandboxAuditSettings:
     """``path``: where the host serves the receiver (the gateway posts to
     ``<path>/v1/logs``); ``token_secret``: the name of the secret that holds
     the bearer token; ``abi_identities``: more gateway subjects that are ABI's
-    own (the writer's certificate subject is one already)."""
+    own (the writer's certificate subject is one already): ``<subject>`` for
+    an mTLS operator, ``user:<subject>`` for another mTLS client
+    (``OcsfRecords.is_abi``)."""
 
     path: str
     token_secret: str
@@ -206,6 +211,22 @@ class SandboxDirectory:
                 self._list_if_older(self._refresh_seconds)
                 found = match()
             return found
+
+    def went(self) -> bool:
+        """Whether a sandbox that ABI saw live is gone, and was seen live a
+        short time ago: at most ``cache_seconds`` (the time between two lists)
+        and ``STALE_RETRY_SECONDS`` before now, by a list at most
+        ``refresh_seconds`` old. For the failures of a deleted sandbox's
+        token, which name no sandbox."""
+        with self._lock:
+            self._list_if_older(self._refresh_seconds)
+            if not self._listed_ok:
+                return False
+            since = self._monotonic() - self._cache_seconds - STALE_RETRY_SECONDS
+            return any(
+                at >= since and uid not in self._by_backend
+                for uid, at in self._seen.items()
+            )
 
     def gone(self, uid: str) -> bool:
         """Whether ``uid`` is a sandbox that ABI deleted: ABI saw it live
@@ -408,6 +429,7 @@ class SandboxAuditReceiver:
                 record,
                 abi_identities=self.abi_identities(),
                 sandbox_gone=self.directory.gone,
+                sandbox_went=self.directory.went,
             )
             if decision.event_type is None:
                 dropped += 1
