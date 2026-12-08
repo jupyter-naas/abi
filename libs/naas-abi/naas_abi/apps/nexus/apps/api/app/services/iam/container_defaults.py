@@ -89,6 +89,16 @@ ROLES = ("owner", "admin", "member", "viewer")
 ADMIN_ROLES = frozenset({"owner", "admin"})
 NOTHING_SID = "Nothing"
 
+
+class OfferSourceNotFoundError(LookupError):
+    """A new organization asked to start from the offer of an organization that has
+    none (unknown, or its defaults not made)."""
+
+    def __init__(self, org_id: str) -> None:
+        super().__init__(f"Organization {org_id} has no offer to copy")
+        self.org_id = org_id
+
+
 # The organization's id is part of it: names are not unique, and an access policy made
 # before and never recorded is found again by owner, name and description
 # (``_access_made_before``), never another organization's of the same name.
@@ -329,6 +339,14 @@ def ensure_platform_offer(iam: Any) -> str:
 
     configured = enabled_feature_catalog(live_settings().feature_flags)
     return platform_offer.ensure(iam, [key for key in configured if key not in PINNED_FEATURES])
+
+
+def ensure_default_org_offer(iam: Any) -> str:
+    """ "Default organization access", offering nothing, when there is none: the offer a
+    new organization copies (``default_org_offer``). As ``api``."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import default_org_offer
+
+    return default_org_offer.ensure(iam)
 
 
 def new_workspace_offer(slug: str | None, catalog_seed: dict[str, Any] | None) -> Offer:
@@ -629,19 +647,20 @@ def make_org(
     *,
     adopt: str | None = None,
     made_before: MadeBefore | None = None,
+    document: dict[str, Any] | None = None,
 ) -> DefaultsRecord:
-    """ "<O> access" (the platform's, allowing nothing) attached to "<O> admins"
+    """ "<O> access" (the platform's, allowing ``document``: nothing by default; a new
+    organization's is ``default_org_offer.document_for``) attached to "<O> admins"
     below the organization, and the two groups; with ``adopt``, that policy instead,
     attached to nothing. Idempotent, and a failure leaves nothing. As ``api``."""
     name, description = access_name(label), access_description(org_container(org_id), label)
+    made = document if document is not None else nothing_document()
     return _ensure(
         iam,
         container=org_container(org_id),
         label=label,
         access=adopt,
-        make_access=lambda: str(
-            iam.create_policy(name, nothing_document(), description=description).id
-        ),
+        make_access=lambda: str(iam.create_policy(name, made, description=description).id),
         find_access=lambda: _access_made_before(
             iam, PLATFORM, name, description, scope=None, made_before=made_before
         ),
@@ -889,13 +908,38 @@ class ContainerDefaults:
         return record
 
     async def org_created(
-        self, store: DefaultsStore | None, org_id: str, label: str
+        self,
+        store: DefaultsStore | None,
+        org_id: str,
+        label: str,
+        *,
+        offer_from: str | None = None,
     ) -> DefaultsRecord | None:
         """None with no store (a test's adapter), or while the moves are pending: the
-        start after them gives the organization its own."""
+        start after them gives the organization its own (offering nothing). Its "<O>
+        access" is a copy of "Default organization access", or of the "<O> access" of
+        ``offer_from`` (another organization, ``OfferSourceNotFoundError`` when it has
+        none): a copy, never a child (``default_org_offer``)."""
         if store is None or moves_pending():
             return None
-        return await self._record(store, lambda iam: make_org(iam, org_id, label))
+        from naas_abi.apps.nexus.apps.api.app.services.iam import default_org_offer
+
+        source: tuple[str, str] | None = None
+        if offer_from:
+            source_record = await store.get(org_container(offer_from))
+            if source_record is None or not source_record.access_policy_id:
+                raise OfferSourceNotFoundError(offer_from)
+            source = (source_record.container, source_record.access_policy_id)
+        container = org_container(org_id)
+        return await self._record(
+            store,
+            lambda iam: make_org(
+                iam,
+                org_id,
+                label,
+                document=default_org_offer.document_for(iam, container, source=source),
+            ),
+        )
 
     async def workspace_created(
         self,
@@ -1431,6 +1475,11 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
         await run_in_threadpool(lambda: _as_api(ensure_platform_offer))
     except Exception:  # noqa: BLE001 - made at the next start; enabled_features decide meanwhile
         logger.exception("Platform access not made: the deployment's enabled_features decide")
+    # What a new organization offers, made once offering nothing (``default_org_offer``).
+    try:
+        await run_in_threadpool(lambda: _as_api(ensure_default_org_offer))
+    except Exception:  # noqa: BLE001 - made at the next start; new organizations offer nothing
+        logger.exception("Default organization access not made: new organizations offer nothing")
     orgs, workspaces = await read_nexus(db)
     known = {record.container: record for record in await store.all()}
     offers = await configured_offers(db)
@@ -1488,6 +1537,8 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
 
 
 __all__ = [
+    "OfferSourceNotFoundError",
+    "ensure_default_org_offer",
     "ADMIN_ROLES",
     "CONTAINER_DEFAULTS",
     "ContainerDefaults",

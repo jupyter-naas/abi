@@ -67,6 +67,7 @@ from naas_abi.apps.nexus.apps.api.app.services.organizations.service import (
     OrganizationDomainAlreadyExistsError,
     OrganizationDomainNotAllowedError,
     OrganizationHasWorkspacesError,
+    OrganizationOfferSourceNotFoundError,
     OrganizationOwnerRemovalError,
     OrganizationService,
     OrganizationSlugAlreadyExistsError,
@@ -272,6 +273,9 @@ class OrganizationCreate(OrganizationIdentityFields):
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
+    # Another organization whose offer the new one copies (its admins may read it), rather
+    # than the platform's offer for new organizations (``default_org_offer``).
+    offer_from: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class OrganizationUpdate(OrganizationIdentityFields):
@@ -662,6 +666,12 @@ async def create_organization(
     # Checked on the new organization's own name.
     org_id = new_org_id()
     await authz.require("CreateOrganization", user=current_user, id=org_id)
+    # Copying another organization's offer reads it: whoever may not read it is told
+    # there is no such organization, as for one that does not exist.
+    if org.offer_from and not await authz.allowed(
+        "ListOrganizationCatalog", user=current_user, org=org.offer_from
+    ):
+        raise HTTPException(status_code=404, detail="No organization to copy the offer from")
     try:
         row = await service.create_organization(
             org_id=org_id,
@@ -691,9 +701,14 @@ async def create_organization(
             default_theme=org.default_theme,
             identity={field: getattr(org, field) for field in ORGANIZATION_IDENTITY_FIELDS},
             now=datetime.now(UTC).replace(tzinfo=None),
+            offer_from=org.offer_from,
         )
     except OrganizationSlugAlreadyExistsError as exc:
         raise HTTPException(status_code=400, detail="Slug already exists") from exc
+    except OrganizationOfferSourceNotFoundError as exc:
+        raise HTTPException(
+            status_code=404, detail="No organization to copy the offer from"
+        ) from exc
 
     return _to_schema(row)
 
