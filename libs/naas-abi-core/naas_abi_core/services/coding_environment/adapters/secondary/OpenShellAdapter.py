@@ -35,6 +35,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from naas_abi_core import logger
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    InvalidContentError,
+)
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
     compose,
 )
@@ -42,11 +45,13 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     SOURCE_ABI,
     SOURCE_PLATFORM,
     ComposedSandboxPolicy,
+    HostPattern,
     Placement,
     PolicyBase,
     PolicyRule,
     SandboxPolicySource,
     SandboxPolicyWriter,
+    check_pattern,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     DEFAULT_PROCESS_ENVIRONMENT,
@@ -268,6 +273,28 @@ def _egress(
         raise InvalidRequestError(str(exc)) from None
 
 
+def _blocked(
+    items: Sequence[HostPattern | Mapping[str, Any]],
+) -> tuple[HostPattern, ...]:
+    """The platform's blocks: host patterns (``host``, and a ``port`` or
+    none for every port), as a ``blocked`` entry of a sandbox policy."""
+    found: list[HostPattern] = []
+    for index, item in enumerate(items):
+        if isinstance(item, HostPattern):
+            pattern = item
+        elif isinstance(item, Mapping) and set(item) <= {"host", "port"}:
+            pattern = HostPattern(host=item.get("host", ""), port=item.get("port"))
+        else:
+            raise InvalidRequestError(f"blocked[{index}]: a host and a port at most")
+        try:
+            checked = check_pattern(pattern, f"blocked[{index}]")
+        except InvalidContentError as exc:
+            raise InvalidRequestError(str(exc)) from None
+        if checked not in found:
+            found.append(checked)
+    return tuple(found)
+
+
 def _mcp_target(url: str) -> tuple[str, int]:
     """The host and port of ABI's MCP endpoint (``http(s)://host[:port]/...``)."""
     parts = urlsplit(url)
@@ -311,6 +338,7 @@ class OpenShellAdapter(ISandboxAdapter):
         client_key_secret: str,
         templates: Sequence[OpenShellTemplate | Mapping[str, Any]],
         egress: Sequence[EgressRule | Mapping[str, Any]] = (),
+        blocked: Sequence[HostPattern | Mapping[str, Any]] = (),
         git_url: str | None = None,
         server_name: str | None = None,
         ready_timeout_seconds: float = 120.0,
@@ -330,6 +358,7 @@ class OpenShellAdapter(ISandboxAdapter):
         self._operator_subject: str | None = None
         self._templates = _templates(templates)
         self._egress = _egress(egress)
+        self._blocked = _blocked(blocked)
         self._git = _git_target(git_url)
         self._clone_timeout = clone_timeout_seconds
         self._secret_reader = secret_reader
@@ -494,7 +523,8 @@ class OpenShellAdapter(ISandboxAdapter):
         """What every sandbox gets before the sandbox policy documents: the
         configured ``egress`` (the platform's, which a ``blocked`` entry
         removes), ABI's MCP endpoint for the agent binaries and the forge for
-        ``/usr/bin/git`` (ABI's own, which no entry removes)."""
+        ``/usr/bin/git`` (ABI's own, which no entry removes), and the
+        configured ``blocked`` patterns (the platform's blocks)."""
         mcp = (
             [
                 EgressRule(
@@ -523,7 +553,8 @@ class OpenShellAdapter(ISandboxAdapter):
                     source=SOURCE_PLATFORM if index < platform else SOURCE_ABI,
                 )
                 for index, rule in enumerate(rules)
-            )
+            ),
+            blocked=self._blocked,
         )
 
     @staticmethod

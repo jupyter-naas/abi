@@ -5,8 +5,10 @@ the activity log.
 **A chunk** (``on_chunk``, from the watchers): one record for each sandbox and
 chunk (create-only). The floor first: a host that the organisation, the
 workspace or the project blocks, a host outside the organisation's non-empty
-boundary, an address in place of a host name, or ``access_requests`` off in
-the organisation: ABI rejects the chunk at once (``RejectDraftChunk`` with the
+boundary, an address in place of a host name, a name of the host that the
+sandbox runs on (``host.openshell.internal``, ``localhost``: see
+``SandboxPolicyPorts.HOST_NAMES``), or ``access_requests`` off in the
+organisation: ABI rejects the chunk at once (``RejectDraftChunk`` with the
 reason), the request is ``refused``, the activity log gets
 ``sandbox_access.refused`` by the engine, and the session shows nothing.
 Else the session gets an ``access_request`` event and the approvers a "Needs
@@ -128,6 +130,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     check_binaries,
     check_host,
     enclosing_placement,
+    host_refusal,
     inside_boundary,
     placement_of,
     within,
@@ -236,7 +239,9 @@ class AccessRequestService:
 
     def refusal(self, placement: Placement, host: str, port: int) -> str | None:
         """Why the floor refuses a host at ``placement``, or None: an address
-        in place of a host name, ``access_requests`` off in the organisation,
+        in place of a host name, a name of the host that the sandbox runs on
+        (``host_refusal``), a block of the platform (the base's),
+        ``access_requests`` off in the organisation,
         a ``blocked`` entry of any level, a host outside the organisation's
         non-empty boundary."""
         try:
@@ -245,7 +250,13 @@ class AccessRequestService:
             return "Not a host name: the sandbox policy names hosts, not addresses"
         if name.startswith("*."):
             return "Not one host name"
+        why = host_refusal(name)
+        if why is not None:
+            return why
         entry = AllowedHost(host=name, port=port)
+        pattern = blocked_by(self.policy.writer.base().blocked, entry)
+        if pattern is not None:
+            return f"Blocked by the platform ({pattern.label})"
         documents = {d.level: d for d in self.policy._documents(placement)}
         floor = documents.get(ORGANIZATION)
         if floor is not None and not floor.access_requests:

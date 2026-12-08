@@ -3,9 +3,13 @@
     policy = base (the platform's rules and ABI's own)
            + allowed (organisation, workspace, project)
            + the approved grants of the sandbox
-           - every rule that a ``blocked`` entry of any level blocks
+           - every rule that a ``blocked`` entry of any level, or of the
+             platform (``base.blocked``), blocks
            - every allowed entry and grant outside the organisation's
              non-empty boundary (``may_allow``)
+           - every allowed entry and grant that reaches the host the
+             sandbox runs on (``names_the_host``: stored before ABI refused
+             them)
 
 A block wins over everything except ABI's own rules (``SOURCE_ABI``: its MCP
 endpoint and the forge for git). The rules are named and sorted by name, and
@@ -35,12 +39,14 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     SandboxPolicyDocument,
     blocked_by,
     inside_boundary,
+    names_the_host,
 )
 
 # The format of the hash: a change of what it covers changes it.
 HASH_FORMAT = "abi-sandbox-policy/1"
 BLOCKED = "blocked"
 OUTSIDE_BOUNDARY = "outside_boundary"
+HOST = "host"
 
 _PREFIX = {
     ORGANIZATION: "abi_org",
@@ -48,7 +54,9 @@ _PREFIX = {
     PROJECT: "abi_project",
     SOURCE_GRANT: "abi_grant",
 }
+PLATFORM_BLOCK = "platform"
 _OWNER = {
+    PLATFORM_BLOCK: "the platform",
     ORGANIZATION: "the organization",
     WORKSPACE: "the workspace",
     PROJECT: "the project",
@@ -124,7 +132,7 @@ def compose(
         by_level[document.level] = document
     floor = by_level.get(ORGANIZATION)
     boundary = floor.may_allow if floor is not None else ()
-    blocks = [
+    blocks = [(PLATFORM_BLOCK, pattern) for pattern in base.blocked] + [
         (level, pattern)
         for level in (ORGANIZATION, WORKSPACE, PROJECT)
         if level in by_level
@@ -144,6 +152,16 @@ def compose(
     seen: set[tuple[object, ...]] = set()
     inactive: list[InactiveRule] = []
     for rule, bounded in candidates:
+        host = names_the_host(rule.host) if bounded else None
+        if host is not None:
+            inactive.append(
+                InactiveRule(
+                    rule=rule,
+                    reason=HOST,
+                    detail=f"Reaches the host that the sandbox runs on ({host})",
+                )
+            )
+            continue
         if rule.source != SOURCE_ABI:
             blocking = _blocking(blocks, rule)
             if blocking is not None:

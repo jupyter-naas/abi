@@ -523,12 +523,36 @@ is not a host name. In an `allowed` entry `*.example.com` lets through one
 label under the domain, as the sandbox matches it; in a `blocked` or a
 `may_allow` entry it names every host under the domain, at any depth.
 
+**The host that the sandbox runs on.** No `allowed` entry, grant or access
+request names it (`HOST_NAMES`, `host_refusal`): `host.openshell.internal`,
+`host.docker.internal`, `host.containers.internal` and
+`gateway.docker.internal` (OpenShell's drivers map them to the host: with the
+supervisor on the host's network, that is the host's own 127.0.0.1, with its
+databases and APIs), `localhost`, `localhost.localdomain`, `ip6-localhost`,
+`ip6-loopback` and every name under `localhost` (loopbacks), and
+`metadata.google.internal` (a cloud host's metadata server). A `*.` entry that
+lets one of them through counts too (`*.openshell.internal`). A `blocked` or a
+`may_allow` entry may name them. ABI's own rules (`abi_git`, `abi_mcp`) are not
+entries, and the configured `egress` list is the operator's: neither is
+checked.
+
+**The platform's blocks.** `PolicyBase.blocked`: the `blocked` patterns of
+the coding environment's configuration (the OpenShell adapter's `blocked`).
+Below every level: they remove the platform's rules and every level's
+entries and grants (never ABI's own), no level allows a host they block, and
+an access request for one is refused at once (`Blocked by the platform
+(...)`).
+
 **Checks at a save** (`check_document`, `InvalidContentError`, 422): the
 fields above, 200 entries a list at most, and for a workspace's or a
 project's document, each **new or changed** `allowed` entry against the
 floor. An entry that the organisation blocks is refused; an entry outside a
 non-empty boundary is refused, and the message names the boundary (`... is
-outside the organization's boundary (may_allow: *.example.com)`). An entry
+outside the organization's boundary (may_allow: *.example.com)`). At every
+level, the organisation's too, a new or changed entry for the host that the
+sandbox runs on (`... reaches the host that the sandbox runs on (...)`), or
+that the platform blocks (`... is blocked by the platform (...)`), is
+refused; one stored before that check is kept, inactive. An entry
 that the document stores already (the same host, port, binaries, protocol
 and access) is not checked again: when the organisation blocks it later, or
 puts it outside its boundary, it stays, inactive with its reason, and does
@@ -543,8 +567,9 @@ access request) write "organization", as Nexus does.
 policy = base (the platform's rules and ABI's own)
        + allowed (organisation, workspace, project)
        + the grants of the sandbox (its access requests approved for it alone)
-       - each rule that a blocked entry of any level blocks
+       - each rule that a blocked entry of any level, or of the platform, blocks
        - each allowed entry and grant outside the non-empty boundary
+       - each allowed entry and grant for the host that the sandbox runs on
 ```
 
 - **A block wins**, except over ABI's own rules (`SOURCE_ABI`): the forge for
@@ -563,8 +588,10 @@ policy = base (the platform's rules and ABI's own)
   host such as `API.Example.com`. The written rule keeps the host as
   configured.
 - **Inactive entries.** `inactive` gives each rule left out, with `reason`
-  `blocked` (`detail`: the level and the pattern) or `outside_boundary`
-  (`detail`: the boundary).
+  `blocked` (`detail`: the level, or the platform, and the pattern),
+  `outside_boundary` (`detail`: the boundary) or `host` (`detail`: the name of
+  the host that it reaches; an entry or a grant stored before ABI refused
+  them).
 - **No document and no grant**: the base's rules, which is the policy that a
   sandbox got before sandbox policies existed.
 - **Limit.** The endpoints of the providers attached to a sandbox (a model
@@ -745,9 +772,11 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    write that started and did not end in time keeps it. An item that opens
    after its request was answered is closed again. The lock is never taken on the
    runner's loop thread.
-3. **The floor first.** A host that the organisation, the workspace or the
-   project blocks, a host outside the organisation's non-empty boundary, an
-   address (not a host name), `access_requests: false` in the organisation,
+3. **The floor first.** A host that the platform, the organisation, the
+   workspace or the project blocks, a host outside the organisation's
+   non-empty boundary, an address (not a host name), a name of the host that
+   the sandbox runs on (`host.openshell.internal`, `localhost`: see "Sandbox
+   policy"), `access_requests: false` in the organisation,
    or a process that a policy cannot name (no binary and none in the
    proposed rule, which would make a rule for any process; a glob such as
    `/**` or `/usr/bin/*`, as an access request names one process; a binary
@@ -1988,6 +2017,23 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
     (`transparent_tcp_policy_denied`, port and binary).
   - The gateway names ABI's plain mTLS client `User`, and a deleted
     sandbox's token `Unknown` (see [OpenShell's records](#openshells-records)).
+- `tests/agent_session_sandbox_host_live_test.py` (the same needs and the same
+  gateway fixture): the host that the sandbox runs on. A listener on the
+  host's 127.0.0.1: `host.openshell.internal:<port>` is denied, no request
+  for it stays pending, the workspace admin cannot allow it, an entry for it
+  stored before is left out (`host`), and the listener gets no connection.
+  Then a pending request: its chunk stays after a save, a provider attached
+  and detached (what an agent's stop does) and a retry; another process
+  makes its own request for the same host (one approval leaves it pending);
+  when the sandbox no longer holds a chunk, ABI's approval is a conflict and
+  closes the request. What it showed of OpenShell 0.1.10:
+  - With ABI's forge on `host.openshell.internal` (a development host), the
+    sandbox resolves the name, and a rule for another port would open the
+    host's 127.0.0.1 to it: the gap that `HOST_NAMES` closes. A denied
+    connection to it gives no draft chunk.
+  - A pending chunk keeps its id when the policy changes or a provider comes
+    and goes; only its `review_token` changes (an approval reads it again).
+  - Each process makes its own chunk for the same host and port.
 
 - `AgentSessionService_test.py`: each event kind, permission and question
   answers, cancel with an open permission (answered `cancelled`), close, a
@@ -2044,8 +2090,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   process and over NATS.
 - `agent_session_access_requests_test.py` (a real IAM and activity log): a
   chunk makes one record, one event and one item (a second notification
-  none); the floor refuses at once (a block, the boundary, `access_requests`
-  off, an address) with no event and one `sandbox_access.refused`; an
+  none); the floor refuses at once (a block, the platform's block, the
+  boundary, `access_requests` off, an address, the host that the sandbox runs
+  on) with no event and one `sandbox_access.refused`; an approval of a
+  pending request for that host is refused at each scope, and a save that
+  allows it too; an entry for it stored before never reaches a sandbox; an
   approval for the sandbox is a grant that a later save keeps and a block
   removes; for the workspace or the project, an `allowed` entry that each
   live sandbox of it gets; a rejection; 409 for an answered request and for

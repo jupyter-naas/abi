@@ -15,6 +15,8 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     canonical_container,
     check_document,
     holds,
+    host_refusal,
+    names_the_host,
     placement_of,
 )
 
@@ -34,7 +36,7 @@ def check(container=WS, floor=None, **fields):
         "API.Example.com",
         "*.example.com",
         "a-b.c.example.co",
-        "localhost",
+        "intranet",
     ],
 )
 def test_good_hosts(host):
@@ -178,3 +180,136 @@ def test_what_a_container_holds():
     assert not holds(ORG + "/nexus:workspace/ws-2", sandbox)
     assert not holds(WS + "/work:project/p-2", sandbox)
     assert not holds(PROJECT, Placement("org-1", "ws-1"))
+
+
+# -- the host that the sandbox runs on ------------------------------------------------
+
+# Each name reaches the host or a loopback, as an allowed entry names it.
+THE_HOST = [
+    "host.openshell.internal",
+    "HOST.OpenShell.Internal",
+    "host.docker.internal",
+    "host.containers.internal",
+    "gateway.docker.internal",
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "openshell.localhost",
+    "a.b.localhost",
+    "metadata.google.internal",
+    # A star that lets one of them through.
+    "*.openshell.internal",
+    "*.docker.internal",
+    "*.a.localhost",
+    "*.google.internal",
+]
+
+
+@pytest.mark.parametrize("host", THE_HOST)
+@pytest.mark.parametrize("container", [ORG, WS, PROJECT])
+def test_no_level_allows_the_host(container, host):
+    with pytest.raises(InvalidContentError) as refused:
+        check(container=container, allowed=(AllowedHost(host, port=5432),))
+    assert "reaches the host that the sandbox runs on" in str(refused.value)
+
+
+@pytest.mark.parametrize("protocol", ["rest", "tcp"])
+def test_the_host_is_refused_on_any_port_and_protocol(protocol):
+    for port in (80, 443, 5432, 17670):
+        with pytest.raises(InvalidContentError):
+            check(
+                allowed=(
+                    AllowedHost(
+                        "host.openshell.internal", port=port, protocol=protocol
+                    ),
+                )
+            )
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "example.com",
+        "*.example.com",
+        "internal.example.com",
+        "openshell.internal.example.com",
+        "localhost.example.com",
+        "mylocalhost",
+        "host.openshell.internal.example.com",
+        "*.internal.example.com",
+        "metadata.google.com",
+    ],
+)
+def test_other_hosts_are_not_the_host(host):
+    assert names_the_host(host) is None
+    assert host_refusal(host) is None
+    check(allowed=(AllowedHost(host),))
+
+
+@pytest.mark.parametrize(
+    "host", ["host.openshell.internal", "localhost", "*.openshell.internal"]
+)
+def test_a_block_and_the_boundary_may_name_the_host(host):
+    """An organisation blocks the host by name: the check takes it."""
+    checked = check(
+        container=ORG,
+        blocked=(HostPattern(host),),
+        may_allow=(HostPattern("*.example.com"), HostPattern(host, port=22)),
+    )
+    assert checked.blocked == (HostPattern(host.lower()),)
+
+
+def test_a_stored_entry_for_the_host_stays_and_a_new_one_is_refused():
+    """An entry stored before the check stays (the composer leaves it out), so
+    a save of other changes is not refused; a second entry for the host is."""
+    stored = AllowedHost("host.openshell.internal", port=5432, protocol="tcp")
+    kept = check_document(
+        SandboxPolicyDocument(
+            container=WS, allowed=(stored, AllowedHost("api.example.com"))
+        ),
+        kept=(stored,),
+    )
+    assert [e.host for e in kept.allowed] == [
+        "host.openshell.internal",
+        "api.example.com",
+    ]
+    with pytest.raises(InvalidContentError):
+        check_document(
+            SandboxPolicyDocument(
+                container=WS,
+                allowed=(stored, AllowedHost("host.openshell.internal", port=6379)),
+            ),
+            kept=(stored,),
+        )
+
+
+def test_the_refusal_names_the_host():
+    why = host_refusal("*.openshell.internal")
+    assert why is not None
+    assert "host.openshell.internal" in why
+
+
+@pytest.mark.parametrize("container", [ORG, WS, PROJECT])
+def test_no_level_allows_what_the_platform_blocks(container):
+    blocks = (HostPattern("*.internal.example"), HostPattern("db.example.com", 5432))
+    for entry in (
+        AllowedHost("a.internal.example"),
+        AllowedHost("db.example.com", 5432),
+    ):
+        with pytest.raises(InvalidContentError, match="blocked by the platform"):
+            check_document(
+                SandboxPolicyDocument(container=container, allowed=(entry,)),
+                platform_blocked=blocks,
+            )
+    # Another port, another host: allowed. One stored before the block stays.
+    stored = AllowedHost("a.internal.example")
+    checked = check_document(
+        SandboxPolicyDocument(
+            container=container,
+            allowed=(stored, AllowedHost("db.example.com", 443)),
+        ),
+        kept=(stored,),
+        platform_blocked=blocks,
+    )
+    assert len(checked.allowed) == 2

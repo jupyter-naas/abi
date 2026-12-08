@@ -143,6 +143,8 @@ coding_environment_adapter:
     egress:                                    # the allow-list
       - host: pypi.org
         binaries: [/usr/bin/python3]
+    blocked:                                   # the platform's blocks (host, port: none for every port)
+      - host: host.openshell.internal
 ```
 
 - **Identity.** One mTLS client certificate. The CA, the certificate and the
@@ -205,7 +207,9 @@ coding_environment_adapter:
   workspace and project (`agent_session`'s `AGENTS.md`, "Sandbox policy"):
   `policy_base()` gives the base (the `egress` list as the platform's rules
   `abi_egress_<i>`, which a block removes; the forge `abi_git` and the MCP
-  endpoint `abi_mcp` as ABI's own, which no block removes), and
+  endpoint `abi_mcp` as ABI's own, which no block removes; the `blocked`
+  list as the platform's blocks, checked at start as a `blocked` entry of a
+  sandbox policy), and
   `composed_policy(placement)` asks the bound `SandboxPolicySource`
   (`use_sandbox_policy`). With no source, or no document, the policy is the
   one of earlier versions. The fixed part (filesystem, Landlock, process) is

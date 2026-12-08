@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
     BLOCKED,
+    HOST,
     OUTSIDE_BOUNDARY,
     compose,
     policy_hash,
@@ -295,3 +296,94 @@ def test_the_same_entry_at_two_levels_is_one_rule():
     entry = AllowedHost("a.example.com")
     policy = compose(BASE, [doc(ORG, allowed=(entry,)), doc(WS, allowed=(entry,))])
     assert [r.host for r in policy.rules].count("a.example.com") == 1
+
+
+def test_an_entry_or_a_grant_for_the_host_is_left_out():
+    """Stored before ABI refused them: no level's entry and no grant reaches
+    the host that the sandbox runs on. ABI's own rules and the platform's
+    configured ones are not entries: they stay."""
+    base = PolicyBase(
+        rules=(
+            *BASE.rules,
+            PolicyRule(
+                name="abi_git_local",
+                host="host.openshell.internal",
+                port=23000,
+                binaries=("/usr/bin/git",),
+                source=SOURCE_ABI,
+            ),
+            PolicyRule(
+                name="abi_egress_1",
+                host="localhost",
+                port=8080,
+                binaries=("/usr/bin/python3",),
+                source=SOURCE_PLATFORM,
+            ),
+        )
+    )
+    tcp = {"protocol": "tcp", "access": "full"}
+    policy = compose(
+        base,
+        [
+            doc(ORG, allowed=(AllowedHost("localhost", port=6379, **tcp),)),
+            doc(
+                WS,
+                allowed=(
+                    AllowedHost("host.openshell.internal", port=5432, **tcp),
+                    AllowedHost("api.example.com"),
+                ),
+            ),
+            doc(PROJECT, allowed=(AllowedHost("*.docker.internal", port=80),)),
+        ],
+        grants=[
+            AllowedHost(
+                "metadata.google.internal", port=80, binaries=("/usr/bin/curl",)
+            )
+        ],
+    )
+    assert hosts(policy) == {
+        ("pypi.org", 443),
+        ("api.example.org", 443),
+        ("forge.example.org", 443),
+        ("host.openshell.internal", 23000),
+        ("localhost", 8080),
+        ("api.example.com", 443),
+    }
+    left_out = {(i.rule.host, i.rule.port): i for i in policy.inactive}
+    assert set(left_out) == {
+        ("localhost", 6379),
+        ("host.openshell.internal", 5432),
+        ("*.docker.internal", 80),
+        ("metadata.google.internal", 80),
+    }
+    assert {i.reason for i in left_out.values()} == {HOST}
+    assert ".docker.internal)" in left_out[("*.docker.internal", 80)].detail
+
+
+def test_a_platform_block_removes_every_rule_but_abi_own():
+    base = PolicyBase(
+        rules=BASE.rules,
+        blocked=(
+            HostPattern("pypi.org"),
+            HostPattern("*.example.org"),
+            HostPattern("x.test", 8080),
+        ),
+    )
+    policy = compose(
+        base,
+        [doc(ORG, allowed=(AllowedHost("x.test", port=8080), AllowedHost("x.test")))],
+        grants=[AllowedHost("a.example.org", binaries=("/usr/bin/curl",))],
+    )
+    assert hosts(policy) == {
+        ("api.example.org", 443),
+        ("forge.example.org", 443),
+        ("x.test", 443),
+    }
+    details = {
+        (i.rule.host, i.rule.port): (i.reason, i.detail) for i in policy.inactive
+    }
+    assert details == {
+        ("pypi.org", 443): (BLOCKED, "Blocked by the platform (pypi.org)"),
+        ("x.test", 8080): (BLOCKED, "Blocked by the platform (x.test:8080)"),
+        ("a.example.org", 443): (BLOCKED, "Blocked by the platform (*.example.org)"),
+    }

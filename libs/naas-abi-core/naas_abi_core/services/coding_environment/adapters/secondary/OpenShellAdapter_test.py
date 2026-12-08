@@ -832,3 +832,42 @@ def test_a_kill_from_another_task_leaves_the_exit_to_the_reader(gateway):
     items, code = asyncio.run(run())
     assert items[0].data == b"start\n"
     assert items[-1].stream == "exit" and items[-1].exit_code == 143 == code
+
+
+# -- the platform's blocks ------------------------------------------------------------
+
+
+def test_the_configured_blocks_are_in_the_policy_base():
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        HostPattern,
+    )
+
+    adapter = _adapter(
+        "127.0.0.1:1",
+        blocked=[
+            {"host": "HOST.openshell.internal"},
+            {"host": "localhost", "port": 5432},
+            {"host": "host.openshell.internal"},
+        ],
+    )
+    base = adapter.policy_base()
+    assert base.blocked == (
+        HostPattern("host.openshell.internal"),
+        HostPattern("localhost", 5432),
+    )
+    assert _adapter("127.0.0.1:1").policy_base().blocked == ()
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"host": "10.0.0.1"},
+        {"host": "*.com"},
+        {"host": "example.com", "port": 0},
+        {"host": "example.com", "binaries": ["/usr/bin/curl"]},
+        "example.com",
+    ],
+)
+def test_a_bad_block_is_refused_at_start(item):
+    with pytest.raises(InvalidRequestError):
+        _adapter("127.0.0.1:1", blocked=[item])

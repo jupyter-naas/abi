@@ -18,6 +18,9 @@ policy (``SandboxPolicyComposer``) and writes it to the sandbox
 **Host patterns.** An exact host name (``api.example.com``), or ``*.`` and a
 domain of at least two labels (``*.example.com``; ``*.com`` is refused, as the
 sandbox refuses it). Names are lowercase; an address is not a host name.
+An allowed entry never names the host that the sandbox runs on
+(``HOST_NAMES``: ``host.openshell.internal``, ``localhost`` and the like); a
+``blocked`` or a ``may_allow`` entry may.
 
 * In an ``allowed`` entry, ``*.example.com`` lets through one label under the
   domain (``api.example.com``, not ``a.b.example.com`` nor ``example.com``),
@@ -377,6 +380,57 @@ def _note(value: object, where: str) -> str:
     return note
 
 
+# -- the host ---------------------------------------------------------------------------
+
+# The names that a sandbox reaches the host it runs on by, or a loopback.
+# OpenShell's Docker and Podman drivers map ``host.openshell.internal``,
+# ``host.docker.internal`` and ``host.containers.internal`` to the host: with
+# the supervisor on the host's network, that is the host's own 127.0.0.1,
+# where its databases and APIs listen. A container's /etc/hosts names its
+# loopback ``localhost``, ``ip6-localhost`` and ``ip6-loopback``; every name
+# under ``localhost`` is a loopback too (RFC 6761). ``metadata.google.internal``
+# is the metadata server of a cloud host. No allowed entry names one of them:
+# ABI's own rules (the forge, the MCP endpoint) are not entries, and the
+# platform's configured egress list is the operator's.
+HOST_NAMES = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "ip6-localhost",
+        "ip6-loopback",
+        "host.openshell.internal",
+        "host.docker.internal",
+        "host.containers.internal",
+        "gateway.docker.internal",
+        "metadata.google.internal",
+    }
+)
+LOOPBACK_DOMAIN = "localhost"
+
+
+def names_the_host(host: str) -> str | None:
+    """The name of the host or of a loopback that an allowed ``host`` (a
+    name, or ``*.`` and a domain) lets through, else None."""
+    host = host.strip().lower()
+    for name in sorted(HOST_NAMES):
+        if pattern_overlaps(name, host):
+            return name
+    if pattern_overlaps(f"*.{LOOPBACK_DOMAIN}", host):
+        return host
+    return None
+
+
+def host_refusal(host: str) -> str | None:
+    """Why no sandbox policy allows ``host``, or None (see ``HOST_NAMES``)."""
+    name = names_the_host(host)
+    if name is None:
+        return None
+    return (
+        f"{host} reaches the host that the sandbox runs on ({name}): "
+        "a sandbox policy never allows it"
+    )
+
+
 def check_allowed(entry: AllowedHost, where: str) -> AllowedHost:
     """The entry, normalised, else ``InvalidContentError``."""
     protocol = entry.protocol or DEFAULT_PROTOCOL
@@ -430,6 +484,7 @@ def check_document(
     document: SandboxPolicyDocument,
     floor: SandboxPolicyDocument | None = None,
     kept: Iterable[AllowedHost] = (),
+    platform_blocked: Sequence[HostPattern] = (),
 ) -> SandboxPolicyDocument:
     """The document, normalised (lowercase hosts, sorted binaries, no
     duplicate), else ``InvalidContentError``. ``floor``: the organisation's
@@ -440,7 +495,10 @@ def check_document(
     organisation blocks it later: it stays, inactive (the composer leaves it
     out, with its reason), and a save of other changes is not refused for it.
     The organisation's own allowed entries must be inside its own boundary
-    too."""
+    too. At every level, an added or changed allowed entry that reaches the
+    host the sandbox runs on (``host_refusal``), or that the platform blocks
+    (``platform_blocked``: ``PolicyBase.blocked``), is refused; one stored
+    before is kept, inactive."""
     container = canonical_container(document.container)
     level = placement_of(container).level
     if level != ORGANIZATION and (document.may_allow or not document.access_requests):
@@ -459,6 +517,7 @@ def check_document(
     may_allow = _unique(
         check_pattern(e, f"may_allow[{i}]") for i, e in enumerate(document.may_allow)
     )
+    stored = frozenset(_normalised(kept))
     old: frozenset[AllowedHost] = frozenset()
     if level == ORGANIZATION:
         floor_blocked: tuple[HostPattern, ...] = ()
@@ -466,8 +525,19 @@ def check_document(
     else:
         floor_blocked = floor.blocked if floor is not None else ()
         boundary = floor.may_allow if floor is not None else ()
-        old = frozenset(_normalised(kept))
+        old = stored
     for entry in allowed:
+        why = host_refusal(entry.host)
+        if why is not None and _what_it_allows(entry) not in stored:
+            # A new entry, at any level. One stored before this check stays,
+            # inactive (the composer leaves it out): a save of other changes
+            # is not refused for it.
+            raise InvalidContentError(why)
+        pattern = blocked_by(platform_blocked, entry)
+        if pattern is not None and _what_it_allows(entry) not in stored:
+            raise InvalidContentError(
+                f"{entry.label} is blocked by the platform ({pattern.label})"
+            )
         if _what_it_allows(entry) in old:
             continue  # stored already: inactive while the floor refuses it
         pattern = blocked_by(floor_blocked, entry)
@@ -574,18 +644,23 @@ class PolicyRule:
 class PolicyBase:
     """What every sandbox gets before the documents: the platform's rules
     (``SOURCE_PLATFORM``, the configured egress list) and ABI's own
-    (``SOURCE_ABI``: its MCP endpoint, the forge for ``/usr/bin/git``), and the
-    binaries of an allowed entry that names none."""
+    (``SOURCE_ABI``: its MCP endpoint, the forge for ``/usr/bin/git``), the
+    binaries of an allowed entry that names none, and the platform's
+    ``blocked`` patterns: the configured blocks of every sandbox. They remove
+    the platform's rules and every level's entries and grants (never ABI's
+    own), no level allows a host they block, and no access request for one
+    is asked."""
 
     rules: tuple[PolicyRule, ...] = ()
     default_binaries: tuple[str, ...] = (ANY_BINARY,)
+    blocked: tuple[HostPattern, ...] = ()
 
 
 @dataclass(frozen=True)
 class InactiveRule:
     """A rule that the composed policy leaves out, and why: ``reason``
-    ``blocked`` or ``outside_boundary``; ``detail`` names the level and the
-    entry."""
+    ``blocked``, ``outside_boundary`` or ``host`` (it reaches the host that
+    the sandbox runs on); ``detail`` names the level and the entry."""
 
     rule: PolicyRule
     reason: str

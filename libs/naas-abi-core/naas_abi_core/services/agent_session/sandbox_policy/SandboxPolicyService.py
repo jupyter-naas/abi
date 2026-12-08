@@ -261,6 +261,7 @@ class SandboxPolicyService:
             document.but(container=where),
             floor,
             kept=current.allowed if current is not None else (),
+            platform_blocked=self.writer.base().blocked,
         )
         principal = call_subject() or ANONYMOUS_PRINCIPAL.id
         try:
@@ -335,7 +336,10 @@ class SandboxPolicyService:
             if placement.level != ORGANIZATION and placement.organization:
                 floor = self.store.get(placement.organization_container() or "")
             checked = check_document(
-                held.but(allowed=(*held.allowed, entry)), floor, kept=held.allowed
+                held.but(allowed=(*held.allowed, entry)),
+                floor,
+                kept=held.allowed,
+                platform_blocked=self.writer.base().blocked,
             )
             if current is not None and checked.allowed == current.allowed:
                 return None

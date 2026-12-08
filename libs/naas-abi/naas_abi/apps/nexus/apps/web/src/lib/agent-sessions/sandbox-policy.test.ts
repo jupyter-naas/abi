@@ -6,6 +6,7 @@ import {
   draftChanged,
   draftOf,
   draftWithNewEntries,
+  inactiveReasonLabel,
   parseBinaries,
   parseHostPort,
   patternLabel,
@@ -142,5 +143,14 @@ describe('a page draft', () => {
     expect(decisionLabel({ state: 'approved', scope: 'workspace' })).toBe('Allowed in this workspace');
     expect(decisionLabel({ state: 'rejected', scope: null })).toBe('Rejected');
     expect(decisionLabel({ state: 'refused', scope: null })).toBe('Refused by the policy');
+  });
+});
+
+describe('why an entry is inactive', () => {
+  it('says it in words, the host that the sandbox runs on too', () => {
+    expect(inactiveReasonLabel('blocked')).toBe('Blocked');
+    expect(inactiveReasonLabel('outside_boundary')).toBe('Outside the boundary');
+    expect(inactiveReasonLabel('host')).toBe("The sandbox's host");
+    expect(inactiveReasonLabel('other')).toBe('other');
   });
 });

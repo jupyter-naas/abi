@@ -90,6 +90,16 @@ class OpenShellEgressConfiguration(BaseModel):
     name: str = ""
 
 
+class OpenShellBlockedConfiguration(BaseModel):
+    """A block of the platform: a host pattern, as a ``blocked`` entry of a
+    sandbox policy, and a port (none: every port)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str
+    port: int | None = None
+
+
 class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
     """Sandboxes on an OpenShell gateway (see coding_environment/AGENTS.md).
 
@@ -108,6 +118,11 @@ class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
         egress:
           - host: pypi.org
             binaries: [/usr/bin/python3]
+        # The platform's blocks: every sandbox, below every level. A block
+        # wins over the egress list and every level's entries (never ABI's
+        # own rules), and no level allows a host it blocks.
+        blocked:
+          - host: host.openshell.internal
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -118,6 +133,7 @@ class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
     client_key_secret: str
     templates: list[OpenShellTemplateConfiguration]
     egress: list[OpenShellEgressConfiguration] = Field(default_factory=list)
+    blocked: list[OpenShellBlockedConfiguration] = Field(default_factory=list)
     git_url: str | None = None
     server_name: str | None = None
     ready_timeout_seconds: float = 120.0
