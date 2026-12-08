@@ -47,14 +47,17 @@ Some rows that are not IAM also name O1, or W's path:
    - `plan(W, O2)` answers what the move changes and what blocks it.
    - `move(W, O2)` recomputes the plan, refuses on a blocker, calls `move_container`, then updates W's offer and the database rows in the same request.
    - If a step fails after IAM, the move is reversed (`move_container(W, O1)` plus the policy snapshot) and refused.
+   - The blockers are: the caller may not move W, W is unknown, O2 is unknown, W is already in O2, and O2 is not ready (no "<O2> access" yet). A caller who may not move W gets that blocker and nothing else about W.
+   - The commit of the database rows is the last step that can be undone. What follows it (point 7) never undoes the move.
 
-3. **Who may move:** the platform admin, or a user who is an owner or admin of both organizations.
+3. **Who may move:** the platform admin, or a user who is an owner or admin of both organizations. A role held through "<O> admins" counts. A workspace in no organization is moved by the platform admin only.
 
 4. **Ties to O1 are cut, not carried.**
-   - W's offer is re-parented under "<O2> access". What O2 does not offer is removed.
-   - Statements of W's offer that name O1 resources are dropped.
+   - W's offer is re-parented under "<O2> access". What O2 does not offer is removed: the module items, bounded as the Features settings show it (`ceiling_of`), and the id sections (features, search sources, ontologies, models), bounded by each allow-list of O2's chain that writes them. The given sections and W's own Denies are not bounded by the chain, so they stay.
+   - Statements of W's offer that name O1 resources outside W are dropped: O1's organization files, O1's graphs and the maps of other O1 workspaces.
    - O1-owned policies attached at W are detached.
-   - Pending invitations to W are cancelled: their inviter acted for O1.
+   - Pending invitations to W are cancelled: their inviter acted for O1. An invitation to W alone is revoked. An invitation to O1 and W keeps its O1 part, pending, and loses its W part. The IAM pending grants at W are dropped.
+   - The view-as sessions on W are ended.
    - The dry run lists each of these.
 
 5. **W's people keep W.** W's own groups move with its path. They are not removed from O1's groups, because they may work in other O1 workspaces. O1's policies stop matching W once its path changes.
@@ -64,10 +67,10 @@ Some rows that are not IAM also name O1, or W's path:
    - organization-scoped skills created in W.
 
 7. **After a move:**
-   - the authz `container_of` and offer caches, the IAM caches and the container-default records are forgotten in every process, over the NATS broadcast of `20261204_nexus_multi_process_state`;
-   - W's connections are re-checked;
-   - the identity graph is resynced;
-   - the activity log records `workspace.moved` with from, to and the caller.
+   - the authz `container_of` and offer caches, the IAM caches and the container-default records are forgotten in every process, over the NATS broadcast of `20261204_nexus_multi_process_state`. The service (S2) forgets them in its own process; IAM forgets its own in `move_container`. The routes (S3) add the broadcast, because the bus is not on the epic's base. Until then another process sees the move within the 30 s of `container_of`;
+   - W's connections are re-checked (S3, with the routes);
+   - the identity graph is resynced: the workspace row is updated through the ORM, so its identity event is published after the commit and schedules the sync;
+   - the engine's activity log (`ActivityLogService`, not a workspace's activity feed) records `workspace.moved` with from, to and the caller. A lost record is logged and leaves the move made.
 
 8. **Platform seeds never move a workspace back.** `org_seed` already leaves an existing workspace where it is, and a test pins that.
 
