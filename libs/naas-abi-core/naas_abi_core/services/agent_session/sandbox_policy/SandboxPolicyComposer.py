@@ -3,12 +3,18 @@
     policy = base (the platform's rules and ABI's own)
            + allowed (organisation, workspace, project)
            + the approved grants of the sandbox
-           - every rule that a ``blocked`` entry of any level blocks
+           - every rule that a ``blocked`` entry of any level, or of the
+             platform (``base.blocked``), blocks
            - every allowed entry and grant outside the organisation's
              non-empty boundary (``may_allow``)
+           - every allowed entry and grant that reaches the host the
+             sandbox runs on (``names_the_host``: stored before ABI refused
+             them)
 
 A block wins over everything except ABI's own rules (``SOURCE_ABI``: its MCP
-endpoint and the forge for git). The rules are named and sorted by name, and
+endpoint and the forge for git). Each rule of an allowed entry or a grant is
+``public_only``: the sandbox reaches it only at a public address (see
+``PUBLIC_ADDRESSES``); the base's rules are not limited. The rules are named and sorted by name, and
 the same inputs give the same rules and the same hash. With no document and
 no grant, the rules are the base's: the policy a sandbox got before sandbox
 policies existed.
@@ -35,12 +41,14 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     SandboxPolicyDocument,
     blocked_by,
     inside_boundary,
+    names_the_host,
 )
 
 # The format of the hash: a change of what it covers changes it.
-HASH_FORMAT = "abi-sandbox-policy/1"
+HASH_FORMAT = "abi-sandbox-policy/2"
 BLOCKED = "blocked"
 OUTSIDE_BOUNDARY = "outside_boundary"
+HOST = "host"
 
 _PREFIX = {
     ORGANIZATION: "abi_org",
@@ -48,7 +56,9 @@ _PREFIX = {
     PROJECT: "abi_project",
     SOURCE_GRANT: "abi_grant",
 }
+PLATFORM_BLOCK = "platform"
 _OWNER = {
+    PLATFORM_BLOCK: "the platform",
     ORGANIZATION: "the organization",
     WORKSPACE: "the workspace",
     PROJECT: "the project",
@@ -81,14 +91,15 @@ def rule_of(
         access=entry.access,
         source=source,
         note=entry.note,
+        public_only=True,
     )
 
 
 def policy_hash(rules: Iterable[PolicyRule]) -> str:
     """The hash of what a policy enforces: its rules' names, hosts, ports,
-    binaries, protocols and access, in name order."""
+    binaries, protocols, access and public-only limit, in name order."""
     body = [
-        [r.name, r.host, r.port, list(r.binaries), r.protocol, r.access]
+        [r.name, r.host, r.port, list(r.binaries), r.protocol, r.access, r.public_only]
         for r in sorted(rules, key=lambda r: r.name)
     ]
     text = json.dumps([HASH_FORMAT, body], separators=(",", ":"))
@@ -124,7 +135,7 @@ def compose(
         by_level[document.level] = document
     floor = by_level.get(ORGANIZATION)
     boundary = floor.may_allow if floor is not None else ()
-    blocks = [
+    blocks = [(PLATFORM_BLOCK, pattern) for pattern in base.blocked] + [
         (level, pattern)
         for level in (ORGANIZATION, WORKSPACE, PROJECT)
         if level in by_level
@@ -144,6 +155,16 @@ def compose(
     seen: set[tuple[object, ...]] = set()
     inactive: list[InactiveRule] = []
     for rule, bounded in candidates:
+        host = names_the_host(rule.host) if bounded else None
+        if host is not None:
+            inactive.append(
+                InactiveRule(
+                    rule=rule,
+                    reason=HOST,
+                    detail=f"Reaches the host that the sandbox runs on ({host})",
+                )
+            )
+            continue
         if rule.source != SOURCE_ABI:
             blocking = _blocking(blocks, rule)
             if blocking is not None:

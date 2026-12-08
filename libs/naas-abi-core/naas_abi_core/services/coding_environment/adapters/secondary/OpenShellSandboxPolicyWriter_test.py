@@ -14,6 +14,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreI
 from naas_abi_core.services.agent_session.AgentSessionPorts import SystemClock
 from naas_abi_core.services.agent_session.iam_catalog import CATALOG
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    PUBLIC_ADDRESSES,
     AllowedHost,
     HostPattern,
     SandboxPolicyDocument,
@@ -325,16 +326,76 @@ def test_an_approval_adds_the_rule_and_a_rejection_does_not(setup):
     setup.writer.reject_draft(env, reject.id, "Rejected in ABI")
     assert "api.example.com" in setup.hosts(env)
     assert "bad.example.com" not in setup.hosts(env)
+    # The approval limits the chunk's rule to the public addresses first.
     assert setup.state.draft_answers == [
+        ("edit", names[1], approve.id),
         ("approve", names[1], approve.id),
         ("reject", names[1], reject.id),
     ]
+    (endpoint,) = setup.rules(env)[approve.rule_name].endpoints
+    assert list(endpoint.allowed_ips) == list(PUBLIC_ADDRESSES)
     assert setup.writer.drafts(env) == []
     # Answered already: not pending.
     with pytest.raises(DraftNotPending):
         setup.writer.reject_draft(env, approve.id, "again")
     with pytest.raises(DraftNotPending):
         setup.writer.approve_draft(env, approve)
+
+
+def test_an_approval_adds_a_rule_limited_to_the_public_addresses(setup):
+    """Any name may resolve to a private address: the rule that an approval
+    adds reaches only a public one, as the composed rules of entries and
+    grants do. A chunk edited so (an approval that failed after the edit) is
+    not too wide, and is not edited again."""
+    from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellSandboxPolicyWriter import (
+        too_wide,
+    )
+
+    env = setup.provision("dev")
+    names = setup.adapter.parse_environment(env)
+    chunk = setup.state.propose(
+        *names, host="10-0-0-1.nip.io", port=5432, protocol="tcp"
+    )
+    (draft,) = setup.writer.drafts(env)
+    token = setup.writer._limit_to_public(names, draft)
+    edited = setup.state.chunk(*names, chunk.id)
+    assert list(edited.proposed_rule.endpoints[0].allowed_ips) == list(PUBLIC_ADDRESSES)
+    assert token == edited.review_token != draft.review_token
+    assert too_wide(edited) == ""
+    (again,) = setup.writer.drafts(env)
+    assert again.too_wide == ""
+    setup.writer.approve_draft(env, again)
+    assert [a for a, *_ in setup.state.draft_answers] == ["edit", "approve"]
+    (endpoint,) = setup.rules(env)[draft.rule_name].endpoints
+    assert list(endpoint.allowed_ips) == list(PUBLIC_ADDRESSES)
+    assert "10.0.0.0/8" not in endpoint.allowed_ips
+
+
+def test_an_approval_refuses_a_chunk_whose_proposal_changed(setup):
+    """The chunk read is the one approved: a new review token (its proposal
+    changed) or another connection after the edit is DraftNotPending."""
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        DraftNotPending,
+    )
+
+    env = setup.provision("dev")
+    names = setup.adapter.parse_environment(env)
+    chunk = setup.state.propose(*names, host="api.example.com")
+    (draft,) = setup.writer.drafts(env)
+    setup.state.chunk(*names, chunk.id).review_token = "moved"
+    with pytest.raises(DraftNotPending):
+        setup.writer.approve_draft(env, draft)
+    (draft,) = setup.writer.drafts(env)
+    real_edit = setup.writer._client.edit_draft
+
+    def widen(workspace, name, chunk_id, rule):
+        rule.endpoints[0].host = "other.example.com"
+        real_edit(workspace, name, chunk_id, rule)
+
+    setup.writer._client.edit_draft = widen
+    with pytest.raises(DraftNotPending):
+        setup.writer.approve_draft(env, draft)
+    assert "other.example.com" not in setup.hosts(env)
 
 
 def test_a_watch_gives_the_draft_updates_and_resumes_after_its_cursor(setup):

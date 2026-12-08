@@ -21,10 +21,15 @@
   ``PolicyChunk``s (``GetDraftPolicy``), each as a ``DraftChunk`` (the host,
   port, protocol and access of its proposed rule's endpoint, its binaries,
   the binary that tried, and ``too_wide`` for a rule with more than one
-  endpoint, port or binary, or with ``allowed_ips``: the floor refuses it). ``approve_draft`` and ``reject_draft``
-  answer one (``ApproveDraftChunk`` with its ``review_token``,
-  ``RejectDraftChunk``); a chunk not pending any more (``NOT_FOUND``,
-  ``FAILED_PRECONDITION``) is ``DraftNotPending``. ``watch_drafts`` follows
+  endpoint, port or binary, or with ``allowed_ips``: the floor refuses it).
+  ``approve_draft`` first limits the chunk's proposed rule to the public
+  addresses (``EditDraftChunk``: ``allowed_ips`` = ``PUBLIC_ADDRESSES`` on
+  each endpoint; the rule that the approval adds to the sandbox's policy is
+  then as limited as the composed one), reads its new ``review_token``, and
+  approves it (``ApproveDraftChunk``); ``reject_draft`` rejects one
+  (``RejectDraftChunk``). A chunk not pending any more (``NOT_FOUND``,
+  ``FAILED_PRECONDITION``, or gone from the pending ones after the edit) is
+  ``DraftNotPending``. ``watch_drafts`` follows
   ``WatchSandbox`` with ``follow_events`` from a cursor.
 """
 
@@ -35,6 +40,7 @@ from typing import Any
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     DEFAULT_ACCESS,
     DEFAULT_PORT,
+    PUBLIC_ADDRESSES,
     ComposedSandboxPolicy,
     DraftChunk,
     DraftNotPending,
@@ -88,7 +94,9 @@ def too_wide(chunk: Any) -> str:
     endpoints, ports or binaries, or with addresses (``allowed_ips``), would
     let through more than the floor saw. The sandbox's own chunks (one denied
     connection each) have one of each; a rule that the agent in the sandbox
-    proposes (the gateway's policy advisor) can have more."""
+    proposes (the gateway's policy advisor) can have more. The public
+    addresses alone (``PUBLIC_ADDRESSES``, as ``approve_draft`` limits a
+    rule) are not more."""
     rule = chunk.proposed_rule
     if len(rule.endpoints) > 1:
         return "The rule names more than one endpoint"
@@ -104,9 +112,16 @@ def too_wide(chunk: Any) -> str:
             ports.add(int(endpoint.port))
         if len(ports) > 1:
             return "The rule names more than one port"
-        if len(endpoint.allowed_ips):
+        if len(endpoint.allowed_ips) and list(endpoint.allowed_ips) != list(
+            PUBLIC_ADDRESSES
+        ):
             return "The rule names addresses (allowed_ips)"
     return ""
+
+
+def _connection(chunk: DraftChunk) -> tuple[object, ...]:
+    """What an approval of a chunk lets through."""
+    return (chunk.host, chunk.port, chunk.binaries, chunk.protocol, chunk.access)
 
 
 def draft_of(chunk: Any) -> DraftChunk:
@@ -283,11 +298,43 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
         if names is None:
             raise DraftNotPending(f"Sandbox {sandbox_id} is not ABI's")
         try:
-            self._client.approve_draft(*names, chunk.id, chunk.review_token)
+            token = self._limit_to_public(names, chunk)
+            self._client.approve_draft(*names, chunk.id, token)
         except OpenShellError as exc:
             if exc.code in _NOT_PENDING_CODES:
                 raise DraftNotPending(str(exc)) from None
             raise
+
+    def _limit_to_public(self, names: tuple[str, str], chunk: DraftChunk) -> str:
+        """The chunk's proposed rule, limited to the public addresses
+        (``EditDraftChunk``); the review token to approve it with. The chunk
+        must be the one read (the same review token: else its proposal
+        changed, ``DraftNotPending``), and still ask for the same connection
+        after the edit. A rule limited already is not edited."""
+        found = self._pending(names, chunk.id)
+        if found.review_token != chunk.review_token:
+            raise DraftNotPending(f"The proposal of chunk {chunk.id} changed")
+        rule = type(found.proposed_rule)()
+        rule.CopyFrom(found.proposed_rule)
+        changed = False
+        for endpoint in rule.endpoints:
+            if list(endpoint.allowed_ips) != list(PUBLIC_ADDRESSES):
+                del endpoint.allowed_ips[:]
+                endpoint.allowed_ips.extend(PUBLIC_ADDRESSES)
+                changed = True
+        if not changed:
+            return str(found.review_token)
+        self._client.edit_draft(*names, chunk.id, rule)
+        edited = self._pending(names, chunk.id)
+        if _connection(draft_of(edited)) != _connection(chunk) or too_wide(edited):
+            raise DraftNotPending(f"The proposal of chunk {chunk.id} changed")
+        return str(edited.review_token)
+
+    def _pending(self, names: tuple[str, str], chunk_id: str) -> Any:
+        for found in self._client.draft_chunks(*names, "pending"):
+            if found.id == chunk_id:
+                return found
+        raise DraftNotPending(f"No pending chunk {chunk_id}")
 
     def reject_draft(self, sandbox_id: str, chunk_id: str, reason: str) -> None:
         names = self._names(sandbox_id)

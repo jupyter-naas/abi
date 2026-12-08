@@ -73,7 +73,7 @@ export interface PolicyRule {
 
 export interface InactiveRule {
   rule: PolicyRule;
-  reason: 'blocked' | 'outside_boundary' | string;
+  reason: 'blocked' | 'outside_boundary' | 'host' | string;
   detail: string;
 }
 
@@ -275,6 +275,7 @@ export function sourceLabel(source: string): string {
 export function inactiveReasonLabel(reason: string): string {
   if (reason === 'blocked') return 'Blocked';
   if (reason === 'outside_boundary') return 'Outside the boundary';
+  if (reason === 'host') return "The sandbox's host";
   return reason;
 }
 

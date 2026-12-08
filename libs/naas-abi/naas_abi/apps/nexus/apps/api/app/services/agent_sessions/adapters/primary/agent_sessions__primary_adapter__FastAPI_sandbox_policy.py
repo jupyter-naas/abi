@@ -13,7 +13,8 @@ these routes call it, in process or over NATS (its NATS client).
   document: ``allowed`` and ``blocked``.
 * ``GET /sandbox-policy/workspaces/{workspace_id}/effective``: what its
   sandboxes get (the composed rules), and the entries left out with their
-  reason (``blocked``, ``outside_boundary``).
+  reason (``blocked``, ``outside_boundary``, ``host``: it reaches the host
+  that the sandbox runs on).
 * ``GET /access-requests?workspace_id=[&state=&cursor=&limit=]``: the access
   requests of the workspace's sandboxes, newest first.
 * ``POST /access-requests/{request_id}/answer?workspace_id=``: ``{session_id,

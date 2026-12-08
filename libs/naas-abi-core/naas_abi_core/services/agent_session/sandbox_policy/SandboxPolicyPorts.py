@@ -18,6 +18,17 @@ policy (``SandboxPolicyComposer``) and writes it to the sandbox
 **Host patterns.** An exact host name (``api.example.com``), or ``*.`` and a
 domain of at least two labels (``*.example.com``; ``*.com`` is refused, as the
 sandbox refuses it). Names are lowercase; an address is not a host name.
+An allowed entry never names the host that the sandbox runs on
+(``HOST_NAMES``: ``host.openshell.internal``, ``localhost`` and the like); a
+``blocked`` or a ``may_allow`` entry may.
+
+**Public addresses only.** Any name can resolve to a private address (a DNS
+record that a person controls, ``10-0-0-1.nip.io``): no name list closes
+that. So each rule from an ``allowed`` entry or a grant is ``public_only``:
+the sandbox connects only when the name resolves to an address in
+``PUBLIC_ADDRESSES`` (no private, shared, loopback, link-local, documentation,
+benchmark, multicast or reserved range). The platform's rules (the configured
+egress list) and ABI's own are the operator's: they are not limited.
 
 * In an ``allowed`` entry, ``*.example.com`` lets through one label under the
   domain (``api.example.com``, not ``a.b.example.com`` nor ``example.com``),
@@ -32,6 +43,7 @@ sandbox refuses it). Names are lowercase; an address is not a host name.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Sequence
@@ -377,6 +389,57 @@ def _note(value: object, where: str) -> str:
     return note
 
 
+# -- the host ---------------------------------------------------------------------------
+
+# The names that a sandbox reaches the host it runs on by, or a loopback.
+# OpenShell's Docker and Podman drivers map ``host.openshell.internal``,
+# ``host.docker.internal`` and ``host.containers.internal`` to the host: with
+# the supervisor on the host's network, that is the host's own 127.0.0.1,
+# where its databases and APIs listen. A container's /etc/hosts names its
+# loopback ``localhost``, ``ip6-localhost`` and ``ip6-loopback``; every name
+# under ``localhost`` is a loopback too (RFC 6761). ``metadata.google.internal``
+# is the metadata server of a cloud host. No allowed entry names one of them:
+# ABI's own rules (the forge, the MCP endpoint) are not entries, and the
+# platform's configured egress list is the operator's.
+HOST_NAMES = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "ip6-localhost",
+        "ip6-loopback",
+        "host.openshell.internal",
+        "host.docker.internal",
+        "host.containers.internal",
+        "gateway.docker.internal",
+        "metadata.google.internal",
+    }
+)
+LOOPBACK_DOMAIN = "localhost"
+
+
+def names_the_host(host: str) -> str | None:
+    """The name of the host or of a loopback that an allowed ``host`` (a
+    name, or ``*.`` and a domain) lets through, else None."""
+    host = host.strip().lower()
+    for name in sorted(HOST_NAMES):
+        if pattern_overlaps(name, host):
+            return name
+    if pattern_overlaps(f"*.{LOOPBACK_DOMAIN}", host):
+        return host
+    return None
+
+
+def host_refusal(host: str) -> str | None:
+    """Why no sandbox policy allows ``host``, or None (see ``HOST_NAMES``)."""
+    name = names_the_host(host)
+    if name is None:
+        return None
+    return (
+        f"{host} reaches the host that the sandbox runs on ({name}): "
+        "a sandbox policy never allows it"
+    )
+
+
 def check_allowed(entry: AllowedHost, where: str) -> AllowedHost:
     """The entry, normalised, else ``InvalidContentError``."""
     protocol = entry.protocol or DEFAULT_PROTOCOL
@@ -430,6 +493,7 @@ def check_document(
     document: SandboxPolicyDocument,
     floor: SandboxPolicyDocument | None = None,
     kept: Iterable[AllowedHost] = (),
+    platform_blocked: Sequence[HostPattern] = (),
 ) -> SandboxPolicyDocument:
     """The document, normalised (lowercase hosts, sorted binaries, no
     duplicate), else ``InvalidContentError``. ``floor``: the organisation's
@@ -440,7 +504,10 @@ def check_document(
     organisation blocks it later: it stays, inactive (the composer leaves it
     out, with its reason), and a save of other changes is not refused for it.
     The organisation's own allowed entries must be inside its own boundary
-    too."""
+    too. At every level, an added or changed allowed entry that reaches the
+    host the sandbox runs on (``host_refusal``), or that the platform blocks
+    (``platform_blocked``: ``PolicyBase.blocked``), is refused; one stored
+    before is kept, inactive."""
     container = canonical_container(document.container)
     level = placement_of(container).level
     if level != ORGANIZATION and (document.may_allow or not document.access_requests):
@@ -459,6 +526,7 @@ def check_document(
     may_allow = _unique(
         check_pattern(e, f"may_allow[{i}]") for i, e in enumerate(document.may_allow)
     )
+    stored = frozenset(_normalised(kept))
     old: frozenset[AllowedHost] = frozenset()
     if level == ORGANIZATION:
         floor_blocked: tuple[HostPattern, ...] = ()
@@ -466,8 +534,19 @@ def check_document(
     else:
         floor_blocked = floor.blocked if floor is not None else ()
         boundary = floor.may_allow if floor is not None else ()
-        old = frozenset(_normalised(kept))
+        old = stored
     for entry in allowed:
+        why = host_refusal(entry.host)
+        if why is not None and _what_it_allows(entry) not in stored:
+            # A new entry, at any level. One stored before this check stays,
+            # inactive (the composer leaves it out): a save of other changes
+            # is not refused for it.
+            raise InvalidContentError(why)
+        pattern = blocked_by(platform_blocked, entry)
+        if pattern is not None and _what_it_allows(entry) not in stored:
+            raise InvalidContentError(
+                f"{entry.label} is blocked by the platform ({pattern.label})"
+            )
         if _what_it_allows(entry) in old:
             continue  # stored already: inactive while the floor refuses it
         pattern = blocked_by(floor_blocked, entry)
@@ -547,6 +626,57 @@ def inside_boundary(boundary: Sequence[HostPattern], entry: AllowedHost) -> bool
     )
 
 
+# -- public addresses -------------------------------------------------------------------
+
+# The ranges that are not on the public Internet (IANA's special-purpose
+# registries): a rule of a person reaches none of them.
+NOT_PUBLIC = (
+    "0.0.0.0/8",  # this network
+    "10.0.0.0/8",  # private
+    "100.64.0.0/10",  # shared (carrier-grade NAT)
+    "127.0.0.0/8",  # loopback
+    "169.254.0.0/16",  # link-local (a cloud's metadata server)
+    "172.16.0.0/12",  # private (Docker's bridges)
+    "192.0.0.0/24",  # IETF protocol assignments
+    "192.0.2.0/24",  # documentation
+    "192.88.99.0/24",  # 6to4 relay
+    "192.168.0.0/16",  # private
+    "198.18.0.0/15",  # benchmarking (OpenShell's synthetic addresses)
+    "198.51.100.0/24",  # documentation
+    "203.0.113.0/24",  # documentation
+    "224.0.0.0/4",  # multicast
+    "240.0.0.0/4",  # reserved, broadcast
+    "2001::/23",  # IETF protocol assignments (Teredo, benchmarking, ORCHID)
+    "2001:db8::/32",  # documentation
+    "2002::/16",  # 6to4 (holds an IPv4 address, a private one too)
+    "3fff::/20",  # documentation
+)
+# Global unicast: IPv4, and IPv6's 2000::/3 (not ULA fc00::/7, link-local
+# fe80::/10, loopback ::1, NAT64 64:ff9b::/96, mapped ::ffff:0:0/96).
+_GLOBAL = ("0.0.0.0/0", "2000::/3")
+
+
+def _public_addresses() -> tuple[str, ...]:
+    networks: list[Any] = [ipaddress.ip_network(n) for n in _GLOBAL]
+    for excluded in (ipaddress.ip_network(n) for n in NOT_PUBLIC):
+        kept: list[Any] = []
+        for network in networks:
+            if network.version != excluded.version:
+                kept.append(network)
+            elif excluded.subnet_of(network):
+                kept.extend(network.address_exclude(excluded))
+            elif not network.subnet_of(excluded):
+                kept.append(network)
+        networks = kept
+    return tuple(
+        str(n) for n in sorted(networks, key=lambda n: (n.version, n.network_address))
+    )
+
+
+# The CIDRs of the public Internet: ``allowed_ips`` of a ``public_only`` rule.
+PUBLIC_ADDRESSES = _public_addresses()
+
+
 # -- the composed policy ----------------------------------------------------------------
 
 # Where a rule of the composed policy comes from.
@@ -568,24 +698,32 @@ class PolicyRule:
     access: str = DEFAULT_ACCESS
     source: str = SOURCE_PLATFORM
     note: str = ""
+    # Only to an address in ``PUBLIC_ADDRESSES`` (the rules of entries and
+    # grants; see "Public addresses only").
+    public_only: bool = False
 
 
 @dataclass(frozen=True)
 class PolicyBase:
     """What every sandbox gets before the documents: the platform's rules
     (``SOURCE_PLATFORM``, the configured egress list) and ABI's own
-    (``SOURCE_ABI``: its MCP endpoint, the forge for ``/usr/bin/git``), and the
-    binaries of an allowed entry that names none."""
+    (``SOURCE_ABI``: its MCP endpoint, the forge for ``/usr/bin/git``), the
+    binaries of an allowed entry that names none, and the platform's
+    ``blocked`` patterns: the configured blocks of every sandbox. They remove
+    the platform's rules and every level's entries and grants (never ABI's
+    own), no level allows a host they block, and no access request for one
+    is asked."""
 
     rules: tuple[PolicyRule, ...] = ()
     default_binaries: tuple[str, ...] = (ANY_BINARY,)
+    blocked: tuple[HostPattern, ...] = ()
 
 
 @dataclass(frozen=True)
 class InactiveRule:
     """A rule that the composed policy leaves out, and why: ``reason``
-    ``blocked`` or ``outside_boundary``; ``detail`` names the level and the
-    entry."""
+    ``blocked``, ``outside_boundary`` or ``host`` (it reaches the host that
+    the sandbox runs on); ``detail`` names the level and the entry."""
 
     rule: PolicyRule
     reason: str

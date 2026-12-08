@@ -193,6 +193,9 @@ class EgressRule:
     protocol: str = "rest"  # rest (inspected HTTP) or tcp
     access: str = "read-write"  # read-only, read-write or full (rest only)
     name: str = ""
+    # The addresses (CIDRs) that the host may resolve to; none: any address
+    # that OpenShell itself allows.
+    allowed_ips: tuple[str, ...] = ()
 
 
 def egress_rules(
@@ -260,7 +263,10 @@ def network_rules(rules: Sequence[EgressRule]) -> dict[str, Any]:
     for index, rule in enumerate(rules):
         name = rule.name or f"abi_egress_{index}"
         endpoint = spb.NetworkEndpoint(
-            host=rule.host, port=rule.port, protocol=rule.protocol
+            host=rule.host,
+            port=rule.port,
+            protocol=rule.protocol,
+            allowed_ips=list(rule.allowed_ips),
         )
         if rule.protocol == "rest":
             endpoint.access = spb.NetworkAccessPreset.Value(
@@ -842,6 +848,30 @@ class OpenShellClient:
                 request_id=request_id,
             ),
             scrub=review_token or None,
+        )
+
+    def edit_draft(
+        self,
+        workspace: str,
+        name: str,
+        chunk_id: str,
+        proposed_rule: Any,
+        *,
+        request_id: str = "",
+    ) -> None:
+        """Replace the proposed rule of a pending chunk (``EditDraftChunk``),
+        for instance to narrow its ``allowed_ips``. Its ``review_token``
+        changes: read the chunk again before an approval."""
+        pb = stubs()[1]
+        self.rpc(
+            "EditDraftChunk",
+            pb.EditDraftChunkRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                chunk_id=chunk_id,
+                proposed_rule=proposed_rule,
+                request_id=request_id,
+            ),
         )
 
     def reject_draft(

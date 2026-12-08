@@ -75,10 +75,15 @@ def test_the_local_directory_adapter_keeps_to_single_user_development(tmp_path):
     """Workspaces on the engine host are turned on explicitly, never by default."""
     for config in (
         {"workspaces_root": str(tmp_path / "workspaces")},
-        {"workspaces_root": str(tmp_path / "workspaces"), "single_user_development": False},
+        {
+            "workspaces_root": str(tmp_path / "workspaces"),
+            "single_user_development": False,
+        },
     ):
         with pytest.raises(ValueError, match="single-user development"):
-            CodingEnvironmentAdapterConfiguration(adapter="local_directory", config=config)
+            CodingEnvironmentAdapterConfiguration(
+                adapter="local_directory", config=config
+            )
     with pytest.raises(ValueError, match="single-user development"):
         LocalDirectoryAdapter(workspaces_root=str(tmp_path / "workspaces"))
 
@@ -217,7 +222,11 @@ def test_coding_environment_configuration_openshell_adapter():
 @pytest.mark.parametrize(
     "change",
     [
-        {"templates": [{"id": "agents", "image": "registry.example.com/agents:latest"}]},
+        {
+            "templates": [
+                {"id": "agents", "image": "registry.example.com/agents:latest"}
+            ]
+        },
         {"ca_cert_secret": "-----BEGIN CERTIFICATE-----\nMIIB\n"},
     ],
     ids=["image-without-digest", "pem-in-the-configuration"],
@@ -226,4 +235,39 @@ def test_coding_environment_configuration_openshell_refuses(change):
     with pytest.raises(ValueError):
         CodingEnvironmentAdapterConfiguration(
             adapter="openshell", config={**_OPENSHELL, **change}
+        )
+
+
+def test_the_openshell_adapter_takes_the_platform_blocks():
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        HostPattern,
+    )
+
+    configuration = CodingEnvironmentServiceConfiguration(
+        coding_environment_adapter=CodingEnvironmentAdapterConfiguration(
+            adapter="openshell",
+            config={
+                **_OPENSHELL,
+                "blocked": [
+                    {"host": "host.openshell.internal"},
+                    {"host": "localhost", "port": 5432},
+                ],
+            },
+        )
+    )
+    adapter = configuration.coding_environment_adapter.load()
+    assert adapter.policy_base().blocked == (
+        HostPattern("host.openshell.internal"),
+        HostPattern("localhost", 5432),
+    )
+
+
+def test_a_platform_block_takes_a_host_and_a_port_only():
+    with pytest.raises(ValueError):
+        CodingEnvironmentAdapterConfiguration(
+            adapter="openshell",
+            config={
+                **_OPENSHELL,
+                "blocked": [{"host": "localhost", "binaries": ["/usr/bin/curl"]}],
+            },
         )

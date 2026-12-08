@@ -26,6 +26,9 @@ from naas_abi_core.services.activity_log.ActivityLogService import (
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSqliteAdapter import (
     ActivityLogSqliteAdapter,
 )
+from naas_abi_core.services.agent_session.access_requests import (
+    AccessRequestService as access_request_service,
+)
 from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
     APPROVED,
     CLOSED,
@@ -462,6 +465,161 @@ def test_an_address_is_refused(world):
     request = world.ask(session, "10.0.0.7", port=5432, protocol="tcp")
     assert request.state == REFUSED
     assert "Not a host name" in request.reason
+
+
+# -- the host that the sandbox runs on --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "host", ["host.openshell.internal", "host.docker.internal", "localhost"]
+)
+def test_a_request_for_the_host_is_refused_at_once(world, host):
+    """With the supervisor on the host's network, these names are the host's
+    loopback (its databases, its API): no one is asked."""
+    session = world.session("w1.a")
+    request = world.ask(
+        session, host, port=5432, protocol="tcp", binary="/usr/bin/curl"
+    )
+    assert request.state == REFUSED
+    assert "reaches the host that the sandbox runs on" in request.reason
+    assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+    assert world.events(session, EventKind.ACCESS_REQUEST) == []
+    assert world.inbox.history == []
+
+
+def _pending_for_the_host(world, monkeypatch, session):
+    """A request for the host that is pending: asked before the floor
+    refused the host."""
+    monkeypatch.setattr(access_request_service, "host_refusal", lambda host: None)
+    request = world.ask(
+        session,
+        "host.openshell.internal",
+        port=5432,
+        protocol="tcp",
+        binary="/usr/bin/curl",
+    )
+    monkeypatch.undo()
+    assert request.state == PENDING
+    return request
+
+
+@pytest.mark.parametrize("scope", ["sandbox", "workspace", "project"])
+def test_an_approval_for_the_host_is_refused_at_each_scope(world, monkeypatch, scope):
+    session = world.session("p1.a", Placement("org-1", "ws-1", "p-1"))
+    request = _pending_for_the_host(world, monkeypatch, session)
+    with (
+        world.call(world.admin),
+        pytest.raises(
+            InvalidContentError, match="reaches the host that the sandbox runs on"
+        ),
+    ):
+        world.service.answer_access(session.id, request.id, approve=True, scope=scope)
+    assert world.requests.get(request.id).state == PENDING
+    assert world.writer.answers == []
+    assert grant_hosts(world, "p1.a") == set()
+    assert "host.openshell.internal" not in hosts(world, "p1.a")
+    for container in (world.org, world.ws_1, world.project):
+        held = world.policies.get(container)
+        assert held is None or not held.allowed
+    # A rejection still works.
+    with world.call(world.admin):
+        world.service.answer_access(session.id, request.id, approve=False)
+    assert world.requests.get(request.id).state == REJECTED
+
+
+def test_a_save_that_allows_the_host_is_refused(world):
+    with (
+        world.call(world.admin),
+        pytest.raises(
+            InvalidContentError, match="reaches the host that the sandbox runs on"
+        ),
+    ):
+        world.service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="",
+                allowed=(
+                    AllowedHost(
+                        "host.openshell.internal",
+                        port=5432,
+                        binaries=("/usr/bin/curl",),
+                        protocol="tcp",
+                        access="full",
+                    ),
+                ),
+            )
+        )
+    assert world.policies.get(world.ws_1) is None
+
+
+def test_an_entry_for_the_host_stored_before_never_reaches_a_sandbox(world):
+    """Stored before ABI refused it: the sandbox does not get it, the
+    effective policy says why, and a save of other changes keeps it."""
+    stored = AllowedHost(
+        "host.openshell.internal",
+        port=5432,
+        binaries=("/usr/bin/curl",),
+        protocol="tcp",
+        access="full",
+    )
+    world.save(world.ws_1, SandboxPolicyDocument(container="", allowed=(stored,)))
+    session = world.session("w1.a")
+    world.service.policy_ops.apply_one(world.writer.sandbox(session.environment_id))
+    assert "host.openshell.internal" not in hosts(world, "w1.a")
+    with world.call(world.admin):
+        effective = world.service.effective_sandbox_policy()
+        assert [(i.rule.host, i.reason) for i in effective.policy.inactive] == [
+            ("host.openshell.internal", "host")
+        ]
+        world.service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="", allowed=(stored, AllowedHost("api.example.com"))
+            )
+        )
+    assert "api.example.com" in hosts(world, "w1.a")
+    assert "host.openshell.internal" not in hosts(world, "w1.a")
+
+
+def test_the_organisation_blocks_the_host_by_name(world):
+    """The organisation may block it (a block is a pattern): its workspaces
+    keep their other entries."""
+    world.save(
+        world.org,
+        SandboxPolicyDocument(
+            container="", blocked=(HostPattern("host.openshell.internal"),)
+        ),
+    )
+    with world.call(world.admin):
+        world.service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="", allowed=(AllowedHost("api.example.com"),)
+            )
+        )
+    session = world.session("w1.a")
+    world.service.policy_ops.apply_one(world.writer.sandbox(session.environment_id))
+    assert "api.example.com" in hosts(world, "w1.a")
+
+
+def test_a_request_for_a_host_the_platform_blocks_is_refused(world, monkeypatch):
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        PolicyBase,
+    )
+
+    monkeypatch.setattr(
+        world.writer, "_base", PolicyBase(blocked=(HostPattern("*.internal.test"),))
+    )
+    session = world.session("w1.a")
+    request = world.ask(session, "db.internal.test", port=5432, protocol="tcp")
+    assert request.state == REFUSED
+    assert request.reason == "Blocked by the platform (*.internal.test)"
+    with (
+        world.call(world.admin),
+        pytest.raises(InvalidContentError, match="blocked by the platform"),
+    ):
+        world.service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="", allowed=(AllowedHost("db.internal.test", port=5432),)
+            )
+        )
 
 
 # -- approvals --------------------------------------------------------------------------
