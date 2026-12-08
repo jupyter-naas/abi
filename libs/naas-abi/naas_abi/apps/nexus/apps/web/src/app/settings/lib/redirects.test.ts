@@ -36,7 +36,8 @@ describe('old table pages', () => {
       '/settings/system/orchestrations',
       '/settings/system/bus',
       '/settings/system/traces',
-      '/settings/activity/events',
+      '/settings/activity',
+      '/settings/activity/log',
       '/settings/resources/models',
       '/settings/data/documents',
       '/settings/access',
@@ -75,7 +76,8 @@ describe('old System links', () => {
     expect(platformSettingsRedirect('/settings/system/traffic')).toBe('/settings/system/traces?view=live');
     // Traces is a System page again: nothing to redirect.
     expect(platformSettingsRedirect('/settings/system/traces/', '?trace=abc')).toBeNull();
-    expect(platformSettingsRedirect('/settings/system/events')).toBe('/settings/activity/events');
+    expect(platformSettingsRedirect('/settings/system/events')).toBe('/settings/activity');
+    expect(platformSettingsRedirect('/settings/system/events', '?view=types')).toBe('/settings/activity?view=types');
     expect(platformSettingsRedirect('/settings/system/nats')).toBeNull();
   });
 
@@ -91,9 +93,24 @@ describe('old System links', () => {
     expect(platformSettingsRedirect('/workspace/ws-1/admin/system', '?tab=traffic')).toBe(
       '/settings/system/traces?view=live'
     );
-    // The rest of Activity stays where it is.
-    expect(platformSettingsRedirect('/settings/activity/events')).toBeNull();
+    // The Activity page and the Activity log stay where they are.
+    expect(platformSettingsRedirect('/settings/activity')).toBeNull();
     expect(platformSettingsRedirect('/settings/activity/log')).toBeNull();
+  });
+
+  it('send Events and the Event store to the one Activity page, their query kept (#1871)', () => {
+    expect(platformSettingsRedirect('/settings/activity/events')).toBe('/settings/activity');
+    expect(platformSettingsRedirect('/settings/activity/events/', '?view=events&type=t&event=e1')).toBe(
+      '/settings/activity?view=events&type=t&event=e1'
+    );
+    expect(platformSettingsRedirect('/settings/activity/event-store')).toBe('/settings/activity?view=types');
+    expect(platformSettingsRedirect('/settings/activity/event-store', '?q=bus')).toBe(
+      '/settings/activity?q=bus&view=types'
+    );
+    // A stored event the Event store opened opens in Events.
+    expect(platformSettingsRedirect('/settings/activity/event-store', '?in=types&item=e1')).toBe(
+      '/settings/activity?view=events&event=e1'
+    );
   });
 
   it('send Jobs, renamed, to Orchestrations with its query', () => {
@@ -143,10 +160,10 @@ describe('old System links', () => {
     expect(isPlatformSettingsPath('/settings/console')).toBe(false);
   });
 
-  it('send Events to Activity › Events', () => {
-    expect(platformSettingsRedirect('/workspace/ws-1/admin/events')).toBe('/settings/activity/events');
+  it('send Events to Activity', () => {
+    expect(platformSettingsRedirect('/workspace/ws-1/admin/events')).toBe('/settings/activity');
     expect(platformSettingsRedirect('/org/acme/workspace/ws-1/admin/events')).toBe(
-      '/settings/activity/events'
+      '/settings/activity'
     );
   });
 
@@ -205,6 +222,7 @@ describe('isPlatformSettingsPath', () => {
     expect(isPlatformSettingsPath('/settings')).toBe(true);
     expect(isPlatformSettingsPath('/settings/tables/users')).toBe(true);
     expect(isPlatformSettingsPath('/settings/system/events')).toBe(true);
+    expect(isPlatformSettingsPath('/settings/activity')).toBe(true);
     expect(isPlatformSettingsPath('/settings/activity/events')).toBe(true);
     expect(isPlatformSettingsPath('/settings/resources/models')).toBe(true);
     expect(isPlatformSettingsPath('/settings/data')).toBe(true);

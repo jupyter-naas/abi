@@ -1,0 +1,73 @@
+/**
+ * The Activity page's one data client: the event log's frame figures, its events and its
+ * types. A page passes it (`api`) or the page makes the one of its `scope`; tests pass a fake.
+ */
+import { authFetch } from '@/stores/auth';
+import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
+import { query, type Failure, type Fetch, type Result } from '@/app/settings/system/data/data-api';
+import type { ActivityScope, EventSummary, EventTypeRow } from './activity-types';
+
+export const EVENTS_API = '/api/admin/events';
+/** Events read per page of the Events tab. */
+export const EVENTS_PAGE = 100;
+
+export interface EventsQuery {
+  type?: string;
+  q?: string;
+  since?: string;
+  until?: string;
+  /** Only events older than this seq (the next page). */
+  beforeSeq?: number | null;
+  limit?: number;
+}
+
+export interface ActivityApi {
+  summary(frame: { since: string; until: string; type?: string }): Promise<Result<EventSummary>>;
+  /** Newest first. */
+  events(q: EventsQuery): Promise<Result<PlatformEvent[]>>;
+  types(): Promise<Result<EventTypeRow[]>>;
+}
+
+async function call<T>(fetcher: Fetch, path: string): Promise<Result<T>> {
+  let res: Response;
+  try {
+    res = await fetcher(`${EVENTS_API}${path}`);
+  } catch (error) {
+    return { ok: false, status: 0, reason: error instanceof Error ? error.message : String(error) };
+  }
+  let body: unknown = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  if (res.ok) return { ok: true, data: body as T };
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  const failure: Failure = { ok: false, status: res.status, reason: res.statusText || `HTTP ${res.status}` };
+  if (typeof detail === 'string') failure.reason = detail;
+  return failure;
+}
+
+/** The query of an events read: the API's parameter names, empty ones left out. */
+export function eventsPath(q: EventsQuery): string {
+  return `/recent${query({
+    limit: q.limit ?? EVENTS_PAGE,
+    event_class: q.type || null,
+    q: q.q || null,
+    since: q.since ?? null,
+    until: q.until ?? null,
+    before_seq: q.beforeSeq ?? null,
+  })}`;
+}
+
+export function createActivityApi(_scope: ActivityScope = 'platform', fetcher: Fetch = authFetch): ActivityApi {
+  return {
+    summary: ({ since, until, type }) => call(fetcher, `/summary${query({ since, until, event_class: type || null })}`),
+    events: async (q) => {
+      const read = await call<PlatformEvent[]>(fetcher, eventsPath(q));
+      // The API answers oldest first.
+      return read.ok ? { ok: true, data: Array.isArray(read.data) ? [...read.data].reverse() : [] } : read;
+    },
+    types: () => call(fetcher, '/types'),
+  };
+}

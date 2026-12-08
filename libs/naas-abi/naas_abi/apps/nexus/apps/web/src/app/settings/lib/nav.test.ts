@@ -88,8 +88,7 @@ describe('platformSettingsGroups', () => {
       ['Diagrams', '/settings/system/diagrams'],
     ]);
     expect(items('Activity')).toEqual([
-      ['Events', '/settings/activity/events'],
-      ['Event store', '/settings/activity/event-store'],
+      ['Activity', '/settings/activity'],
       ['Activity log', '/settings/activity/log'],
     ]);
     expect(items('Resources')).toEqual([
@@ -155,8 +154,8 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    // 43: Live traffic became the Live mode of Traces (#1872).
-    expect(ids(platformAdmin)).toHaveLength(43);
+    // 42: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871).
+    expect(ids(platformAdmin)).toHaveLength(42);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -254,7 +253,9 @@ describe('parsePlatformSettingsRoute', () => {
   it('parses System, Activity and service pages, the Access pages and a person under Users', () => {
     expect(parsePlatformSettingsRoute('/settings/system').item?.id).toBe('system-overview');
     expect(parsePlatformSettingsRoute('/settings/system/orchestrations').item?.id).toBe('system-orchestrations');
-    expect(parsePlatformSettingsRoute('/settings/activity/events').item?.id).toBe('system-events');
+    expect(parsePlatformSettingsRoute('/settings/activity').item?.id).toBe('system-events');
+    // The Activity log is its own page, not the Activity page it sits under.
+    expect(parsePlatformSettingsRoute('/settings/activity/log').item?.id).toBe('service-activity_log');
     expect(parsePlatformSettingsRoute('/settings/system/bus').item?.id).toBe('service-bus');
     expect(parsePlatformSettingsRoute('/settings/resources/models').item?.id).toBe('service-model_registry');
     expect(parsePlatformSettingsRoute('/settings/data/documents').item?.id).toBe('service-document');

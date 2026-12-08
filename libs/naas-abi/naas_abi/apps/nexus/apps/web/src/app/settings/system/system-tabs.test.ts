@@ -29,11 +29,12 @@ describe('system views', () => {
     expect(isSystemView('nats')).toBe(true);
   });
 
-  it('gives System views a path under /settings/system, Activity views under /settings/activity', () => {
+  it('gives System views a path under /settings/system, and Activity /settings/activity', () => {
     expect(systemViewPath('overview')).toBe('/settings/system');
     expect(systemViewPath('nats')).toBe('/settings/system/nats');
     expect(systemViewPath('traces')).toBe('/settings/system/traces');
-    expect(systemViewPath('events')).toBe('/settings/activity/events');
+    expect(systemViewPath('events')).toBe('/settings/activity');
+    expect(SYSTEM_VIEWS.find((v) => v.id === 'events')?.label).toBe('Activity');
     expect(systemTracePath('a b')).toBe('/settings/system/traces?trace=a%20b');
   });
 

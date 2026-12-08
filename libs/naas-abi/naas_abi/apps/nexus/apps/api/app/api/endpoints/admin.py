@@ -208,18 +208,9 @@ async def admin_ping(_: User = Depends(require_superadmin)) -> dict[str, bool]:
     return {"ok": True}
 
 
-@router.get("/events/types")
-async def admin_events_types(
-    _: User = Depends(require_superadmin),
-) -> list[dict[str, str]]:
-    """List every known LogProcess event type (URI + short label).
-
-    Backs the admin events filter dropdown so the user can filter by any
-    registered event type — not just the ones that happen to be in the most
-    recent page. Types come from the in-process LogProcess subclass registry
-    (the same one EventCodec uses to deserialize), so it reflects every event
-    class loaded by the engine.
-    """
+def _registered_event_types() -> dict[str, str]:
+    """Every LogProcess subclass loaded by the engine, by type IRI, with its label (the
+    registry EventCodec deserializes with). Empty when the event ontology cannot load."""
     try:
         from naas_abi_core.services.event.EventService import _build_subclass_index
         from naas_abi_core.services.event.ontologies.modules.EventOntology import (
@@ -227,18 +218,124 @@ async def admin_events_types(
         )
     except Exception:
         logger.exception("admin events types: import failed")
-        return []
+        return {}
 
-    index = _build_subclass_index()
-    out: list[dict[str, str]] = []
-    for uri, cls in index.items():
+    out: dict[str, str] = {}
+    for uri, cls in _build_subclass_index().items():
         if cls is LogProcess:
             # The abstract base never appears as a stored event type.
             continue
-        label = getattr(cls, "_name", None) or uri.rstrip("/").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
-        out.append({"uri": uri, "label": str(label)})
-    out.sort(key=lambda t: t["label"].lower())
+        out[uri] = str(
+            getattr(cls, "_name", None) or uri.rstrip("/").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
+        )
     return out
+
+
+def _event_service() -> Any | None:
+    """The engine's event service, or None when the engine or its event log is not there."""
+    try:
+        from naas_abi import ABIModule
+
+        engine = ABIModule.get_instance().engine
+    except Exception:
+        logger.exception("admin events: engine unavailable")
+        return None
+    if not engine.services.events_available():
+        return None
+    return engine.services.events
+
+
+@router.get("/events/types")
+async def admin_events_types(
+    _: User = Depends(require_superadmin),
+) -> list[dict[str, Any]]:
+    """Every event type: the registered LogProcess types and the types stored in the log, with
+    their service, how many are stored and when the last one was (``event_log.type_rows``).
+
+    Backs the Activity page's type filter and its Types tab, so a type can be picked even
+    with none stored yet. ``uri`` and ``label`` are as before; ``service``, ``count``,
+    ``last_at`` and ``registered`` are added. The counts are left at zero when the log
+    cannot be read.
+    """
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import type_rows
+
+    registered = _registered_event_types()
+    stored: list[Any] = []
+    event_service = _event_service()
+    if event_service is not None:
+        try:
+            stored = await asyncio.to_thread(event_service.event_types)
+        except Exception:
+            logger.exception("admin events types: stored types unreadable")
+    return type_rows(registered, stored)
+
+
+@router.get("/events/summary")
+async def admin_events_summary(
+    since: str | None = Query(
+        None, description="Start of the frame (ISO 8601). Default: 24 h before its end."
+    ),
+    until: str | None = Query(None, description="End of the frame (ISO 8601). Default: now."),
+    event_class: str | None = Query(None, description="Only events of this type IRI."),
+    _: User = Depends(require_superadmin),
+) -> dict[str, Any]:
+    """The frame's figures for the Activity page's Overview (``event_log.summarize``): events,
+    actors and errors, the events per service along a timeline, the most active actors (with
+    their names when the identity graph knows them) and the types seen. Read from the stored
+    records, at most ``MAX_SUMMARY_EVENTS`` (``truncated`` then says the figures are partial).
+    """
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
+        InvalidFrameError,
+        frame_of,
+        summarize,
+    )
+
+    try:
+        frame = frame_of(since, until)
+    except InvalidFrameError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    event_service = _event_service()
+    if event_service is None:
+        return summarize([], frame)
+
+    def read() -> dict[str, Any]:
+        with event_service.query_stored_stream(
+            event_type=event_class or None,
+            since_timestamp=frame.since_iso,
+            until_timestamp=frame.until_iso,
+        ) as rows:
+            return summarize(rows, frame)
+
+    try:
+        summary = await asyncio.to_thread(read)
+    except Exception as exc:
+        logger.exception("admin events summary: query failed")
+        raise HTTPException(status_code=503, detail="The event log cannot be read") from exc
+    await _name_actors(summary["top_actors"])
+    return summary
+
+
+async def _name_actors(actors: list[dict[str, Any]]) -> None:
+    """Add ``name`` to each actor the identity graph knows. Best effort, as for events."""
+    if not actors:
+        return
+    try:
+        from naas_abi import ABIModule
+        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.resolver import (
+            IdentityResolver,
+        )
+
+        triple_store = ABIModule.get_instance().engine.services.triple_store
+        resolver = IdentityResolver(query=triple_store.query)
+        identities = await asyncio.to_thread(resolver.resolve, [a["actor"] for a in actors])
+    except Exception:
+        logger.exception("admin events summary: actor names unresolved")
+        return
+    for actor in actors:
+        user = identities.users.get(actor["actor"])
+        if user is not None and user.name:
+            actor["name"] = user.name
 
 
 @router.get("/events/recent")
@@ -259,6 +356,8 @@ async def admin_events_recent(
         ge=1,
         description="Return only events older than this seq, for 'load older' paging.",
     ),
+    since: str | None = Query(None, description="Only events at or after this time (ISO 8601)."),
+    until: str | None = Query(None, description="Only events at or before this time (ISO 8601)."),
     _: User = Depends(require_superadmin),
 ) -> list[dict[str, Any]]:
     """Return the most recent ``limit`` LogProcess events matching the filters.
@@ -302,12 +401,29 @@ async def admin_events_recent(
     # before_seq - 1.
     until_seq = (before_seq - 1) if before_seq else None
 
+    # The frame's bounds, as the log stores its timestamps (UTC ISO 8601).
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
+        InvalidFrameError,
+        frame_of,
+    )
+
+    since_timestamp = until_timestamp = None
+    if since or until:
+        try:
+            frame = frame_of(since, until)
+        except InvalidFrameError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        since_timestamp = frame.since_iso if since else None
+        until_timestamp = frame.until_iso if until else None
+
     try:
         # newest_first=True + limit → the last N matching events; reversed below
         # to the oldest-first contract the frontend expects.
         events = event_service.query(
             event_class=resolved_class,
             until_seq=until_seq,
+            since_timestamp=since_timestamp,
+            until_timestamp=until_timestamp,
             search=q,
             newest_first=True,
             limit=limit,
