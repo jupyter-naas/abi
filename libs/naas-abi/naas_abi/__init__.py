@@ -13,6 +13,7 @@ from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 from naas_abi_core.services.email.EmailService import EmailService
 from naas_abi_core.services.event.EventService import EventService
+from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
@@ -652,6 +653,8 @@ class ABIModule(BaseModule):
             DatasetService,
             VectorStoreService,
             BusService,
+            # Nexus's limits shared by its API processes (coordination, #1795).
+            KeyValueService,
             CacheService,
             EmailService,
             ActivityLogService,
