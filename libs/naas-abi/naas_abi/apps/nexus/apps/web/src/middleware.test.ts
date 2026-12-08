@@ -120,7 +120,7 @@ describe('middleware auth redirects', () => {
       requestFor('/workspace/ws-1/admin/system?tab=traces&trace=abc', cookies),
     );
     expect(traces.headers.get('location')).toBe(
-      'https://nexus.example.com/settings/activity/traces?trace=abc',
+      'https://nexus.example.com/settings/system/traces?trace=abc',
     );
     const access = middleware(requestFor('/org/acme/workspace/ws-1/admin/system?tab=access', cookies));
     expect(access.headers.get('location')).toBe('https://nexus.example.com/settings/access');

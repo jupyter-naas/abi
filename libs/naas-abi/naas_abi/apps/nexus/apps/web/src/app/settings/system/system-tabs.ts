@@ -1,6 +1,8 @@
 /**
  * The pages of the System app: the System group of the Platform Settings sidebar at
  * `/settings/system[/<view>]`, and the Activity group at `/settings/activity/<view>`.
+ * Traces (how it ran) is a System page, with a Search and a Live mode (`?view=`); Live
+ * replaces the Live traffic page (#1872).
  * No React here: src/middleware.ts imports it.
  */
 import { PLATFORM_ACCESS_PATH } from '@/components/access/access-paths';
@@ -13,7 +15,6 @@ export type SystemView =
   | 'agents'
   | 'modules'
   | 'nats'
-  | 'traffic'
   | 'traces'
   | 'events';
 
@@ -31,13 +32,25 @@ export const SYSTEM_VIEWS: { id: SystemView; label: string; description: string 
   { id: 'agents', label: 'Agents', description: 'Agents of the engine and of remote modules' },
   { id: 'orchestrations', label: 'Orchestrations', description: 'Jobs and workflows of the modules: their schedules, runs and failures' },
   { id: 'nats', label: 'NATS', description: 'The broker, its connections and JetStream' },
-  { id: 'traffic', label: 'Live traffic', description: 'Calls between services as they happen' },
-  { id: 'traces', label: 'Traces', description: 'Search traces and read their spans' },
+  { id: 'traces', label: 'Traces', description: 'Search traces and read their spans, or follow calls live' },
   { id: 'events', label: 'Events', description: 'Recent platform activity, as BFO processes' },
 ];
 
-/** The views of the Activity group: what happened, rather than what runs. */
-export const ACTIVITY_VIEWS: readonly SystemView[] = ['traffic', 'traces', 'events'];
+/** The views of the Activity group: what happened, rather than what runs or how it ran. */
+export const ACTIVITY_VIEWS: readonly SystemView[] = ['events'];
+
+/** The modes of the Traces page, in `?view=`: Search (the default, no parameter) and Live. */
+export type TracesMode = 'search' | 'live';
+
+export const TRACES_MODES: { id: TracesMode; label: string }[] = [
+  { id: 'search', label: 'Search' },
+  { id: 'live', label: 'Live' },
+];
+
+/** The mode a `?view=` value names; anything else is Search. */
+export function tracesModeOf(value: string | null | undefined): TracesMode {
+  return value === 'live' ? 'live' : 'search';
+}
 
 export function isSystemView(value: string | null | undefined): value is SystemView {
   return SYSTEM_VIEWS.some((view) => view.id === value);
@@ -59,9 +72,27 @@ export function systemViewPath(view: SystemView): string {
   return `${ACTIVITY_VIEWS.includes(view) ? ACTIVITY_PATH : SYSTEM_PATH}/${view}`;
 }
 
-/** A trace in the Traces page. */
+/** A trace in the Traces page (its Search mode). */
 export function systemTracePath(traceId: string): string {
   return `${systemViewPath('traces')}?trace=${encodeURIComponent(traceId)}`;
+}
+
+/** The Traces page in one mode: Search with no parameter, Live as `?view=live`. */
+export function systemTracesPath(mode: TracesMode = 'search'): string {
+  const path = systemViewPath('traces');
+  return mode === 'live' ? `${path}?view=live` : path;
+}
+
+/**
+ * Where a link to the Activity group's old Live traffic or Traces page goes: the Traces
+ * page under System, its query kept (`trace`, `span`, the filters). Live traffic opens
+ * Live, unless the link names a mode already.
+ */
+export function movedTracesPath(old: 'traffic' | 'traces', params: URLSearchParams): string {
+  const rest = new URLSearchParams(params);
+  if (old === 'traffic' && !rest.has('view')) rest.set('view', 'live');
+  const query = rest.toString();
+  return query ? `${systemViewPath('traces')}?${query}` : systemViewPath('traces');
 }
 
 /**
@@ -87,8 +118,18 @@ export function legacySystemTabPath(params: URLSearchParams): string {
   const tab = rest.get('tab');
   rest.delete('tab');
   if (tab === 'data') return legacyDataPath(rest);
+  if (tab === 'traffic') return movedTracesPath('traffic', rest);
   const view = systemViewOf(tab);
   const path = tab === 'access' ? PLATFORM_ACCESS_PATH : systemViewPath(view && view !== 'events' ? view : 'overview');
   const query = rest.toString();
   return query ? `${path}?${query}` : path;
+}
+
+/** A page's `searchParams` (Next.js) as `URLSearchParams`, repeated keys kept. */
+export function searchParamsQuery(search: Record<string, string | string[] | undefined>): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(search)) {
+    for (const one of Array.isArray(value) ? value : value === undefined ? [] : [value]) params.append(key, one);
+  }
+  return params;
 }

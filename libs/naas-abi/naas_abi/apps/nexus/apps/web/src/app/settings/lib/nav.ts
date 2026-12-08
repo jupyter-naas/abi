@@ -30,7 +30,6 @@ import {
   PackageCheck,
   Palette,
   Radar,
-  Radio,
   ScrollText,
   Server,
   Database,
@@ -108,7 +107,6 @@ const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   agents: Bot,
   modules: Blocks,
   nats: Cable,
-  traffic: Radio,
   traces: Waypoints,
   events: Activity,
 };
@@ -326,6 +324,8 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       systemItem('orchestrations'),
       systemItem('nats'),
       serviceItem('bus'),
+      // How it ran: every call end to end, searched or live (#1872).
+      systemItem('traces'),
       LAYERS_ITEM,
       DIAGRAMS_ITEM,
     ],
@@ -333,8 +333,6 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
   {
     label: 'Activity',
     items: [
-      systemItem('traffic'),
-      systemItem('traces'),
       systemItem('events'),
       serviceItem('event'),
       serviceItem('activity_log'),

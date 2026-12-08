@@ -4,8 +4,12 @@ import {
   isSystemView,
   legacyDataPath,
   legacySystemTabPath,
+  movedTracesPath,
+  searchParamsQuery,
   systemTracePath,
+  systemTracesPath,
   systemViewPath,
+  tracesModeOf,
 } from './system-tabs';
 
 describe('system views', () => {
@@ -17,7 +21,6 @@ describe('system views', () => {
       'agents',
       'orchestrations',
       'nats',
-      'traffic',
       'traces',
       'events',
     ]);
@@ -29,9 +32,29 @@ describe('system views', () => {
   it('gives System views a path under /settings/system, Activity views under /settings/activity', () => {
     expect(systemViewPath('overview')).toBe('/settings/system');
     expect(systemViewPath('nats')).toBe('/settings/system/nats');
-    expect(systemViewPath('traffic')).toBe('/settings/activity/traffic');
+    expect(systemViewPath('traces')).toBe('/settings/system/traces');
     expect(systemViewPath('events')).toBe('/settings/activity/events');
-    expect(systemTracePath('a b')).toBe('/settings/activity/traces?trace=a%20b');
+    expect(systemTracePath('a b')).toBe('/settings/system/traces?trace=a%20b');
+  });
+
+  it('opens Traces in Search by default and in Live with ?view=live', () => {
+    expect(systemTracesPath()).toBe('/settings/system/traces');
+    expect(systemTracesPath('search')).toBe('/settings/system/traces');
+    expect(systemTracesPath('live')).toBe('/settings/system/traces?view=live');
+    expect(tracesModeOf('live')).toBe('live');
+    expect(tracesModeOf('search')).toBe('search');
+    expect(tracesModeOf(null)).toBe('search');
+    expect(tracesModeOf('nope')).toBe('search');
+  });
+
+  it('sends the old Live traffic and Traces pages to Traces under System, their query kept', () => {
+    const go = (old: 'traffic' | 'traces', query: string) => movedTracesPath(old, new URLSearchParams(query));
+    expect(go('traces', '')).toBe('/settings/system/traces');
+    expect(go('traces', 'trace=abc&span=d')).toBe('/settings/system/traces?trace=abc&span=d');
+    expect(go('traces', 'service=ops&lookback=24h')).toBe('/settings/system/traces?service=ops&lookback=24h');
+    expect(go('traffic', '')).toBe('/settings/system/traces?view=live');
+    // A link that already names a mode keeps it.
+    expect(go('traffic', 'view=search')).toBe('/settings/system/traces?view=search');
   });
 
   it('sends a link to the old Data tab to the service page, the place in it kept', () => {
@@ -49,8 +72,18 @@ describe('system views', () => {
     expect(go('tab=jobs&run=ops.billing%2Fsync%3A4')).toBe(
       '/settings/system/orchestrations?run=ops.billing%2Fsync%3A4'
     );
-    expect(go('tab=traces&trace=abc&span=d')).toBe('/settings/activity/traces?trace=abc&span=d');
+    expect(go('tab=traces&trace=abc&span=d')).toBe('/settings/system/traces?trace=abc&span=d');
+    expect(go('tab=traffic')).toBe('/settings/system/traces?view=live');
     expect(go('tab=access')).toBe('/settings/access');
     expect(go('tab=data&service=cache')).toBe('/settings/data/cache');
+  });
+});
+
+describe('searchParamsQuery', () => {
+  it('keeps every value, repeated keys included, and drops undefined ones', () => {
+    expect(searchParamsQuery({ trace: 'abc', tag: ['a', 'b'], none: undefined }).toString()).toBe(
+      'trace=abc&tag=a&tag=b'
+    );
+    expect(searchParamsQuery({}).toString()).toBe('');
   });
 });

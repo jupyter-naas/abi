@@ -35,7 +35,8 @@ describe('old table pages', () => {
       '/settings/system',
       '/settings/system/orchestrations',
       '/settings/system/bus',
-      '/settings/activity/traces',
+      '/settings/system/traces',
+      '/settings/activity/events',
       '/settings/resources/models',
       '/settings/data/documents',
       '/settings/access',
@@ -60,23 +61,39 @@ describe('old System links', () => {
     );
     expect(
       platformSettingsRedirect('/workspace/ws-1/admin/system', '?tab=traces&trace=abc&span=d')
-    ).toBe('/settings/activity/traces?trace=abc&span=d');
+    ).toBe('/settings/system/traces?trace=abc&span=d');
     expect(
       platformSettingsRedirect('/org/acme/workspace/ws-1/admin/system', '?tab=data&service=cache')
     ).toBe('/settings/data/cache');
   });
 
-  it('send the Data page to the service page, and Live traffic, Traces and Events to Activity', () => {
+  it("send the Data page to the service page, Live traffic to Traces' Live mode and Events to Activity", () => {
     expect(platformSettingsRedirect('/settings/system/data')).toBe('/settings/data/knowledge-graph');
     expect(platformSettingsRedirect('/settings/system/data', '?service=email&item=m-1')).toBe(
       '/settings/resources/email?item=m-1'
     );
-    expect(platformSettingsRedirect('/settings/system/traffic')).toBe('/settings/activity/traffic');
-    expect(platformSettingsRedirect('/settings/system/traces/', '?trace=abc')).toBe(
-      '/settings/activity/traces?trace=abc'
-    );
+    expect(platformSettingsRedirect('/settings/system/traffic')).toBe('/settings/system/traces?view=live');
+    // Traces is a System page again: nothing to redirect.
+    expect(platformSettingsRedirect('/settings/system/traces/', '?trace=abc')).toBeNull();
     expect(platformSettingsRedirect('/settings/system/events')).toBe('/settings/activity/events');
     expect(platformSettingsRedirect('/settings/system/nats')).toBeNull();
+  });
+
+  it('send Live traffic and Traces of the Activity group to Traces under System, their query kept', () => {
+    expect(platformSettingsRedirect('/settings/activity/traces')).toBe('/settings/system/traces');
+    expect(platformSettingsRedirect('/settings/activity/traces', '?trace=abc&span=d')).toBe(
+      '/settings/system/traces?trace=abc&span=d'
+    );
+    expect(platformSettingsRedirect('/settings/activity/traces/', '?service=ops&errors=true')).toBe(
+      '/settings/system/traces?service=ops&errors=true'
+    );
+    expect(platformSettingsRedirect('/settings/activity/traffic')).toBe('/settings/system/traces?view=live');
+    expect(platformSettingsRedirect('/workspace/ws-1/admin/system', '?tab=traffic')).toBe(
+      '/settings/system/traces?view=live'
+    );
+    // The rest of Activity stays where it is.
+    expect(platformSettingsRedirect('/settings/activity/events')).toBeNull();
+    expect(platformSettingsRedirect('/settings/activity/log')).toBeNull();
   });
 
   it('send Jobs, renamed, to Orchestrations with its query', () => {

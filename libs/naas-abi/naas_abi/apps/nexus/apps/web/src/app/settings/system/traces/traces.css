@@ -835,3 +835,40 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The Traces page (#1872): the header and the Search · Live tabs, then the mode's pane. */
+.traces-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.traces-page-head {
+  flex-shrink: 0;
+  padding: var(--space-6) var(--space-6) 0;
+}
+
+.traces-page-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  color: var(--color-primary, currentColor);
+  background: var(--color-primary-subtle, transparent);
+}
+
+.traces-page-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.traces-page-live {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
