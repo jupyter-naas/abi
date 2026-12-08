@@ -58,4 +58,20 @@ describe('Platform › Access › Features, the platform picked', () => {
     expect(box('sheets').checked).toBe(true);
     expect(mounted.host.querySelector('[data-platform-features-notice]')?.textContent).toBe('1 feature offered.');
   });
+
+  it('edits what a new organization starts offering, new organizations picked', async () => {
+    const outside = { ...row('sheets', 'Sheets', 'nobody'), offered: false } as FeatureRow;
+    const save = vi.fn(async () => state([row('chat', 'Chat', 'nobody'), outside]));
+    const api = { read: vi.fn(async () => state([row('chat', 'Chat', 'everyone'), outside])), save } as unknown as FeatureAccessApi;
+    mounted = await mount(PlatformFeatures, { api, target: 'new-organizations' });
+    await mounted.flush();
+    expect(api.read).toHaveBeenCalledWith('new-organizations');
+    expect(mounted.host.textContent).toContain('copied once when it is made');
+    expect(mounted.host.querySelector('[data-feature="sheets"]')?.textContent).toContain(
+      'The platform does not offer it'
+    );
+    await mounted.click(mounted.host.querySelector('[data-offered="chat"]'));
+    await mounted.flush();
+    expect(save).toHaveBeenCalledWith('new-organizations', [{ feature: 'chat', choice: 'nobody', principals: [] }]);
+  });
 });
