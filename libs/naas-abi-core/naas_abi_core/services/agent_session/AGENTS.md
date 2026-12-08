@@ -635,6 +635,11 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   policies (OpenShell). Without it, the wiring logs a warning once
   (`sandbox policies are stored but not enforced`), a save stores the
   document and updates no sandbox, and the engine hosts no reconcile job.
+- **Limit (NATS mode).** The NATS wiring gives `agent_session` a NATS
+  client of the coding environment (`EngineNATSDependencies.build`), also
+  when the coding environment runs in the same engine. That client writes
+  no policy, so in NATS mode the writer has no backend and no reconcile job
+  is hosted, until `agent_session` gets the engine's own coding environment.
 
 **Audit** (the activity log, best effort: a failure to record never stops a
 save):
