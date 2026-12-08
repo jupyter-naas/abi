@@ -27,6 +27,7 @@ import { Loading } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { useBoard } from '@/components/work/use-board';
+import { useSearchText } from '@/components/work/use-search-text';
 import { useShortcuts } from '@/components/work/work-shortcuts';
 import { BoardSidePanel } from '@/components/work/task-panel/board-side-panel';
 import { rememberBoardOrder } from '@/lib/work/board-order';
@@ -152,11 +153,13 @@ export default function WorkBoardRoute() {
     [board.states, board.waiting, actionsOf],
   );
 
+  // The field keeps what is typed; the URL's `q` follows after a pause (`useSearchText`).
+  const [searchText, setSearchText] = useSearchText(query.q, (q) => navigate({ q }));
   const shown = useMemo(
-    () => filterTasks(tasks.values(), query, { me, workflowOf, factsOf }),
-    // The query's parts, not its object.
+    () => filterTasks(tasks.values(), { ...query, q: searchText }, { me, workflowOf, factsOf }),
+    // The query's parts, not its object; the search as typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tasks, me, workflowOf, factsOf, query.project, query.mine, query.needs, query.hideDone, query.archived, query.q],
+    [tasks, me, workflowOf, factsOf, query.project, query.mine, query.needs, query.hideDone, query.archived, searchText],
   );
   const columns = useMemo(
     () => boardColumns(shown, shownWorkflows(shown, projects, query.project, index, workflowOf), workflowOf),
@@ -365,7 +368,7 @@ export default function WorkBoardRoute() {
         else if (selected !== null) {
           setSelected(null);
           (document.activeElement as HTMLElement | null)?.blur?.();
-        } else if (query.q) navigate({ q: '' });
+        } else if (searchText) setSearchText('');
       },
     },
     query.view,
@@ -401,11 +404,11 @@ export default function WorkBoardRoute() {
           ref={searchBox}
           size="sm"
           className="work-board-search"
-          value={query.q}
-          onChange={(q) => navigate({ q })}
+          value={searchText}
+          onChange={setSearchText}
           placeholder="Search tasks (/)"
           onKeyDown={(event) => {
-            if (event.key === 'Escape' && !query.q) searchBox.current?.blur();
+            if (event.key === 'Escape' && !searchText) searchBox.current?.blur();
           }}
         />
         <Select
