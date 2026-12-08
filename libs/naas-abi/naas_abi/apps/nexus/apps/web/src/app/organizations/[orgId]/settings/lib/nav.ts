@@ -13,6 +13,8 @@ import {
   Boxes,
   SlidersHorizontal,
   Package,
+  DatabaseZap,
+  VectorSquare,
 } from 'lucide-react';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
@@ -27,8 +29,9 @@ export type OrgSettingsNavItem = {
    *  read the organization's analytics (`GET /api/organizations/{id}/analytics/access`
    *  answers `can_read`). */
   needs?: AccessSection | 'analytics';
-  /** The heading it sits under, after the organization's own pages. */
-  group?: 'Access';
+  /** The heading it sits under, after the organization's own pages: Access (what its workspaces
+   *  may offer), then Features (the detail of a feature: its namespaces, its collections). */
+  group?: 'Access' | 'Features';
   /** Kept for deep-link labels; omitted from the settings sidebar. */
   hidden?: boolean;
 };
@@ -50,6 +53,10 @@ export const orgSettingsNav: OrgSettingsNavItem[] = [
   { slug: 'features', label: 'Features', icon: SlidersHorizontal, adminOnly: true, group: 'Access' },
   { slug: 'core-services', label: 'Core Services', icon: ServerCog, adminOnly: true, group: 'Access' },
   { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
+  // "<O> offer"'s detail, as a workspace's Features group (#1912): read and edited by its owners
+  // and admins (the API also lets the platform's). Icons of their own: the stores' are taken.
+  { slug: 'datasets', label: 'Datasets', icon: DatabaseZap, adminOnly: true, group: 'Features' },
+  { slug: 'vectors', label: 'Vectors', icon: VectorSquare, adminOnly: true, group: 'Features' },
   { slug: 'domains', label: 'Domains', icon: Globe, adminOnly: true, hidden: true },
   { slug: 'servers', label: 'Servers', icon: Server, adminOnly: true, hidden: true },
   { slug: 'services', label: 'Services', icon: Boxes, adminOnly: true, hidden: true },
@@ -150,4 +157,13 @@ export function orgSettingsIndexPath(orgId: string): string {
 
 export function orgSettingsSectionPath(orgId: string, slug: string): string {
   return `/organizations/${orgId}/settings/${slug}`;
+}
+
+/** The features with a page in the organization's Features group, by key. */
+const ORG_FEATURE_PAGES: Readonly<Record<string, string>> = { datasets: 'datasets', vectors: 'vectors' };
+
+/** The page a row of the organization's Access › Features links to; null for a feature with none. */
+export function orgFeaturePage(orgId: string, key: string): string | null {
+  const slug = Object.hasOwn(ORG_FEATURE_PAGES, key) ? ORG_FEATURE_PAGES[key] : null;
+  return slug ? orgSettingsSectionPath(encodeURIComponent(orgId), slug) : null;
 }

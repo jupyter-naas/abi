@@ -63,10 +63,11 @@ export type OfferModule = {
   grantable: boolean;
 };
 
-/** The ceiling a page applies: the organization's for a workspace; none at organization level,
- *  where it is set (every module shows there, as every feature does). */
-export function ceilingFor(offer: Pick<OfferState, 'ceiling'> | null | undefined, organizationLevel: boolean): OfferCeiling {
-  return organizationLevel ? null : (offer?.ceiling ?? null);
+/** The ceiling a page applies: the level above's (the organization's offer for a workspace, the
+ *  platform's limit for an organization's own offer); none where the platform sets it
+ *  (`listsEveryItem`: every module shows there, as every feature does). */
+export function ceilingFor(offer: Pick<OfferState, 'ceiling'> | null | undefined, listsEvery: boolean): OfferCeiling {
+  return listsEvery ? null : (offer?.ceiling ?? null);
 }
 
 export type OfferCeiling = OfferState['ceiling'] | null;

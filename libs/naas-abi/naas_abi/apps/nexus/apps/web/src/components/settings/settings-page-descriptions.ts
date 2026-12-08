@@ -44,6 +44,8 @@ export const ORGANIZATION_PAGE_DESCRIPTIONS: Record<string, string> = {
   features: 'The Nexus features its workspaces may offer, and up to which level',
   'core-services': 'How far people go with each engine service, in every workspace',
   modules: 'What its workspaces may offer of each module',
+  datasets: 'The dataset namespaces it closes for its workspaces',
+  vectors: 'The vector collections it closes for its workspaces',
   domains: 'The email domains of the organization',
   servers: 'The servers of the organization',
   services: 'Platform services with a web UI',

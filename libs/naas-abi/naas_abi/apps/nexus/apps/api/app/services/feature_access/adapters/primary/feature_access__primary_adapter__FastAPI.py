@@ -11,7 +11,7 @@ matrix; the check is IAM's, inside the call.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -29,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     DEFAULT_ORGANIZATION,
     FeatureAccessService,
     OfferChange,
+    org_limit,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import PLATFORM, org_container
@@ -541,7 +542,12 @@ async def save_default_org_vectors(
     return await _call(service.set_vectors(user, DEFAULT_ORGANIZATION, body.changes))
 
 
-# -- Organization › Access: the same pages on "<O> access" ---------------------------------
+# -- An organization's offer: "<O> offer" (Organization settings), "<O> access" (Platform) --
+#
+# The same pages on two policies (ADR ``20261208_organization_offer_layer``): what an
+# organization offers its workspaces, "<O> offer", which its owners and admins edit at
+# ``/api/organizations/{id}/…``; and the platform's limit on it, "<O> access", which the
+# platform's admins edit at ``/api/platform/organizations/{id}/…``. IAM decides each write.
 
 org_router = APIRouter()
 
@@ -556,115 +562,121 @@ def _org(org_id: str) -> str:
     return org_container(org_id)
 
 
-@org_router.get("/{org_id}/feature-access", dependencies=[READ_ORG])
-async def read_org_feature_access(
-    org_id: str,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-    policy_id: str | None = PolicyParam,
-) -> dict[str, Any]:
-    """Each enabled feature in the policy edited: "<O> access" (what every workspace of the
-    organization may offer) by default, or another policy the organization owns."""
-    return await _call(service.read(user, _org(org_id), policy_id))
+def _limit(org_id: str) -> str:
+    return org_limit(org_container(org_id))
 
 
-@org_router.put("/{org_id}/feature-access", dependencies=[declares(action) for action in WRITES])
-async def save_org_feature_access(
-    org_id: str,
-    body: SaveBody,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-    policy_id: str | None = PolicyParam,
-) -> dict[str, Any]:
-    changes = [
-        FeatureChange(c.feature, c.choice, tuple(dict.fromkeys(c.principals))) for c in body.changes
-    ]
-    return await _call(service.save(user, _org(org_id), changes, policy_id))
+def _offer_routes(
+    router: APIRouter, prefix: str, target: Callable[[str], str], read: Any, name: str
+) -> None:
+    """Access › Features, Modules, Core Services (levels), and Features › Datasets and
+    Vectors, on the policy ``target`` names for the organization ``{org_id}``."""
+    writes = [declares(action) for action in WRITES]
+
+    @router.get(f"{prefix}/feature-access", dependencies=[read], name=f"read_{name}_features")
+    async def read_features(
+        org_id: str,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        """Each enabled feature in the policy edited (or another the organization owns)."""
+        return await _call(service.read(user, target(org_id), policy_id))
+
+    @router.put(f"{prefix}/feature-access", dependencies=writes, name=f"save_{name}_features")
+    async def save_features(
+        org_id: str,
+        body: SaveBody,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        changes = [
+            FeatureChange(c.feature, c.choice, tuple(dict.fromkeys(c.principals)))
+            for c in body.changes
+        ]
+        return await _call(service.save(user, target(org_id), changes, policy_id))
+
+    @router.get(f"{prefix}/offer", dependencies=[read], name=f"read_{name}_offer")
+    async def read_offer(
+        org_id: str,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        """The agents, apps, workflows and pipelines the policy edited allows, by module."""
+        return await _call(service.read_offer(user, target(org_id), policy_id))
+
+    @router.put(f"{prefix}/offer", dependencies=writes, name=f"save_{name}_offer")
+    async def save_offer(
+        org_id: str,
+        body: OfferBody,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        changes = [OfferChange(c.kind, c.module, c.name, c.offered) for c in body.changes]
+        return await _call(service.save_offer(user, target(org_id), changes, policy_id))
+
+    @router.get(f"{prefix}/offer/datasets", dependencies=[read], name=f"read_{name}_datasets")
+    async def read_datasets(
+        org_id: str,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+    ) -> dict[str, Any]:
+        """The dataset namespaces the policy closes for every workspace of the organization."""
+        return await _call(service.read_datasets(user, target(org_id)))
+
+    @router.put(f"{prefix}/offer/datasets", dependencies=writes, name=f"save_{name}_datasets")
+    async def save_datasets(
+        org_id: str,
+        body: DatasetsBody,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+    ) -> dict[str, Any]:
+        return await _call(service.set_datasets(user, target(org_id), body.changes))
+
+    @router.get(f"{prefix}/offer/vectors", dependencies=[read], name=f"read_{name}_vectors")
+    async def read_vectors(
+        org_id: str,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+    ) -> dict[str, Any]:
+        """The vector collections the policy closes for every workspace of the organization."""
+        return await _call(service.read_vectors(user, target(org_id)))
+
+    @router.put(f"{prefix}/offer/vectors", dependencies=writes, name=f"save_{name}_vectors")
+    async def save_vectors(
+        org_id: str,
+        body: VectorsBody,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+    ) -> dict[str, Any]:
+        return await _call(service.set_vectors(user, target(org_id), body.changes))
+
+    @router.get(f"{prefix}/access-levels", dependencies=[read], name=f"read_{name}_levels")
+    async def read_levels(
+        org_id: str,
+        kind: Literal["feature", "service"] = Query(default="feature"),
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        """Access levels in the policy edited: a cap for every workspace of the organization
+        (its Denies reach them all), in another policy what it grants."""
+        return await _call(service.read_levels(user, target(org_id), kind, policy_id))
+
+    @router.put(f"{prefix}/access-levels", dependencies=writes, name=f"save_{name}_levels")
+    async def save_levels(
+        org_id: str,
+        body: LevelsBody,
+        kind: Literal["feature", "service"] = Query(default="feature"),
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        return await _call(service.save_levels(user, target(org_id), kind, body.changes, policy_id))
 
 
-@org_router.get("/{org_id}/offer", dependencies=[READ_ORG])
-async def read_org_offer(
-    org_id: str,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-    policy_id: str | None = PolicyParam,
-) -> dict[str, Any]:
-    """The agents, apps, workflows and pipelines the policy edited allows, by module."""
-    return await _call(service.read_offer(user, _org(org_id), policy_id))
-
-
-@org_router.put("/{org_id}/offer", dependencies=[declares(action) for action in WRITES])
-async def save_org_offer(
-    org_id: str,
-    body: OfferBody,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-    policy_id: str | None = PolicyParam,
-) -> dict[str, Any]:
-    changes = [OfferChange(c.kind, c.module, c.name, c.offered) for c in body.changes]
-    return await _call(service.save_offer(user, _org(org_id), changes, policy_id))
-
-
-@org_router.get("/{org_id}/offer/datasets", dependencies=[READ_ORG])
-async def read_org_datasets(
-    org_id: str,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-) -> dict[str, Any]:
-    """The dataset namespaces "<O> access" closes for every workspace of the organization."""
-    return await _call(service.read_datasets(user, _org(org_id)))
-
-
-@org_router.put("/{org_id}/offer/datasets", dependencies=[declares(action) for action in WRITES])
-async def save_org_datasets(
-    org_id: str,
-    body: DatasetsBody,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-) -> dict[str, Any]:
-    return await _call(service.set_datasets(user, _org(org_id), body.changes))
-
-
-@org_router.get("/{org_id}/offer/vectors", dependencies=[READ_ORG])
-async def read_org_vectors(
-    org_id: str,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-) -> dict[str, Any]:
-    """The vector collections "<O> access" closes for every workspace of the organization."""
-    return await _call(service.read_vectors(user, _org(org_id)))
-
-
-@org_router.put("/{org_id}/offer/vectors", dependencies=[declares(action) for action in WRITES])
-async def save_org_vectors(
-    org_id: str,
-    body: VectorsBody,
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-) -> dict[str, Any]:
-    return await _call(service.set_vectors(user, _org(org_id), body.changes))
-
-
-@org_router.get("/{org_id}/access-levels", dependencies=[READ_ORG])
-async def read_org_access_levels(
-    org_id: str,
-    kind: Literal["feature", "service"] = Query(default="feature"),
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-    policy_id: str | None = PolicyParam,
-) -> dict[str, Any]:
-    """Access levels in the policy edited: in "<O> access" a cap for every workspace of the
-    organization (its Denies reach them all), in another policy what it grants."""
-    return await _call(service.read_levels(user, _org(org_id), kind, policy_id))
-
-
-@org_router.put("/{org_id}/access-levels", dependencies=[declares(action) for action in WRITES])
-async def save_org_access_levels(
-    org_id: str,
-    body: LevelsBody,
-    kind: Literal["feature", "service"] = Query(default="feature"),
-    user: User = Signed,
-    service: FeatureAccessService = Service,
-    policy_id: str | None = PolicyParam,
-) -> dict[str, Any]:
-    return await _call(service.save_levels(user, _org(org_id), kind, body.changes, policy_id))
+_offer_routes(org_router, "/{org_id}", _org, READ_ORG, "org")
+_offer_routes(platform_router, "/organizations/{org_id}", _limit, READ_PLATFORM, "org_limit")

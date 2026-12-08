@@ -1019,6 +1019,8 @@ class ContainerDefaultModel(Base):
     access_policy_id = Column(String(64), nullable=True)
     members_group_id = Column(String(64), nullable=True)
     admins_group_id = Column(String(64), nullable=True)
+    # An organization's "<O> offer", under its "<O> access" (``0082``).
+    offer_policy_id = Column(String(64), nullable=True)
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 
 

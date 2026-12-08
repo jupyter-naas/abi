@@ -7,7 +7,7 @@ import { ownerHref } from '@/components/access/policies/policy-owners';
 import { AccessLevelChoice } from '@/components/settings/access-level-choice';
 import { BulkAccessBar, SelectAllCell, SelectRowCell, useRowSelection } from '@/components/settings/bulk-access';
 import { PolicyPicker } from '@/components/settings/policy-picker';
-import { isOrgTarget } from '@/lib/access-model/target';
+import { isOrgTarget, listsEveryItem } from '@/lib/access-model/target';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
@@ -89,10 +89,10 @@ export function CoreServices({
     void load();
   }, [load]);
 
-  // A workspace offers no level above its organization's cap (#1690); an organization, every
-  // level (it is where the cap is set).
+  // A workspace offers no level above its organization's cap (#1690), nor an organization's own
+  // offer above the platform's limit; the limit, every level (it is where the cap is set).
   const rows = useMemo(
-    () => (isOrgTarget(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
+    () => (listsEveryItem(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
     [state, workspaceId],
   );
   const table = useSettingsTable({

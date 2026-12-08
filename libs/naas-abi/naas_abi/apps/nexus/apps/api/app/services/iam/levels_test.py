@@ -34,7 +34,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_container,
     workspace_container,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam, widen_down_to, widen_org
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
 from naas_abi.apps.nexus.apps.api.app.services.people.adapters.secondary.engine import (
     EngineAccessGateway,
@@ -65,11 +65,7 @@ def world():
         org = nexus.grouped_org("org-1", "Acme")
         with as_service_account("api"):
             # The platform admin widened the organization's offer (wf2 beyond W's).
-            widen_offer(
-                nexus.iam,
-                org.access_policy_id,
-                OFFER.merged(Offer.of(workflows=[("people", "wf2")])),
-            )
+            widen_org(nexus.iam, org, OFFER.merged(Offer.of(workflows=[("people", "wf2")])))
         workspace = nexus.grouped_workspace("org-1", "ws-1", "Alpha", offer=OFFER)
         nexus.grouped_workspace("org-1", "ws-2", "Beta", offer=OFFER)
         for person in PEOPLE:
@@ -628,7 +624,7 @@ async def test_a_workspace_offers_its_search_sources_and_its_levels_use_them_the
     w_access = world.record.access_policy_id
     with as_service_account("api"):
         o_access = world.iam.get_policy(w_access).parent_id
-        widen_offer(
+        widen_down_to(
             world.iam,
             o_access,
             Offer.of(
@@ -673,10 +669,15 @@ async def test_the_move_writes_the_sources_each_workspace_kept_on(world):
         o_access = world.iam.get_policy(w_access).parent_id
         before = offer_of(world.iam.get_policy(w_access).document)
         # Search itself is offered (the sources are what it reads).
-        widen_offer(world.iam, o_access, Offer.of(features=["search"]))
+        widen_down_to(world.iam, o_access, Offer.of(features=["search"]))
         widen_offer(world.iam, w_access, Offer.of(features=["search"]))
     policies = {ORG: o_access, world.W: w_access}
     switched_off = {"ws-1": ["web.duckduckgo", "maps"]}
+    with as_service_account("api"):
+        o_limit = world.iam.get_policy(o_access).parent_id
+    # The platform's limit ("<O> access") first: the moves ran before "<O> offer" existed,
+    # which copied it.
+    search_sources_offer.apply(world.iam, {ORG: o_limit}, switched_off)
     report = search_sources_offer.apply(world.iam, policies, switched_off)
     assert sorted(report.written) == sorted(policies) and not report.failed
     world.authz.forget_offers()
@@ -701,17 +702,20 @@ async def test_a_workspace_offers_its_ontologies_and_its_levels_read_them_there(
     w_access = world.record.access_policy_id
     with as_service_account("api"):
         o_access = world.iam.get_policy(w_access).parent_id
-        org = world.iam.get_policy(o_access)
-        doc = org.document.to_dict()
-        doc["statements"].append(
-            {
-                "sid": "Ontologies",
-                "effect": "Allow",
-                "actions": ["nexus:UseOntology"],
-                "resources": ["${scope}/nexus:ontology_file/*"],
-            }
-        )
-        world.iam.update_policy(o_access, expected_revision=org.revision, document=doc)
+        o_limit = world.iam.get_policy(o_access).parent_id
+        # The platform's limit, then the organization's offer under it.
+        for layer in (o_limit, o_access):
+            org = world.iam.get_policy(layer)
+            doc = org.document.to_dict()
+            doc["statements"].append(
+                {
+                    "sid": "Ontologies",
+                    "effect": "Allow",
+                    "actions": ["nexus:UseOntology"],
+                    "resources": ["${scope}/nexus:ontology_file/*"],
+                }
+            )
+            world.iam.update_policy(layer, expected_revision=org.revision, document=doc)
         widen_offer(world.iam, w_access, Offer.of(ontologies=["bfo:bfo-core.ttl"]))
     use = "nexus:UseOntology"
     from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource
@@ -735,7 +739,10 @@ async def test_the_move_writes_each_workspaces_ontologies_and_lets_its_organizat
     w_access = world.record.access_policy_id
     with as_service_account("api"):
         o_access = world.iam.get_policy(w_access).parent_id
+        o_limit = world.iam.get_policy(o_access).parent_id
     policies = {ORG: o_access, world.W: w_access}
+    # The platform's limit first, as the move found it (before "<O> offer").
+    ontologies_offer.apply(world.iam, {ORG: o_limit}, {})
     report = ontologies_offer.apply(world.iam, policies, {"ws-1": ["bfo:bfo-core.ttl"]})
     assert sorted(report.written) == sorted(policies) and not report.failed
     use = "nexus:UseOntology"
@@ -937,7 +944,7 @@ async def test_a_workspace_offers_its_models_and_the_chatting_levels_use_them_th
     with as_service_account("api"):
         # W's offer is bounded by its organization's (its parent): it names every model.
         org_access = world.iam.get_policy(world.record.access_policy_id).parent_id
-        widen_offer(world.iam, org_access, Offer.of(models=["*"]))
+        widen_down_to(world.iam, org_access, Offer.of(models=["*"]))
         policy = world.iam.get_policy(world.record.access_policy_id)
         world.iam.update_policy(
             policy.id,

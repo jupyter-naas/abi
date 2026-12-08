@@ -661,8 +661,10 @@ def _install_workspace_models() -> None:
 async def _offer_moves() -> None:
     """What moves into each access policy, once each (``search_sources_offer``,
     ``ontologies_offer``, ``files_offer``, ``graphs_offer``, ``models_offer``,
-    ``maps_offer``), and what each organization's people hold (``org_people_view``). Not
-    while IAM's moves wait: the next start does it."""
+    ``maps_offer``), what each organization's people hold (``org_people_view``), and,
+    last, each organization's own offer under the platform's limit (``organization_offer``:
+    made from "<O> access" once the moves above wrote it). Not while IAM's moves wait: the
+    next start does it."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import (
         authz,
@@ -672,6 +674,7 @@ async def _offer_moves() -> None:
         models_offer,
         ontologies_offer,
         org_people_view,
+        organization_offer,
         search_sources_offer,
     )
     from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
@@ -686,6 +689,7 @@ async def _offer_moves() -> None:
         org_people_view,
         models_offer,
         maps_offer,
+        organization_offer,
     ):
         try:
             async with AsyncSessionLocal() as db:

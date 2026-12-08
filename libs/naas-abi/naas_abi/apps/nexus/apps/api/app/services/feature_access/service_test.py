@@ -23,6 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.port import Featur
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
     OfferChange,
+    org_limit,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
@@ -35,7 +36,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_container,
     workspace_container,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam, widen_above
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
     offer_document,
@@ -57,7 +58,11 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.port import WorkspaceC
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import WorkspaceService
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam import module_scopes
-from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError, PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import (
+    GrantNotHeldError,
+    IAMNotFoundError,
+    PermissionDeniedError,
+)
 
 NOW = datetime(2026, 1, 1)
 FEATURES = ["chat", "files", "marketplace"]
@@ -134,11 +139,12 @@ async def acme(nexus, nexus_db):
         await MEMBERSHIPS.grant(user_id, "member", ALPHA)
     nexus.platform_admin("root")
     with use_call_context(NexusIam.context("root")):
-        nexus.iam.update_policy(
-            org_record.access_policy_id,
-            expected_revision=1,
-            document=offer_document(Offer.of(modules=["acme.sales"], features=["chat", "files"])),
-        )
+        # The platform lets Acme use them ("<O> access"), and Acme offers them ("<O> offer").
+        acme_offers = offer_document(Offer.of(modules=["acme.sales"], features=["chat", "files"]))
+        for layer in (org_record.access_policy_id, org_record.offer_policy_id):
+            nexus.iam.update_policy(
+                layer, expected_revision=nexus.iam.get_policy(layer).revision, document=acme_offers
+            )
         access = nexus.iam.get_policy(record.access_policy_id)
         nexus.iam.update_policy(
             record.access_policy_id,
@@ -223,10 +229,14 @@ async def test_a_feature_given_brings_its_naas_abi_agent_and_takes_it_back(nexus
     offer = offer_of(_access(nexus, acme).document)
     assert "files" in offer.features and files_agent not in offer.agents
 
-    # Offered by the organization (naas_abi whole): it comes and goes with the feature.
-    await service.save_offer(
-        "root", org_container("acme"), [OfferChange("agents", "naas_abi", "*", True)]
-    )
+    # Offered by the organization (naas_abi whole): it comes and goes with the feature. The
+    # platform admin widens both layers: the organization's admins hold "<O> offer", and grant
+    # only what they hold.
+    naas_abi = [OfferChange("agents", "naas_abi", "*", True)]
+    await service.save_offer("root", org_limit(org_container("acme")), naas_abi)
+    with pytest.raises(GrantNotHeldError):
+        await service.save_offer("olivia", org_container("acme"), naas_abi)
+    await service.save_offer("root", org_container("acme"), naas_abi)
     await service.save("olivia", "alpha", [FeatureChange("files", "nobody")])
     assert files_agent not in offer_of(_access(nexus, acme).document).agents
     state = await service.save("olivia", "alpha", [FeatureChange("files", "everyone")])
@@ -413,13 +423,12 @@ async def test_search_sources_are_offered_in_the_workspaces_access_policy(
     """Settings › Search writes the sources into "<W> access", as the caller: within
     the organization's offer, the other sections kept."""
     with use_call_context(NexusIam.context("root")):
-        org = nexus.iam.get_policy(_access(nexus, acme).parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=with_offer(
-                org.document,
-                offer_of(org.document).merged(Offer.of(search_sources=["chat", "web.wikipedia"])),
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(
+                document,
+                offer_of(document).merged(Offer.of(search_sources=["chat", "web.wikipedia"])),
             ),
         )
     assert not _uses_source(nexus, "dave", "web.wikipedia")
@@ -452,12 +461,11 @@ async def test_the_models_a_workspace_uses_are_its_offers(nexus, acme, service, 
     written into "<W> access" as the caller, within the organization's offer. A list
     needs its default; the other sections are kept."""
     with use_call_context(NexusIam.context("root")):
-        org = nexus.iam.get_policy(_access(nexus, acme).parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=with_offer(
-                org.document, offer_of(org.document).merged(Offer.of(models=["*"]))
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(
+                document, offer_of(document).merged(Offer.of(models=["*"]))
             ),
         )
     state = await service.set_models("olivia", "alpha", ["qwen-3.8"], "qwen-3.8")
@@ -508,13 +516,12 @@ def ontologies(nexus, acme, nexus_db, audit) -> FeatureAccessService:
     from naas_abi.apps.nexus.apps.api.app.services.iam import ontologies_offer
 
     with use_call_context(NexusIam.context("root")):
-        access = nexus.iam.get_policy(acme.access_policy_id)
-        org = nexus.iam.get_policy(access.parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=ontologies_offer.with_ontologies(org.document, org_container("acme"), []),
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: ontologies_offer.with_ontologies(document, org_container("acme"), []),
         )
+        access = nexus.iam.get_policy(acme.access_policy_id)
         nexus.iam.update_policy(
             access.id,
             expected_revision=access.revision,
@@ -716,7 +723,7 @@ class TestDatasets:
     @pytest.mark.asyncio
     async def test_what_the_organization_closes_no_workspace_reopens(self, nexus, acme, datasets):
         # "<O> access" is the platform's: its admin closes a namespace for every workspace.
-        org = org_container("acme")
+        org = org_limit(org_container("acme"))
         state = await datasets.set_datasets("root", org, {"timesheets": False})
         assert not _dataset_rows(state)["timesheets"]["offered"]
 
@@ -766,7 +773,7 @@ class TestDatasets:
     async def test_a_dataset_the_organization_closes_no_workspace_reopens(
         self, nexus, acme, datasets
     ):
-        org = org_container("acme")
+        org = org_limit(org_container("acme"))
         await datasets.set_datasets("root", org, {"hr/pay": False})
         row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["hr"]
         assert row["offered"] and not row["closed_above"]
@@ -846,7 +853,7 @@ class TestVectors:
 
     @pytest.mark.asyncio
     async def test_what_the_organization_closes_no_workspace_reopens(self, nexus, acme, vectors):
-        org = org_container("acme")
+        org = org_limit(org_container("acme"))
         state = await vectors.set_vectors("root", org, {"docs": False})
         assert not _vector_rows(state)["docs"]["offered"]
 
@@ -947,12 +954,17 @@ async def test_search_sources_models_and_files_save_another_policy_of_the_worksp
     "<W> access" left as it was."""
     widened = Offer.of(search_sources=["chat"], models=["*"])
     with use_call_context(NexusIam.context("root")):
-        for policy in (nexus.iam.get_policy(_access(nexus, acme).parent_id), _access(nexus, acme)):
-            nexus.iam.update_policy(
-                policy.id,
-                expected_revision=policy.revision,
-                document=with_offer(policy.document, offer_of(policy.document).merged(widened)),
-            )
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(document, offer_of(document).merged(widened)),
+        )
+        policy = _access(nexus, acme)
+        nexus.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=with_offer(policy.document, offer_of(policy.document).merged(widened)),
+        )
     before = offer_of(_access(nexus, acme).document)
     grants = _grants(nexus)
 
@@ -1074,12 +1086,12 @@ async def test_the_organization_pages_edit_its_offer_and_reach_its_workspaces(ne
     rows = _rows(state)
     assert rows["chat"]["choice"] == "everyone" and rows["chat"]["offered"]
 
-    # The platform admin takes chat out of "<O> access": Alpha may not offer it any more.
+    # The platform admin takes chat out of "<O> offer": Alpha may not offer it any more.
     saved = await service.save("root", acme_org, [FeatureChange("chat", "nobody")])
     assert saved["errors"] == {} and _rows(saved)["chat"]["choice"] == "nobody"
     assert _rows(await service.read("olivia", "alpha"))["chat"]["offered"] is False
 
-    # A cap in "<O> access" reaches the people of its workspaces (its Denies are their bound's).
+    # A cap in "<O> offer" reaches the people of its workspaces (its Denies are their bound's).
     view = nexus_resource("view", container=ALPHA, id="v1")
     assert _may(nexus, "carol", "nexus:CreateView", view)
     capped = await service.save_levels("root", acme_org, "feature", {"feature:graph": "read"})
