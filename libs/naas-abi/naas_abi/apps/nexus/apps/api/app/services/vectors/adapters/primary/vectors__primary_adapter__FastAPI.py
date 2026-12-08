@@ -51,6 +51,7 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors_
     DeleteVectorsRequest,
     EmbeddingModelListResponse,
     EmbeddingModelOption,
+    PlatformSetCollectionModelRequest,
     PlatformVectorCollection,
     PlatformVectorCollectionListResponse,
     SetCollectionModelRequest,
@@ -510,14 +511,18 @@ async def platform_describe_collection(
 )
 async def platform_set_collection_model(
     collection: str,
-    payload: SetCollectionModelRequest,
+    payload: PlatformSetCollectionModelRequest,
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):
     """Set (or clear) any collection's embedding model, wherever it is placed, on the
-    store's terms as in a workspace (409 when it refuses)."""
+    store's terms as in a workspace (409 when it refuses). With ``correct``, a recorded
+    model is corrected even while the collection holds vectors: the platform admin fixes
+    a wrong record (the dimension still applies)."""
     placed = await _placed(vectors, collection)
-    after = await _awaited(vectors.set_model(collection, payload.embedding_model))
+    after = await _awaited(
+        vectors.set_model(collection, payload.embedding_model, correct=payload.correct)
+    )
     return (await _platform_collections([replace(after, workspace_id=placed)], names))[0]
 
 

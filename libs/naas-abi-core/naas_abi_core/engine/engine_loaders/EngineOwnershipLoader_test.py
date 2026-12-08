@@ -79,6 +79,23 @@ def test_the_environment_can_make_an_engine_a_client():
     loader.close()
 
 
+@pytest.mark.parametrize(
+    "role, environ",
+    [("api", {}), ("serve", {"ABI_ENGINE_ROLE": "api"})],
+)
+def test_the_api_apart_from_the_engine_never_touches_the_lease(role, environ):
+    store = Store()
+    loader = EngineOwnershipLoader(
+        nats_config(role=role), environ=environ, ownership_factory=store
+    )
+
+    assert loader.claim() is None
+    assert loader.settings.role == "api"
+    assert store.ownership is None
+    loader.release()
+    loader.close()
+
+
 def test_a_serving_engine_holds_the_lease_until_it_releases():
     store = Store()
     loader = EngineOwnershipLoader(

@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from importlib.resources import files
+from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, params, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,23 +45,36 @@ print(
 
 # Docs
 from naas_abi_core.apps.api.openapi_doc import API_LANDING_DOCS_LINK, API_LANDING_HTML
+from naas_abi_core.apps.api.readiness import Readiness
+from naas_abi_core.apps.api.workers import worker_start_failed
+from naas_abi_core.engine.api_workers import (
+    ApiWorkersError,
+    api_workers_of,
+    check_api_workers,
+    publish_api_workers,
+)
 from naas_abi_core.engine.Engine import Engine
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     ApiConfiguration,
     EngineConfiguration,
 )
+from naas_abi_core.engine.process_mode import (
+    ProcessMode,
+    apply_process_mode,
+    process_mode_of,
+)
 
 
-def _load_api_runtime_configuration() -> tuple[ApiConfiguration, bool]:
-    """The API's settings, and whether the engine runs in NATS mode."""
+def _load_api_runtime_configuration() -> tuple[ApiConfiguration, Any]:
+    """The API's settings, and the engine's ``nats:`` block (None without NATS)."""
     try:
         configuration = EngineConfiguration.load_configuration()
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             f"Failed to load API runtime configuration from engine configuration: {exc}"
         )
-        return ApiConfiguration(), False
-    return configuration.api, configuration.nats is not None
+        return ApiConfiguration(), None
+    return configuration.api, configuration.nats
 
 
 class LazyEngine:
@@ -79,7 +93,13 @@ class LazyEngine:
 
 
 engine = LazyEngine()
-api_runtime_configuration, _nats_mode = _load_api_runtime_configuration()
+api_runtime_configuration, _nats_configuration = _load_api_runtime_configuration()
+_nats_mode = _nats_configuration is not None
+
+
+def _process_mode() -> ProcessMode:
+    """``ABI_PROCESS_MODE``, else ``api.process_mode`` (#1796)."""
+    return process_mode_of(api_runtime_configuration, os.environ)
 
 
 async def _shutdown_engine() -> None:
@@ -136,12 +156,18 @@ async def _lifespan(app: FastAPI):
     # dependency the modules' shutdown hooks may still need.
     try:
         await _run_handlers(app.router.on_startup)
-    except BaseException:
+    except BaseException as exc:
         await asyncio.to_thread(_abandon_engine)
+        if not isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError)):
+            # One worker of several: stop them all rather than be restarted
+            # into the same failure (``workers.py``).
+            worker_start_failed(f"start-up failed: {exc!r}")
         raise
+    app.state.started = True
     try:
         yield
     finally:
+        app.state.started = False
         try:
             await _run_handlers(app.router.on_shutdown)
         finally:
@@ -214,6 +240,41 @@ app.add_middleware(
 
 static_dir = os.path.join(os.path.dirname(str(files("naas_abi_core"))), "assets")
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+
+_readiness: Readiness | None = None
+
+
+def _readiness_probe() -> Any:
+    """In ``api`` mode, how ``/readyz`` asks the serving engine whether it answers."""
+    from naas_abi_core.engine.serving_engine import jwks_probe
+
+    if _nats_configuration is None:
+        return None
+    return jwks_probe(_nats_configuration.nats_url)
+
+
+def _current_readiness() -> Readiness:
+    global _readiness
+    mode = _process_mode()
+    if _readiness is None or _readiness.mode != mode:
+        _readiness = Readiness(mode, _readiness_probe() if mode == "api" else None)
+    return _readiness
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz() -> dict[str, str]:
+    """The process is alive: whatever it is doing, it answers."""
+    return {"status": "alive"}
+
+
+@app.get("/readyz", include_in_schema=False)
+def readyz() -> JSONResponse:
+    """Ready to serve: start-up done, and in ``api`` mode the serving engine answers."""
+    code, body = _current_readiness().check(
+        started=bool(getattr(app.state, "started", False))
+    )
+    return JSONResponse(body, status_code=code)
 
 
 @app.get("/branding/{name}", include_in_schema=False)
@@ -543,6 +604,16 @@ def get_app() -> FastAPI:
     from naas_abi_core.apps.api.abi_api_key_auth import refuse_retired_abi_api_key
     from naas_abi_core.engine.call_context import as_service_account
 
+    # Before the engine loads: the API apart from the engine (``api``) loads an
+    # engine of role api, and a mode that cannot run stops the start.
+    apply_process_mode(
+        _process_mode(),
+        nats_configured=_nats_mode,
+        environ=os.environ,
+        configured_role=_nats_configuration.engine.role
+        if _nats_configuration is not None
+        else "serve",
+    )
     # Before the engine loads: a retired key stops the start, it is not served.
     refuse_retired_abi_api_key()
     try:
@@ -553,7 +624,56 @@ def get_app() -> FastAPI:
     except BaseException:
         _abandon_engine()
         raise
+    _report_database_pools()
     return app
+
+
+def _report_database_pools() -> None:
+    """Log the PostgreSQL connections the deployment can open: the kernel
+    services' pools and each module's (``database_pools``), per process, for
+    this API's worker count; warn above ``ABI_DB_MAX_CONNECTIONS`` (#1797)."""
+    from naas_abi_core.engine.api_workers import current_api_workers
+    from naas_abi_core.engine.pool_budget import (
+        kernel_pool_shares,
+        max_connections_budget,
+        report_pool_budget,
+    )
+
+    try:
+        runtime_engine = engine.get()
+        workers = current_api_workers(os.environ)
+        shares = kernel_pool_shares(
+            runtime_engine.configuration.services,
+            mode=_process_mode(),
+            workers=workers,
+            environ=os.environ,
+        )
+        for module in runtime_engine.modules.values():
+            shares.extend(module.database_pools(workers))
+        report_pool_budget(shares, max_connections_budget(os.environ, logger), logger)
+    except Exception as exc:  # noqa: BLE001 - a log line never stops the start
+        logger.warning(f"api: the PostgreSQL pools could not be counted: {exc!r}")
+
+
+def get_worker_app() -> FastAPI:
+    """The app of one worker of several (``ABI_API_WORKERS`` > 1, #1797).
+
+    Each worker is its own process: it stops when NATS is gone for good (its
+    supervisor, uvicorn, starts another), and a worker that cannot start stops
+    every worker (``workers.worker_start_failed``) instead of being restarted
+    into the same error.
+    """
+    if _nats_mode:
+        from naas_abi_sdk.lifeline import exit_on_connection_loss
+
+        exit_on_connection_loss()
+    try:
+        return get_app()
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:
+        worker_start_failed(f"{type(exc).__name__}: {exc}")
+        raise
 
 
 # Uvicorn's levels (uvicorn.config.LOG_LEVELS), and loguru's names for them.
@@ -596,7 +716,78 @@ def _reload_enabled(configured: bool) -> bool:
     return configured
 
 
+def _api_workers(reload_enabled: bool) -> int:
+    """The worker count (``ABI_API_WORKERS``, else ``api.workers``), checked
+    against the mode: several workers need ``ABI_PROCESS_MODE=api``."""
+    try:
+        workers = api_workers_of(api_runtime_configuration, os.environ)
+        check_api_workers(workers, mode=_process_mode(), reload=reload_enabled)
+    except ApiWorkersError as exc:
+        logger.error(f"api: {exc}")
+        raise SystemExit(f"api: {exc}") from None
+    return workers
+
+
+def _accepts(uvicorn: Any, option: str) -> bool:
+    """Whether this uvicorn's ``Config`` takes ``option`` (older ones lack some)."""
+    config = getattr(uvicorn, "Config", None)
+    if config is None:
+        return True
+    try:
+        return option in inspect.signature(config).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _serve_workers(uvicorn: Any, run_kwargs: dict, workers: int) -> None:
+    """Serve with ``workers`` uvicorn workers, each loading its own app.
+
+    This process loads no engine: it checks the mode, hands the count to the
+    workers (``ABI_API_WORKERS``, which sizes their pools) and supervises them.
+    A worker that cannot start stops them all; this process then exits 1 with
+    the worker's reason.
+    """
+    from naas_abi_core.apps.api.workers import (
+        WORKER_APP,
+        WORKER_HEALTHCHECK_SECONDS,
+        WorkerStartFailed,
+        start_failure,
+        start_failure_record,
+    )
+
+    # The checks each worker repeats, once here before any of them starts.
+    apply_process_mode(
+        _process_mode(),
+        nats_configured=_nats_mode,
+        environ=os.environ,
+        configured_role=_nats_configuration.engine.role
+        if _nats_configuration is not None
+        else "serve",
+    )
+    publish_api_workers(workers, os.environ)
+    logger.info(
+        f"api: {workers} workers on {run_kwargs['host']}:{run_kwargs['port']}, "
+        "each with its own engine of role api"
+    )
+    worker_kwargs: dict = {"app": WORKER_APP, "factory": True, "workers": workers}
+    if _accepts(uvicorn, "timeout_worker_healthcheck"):
+        # Uvicorn 0.30 and later: it pings and replaces its workers.
+        worker_kwargs["timeout_worker_healthcheck"] = WORKER_HEALTHCHECK_SECONDS
+    with start_failure_record() as record:
+        uvicorn.run(**run_kwargs, **worker_kwargs)
+        failure = start_failure(record)
+    if failure:
+        logger.error(f"api: a worker could not start, the API stops:\n{failure}")
+        raise WorkerStartFailed(f"api: a worker could not start: {failure}")
+
+
 def api():
+    if _process_mode() == "engine":
+        # The engine alone: no API app, only its health endpoints.
+        from naas_abi_core.apps.engine import engine_process
+
+        engine_process.main()
+        return
     print(
         f"[abi-boot] api() entered, starting uvicorn (+{time.monotonic() - _BOOT_T0:.2f}s)",
         file=sys.stderr,
@@ -605,7 +796,8 @@ def api():
     import uvicorn
 
     reload_enabled = _reload_enabled(api_runtime_configuration.reload)
-    if _nats_mode and not reload_enabled:
+    workers = _api_workers(reload_enabled)
+    if _nats_mode and not reload_enabled and workers == 1:
         # NATS gone for good stops this process, so its supervisor restarts it,
         # instead of an engine that serves nothing (naas_abi_sdk.lifeline). Not
         # with reload: the reloader would not restart a worker that exits.
@@ -624,6 +816,9 @@ def api():
         "log_level": _uvicorn_log_level(api_runtime_configuration.log_level),
     }
 
+    if workers > 1:
+        _serve_workers(uvicorn, run_kwargs, workers)
+        return
     if reload_enabled:
         logger.warning(
             "api: auto-reload is on (api.reload or ABI_API_RELOAD): uvicorn watches "

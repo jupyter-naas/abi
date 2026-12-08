@@ -288,6 +288,41 @@ def test_a_client_engine_gets_the_facades_a_serving_engine_gives_its_modules():
     assert not client.clients
 
 
+def test_the_api_apart_from_the_engine_keeps_iam_and_identity_in_process():
+    """Role api (#1796): every kernel service through its NATS client, as a
+    client engine has them, but IAM and identity are the owners it is given:
+    checks read the caller's context in this process."""
+    from naas_abi_core.services.iam.adapters.secondary.IAMSecondaryAdapterNATSClient import (
+        IAMSecondaryAdapterNATSClient,
+    )
+    from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterNATSClient import (
+        ObjectStorageSecondaryAdapterNATSClient,
+    )
+
+    iam, identity = object(), object()
+    wiring = EngineNATSDependencies(NATSConfiguration(), TEST_TOKENS.source("engine"))
+    try:
+        services = wiring.build_clients(
+            MagicMock(),
+            cache_tiers=[],
+            emit_message_events=False,
+            iam=iam,
+            identity=identity,
+        )
+        assert services.iam is iam
+        assert services.identity is identity
+        assert isinstance(
+            services.object_storage.adapter, ObjectStorageSecondaryAdapterNATSClient
+        )
+        assert not any(
+            isinstance(client, IAMSecondaryAdapterNATSClient)
+            for client in wiring.clients
+        )
+        assert wiring.module_services is services
+    finally:
+        wiring.close()
+
+
 def test_a_client_engine_keeps_the_upstream_routes_of_its_secret_fanout():
     def secret_routes(routes):
         client = EngineNATSDependencies(

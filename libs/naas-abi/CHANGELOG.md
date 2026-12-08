@@ -121,6 +121,40 @@
 
 <!-- version list -->
 
+## v7.20.0 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: Organization › General shows the slug next to the name, no Organization ID field
+  ([`fdd2f4d`](https://github.com/jupyter-naas/abi/commit/fdd2f4d32e3cd6a6fe483b1f12329e6106a3c940))
+
+- **nexus**: Vectors › Info asks for a model when a collection has none
+  ([`befa166`](https://github.com/jupyter-naas/abi/commit/befa1660cad8c85c0194eefaf9aa6ea21301a511))
+
+- **nexus**: Vectors › Info sends a platform collection without a model to Platform Settings
+  ([`24a524d`](https://github.com/jupyter-naas/abi/commit/24a524d1c80428cdc87c2830477c2705ac7a7fa4))
+
+- **nexus**: Workspace › General shows its organization before the workspace group
+  ([`be61705`](https://github.com/jupyter-naas/abi/commit/be617051bc18ede66dd161cd3d5b80c8886b41ef))
+
+### Features
+
+- **nexus**: Platform Settings corrects the locked model of a collection
+  ([`7478fd1`](https://github.com/jupyter-naas/abi/commit/7478fd11da953e7cd046cd03ded8f2361d7a6954))
+
+### Performance Improvements
+
+- **nexus**: The Graph catalog read kept in the API process, each caller's view still applied per
+  call ([#1849](https://github.com/jupyter-naas/abi/pull/1849),
+  [`6fe7ea3`](https://github.com/jupyter-naas/abi/commit/6fe7ea3849d54f44ec48a894bb4f37a23003939b))
+
+### Testing
+
+- **nexus**: A people list read again reads no group membership from the store
+  ([#1850](https://github.com/jupyter-naas/abi/pull/1850),
+  [`f39e744`](https://github.com/jupyter-naas/abi/commit/f39e744bff9988c483a6a37ae13fb55c4c285207))
+
+
 ## v7.19.1 (2026-12-07)
 
 ### Bug Fixes

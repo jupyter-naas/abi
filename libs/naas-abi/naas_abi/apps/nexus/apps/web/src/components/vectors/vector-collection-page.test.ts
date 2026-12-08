@@ -156,21 +156,53 @@ describe('VectorCollectionPage', () => {
     expect(m.host.querySelector('[data-model-source]')).toBeNull();
   });
 
-  it('sets a first model on Info, offering the models of its dimension only, even when it holds vectors', async () => {
+  it('asks for a first model on Info, the default of its dimension chosen, even when it holds vectors', async () => {
     const api = fakeApi();
     const onModelChanged = vi.fn();
     const m = await render({ api, canWrite: true, onModelChanged, tab: 'info' });
     await m.flush();
+    expect(m.host.querySelector('[data-model-required]')?.textContent).toContain('no embedding model');
     const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
-    const options = [...select.options].map((o) => o.value);
-    expect(options).toEqual(['', 'acme-embed', 'acme-any']);
-    expect(select.options[0].textContent).toBe(NOT_SET);
-    await m.select(select, 'acme-embed');
+    // No "No model" to keep: the models of its dimension, then the others, listed but not offered.
+    const options = [...select.options].map((o) => [o.value, o.disabled]);
+    expect(options).toEqual([
+      ['acme-embed', false],
+      ['acme-any', false],
+      ['acme-large', true],
+    ]);
+    expect(select.options[2].textContent).toContain('1,024 dims');
+    expect(select.value).toBe('acme-embed');
     await m.click(m.host.querySelector('[data-action="set-model"]'));
     await m.flush();
     expect(api.setModel).toHaveBeenCalledWith('notes', 'acme-embed');
     expect(onModelChanged).toHaveBeenCalledWith(expect.objectContaining({ embedding_model: 'acme-embed' }));
     expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-embed');
+  });
+
+  it('keeps Set model off when no model of the registry has its dimension', async () => {
+    const api = fakeApi({ embeddingModels: vi.fn(async () => MODELS.filter((x) => x.dimension !== null)) }, { ...NOTES, dimension: 7 });
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
+    expect([...select.options].every((o) => o.disabled)).toBe(true);
+    expect((m.host.querySelector('[data-action="set-model"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(m.host.querySelector('[data-model-form]')?.textContent).toContain('No model of the registry has 7 dimensions');
+  });
+
+  it('says who sets the model of a collection without one that the caller cannot write', async () => {
+    const m = await render({ canWrite: false, tab: 'info' });
+    expect(m.host.querySelector('[data-model-form]')).toBeNull();
+    expect(m.host.querySelector('[data-model-required]')?.textContent).toContain('owners and admins');
+  });
+
+  it('sends a platform collection without a model to Platform Settings, read-only in a workspace', async () => {
+    const api = fakeApi({}, { ...NOTES, workspace_id: null });
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    expect(m.host.querySelector('[data-model-form]')).toBeNull();
+    const hint = m.host.querySelector('[data-model-required]')!;
+    expect(hint.textContent).toContain('A platform collection');
+    expect(hint.querySelector('a')?.getAttribute('href')).toBe('/settings/data/vector-store?collection=notes&tab=info');
   });
 
   it('changes or clears the model of an empty collection', async () => {
@@ -179,6 +211,8 @@ describe('VectorCollectionPage', () => {
     await m.flush();
     const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
     expect(select.value).toBe('acme-embed');
+    // A recorded model of an empty collection may be cleared: "No model" is offered first.
+    expect(select.options[0].textContent).toBe(NOT_SET);
     expect(m.host.querySelector('[data-model-locked]')).toBeNull();
     await m.select(select, '');
     await m.click(m.host.querySelector('[data-action="set-model"]'));
@@ -198,6 +232,43 @@ describe('VectorCollectionPage', () => {
     expect(locked).toContain('acme-embed');
     expect(locked).toContain('Re-embed into a new collection');
     expect(api.setModel).not.toHaveBeenCalled();
+  });
+
+  it('lets the platform admin correct the locked model of a filled collection, after a warning', async () => {
+    const api = { ...fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true }), scope: 'platform' } as VectorsApi;
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    expect(m.host.querySelector('[data-model-locked]')?.textContent).toContain('3 vectors');
+    expect(m.host.querySelector('[data-field="embedding-model"]')).toBeNull();
+    await m.click(m.host.querySelector('[data-action="correct-model"]'));
+    expect(m.host.querySelector('[data-model-correcting]')?.textContent).toContain('left as they are');
+    const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
+    // "No model" first: a correction may clear it.
+    expect(select.options[0].textContent).toBe(NOT_SET);
+    expect(select.value).toBe('acme-embed');
+    await m.select(select, 'acme-any');
+    await m.click(m.host.querySelector('[data-action="set-model"]'));
+    await m.flush();
+    expect(api.setModel).toHaveBeenCalledWith('notes', 'acme-any', { correct: true });
+    expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-any');
+  });
+
+  it('cancels a correction without saving', async () => {
+    const api = { ...fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true }), scope: 'platform' } as VectorsApi;
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    await m.click(m.host.querySelector('[data-action="correct-model"]'));
+    await m.click(m.host.querySelector('[data-action="cancel-correct-model"]'));
+    expect(m.host.querySelector('[data-field="embedding-model"]')).toBeNull();
+    expect(api.setModel).not.toHaveBeenCalled();
+  });
+
+  it('offers no correction in a workspace: it says a platform admin can', async () => {
+    const api = fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true });
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    expect(m.host.querySelector('[data-action="correct-model"]')).toBeNull();
+    expect(m.host.querySelector('[data-model-locked]')?.textContent).toContain('A platform admin can correct');
   });
 
   it('shows the vector store\'s refusal when it keeps the model', async () => {

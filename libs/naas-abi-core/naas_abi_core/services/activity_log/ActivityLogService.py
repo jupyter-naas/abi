@@ -13,6 +13,10 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
 )
 from naas_abi_core.services.activity_log.iam_catalog import CATALOG
 from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
 from naas_abi_core.services.ServiceBase import ServiceBase
 
 if TYPE_CHECKING:
@@ -31,10 +35,12 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
     never break the call site that produced the event.
 
     Wired with IAM (an owner), every operation is authorized against the
-    ``activity_log`` catalog on ``actor/<principal id>``. A recorded event's
-    actor is the call's (``call_actor``), never the event's ``actor_id``: an
-    anonymous call records nothing. A facade over NATS is not wired, and the
-    owner it calls checks and names the actor.
+    ``activity_log`` catalog on ``actor/<principal id>``. An event passed to
+    ``record`` is recorded under the call's actor (``call_actor``), never the
+    event's ``actor_id``; a batch (``record_many``) keeps each event's actor,
+    which the caller must be allowed to record for. An anonymous call records
+    nothing. A facade over NATS is not wired, and the owner it calls checks and
+    names the actor.
     """
 
     __adapter: IActivityLogAdapter
@@ -74,6 +80,48 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
             from naas_abi_core import logger
 
             logger.warning(f"activity_log.record failed: {exc}")
+
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """Record a batch, each event under its own ``actor_id``, in order.
+
+        Unlike ``record``, the actor is the event's: wired with IAM, the
+        caller needs ``Record`` on each actor the batch names, checked once per
+        actor. The events of an actor refused are dropped, the others kept; an
+        anonymous call records nothing. Never raises, as ``record``.
+        """
+        from naas_abi_core import logger
+
+        try:
+            if not events:
+                return
+            if self._guard.enforcing:
+                if call_actor() is None:
+                    logger.debug(
+                        "activity_log.record_many: anonymous call, not recorded"
+                    )
+                    return
+                allowed: dict[str, bool] = {}
+                for event in events:
+                    if event.actor_id not in allowed:
+                        allowed[event.actor_id] = self._may_record(event.actor_id)
+                events = [event for event in events if allowed[event.actor_id]]
+                if not events:
+                    return
+            self.__adapter.record_many(events)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"activity_log.record_many failed: {exc}")
+
+    def _may_record(self, actor: str) -> bool:
+        try:
+            self._guard.require("Record", "actor", actor)
+        except (PermissionDeniedError, ResourceNotFoundError) as exc:
+            from naas_abi_core import logger
+
+            logger.warning(
+                f"activity_log.record_many: events of an actor dropped: {exc}"
+            )
+            return False
+        return True
 
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None

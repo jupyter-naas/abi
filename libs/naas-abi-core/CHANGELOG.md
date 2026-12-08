@@ -24,6 +24,38 @@
 
 <!-- version list -->
 
+## v6.11.0 (2026-12-08)
+
+### Features
+
+- **core**: A wrong embedding model of a filled collection can be corrected
+  ([`931098a`](https://github.com/jupyter-naas/abi/commit/931098acf00e5f6ae42d2e0a5c2ae64820ab0e73))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+- **iam**: Group-membership reads cached in the service
+  ([#1850](https://github.com/jupyter-naas/abi/pull/1850),
+  [`b25bd5e`](https://github.com/jupyter-naas/abi/commit/b25bd5e43e0996da152164eb9b9228d588724a59))
+
+### Performance Improvements
+
+- **activity_log**: A batch stored in one put_batch, one call and one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`8bae665`](https://github.com/jupyter-naas/abi/commit/8bae6653114c731b3804da3e83ae5bc2372e93bd))
+
+- **core**: SELECT bindings read back without from_n3 for the forms the engine sends
+  ([#1849](https://github.com/jupyter-naas/abi/pull/1849),
+  [`6ea6213`](https://github.com/jupyter-naas/abi/commit/6ea6213efab4017120602de5c956984bb6e77f3b))
+
+### Testing
+
+- **core**: The bus adapter's third raw send, publish_many (#1827), goes through claim_check like
+  the other two
+  ([`be67960`](https://github.com/jupyter-naas/abi/commit/be679606e2005600d1c182c09a9c598bff8a85d3))
+
+
 ## v6.10.1 (2026-12-07)
 
 ### Bug Fixes

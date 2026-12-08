@@ -297,6 +297,8 @@ class EngineNATSDependencies:
         cache_tiers: list[str],
         emit_message_events: bool,
         secret_routes: Sequence[ISecretAdapter | None] = (None,),
+        iam: Any = None,
+        identity: Any = None,
     ) -> IEngine.Services:
         """A client engine's services: the serving engine's, through NATS.
 
@@ -306,6 +308,9 @@ class EngineNATSDependencies:
         register their models with it; lookups and inference go over NATS.
         ``secret_routes`` is the configured secret fanout in order: an upstream
         ``nats_rpc`` adapter, or None for one the serving engine exposes.
+        ``iam``, ``identity``: owners this process holds itself (an engine of
+        role ``api``, on the store the serving engine shares), used instead of
+        their NATS clients, as ``build`` hands a serving engine's modules its own.
         """
         from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
             ModelRegistryNATSClient,
@@ -319,8 +324,12 @@ class EngineNATSDependencies:
         )
         self.clients.append(models)
         values: dict[str, Any] = {
-            "iam": self._client(IAMSecondaryAdapterNATSClient),
-            "identity": self._client(IdentitySecondaryAdapterNATSClient),
+            "iam": iam
+            if iam is not None
+            else self._client(IAMSecondaryAdapterNATSClient),
+            "identity": identity
+            if identity is not None
+            else self._client(IdentitySecondaryAdapterNATSClient),
             "bus": bus,
             "object_storage": ObjectStorageService(
                 self._client(ObjectStorageSecondaryAdapterNATSClient)

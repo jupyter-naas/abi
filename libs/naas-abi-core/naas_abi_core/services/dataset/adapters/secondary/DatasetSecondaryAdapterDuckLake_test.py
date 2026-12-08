@@ -993,6 +993,11 @@ def test_list_reads_the_specs_from_the_metadata_catalog(tmp_path, monkeypatch):
         ("other", "c"),
     ]
 
+    # A new adapter on the same catalog: its list cache is empty.
+    adapter = DatasetSecondaryAdapterDuckLake(
+        catalog=f"sqlite:{tmp_path / 'catalog.sqlite'}",
+        data_path=str(tmp_path / "data"),
+    )
     read = adapter._read
     monkeypatch.setattr(
         adapter,
@@ -1304,3 +1309,361 @@ def test_a_recreated_table_starts_a_new_history(tmp_path):
     (stats,) = adapter.stats(namespace="acme")
     assert stats.updated_at == history[-1].created_at
     assert stats.size_bytes == 0
+
+
+# --- the dataset list, cached per snapshot (#1832) ---------------------------------
+
+
+class _Clock:
+    """The adapter's monotonic clock, moved by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _listing_adapter(
+    tmp_path, *, seconds: float = 1.0, clock: _Clock | None = None
+) -> DatasetSecondaryAdapterDuckLake:
+    adapter = DatasetSecondaryAdapterDuckLake(
+        catalog=f"sqlite:{tmp_path / 'catalog.sqlite'}",
+        data_path=str(tmp_path / "data"),
+        retry_base_delay_seconds=0.01,
+        list_cache_seconds=seconds,
+    )
+    adapter._clock = clock or _Clock()
+    return adapter
+
+
+def _ids_spec(name: str, namespace: str = "default", column: str = "id"):
+    return DatasetSpec(
+        name=name,
+        namespace=namespace,
+        columns=(ColumnSpec(name=column, type="string"),),
+    )
+
+
+def _names(infos) -> list[tuple[str, str]]:
+    return [(info.namespace, info.name) for info in infos]
+
+
+def _count_reads(adapter, monkeypatch) -> list[int]:
+    """Every catalog read the adapter makes, one entry each."""
+    reads: list[int] = []
+    real_read = adapter._read
+
+    def counting(operation):
+        reads.append(1)
+        return real_read(operation)
+
+    monkeypatch.setattr(adapter, "_read", counting)
+    return reads
+
+
+def test_two_lists_within_the_bound_read_the_catalog_once(tmp_path, monkeypatch):
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    reads = _count_reads(adapter, monkeypatch)
+
+    first = adapter.list()
+    after_first = len(reads)
+    second = adapter.list()
+
+    assert after_first >= 1
+    assert len(reads) == after_first  # the second list read nothing
+    assert second == first
+    assert _names(second) == [("default", "a")]
+
+
+def test_an_unchanged_snapshot_is_not_listed_again_after_the_bound(
+    tmp_path, monkeypatch
+):
+    """Past the bound the snapshot is read again; the listing only when it moved."""
+    clock = _Clock()
+    adapter = _listing_adapter(tmp_path, clock=clock)
+    adapter.create(_ids_spec("a"))
+    adapter.list()
+    listed: list[int] = []
+    real_list_at = adapter._list_at
+    monkeypatch.setattr(
+        adapter,
+        "_list_at",
+        lambda *args: listed.append(1) or real_list_at(*args),
+    )
+    reads = _count_reads(adapter, monkeypatch)
+
+    clock.now += 1.5
+    assert _names(adapter.list()) == [("default", "a")]
+
+    assert len(reads) == 1  # the snapshot only
+    assert listed == []
+
+
+def test_without_a_bound_every_list_reads_the_snapshot(tmp_path, monkeypatch):
+    adapter = _listing_adapter(tmp_path, seconds=0)
+    adapter.create(_ids_spec("a"))
+    adapter.list()
+    reads = _count_reads(adapter, monkeypatch)
+
+    adapter.list()
+    adapter.list()
+
+    assert len(reads) == 2
+
+
+def test_a_write_through_the_adapter_is_listed_at_once(tmp_path):
+    """The clock never moves: every change below shows through invalidation."""
+    adapter = _listing_adapter(tmp_path)
+    assert adapter.list() == []
+
+    created = adapter.create(_ids_spec("a"))
+    assert _names(adapter.list()) == [("default", "a")]
+    assert adapter.list()[0].snapshot_id == created.snapshot_id
+
+    written = adapter.write("a", [{"id": "1"}])
+    assert [i.snapshot_id for i in adapter.list()] == [written.snapshot_id]
+
+    streamed = adapter.write_stream("a", iter([{"id": "2"}]))
+    assert [i.snapshot_id for i in adapter.list()] == [streamed.snapshot_id]
+
+    adapter.create(_ids_spec("b", namespace="other"))
+    assert _names(adapter.list()) == [("default", "a"), ("other", "b")]
+
+    adapter.compact("a")
+    adapter.flush("a")
+    assert adapter.list()[0].snapshot_id == adapter.list_snapshots()[-1].snapshot_id
+
+    adapter.drop("a")
+    assert _names(adapter.list()) == [("other", "b")]
+
+
+def test_sql_that_changes_a_dataset_is_listed_at_once(tmp_path):
+    """``query`` runs any SQL the engine's maintenance sends (QueryUnchecked)."""
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    adapter.create(_ids_spec("b"))
+    assert _names(adapter.list()) == [("default", "a"), ("default", "b")]
+
+    adapter.query("DROP TABLE b")
+    assert _names(adapter.list()) == [("default", "a")]
+
+    comment = ducklake_module.SPEC_COMMENT_PREFIX + _ids_spec("c").model_dump_json()
+    with adapter.query_stream(
+        f"ALTER TABLE a RENAME TO c; COMMENT ON TABLE c IS '{comment}'"
+    ) as stream:
+        list(stream.rows)
+    assert _names(adapter.list()) == [("default", "c")]
+
+
+def test_a_select_leaves_the_snapshot_cached(tmp_path, monkeypatch):
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    adapter.list()
+    adapter.query("SELECT count(*) FROM a")
+    with adapter.query_stream("SELECT * FROM a") as stream:
+        list(stream.rows)
+    reads = _count_reads(adapter, monkeypatch)
+
+    adapter.list()
+
+    assert reads == []
+
+
+def test_a_snapshot_from_another_writer_is_listed_after_the_bound(tmp_path):
+    clock = _Clock()
+    reader = _listing_adapter(tmp_path, clock=clock)
+    writer = _listing_adapter(tmp_path)
+    writer.create(_ids_spec("kept"))
+    writer.create(_ids_spec("dropped"))
+    assert _names(reader.list()) == [("default", "dropped"), ("default", "kept")]
+
+    writer.drop("dropped")
+    writer.create(_ids_spec("new", namespace="other"))
+    clock.now += 0.5
+    assert _names(reader.list()) == [("default", "dropped"), ("default", "kept")]
+
+    clock.now += 0.5
+    listed = reader.list()
+    assert _names(listed) == [("default", "kept"), ("other", "new")]
+    assert {i.snapshot_id for i in listed} == {writer.list_snapshots()[-1].snapshot_id}
+
+
+def test_a_dataset_dropped_in_a_new_snapshot_disappears(tmp_path):
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a", namespace="ns"))
+    adapter.create(_ids_spec("b", namespace="ns"))
+    assert _names(adapter.list(namespace="ns")) == [("ns", "a"), ("ns", "b")]
+    assert len(adapter.list()) == 2
+
+    adapter.drop("a", namespace="ns")
+
+    assert _names(adapter.list(namespace="ns")) == [("ns", "b")]
+    assert _names(adapter.list()) == [("ns", "b")]
+
+
+def test_a_recreated_dataset_is_listed_with_its_new_spec(tmp_path):
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    assert [c.name for c in adapter.list()[0].columns] == ["id"]
+
+    adapter.drop("a")
+    adapter.create(_ids_spec("a", column="label"))
+
+    assert [c.name for c in adapter.list()[0].columns] == ["label"]
+
+
+def test_the_namespace_filter_is_kept(tmp_path):
+    adapter = _listing_adapter(tmp_path)
+    for namespace, name in (("x", "b"), ("x", "a"), ("y", "c")):
+        adapter.create(_ids_spec(name, namespace=namespace))
+
+    for _ in range(2):  # cold, then cached
+        assert _names(adapter.list()) == [("x", "a"), ("x", "b"), ("y", "c")]
+        assert _names(adapter.list(namespace="x")) == [("x", "a"), ("x", "b")]
+        assert _names(adapter.list(namespace="y")) == [("y", "c")]
+        assert adapter.list(namespace="missing") == []
+
+
+def test_the_cache_is_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(ducklake_module, "LIST_CACHE_ENTRIES", 2)
+    monkeypatch.setattr(ducklake_module, "SPEC_CACHE_ENTRIES", 3)
+    adapter = _listing_adapter(tmp_path)
+    for index in range(5):
+        adapter.create(_ids_spec("t", namespace=f"n{index}"))
+
+    for _ in range(2):
+        for index in range(5):
+            assert _names(adapter.list(namespace=f"n{index}")) == [(f"n{index}", "t")]
+        assert len(adapter.list()) == 5
+
+    assert len(adapter._listings) <= 2
+    assert len(adapter._specs) <= 3
+
+
+def test_a_new_snapshot_retires_the_older_listings(tmp_path):
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a", namespace="x"))
+    adapter.list()
+    adapter.list(namespace="x")
+
+    adapter.create(_ids_spec("b", namespace="y"))
+    adapter.list(namespace="y")
+
+    current = adapter.list_snapshots()[-1].snapshot_id
+    assert {snapshot for _, snapshot in adapter._listings} == {current}
+
+
+def test_each_spec_is_parsed_once_per_comment(tmp_path, monkeypatch):
+    adapter = _listing_adapter(tmp_path)
+    for name in ("a", "b", "c"):
+        adapter.create(_ids_spec(name))
+    parsed: list[str] = []
+    real_parse = adapter._spec_from_comment
+    monkeypatch.setattr(
+        adapter,
+        "_spec_from_comment",
+        lambda comment: parsed.append(comment) or real_parse(comment),
+    )
+
+    adapter.list()
+    assert len(parsed) == 3
+    adapter.write("a", [{"id": "1"}])  # a new snapshot, the same comments
+    adapter.list()
+    adapter.list(namespace="default")
+    adapter.describe("b")
+
+    assert len(parsed) == 3
+
+
+def test_callers_cannot_change_the_cached_list(tmp_path):
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    listed = adapter.list()
+
+    listed.clear()
+    listed.append("junk")
+    again = adapter.list()
+    with pytest.raises(Exception):
+        again[0].name = "changed"  # frozen
+
+    assert _names(adapter.list()) == [("default", "a")]
+
+
+def test_concurrent_lists_read_the_catalog_once(tmp_path, monkeypatch):
+    """NATS handlers list from many threads: one read per key, shared."""
+    import threading
+    import time
+
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    listed: list[int] = []
+    snapshots: list[int] = []
+    real_list_at, real_snapshot = adapter._list_at, adapter._current_snapshot
+
+    def slow_list_at(*args):
+        listed.append(1)
+        time.sleep(0.2)
+        return real_list_at(*args)
+
+    def slow_snapshot(con):
+        snapshots.append(1)
+        time.sleep(0.2)
+        return real_snapshot(con)
+
+    monkeypatch.setattr(adapter, "_list_at", slow_list_at)
+    monkeypatch.setattr(adapter, "_current_snapshot", slow_snapshot)
+    start = threading.Barrier(16)
+
+    def list_after_start(_: int):
+        start.wait()
+        return _names(adapter.list())
+
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        results = list(executor.map(list_after_start, range(16)))
+
+    assert results == [[("default", "a")]] * 16
+    assert listed == [1]
+    assert snapshots == [1]
+
+
+def test_a_failed_read_reaches_every_waiting_caller_and_is_not_cached(
+    tmp_path, monkeypatch
+):
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    real_list_at = adapter._list_at
+    monkeypatch.setattr(
+        adapter, "_list_at", lambda *args: (_ for _ in ()).throw(RuntimeError("down"))
+    )
+    with pytest.raises(RuntimeError, match="down"):
+        adapter.list()
+
+    monkeypatch.setattr(adapter, "_list_at", real_list_at)
+    assert _names(adapter.list()) == [("default", "a")]
+
+
+def test_a_write_during_the_snapshot_read_is_not_hidden(tmp_path, monkeypatch):
+    """A snapshot read that began before a write must not be kept as fresh."""
+    adapter = _listing_adapter(tmp_path)
+    adapter.create(_ids_spec("a"))
+    real_snapshot = adapter._current_snapshot
+    old = adapter._read(real_snapshot)
+    # Committed by another adapter: ``adapter`` is told by the read below.
+    _listing_adapter(tmp_path).create(_ids_spec("b"))
+
+    def write_meanwhile(con):
+        adapter._listing_changed()  # as a write through ``adapter`` would
+        return old  # the snapshot from before that write
+
+    monkeypatch.setattr(adapter, "_current_snapshot", write_meanwhile)
+    assert _names(adapter.list()) == [("default", "a")]  # read before the write
+
+    monkeypatch.setattr(adapter, "_current_snapshot", real_snapshot)
+    assert _names(adapter.list()) == [("default", "a"), ("default", "b")]
+
+
+def test_the_list_cache_bound_is_checked(tmp_path):
+    with pytest.raises(ValueError, match="list_cache_seconds"):
+        _listing_adapter(tmp_path, seconds=-1)

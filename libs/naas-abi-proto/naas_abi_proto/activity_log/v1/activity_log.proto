@@ -4,6 +4,7 @@
 //
 // Subjects:
 //   abi.svc.activity_log.v1.record
+//   abi.svc.activity_log.v1.record_many
 //   abi.svc.activity_log.v1.query
 //   abi.svc.activity_log.v1.list_actors
 //   abi.svc.activity_log.v1.shutdown
@@ -52,6 +53,17 @@ message RecordRequest {
   ActivityEvent event = 2;
 }
 message RecordResponse {
+  // Empty on success — the error, if any, is the whole signal.
+  optional abi.common.v1.CallError error = 1;
+}
+
+// A batch: each event under its own actor_id, stored in order. The server
+// authorizes the caller's Record on each actor named, once per batch.
+message RecordManyRequest {
+  abi.common.v1.CallContext context = 1;
+  repeated ActivityEvent events = 2;
+}
+message RecordManyResponse {
   // Empty on success — the error, if any, is the whole signal.
   optional abi.common.v1.CallError error = 1;
 }
