@@ -6,6 +6,7 @@ import { authFetch } from '@/stores/auth';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { query, type Failure, type Fetch, type Result } from '@/app/settings/system/data/data-api';
 import { facetParams, type EventFacets } from './activity-facets';
+import type { LiveStream } from './activity-live';
 import type { ActivityScope, EventSummary, EventTypeRow } from './activity-types';
 
 export const EVENTS_API = '/api/admin/events';
@@ -30,6 +31,8 @@ export interface ActivityApi {
   /** Newest first. */
   events(q: EventsQuery): Promise<Result<PlatformEvent[]>>;
   types(): Promise<Result<EventTypeRow[]>>;
+  /** The events stored from now on (server-sent events); the page's default when left out. */
+  live?: LiveStream;
 }
 
 async function call<T>(fetcher: Fetch, path: string): Promise<Result<T>> {

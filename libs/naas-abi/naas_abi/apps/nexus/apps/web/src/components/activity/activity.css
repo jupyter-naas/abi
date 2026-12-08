@@ -287,3 +287,27 @@
   background: var(--destructive-hex);
   opacity: 1;
 }
+
+/* Live / Paused (#1876): a dot that says whether new events arrive. */
+.activity-live-toggle {
+  gap: 0.375rem;
+}
+
+.activity-live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--muted-foreground-hex);
+  opacity: 0.5;
+}
+
+.activity-live-toggle[data-live='live'] .activity-live-dot {
+  background: var(--color-primary);
+  opacity: 1;
+}
+
+.activity-live-toggle[data-live='unavailable'] .activity-live-dot {
+  background: var(--destructive-hex);
+  opacity: 1;
+}

@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth';
 import type { ActivityApi } from './activity-api';
 import { ActivityDashboard } from './activity-dashboard';
 import { noFacets, withFacet } from './activity-facets';
+import type { LiveFrame, LiveQuery, LiveStream } from './activity-live';
 import type { EventSummary, EventTypeRow } from './activity-types';
 
 let search = '';
@@ -71,11 +72,35 @@ const SUMMARY: EventSummary = {
 
 const ok = <T,>(data: T): Promise<Result<T>> => Promise.resolve({ ok: true, data });
 
+/** A live stream the test drives: `send` pushes a frame to the open one. */
+function liveStream() {
+  let push: ((frame: LiveFrame) => void) | null = null;
+  const queries: LiveQuery[] = [];
+  const signals: AbortSignal[] = [];
+  const stream: LiveStream = (query, onFrame, signal) => {
+    queries.push(query);
+    signals.push(signal);
+    push = onFrame;
+    onFrame({ type: 'status', state: 'live', seq: 2 });
+    return new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+  };
+  return {
+    stream: vi.fn(stream),
+    queries,
+    signals,
+    send: async (frame: LiveFrame) => {
+      push?.(frame);
+      await mounted!.flush();
+    },
+  };
+}
+
 function fakeApi(overrides: Partial<ActivityApi> = {}): ActivityApi {
   return {
     summary: vi.fn(() => ok(SUMMARY)),
     events: vi.fn(() => ok([event(2), event(1, { _class_uri: BUS_ERROR, trace_id: 'abc' })])),
     types: vi.fn(() => ok(TYPES)),
+    live: liveStream().stream,
     ...overrides,
   };
 }
@@ -267,6 +292,68 @@ describe('Activity page', () => {
     );
     await mounted!.click(cell!);
     expect(lastUrl()).toBe(`/settings/activity?view=events&type=${encodeURIComponent(KV)}`);
+  });
+
+  it('adds the events stored from now on, filtered by the server, on top of the Events table', async () => {
+    search = `view=events&actor=usr_a`;
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+
+    expect(live.queries[0]).toMatchObject({ facets: withFacet(noFacets(), 'actor', ['usr_a']), q: '', afterSeq: 2 });
+    expect(document.querySelector('[data-live]')?.getAttribute('data-live')).toBe('live');
+    await live.send({ type: 'events', events: [event(3)], dropped: 0 });
+    const rows = [...document.querySelectorAll('[data-events] [data-event]')].map((r) => r.getAttribute('data-event'));
+    expect(rows).toEqual([event(3)._uri, event(2)._uri, event(1)._uri]);
+  });
+
+  it('pauses: the stream closes, and Live opens one from the newest event held', async () => {
+    search = 'view=events';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+    await live.send({ type: 'events', events: [event(5)], dropped: 0 });
+
+    const toggle = document.querySelector('[data-live]') as HTMLButtonElement;
+    await mounted!.click(toggle);
+    expect(live.signals[0].aborted).toBe(true);
+    expect(toggle.getAttribute('data-live')).toBe('paused');
+    expect(toggle.textContent).toContain('Paused');
+
+    await mounted!.click(toggle);
+    expect(live.queries).toHaveLength(2);
+    expect(live.queries[1].afterSeq).toBe(5);
+  });
+
+  it('counts live events into the Overview and its last events, without reading again', async () => {
+    const live = liveStream();
+    const api = fakeApi({ live: live.stream });
+    await open(api);
+    const kpis = () => document.querySelector('[aria-label="Figures"]')?.textContent ?? '';
+    expect(kpis()).toContain('Events4');
+
+    await live.send({
+      type: 'events',
+      events: [event(3, { _class_uri: BUS_ERROR, created_at: '2026-12-08T11:31:00+00:00', key: 'fresh' })],
+      dropped: 0,
+    });
+
+    expect(kpis()).toContain('Events5');
+    expect(kpis()).toContain('Errors2');
+    expect(document.querySelector('[data-last-events]')?.textContent).toContain('BusError');
+    expect(api.summary).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to Refresh when live is unavailable', async () => {
+    search = 'view=events';
+    const api = fakeApi({ live: vi.fn(() => Promise.reject(new Error('HTTP 502'))) });
+    await open(api);
+
+    const toggle = document.querySelector('[data-live]') as HTMLButtonElement;
+    expect(toggle.getAttribute('data-live')).toBe('unavailable');
+    expect(toggle.title).toContain('HTTP 502');
+    const reads = vi.mocked(api.events).mock.calls.length;
+    await mounted!.click(toggle);
+    await mounted!.flush();
+    expect(vi.mocked(api.events).mock.calls.length).toBe(reads + 1);
   });
 
   it('says so, with the kit, when the event log is not theirs to read', async () => {

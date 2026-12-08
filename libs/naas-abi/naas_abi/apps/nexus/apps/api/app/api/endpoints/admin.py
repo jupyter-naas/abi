@@ -12,10 +12,13 @@ import asyncio
 import json
 import logging
 import os
+import time
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.platform_tables import (
     UnknownPlatformRowError,
@@ -409,7 +412,6 @@ async def admin_events_recent(
     """
     try:
         from naas_abi import ABIModule
-        from naas_abi_core.services.event import EventCodec
 
         engine = ABIModule.get_instance().engine
     except Exception:
@@ -456,29 +458,17 @@ async def admin_events_recent(
         since_timestamp = frame.since_iso if since else None
         until_timestamp = frame.until_iso if until else None
 
-    from naas_abi.apps.nexus.apps.api.app.services.event_log.facets import (
-        Facet,
-        Facets,
-        facet_filter,
+    json_filter = _facet_filter(
+        event_service,
+        actor=actor,
+        not_actor=not_actor,
+        service=service,
+        not_service=not_service,
+        workspace=workspace,
+        not_workspace=not_workspace,
+        type=type,
+        not_type=not_type,
     )
-
-    facets = Facets(
-        actor=Facet.of(actor, not_actor),
-        service=Facet.of(service, not_service),
-        workspace=Facet.of(workspace, not_workspace),
-        type=Facet.of(type, not_type),
-    )
-    json_filter = None
-    if facets:
-        known_types: list[str] = []
-        if facets.service:
-            # ``platform`` is the known types of no service: every type registered or stored.
-            known_types = list(_registered_event_types())
-            try:
-                known_types += [t.event_type for t in event_service.event_types()]
-            except Exception:
-                logger.exception("admin events recent: stored types unreadable")
-        json_filter = facet_filter(facets, known_types)
 
     try:
         # newest_first=True + limit → the last N matching events; reversed below
@@ -497,11 +487,47 @@ async def admin_events_recent(
         logger.exception("admin events recent: query failed")
         return []
 
+    out = _serialized(reversed(events))
+    await _attach_identities(engine, out)
+    return out
+
+
+def _facet_filter(event_service: Any, **values: list[str] | None) -> dict[str, Any] | None:
+    """The store filter of the Events tab's facets (``event_log.facets``); None for none."""
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.facets import (
+        Facet,
+        Facets,
+        facet_filter,
+    )
+
+    facets = Facets(
+        **{
+            name: Facet.of(values.get(name), values.get(f"not_{name}"))
+            for name in ("actor", "service", "workspace", "type")
+        }
+    )
+    if not facets:
+        return None
+    known_types: list[str] = []
+    if facets.service:
+        # ``platform`` is the known types of no service: every type registered or stored.
+        known_types = list(_registered_event_types())
+        try:
+            known_types += [t.event_type for t in event_service.event_types()]
+        except Exception:
+            logger.exception("admin events: stored types unreadable")
+    return facet_filter(facets, known_types)
+
+
+def _serialized(events: Any) -> list[dict[str, Any]]:
+    """Events as the Activity page reads them: their fields, ``_seq``, ``_stored_at``,
+    ``_site`` and ``_workspace``, JSON-safe; one that cannot be written is left out."""
     from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import event_workspace
+    from naas_abi_core.services.event import EventCodec
 
     site = _runtime_site()
     out: list[dict[str, Any]] = []
-    for ev in reversed(events):
+    for ev in events:
         try:
             payload = EventCodec.to_event_dict(ev)
             payload["_seq"] = getattr(ev, "_seq", None)
@@ -511,9 +537,176 @@ async def admin_events_recent(
             # JSON round-trip drops anything non-JSON-safe.
             out.append(json.loads(json.dumps(payload, default=str)))
         except Exception:
-            logger.exception("admin events recent: serialize failed")
-    await _attach_identities(engine, out)
+            logger.exception("admin events: serialize failed")
     return out
+
+
+# --- Live events (#1876): the log's tail, pushed while someone watches ------------------
+
+# A stream catches up from the last event its viewer holds with at most this many.
+LIVE_CATCH_UP = 500
+LIVE_BATCH = 100
+LIVE_KEEPALIVE_SECONDS = 15.0
+_live_hubs: Any = None
+
+
+def _build_live_hub(engine: Any) -> Any:
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.live import LiveEventsHub
+
+    events = engine.services.events
+
+    def read_after(seq: int, limit: int) -> list[dict[str, Any]]:
+        out = _serialized(events.query(since_seq=seq, limit=limit))
+        if out:
+            _enrich(engine, out)
+        return out
+
+    return LiveEventsHub(read_after, lambda: events.max_seq())
+
+
+async def _live_hub() -> Any | None:
+    """This process's live hub for this event loop, or None without an event log."""
+    global _live_hubs
+    try:
+        from naas_abi import ABIModule
+
+        engine = ABIModule.get_instance().engine
+        if not engine.services.events_available():
+            return None
+    except Exception:
+        logger.exception("admin events stream: engine unavailable")
+        return None
+    if _live_hubs is None:
+        from naas_abi.apps.nexus.apps.api.app.services.event_log.live import PerLoop
+
+        _live_hubs = PerLoop(lambda: _build_live_hub(engine))
+    return _live_hubs.get()
+
+
+def _sse(body: dict[str, Any]) -> str:
+    return f"data: {json.dumps(body, default=str)}\n\n"
+
+
+@router.get("/events/stream")
+async def admin_events_stream(
+    request: Request,
+    after_seq: int | None = Query(
+        None, ge=0, description="The last event the viewer holds: later ones are sent first."
+    ),
+    q: str | None = Query(None, description="As /events/recent's search."),
+    actor: list[str] | None = Query(None),
+    not_actor: list[str] | None = Query(None),
+    service: list[str] | None = Query(None),
+    not_service: list[str] | None = Query(None),
+    workspace: list[str] | None = Query(None),
+    not_workspace: list[str] | None = Query(None),
+    type: list[str] | None = Query(None),
+    not_type: list[str] | None = Query(None),
+    max_seconds: float = Query(900, gt=0, le=3600),
+    _: User = Depends(require_superadmin),
+) -> StreamingResponse:
+    """The events stored from now on, as server-sent events, filtered as ``/events/recent``.
+
+    One tail per API process reads the log while at least one stream is open
+    (``event_log.live``): its cost follows the processes, not the viewers. Frames:
+    ``{"type": "status", "state": "live", "seq": n}`` (n: the last event before the stream),
+    then ``{"type": "events", "events": [...], "dropped": n}`` oldest first (first the ones
+    after ``after_seq``, at most ``LIVE_CATCH_UP``, ``"gap": true`` when there were more),
+    and ``{"type": "status", "state": "ended" | "unavailable", "reason": ...}``.
+    """
+    facets = {
+        "actor": actor,
+        "not_actor": not_actor,
+        "service": service,
+        "not_service": not_service,
+        "workspace": workspace,
+        "not_workspace": not_workspace,
+        "type": type,
+        "not_type": not_type,
+    }
+    hub = await _live_hub()
+    event_service = _event_service() if hub is not None else None
+
+    async def frames() -> AsyncIterator[str]:
+        if hub is None or event_service is None:
+            yield _sse({"type": "status", "state": "unavailable", "reason": "No event log"})
+            return
+        json_filter = await asyncio.to_thread(lambda: _facet_filter(event_service, **facets))
+        async with hub.subscribe(json_filter, q or "") as viewer:
+            yield _sse({"type": "status", "state": "live", "seq": viewer.start_seq})
+            if after_seq is not None and after_seq < viewer.start_seq:
+
+                def catch_up() -> list[dict[str, Any]]:
+                    rows = event_service.query(
+                        since_seq=after_seq,
+                        until_seq=viewer.start_seq,
+                        filter=json_filter,
+                        search=q or None,
+                        newest_first=True,
+                        limit=LIVE_CATCH_UP,
+                    )
+                    return _serialized(reversed(rows))
+
+                try:
+                    missed = await asyncio.to_thread(catch_up)
+                except Exception:
+                    logger.exception("admin events stream: catch-up failed")
+                    missed = []
+                if missed:
+                    await _attach_identities_of(missed)
+                    yield _sse(
+                        {
+                            "type": "events",
+                            "events": missed,
+                            "dropped": 0,
+                            "gap": len(missed) >= LIVE_CATCH_UP,
+                        }
+                    )
+            deadline = time.monotonic() + max_seconds
+            last_frame = time.monotonic()
+            while time.monotonic() < deadline:
+                if await request.is_disconnected():
+                    return
+                try:
+                    first = await asyncio.wait_for(viewer.get(), timeout=1.0)
+                except TimeoutError:
+                    if time.monotonic() - last_frame >= LIVE_KEEPALIVE_SECONDS:
+                        last_frame = time.monotonic()
+                        yield ": keepalive\n\n"
+                    continue
+                batch = [first, *viewer.drain(LIVE_BATCH - 1)]
+                last_frame = time.monotonic()
+                yield _sse({"type": "events", "events": batch, "dropped": viewer.dropped})
+            yield _sse({"type": "status", "state": "ended", "reason": "stream time limit"})
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _enrich(engine: Any, events: list[dict[str, Any]]) -> None:
+    """``_identity`` on each event, from the identity graph. Best effort."""
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.resolver import (
+            IdentityResolver,
+            enrich_events,
+        )
+
+        enrich_events(events, IdentityResolver(query=engine.services.triple_store.query))
+    except Exception:
+        logger.exception("admin events: identity resolution failed")
+
+
+async def _attach_identities_of(events: list[dict[str, Any]]) -> None:
+    try:
+        from naas_abi import ABIModule
+
+        engine = ABIModule.get_instance().engine
+    except Exception:
+        return
+    await _attach_identities(engine, events)
 
 
 async def _attach_identities(engine: Any, events: list[dict[str, Any]]) -> None:
