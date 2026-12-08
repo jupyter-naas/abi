@@ -534,6 +534,44 @@ describe('a drop', () => {
   });
 });
 
+describe('a merged column of two workflows', () => {
+  // Workflow 3 names its QA column `testing`: the board shows one "Qa" column for both.
+  const standard = workflow(1, { default: true });
+  const other = workflow(3, {
+    name: 'Other',
+    definition: { ...STANDARD, columns: STANDARD.columns.map((c) => (c.id === 'qa' ? column('testing', { label: 'Qa' }) : c)) },
+  });
+  const tasks = [
+    task(11, { stage: 'qa', rank: 1 }),
+    task(12, { stage: 'testing', rank: 2, workflow_id: 3 }),
+    task(13, { stage: 'qa', rank: 3 }),
+    task(14, { stage: 'ready', rank: 1 }),
+  ];
+  const workflowOf = (t: Task) => (t.workflow_id === 3 ? other : standard);
+  const columns = boardColumns(tasks, [standard, other], workflowOf);
+  const qa = columns.find((c) => c.key === 'qa')!;
+  const t = (id: number) => tasks.find((x) => x.id === id)!;
+
+  it('shows the tasks of both stages', () => {
+    expect(qa.tasks.map((x) => x.id)).toEqual([11, 12, 13]);
+  });
+
+  it('gives a before of the same stage only', () => {
+    expect(beforeIn(qa.tasks, 11)).toBe(13);
+    expect(beforeIn(qa.tasks, 12)).toBeNull();
+    expect(stepInColumn(qa.tasks, 13, -1)).toEqual({ before: 11 });
+    expect(stepInColumn(qa.tasks, 11, 1)).toEqual({ before: null });
+    expect(stepInColumn(qa.tasks, 12, -1)).toBeNull();
+    expect(stepInColumn(qa.tasks, 12, 1)).toBeNull();
+  });
+
+  it('drops a task of another column before a task of the stage it goes to', () => {
+    // Dropped over 12 (of `testing`): it goes to `qa`, before the next `qa` task.
+    expect(dropMove(t(14), qa, 12, standard)).toEqual({ stage: 'qa', before: 13 });
+    expect(dropMove(t(11), qa, 13, standard)).toEqual({ stage: 'qa', before: null });
+  });
+});
+
 describe('the marks of a card', () => {
   it('names each run state', () => {
     expect(runMark('starting')).toEqual({ label: 'starting', tone: 'info' });

@@ -536,15 +536,17 @@ export function columnDrop(
 
 /**
  * The `before` of a move that leaves `taskId` where it is in `order` (a column as shown, the
- * task in its new place): the next task of the same project after it, or null (last). The
- * work service orders each project's tasks in a column: a task of another project is not a
- * place.
+ * task in its new place) in `stage` (by default, the stage it is in): the next task of the same
+ * project and the same stage after it, or null (last). The work service orders each project's
+ * tasks in a stage: a task of another project is not a place, nor one of another stage that a
+ * merged column shows (a task of another workflow).
  */
-export function beforeIn(order: readonly Task[], taskId: number): number | null {
+export function beforeIn(order: readonly Task[], taskId: number, stage?: string): number | null {
   const at = order.findIndex((task) => task.id === taskId);
   if (at < 0) return null;
-  const project = order[at].project_id;
-  return order.slice(at + 1).find((task) => task.project_id === project)?.id ?? null;
+  const { project_id: project } = order[at];
+  const into = stage ?? order[at].stage;
+  return order.slice(at + 1).find((task) => task.project_id === project && task.stage === into)?.id ?? null;
 }
 
 /** `order` with the task `taskId` moved to the place of `overId` (as a sortable drop does). */
@@ -560,12 +562,13 @@ export function reorder(order: readonly Task[], taskId: number, overId: number):
 
 /**
  * Alt+↑ / Alt+↓: the move that takes the task one place up or down among its project's tasks
- * in `column` (as shown), as `{before}`; null when it is first (up) or last (down) already.
+ * of its stage in `column` (as shown), as `{before}`; null when it is first (up) or last (down)
+ * already.
  */
 export function stepInColumn(column: readonly Task[], taskId: number, delta: 1 | -1): { before: number | null } | null {
   const task = column.find((t) => t.id === taskId);
   if (!task) return null;
-  const siblings = column.filter((t) => t.project_id === task.project_id);
+  const siblings = column.filter((t) => t.project_id === task.project_id && t.stage === task.stage);
   const at = siblings.findIndex((t) => t.id === taskId);
   if (delta === -1) return at > 0 ? { before: siblings[at - 1].id } : null;
   if (at >= siblings.length - 1) return null;
@@ -608,7 +611,7 @@ export function dropMove(task: Task, target: BoardColumn, overTask: number | nul
   const order = target.tasks.filter((t) => t.id !== task.id);
   const at = order.findIndex((t) => t.id === overTask);
   order.splice(at < 0 ? order.length : at, 0, task);
-  return { stage: drop.stage, before: beforeIn(order, task.id) };
+  return { stage: drop.stage, before: beforeIn(order, task.id, drop.stage) };
 }
 
 // -- runs on a card ----------------------------------------------------------------------
