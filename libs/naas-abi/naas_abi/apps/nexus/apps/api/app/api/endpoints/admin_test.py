@@ -611,3 +611,123 @@ def test_workspace_names_come_from_the_identity_graph_and_its_failure_keeps_the_
     unnamed = [{"workspace": "w3", "count": 1}]
     asyncio.run(admin._name_workspaces(unnamed))
     assert unnamed == [{"workspace": "w3", "count": 1}]
+
+
+class _LiveLog(_FilteringEvents):
+    """A log whose last ``max_seq`` is behind what it holds: the rest is stored "after" a
+    stream opens, so the tail sends it."""
+
+    def __init__(self, events, opened_at: int):
+        super().__init__(events)
+        self.opened_at = opened_at
+        self.queries: list[dict] = []
+
+    def max_seq(self, event_type=None):
+        return self.opened_at
+
+    def query(self, **kwargs):
+        from naas_abi_core.services.event.EventCodec import to_event_dict
+        from naas_abi_core.services.event.EventFilter import matches
+
+        self.queries.append(kwargs)
+        after = kwargs.get("since_seq") or 0
+        upto = kwargs.get("until_seq")
+        kept = [
+            e
+            for e in self.events
+            if e._seq > after
+            and (upto is None or e._seq <= upto)
+            and matches(to_event_dict(e), kwargs.get("filter") or {}, event_type=e._class_uri)
+        ]
+        kept.sort(key=lambda e: e._seq, reverse=bool(kwargs.get("newest_first")))
+        return kept[: kwargs.get("limit")]
+
+
+def _live_frames(monkeypatch, log, query: str) -> list[dict]:
+    import json
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.live import LiveEventsHub
+
+    _engine_with(monkeypatch, log)
+    hub = LiveEventsHub(
+        lambda seq, limit: admin._serialized(log.query(since_seq=seq, limit=limit)),
+        log.max_seq,
+        interval=0.01,
+    )
+
+    async def live_hub():
+        return hub
+
+    monkeypatch.setattr(admin, "_live_hub", live_hub)
+    monkeypatch.setattr(admin, "_event_service", lambda: log)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+    with client.stream("GET", f"/api/admin/events/stream?max_seconds=1&{query}") as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        frames = [
+            json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")
+        ]
+    assert not hub.running  # the tail stops with its last viewer
+    return frames
+
+
+def test_the_live_stream_catches_up_then_sends_what_is_stored_filtered(monkeypatch) -> None:
+    log = _LiveLog(
+        [
+            _log(1, actor_user_id="usr_a"),
+            _log(2, actor_user_id="usr_a"),
+            _log(3, actor_user_id="usr_b"),
+            _log(4, actor_user_id="usr_b"),
+            _log(5, actor_user_id="usr_a"),
+            _log(6, actor_user_id="usr_b"),
+        ],
+        opened_at=4,
+    )
+
+    frames = _live_frames(monkeypatch, log, "after_seq=1&not_actor=usr_a")
+
+    assert frames[0] == {"type": "status", "state": "live", "seq": 4}
+    batches = [f for f in frames if f["type"] == "events"]
+    # Caught up from the viewer's last event to the stream's start, then the tail.
+    assert [[e["_seq"] for e in b["events"]] for b in batches] == [[3, 4], [6]]
+    assert batches[0]["gap"] is False
+    assert frames[-1] == {"type": "status", "state": "ended", "reason": "stream time limit"}
+
+
+def test_the_live_stream_without_a_log_says_so(monkeypatch) -> None:
+    import json
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    async def none():
+        return None
+
+    monkeypatch.setattr(admin, "_live_hub", none)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+    with client.stream("GET", "/api/admin/events/stream") as response:
+        frames = [
+            json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")
+        ]
+    assert frames == [{"type": "status", "state": "unavailable", "reason": "No event log"}]
+
+
+def test_the_live_stream_is_superadmin_only() -> None:
+    client = _client(superadmin=False, auth_service=AsyncMock())
+
+    assert client.get("/api/admin/events/stream").status_code == 403
+
+
+def test_the_real_live_hub_is_one_per_process_and_loop(monkeypatch) -> None:
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    _engine_with(monkeypatch, _LiveLog([], opened_at=0))
+    monkeypatch.setattr(admin, "_live_hubs", None)
+
+    async def twice():
+        return await admin._live_hub(), await admin._live_hub()
+
+    first, second = asyncio.run(twice())
+    assert first is second and first is not None
