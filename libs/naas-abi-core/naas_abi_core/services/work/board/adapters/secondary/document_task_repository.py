@@ -300,7 +300,13 @@ class DocumentTaskRepository:
         tasks = []
         for card in sorted(cards, key=lambda card: card.data["task"]):
             read = self._resolve(card, by_id.get(card.data.get("parent_id") or -1))
-            if read.effect is None or read.effect["body"] not in bodies:
+            if read.effect is None:
+                continue
+            if read.effect["body"] not in bodies:
+                # A save between the two reads replaced the body: read the task again, as `get` does.
+                again = await self.get(card.data["task"])
+                if again is not None:
+                    tasks.append(again)
                 continue
             tasks.append(
                 task_of(
@@ -319,15 +325,14 @@ class DocumentTaskRepository:
         reads = [first, *(self._resolve(child, card) for child in children)]
         tasks = []
         for read in sorted(reads, key=lambda r: r.card.data["task"]):
-            each = read.card
             if read.effect is None:
                 continue
-            body = await self._store.get(BODIES, read.effect["body"])
-            if body is None:
-                continue
-            tasks.append(
-                task_of(read.effect, body.data, each.data["project"], each.version)
-            )
+            task = await self._task(read)
+            if task is None:
+                # A save between the two reads replaced the body: read the task again, as `get` does.
+                task = await self.get(read.card.data["task"])
+            if task is not None:
+                tasks.append(task)
         return tasks
 
     async def with_key(self, idempotency_key: str) -> Task | None:
