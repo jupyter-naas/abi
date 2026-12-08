@@ -17,11 +17,13 @@ import { absoluteTime } from '@/app/settings/system/data/data-model';
 import type { Failure } from '@/app/settings/system/data/data-api';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import type { ActivityApi } from './activity-api';
+import { withFacet } from './activity-facets';
 import {
   FRAME_WINDOWS,
   eventActor,
   eventTime,
   frameBounds,
+  locationType,
   framePeriod,
   seriesIndex,
   timelineBars,
@@ -281,7 +283,8 @@ export function ActivityOverview({
   const [summary, setSummary] = useState<EventSummary | null>(null);
   const [last, setLast] = useState<PlatformEvent[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const { type, window, offset } = location;
+  const { window, offset } = location;
+  const type = locationType(location);
 
   useEffect(() => {
     let live = true;
@@ -308,7 +311,7 @@ export function ActivityOverview({
       <FrameBar
         types={types}
         type={type}
-        onType={(next) => onLocation({ type: next })}
+        onType={(next) => onLocation({ facets: withFacet(location.facets, 'type', next ? [next] : []) })}
         window={window}
         onWindow={(next) => onLocation({ window: next, offset: 0 })}
         offset={offset}

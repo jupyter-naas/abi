@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { createActivityApi, eventsPath } from './activity-api';
+import { noFacets, withFacet } from './activity-facets';
 import {
   activityLocation,
   activityQuery,
@@ -10,6 +11,7 @@ import {
   frameBounds,
   framePeriod,
   isErrorType,
+  locationType,
   seriesIndex,
   timelineBars,
   typeLabel,
@@ -33,7 +35,7 @@ describe('the Activity location', () => {
   it('opens on the Overview of the last 24 h, every type', () => {
     expect(activityLocation(new URLSearchParams())).toEqual({
       view: 'overview',
-      type: '',
+      facets: noFacets(),
       q: '',
       event: null,
       window: '24',
@@ -42,8 +44,24 @@ describe('the Activity location', () => {
   });
 
   it('reads the view, filters, frame and open event, and drops what it does not know', () => {
-    const at = activityLocation(new URLSearchParams(`view=events&type=${encodeURIComponent(KV)}&q=usr_1&window=6&offset=2&event=e1`));
-    expect(at).toEqual({ view: 'events', type: KV, q: 'usr_1', event: 'e1', window: '6', offset: 2 });
+    const at = activityLocation(
+      new URLSearchParams(`view=events&type=${encodeURIComponent(KV)}&actor=usr_1&actor=usr_2&not_service=bus&q=x&window=6&offset=2&event=e1`),
+    );
+    expect(at).toEqual({
+      view: 'events',
+      facets: {
+        ...noFacets(),
+        type: { any: [KV], none: [] },
+        actor: { any: ['usr_1', 'usr_2'], none: [] },
+        service: { any: [], none: ['bus'] },
+      },
+      q: 'x',
+      event: 'e1',
+      window: '6',
+      offset: 2,
+    });
+    // The Overview reads the first type.
+    expect(locationType(at)).toBe(KV);
     expect(activityLocation(new URLSearchParams('view=feed&window=7&offset=-1'))).toMatchObject({
       view: 'overview',
       window: '24',
@@ -57,8 +75,17 @@ describe('the Activity location', () => {
 
   it('writes only what differs from the defaults, and round-trips', () => {
     expect(activityQuery(activityLocation(new URLSearchParams()))).toBe('');
-    const query = activityQuery({ view: 'events', type: KV, q: 'x', event: 'e1', window: '1', offset: 1 });
-    expect(activityLocation(new URLSearchParams(query))).toEqual({ view: 'events', type: KV, q: 'x', event: 'e1', window: '1', offset: 1 });
+    const location = {
+      view: 'events' as const,
+      facets: { ...withFacet(noFacets(), 'type', [KV]), workspace: { any: [], none: ['w1', 'w2'] } },
+      q: 'x',
+      event: 'e1',
+      window: '1' as const,
+      offset: 1,
+    };
+    const query = activityQuery(location);
+    expect(query).toBe(`view=events&type=${encodeURIComponent(KV)}&not_workspace=w1&not_workspace=w2&q=x&window=1&offset=1&event=e1`);
+    expect(activityLocation(new URLSearchParams(query))).toEqual(location);
   });
 });
 
@@ -152,6 +179,12 @@ describe('the data client', () => {
       `/recent?limit=8&event_class=${encodeURIComponent(KV)}&q=usr+1&since=a&until=b&before_seq=9`,
     );
     expect(eventsPath({})).toBe('/recent?limit=100');
+  });
+
+  it("asks the Events tab's filters as the API names them", () => {
+    const facets = { ...withFacet(noFacets(), 'actor', ['usr_1', 'usr_2']), service: { any: [], none: ['bus'] } };
+    expect(eventsPath({ facets, q: 'x' })).toBe('/recent?limit=100&q=x&not_service=bus&actor=usr_1&actor=usr_2');
+    expect(eventsPath({ facets: noFacets() })).toBe('/recent?limit=100');
   });
 
   it('answers the events newest first, and a refusal as a failure', async () => {

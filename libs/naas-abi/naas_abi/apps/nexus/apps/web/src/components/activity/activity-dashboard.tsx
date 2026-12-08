@@ -4,8 +4,9 @@
  * Settings › Activity: what happened on the platform, read from the event log (EventService).
  * One page in the pattern of Orchestrations, Datasets and Vectors: the tabs Overview · Events ·
  * Types in `?view=`, the page header with the number of event types, then the tab. The
- * filters (`type`, `q`), the frame (`window`, `offset`) and the open event (`event`) are in
- * the URL too, so any state of the page is a link.
+ * filters (`type`, `service`, `actor`, `workspace` and their `not_`, and `q`), the frame
+ * (`window`, `offset`) and the open event (`event`) are in the URL too, so any state of the
+ * page is a link.
  *
  * `scope` and `api` are props from the start (#1877): the platform's whole log today, a
  * workspace's later, through the same component.
@@ -29,10 +30,12 @@ import { createTracesApi, type TracesApi } from '@/app/settings/system/traces/tr
 import { useAuthStore } from '@/stores/auth';
 import { createActivityApi, type ActivityApi } from './activity-api';
 import { ActivityEvents } from './activity-events';
+import { noFacets, withFacet, type EventFacets } from './activity-facets';
 import {
   ACTIVITY_TABS,
   activityLocation,
   activityQuery,
+  frameBounds,
   typesBadge,
   type ActivityLocation,
   type ActivityView,
@@ -150,7 +153,15 @@ function ActivityDashboardBody({
     [go],
   );
   const closeEvent = useCallback(() => go({ event: null }), [go]);
-  const openFilters = useCallback((patch: { type?: string; q?: string }) => go({ ...patch, event: null }), [go]);
+  const openFacets = useCallback((facets: EventFacets) => go({ facets, event: null }), [go]);
+  const openSearch = useCallback((q: string) => go({ q, event: null }), [go]);
+  // The frame the Events tab offers its actors and workspaces from: the Overview's.
+  const frame = useMemo(
+    () => frameBounds(location.window, location.offset, Date.now()),
+    // A refresh reads a frame that ends now again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [location.window, location.offset, nonce],
+  );
 
   useEffect(() => {
     if (!eventUri) return;
@@ -202,18 +213,22 @@ function ActivityDashboardBody({
                 nonce={nonce}
                 onLocation={go}
                 onOpenEvent={openEvent}
-                onOpenActor={(actor) => go({ view: 'events', q: actor, event: null })}
+                onOpenActor={(actor) =>
+                  go({ view: 'events', facets: withFacet(location.facets, 'actor', [actor]), event: null })
+                }
               />
             ) : location.view === 'events' ? (
               <ActivityEvents
                 api={api}
+                scope={scope}
                 types={types ?? []}
-                type={location.type}
+                facets={location.facets}
                 q={location.q}
-                selected={eventUri}
+                frame={frame}
                 timeZone={timeZone}
                 nonce={nonce}
-                onFilters={openFilters}
+                onFacets={openFacets}
+                onSearch={openSearch}
                 onOpen={openEvent}
                 onRows={setRows}
               />
@@ -222,7 +237,7 @@ function ActivityDashboardBody({
                 scope={scope}
                 types={types ?? []}
                 timeZone={timeZone}
-                onOpen={(uri) => go({ view: 'events', type: uri, q: '', event: null })}
+                onOpen={(uri) => go({ view: 'events', facets: withFacet(noFacets(), 'type', [uri]), q: '', event: null })}
               />
             )}
           </>

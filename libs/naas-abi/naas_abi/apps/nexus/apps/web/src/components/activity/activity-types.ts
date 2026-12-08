@@ -15,6 +15,12 @@ export interface EventSummary {
   timeline: { at: string; counts: Record<string, number> }[];
   top_actors: { actor: string; count: number; last_at: string; name?: string }[];
   types: { event_type: string; label: string; service: string; count: number; last_at: string }[];
+  /** Every actor and workspace of the frame (the most active first, at most 200 each): the
+   *  choices of the Events tab's filters. */
+  facets?: {
+    actors: { actor: string; count: number; name?: string }[];
+    workspaces: { workspace: string; count: number; name?: string }[];
+  };
 }
 
 /** An event type (`GET /events/types`): registered, stored, or both. */

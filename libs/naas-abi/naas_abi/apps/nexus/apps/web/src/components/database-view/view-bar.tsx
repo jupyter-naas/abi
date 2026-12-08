@@ -12,13 +12,32 @@ import { MenuSelect, Popover, ToolbarButton } from './primitives';
 import type { DatabaseViewsApi } from './use-database-views';
 import {
   FILTER_OPERATOR_LABELS, isBoundedType, operatorNeedsValue, operatorsFor,
-  type DatabaseSchema, type Filter, type FilterOperator,
+  type DatabaseSchema, type Filter, type FilterOperator, type PropertyDef,
 } from './model';
 
 export interface ViewTypeDef<T extends string> {
   type: T;
   label: string;
   icon: LucideIcon;
+}
+
+/** A value a filter offers: what it matches, and how the menu names it. */
+export interface FilterChoice {
+  value: string;
+  label: string;
+}
+
+/**
+ * Filters the server applies, not the page (opt-in; left out, the bar filters the rows it is
+ * given, as before). The page reads ``view.filters`` and narrows its query with them: the
+ * menu offers only the properties and operators the server reads, and each property's
+ * values from ``choices`` (the server's, e.g. a frame's summary) rather than from the rows
+ * loaded so far.
+ */
+export interface ServerFilters<K extends string> {
+  properties: K[];
+  operators: FilterOperator[];
+  choices: Partial<Record<K, FilterChoice[]>>;
 }
 
 function newFilterId(): string {
@@ -253,18 +272,36 @@ function FilterRow<R, K extends string>({
   schema,
   filter,
   records,
+  server,
   onChange,
   onRemove,
 }: {
   schema: DatabaseSchema<R, K>;
   filter: Filter<K>;
   records: R[];
+  server?: ServerFilters<K>;
   onChange: (next: Filter<K>) => void;
   onRemove: () => void;
 }) {
   const def = schema.propertyByKey[filter.property];
-  const operators = operatorsFor(def.type);
-  const options = isBoundedType(def.type) ? schema.facetValues(records, filter.property) : null;
+  const operatorsOf = (type: PropertyDef<R, K>['type']) =>
+    server ? operatorsFor(type).filter((operator) => server.operators.includes(operator)) : operatorsFor(type);
+  const operators = operatorsOf(def.type);
+  const properties = server
+    ? server.properties.map((key) => schema.propertyByKey[key])
+    : schema.optionalProperties;
+  const choices: FilterChoice[] | null = server
+    ? (() => {
+        const offered = server.choices[filter.property];
+        if (!offered) return null;
+        // A value already picked (from a link) stays in the menu.
+        return filter.value && !offered.some((c) => c.value === filter.value)
+          ? [...offered, { value: filter.value, label: filter.value }]
+          : offered;
+      })()
+    : isBoundedType(def.type)
+      ? schema.facetValues(records, filter.property).map((value) => ({ value, label: value }))
+      : null;
 
   return (
     <div className="space-y-1 border border-border/60 bg-muted/20 p-2">
@@ -274,7 +311,7 @@ function FilterRow<R, K extends string>({
           value={filter.property}
           onChange={(value) => {
             const nextDef = schema.propertyByKey[value as K];
-            const nextOperators = operatorsFor(nextDef.type);
+            const nextOperators = operatorsOf(nextDef.type);
             onChange({
               ...filter,
               property: value as K,
@@ -283,7 +320,7 @@ function FilterRow<R, K extends string>({
             });
           }}
         >
-          {schema.optionalProperties.map((property) => (
+          {properties.map((property) => (
             <option key={property.key} value={property.key}>
               {property.label}
             </option>
@@ -308,12 +345,12 @@ function FilterRow<R, K extends string>({
         ))}
       </MenuSelect>
       {operatorNeedsValue(filter.operator) &&
-        (options && filter.operator !== 'contains' && filter.operator !== 'not_contains' ? (
+        (choices && filter.operator !== 'contains' && filter.operator !== 'not_contains' ? (
           <MenuSelect value={filter.value} onChange={(value) => onChange({ ...filter, value })}>
             <option value="">Select a value…</option>
-            {options.map((option) => (
-              <option key={option} value={option}>
-                {option}
+            {choices.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
               </option>
             ))}
           </MenuSelect>
@@ -351,6 +388,7 @@ export function ViewBar<R, K extends string, T extends string>({
   iconOnly = false,
   singleRow = false,
   flush = false,
+  serverFilters,
 }: {
   api: DatabaseViewsApi<K, T>;
   schema: DatabaseSchema<R, K>;
@@ -381,6 +419,8 @@ export function ViewBar<R, K extends string, T extends string>({
   /** No side padding: the first tab lines up with the content under the bar (the last tool
    *  keeps its own padding, so its highlight stays square). */
   flush?: boolean;
+  /** The server applies the filters (see ``ServerFilters``); left out, the rows are filtered here. */
+  serverFilters?: ServerFilters<K>;
 }) {
   const view = api.activeView;
   // The table's column funnels count as filters too.
@@ -475,6 +515,7 @@ export function ViewBar<R, K extends string, T extends string>({
                 schema={schema}
                 filter={filter}
                 records={records}
+                server={serverFilters}
                 onChange={(next) => setFilters(view.filters.map((f) => (f.id === filter.id ? next : f)))}
                 onRemove={() => setFilters(view.filters.filter((f) => f.id !== filter.id))}
               />
@@ -484,7 +525,12 @@ export function ViewBar<R, K extends string, T extends string>({
                 onClick={() =>
                   setFilters([
                     ...view.filters,
-                    { id: newFilterId(), property: defaultFilterProperty, operator: 'is', value: '' },
+                    {
+                      id: newFilterId(),
+                      property: defaultFilterProperty,
+                      operator: serverFilters?.operators[0] ?? 'is',
+                      value: '',
+                    },
                   ])
                 }
                 className="flex items-center gap-1 px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
