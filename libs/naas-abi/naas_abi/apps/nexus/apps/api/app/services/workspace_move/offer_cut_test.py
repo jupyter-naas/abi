@@ -154,6 +154,20 @@ def test_a_new_organization_offering_nothing_leaves_nothing_offered():
     assert len(trimmed) == 9
 
 
+def test_settings_is_never_trimmed_nor_listed():
+    """Settings is never an offer switch (``feature_access.runtime``): a workspace keeps it
+    whatever its new organization offers, and the plan does not name it."""
+    document = offer_document(_offer(features=["chat", "settings"]))
+    o2 = offer_document(Offer.of(modules=["acme", "shared"], features=["files"]))
+
+    bounded, trimmed = bounded_by(document, [o2])
+
+    assert OfferItem("features", "chat") in trimmed
+    assert OfferItem("features", "settings") not in trimmed
+    assert offer_of(bounded).features == {"settings"}
+    assert OfferItem("features", "settings") not in bounded_by(document, [nothing_document()])[1]
+
+
 def test_the_next_document_cuts_then_bounds():
     document = offer_document(_offer(org_files=OrgFiles("org-1", "read")))
     o2 = offer_document(Offer.of(modules=["acme", "shared"], features=["chat"]))

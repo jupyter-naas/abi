@@ -45,7 +45,7 @@ CHANNEL = "iam.platform_offer"
 _cache: tuple[float, str | None, frozenset[str] | None] | None = None
 
 
-def _platform_policies(iam: Any) -> list[Any]:
+def platform_policies(iam: Any) -> list[Any]:
     """The policies the platform owns, read from IAM's store: Nexus reading its own
     configuration, as the engine does, asks no authorization (nor counts as one)."""
     found: list[Any] = []
@@ -60,7 +60,7 @@ def _platform_policies(iam: Any) -> list[Any]:
 
 def find(iam: Any) -> Any | None:
     """ "Platform access": the platform's own policy of that name, not managed by IAM."""
-    for policy in _platform_policies(iam):
+    for policy in platform_policies(iam):
         if policy.name == NAME and not policy.managed and policy.owner_scope == PLATFORM:
             return policy
     return None
@@ -138,5 +138,6 @@ __all__ = [
     "find",
     "forget",
     "offered",
+    "platform_policies",
     "policy_id",
 ]

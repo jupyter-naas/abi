@@ -30,7 +30,7 @@ import { downloadTableExport, type UsersExportFormat } from '@/components/settin
 import { reloadWorkspaceResources } from '@/hooks/use-workspace-resources';
 import { PolicyPicker } from '@/components/settings/policy-picker';
 import { BulkBar, SelectAllCell, SelectRowCell, useRowSelection, type BulkAction } from '@/components/settings/bulk-access';
-import { isOrgTarget } from '@/lib/access-model/target';
+import { isNewOrganizationsTarget, isOrgOfferTarget } from '@/lib/access-model/target';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import Link from 'next/link';
 import {
@@ -156,7 +156,7 @@ export function WorkspaceModules({
   }, [load]);
 
   // A workspace shows what its organization offers alone (#1690); an organization, every module.
-  const ceiling = useMemo(() => ceilingFor(offer, isOrgTarget(workspaceId)), [offer, workspaceId]);
+  const ceiling = useMemo(() => ceilingFor(offer, isOrgOfferTarget(workspaceId)), [offer, workspaceId]);
   const rows = useMemo(() => (offer ? moduleGroups(publishers, offer.offered, ceiling) : []), [offer, publishers, ceiling]);
   const table = useSettingsTable({
     rows,
@@ -218,7 +218,7 @@ export function WorkspaceModules({
       const name = editsOffer(next) ? 'the offer' : (next.policy?.name ?? 'the policy');
       setNotice(`${label} ${on ? 'added to' : 'removed from'} ${name}.`);
       // The nav and the pages under Features follow what is offered.
-      if (editsOffer(next) && !isOrgTarget(workspaceId)) void reloadWorkspaceResources(workspaceId);
+      if (editsOffer(next) && !isOrgOfferTarget(workspaceId)) void reloadWorkspaceResources(workspaceId);
     } catch (e) {
       setError(message(e, 'Could not save the offer.'));
     } finally {
@@ -276,9 +276,11 @@ export function WorkspaceModules({
               each module, whole or item by item, within the workspace&apos;s offer{access ? ` (${access.name})` : ''}.
             </>
           ) : (
-            isOrgTarget(workspaceId)
-              ? 'What the workspaces of this organization may offer of each module, whole or item by item'
-              : 'What this workspace offers of each module, whole or item by item'
+            isNewOrganizationsTarget(workspaceId)
+              ? 'What a new organization starts offering of each module (a copy, made once), whole or item by item'
+              : isOrgOfferTarget(workspaceId)
+                ? 'What the workspaces of this organization may offer of each module, whole or item by item'
+                : 'What this workspace offers of each module, whole or item by item'
           )
         }
         actions={

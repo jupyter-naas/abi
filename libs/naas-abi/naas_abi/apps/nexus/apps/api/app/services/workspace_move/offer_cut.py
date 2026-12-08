@@ -13,7 +13,8 @@ Two cuts, both listed in the move's plan before it is made:
   as the ceiling); the id sections (features, search sources, ontologies, models) are
   met with each policy of the chain written as an allow-list. A chain not written as
   one (a ceiling of an older version) bounds nothing here. Given sections and W's own
-  Denies are never bounded by the chain (core "Given statements"): they stay.
+  Denies are never bounded by the chain (core "Given statements"): they stay, and so
+  does Settings, which no offer switches (``feature_flags.PINNED_FEATURES``).
 
 Every name here is of the old path: the service writes the result under the new one
 (``names.rebased_json``) once IAM moved the container.
@@ -25,6 +26,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.core.feature_flags import PINNED_FEATURES
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import NOTHING_SID
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     EVERY_MODEL,
@@ -115,6 +117,9 @@ def bounded_by(document: Any, chain: Sequence[Any]) -> tuple[dict[str, Any], tup
     uppers = [d for d in chain if in_offer_form(d)]
     for field_name, (sid, _action, _type) in ID_SECTIONS.items():
         ids = set(offer.ids(field_name))
+        # Settings is never an offer switch (``feature_flags.PINNED_FEATURES``): kept,
+        # whatever the chain offers, and never named as trimmed.
+        pinned = ids & set(PINNED_FEATURES) if field_name == "features" else set()
         for upper in uppers:
             if not _bounds(upper, sid):
                 continue
@@ -122,6 +127,7 @@ def bounded_by(document: Any, chain: Sequence[Any]) -> tuple[dict[str, Any], tup
             if field_name == "models" and EVERY_MODEL in allowed:
                 continue
             ids &= allowed
+        ids |= pinned
         trimmed += [OfferItem(field_name, i) for i in sorted(offer.ids(field_name) - ids)]
         kept[field_name] = frozenset(ids)
     default_model = offer.default_model
