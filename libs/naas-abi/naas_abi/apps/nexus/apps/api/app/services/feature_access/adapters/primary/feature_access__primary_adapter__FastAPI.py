@@ -499,6 +499,48 @@ async def save_default_org_offer(
     return await _call(service.save_offer(user, DEFAULT_ORGANIZATION, changes))
 
 
+@platform_router.get("/default-organization/offer/datasets", dependencies=[READ_PLATFORM])
+async def read_default_org_datasets(
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The dataset namespaces a new organization starts closing for its workspaces."""
+    return await _call(service.read_datasets(user, DEFAULT_ORGANIZATION))
+
+
+@platform_router.put(
+    "/default-organization/offer/datasets",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_datasets(
+    body: DatasetsBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    return await _call(service.set_datasets(user, DEFAULT_ORGANIZATION, body.changes))
+
+
+@platform_router.get("/default-organization/offer/vectors", dependencies=[READ_PLATFORM])
+async def read_default_org_vectors(
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The vector collections a new organization starts closing for its workspaces."""
+    return await _call(service.read_vectors(user, DEFAULT_ORGANIZATION))
+
+
+@platform_router.put(
+    "/default-organization/offer/vectors",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_vectors(
+    body: VectorsBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    return await _call(service.set_vectors(user, DEFAULT_ORGANIZATION, body.changes))
+
+
 # -- Organization › Access: the same pages on "<O> access" ---------------------------------
 
 org_router = APIRouter()

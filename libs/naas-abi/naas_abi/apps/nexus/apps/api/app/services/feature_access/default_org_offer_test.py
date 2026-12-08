@@ -9,9 +9,18 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
     KNOWN_FEATURE_KEYS,
     PINNED_FEATURES,
+)
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+    get_current_user_required,
+)
+from naas_abi.apps.nexus.apps.api.app.services.feature_access import runtime
+from naas_abi.apps.nexus.apps.api.app.services.feature_access.adapters.primary.feature_access__primary_adapter__FastAPI import (  # noqa: E501
+    platform_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.adapters.secondary.postgres import (  # noqa: E501
     SqlFeaturePolicyStore,
@@ -25,7 +34,11 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
     OfferChange,
 )
-from naas_abi.apps.nexus.apps.api.app.services.feature_access.service_test import NOW
+from naas_abi.apps.nexus.apps.api.app.services.feature_access.service_test import (
+    DATASET_TABLES,
+    FEATURES,
+    NOW,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import default_org_offer, platform_offer
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
@@ -52,9 +65,10 @@ from naas_abi.apps.nexus.apps.api.app.services.organizations.service import (
     OrganizationService,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
-from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError
+from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError, PermissionDeniedError
 
 EVERY = [key for key in KNOWN_FEATURE_KEYS if key not in PINNED_FEATURES]
+COLLECTIONS = ["docs", "archive"]
 
 
 @pytest.fixture
@@ -66,6 +80,28 @@ def service(nexus_db, audit) -> FeatureAccessService:
         container_of=AUTHZ.container_of,
         defaults_of=CONTAINER_DEFAULTS.record_of,
         features=_features,
+    )
+
+
+@pytest.fixture
+def data(nexus_db, audit) -> FeatureAccessService:
+    """The service over a deployment listing datasets and vector collections."""
+
+    async def dataset_catalog() -> list[tuple[str, str]]:
+        return list(DATASET_TABLES)
+
+    async def vector_catalog() -> list[str]:
+        return list(COLLECTIONS)
+
+    return FeatureAccessService(
+        EngineIamGateway(),
+        SqlFeaturePolicyStore(nexus_db),
+        audit,
+        container_of=AUTHZ.container_of,
+        defaults_of=CONTAINER_DEFAULTS.record_of,
+        features=lambda: FEATURES,
+        dataset_catalog=dataset_catalog,
+        vector_catalog=vector_catalog,
     )
 
 
@@ -153,6 +189,7 @@ async def test_a_new_organization_may_start_from_another_organizations_offer(nex
                     modules=["acme.sales"],
                     features=["chat", "files"],
                     datasets_closed=["finance"],
+                    vectors_closed=["archive"],
                 )
             ),
         )
@@ -164,6 +201,7 @@ async def test_a_new_organization_may_start_from_another_organizations_offer(nex
     assert offer.features == {"chat", "files"}
     assert ("acme.sales", "*") in offer.agents
     assert offer.datasets_closed == {"finance"}
+    assert offer.vectors_closed == {"archive"}
     assert copied.parent_id is None
 
 
@@ -234,3 +272,98 @@ async def test_an_organization_admin_does_not_change_the_default(nexus, acme, se
 async def test_until_it_is_made_its_page_says_so(nexus, acme, service):
     with pytest.raises(IAMNotFoundError):
         await service.read("root", DEFAULT_ORGANIZATION)
+
+
+# -- datasets and vectors: a new organization starts with what the default closes ---------
+
+
+def _closed(state: dict, key: str) -> set[str]:
+    return {row[key] for row in state["rows"] if not row["offered"]}
+
+
+@pytest.mark.asyncio
+async def test_a_new_organization_starts_without_the_datasets_and_vectors_the_default_closes(
+    nexus, acme, data, nexus_db
+):
+    _make(nexus)
+    state = await data.set_datasets("root", DEFAULT_ORGANIZATION, {"hr": False})
+    # Edited at the platform, under no organization's offer: nothing above it.
+    assert state["policy"]["name"] == default_org_offer.NAME
+    assert state["editable"] and state["ceiling"] is None
+    assert _closed(state, "namespace") == {"hr"}
+    state = await data.set_vectors("root", DEFAULT_ORGANIZATION, {"docs": False})
+    assert state["editable"] and state["ceiling"] is None
+    assert _closed(state, "collection") == {"docs"}
+
+    beta = await _create(nexus_db, "beta")
+
+    offer = offer_of(_policy(nexus, beta.access_policy_id).document)
+    assert (offer.datasets_closed, offer.vectors_closed) == ({"hr"}, {"docs"})
+    # The new organization's page reads them as its own closures, for its workspaces.
+    beta_org = org_container("beta")
+    assert _closed(await data.read_datasets("root", beta_org), "namespace") == {"hr"}
+    assert _closed(await data.read_vectors("root", beta_org), "collection") == {"docs"}
+    # Reopened afterwards in the default, they stay closed in the organization made before.
+    await data.set_datasets("root", DEFAULT_ORGANIZATION, {"hr": True})
+    await data.set_vectors("root", DEFAULT_ORGANIZATION, {"docs": True})
+    offer = offer_of(_policy(nexus, beta.access_policy_id).document)
+    assert (offer.datasets_closed, offer.vectors_closed) == ({"hr"}, {"docs"})
+
+
+@pytest.mark.asyncio
+async def test_an_organization_admin_closes_no_dataset_or_vector_of_the_default(nexus, acme, data):
+    _make(nexus)
+    state = await data.read_datasets("olivia", DEFAULT_ORGANIZATION)
+    assert not state["editable"]
+    # IAM refuses the write: the platform's policy is not hers to see, nor to change.
+    with pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+        await data.set_datasets("olivia", DEFAULT_ORGANIZATION, {"hr": False})
+    with pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+        await data.set_vectors("olivia", DEFAULT_ORGANIZATION, {"docs": False})
+    with as_service_account("api"):
+        policy = nexus.iam.get_policy(default_org_offer.policy_id(nexus.iam))
+    assert offer_of(policy.document).is_empty()
+
+
+def _by_header(request: Request) -> SimpleNamespace:
+    user = request.headers.get("x-user")
+    if not user:
+        raise HTTPException(401, "Not authenticated")
+    return SimpleNamespace(id=user, email=f"{user}@example.com", name=user)
+
+
+@pytest.fixture
+def platform(nexus, acme, data):
+    """``/api/platform``, as the API mounts it, over a made "Default organization access"."""
+    _make(nexus)
+    previous = runtime.configure(lambda: data)
+    app = FastAPI()
+    app.include_router(platform_router, prefix="/api/platform")
+    app.dependency_overrides[get_current_user_required] = _by_header
+    yield TestClient(app)
+    runtime.configure(previous)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "name"),
+    [("datasets", "namespace", "hr"), ("vectors", "collection", "docs")],
+)
+def test_the_default_offers_datasets_and_vectors_pages_are_the_platform_admins(
+    platform, section, key, name
+):
+    path = f"/api/platform/default-organization/offer/{section}"
+    root, olivia = {"x-user": "root"}, {"x-user": "olivia"}
+    read = platform.get(path, headers=root)
+    assert read.status_code == 200, read.text
+    assert read.json()["policy"]["name"] == default_org_offer.NAME
+    assert _closed(read.json(), key) == set()
+    saved = platform.put(path, json={"changes": {name: False}}, headers=root)
+    assert saved.status_code == 200, saved.text
+    assert _closed(saved.json(), key) == {name}
+    # An organization's admin neither reads nor changes it (IAM refuses the write, or does
+    # not show her the platform's policy); a malformed change is 422.
+    assert platform.get(path, headers=olivia).status_code == 403
+    refused = platform.put(path, json={"changes": {name: True}}, headers=olivia)
+    assert refused.status_code in (403, 404)
+    assert platform.put(path, json={"changes": {}}, headers=root).status_code == 422
+    assert platform.get(path).status_code == 401
