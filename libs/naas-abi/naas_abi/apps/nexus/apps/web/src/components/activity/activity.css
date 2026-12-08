@@ -12,6 +12,10 @@
   --activity-series-7: #64748b;
   display: flex;
   flex: 1;
+  /* The System frame's flush body is not a flex box: the root takes its full height, as
+     Orchestrations' does (`.data-explorer`), so that `.activity-main` scrolls (Activity and
+     Requests). Without it the root grew with its content and the body clipped it. */
+  height: 100%;
   min-width: 0;
   min-height: 0;
 }
@@ -25,6 +29,11 @@
   min-height: 0;
   overflow: auto;
   padding: var(--space-4) var(--space-6) var(--space-6);
+}
+
+.activity-main > * {
+  /* A tab keeps its own height: `.activity-main` scrolls it, it is never squeezed to fit. */
+  flex-shrink: 0;
 }
 
 .activity-main > :first-child {
@@ -214,8 +223,8 @@
 
 .activity-events {
   display: flex;
+  flex: none;
   flex-direction: column;
-  min-height: 0;
   border: 1px solid var(--border-hex);
   background-color: var(--card-hex);
 }
@@ -228,9 +237,9 @@
    Datasets): the view bar, then the table, a gap between them. */
 .activity-events-db {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 12px;
-  min-height: 0;
 }
 
 .activity-row {
@@ -298,6 +307,13 @@
 }
 
 /* Live / Paused (#1876): a dot that says whether new events arrive. */
+/* The page's corner: Refresh, then the one Live, right-most. */
+.activity-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .activity-live-toggle {
   gap: 0.375rem;
 }
@@ -326,9 +342,9 @@
 /* The Graph tab: no frame of its own (as the database pages), its bar, then the graph. */
 .activity-graph-db {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 12px;
-  min-height: 0;
 }
 
 .activity-graph-bar {

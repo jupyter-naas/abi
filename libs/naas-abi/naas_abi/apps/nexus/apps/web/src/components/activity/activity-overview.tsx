@@ -21,7 +21,7 @@ import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-proje
 import type { ActivityApi } from './activity-api';
 import { noFacets, withFacet } from './activity-facets';
 import { addToSummary, mergeLive, newestSeq, slideSummary, type LiveStream } from './activity-live';
-import { LiveToggle, useLiveEvents } from './activity-live-ui';
+import { useLiveEvents, type LiveState } from './activity-live-ui';
 import {
   FRAME_WINDOWS,
   eventActor,
@@ -280,8 +280,7 @@ export function ActivityOverview({
   onOpenActor,
   live,
   paused,
-  onPaused,
-  onRetry,
+  onLiveState,
 }: {
   api: ActivityApi;
   location: ActivityLocation;
@@ -293,8 +292,8 @@ export function ActivityOverview({
   onOpenActor: (actor: string) => void;
   live: LiveStream;
   paused: boolean;
-  onPaused: (paused: boolean) => void;
-  onRetry: () => void;
+  /** What the stream does, for the page's Live. */
+  onLiveState: (state: LiveState) => void;
 }) {
   const [summary, setSummary] = useState<EventSummary | null>(null);
   const [last, setLast] = useState<PlatformEvent[] | null>(null);
@@ -316,6 +315,8 @@ export function ActivityOverview({
     afterSeq: newestSeq(last ?? []),
     onEvents,
   });
+  // The page's one Live (its header) shows this stream's state.
+  useEffect(() => onLiveState(liveState), [liveState, onLiveState]);
 
   // Live, the frame follows the clock even when nothing happens.
   useEffect(() => {
@@ -354,7 +355,6 @@ export function ActivityOverview({
         onWindow={(next) => onLocation({ window: next, offset: 0 })}
         offset={offset}
         onOffset={(next) => onLocation({ offset: next })}
-        live={offset === 0 ? <LiveToggle live={liveState} paused={paused} onPaused={onPaused} onRetry={onRetry} /> : null}
       />
       {failure ? (
         <Notice tone="error">The event log cannot be read: {failure.reason}</Notice>

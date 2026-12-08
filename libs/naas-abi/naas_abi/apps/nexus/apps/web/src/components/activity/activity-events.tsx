@@ -45,7 +45,7 @@ import {
   type EventFacets,
 } from './activity-facets';
 import { mergeLive, newestSeq, type LiveStream } from './activity-live';
-import { LiveToggle, useLiveEvents } from './activity-live-ui';
+import { useLiveEvents, type LiveState } from './activity-live-ui';
 import type { ActivityScope, EventSummary, EventTypeRow } from './activity-types';
 
 /** The lowest seq of the rows held: the next page is older than it. */
@@ -94,8 +94,7 @@ export function ActivityEvents({
   onRows,
   live,
   paused,
-  onPaused,
-  onRetry,
+  onLiveState,
 }: {
   api: ActivityApi;
   scope: ActivityScope;
@@ -114,8 +113,8 @@ export function ActivityEvents({
   onRows: (rows: PlatformEvent[]) => void;
   live: LiveStream;
   paused: boolean;
-  onPaused: (paused: boolean) => void;
-  onRetry: () => void;
+  /** What the stream does, for the page's Live. */
+  onLiveState: (state: LiveState) => void;
 }) {
   const views = useDatabaseViews(scope, EVENT_VIEWS);
   const view = views.activeView;
@@ -135,14 +134,22 @@ export function ActivityEvents({
     return () => window.clearTimeout(timer);
   }, [search, q, onSearch]);
 
-  // The view's filters and the URL's are kept alike. A view picked (or the page opened on a
-  // plain link) writes its filters to the URL; a link's filters (or Back) become the view's.
+  // The URL says what is shown. A view picked (or the page opened on a plain link) writes its
+  // filters to the URL. A link's filters (or Back's) narrow this visit only: the bar shows them
+  // as the view's current, unsaved state, and the saved view keeps its own. A saved view's
+  // filters change only when they are edited in its bar.
   const urlKey = facetsKey(facets);
   const viewFacets = useMemo(() => facetsOfFilters(view.filters), [view.filters]);
   const viewKey = facetsKey(viewFacets);
+  const shown = useMemo(
+    () => (urlKey === viewKey ? view : { ...view, filters: filtersOfFacets(facets) }),
+    // `facets` is read through its key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [view, urlKey, viewKey],
+  );
   const shownView = useRef<string | null>(null);
-  const latest = useRef({ facets, viewFacets, urlKey, viewKey, onFacets, views });
-  latest.current = { facets, viewFacets, urlKey, viewKey, onFacets, views };
+  const latest = useRef({ facets, viewFacets, urlKey, viewKey, onFacets });
+  latest.current = { facets, viewFacets, urlKey, viewKey, onFacets };
 
   useEffect(() => {
     if (!views.hydrated) return;
@@ -150,23 +157,16 @@ export function ActivityEvents({
     const before = shownView.current;
     shownView.current = view.id;
     if (before === view.id || now.urlKey === now.viewKey) return;
-    if (before === null && hasFacets(now.facets)) {
-      now.views.updateActiveView({ filters: filtersOfFacets(now.facets) });
-    } else {
-      now.onFacets(now.viewFacets);
-    }
+    // Opened on a link with filters: they hold for this visit, the view is left as saved.
+    if (before === null && hasFacets(now.facets)) return;
+    now.onFacets(now.viewFacets);
   }, [views.hydrated, view.id]);
 
-  useEffect(() => {
-    const now = latest.current;
-    if (!now.views.hydrated || shownView.current === null || now.urlKey === now.viewKey) return;
-    now.views.updateActiveView({ filters: filtersOfFacets(now.facets) });
-  }, [urlKey]);
-
-  // The bar's filters go to the URL as they change.
+  // The bar edits the view (saved) and its filters go to the URL as they change.
   const barApi = useMemo<DatabaseViewsApi<EventKey, EventViewType>>(
     () => ({
       ...views,
+      activeView: shown,
       updateActiveView: (patch) => {
         views.updateActiveView(patch);
         if (patch.filters) {
@@ -175,7 +175,7 @@ export function ActivityEvents({
         }
       },
     }),
-    [views, onFacets, urlKey],
+    [views, shown, onFacets, urlKey],
   );
 
   useEffect(() => {
@@ -236,9 +236,11 @@ export function ActivityEvents({
     afterSeq: newestSeq(rows ?? []),
     onEvents: onLive,
   });
+  // The page's one Live (its header) shows this stream's state.
+  useEffect(() => onLiveState(liveState), [liveState, onLiveState]);
 
   const records = useMemo(() => (rows ?? []).map(eventRecord), [rows]);
-  const groups = useMemo(() => eventGroups(records, view), [records, view]);
+  const groups = useMemo(() => eventGroups(records, shown), [records, shown]);
   const serverFilters = useMemo<ServerFilters<EventKey>>(
     () => ({ properties: EVENT_FILTER_KEYS, operators: FACET_OPERATORS, choices: facetChoices(types, summary) }),
     [types, summary],
@@ -259,7 +261,6 @@ export function ActivityEvents({
         defaultFilterProperty="actor"
         defaultGroupBy="service"
         serverFilters={serverFilters}
-        actions={<LiveToggle live={liveState} paused={paused} onPaused={onPaused} onRetry={onRetry} />}
         iconOnly
         singleRow
         flush
@@ -279,7 +280,7 @@ export function ActivityEvents({
         <>
           <DatabaseBody
             schema={EVENTS_SCHEMA}
-            view={view}
+            view={shown}
             groups={groups}
             getId={(record) => record.uri}
             onOpen={(record) => onOpen(record.event)}

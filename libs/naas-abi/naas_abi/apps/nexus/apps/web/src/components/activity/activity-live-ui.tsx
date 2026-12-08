@@ -3,7 +3,8 @@
 /**
  * The Activity page live, in React: `useLiveEvents` keeps one stream open while the page is
  * live (and picks up from the newest event it holds when the stream ends), and `LiveToggle`
- * shows Live / Paused, or that live is unavailable and Refresh is the way to update.
+ * shows Live / Paused, or that live is unavailable and Refresh is the way to update. The page
+ * has one Live, in its header's top-right corner; each tab reports its stream's state to it.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
@@ -85,13 +86,25 @@ export function LiveToggle({
   paused,
   onPaused,
   onRetry,
+  off,
 }: {
   live: LiveState;
   paused: boolean;
   onPaused: (paused: boolean) => void;
   /** Read again and try live again (the page's Refresh). */
   onRetry: () => void;
+  /** Why live does not apply here (a frame in the past): the toggle is off, and says so. */
+  off?: string;
 }) {
+  if (off) {
+    return (
+      <Button variant="secondary" size="sm" className="activity-live-toggle" data-live="off" aria-pressed={false} title={off} disabled>
+        <Play size={13} aria-hidden="true" />
+        <span className="activity-live-dot" aria-hidden="true" />
+        Live
+      </Button>
+    );
+  }
   const unavailable = live.state === 'unavailable';
   const label = paused ? 'Paused' : unavailable ? 'Live unavailable' : 'Live';
   const hint = paused

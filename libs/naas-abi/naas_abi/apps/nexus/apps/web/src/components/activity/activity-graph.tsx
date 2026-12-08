@@ -21,7 +21,7 @@ import { buildEventGraphModel, emptyFilters, type GraphFilters } from '@/app/set
 import { EVENTS_PAGE, type ActivityApi } from './activity-api';
 import { FACET_KEYS, facetChoices, facetsKey, hasFacets, type EventFacets, type FacetKey } from './activity-facets';
 import { mergeLive, newestSeq, type LiveStream } from './activity-live';
-import { LiveToggle, useLiveEvents } from './activity-live-ui';
+import { useLiveEvents, type LiveState } from './activity-live-ui';
 import type { EventSummary, EventTypeRow } from './activity-types';
 import { EventGraphCanvas, useGraphParams } from './graph-canvas';
 
@@ -76,8 +76,7 @@ export function ActivityGraph({
   onRows,
   live,
   paused,
-  onPaused,
-  onRetry,
+  onLiveState,
 }: {
   api: ActivityApi;
   types: EventTypeRow[];
@@ -99,8 +98,8 @@ export function ActivityGraph({
   onRows: (rows: PlatformEvent[]) => void;
   live: LiveStream;
   paused: boolean;
-  onPaused: (paused: boolean) => void;
-  onRetry: () => void;
+  /** What the stream does, for the page's Live. */
+  onLiveState: (state: LiveState) => void;
 }) {
   const [rows, setRows] = useState<PlatformEvent[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -153,6 +152,8 @@ export function ActivityGraph({
     afterSeq: newestSeq(rows ?? []),
     onEvents: onLive,
   });
+  // The page's one Live (its header) shows this stream's state.
+  useEffect(() => onLiveState(liveState), [liveState, onLiveState]);
 
   const model = useMemo(
     () => buildEventGraphModel(rows ?? [], graphFilters, { focusUri, processCount: params.processCount }),
@@ -197,7 +198,6 @@ export function ActivityGraph({
             {drawn} of {model.matchedProcessCount} processes drawn, from the {rows.length.toLocaleString('en-US')} newest events
           </span>
         ) : null}
-        <LiveToggle live={liveState} paused={paused} onPaused={onPaused} onRetry={onRetry} />
       </div>
       {failure ? <Notice tone="error">The event log cannot be read: {failure.reason}</Notice> : null}
       {rows === null ? (
