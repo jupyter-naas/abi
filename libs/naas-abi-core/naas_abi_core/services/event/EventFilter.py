@@ -9,7 +9,15 @@ and whose values are one of:
   ``{"in": [...]}``, ``{"exists": False}``, ``{"ne": "x"}``
 
 Multiple keys are AND-joined. The whole thing is a small declarative
-subset of EventBridge's content-filter language.
+subset of EventBridge's content-filter language, with three keys of its own:
+
+- ``"$or": [filter, ...]``: any of the filters (each one a whole filter, its
+  keys AND-joined); an empty list matches nothing, an empty filter everything;
+- ``"$not": filter``: what the filter does not match, an event without the key
+  included (a missing value never matches, so its negation does);
+- ``"$type"``: the event's type IRI (the stored column, not the payload), with
+  a scalar, a list or the ``eq``, ``ne``, ``in``, ``prefix``, ``suffix`` and
+  ``contains`` operators, compared exactly (case and wildcards included).
 
 Path safety: keys are restricted to ``[A-Za-z0-9_.\\-]+`` so they cannot
 break out of the SQL string. Values are always parameterized.
@@ -48,21 +56,84 @@ def _extractor(column: str, key: str) -> str:
     return f"{column} ->> '{_path_to_json_path(key)}'"
 
 
-def build_where(filter: dict[str, Any], column: str = "payload") -> tuple[str, list]:
+OR = "$or"
+NOT = "$not"
+TYPE = "$type"
+_TYPE_OPS = {"eq", "ne", "in", "prefix", "suffix", "contains"}
+
+
+def branches(value: Any) -> list[dict[str, Any]]:
+    """The filters of an ``$or``; raises ``FilterError`` unless a list of dicts."""
+    if not isinstance(value, list) or not all(isinstance(b, dict) for b in value):
+        raise FilterError(f"{OR} takes a list of filters, not {value!r}")
+    return value
+
+
+def negated(value: Any) -> dict[str, Any]:
+    """The filter of a ``$not``; raises ``FilterError`` unless a dict."""
+    if not isinstance(value, dict):
+        raise FilterError(f"{NOT} takes a filter, not {value!r}")
+    return value
+
+
+def type_ops(value: Any) -> list[tuple[str, Any]]:
+    """A ``$type`` value as (operator, operand) pairs; raises ``FilterError`` on
+    an operator a type does not take."""
+    if isinstance(value, dict):
+        for op in value:
+            if op not in _TYPE_OPS:
+                raise FilterError(f"{TYPE} does not take the operator {op!r}")
+        return list(value.items())
+    if isinstance(value, list):
+        return [("in", value)]
+    return [("eq", value)]
+
+
+def build_where(
+    filter: dict[str, Any],
+    column: str = "payload",
+    type_column: str = "event_type",
+) -> tuple[str, list]:
     """Translate a filter dict to (SQL WHERE fragment, params list).
 
     The SQL fragment does NOT include the leading "WHERE" or "AND". The
-    caller composes it into a larger query.
+    caller composes it into a larger query. ``$type`` reads ``type_column``.
 
     Returns ("", []) if the filter is empty.
     """
     if not filter:
         return "", []
+    return _where(filter, column, type_column)
+
+
+def _where(filter: dict[str, Any], column: str, type_column: str) -> tuple[str, list]:
+    if not filter:
+        return "1 = 1", []
 
     clauses: list[str] = []
     params: list[Any] = []
 
     for key, value in filter.items():
+        if key == OR:
+            parts = []
+            for branch in branches(value):
+                sql, branch_params = _where(branch, column, type_column)
+                parts.append(f"({sql})")
+                params.extend(branch_params)
+            clauses.append("(" + " OR ".join(parts) + ")" if parts else "0 = 1")
+            continue
+        if key == NOT:
+            sql, inner = _where(negated(value), column, type_column)
+            # A missing value is NULL in SQL and "no match" in memory: NOT of NULL
+            # must read as a match, as the in-memory matcher has it.
+            clauses.append(f"NOT COALESCE(({sql}), 0)")
+            params.extend(inner)
+            continue
+        if key == TYPE:
+            for op, operand in type_ops(value):
+                _emit_type_op(type_column, op, operand, clauses, params)
+            continue
+
         ext = _extractor(column, key)
 
         if isinstance(value, dict):
@@ -87,6 +158,36 @@ def build_where(filter: dict[str, Any], column: str = "payload") -> tuple[str, l
             params.append(_param(value))
 
     return " AND ".join(clauses), params
+
+
+def _emit_type_op(
+    column: str, op: str, val: Any, clauses: list[str], params: list[Any]
+) -> None:
+    """The type column, compared exactly: SQLite's LIKE ignores case and reads
+    ``_`` as a wildcard, so prefixes and suffixes compare substrings instead."""
+    if op == "eq":
+        clauses.append(f"{column} = ?")
+        params.append(str(val))
+    elif op == "ne":
+        clauses.append(f"{column} != ?")
+        params.append(str(val))
+    elif op == "in":
+        if not isinstance(val, list) or not val:
+            clauses.append("0 = 1")
+        else:
+            clauses.append(f"{column} IN ({','.join('?' for _ in val)})")
+            params.extend(str(v) for v in val)
+    elif not str(val):
+        clauses.append("1 = 1")
+    elif op == "prefix":
+        clauses.append(f"substr({column}, 1, ?) = ?")
+        params.extend([len(str(val)), str(val)])
+    elif op == "suffix":
+        clauses.append(f"substr({column}, -?) = ?")
+        params.extend([len(str(val)), str(val)])
+    else:  # contains
+        clauses.append(f"instr({column}, ?) > 0")
+        params.append(str(val))
 
 
 def _emit_op(ext: str, op: str, val: Any, clauses: list[str], params: list[Any]) -> None:
@@ -152,14 +253,29 @@ def _param(value: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def matches(data: dict, filter: dict[str, Any]) -> bool:
-    """Evaluate the filter against an already-deserialized event dict."""
+def matches(data: dict, filter: dict[str, Any], event_type: str | None = None) -> bool:
+    """Evaluate the filter against an already-deserialized event dict.
+
+    ``$type`` reads ``event_type``, else the payload's own ``_class_uri``."""
     if not filter:
         return True
     for key, expected in filter.items():
-        actual = _walk_path(data, key)
-        if not _match_value(actual, expected):
-            return False
+        if key == OR:
+            if not any(matches(data, b, event_type) for b in branches(expected)):
+                return False
+        elif key == NOT:
+            if matches(data, negated(expected), event_type):
+                return False
+        elif key == TYPE:
+            actual = event_type if event_type is not None else data.get("_class_uri")
+            for op, operand in type_ops(expected):
+                if not _match_op(actual, op, operand):
+                    return False
+        else:
+            path_parts(key)
+            actual = _walk_path(data, key)
+            if not _match_value(actual, expected):
+                return False
     return True
 
 

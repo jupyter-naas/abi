@@ -109,6 +109,22 @@ class EventSecondaryAdapterContract(ABC):
             list(events)
 
 
+    def test_a_combined_filter_reads_the_same_everywhere(self, adapter: IEventAdapter):
+        # ``$or``, ``$not`` and ``$type`` travel as any filter does (a remote client too).
+        self._append(adapter, 12)
+        combined = {
+            "$or": [{"$type": B}, {"status": "fail"}],
+            "$not": {"i": {"gte": 9}},
+        }
+
+        expected = [
+            f"urn:e{i}" for i in range(9) if (i % 3 == 0) or (i % 2 == 0)
+        ]
+        assert [r.id for r in adapter.query(json_filter=combined)] == expected
+        with adapter.query_stream(json_filter=combined) as events:
+            assert [r.id for r in events] == expected
+
+
 class EventStorageContract(EventSecondaryAdapterContract):
     """What every event store (not a remote client) must do, on top of the
     shared contract: sequencing, filters, search, cursors and type summaries."""
@@ -410,3 +426,99 @@ class EventStorageContract(EventSecondaryAdapterContract):
 
         assert [r.id for r in rows] == ["urn:p0", "urn:p2"]
         assert adapter.get_cursor("c1", "urn:Type:A") == rows[-1].seq
+
+    # ---------------------------------------------------------------------------
+    # combined filters: $or, $not and the event's type ($type)
+    # ---------------------------------------------------------------------------
+
+    _NS = "http://ontology.example/abi/"
+
+    def _acts(self, adapter):
+        ns = self._NS
+        for i, (event_type, payload) in enumerate(
+            [
+                (ns + "bus/BusError", {"actor_user_id": "u1"}),
+                (ns + "keyvalue/KeyValueSet", {"user_id": "u1"}),
+                (ns + "keyvalue/KeyValueSet", {"actor_user_id": "u2", "user_id": "u1"}),
+                (ns + "Thing", {"user_id": "u2"}),
+                # Neither a case-blind nor a wildcard prefix may reach these.
+                (ns + "KEYVALUE/Shout", {}),
+                (ns + "keyXvalue/Wild", {}),
+            ]
+        ):
+            adapter.append(f"urn:x{i}", event_type, _ts(i), json.dumps(payload).encode())
+
+    def test_or_matches_any_of_its_filters(self, adapter):
+        self._acts(adapter)
+        actor_u1 = {
+            "$or": [
+                {"actor_user_id": "u1"},
+                {"actor_user_id": {"exists": False}, "user_id": "u1"},
+            ]
+        }
+        assert self._ids(adapter, actor_u1) == ["urn:x0", "urn:x1"]
+
+    def test_an_empty_or_matches_nothing_and_an_empty_branch_everything(self, adapter):
+        self._acts(adapter)
+        assert self._ids(adapter, {"$or": []}) == []
+        assert len(self._ids(adapter, {"$or": [{}, {"user_id": "u2"}]})) == 6
+
+    def test_not_matches_what_its_filter_does_not_even_without_the_key(self, adapter):
+        self._acts(adapter)
+        assert self._ids(adapter, {"$not": {"user_id": "u1"}}) == [
+            "urn:x0",
+            "urn:x3",
+            "urn:x4",
+            "urn:x5",
+        ]
+        assert self._ids(adapter, {"$not": {"$or": [{"user_id": "u1"}, {"user_id": "u2"}]}}) == [
+            "urn:x0",
+            "urn:x4",
+            "urn:x5",
+        ]
+
+    def test_type_filters_on_the_events_type(self, adapter):
+        self._acts(adapter)
+        ns = self._NS
+        assert self._ids(adapter, {"$type": {"prefix": ns + "keyvalue/"}}) == [
+            "urn:x1",
+            "urn:x2",
+        ]
+        assert self._ids(adapter, {"$type": ns + "Thing"}) == ["urn:x3"]
+        assert self._ids(adapter, {"$type": [ns + "Thing", ns + "bus/BusError"]}) == [
+            "urn:x0",
+            "urn:x3",
+        ]
+        assert self._ids(adapter, {"$type": {"in": [ns + "Thing"]}}) == ["urn:x3"]
+        assert self._ids(adapter, {"$type": {"ne": ns + "Thing", "suffix": "Error"}}) == [
+            "urn:x0"
+        ]
+        assert self._ids(adapter, {"$type": {"contains": "/keyvalue/"}}) == [
+            "urn:x1",
+            "urn:x2",
+        ]
+
+    def test_type_combines_with_the_payload_in_or_and_not(self, adapter):
+        self._acts(adapter)
+        ns = self._NS
+        either = {"$or": [{"$type": {"prefix": ns + "bus/"}}, {"user_id": "u2"}]}
+        assert self._ids(adapter, either) == ["urn:x0", "urn:x3"]
+        neither = {"$not": {"$type": {"prefix": ns + "keyvalue/"}}, "user_id": {"exists": True}}
+        assert self._ids(adapter, neither) == ["urn:x3"]
+
+    @pytest.mark.parametrize(
+        "malformed",
+        [
+            {"$or": "x"},
+            {"$or": ["x"]},
+            {"$not": ["x"]},
+            {"$type": {"gte": 1}},
+            {"$type": {"exists": True}},
+            {"$nope": 1},
+        ],
+    )
+    def test_a_malformed_combined_filter_raises_filter_error(self, adapter, malformed):
+        self._acts(adapter)
+        with pytest.raises(FilterError):
+            adapter.query(json_filter=malformed)
+
