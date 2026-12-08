@@ -7,11 +7,16 @@ import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-proje
 import { facetParams, facetsOfParams, type EventFacets } from './activity-facets';
 import type { EventSummary } from './activity-types';
 
-export type ActivityView = 'overview' | 'events' | 'types';
+export type ActivityView = 'overview' | 'events' | 'graph' | 'types';
 
 export const ACTIVITY_TABS: { id: ActivityView; label: string; description: string }[] = [
   { id: 'overview', label: 'Overview', description: 'What happened in a frame of time: its events, actors and errors, by service' },
   { id: 'events', label: 'Events', description: 'The event log, newest first: open an event for its fields, payload, graph and trace' },
+  {
+    id: 'graph',
+    label: 'Graph',
+    description: "The events Events lists, drawn as processes in the 7 BFO buckets: open one for its fields, payload and trace",
+  },
   { id: 'types', label: 'Types', description: 'Every event type, with its service, how many are stored and the last one' },
 ];
 
@@ -43,7 +48,7 @@ export interface ActivityLocation {
 }
 
 function viewOf(value: string | null): ActivityView {
-  return value === 'events' || value === 'types' ? value : 'overview';
+  return value === 'events' || value === 'graph' || value === 'types' ? value : 'overview';
 }
 
 function windowOf(value: string | null): FrameWindow {

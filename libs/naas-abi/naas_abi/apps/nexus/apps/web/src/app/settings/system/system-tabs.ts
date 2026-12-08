@@ -1,7 +1,7 @@
 /**
  * The pages of the System app: the System group of the Platform Settings sidebar at
  * `/settings/system[/<view>]`, and the Activity page at `/settings/activity` (#1871: one page
- * over the event log, Overview · Events · Types in `?view=`).
+ * over the event log, Overview · Events · Graph · Types in `?view=`).
  * Traces (how it ran) is a System page, with a Search and a Live mode (`?view=`); Live
  * replaces the Live traffic page (#1872).
  * No React here: src/middleware.ts imports it.

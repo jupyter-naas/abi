@@ -21,10 +21,26 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(search),
 }));
 
-// The graph draws on a canvas jsdom has not: a stand-in that names the event it centres on.
+// The graph draws on a canvas jsdom has not: a stand-in that counts its nodes and offers each
+// process to click, as a node of the canvas does.
 vi.mock('@/app/settings/system/events/event-graph-canvas', () => ({
-  EventGraphCanvas: ({ model }: { model: { nodes: unknown[] } }) =>
-    createElement('div', { 'data-graph': '' }, `${model.nodes.length} nodes`),
+  EventGraphCanvas: ({
+    model,
+    onPickProcess,
+  }: {
+    model: { nodes: { id: string; isProcess: boolean }[] };
+    onPickProcess: (uri: string) => void;
+  }) =>
+    createElement(
+      'div',
+      { 'data-graph': '' },
+      `${model.nodes.length} nodes`,
+      ...model.nodes
+        .filter((node) => node.isProcess)
+        .map((node) =>
+          createElement('button', { key: node.id, type: 'button', 'data-node': node.id, onClick: () => onPickProcess(node.id) }, node.id),
+        ),
+    ),
 }));
 
 const KV = 'http://ontology.naas.ai/abi/keyvalue/KeyValueSet';
@@ -144,7 +160,7 @@ describe('Activity page', () => {
 
     expect(document.querySelector('h2')?.textContent).toBe('Activity');
     expect(text()).toContain('2 event types');
-    expect(tabs('Activity views').map((t) => t.textContent?.trim())).toEqual(['Overview', 'Events', 'Types']);
+    expect(tabs('Activity views').map((t) => t.textContent?.trim())).toEqual(['Overview', 'Events', 'Graph', 'Types']);
     expect(tab('Activity views', 'Overview').getAttribute('aria-selected')).toBe('true');
     // The last 24 h, every type.
     const frame = vi.mocked(api.summary).mock.calls[0][0];
@@ -374,5 +390,67 @@ describe('Activity page', () => {
     useAuthStore.setState({ user: { id: 'usr_two', email: 'two@example.com', name: 'Two', createdAt: new Date(0) } });
     await mounted!.flush();
     expect(api.types).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Activity › Graph', () => {
+  const nodes = () => [...document.querySelectorAll('[data-activity-graph] [data-node]')].map((n) => n.getAttribute('data-node'));
+
+  it('is a tab of its own, in the URL', async () => {
+    await open(fakeApi());
+
+    await mounted!.click(tab('Activity views', 'Graph'));
+    expect(lastUrl()).toBe('/settings/activity?view=graph');
+  });
+
+  it("draws the events the URL's filters keep, read by the server as Events reads them", async () => {
+    search = 'view=graph&actor=usr_a';
+    const api = fakeApi();
+    await open(api);
+
+    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ facets: withFacet(noFacets(), 'actor', ['usr_a']), q: '' });
+    expect(document.querySelector('[data-activity-graph] [data-graph]')).not.toBeNull();
+    expect(nodes()).toEqual(expect.arrayContaining([event(2)._uri, event(1)._uri]));
+    // No frame around the view, as the database pages.
+    expect(document.querySelector('[data-activity-graph]')?.className).toBe('activity-graph-db');
+    // The filter reads by name (the frame's actors), and goes away from the URL with its ×.
+    const filters = document.querySelector('[data-activity-graph] [aria-label="Filters"]');
+    expect(filters?.textContent).toContain('Actor is Ada');
+    await mounted!.click(filters!.querySelector('[aria-label="Remove the filter Actor is Ada (usr_a)"]'));
+    expect(lastUrl()).toBe('/settings/activity?view=graph');
+  });
+
+  it('edits its filters in Events, which keeps them', async () => {
+    search = 'view=graph&actor=usr_a';
+    await open(fakeApi());
+
+    await mounted!.click(
+      [...document.querySelectorAll('[data-activity-graph] button')].find((b) => b.textContent?.includes('Filter in Events')),
+    );
+    expect(lastUrl()).toBe('/settings/activity?view=events&actor=usr_a');
+  });
+
+  it('opens a process clicked in the graph in the inspector, and stays on Graph', async () => {
+    search = 'view=graph';
+    await open(fakeApi());
+
+    await mounted!.click(document.querySelector(`[data-activity-graph] [data-node="${event(1)._uri}"]`));
+    expect(lastUrl()).toBe(`/settings/activity?view=graph&event=${encodeURIComponent(event(1)._uri)}`);
+
+    await mounted!.unmount();
+    search = `view=graph&event=${encodeURIComponent(event(1)._uri)}`;
+    await open(fakeApi());
+    expect(document.querySelector('[aria-label="Selected event"]')?.textContent).toContain('BusError');
+  });
+
+  it('adds the events stored from now on to the graph, live', async () => {
+    search = 'view=graph';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+    expect(nodes()).toHaveLength(2);
+
+    await live.send({ type: 'events', events: [event(3)], dropped: 0 });
+    expect(nodes()).toHaveLength(3);
+    expect(live.queries[0]).toMatchObject({ facets: noFacets(), q: '', afterSeq: 2 });
   });
 });
