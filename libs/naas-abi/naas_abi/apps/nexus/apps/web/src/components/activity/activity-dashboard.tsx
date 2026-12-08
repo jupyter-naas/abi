@@ -33,6 +33,7 @@ import { ActivityEvents } from './activity-events';
 import { ActivityGraph } from './activity-graph';
 import { noFacets, withFacet, type EventFacets } from './activity-facets';
 import { streamEvents } from './activity-live';
+import { LiveToggle, type LiveState } from './activity-live-ui';
 import {
   ACTIVITY_TABS,
   activityLocation,
@@ -105,8 +106,10 @@ function ActivityDashboardBody({
   const [typesFailure, setTypesFailure] = useState<Failure | null>(null);
   const [rows, setRows] = useState<PlatformEvent[]>([]);
   const [opened, setOpened] = useState<PlatformEvent | null>(null);
-  // Live / Paused: whether the events stored from now on arrive (both tabs).
+  // Live / Paused: whether the events stored from now on arrive, one switch for the page (its
+  // header's corner) over Overview, Events and Graph; the tab shown reports its stream's state.
   const [paused, setPaused] = useState(false);
+  const [liveState, setLiveState] = useState<LiveState>({ state: 'connecting' });
   const live = api.live ?? streamEvents;
   const refresh = useCallback(() => setRefreshed((n) => n + 1), []);
 
@@ -198,9 +201,28 @@ function ActivityDashboardBody({
           badge={types && !typesFailure ? typesBadge(types.length) : undefined}
           description={meta?.description}
           actions={
-            <Button variant="secondary" size="sm" onClick={refresh}>
-              <RefreshCw size={14} aria-hidden="true" /> Refresh
-            </Button>
+            <div className="activity-head-actions" data-page-actions="">
+              {/* Refresh reads the frame and the list again (live adds to the Overview's figures,
+                  Refresh recounts them) and tries live again when it was unavailable. */}
+              <Button
+                variant="secondary"
+                size="icon"
+                aria-label="Refresh"
+                title="Refresh: read the frame and the events again"
+                onClick={refresh}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+              </Button>
+              {location.view === 'types' || denied ? null : (
+                <LiveToggle
+                  live={liveState}
+                  paused={paused}
+                  onPaused={setPaused}
+                  onRetry={refresh}
+                  off={location.view === 'overview' && location.offset !== 0 ? 'Live follows the present: go back to now' : undefined}
+                />
+              )}
+            </div>
           }
         />
         {denied ? (
@@ -224,8 +246,7 @@ function ActivityDashboardBody({
                 onOpenEvent={openEvent}
                 live={live}
                 paused={paused}
-                onPaused={setPaused}
-                onRetry={refresh}
+                onLiveState={setLiveState}
                 onOpenActor={(actor) =>
                   go({ view: 'events', facets: withFacet(location.facets, 'actor', [actor]), event: null })
                 }
@@ -246,8 +267,7 @@ function ActivityDashboardBody({
                 onRows={setRows}
                 live={live}
                 paused={paused}
-                onPaused={setPaused}
-                onRetry={refresh}
+                onLiveState={setLiveState}
               />
             ) : location.view === 'graph' ? (
               <ActivityGraph
@@ -265,8 +285,7 @@ function ActivityDashboardBody({
                 onRows={setRows}
                 live={live}
                 paused={paused}
-                onPaused={setPaused}
-                onRetry={refresh}
+                onLiveState={setLiveState}
               />
             ) : (
               <ActivityTypesDatabase

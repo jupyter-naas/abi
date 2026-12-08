@@ -216,7 +216,7 @@ describe('Activity page', () => {
     expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(1)._uri)}`);
   });
 
-  it("filters the events on the server with the URL's facets, which become the view's filters", async () => {
+  it("filters the events on the server with the URL's facets, which the bar shows", async () => {
     search = `view=events&type=${encodeURIComponent(BUS_ERROR)}&not_actor=usr_b`;
     const api = fakeApi();
     await open(api);
@@ -245,6 +245,40 @@ describe('Activity page', () => {
 
     await mounted!.select(value, 'usr_a');
     expect(lastUrl()).toBe('/settings/activity?view=events&actor=usr_a');
+  });
+
+  it("narrows a visit with a link's filters, and never writes them into the saved view", async () => {
+    // A type opened from Types (or an actor from the Overview): the link carries its filter.
+    search = `view=events&type=${encodeURIComponent(BUS_ERROR)}`;
+    await open(fakeApi());
+    expect(document.querySelector('[data-events] [aria-label="Filter"]')?.textContent).toContain('(1)');
+    const saved = JSON.parse(localStorage.getItem('nexus.activity.events.views.v1.platform') ?? '{}');
+    expect(saved.views.every((view: { filters: unknown[] }) => view.filters.length === 0)).toBe(true);
+
+    // Events opened again with no filter (the Overview's tab, say): every event.
+    await mounted!.unmount();
+    replace.mockClear();
+    search = 'view=events';
+    const api = fakeApi();
+    await open(api);
+    expect(vi.mocked(api.events).mock.calls.at(-1)![0]).toMatchObject({ facets: noFacets() });
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('saves in the view a filter edited in its bar', async () => {
+    search = 'view=events';
+    await open(fakeApi());
+
+    await mounted!.click(document.querySelector('[data-events] [aria-label="Filter"]'));
+    const add = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Add filter'));
+    await mounted!.click(add ?? null);
+    const value = [...document.querySelectorAll('select')][2] as HTMLSelectElement;
+    await mounted!.select(value, 'usr_a');
+    await mounted!.flush();
+
+    const saved = JSON.parse(localStorage.getItem('nexus.activity.events.views.v1.platform') ?? '{}');
+    const active = saved.views.find((view: { id: string }) => view.id === saved.activeViewId);
+    expect(active.filters).toMatchObject([{ property: 'actor', operator: 'is', value: 'usr_a' }]);
   });
 
   it("opens on a plain link with the saved view's filters, written to the URL", async () => {
@@ -372,6 +406,49 @@ describe('Activity page', () => {
     await mounted!.click(toggle);
     await mounted!.flush();
     expect(vi.mocked(api.events).mock.calls.length).toBe(reads + 1);
+  });
+
+  it("puts Live in the page's top-right corner, Refresh just left of it", async () => {
+    search = 'view=events';
+    await open(fakeApi());
+
+    const actions = [...document.querySelectorAll('[data-page-actions] > *')];
+    expect(actions.at(-1)?.getAttribute('data-live')).toBe('live');
+    expect(actions.at(-2)?.getAttribute('aria-label')).toBe('Refresh');
+    // One Live for the page: the tabs carry none of their own.
+    expect(document.querySelectorAll('[data-live]')).toHaveLength(1);
+    expect(document.querySelector('[data-events] [data-live]')).toBeNull();
+  });
+
+  it('pauses Events and Graph alike from the one Live', async () => {
+    search = 'view=events';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+
+    await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
+    expect(live.signals[0].aborted).toBe(true);
+
+    await mounted!.unmount();
+    search = 'view=graph';
+    const graphLive = liveStream();
+    await open(fakeApi({ live: graphLive.stream }));
+    await mounted!.click(document.querySelector('[data-page-actions] [data-live]'));
+    expect(graphLive.signals[0].aborted).toBe(true);
+    expect(document.querySelector('[data-page-actions] [data-live]')?.getAttribute('data-live')).toBe('paused');
+  });
+
+  it('offers no Live on Types, and none to a frame that does not end now', async () => {
+    search = 'view=types';
+    await open(fakeApi());
+    expect(document.querySelector('[data-live]')).toBeNull();
+    expect(document.querySelector('[data-page-actions] [aria-label="Refresh"]')).not.toBeNull();
+
+    await mounted!.unmount();
+    search = 'offset=1';
+    await open(fakeApi());
+    const toggle = document.querySelector('[data-page-actions] [data-live]') as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toBe('Live follows the present: go back to now');
   });
 
   it('says so, with the kit, when the event log is not theirs to read', async () => {
