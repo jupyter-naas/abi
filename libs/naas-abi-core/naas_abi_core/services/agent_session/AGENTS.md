@@ -42,6 +42,19 @@ agent_session/
 ├── ProfilePorts.py             # programs, profiles, their checks; ProfileStore, OfferCheck, CredentialDelivery
 ├── ProfileService.py           # ProfileCatalog (the resolver) and the profile operations, with IAM
 ├── McpKeyPorts.py              # the session key of ABI's MCP tools: its resource, its scope, the McpSessionKey port
+├── AgentSessionJobs.py         # the sandbox policy reconcile job
+├── sandbox_policy/
+│   ├── SandboxPolicyPorts.py       # documents, checks, matching, the composed policy, the store and writer ports
+│   ├── SandboxPolicyComposer.py    # compose(): base + allowed + grants - blocked, its hash
+│   └── SandboxPolicyService.py     # the policy operations with IAM, the writes, the reconcile, the audit
+├── access_requests/
+│   ├── AccessRequestPorts.py       # AccessRequest, states, scopes, the store and inbox ports
+│   ├── AccessRequestService.py     # a chunk to a request, the floor, answers with IAM, lists, closes, the audit
+│   └── AccessRequestWatchers.py    # the serving engine's followers of the sandboxes' drafts, and the scan
+├── sandbox_audit/
+│   ├── OcsfRecords.py              # OpenShell's OCSF records: parse, the filter (decisions only), the attributes kept
+│   ├── OtlpLogs.py                 # OTLP/HTTP logs in protobuf: the request, the answer, google.rpc.Status
+│   └── SandboxAuditReceiver.py     # the receiver: token, body, dedupe, the sandbox's owner, the activity log
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── paste_files.py              # a person's files: clean names, the paste folder, resource_link blocks
 ├── iam_catalog.py              # the agent_session:* actions
@@ -61,6 +74,15 @@ agent_session/
 │   ├── session_codec.py                    # documents <-> domain, with _schema
 │   ├── ProfileStoreDocumentAdapter.py      # workspace profiles in the Document Service
 │   ├── ProfileStoreInMemoryAdapter.py
+│   ├── SandboxPolicyStoreDocumentAdapter.py  # sandbox policies in the Document Service
+│   ├── SandboxPolicyStoreInMemoryAdapter.py
+│   ├── sandbox_policy_codec.py             # policy documents <-> documents, with _schema
+│   ├── AccessRequestStoreDocumentAdapter.py  # access requests in the Document Service
+│   ├── AccessRequestStoreInMemoryAdapter.py
+│   ├── access_request_codec.py             # access requests <-> documents, with _schema
+│   ├── AccessRequestInboxAdapters.py       # the approvers' "Needs you" items: notification, no-op, recording
+│   ├── SandboxPolicyWriterCodingEnvironmentAdapter.py  # default writer: the coding environment's backend
+│   ├── SandboxPolicyWriterInMemoryAdapter.py           # tests
 │   ├── profile_codec.py                    # profiles, and a session's profile copy <-> documents
 │   ├── CredentialDeliveryAdapters.py       # in memory (tests), local (single-user development)
 │   ├── McpSessionKeyAdapters.py            # session keys: the engine's IAM (default), in memory (tests)
@@ -73,10 +95,16 @@ agent_session/
 │   ├── StaticAdapters.py                   # no-op waits, a static offer, fake clock and ids
 │   └── WaitNotifierNotificationAdapter.py  # waits in the owner's "Needs you" inbox
 ├── testing/fake_acp_agent.py   # a fake ACP agent (python -m ...)
+├── testing/ocsf_samples.py     # synthetic OCSF 1.8.0 records of OpenShell's shapes (tests)
 └── tests/
     ├── agent_session__session_store__generic_test.py   # SessionStore contract
     ├── agent_session__profile_store__generic_test.py   # ProfileStore contract
     ├── agent_session_profiles_test.py        # the offer check, the profile copy, prompts, credentials, CRUD
+    ├── agent_session__sandbox_policy_store__generic_test.py  # SandboxPolicyStore contract
+    ├── agent_session_sandbox_policy_test.py  # the operations, IAM, the writes, the audit, the reconcile
+    ├── agent_session__access_request_store__generic_test.py  # AccessRequestStore contract
+    ├── agent_session_access_requests_test.py # chunks, the floor, answers, IAM, closes, the watchers, NATS
+    ├── agent_session_sandbox_audit_test.py   # OpenShell's records: 401, 413, the filter, dedupe, the owner
     ├── agent_session_mcp_keys_test.py        # session keys: mint, revoke, renew, the route's check, ask
     ├── agent_session_transport__generic_test.py        # AgentTransport contract
     ├── agent_session_files_test.py           # add_file, links in a prompt, close, IAM, over NATS
@@ -138,6 +166,8 @@ does not change a session that runs, and a resume starts the same agent.
 | `list_profiles(workspace_id)`, `get_profile(id, workspace_id)` | The built-in and workspace profiles the caller may list (`ProfileView`: the profile, `usable`, `model_offered`). |
 | `create_profile(id, spec, workspace_id)`, `update_profile(id, spec, workspace_id, version?)`, `delete_profile(id, workspace_id, version?)` | A workspace's own profiles (a workspace admin), with compare-and-set on `version`. A built-in profile is read-only. |
 | `mcp_session(resource)` | For ABI's MCP route, in process: the live session a session key is bound to (the `resource` of the verified key or token). It must be the session's **current** key; else `MCP_KEY_REFUSED` (401). See [ABI's tools](#abis-tools-mcp-and-the-session-key). |
+| `get_sandbox_policy`, `effective_sandbox_policy`, `update_sandbox_policy` | The sandbox policy of the call's container: see [Sandbox policy](#sandbox-policy). |
+| `answer_access(session, request_id, approve, scope?)`, `list_access_requests(container?, state?, cursor, limit)` | The connections the sandboxes deny: see [Access requests](#access-requests). |
 | `ask(session, message, choices?)` | The MCP tool `ask`: checks `AskUser` (the owner only), writes a `question` event and opens its wait, as `elicitation/create` does; returns the request id at once. Only during a turn (`NO_TURN`). The owner answers with `answer`. |
 
 Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
@@ -152,7 +182,9 @@ built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 403,
 `UNAVAILABLE` 503 (this engine does not run the runner), `NO_TURN` 409 (`ask`
 with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
-current one), and
+current one), `SANDBOX_POLICY_CONFLICT` 409 (a stale `if_version`, or a
+sandbox policy saved meanwhile), `ACCESS_REQUEST_NOT_OPEN` 409 (an answer to
+an access request that is not pending), and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
 session but cannot act on it gets `PermissionDeniedError` (403). On a
 machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409,
@@ -194,6 +226,7 @@ effort; the store is the truth.
 | `usage` | `context` (`used`, `size`) and `cost` (`amount`, `currency`), or `tokens` (`input`, `output`, `total`, `thought`, `cache_read`, `cache_write`) | `usage_update`, or the prompt answer's `usage` |
 | `mode` | `mode` | `current_mode_update` |
 | `turn_start` / `turn_end` | `turn_id` / `turn_id`, `stop_reason`: ACP's `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or the service's `interrupted`, `error` | `session/prompt` and its answer |
+| `access_request` / `access_answer` | `request_id`, `host`, `port`, `binary`, `rule` (the rule the sandbox proposed: `name`, `host`, `port`, `protocol`, `access`, `binaries`), `container`, `sandbox` / `request_id`, `outcome` (`approved`, `rejected`, `closed`), `scope` (an approval's), `by` (null for `closed`), `reason` (`closed` only) | the service: a connection the sandbox denied ([Access requests](#access-requests)) |
 | `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused | the service |
 
 - `by` is the principal that answered, or `service` for what the service
@@ -297,6 +330,8 @@ effort; the store is the truth.
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
 | `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
 | `DirectModeSwitch` | `DirectModeSwitchStaticAdapter` (default: off). Whether the organisation allows direct mode on enrolled machines |
+| `AccessRequestStore` | `AccessRequestStoreDocumentAdapter` (the same namespace, collection `access_requests`), `AccessRequestStoreInMemoryAdapter`. Contract: `tests/agent_session__access_request_store__generic_test.py`. See [Access requests](#access-requests) |
+| `AccessRequestInbox` | `AccessRequestInboxNotificationAdapter` (the engine's configuration: the approvers' "Needs you" items), `AccessRequestInboxNoopAdapter` (the service's default), `AccessRequestInboxRecordingAdapter` (tests) |
 | `MachineNetworkPolicy` | `MachineNetworkPolicyStaticAdapter` (default: empty, no egress). The network policy of a jailed session's sandbox |
 
 `SessionStore` contract: `create_session` is create-only; `put_session` is a
@@ -463,6 +498,353 @@ Code: mode `default` (its adapter starts in `auto`), `ANTHROPIC_MODEL`,
 path), `MCP_TOOL_TIMEOUT`. OpenCode: `OPENCODE_CONFIG_CONTENT` with its model
 and `experimental.mcp_timeout`.
 
+## Sandbox policy
+
+The hosts that the agents' sandboxes may reach, set by people for an
+organisation, a workspace and a project (`sandbox_policy/`, the domain, with
+no adapter import). Each of these containers holds at most one
+`SandboxPolicyDocument`:
+
+- **The organisation's is the floor**: `blocked` hosts, `may_allow` (the
+  boundary: when it is not empty, each host allowed below the organisation
+  must be inside it; empty means no boundary), `allowed` hosts and
+  `access_requests` (whether a sandbox may ask for more; on by default).
+- **A workspace's and a project's** hold `allowed` and `blocked` hosts only.
+  `may_allow` or `access_requests: false` there is `INVALID_REQUEST`.
+
+**Entries.** An `allowed` entry: `host`, `port` (443), `binaries` (absolute
+paths, a glob such as `/usr/bin/*` too, no `.` or `..` segment; none: any
+binary, `/**`), `protocol` (`rest` or `tcp`), `access` (`read-only`,
+`read-write`, `full`; `tcp` is always `full`: it is not inspected) and a
+`note`. A `blocked` or `may_allow` entry: `host` and an optional `port` (none:
+every port). A host is an exact lowercase name or `*.` and a domain of two
+labels at least (`*.com` is refused, as the sandbox refuses it); an address
+is not a host name. In an `allowed` entry `*.example.com` lets through one
+label under the domain, as the sandbox matches it; in a `blocked` or a
+`may_allow` entry it names every host under the domain, at any depth.
+
+**Checks at a save** (`check_document`, `InvalidContentError`, 422): the
+fields above, 200 entries a list at most, and for a workspace's or a
+project's document, each `allowed` entry against the floor. An entry that
+the organisation blocks is refused; an entry outside a non-empty boundary is
+refused, and the message names the boundary (`... is outside the
+organisation's boundary (may_allow: *.example.com)`). The organisation's own
+`allowed` entries must be inside its own boundary.
+
+**The composer** (`SandboxPolicyComposer.compose`, a pure function):
+
+```
+policy = base (the platform's rules and ABI's own)
+       + allowed (organisation, workspace, project)
+       + the grants of the sandbox (its access requests approved for it alone)
+       - each rule that a blocked entry of any level blocks
+       - each allowed entry and grant outside the non-empty boundary
+```
+
+- **A block wins**, except over ABI's own rules (`SOURCE_ABI`): the forge for
+  `/usr/bin/git` (`abi_git`) and ABI's MCP endpoint (`abi_mcp`). The
+  configured `egress` list is the platform's (`SOURCE_PLATFORM`,
+  `abi_egress_<i>`): a block removes it.
+- **Names.** A document's rule is `abi_org_`, `abi_ws_`, `abi_project_` or
+  `abi_grant_` and 16 hex digits of what it allows: the same entry has the
+  same name in each composition. The same host, port, binaries, protocol and
+  access from two levels is one rule.
+- **Deterministic.** The rules are sorted by name; `hash` is the sha256 of
+  what the sandbox enforces (names, hosts, ports, binaries, protocols,
+  access). The same inputs give the same rules and the same hash.
+- **Case.** A host name has no case: the composer matches each rule's host
+  in lower case, so a block or a boundary also matches a configured egress
+  host such as `API.Example.com`. The written rule keeps the host as
+  configured.
+- **Inactive entries.** `inactive` gives each rule left out, with `reason`
+  `blocked` (`detail`: the level and the pattern) or `outside_boundary`
+  (`detail`: the boundary).
+- **No document and no grant**: the base's rules, which is the policy that a
+  sandbox got before sandbox policies existed.
+- **Limit.** The endpoints of the providers attached to a sandbox (a model
+  key, a grant, the MCP key) are added by OpenShell from the provider
+  profiles, not from this policy: no `blocked` entry removes them.
+
+**Operations** (`AgentSessionService`, in `SandboxPolicyService.py`). The
+document of a call is the one of the **call's container** (an organisation,
+a workspace, or a project: `abi:.../work:project/<id>`), named
+`<container>/agent_session:sandbox_policy/-`. IAM checks first, on the
+call's container: a caller with no right gets a permission error, whatever
+it names. Then a `container` argument (or a document's `container`) that
+names another one is `INVALID_REQUEST`.
+
+| Operation | What it does |
+|---|---|
+| `get_sandbox_policy(container?)` | The document (`GetSandboxPolicy`); one at version 0 with the defaults when none is stored. |
+| `effective_sandbox_policy(container?)` | What the container's sandboxes get before their own grants: the rules, the inactive entries with their reason, the hash (`GetSandboxPolicy`). |
+| `update_sandbox_policy(document, container?, if_version?)` | Replaces the document (`UpdateSandboxPolicy`), at `if_version` (the version read; 0: none stored yet) or the current one. A stale version: `SANDBOX_POLICY_CONFLICT` (409). Then it writes the policy of each live sandbox of the container (an organisation's: of each of its workspaces) and returns the document with `sandboxes_updated`, `sandboxes_failed` and `sandboxes_pending`, after `apply_seconds` at most. The save stands when a write fails. |
+
+**Writes to the sandboxes.** The port `SandboxPolicyWriter`
+(`SandboxPolicyPorts.py`): `base()`, `live_sandboxes(container)` (None:
+every sandbox), `sandbox(id)`, `write(sandbox, policy)` and
+`bind_source(source)`; and a sandbox's draft policy, for the access requests:
+`drafts(id)` (its pending chunks), `approve_draft(id, chunk)`,
+`reject_draft(id, chunk_id, reason)` (a chunk that is not pending any more:
+`DraftNotPending`) and `watch_drafts(id, after_cursor)`. Adapters: `SandboxPolicyWriterInMemoryAdapter`
+(tests), `SandboxPolicyWriterCodingEnvironmentAdapter` (the default: it asks
+the coding environment's backend for its writer; with no backend wired it
+has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
+(see its `AGENTS.md`).
+
+- **Time budget.** A save writes `write_workers` (8) sandboxes at a time and
+  answers after `apply_seconds` (5 s) at most, below the 10 s NATS deadline
+  of the call (which also holds the store's read and write). The writes not
+  done by then are `pending` in the answer: they go on after it, and the
+  reconcile job repairs one that fails. So a save of an organisation with
+  many live sandboxes never times out after it stored the document. Each
+  write runs in a copy of the call's context.
+- A sandbox whose policy hash is the composed one is not written again.
+- A write that loses its compare-and-set (`PolicyWriteConflict`: another
+  writer changed the sandbox) reads the sandbox again, reads the documents
+  again, composes again and writes again: `max_write_attempts` (3) times at
+  most. A sandbox that is gone counts as neither updated nor failed.
+- One sandbox that fails never stops the others. A list of sandboxes that
+  fails counts as one failure: the reconcile job writes them later.
+- **A start writes the policy.** A new sandbox gets its composed policy at
+  create (`SandboxPolicySource.policy_for`), and the coding environment calls
+  `sandbox_started` when a sandbox starts or is taken again: a document saved
+  while no writer reached it is applied then. It never raises: a failure is
+  logged and recorded, the start goes on.
+- **The reconcile job** (`AgentSessionJobs.py`, owner
+  `naas_abi_core.agent_session`, job `sandbox_policy_reconcile`, trigger
+  `Every(reconcile_seconds)`, timeout 10 minutes) checks each live sandbox
+  and writes the ones whose policy hash is not the composed one (a write
+  that a save missed, a sandbox that was down). Its result counts
+  `checked`, `repaired` and `failed`. Then it forgets the recorded write
+  failures of the sandboxes that are gone (`forget_failures`). The engine
+  hosts it in NATS mode only (`Engine.job_owners`), and not with `writer:
+  none`, nor when the writer found no backend at the wiring.
+- **A writer with no backend.** `writer: coding_environment` needs the
+  coding environment in the same engine, with a backend that writes
+  policies (OpenShell). Without it, the wiring logs a warning once
+  (`sandbox policies are stored but not enforced`), a save stores the
+  document and updates no sandbox, and the engine hosts no reconcile job.
+
+**Audit** (the activity log, best effort: a failure to record never stops a
+save):
+
+- `sandbox_policy.updated`, by the person who saved (the actor is the
+  call's): `container`, `level`, `version`, `previous_version`, `summary`
+  (for each list, the entries added and removed; `access_requests` when it
+  changed), `sandboxes_updated`, `sandboxes_failed`, `sandboxes_pending`.
+- `sandbox_policy.write_failed`, by the engine, **once for each sandbox and
+  policy hash** (`SandboxPolicyStore.first_failure`): `sandbox`, `container`,
+  `owner`, `policy_hash`, `error` (300 characters at most). A policy that was
+  not composed has no hash (`policy_hash` is empty): its key is
+  `compose:<error type>`, so a later failure of another type is recorded
+  too. Each failure is logged. The marks of a sandbox that is gone are
+  deleted by the reconcile run; the marks of a live sandbox stay (one for
+  each policy hash that failed on it).
+
+**Store** (`SandboxPolicyStore`, compare-and-set on `version`, 0:
+create-only): `SandboxPolicyStoreDocumentAdapter` (the default: collection
+`sandbox_policies`, id = the container's name, `if_version`, `_schema` 1,
+`sandbox_policy_codec.py`; the failures marked once in
+`sandbox_policy_failures`, deleted by `forget_failures`; the marks of
+OpenShell's records in `sandbox_records`, see [OpenShell's records](#openshells-records))
+and `SandboxPolicyStoreInMemoryAdapter`. Both pass
+the generic contract
+(`tests/agent_session__sandbox_policy_store__generic_test.py`).
+
+## Access requests
+
+A connection that an agent's sandbox denies becomes an **access request**
+(`access_requests/`, the domain, with no adapter import). The sandbox keeps
+the connection as a pending chunk of its draft policy (OpenShell's
+`PolicyChunk`: the rule it proposes, the binary that tried, a review token);
+ABI keeps one `AccessRequest` for each sandbox and chunk.
+
+**The flow.**
+
+1. **The watchers** (`AccessRequestWatchers.py`). The serving engine runs
+   them, as it runs the session runner (`start_runner`, `stop_runner`), when
+   a backend writes the policies. One follower thread for each live sandbox
+   of a session (a live state, on ABI, with an `environment_id`) follows the
+   sandbox's events (`watch_drafts`, OpenShell's `WatchSandbox` with
+   `follow_events`); at each `draft_policy_update` it reads the pending
+   chunks (`drafts`, `GetDraftPolicy` with `status_filter: pending`). At its
+   start and after each reconnect it reads them again: a dropped watch loses
+   nothing. A dropped watch reconnects after the last event it read
+   (`resume_after_cursor`), with a back-off from 0.5 s to 30 s. **The poll**:
+   each `access_request_poll_seconds` (5), one thread reads the pending
+   chunks of each followed sandbox too. OpenShell 0.1.10's gateway sends no
+   `draft_policy_update` on the stream (checked on a live gateway: its
+   supervisors send their denials every 10 s, `OPENSHELL_DENIAL_FLUSH_INTERVAL_SECS`,
+   and the gateway publishes no event for them), so there the poll finds each
+   new chunk, 10 to 15 s after the denial. A scan, at the
+   start and each `access_request_scan_seconds` (30), starts the followers of
+   new live sandboxes, ends those of the sessions that are not live, and
+   closes the pending requests of the sessions that ended and of the sandboxes
+   that are gone. A follower whose thread ended leaves the list. If it ended
+   because its sandbox went, the sandbox is remembered: a scan follows it
+   again only when the backend gives it again (under the same id), so a
+   sandbox that is gone gets no new watch at each scan. Everything runs as
+   the `engine` account.
+
+   **The stop** (`stop_runner`): the watchers get the stop signal
+   (`signal`), the engine waits for their threads 5 s in all (`join`: also
+   the followers that a scan ended), and then the runner stops (it
+   interrupts the turns). So **a stop interrupts the turns up to
+   `stop_seconds` (5 s) later**. The loop still runs during the wait, so a
+   watcher's event write can end. A write waits `ACCESS_NOTE_SECONDS` (10 s)
+   for the loop to start it (`note_event`'s `timeout`: a write that did not
+   start by then never happens), and one that started gets 10 s more (20 s
+   in all; then `EventWriteUnknown`). A watcher still in a write after the
+   5 s wait ends it on its own: the runner's stop does not wait for it. A
+   follower stops between two chunks. Every thread
+   starts under the followers' lock, so a stop never meets one that is not
+   started. A scan checks the signal under that lock before it starts
+   followers, and again before it closes requests; each `start` has its own
+   signal, so an earlier scan loop that did not end in time does not go on.
+2. **A chunk** (`AccessRequestService.on_chunk`). The record is create-only,
+   id `ar_` and 32 hex digits of the sandbox and chunk ids: the same chunk read
+   again (a second notification, two watchers) makes no second record, no
+   second event and no second item.
+
+   **One at a time.** A read of a chunk and an answer to its request take the
+   request's lock (one of 64, in the process: the watchers and the answers
+   run on the serving engine) and read the record again under it. So a
+   watcher never answers the chunk of an answer in progress (the agent tries
+   again, the sandbox sends an update, the watcher reads the chunk): it waits
+   for the answer, and the sandbox gets one answer. Under the lock: only the
+   record's changes and the sandbox's answers. The session's event, the
+   inbox item and the activity log come after it: they wait for the loop
+   or for IAM. **One event**: under the lock, a reader marks a pending
+   request `announced` before it writes the event, so a second reader of
+   the same chunk (an old follower, a follower after a restart) writes
+   none, and no record is written outside the lock. A write that fails
+   clears the mark (under the lock) and the next read writes the event; a
+   write that started and did not end in time keeps it. An item that opens
+   after its request was answered is closed again. The lock is never taken on the
+   runner's loop thread.
+3. **The floor first.** A host that the organisation, the workspace or the
+   project blocks, a host outside the organisation's non-empty boundary, an
+   address (not a host name), `access_requests: false` in the organisation,
+   or a process that a policy cannot name (no binary and none in the
+   proposed rule, which would make a rule for any process; a glob such as
+   `/**` or `/usr/bin/*`, as an access request names one process; a binary
+   path that is not absolute or longer than 1024 characters): ABI rejects
+   the chunk at once (`RejectDraftChunk` with the
+   reason), the request is `refused` (`decided_by: engine`), the activity
+   log gets `sandbox_access.refused`, and **nothing is shown**: no event, no
+   item. The floor is checked each time a request that is not shown yet is
+   read: a failure before the announce (the policy store did not answer)
+   leaves it pending and not shown, and the next read checks the floor
+   before it shows it.
+4. **Else** the session gets an `access_request` event (`Runner`'s
+   `note_event`: on the runner's loop thread, as every other write; a
+   session that no runner holds gets it directly), and the approvers a "Needs
+   you" item (`AccessRequestInbox`): one for each request, key
+   `agent_session/access/<request id>`, for each user to whom IAM gives
+   `ApproveAccess` on the session's container, with a fixed text (the host
+   and port; never the agent's text) and a link to the workspace's sandbox
+   policy page. An event not written (the runner is busy elsewhere) is
+   written at the next read of the chunk.
+5. **An answer** (`answer_access(session, request_id, approve, scope)`):
+   - IAM: `ApproveAccess` on the sandbox policy of the session's container;
+     the session's **owner rejects** with `Answer` on the session alone (an
+     approval needs `ApproveAccess`, the owner's too). An approval with the
+     scope `workspace` or `project` needs `UpdateSandboxPolicy` on that
+     level's document too; a sandbox in no project has no `project` scope
+     (`INVALID_REQUEST`).
+   - **Where.** An answer made in a call whose container is an organisation,
+     a workspace or a project (`CallContext.container`) answers only a
+     request of a sandbox in it: else `AccessRequestNotFoundError` (404), as
+     a request that does not exist. A call with no container answers any.
+     Nexus answers in the workspace's container that its route names.
+   - A request that is not `pending`: `ACCESS_REQUEST_NOT_OPEN` (409). Two
+     answers at once: one wins (compare-and-set), the other gets 409.
+   - **An approval checks the floor again** (a block saved since: 422, the
+     request stays pending), then:
+     - scope `sandbox` (the default): `ApproveDraftChunk` with the chunk's
+       review token (read again: never stored), then the sandbox's composed
+       policy is written with the **grant**. The composer adds the approved
+       grants of a sandbox to each of its policies, so a later save keeps
+       it; a block or the boundary removes it as it removes any entry.
+     - scope `workspace` or `project`: the host goes in that level's
+       `allowed` list (`SandboxPolicyService.allow`: the same checks and
+       compare-and-set as a save, audited as `sandbox_policy.updated` with
+       `access_request`), so each live sandbox of that level gets it, then
+       `ApproveDraftChunk`. It is not a grant.
+   - **A rejection**: `RejectDraftChunk` (`Rejected in ABI`).
+   - Then an `access_answer` event, the item closes, and the activity log
+     gets `sandbox_access.approved` (with `scope`) or
+     `sandbox_access.rejected`, by the person.
+   - A chunk that the sandbox does not hold any more: the request is
+     `closed` (and its `access_answer` event, as in 6), and the answer is a
+     409.
+   - **A backend error before anything changed** (the drafts not read, the
+     level's list not saved, the sandbox's answer failed and the chunk is
+     still pending): the request is pending again, and the error goes to the
+     caller.
+   - **The sandbox's answer fails with no clear outcome** (a timeout, a
+     dropped connection): ABI reads the pending chunks again. The chunk
+     still pending: as above. Not pending (the sandbox took it), or not
+     known (the read fails too): the decision stands, with its grant; the
+     next read of a chunk that is still pending answers it again.
+   - **Once something changed, the decision stands.** The level's list
+     holds the host, but the sandbox did not take the approval: the request
+     stays `approved`, and the next read of the chunk approves it
+     (`ApproveDraftChunk`). The same for a `rejected` or `refused` request
+     whose chunk is still pending (`RejectDraftChunk`). The sandbox took a
+     `sandbox` approval but its policy was not written: the request stays
+     `approved`, and the next write has the grant. The record and the
+     policy never disagree.
+6. **A close.** A pending request is `closed` when its session closes, and
+   by the scan when its session ended or its sandbox is gone. Its item
+   closes too. When the session showed it and did not end (the sandbox is
+   gone, or it dropped the chunk), the session gets an `access_answer`
+   event with `outcome: closed`, `by: null` and the `reason`, written with
+   no lock held: its card closes. An ended session gets none: its `status`
+   event closes the card.
+
+**States.** `pending` (shown, waiting), `approved`, `rejected`, `refused`
+(the floor: never shown), `closed` (the session or the sandbox ended, or the
+sandbox dropped the chunk). Only `pending` takes an answer.
+
+**Record** (`AccessRequest`): `id`, `chunk_id`, `sandbox_id`, `session_id`,
+`owner`, `container` (the session's: where `ApproveAccess` is checked),
+`placement` (the sandbox's organisation, workspace and project), `host` (in
+lower case), `port`, `binary` (the whole path, as a policy takes it: at
+most 1024 characters; a longer one is kept to 1025, still too long, so the
+floor refuses it; an event and the activity log show its first 300
+characters), `protocol`, `access`, `rule` (the proposed
+rule), `state`, `reason` (a refusal's or a close's, 300 characters at most),
+`decided_by`, `scope`, `announced` (its event is written), `created_at`,
+`updated_at`, `decided_at`. Never the review token.
+
+**Operations.**
+
+| Operation | What it does |
+|---|---|
+| `answer_access(session, request_id, approve, scope?)` | Approve (`scope`: `sandbox`, `workspace`, `project`) or reject one request of a session. The request as answered. A process that does not run the runner: `UNAVAILABLE`. |
+| `list_access_requests(container?, state?, cursor, limit)` | The requests of the sandboxes of the call's container (an organisation's: of each of its workspaces; a workspace's: of its projects too), newest first, 500 at most a page (`ApproveAccess`). |
+
+**Audit** (the activity log, best effort):
+
+- `sandbox_access.refused`, by the engine: `request`, `session`, `sandbox`,
+  `container`, `owner`, `host`, `port`, `binary`, `reason`.
+- `sandbox_access.approved` (with `scope`) and `sandbox_access.rejected`, by
+  the person who answered: the same attributes.
+- An approval for a workspace or a project is also a
+  `sandbox_policy.updated` of that level, with `access_request`.
+
+**Store** (`AccessRequestStore`): `create` (create-only), `get`, `put`
+(compare-and-set on `version`), `list(placement, state, cursor, limit)`
+(newest first), `pending(session_id?)` (every pending request, or one
+session's: its close reads only those), `grants(sandbox)` (approved with the scope
+`sandbox`, oldest first). `AccessRequestStoreDocumentAdapter` (the default:
+collection `access_requests`, id the request's, `_schema` 1,
+`access_request_codec.py`; indexes `state`, `sandbox_id`, `session_id`,
+`organization`, `workspace`, `project`, `created_at`) and
+`AccessRequestStoreInMemoryAdapter`. Both pass the generic contract
+(`tests/agent_session__access_request_store__generic_test.py`).
+
 ## Files
 
 A person pastes, drops or picks a file in the session page. ABI writes it
@@ -562,6 +944,177 @@ serving engine's own callers.
 a document of the workspace. Keeping it only in the sandbox gives one copy,
 deleted with the session, and no new storage to secure or to clean. The cost:
 no download, no preview, and a file is gone when its session closes.
+## OpenShell's records
+
+OpenShell's gateway and its sandbox supervisors export their audit records
+(OCSF 1.8.0) as OTLP logs. ABI receives them, keeps the **decisions**, and
+records each one in the activity log for the **sandbox's owner**
+(`sandbox_audit/`: `OcsfRecords.py` the filter, `OtlpLogs.py` the protobuf
+codec, `SandboxAuditReceiver.py` the receiver; Nexus serves it). Off unless
+`services.agent_session.ocsf_receiver` is set.
+
+**The receiver** (`SandboxAuditReceiver.receive`), served by Nexus at
+`POST <path>/v1/logs` (`agent_sessions__primary_adapter__OTLP.py`, a pure
+ASGI layer outside the user API: no sign-in, no `http.request` event, no
+CORS). The agent sessions' service must be in the Nexus process's engine
+(with the coding environment, as the sandbox policy writer needs): a NATS
+client of another engine has no receiver, and the path stays a 404.
+
+- OTLP/HTTP in binary protobuf only (`application/x-protobuf`;
+  OpenShell 0.1.10 has no HTTP/JSON), gzip or no encoding. The answer is an
+  `ExportLogsServiceResponse`; its partial success counts the log records
+  refused (a body that is not an OCSF record: no JSON object, no
+  `class_uid`, no `metadata.uid`). An error is a `google.rpc.Status`.
+- `Authorization: Bearer <token>`, compared in constant time
+  (`hmac.compare_digest`) with the value of the secret named `token_secret`,
+  read from the secret service as the engine (once a minute at most). No
+  secret, or another token: 401, before the body is read. The value is
+  never in the configuration, a log line or an answer; a missing secret is
+  logged by its name.
+- A body over `max_body_bytes` (4 MiB by default; after gzip too): 413.
+  Another content type or encoding: 415. Not an `ExportLogsServiceRequest`:
+  400.
+- 503, so the gateway sends the batch again (it retries four times): a store
+  that fails while it marks a record; no activity log (nothing is marked); an
+  event that the activity log did not write (`ActivityLogService.record_checked`
+  False: its mark is removed, `unmark_record`). The records written already
+  are not recorded twice. In Nexus, any other error of the receiver is a 503
+  too, and a client that goes away before the end of its body gets no answer
+  (nothing of the body is used).
+
+**Each record.** The body of an OTLP log record is the OCSF record (JSON);
+its attributes and its resource's add `ocsf.metadata.uid` and
+`openshell.sandbox.id`. `classify` reads `class_uid`, `activity_id`,
+`action`/`action_id`, `status_id`, `status_detail`, `state` and the actor:
+
+| OCSF class (`class_uid`) | Condition | Event type |
+|---|---|---|
+| Network Activity (4001) | `action` Denied | `sandbox.network.denied` |
+| Network Activity (4001) | otherwise (allowed, other) | dropped |
+| HTTP Activity (4002) | `action` Denied | `sandbox.http.denied` |
+| HTTP Activity (4002) | otherwise | dropped |
+| Device Config State Change (5019) | `status_id` 2 (Failure) | `sandbox.config.failed` |
+| Device Config State Change (5019) | `state` `loaded` with `unmapped.policy_hash` (a policy reload) | `sandbox.policy.loaded` |
+| Device Config State Change (5019) | `state` `updated`, `enabled` or `disabled` with `unmapped.key` (a setting) | `sandbox.setting.changed` |
+| Device Config State Change (5019) | otherwise (`detected`, Landlock, discovery) | dropped |
+| Authentication (3002) | `status_id` not 2 (a logon) | dropped |
+| Authentication (3002) | `status_detail` `stale_identity` of a `Sandbox` principal that ABI saw live (in the last day) and the gateway has no more (the short retries of a sandbox that ABI deleted) | dropped |
+| Authentication (3002) | `status_detail` `stale_identity`, `auth_protocol` `sandbox_jwt`, a principal with no `uid` and no sandbox named (OpenShell 0.1.10 gives `Unknown` for a deleted sandbox's token), while a sandbox that ABI saw live went a short time ago (`SandboxDirectory.went`: seen live at most `sandbox_cache_seconds` + 600 s before) | dropped |
+| Authentication (3002) | other failures | `sandbox.authentication.failed` |
+| API Activity (6003), gateway | `actor.user` ABI's identity: an `Admin` (mTLS operator) whose `uid` is one of ABI's, or a `User` whose `uid` is one of ABI's `user:` identities | dropped (ABI records its own calls with the person) |
+| API Activity (6003), gateway | `status_id` 2 and an authorization reason (`not_workspace_member`, `cross_sandbox`, ...) | `sandbox.gateway.denied` |
+| API Activity (6003), gateway | `actor.user` a `Sandbox` principal (a supervisor's own call: its config, its status), not refused | dropped |
+| API Activity (6003), gateway | `activity_id` 2 (Read) | dropped |
+| API Activity (6003), gateway | `status_id` 1, not `no_op:...`; or `unknown:cancelled` (it may have applied) | `sandbox.gateway.change_outside_abi` |
+| API Activity (6003), gateway | `rejected:...`, `error:...`, `no_op:...` (no change) | dropped |
+| API Activity (6003), supervisor | `action` Denied | `sandbox.http.denied` |
+| API Activity (6003), supervisor | otherwise | dropped |
+| Other classes (0, 1007, 2004, 4007, 6002) | always (a Detection Finding comes with its denial, which is kept) | dropped |
+| OpenShell's gap record (`openshell.ocsf.gap`) | records lost by the gateway | `sandbox.audit.gap` (by the engine, once for each gap) |
+
+The rows are read in this order; the first that matches decides. A number
+that is not an integer (`"--1"`, `"²"`) is no number: a `class_uid` that is
+none refuses the record, a `port` that is none is not recorded.
+
+Draft approval and rejection (`ApproveDraftChunk`, `RejectDraftChunk`, ...)
+are gateway API calls: by ABI's identity they are dropped (ABI records the
+approval with the person), by another identity they are kept as
+`sandbox.gateway.change_outside_abi`, with the `operation`.
+
+ABI's identity: the subject (CN) of the coding environment's OpenShell
+client certificate (`SandboxPolicyWriter.gateway_identities`), and the
+configured `abi_identities`. The gateway names an mTLS operator's calls
+`Admin` (a gateway with OIDC, where ABI is an operator), and any other mTLS
+client's `User` (a gateway with the Docker driver and no OIDC: checked on a
+live gateway, its records name ABI `{"type": "User", "uid": "<CN>"}`). So the
+writer gives `<CN>` when ABI is an operator (`GetCurrentUser`) and
+`user:<CN>` when it is not; a configured identity takes the same form. An
+`Admin` matches only a bare identity, and a `User` only a `user:` one: on a
+gateway with OIDC (ABI an operator), a person whose subject is ABI's CN is
+not ABI. The certificate's subject is kept once it is read; while it is not
+(no secret service yet, a failed read), it is read again after a minute.
+With none known, a warning says that ABI's own calls are recorded as changes
+outside ABI.
+
+**Dedupe.** A kept record is marked once by its `metadata.uid`
+(`SandboxPolicyStore.first_record`, create-only; collection
+`sandbox_records` of this namespace, id = the sha256 of the uid): a record
+that comes twice, in one batch or in a retry, is recorded once. Dropped
+records are not marked. The mark is written before the event; when the
+activity log does not write the event, the mark is removed and the batch is
+answered 503. If that removal fails too, the record is lost (a warning names
+its `metadata.uid`). A gap is marked by its start and its count, or, when it
+has not both, by its time and its body. Marks older than a day are deleted,
+at most once an hour, after a request, in a thread of its own: the answer
+does not wait (`forget_records`).
+
+**The actor.** The sandbox is found by the gateway's sandbox id:
+`device.container.uid` (supervisor records), `unmapped.sandbox_id` (gateway
+records), the attribute `openshell.sandbox.id`, the `Sandbox` principal's
+`uid`, or the `sandbox` resource of a gateway API record (by `uid`, or by
+its name and the `workspace` resource). `SandboxDirectory` keeps the live
+sandboxes of the policy writer (`live_sandboxes(None)`: labels and
+annotations, `LiveSandbox.backend_id` = the gateway's id) for
+`sandbox_cache_seconds` (300), and lists them again on a miss when the list
+is older than `sandbox_refresh_seconds` (10). It remembers the gateway ids
+it saw live for a day: a sandbox is "deleted by ABI" only when it was seen
+live and is no more in the list. The event is recorded by the
+engine **on behalf of the owner** (`abi.owner`), so it is in the owner's
+log; with no owner found, by the engine alone. The platform admin reads both
+in Platform settings › Activity.
+
+**Attributes** (no credential, header, message, command line, URL path or
+query, or setting value): `ocsf_uid`, `ocsf_class`, `ocsf_class_name`,
+`ocsf_activity`, `severity`, `status_detail`, `correlation_uid`;
+`organization`, `workspace`, `project`, `sandbox` (the environment id),
+`sandbox_uid`, `owner_found` (or `sandbox_uid` and `sandbox_name` when no
+sandbox is found); for a denial `host`, `port`, `binary`, `rule`,
+`http_method`; for a configuration `state`, `policy_hash`,
+`global_policy_version`, `policy_version`, `setting` (its key); for an
+authentication or a gateway record `identity`, `identity_type`, and
+`auth_protocol` or `operation` and `resources` (8 at most). The event's
+time is the record's `time`.
+
+**Event types** (names can change; this list is the reference):
+`sandbox.network.denied`, `sandbox.http.denied`, `sandbox.policy.loaded`,
+`sandbox.setting.changed`, `sandbox.config.failed`,
+`sandbox.authentication.failed`, `sandbox.gateway.denied`,
+`sandbox.gateway.change_outside_abi`, `sandbox.audit.gap`
+(`OcsfRecords.EVENT_TYPES`). ABI's own: `sandbox_policy.updated`,
+`sandbox_policy.write_failed` (see [Sandbox policy](#sandbox-policy)).
+
+**The gateway's configuration** (`gateway.toml` of OpenShell 0.1.10; the
+token only in a file, never in the configuration). The collector goes in
+the OCSF table: an `endpoint` in `[openshell.gateway.otlp]` itself also turns
+on trace export to it (`<endpoint>/v1/traces`, which the receiver does not
+serve: a 404 and an error line in the gateway's log every few seconds).
+
+```toml
+[openshell.gateway.otlp.ocsf]
+enabled      = true
+endpoint     = "https://abi.example.com/otlp/openshell"  # the base: OpenShell posts to /v1/logs under it
+protocol     = "http/protobuf"
+headers_file = "/etc/openshell/otlp/headers"  # one line: authorization=Bearer <the token>
+ca_file      = "/etc/openshell/otlp/ca.pem"   # with https:// when the network is not trusted
+```
+
+- The headers file holds the value of the secret that ABI's configuration
+  names (`ocsf_receiver.token_secret`); write it from the secret store, not
+  by hand into a repository. Headers travel in clear text over `http://`:
+  use `https://` (and `ca_file` for a private CA) when the network between
+  the gateway, the supervisors and ABI is not trusted.
+- **Supervisors export to the same endpoint**, with the same headers: the
+  endpoint must be reachable from the supervisors' network. With the Docker
+  driver they use the host network, so a host name or address that the
+  host resolves; with Kubernetes, one that the sandbox pods reach.
+- A changed header file takes effect when the gateway restarts, and reaches
+  a running sandbox only after that sandbox restarts.
+- **Trust.** The gateway and every supervisor send the same token, and a
+  record names its sandbox itself: whoever holds the token can write
+  records about any sandbox. The workload of a sandbox does not get it
+  (OpenShell gives it to the supervisor with its launch credentials, not
+  through the sandbox's environment or files). The records are evidence of
+  what OpenShell reported, not of who asked.
 
 ## Programs and profiles
 
@@ -799,7 +1352,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 |---|---|
 | list | `ListSessions`: each of the caller's sessions (`list`) |
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
-| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer`, `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `AskUser` (`ask`, in process only): `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `AskUser` (`ask`, in process only): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
 | list | `ListMachines`: each of the caller's machines (`list_machines`) |
 | read | `GetMachine` (`get_machine`): `machine` |
@@ -809,6 +1362,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | read | `GetProfile` (`get_profile`): `profile` |
 | write | `UseProfile`: `profile` (no subject: `start` checks it) |
 | admin | `CreateProfile` (creates, `create_profile`), `UpdateProfile` (`update_profile`), `DeleteProfile` (`delete_profile`): `profile` |
+| read | `GetSandboxPolicy` (`get_sandbox_policy`, `effective_sandbox_policy`): `sandbox_policy` |
+| admin | `UpdateSandboxPolicy` (`update_sandbox_policy`; an approval with the scope of a workspace or a project), `ApproveAccess` (`answer_access`, `list_access_requests`): `sandbox_policy` |
 
 - `session/<owner principal id>/<session id>` is **personal** and placed in
   the container of the start call; a role reaches it only through its owner.
@@ -837,6 +1392,13 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   container of the call, so a viewer lists and reads the workspace's
   profiles, a member uses them, an admin creates, updates and deletes them.
   A built-in profile is named the same way in each workspace.
+- `<container>/agent_session:sandbox_policy/-` (placed, one for each
+  container: an organisation, a workspace, a project). A role reaches it as
+  it reaches its container: an organisation's admin changes the floor (and,
+  with a role attached below the organisation, the workspaces' documents); a
+  workspace's admin changes the workspace's and its projects' documents, not
+  the floor; a viewer reads them. `ApproveAccess` on it answers the access
+  requests of the sessions of that container.
 - Audit events go through `EventService.emit`: `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
   `AgentSessionClosed`, `AgentSessionFileAdded` (the file's name and size:
@@ -859,7 +1421,11 @@ and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
 and for machines `create_enrol_code`, `enrol_machine`, `list_machines`,
 `list_all_machines`, `get_machine`, `remove_machine`, and for profiles
 `list_profiles`, `get_profile`, `create_profile`, `update_profile`,
-`delete_profile`. The primary also
+`delete_profile`, and for sandbox policies `get_sandbox_policy`,
+`update_sandbox_policy`, `effective_sandbox_policy` (the document of the
+call's container; a `container` field that names another one is
+`INVALID_REQUEST`), and for access requests `answer_access`,
+`list_access_requests` (message `AccessRequestRecord`). The primary also
 subscribes to the nodes' heartbeats, `abi.node.*.heartbeat`.
 `follow` (the `stream` operation) is a `transfer/v1` stream on
 `abi.svc.agent_session.v1.transfer`, and so is `add_file`, an upload (metadata
@@ -1243,6 +1809,21 @@ services:
     max_file_bytes: 26214400     # a person's file, at most (25 MB; 1 to 1 GiB)
     max_prompt_files: 10         # the links of one prompt, at most (0 to 100)
     machines: false              # true: sessions may run on enrolled machines
+    sandbox_policy:              # the network policy of the agents' sandboxes
+      writer: coding_environment # the coding environment's backend (OpenShell), in_memory or none
+      reconcile_seconds: 300     # the reconcile job (10 to 86400); NATS mode only
+      max_write_attempts: 3      # writes of one sandbox that meet another writer (1 to 10)
+      write_workers: 8           # the sandboxes a save writes at a time (1 to 64)
+      apply_seconds: 5           # a save answers after this at most (above 0, 8 at most)
+      access_request_scan_seconds: 30  # the watchers' scan (5 to 3600); no watcher with writer none
+      access_request_poll_seconds: 5   # the watchers read each sandbox's pending drafts (1 to 3600)
+    ocsf_receiver:               # OpenShell's OCSF records to the activity log: off unless set
+      path: /otlp/openshell      # Nexus serves POST <path>/v1/logs (outside /api and /idp)
+      token_secret: OPENSHELL_OTLP_TOKEN  # the NAME of the secret that holds the bearer token
+      max_body_bytes: 4194304    # 413 above (64 KiB to 64 MiB)
+      abi_identities: []         # more gateway subjects of ABI's own calls (the client certificate's CN is one); user:<CN> for a client that is no operator
+      sandbox_cache_seconds: 300 # the sandboxes' owners, listed again after this
+      sandbox_refresh_seconds: 10  # a miss lists them again when the list is older
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus
@@ -1318,6 +1899,35 @@ uv run pytest libs/naas-abi-core/naas_abi_core/engine/engine_configuration/Engin
 uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 ```
 
+- `tests/agent_session_sandbox_policy_live_test.py` (skipped unless
+  `SANDBOX_POLICY_LIVE_TEST=1`; Docker on the host and
+  `OPENSHELL_LIVE_IMAGE`, the agent image by digest): sandbox policies,
+  access requests and OpenShell's records on a real OpenShell 0.1.10 gateway
+  that it starts itself (the images of `naas_abi_sdk.node.gateway`, mTLS, the
+  Docker driver, telemetry off, OCSF to the receiver with a token made at run
+  time), with ABI's services in process: a denied host becomes an access
+  request, an approval for the sandbox lets it through; a workspace's host
+  reaches the running sandbox, and a provider's endpoint still works after
+  that `UpdateConfig`; the `abi.policy-hash` annotation, a write at an old
+  `resource_version`, the reconcile of another write; the organisation's
+  block denies the host again and refuses its request at once; the platform
+  admin's activity data. Everything it makes has the label
+  `abi.live=ospol-live`; it removes all of it. What it showed of OpenShell
+  0.1.10:
+  - A denial becomes a pending draft chunk 10 to 15 s later, with no event
+    on `WatchSandbox` (hence the watchers' poll).
+  - The supervisor loads a written policy a few seconds after `UpdateConfig`
+    answers: `GetSandboxPolicyStatus` gives the loaded (`active_version`) and
+    the latest revision. A connection before that is judged by the old one.
+  - `resource_version` also moves with the supervisor's reports. A write at
+    an old version that changes the policy is `ABORTED`; one that changes
+    nothing (the same policy and annotations) succeeds at any version.
+  - One denied `curl` gives two records: the policy DNS refuses the name
+    (`policy_dns_ineligible`, no port), then the connection is denied
+    (`transparent_tcp_policy_denied`, port and binary).
+  - The gateway names ABI's plain mTLS client `User`, and a deleted
+    sandbox's token `Unknown` (see [OpenShell's records](#openshells-records)).
+
 - `AgentSessionService_test.py`: each event kind, permission and question
   answers, cancel with an open permission (answered `cancelled`), close, a
   stream read with timeouts after a quiet time longer than
@@ -1358,6 +1968,57 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `first_prompt`; the profile copy outlives an update and a delete; secrets
   from `CredentialDelivery` and their revoke; a workspace admin manages
   profiles, a member lists and uses them; the workspace is the container's.
+- `agent_session_sandbox_policy_test.py` (a real IAM and activity log): the
+  floor, the boundary and blocks at a save (422 that names the boundary),
+  compare-and-set (409), the call's container, an organisation's, a
+  workspace's and a project's admin, a viewer, the writes after a save with
+  their counts, a write that meets another writer, a failure recorded once,
+  the reconcile, and `sandbox_policy.updated` by the person.
+  `sandbox_policy/SandboxPolicyComposer_test.py` and
+  `SandboxPolicyPorts_test.py`: the composer (blocks, ABI's rules, the
+  boundary, grants, names, the hash) and the checks and matching.
+  `agent_session_authorization_test.py` checks the three operations in
+  process and over NATS.
+- `agent_session_access_requests_test.py` (a real IAM and activity log): a
+  chunk makes one record, one event and one item (a second notification
+  none); the floor refuses at once (a block, the boundary, `access_requests`
+  off, an address) with no event and one `sandbox_access.refused`; an
+  approval for the sandbox is a grant that a later save keeps and a block
+  removes; for the workspace or the project, an `allowed` entry that each
+  live sandbox of it gets; a rejection; 409 for an answered request and for
+  a chunk the sandbox dropped; the owner rejects and does not approve; a
+  member is refused; a workspace scope without `UpdateSandboxPolicy` is
+  refused; lists; closes with the session and the sandbox; a watcher that
+  reads the chunk while an answer is in progress waits for it; the floor
+  checked again before a late announce; a backend error before and after
+  something changed, and with no clear outcome after the sandbox took the
+  answer; a long binary path kept for the rule; a process a policy cannot
+  name refused (too long, none, relative, a glob, any) and a rule glob with
+  no binary; a grant with no binary left out; an answer that does not wait
+  for the inbox; an announce that never writes a record an answer holds; a
+  second reader that writes no second event; an event not written, then
+  written by the next read; an event not written in time not written later; the watchers (a live sandbox followed, a dropped
+  watch read again, a follower started again when its sandbox comes back
+  and not before, no follower after a stop, no close after a stop, starts
+  and stops in a loop, a stop that waits once for all, a stop, the count
+  of a drain); answers and lists over NATS.
+  `agent_session_authorization_test.py` checks `answer_access` and
+  `list_access_requests` in process and over NATS.
+- `agent_session_sandbox_audit_test.py` (a real IAM and activity log, the
+  synthetic records of `testing/ocsf_samples.py`): off unless configured,
+  401 (no token, another one, another scheme, no secret), the token read by
+  its name, no secret value in a log line, 413 (and after gzip), 400, 415,
+  the partial success, a denial kept for the owner with its attributes, an
+  allowed connection dropped, the retries of a deleted sandbox dropped, the
+  `stale_identity` of a live sandbox and of a sandbox ABI never had kept,
+  ABI's own gateway record dropped, ABI's identity read again after a failed
+  read, another identity's change kept, configuration records, a record that
+  comes twice recorded once, a 503 and its retry (store, no activity log, an
+  event not written and unmarked), a bad number refused, the owner as actor,
+  the engine with no owner, a new sandbox found, the gap record, gaps without
+  attributes, marks forgotten without delaying the answer.
+  `sandbox_audit/OcsfRecords_test.py`: the filter table (reads and a
+  supervisor's own calls included), bad numbers, and the attributes kept.
 - `agent_session_mcp_keys_test.py`: an agent with tools gets the server and
   a key (the agent without tools, or an engine with no route, none); the
   key's scope and resource; the key is revoked at a close, an idle stop, an

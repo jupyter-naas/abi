@@ -24,6 +24,11 @@ OPERATIONS = {
         "create_profile",
         "update_profile",
         "delete_profile",
+        "get_sandbox_policy",
+        "update_sandbox_policy",
+        "effective_sandbox_policy",
+        "answer_access",
+        "list_access_requests",
     ],
     "cache": [
         "get",

@@ -55,15 +55,23 @@ from nats.errors import NoRespondersError
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient, NatsRPCPayloadTooLargeError
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    AccessRequest,
+    AccessRequestPage,
+)
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
     block_to_content,
     content_to_pb,
+    pb_to_access_request,
+    pb_to_effective,
     pb_to_event,
     pb_to_machine,
     pb_to_profile,
+    pb_to_sandbox_policy,
     pb_to_session,
     pb_to_view,
+    sandbox_policy_to_pb,
     spec_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
@@ -102,6 +110,11 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     AgentProfile,
     ProfileSpec,
     ProfileView,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    EffectiveSandboxPolicy,
+    SandboxPolicyDocument,
+    SandboxPolicyUpdate,
 )
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
@@ -456,6 +469,94 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         if version is not None:
             request.version = version
         self._rpc.call("delete_profile", request, pb.DeleteProfileResponse, None)
+
+    # -- sandbox policies -----------------------------------------------------------
+    # The policy of the call's container (``call_context.inside(container)``).
+
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        request = pb.GetSandboxPolicyRequest(container=container or "")
+        response = self._rpc.call(
+            "get_sandbox_policy", request, pb.GetSandboxPolicyResponse, None
+        )
+        return pb_to_sandbox_policy(response.policy)
+
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        request = pb.UpdateSandboxPolicyRequest(
+            container=container or "", policy=sandbox_policy_to_pb(document)
+        )
+        if if_version is not None:
+            request.if_version = if_version
+        response = self._rpc.call(
+            "update_sandbox_policy", request, pb.UpdateSandboxPolicyResponse, None
+        )
+        return SandboxPolicyUpdate(
+            document=pb_to_sandbox_policy(response.policy),
+            updated=response.sandboxes_updated,
+            failed=response.sandboxes_failed,
+            pending=response.sandboxes_pending,
+        )
+
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        request = pb.EffectiveSandboxPolicyRequest(container=container or "")
+        response = self._rpc.call(
+            "effective_sandbox_policy",
+            request,
+            pb.EffectiveSandboxPolicyResponse,
+            None,
+        )
+        return pb_to_effective(response.effective)
+
+    # -- access requests ------------------------------------------------------------
+
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = "sandbox",
+    ) -> AccessRequest:
+        request = pb.AnswerAccessRequest(
+            session_id=session_id,
+            request_id=request_id,
+            approve=approve,
+            scope=scope,
+        )
+        response = self._rpc.call(
+            "answer_access", request, pb.AnswerAccessResponse, None
+        )
+        return pb_to_access_request(response.request)
+
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        request = pb.ListAccessRequestsRequest(container=container or "", limit=limit)
+        if state is not None:
+            request.state = state
+        if cursor is not None:
+            request.cursor = cursor
+        response = self._rpc.call(
+            "list_access_requests", request, pb.ListAccessRequestsResponse, None
+        )
+        return AccessRequestPage(
+            items=[pb_to_access_request(r) for r in response.items],
+            cursor=response.cursor if response.HasField("cursor") else None,
+        )
 
 
 class MachinesNATSClient(Machines):

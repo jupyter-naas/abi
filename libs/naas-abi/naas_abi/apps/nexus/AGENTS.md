@@ -153,6 +153,7 @@ A list and a start name the workspace; the other routes read the session's own `
 - **Errors.** A service error keeps its code: `{"detail": {"code", "message"}}`. 409 `TURN_RUNNING`, `REQUEST_NOT_OPEN`, `RESUME_UNSUPPORTED`, `SESSION_CLOSED`; 422 `INVALID_ANSWER`, `INVALID_REQUEST` (and FastAPI's own 422 for a body or a query that is not valid, such as an empty prompt); 404 `PROFILE_NOT_FOUND`; 403 `MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`; 409 `PROFILE_EXISTS`, `PROFILE_READ_ONLY`, `PROFILE_CONFLICT`; 422 `INVALID_PROFILE`; 503 `CAPACITY` (too many live agents, or too many open streams) and `UNAVAILABLE` (a call that needs the runner, a cancel included, in a process that does not run it).
 - **Threads.** The service is synchronous: each call runs in `run_in_threadpool`. The stream reads in a thread of its own (one at a time, for at most 1 s), never in the event loop and never in the shared pool.
 - **Activity log.** No route keeps its body: a prompt is not recorded.
+- **OpenShell's records** (`..._OTLP.py`, `OcsfReceiverMiddleware`, installed in `main._configure_middleware` just inside the tracing middleware). When the engine's `agent_session` has a receiver (`services.agent_session.ocsf_receiver`), Nexus serves `POST <path>/v1/logs` (OTLP/HTTP, binary protobuf) for the OpenShell gateway and its supervisors, outside `/api`: no sign-in, no CORS, no `http.request` event (the receiver answers before those middlewares). The receiver is looked up at each request (the engine loads after the app is built); with none, or for any other path, the request goes on unchanged (a 404 for the receiver's path). Only `POST` (405 else). The bearer token is checked before the body is read (401); the body is read up to `max_body_bytes` (413 past it, from `Content-Length` or while it streams); the core receiver does the rest in a worker thread (`agent_session/AGENTS.md`, "OpenShell's records"). A client that goes away before the end of its body gets no answer, and nothing of the body is used. Any error of the receiver is a 503 with a `google.rpc.Status` (the exporter sends the batch again); the log names only the error's type. A Nexus API that is a NATS client of another engine has no receiver. `..._OTLP_test.py`: not served unless configured, other paths, 405, 401, 413 (declared and streamed), 400, a record received, an error as a 503, a client that goes away.
 
 **SSE.** Each event is one message:
 
@@ -170,6 +171,27 @@ data: {"session_id":"...","seq":42,"at":"2026-12-01T10:00:00+00:00","kind":"tool
 - At most 256 open streams in each API process (`MAX_OPEN_STREAMS`); over it, 503 `CAPACITY`.
 
 **The session page** is `/workspace/<workspace id>/agent-sessions/<session id>`. Waits (a permission, a question) link to it.
+
+### Sandbox policies and access requests
+
+The hosts an agent's sandbox may reach, and the access requests of the sandboxes (a connection a sandbox denied, which an approver answers). The core service holds them: "Sandbox policies" and "Access requests" in its `AGENTS.md`. The routes: `..._FastAPI_sandbox_policy.py`, mounted under `/api/agent-sessions` before the sessions' router (so `sandbox-policy` and `access-requests` are never read as a session id). In NATS mode they call the service's NATS client, as the other routes do.
+
+| Route | Action | Answer |
+|---|---|---|
+| `GET /api/agent-sessions/sandbox-policy/organizations/{org_id}` | `GetSandboxPolicy` | `{policy, rights: {update, approve}}`: `blocked`, `may_allow` (the boundary; empty: no boundary), `allowed`, `access_requests` (on or off), `version` (0: none stored yet) |
+| `PUT /api/agent-sessions/sandbox-policy/organizations/{org_id}` (`blocked`, `may_allow`, `allowed`, `access_requests`, `if_version`) | `UpdateSandboxPolicy` | `{policy, sandboxes: {updated, failed, pending}}`: the live sandboxes that got the new policy |
+| `GET`/`PUT /api/agent-sessions/sandbox-policy/workspaces/{workspace_id}` (`allowed`, `blocked`, `if_version`) | `GetSandboxPolicy` / `UpdateSandboxPolicy` | as the organization's, with `allowed` and `blocked` only |
+| `GET /api/agent-sessions/sandbox-policy/workspaces/{workspace_id}/effective` | `GetSandboxPolicy` | `{container, hash, rules, inactive}`: the composed rules (each with its `source`), and the entries left out with their `reason` (`blocked`, `outside_boundary`) and `detail` |
+| `GET /api/agent-sessions/access-requests?workspace_id=&state=&cursor=&limit=` | `ApproveAccess` | `{items, cursor}`: the requests of the workspace's sandboxes, newest first |
+| `POST /api/agent-sessions/access-requests/{request_id}/answer?workspace_id=` (`session_id`, `decision`: `approve` or `reject`, `scope`: `sandbox` or `workspace`) | `ApproveAccess` (an owner's rejection: `Answer`) | the request as answered |
+| `GET /api/agent-sessions/{session_id}/access-rights` | — | `{approve, allow_in_workspace, reject}`: what the caller may answer in the session (its access request card); `reject` is the session's owner or an approver |
+
+- **The container** of each call is the one the route names (`abi:nexus:organization/O`, `.../nexus:workspace/W`), never a body field: a body has no `container` (a body with an unknown field is 422). An answer runs in the workspace's container: the service answers only a request of a sandbox of that workspace (its projects included); a request of another workspace is a 404.
+- **Saves.** A `PUT` sends back the `version` it read as `if_version`: a document changed since is 409 `SANDBOX_POLICY_CONFLICT`. An entry the service refuses is 422 `INVALID_REQUEST` with a message that names the entry and the reason: outside the organization's boundary, or blocked by the organization. A second answer to a request is 409 `ACCESS_REQUEST_NOT_OPEN`; so is an answer to a request whose chunk the sandbox does not hold any more (the service closes it, and the session gets an `access_answer` event with `outcome: closed`).
+- **Who.** The service checks IAM on `<container>/agent_session:sandbox_policy/-`. A refusal is a 403 `{"code": "FORBIDDEN"}`. A person who sees nothing of the organization (a workspace admin, a member) gets a 404 for the organization's routes, not a 403: the kernel's rule.
+- **Off unless** the engine has the service, and the feature `agent_session` is offered: in the workspace, for the caller (`nexus:UseFeature`); at the organization, by the deployment (`feature_exists`) and the organization's offer ("<O> access"). Else every route is a 404.
+
+Tests: `..._FastAPI_sandbox_policy_test.py` (an org floor, a boundary, a workspace host, the 422 messages, the effective policy and its inactive entries, the 409 of a conflict, a body that names a container, a member who reads and does not write, answers in the workspace and in another workspace, the session's rights, the feature off at each level, the service off, an unknown workspace) and `..._FastAPI_nats_test.py` (the same calls through the NATS client).
 
 **Files in the composer** (`components/agent-session/agent-session-view.tsx`, `file-chip.tsx`; the logic in `lib/agent-sessions/attachments.ts`). A person pastes a file (only the files of a paste: pasted text stays text), drops it on the composer, or picks it with the paperclip (several at once). Each file uploads at once (`api.addFile`) and shows as a chip: uploading (a spinner), ready, or failed (its message); a ready or failed chip has Remove. Send is off while a file uploads; it sends the text and the link of each ready file, then the chips it sent go. No file is taken while a message is sent or the agent works (a toast says so; the paperclip is off). A file over 25 MB (the service's default `max_file_bytes`), or past 10 uploading or ready files (a failed chip takes no room; two adds before a render count each other), is refused with a toast before any upload. The timeline shows a chip (type icon, name, size) for each link of a person's message, in a read-only view too. There is no preview and no download: the file is in the sandbox only.
 
@@ -963,12 +985,18 @@ src/components/agent-session/
 ├── use-agent-session.ts              # One session: read it, then follow its stream into the reducer
 ├── agent-session-view.tsx            # The page: header, timeline, cards, composer (`readOnly`)
 ├── session-timeline.tsx              # Text (Markdown), thoughts, tool steps, plans, mode, status, errors
-├── request-cards.tsx                 # PermissionCard, QuestionCard
+├── request-cards.tsx                 # PermissionCard, QuestionCard, AccessRequestCard
 ├── diff-view.tsx, cut-note.tsx       # A file's diff (closed until a click); the note of a cut field
 ├── start-session-form.tsx            # Profile, repository and branch (optional), title, first prompt
 └── agent-session.css                 # agent-session-* semantic classes
 
 src/components/shell/sidebar/agent-sessions-section.tsx   # New session, then the three groups (more pages on scroll)
+
+src/lib/agent-sessions/sandbox-policy.ts                  # The sandbox policy routes (createSandboxPolicyApi), and the pages' helpers
+src/components/sandbox-policy/host-lists.tsx              # PatternListEditor (blocked hosts, boundary), AllowedListEditor
+src/app/organizations/[orgId]/settings/sandbox-policy/    # Organization settings › Access › Sandbox policy (OrgSandboxPolicy)
+src/app/workspace/[workspaceId]/settings/sandbox-policy/  # Workspace settings › Access › Sandbox policy (WorkspaceSandboxPolicy)
+src/hooks/use-sandbox-policy-offered.ts                   # Whether an organization offers agent sessions (its policy route: 404 = no)
 ```
 
 ### Shared state
@@ -990,6 +1018,16 @@ src/components/shell/sidebar/agent-sessions-section.tsx   # New session, then th
 - A `status` event makes the page read the session again (the state, the header).
 - A new message to a `stopped` session resumes it (the API does it). The composer says so.
 - Stop cancels the turn. Resume and Close are in the header menu; Close asks first.
+
+### Sandbox policy pages and the access request card
+
+The agent runs in a **sandbox**: the copy never calls it a workspace or a Code workspace. The routes are "Sandbox policies and access requests" above.
+
+- **Organization settings › Access › Sandbox policy** (`/organizations/<id>/settings/sandbox-policy`, owners and admins): blocked hosts, the boundary (`may_allow`: empty means no boundary), allowed hosts, and the "access requests" switch. One save for the whole page (Discard, Save); a conflict asks for a reload. The entry shows only when the organization offers agent sessions: `useSandboxPolicyOffered` reads the policy route once for each organization, for an admin only (200 or 403: offered; 404: not offered; any other answer: not known, asked again next time). The page itself says so when it is not offered.
+- **Workspace settings › Access › Sandbox policy** (`/workspace/<id>/settings/sandbox-policy`; the "Needs you" item of an access request links here). With the feature (`feature: 'agent_session'` in `SETTINGS_GROUPS`): the pending requests (for an approver; 50 at a time, then "Show more") with "Allow in this sandbox", "Allow in this workspace" (with `UpdateSandboxPolicy`) and "Reject"; the workspace's own allowed and blocked hosts (read only without `UpdateSandboxPolicy`); the inactive entries with their reason; the organization's rules, read only (its document when the caller reads it, else the organization's rules of the effective policy, with a note); the recent decisions (20, from one read for each answered state, so many pending requests never hide them). A 422 of a save shows the service's message (for example, an entry outside the boundary). "Allow in this workspace" while the page has unsaved edits keeps them: the approved host joins the draft, and the next save sends the new version (`draftWithNewEntries`).
+- **The card** (`AccessRequestCard`): an `access_request` event of the session gives it (host and port, the process, the proposed rule); its `access_answer` closes it, with the decision and by whom, or "Closed with no answer" and the reason (`outcome: closed`). The reducer keeps it open over a turn's end and a `stopped` session; `closed` and `failed` close it. The buttons follow `GET /{session_id}/access-rights`: the approve buttons with `approve`, Reject with `reject` (the owner, or an approver); no button while it is not read (a failed read is tried again at the next access request). Without `approve` the card says "A workspace admin must approve it." (and "You can reject it." to the owner). After a send the card has no button and no spinner: "Your answer was sent.", or on a 409 "This request is not open any more." until its event comes. The composer's "The agent waits for your answer" counts no access request: the agent does not wait for one.
+
+Tests: `lib/agent-sessions/sandbox-policy.test.ts`, `reducer.test.ts` (the card's events), `components/agent-session/access-request-card.test.ts`, `agent-session-view-access.test.ts` (the rights read again, a 409, the composer's count), the two pages' `sandbox-policy.test.ts`, `hooks/use-sandbox-policy-offered.test.ts`, `settings-nav.test.ts` and the organization's `nav.test.ts`.
 
 ### `readOnly`
 

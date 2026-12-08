@@ -58,6 +58,10 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 
 if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        SandboxPolicySource,
+        SandboxPolicyWriter,
+    )
 
 # The owner segment of an environment whose owner this service does not know:
 # only grants on every environment (``environment/*``) reach it.
@@ -68,19 +72,22 @@ def _missing(workspace_id: str):
     return lambda: WorkspaceNotFoundError(f"Workspace {workspace_id} not found")
 
 
-def _placement() -> tuple[str, str]:
-    """The ABI organization and workspace ids of the call's container (empty
-    for none): where a sandbox is made."""
+def _placement() -> tuple[str, str, str]:
+    """The ABI organization, workspace and work project ids of the call's
+    container (empty for none): where a sandbox is made."""
     container = current_call_context().container
     if not container or container == UNRESOLVED:
-        return "", ""
+        return "", "", ""
     try:
         steps = parse_container(container)
     except ValueError:
-        return "", ""
+        return "", "", ""
     organization = next((s.value for s in steps if s.type == "organization"), "")
     workspace = next((s.value for s in steps if s.type == "workspace"), "")
-    return organization, workspace
+    project = next(
+        (s.value for s in steps if s.service == "work" and s.type == "project"), ""
+    )
+    return organization, workspace, project
 
 
 def _same_purpose(existing: WorkspaceStatus, purpose: str | None) -> None:
@@ -360,11 +367,12 @@ class CodingEnvironmentService(ServiceBase):
         branch: str | None = None,
         purpose: str | None = None,
     ) -> WorkspaceStatus:
-        organization, workspace = _placement()
+        organization, workspace, project = _placement()
         request = SandboxRequest(
             owner=owner,
             organization=organization,
             workspace=workspace,
+            project=project,
             template_id=template_id,
             name=name,
             repository=repository,
@@ -399,7 +407,22 @@ class CodingEnvironmentService(ServiceBase):
     def _adopt_sandbox(self, existing: WorkspaceStatus) -> WorkspaceStatus:
         if existing.phase in (PHASE_STOPPED, "stopping"):
             return self.start(workspace_id=existing.id)
-        return self.get_status(workspace_id=existing.id)
+        status = self.get_status(workspace_id=existing.id)
+        self._sandbox_started(existing.id)
+        return status
+
+    def _sandbox_started(self, workspace_id: str) -> None:
+        """A sandbox starts or is taken again: the backend writes its sandbox
+        policy again (never raises)."""
+        if not isinstance(self._adapter, ISandboxAdapter):
+            return
+        try:
+            self._adapter.sandbox_started(workspace_id=workspace_id)
+        except Exception as exc:  # noqa: BLE001 - the start goes on
+            logger.warning(
+                f"coding_environment: the policy of {workspace_id} was not "
+                f"written at its start ({type(exc).__name__})"
+            )
 
     def _mint_git_credential(self) -> GitCredential:
         """A revocable git token of the call's principal (``source_control``
@@ -456,6 +479,7 @@ class CodingEnvironmentService(ServiceBase):
     ) -> WorkspaceStatus:
         self._check("Start", workspace_id)
         status = self._adapter.start(workspace_id=workspace_id, params=params)
+        self._sandbox_started(workspace_id)
         self.__publish_event(
             WorkspaceStarted(workspace_id=workspace_id, phase=status.phase)
         )
@@ -713,6 +737,20 @@ class CodingEnvironmentService(ServiceBase):
         return adapter.credential_placeholder(
             workspace_id=workspace_id, env_var=env_var
         )
+
+    def sandbox_policy_writer(self) -> SandboxPolicyWriter | None:
+        """The backend's writer of the sandboxes' network policies, or None
+        (a backend with no policy, the NATS client). In process only, for the
+        engine's ``agent_session``."""
+        if not isinstance(self._adapter, ISandboxAdapter):
+            return None
+        return self._adapter.sandbox_policy_writer()
+
+    def use_sandbox_policy(self, source: SandboxPolicySource) -> None:
+        """Where a new sandbox's policy comes from (``agent_session``'s
+        sandbox policy service). In process only."""
+        if isinstance(self._adapter, ISandboxAdapter):
+            self._adapter.use_sandbox_policy(source)
 
     def use_mcp_endpoint(self, url: str) -> None:
         """ABI's MCP endpoint as a sandbox reaches it: on the allow-list of new

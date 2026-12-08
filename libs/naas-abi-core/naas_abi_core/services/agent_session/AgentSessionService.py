@@ -22,6 +22,19 @@ from naas_abi_core.engine.call_context import (
     call_subject,
     current_call_context,
 )
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    SCOPE_SANDBOX,
+    AccessRequest,
+    AccessRequestInbox,
+    AccessRequestPage,
+    AccessRequestStore,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestService import (
+    AccessRequestService,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestWatchers import (
+    AccessRequestWatchers,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
     LIVE_STATES,
@@ -105,6 +118,20 @@ from naas_abi_core.services.agent_session.ProfileService import (
     ProfileService,
     workspace_of,
 )
+from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+    SandboxAuditReceiver,
+    SandboxAuditSettings,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    EffectiveSandboxPolicy,
+    SandboxPolicyDocument,
+    SandboxPolicyStore,
+    SandboxPolicyUpdate,
+    SandboxPolicyWriter,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+    SandboxPolicyService,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     branch_name_ok,
     repository_ok,
@@ -120,6 +147,10 @@ if TYPE_CHECKING:
 # A node's list of open sessions is checked again when it changes, or after
 # this long: a session closed while its node was offline is closed there then.
 NODE_CHECK_SECONDS = 60.0
+# How long an access request's event write waits for the runner's loop (a
+# watcher's, an answer's) before it starts; one that started gets as long
+# again (20 s in all). Never as long as a call (CALL_TIMEOUT).
+ACCESS_NOTE_SECONDS = 10.0
 # At most this many sessions of one heartbeat are checked.
 NODE_CHECK_SESSIONS = 256
 # Why a session that asked for direct mode runs jailed: the missing parts.
@@ -372,6 +403,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
         mcp_url: str | None = None,
         sandboxes: SessionSandboxes | None = None,
         mcp_keys: McpSessionKey | None = None,
+        sandbox_policies: SandboxPolicyStore | None = None,
+        sandbox_policy_writer: SandboxPolicyWriter | None = None,
+        sandbox_policy_write_attempts: int = 3,
+        sandbox_policy_reconcile_seconds: int | None = None,
+        sandbox_policy_write_workers: int = 8,
+        sandbox_policy_apply_seconds: float = 5.0,
+        access_requests: AccessRequestStore | None = None,
+        access_request_inbox: AccessRequestInbox | None = None,
+        access_request_scan_seconds: float = 30.0,
+        access_request_poll_seconds: float = 5.0,
+        access_request_watchers: bool = True,
+        sandbox_audit: SandboxAuditSettings | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
@@ -382,7 +425,24 @@ class AgentSessionService(ServiceBase, AgentSessions):
         sandbox for each session that runs on ABI (``SessionSandboxes``).
         ``mcp_keys``: the session keys of the agents' ABI tools
         (``McpSessionKey``); with no ``mcp_url``, ``mcp_keys`` or
-        ``credentials``, an agent gets no ABI tools."""
+        ``credentials``, an agent gets no ABI tools. ``sandbox_policies``: the
+        sandbox policy documents (in memory by default);
+        ``sandbox_policy_writer``: where the composed policies go (none by
+        default: a save updates no sandbox).
+        ``sandbox_policy_reconcile_seconds``: the interval of the reconcile
+        job (``AgentSessionJobs``; None: no job).
+        ``sandbox_policy_write_workers``: the sandboxes a save writes at a
+        time; ``sandbox_policy_apply_seconds``: how long a save waits for its
+        writes before it answers (below the NATS deadline of the call).
+        ``access_requests``: the access requests (in memory by default);
+        ``access_request_inbox``: the approvers' "Needs you" items (none by
+        default); ``access_request_scan_seconds``: the interval of the
+        watchers' scan; ``access_request_poll_seconds``: how often they read
+        the pending drafts of each followed sandbox;
+        ``access_request_watchers=False``: the serving engine
+        follows no sandbox (tests drive ``access_watchers`` themselves).
+        ``sandbox_audit``: the receiver of OpenShell's OCSF records
+        (``sandbox_audit``; None: no receiver)."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -418,6 +478,74 @@ class AgentSessionService(ServiceBase, AgentSessions):
             emit=self._emit,
             clock=self.clock,
             model_offered=self._model_offered,
+        )
+        if sandbox_policies is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+                SandboxPolicyStoreInMemoryAdapter,
+            )
+
+            sandbox_policies = SandboxPolicyStoreInMemoryAdapter()
+        if sandbox_policy_writer is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+                SandboxPolicyWriterInMemoryAdapter,
+            )
+
+            sandbox_policy_writer = SandboxPolicyWriterInMemoryAdapter()
+        self.policy_ops = SandboxPolicyService(
+            store=sandbox_policies,
+            writer=sandbox_policy_writer,
+            guard=self._guard,
+            clock=self.clock,
+            record=self._record_activity,
+            grants=lambda sandbox: self.access_ops.grants(sandbox),
+            max_write_attempts=sandbox_policy_write_attempts,
+            write_workers=sandbox_policy_write_workers,
+            apply_seconds=sandbox_policy_apply_seconds,
+        )
+        sandbox_policy_writer.bind_source(self.policy_ops)
+        if access_requests is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+                AccessRequestStoreInMemoryAdapter,
+            )
+
+            access_requests = AccessRequestStoreInMemoryAdapter()
+        if access_request_inbox is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+                AccessRequestInboxNoopAdapter,
+            )
+
+            access_request_inbox = AccessRequestInboxNoopAdapter()
+        self.access_ops = AccessRequestService(
+            store=access_requests,
+            policy=self.policy_ops,
+            sessions=store,
+            inbox=access_request_inbox,
+            guard=self._guard,
+            note=lambda session_id, kind, data: self.runner.note_event(
+                session_id, kind, data, timeout=ACCESS_NOTE_SECONDS
+            ),
+            record=self._record_activity,
+        )
+        self.access_watchers = AccessRequestWatchers(
+            ops=self.access_ops,
+            sessions=store,
+            scan_seconds=access_request_scan_seconds,
+            poll_seconds=access_request_poll_seconds,
+        )
+        self.access_request_watchers = access_request_watchers
+        self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds
+        # The receiver of the sandbox backend's records (OCSF over OTLP/HTTP),
+        # which a host (Nexus) serves; None when it is not configured.
+        self.sandbox_audit: SandboxAuditReceiver | None = (
+            SandboxAuditReceiver(
+                sandbox_audit,
+                writer=sandbox_policy_writer,
+                store=sandbox_policies,
+                clock=self.clock,
+                activity_log=self._activity_log,
+            )
+            if sandbox_audit is not None
+            else None
         )
         if machine_store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
@@ -472,10 +600,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.credentials,
             self.sandboxes,
             self.mcp_keys,
+            self.policy_ops.store,
+            self.policy_ops.writer,
+            self.access_ops.store,
+            self.access_ops.inbox,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)
+        if self.sandbox_audit is not None and services.secret_available():
+            # The receiver's bearer token: a secret, read by its name as the engine.
+            self.sandbox_audit.use_secrets(self._engine_secret)
         if (
             self.sandboxes is not None
             and self.mcp_url
@@ -561,11 +696,29 @@ class AgentSessionService(ServiceBase, AgentSessions):
     # -- the runner (the serving engine) ------------------------------------------------
 
     def start_runner(self, instance_id: str) -> None:
-        """This engine serves: run agents, and clean a crashed runner's sessions."""
+        """This engine serves: run agents, and clean a crashed runner's
+        sessions; follow the drafts of the sandboxes (access requests) when a
+        backend writes the policies."""
         self.runner.start(instance_id)
+        if self.access_request_watchers and getattr(
+            self.policy_ops.writer, "wired", True
+        ):
+            self.access_watchers.start()
 
     def stop_runner(self) -> None:
-        """Before the lease goes: end running turns with ``interrupted``."""
+        """Before the lease goes: end running turns with ``interrupted``.
+        First the watchers: the stop signal, then one wait for all of them
+        (``stop_seconds``, 5 s) while the loop still runs; then the runner.
+        So the turns are interrupted up to ``stop_seconds`` later. A watcher
+        still in an event write after the wait (it can wait
+        ``2 * ACCESS_NOTE_SECONDS``) ends it on its own: the runner's stop
+        does not wait for it."""
+        self.access_watchers.signal()
+        if not self.access_watchers.join():
+            logger.warning(
+                "agent_session: a draft watcher did not end in time; it ends "
+                "after its current read"
+            )
         self.runner.stop()
 
     # -- enrolled machines: the transport to their nodes -------------------------
@@ -597,6 +750,33 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
             self.services.events.emit(event)
+
+    def _engine_secret(self, name: str) -> str | None:
+        with as_service_account("engine"):
+            value = self.services.secret.get(name)
+        return value if isinstance(value, str) else None
+
+    def _activity_log(self) -> Any | None:
+        if self.services_wired and self.services.activity_log_available():
+            return self.services.activity_log
+        return None
+
+    def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
+        """One entry of the activity log, by the call's actor (fail-open)."""
+        if not (self.services_wired and self.services.activity_log_available()):
+            return
+        from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
+
+        try:
+            self.services.activity_log.record(
+                ActivityEvent(
+                    actor_id=self._principal(),
+                    event_type=event_type,
+                    attributes=attributes,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - the log is fail-open
+            logger.warning(f"agent_session: {event_type} not recorded ({exc})")
 
     def _check(self, action: str, session_id: str) -> Session:
         try:
@@ -1071,6 +1251,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if session.state in FINAL_STATES:
             return session
         closed = self.runner.close(session, principal)
+        self._close_access_requests(session_id)
         self._release_on_machine(closed)
         self._emit(AgentSessionClosed(user=principal, session_id=session_id))
         return closed
@@ -1260,3 +1441,87 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """Delete a workspace profile (``DeleteProfile``). Its sessions keep
         their copies."""
         self.profile_ops.delete(profile_id, workspace_id, version)
+
+    # -- sandbox policies -------------------------------------------------------------
+
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        """The sandbox policy of the call's container (``GetSandboxPolicy``):
+        an organisation's (the floor), a workspace's or a project's. Version 0
+        with the defaults when none is stored."""
+        return self.policy_ops.get(container)
+
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        """Replace the sandbox policy of the call's container
+        (``UpdateSandboxPolicy``) at ``if_version`` (the version read), then
+        write the composed policy of each of its live sandboxes."""
+        return self.policy_ops.update(document, container, if_version)
+
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        """What the sandboxes of the call's container get, with the entries
+        left out and why (``GetSandboxPolicy``)."""
+        return self.policy_ops.effective(container)
+
+    # -- access requests --------------------------------------------------------------
+
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = SCOPE_SANDBOX,
+    ) -> AccessRequest:
+        """Approve or reject one access request of a session
+        (``ApproveAccess`` on the session's container; its owner rejects with
+        ``Answer``). ``scope``: ``sandbox`` (a grant of this sandbox),
+        ``workspace`` or ``project`` (that level's ``allowed`` list; needs
+        ``UpdateSandboxPolicy`` there too). Not pending: 409."""
+        self.runner._require_loop()  # UNAVAILABLE: the events need the runner
+        return self.access_ops.answer(session_id, request_id, approve, scope)
+
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        """The access requests of the sandboxes of the call's container,
+        newest first (``ApproveAccess``)."""
+        return self.access_ops.list(container, state, cursor, limit)
+
+    def _close_access_requests(self, session_id: str) -> None:
+        try:
+            with as_service_account("engine"):
+                self.access_ops.close_session(session_id)
+        except Exception as exc:  # noqa: BLE001 - the scan closes them later
+            logger.warning(
+                f"agent_session {session_id}: access requests not closed "
+                f"({type(exc).__name__})"
+            )
+
+    def sandbox_policy_reconcile_interval(self) -> int | None:
+        """The interval of the reconcile job, or None for no job: none is
+        configured, or no backend writes the policies (the writer's
+        ``wired`` is False once the engine wired it)."""
+        if not self.sandbox_policy_reconcile_seconds:
+            return None
+        if not getattr(self.policy_ops.writer, "wired", True):
+            return None
+        return self.sandbox_policy_reconcile_seconds
+
+    def reconcile_sandbox_policies(self) -> dict[str, int]:
+        """Write the composed policy of each live sandbox whose policy hash is
+        not the composed one (the reconcile job; in process only)."""
+        return self.policy_ops.reconcile()

@@ -4,7 +4,13 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
+
+if TYPE_CHECKING:
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        SandboxPolicySource,
+        SandboxPolicyWriter,
+    )
 
 # ---------------------------------------------------------------------------
 # Normalized, backend-agnostic DTOs
@@ -359,10 +365,11 @@ class GitCredential:
 @dataclass(frozen=True)
 class SandboxRequest:
     """What ``provision_sandbox`` makes: one sandbox of ``owner`` in the ABI
-    ``organization`` and ``workspace`` (ids; empty for none), from a
-    template, with an optional clone of ``repository`` (``<owner>/<name>``)
-    into ``/sandbox/<name>``, on ``branch`` when given (checked out, or made
-    from the default branch when the repository has no such branch)."""
+    ``organization`` and ``workspace`` (ids; empty for none), and in the work
+    ``project`` when the call names one, from a template, with an optional
+    clone of ``repository`` (``<owner>/<name>``) into ``/sandbox/<name>``, on
+    ``branch`` when given (checked out, or made from the default branch when
+    the repository has no such branch)."""
 
     owner: str
     organization: str
@@ -374,6 +381,8 @@ class SandboxRequest:
     branch: str | None = None
     # The engine's mark of what made it (``WorkspaceStatus.purpose``).
     purpose: str | None = None
+    # The work project of the call's container (its sandbox policy applies).
+    project: str = ""
 
 
 @dataclass(frozen=True)
@@ -406,7 +415,9 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
     @abstractmethod
     def find_sandbox(self, request: SandboxRequest) -> WorkspaceStatus | None:
         """The sandbox that ``provision_sandbox(request)`` would make, when it
-        exists: the same owner, ABI workspace and name. None otherwise."""
+        exists: the same owner, ABI workspace, work project (none when the
+        request names none) and name. None otherwise: a sandbox of another
+        project is never taken again, since its policy is that project's."""
 
     @abstractmethod
     def grant_credential(
@@ -457,3 +468,20 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
     def git_token_names(self, *, workspace_id: str) -> list[str]:
         """The names of the git tokens that the sandbox holds, which its
         deletion revokes. An unknown sandbox has none."""
+
+    # -- the sandbox policy (not abstract: a backend with no policy has none) --
+
+    def sandbox_policy_writer(self) -> SandboxPolicyWriter | None:
+        """The writer of the sandboxes' network policies (``agent_session``'s
+        sandbox policy), or None when this backend writes none."""
+        return None
+
+    def use_sandbox_policy(self, source: SandboxPolicySource) -> None:
+        """Where a new sandbox's policy comes from, and whom a start tells:
+        the engine's sandbox policy service."""
+        return
+
+    def sandbox_started(self, *, workspace_id: str) -> None:
+        """A sandbox starts, or is taken again: its policy is written again.
+        Never raises."""
+        return

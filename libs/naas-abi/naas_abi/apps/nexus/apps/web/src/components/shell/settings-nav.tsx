@@ -19,6 +19,7 @@ import {
   Database,
   ServerCog,
   GraphStar,
+  ShieldCheck,
 } from 'lucide-react';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
@@ -77,6 +78,9 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       // How far people go with each core service of the engine (graphs, files, vectors...).
       { href: '/settings/core-services', label: 'Core Services', icon: ServerCog },
       { href: '/settings/modules', label: 'Modules', icon: Package },
+      // The hosts the agents' sandboxes may reach, and their access requests: with agent
+      // sessions only. The "Needs you" item of an access request links here.
+      { href: '/settings/sandbox-policy', label: 'Sandbox policy', icon: ShieldCheck, feature: 'agent_session' },
     ],
   },
   {

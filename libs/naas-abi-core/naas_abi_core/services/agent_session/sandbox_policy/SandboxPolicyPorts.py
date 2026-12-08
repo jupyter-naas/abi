@@ -1,0 +1,722 @@
+"""Sandbox policy: the domain (no adapter import).
+
+People set the hosts an agent's sandbox may reach, for an organisation, a
+workspace and a project. Each of these containers holds at most one
+``SandboxPolicyDocument``:
+
+* the organisation's is the **floor**: ``blocked`` hosts, ``may_allow`` (the
+  boundary: when it is not empty, every host allowed below the organisation
+  must be inside it), ``allowed`` hosts and ``access_requests`` (whether a
+  sandbox may ask for more; on by default);
+* a workspace's and a project's hold ``allowed`` and ``blocked`` hosts.
+
+A block at any level wins. ABI composes the documents of a sandbox's
+organisation, workspace and project with the platform's base into one full
+policy (``SandboxPolicyComposer``) and writes it to the sandbox
+(``SandboxPolicyWriter``).
+
+**Host patterns.** An exact host name (``api.example.com``), or ``*.`` and a
+domain of at least two labels (``*.example.com``; ``*.com`` is refused, as the
+sandbox refuses it). Names are lowercase; an address is not a host name.
+
+* In an ``allowed`` entry, ``*.example.com`` lets through one label under the
+  domain (``api.example.com``, not ``a.b.example.com`` nor ``example.com``),
+  as the sandbox matches it.
+* In a ``blocked`` or a ``may_allow`` entry, ``*.example.com`` names every
+  host under the domain, at any depth (not ``example.com`` itself).
+* A ``blocked`` entry makes inactive each allowed entry that would let through
+  one of the hosts it names (``pattern_overlaps``), on its port or, with no
+  port, on any. A ``may_allow`` entry holds an allowed entry when it names
+  every host that entry lets through (``pattern_covers``), on its port or any.
+"""
+
+from __future__ import annotations
+
+import re
+from abc import ABC, abstractmethod
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, Protocol
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    InvalidContentError,
+)
+from naas_abi_core.services.iam.names import (
+    PLATFORM,
+    UNRESOLVED,
+    container_name,
+    parse_container,
+)
+
+ORGANIZATION = "organization"
+WORKSPACE = "workspace"
+PROJECT = "project"
+LEVELS = (ORGANIZATION, WORKSPACE, PROJECT)
+
+PROTOCOLS = ("rest", "tcp")
+ACCESS = ("read-only", "read-write", "full")
+DEFAULT_PORT = 443
+DEFAULT_PROTOCOL = "rest"
+DEFAULT_ACCESS = "read-write"
+# OpenShell 0.1.10 matches a binary path with a glob (``*`` one segment,
+# ``**`` any): ``/**`` is any binary. A rule with no binary lets no process
+# through. An allowed entry with no binaries gets the platform's list
+# (``PolicyBase.default_binaries``), this one by default.
+ANY_BINARY = "/**"
+
+MAX_ENTRIES = 200
+MAX_BINARIES = 32
+MAX_PATH = 1024
+MAX_NOTE = 500
+MAX_HOST = 253
+
+_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_PATH = re.compile(r"/[\x21-\x7e]*")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+# The container steps of a sandbox policy: (service, type) -> level.
+_STEPS = {
+    ("nexus", "organization"): ORGANIZATION,
+    ("nexus", "workspace"): WORKSPACE,
+    ("work", "project"): PROJECT,
+}
+
+
+# -- errors -----------------------------------------------------------------------------
+
+
+class PolicyWriteConflict(Exception):
+    """The sandbox changed since it was read (its resource version): read it
+    again, compose again, write again."""
+
+
+class DraftNotPending(Exception):
+    """An answer to a draft chunk that the sandbox no longer holds as pending
+    (answered meanwhile, or gone with its sandbox)."""
+
+
+# -- where ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Where a sandbox is, or a policy applies: ABI ids, empty for none."""
+
+    organization: str = ""
+    workspace: str = ""
+    project: str = ""
+
+    @property
+    def level(self) -> str:
+        if self.project:
+            return PROJECT
+        if self.workspace:
+            return WORKSPACE
+        return ORGANIZATION
+
+    def organization_container(self) -> str | None:
+        if not self.organization:
+            return None
+        return container_name("nexus", "organization", self.organization)
+
+    def workspace_container(self) -> str | None:
+        if not self.workspace:
+            return None
+        return container_name(
+            "nexus",
+            "workspace",
+            self.workspace,
+            parent=self.organization_container() or PLATFORM,
+        )
+
+    def project_container(self) -> str | None:
+        workspace = self.workspace_container()
+        if not self.project or workspace is None:
+            return None
+        return container_name("work", "project", self.project, parent=workspace)
+
+    def container(self) -> str:
+        """The innermost container."""
+        found = (
+            self.project_container()
+            or self.workspace_container()
+            or self.organization_container()
+        )
+        if found is None:
+            raise InvalidContentError("A sandbox policy needs a container")
+        return found
+
+    def chain(self) -> tuple[str, ...]:
+        """The containers whose documents apply, the organisation first."""
+        return tuple(
+            c
+            for c in (
+                self.organization_container(),
+                self.workspace_container(),
+                self.project_container(),
+            )
+            if c is not None
+        )
+
+
+def placement_of(container: str | None) -> Placement:
+    """The placement of an organisation, a workspace or a project container,
+    else ``InvalidContentError``."""
+    refused = InvalidContentError(
+        "A sandbox policy belongs to an organisation, a workspace or a project: "
+        "make the call in its container"
+    )
+    if not container or container in (PLATFORM, UNRESOLVED):
+        raise refused
+    try:
+        steps = parse_container(container)
+    except ValueError:
+        raise refused from None
+    kinds = [_STEPS.get((s.service, s.type)) for s in steps]
+    values = {kind: step.value for kind, step in zip(kinds, steps) if kind}
+    if None in kinds or kinds not in (
+        [ORGANIZATION],
+        [ORGANIZATION, WORKSPACE],
+        [WORKSPACE],
+        [ORGANIZATION, WORKSPACE, PROJECT],
+        [WORKSPACE, PROJECT],
+    ):
+        raise refused
+    return Placement(
+        organization=values.get(ORGANIZATION, ""),
+        workspace=values.get(WORKSPACE, ""),
+        project=values.get(PROJECT, ""),
+    )
+
+
+def canonical_container(container: str | None) -> str:
+    """The container's name as ABI writes it (``InvalidContentError``)."""
+    return placement_of(container).container()
+
+
+def holds(container: str | None, placement: Placement) -> bool:
+    """Whether a sandbox at ``placement`` is in ``container`` (None: any): an
+    organisation holds its workspaces' sandboxes, a workspace its projects'."""
+    if container is None:
+        return True
+    where = placement_of(container)
+    if where.organization != placement.organization:
+        return False
+    if where.workspace and where.workspace != placement.workspace:
+        return False
+    return not where.project or where.project == placement.project
+
+
+# -- entries ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AllowedHost:
+    """A host the sandboxes of a container may reach. ``binaries``: absolute
+    paths (a glob such as ``/usr/bin/*`` too); none: the platform's default
+    list. ``protocol`` ``rest`` (HTTP, inspected) or ``tcp`` (the connection,
+    not inspected: its ``access`` is ``full``). ``access``: ``read-only``,
+    ``read-write`` or ``full``."""
+
+    host: str
+    port: int = DEFAULT_PORT
+    binaries: tuple[str, ...] = ()
+    protocol: str = DEFAULT_PROTOCOL
+    access: str = DEFAULT_ACCESS
+    note: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{self.host}:{self.port}"
+
+
+@dataclass(frozen=True)
+class HostPattern:
+    """A ``blocked`` or a ``may_allow`` entry: a host pattern, and a port
+    (none: every port)."""
+
+    host: str
+    port: int | None = None
+
+    @property
+    def label(self) -> str:
+        return self.host if self.port is None else f"{self.host}:{self.port}"
+
+
+@dataclass(frozen=True)
+class SandboxPolicyDocument:
+    """The sandbox policy of one container. ``version``: the store's
+    compare-and-set version (0: never stored). ``may_allow`` and
+    ``access_requests`` are the organisation's only."""
+
+    container: str
+    allowed: tuple[AllowedHost, ...] = ()
+    blocked: tuple[HostPattern, ...] = ()
+    may_allow: tuple[HostPattern, ...] = ()
+    access_requests: bool = True
+    version: int = 0
+    updated_by: str = ""
+    updated_at: datetime | None = None
+
+    @property
+    def level(self) -> str:
+        return placement_of(self.container).level
+
+    def but(self, **changes: Any) -> SandboxPolicyDocument:
+        return replace(self, **changes)
+
+
+# -- checks -----------------------------------------------------------------------------
+
+
+def check_host(value: object, where: str) -> str:
+    """A host pattern, lowercased, else ``InvalidContentError``."""
+    if not isinstance(value, str):
+        raise InvalidContentError(f"{where}: a host is a string")
+    host = value.strip().lower()
+    wildcard = host.startswith("*.")
+    name = host[2:] if wildcard else host
+    labels = name.split(".")
+    if (
+        not name
+        or len(host) > MAX_HOST
+        or not all(_LABEL.fullmatch(label) for label in labels)
+    ):
+        raise InvalidContentError(
+            f"{where}: {value!r} is not a host name, or '*.' and a domain"
+        )
+    if not any(c.isalpha() for c in labels[-1]):
+        raise InvalidContentError(f"{where}: {value!r} is an address, not a host name")
+    if wildcard and len(labels) < 2:
+        raise InvalidContentError(
+            f"{where}: {value!r} names a whole top-level domain: write '*.' and a "
+            "domain of two labels at least"
+        )
+    return host
+
+
+def check_port(value: object, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
+        raise InvalidContentError(f"{where}: a port is a number from 1 to 65535")
+    return value
+
+
+def check_binaries(values: Iterable[object], where: str) -> tuple[str, ...]:
+    found: list[str] = []
+    for value in values:
+        if (
+            not isinstance(value, str)
+            or len(value) > MAX_PATH
+            or not _PATH.fullmatch(value)
+            or "/../" in value + "/"
+            or "/./" in value + "/"
+        ):
+            raise InvalidContentError(
+                f"{where}: a binary is an absolute path (a glob such as /usr/bin/* "
+                f"too), with no '..' or '.' segment: {str(value)[:80]!r}"
+            )
+        if value not in found:
+            found.append(value)
+    if len(found) > MAX_BINARIES:
+        raise InvalidContentError(f"{where}: at most {MAX_BINARIES} binaries")
+    return tuple(sorted(found))
+
+
+def _note(value: object, where: str) -> str:
+    if not isinstance(value, str):
+        raise InvalidContentError(f"{where}: a note is a string")
+    note = value.strip()
+    if len(note) > MAX_NOTE or _CONTROL.search(note.replace("\n", " ")):
+        raise InvalidContentError(
+            f"{where}: a note has at most {MAX_NOTE} characters, no control character"
+        )
+    return note
+
+
+def check_allowed(entry: AllowedHost, where: str) -> AllowedHost:
+    """The entry, normalised, else ``InvalidContentError``."""
+    protocol = entry.protocol or DEFAULT_PROTOCOL
+    if protocol not in PROTOCOLS:
+        raise InvalidContentError(f"{where}: protocol is rest or tcp")
+    access = entry.access or DEFAULT_ACCESS
+    if access not in ACCESS:
+        raise InvalidContentError(f"{where}: access is read-only, read-write or full")
+    return AllowedHost(
+        host=check_host(entry.host, where),
+        port=check_port(entry.port, where),
+        binaries=check_binaries(entry.binaries, where),
+        protocol=protocol,
+        # A tcp connection is not inspected: all of it goes through.
+        access="full" if protocol == "tcp" else access,
+        note=_note(entry.note, where),
+    )
+
+
+def check_pattern(entry: HostPattern, where: str) -> HostPattern:
+    return HostPattern(
+        host=check_host(entry.host, where),
+        port=None if entry.port is None else check_port(entry.port, where),
+    )
+
+
+def _unique(items: Iterable[Any]) -> tuple[Any, ...]:
+    found: list[Any] = []
+    for item in items:
+        if item not in found:
+            found.append(item)
+    return tuple(found)
+
+
+def check_document(
+    document: SandboxPolicyDocument, floor: SandboxPolicyDocument | None = None
+) -> SandboxPolicyDocument:
+    """The document, normalised (lowercase hosts, sorted binaries, no
+    duplicate), else ``InvalidContentError``. ``floor``: the organisation's
+    document, for a workspace's or a project's: an allowed entry that the
+    organisation blocks, or that is outside its non-empty boundary, is
+    refused. The organisation's own allowed entries must be inside its own
+    boundary too."""
+    container = canonical_container(document.container)
+    level = placement_of(container).level
+    if level != ORGANIZATION and (document.may_allow or not document.access_requests):
+        raise InvalidContentError(
+            "Only the organisation's sandbox policy sets may_allow and access_requests"
+        )
+    for name in ("allowed", "blocked", "may_allow"):
+        if len(getattr(document, name)) > MAX_ENTRIES:
+            raise InvalidContentError(f"{name}: at most {MAX_ENTRIES} entries")
+    allowed = _unique(
+        check_allowed(e, f"allowed[{i}]") for i, e in enumerate(document.allowed)
+    )
+    blocked = _unique(
+        check_pattern(e, f"blocked[{i}]") for i, e in enumerate(document.blocked)
+    )
+    may_allow = _unique(
+        check_pattern(e, f"may_allow[{i}]") for i, e in enumerate(document.may_allow)
+    )
+    if level == ORGANIZATION:
+        floor_blocked: tuple[HostPattern, ...] = ()
+        boundary = may_allow
+    else:
+        floor_blocked = floor.blocked if floor is not None else ()
+        boundary = floor.may_allow if floor is not None else ()
+    for entry in allowed:
+        pattern = blocked_by(floor_blocked, entry)
+        if pattern is not None:
+            raise InvalidContentError(
+                f"{entry.label} is blocked by the organisation ({pattern.label})"
+            )
+        if not inside_boundary(boundary, entry):
+            raise InvalidContentError(
+                f"{entry.label} is outside the organisation's boundary "
+                f"(may_allow: {', '.join(p.label for p in boundary)})"
+            )
+    return document.but(
+        container=container,
+        allowed=allowed,
+        blocked=blocked,
+        may_allow=may_allow,
+        access_requests=bool(document.access_requests),
+    )
+
+
+# -- matching ---------------------------------------------------------------------------
+
+
+def _under(host: str, domain: str) -> bool:
+    return host.endswith("." + domain)
+
+
+def pattern_covers(pattern: str, host: str) -> bool:
+    """Whether ``pattern`` names every host that the allowed ``host`` lets
+    through (a ``*.d`` pattern names every host under ``d``, at any depth)."""
+    if pattern.startswith("*."):
+        domain = pattern[2:]
+        if host.startswith("*."):
+            inner = host[2:]
+            return inner == domain or _under(inner, domain)
+        return _under(host, domain)
+    return host == pattern
+
+
+def pattern_overlaps(pattern: str, host: str) -> bool:
+    """Whether the allowed ``host`` lets through a host that ``pattern``
+    names. An allowed ``*.e`` lets through one label under ``e``."""
+    if not host.startswith("*."):
+        return pattern_covers(pattern, host)
+    inner = host[2:]
+    if pattern.startswith("*."):
+        domain = pattern[2:]
+        return inner == domain or _under(inner, domain)
+    return _under(pattern, inner) and "." not in pattern[: -len(inner) - 1]
+
+
+def _port_matches(pattern: HostPattern, port: int) -> bool:
+    return pattern.port is None or pattern.port == port
+
+
+def blocked_by(
+    patterns: Iterable[HostPattern], entry: AllowedHost
+) -> HostPattern | None:
+    """The first ``blocked`` pattern that blocks the entry, else None."""
+    for pattern in patterns:
+        if _port_matches(pattern, entry.port) and pattern_overlaps(
+            pattern.host, entry.host
+        ):
+            return pattern
+    return None
+
+
+def inside_boundary(boundary: Sequence[HostPattern], entry: AllowedHost) -> bool:
+    """Whether a ``may_allow`` pattern holds the entry (an empty boundary
+    holds every entry)."""
+    if not boundary:
+        return True
+    return any(
+        _port_matches(pattern, entry.port) and pattern_covers(pattern.host, entry.host)
+        for pattern in boundary
+    )
+
+
+# -- the composed policy ----------------------------------------------------------------
+
+# Where a rule of the composed policy comes from.
+SOURCE_PLATFORM = "platform"  # the configured egress list
+SOURCE_ABI = "abi"  # ABI's own endpoints and the forge for git: no block removes them
+SOURCE_GRANT = "grant"  # an approved access request of this sandbox
+
+
+@dataclass(frozen=True)
+class PolicyRule:
+    """One rule of a sandbox's network policy: a host and port, for its
+    binaries. ``name`` is its key in the written policy."""
+
+    name: str
+    host: str
+    port: int
+    binaries: tuple[str, ...]
+    protocol: str = DEFAULT_PROTOCOL
+    access: str = DEFAULT_ACCESS
+    source: str = SOURCE_PLATFORM
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class PolicyBase:
+    """What every sandbox gets before the documents: the platform's rules
+    (``SOURCE_PLATFORM``, the configured egress list) and ABI's own
+    (``SOURCE_ABI``: its MCP endpoint, the forge for ``/usr/bin/git``), and the
+    binaries of an allowed entry that names none."""
+
+    rules: tuple[PolicyRule, ...] = ()
+    default_binaries: tuple[str, ...] = (ANY_BINARY,)
+
+
+@dataclass(frozen=True)
+class InactiveRule:
+    """A rule that the composed policy leaves out, and why: ``reason``
+    ``blocked`` or ``outside_boundary``; ``detail`` names the level and the
+    entry."""
+
+    rule: PolicyRule
+    reason: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class ComposedSandboxPolicy:
+    """The full network policy of one sandbox: its rules by name, the rules
+    left out with their reason, and the hash of the rules."""
+
+    rules: tuple[PolicyRule, ...]
+    inactive: tuple[InactiveRule, ...] = ()
+    hash: str = ""
+
+
+@dataclass(frozen=True)
+class EffectiveSandboxPolicy:
+    """The composed policy of a container: what its sandboxes get before the
+    grants of each one."""
+
+    container: str
+    policy: ComposedSandboxPolicy
+
+
+@dataclass(frozen=True)
+class SandboxPolicyUpdate:
+    """A saved document, and its sandboxes: ``updated`` hold the new policy,
+    ``failed`` could not be written (the reconcile job tries them again),
+    ``pending`` were still being written when the answer went (the writes go
+    on; the reconcile job repairs one that fails)."""
+
+    document: SandboxPolicyDocument
+    updated: int = 0
+    failed: int = 0
+    pending: int = 0
+
+
+# -- the sandboxes ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LiveSandbox:
+    """A sandbox as the writer sees it. ``id``: its environment id;
+    ``policy_hash``: the hash of the policy ABI wrote last ('' none);
+    ``resource_version``: the backend's version of it, for a compare-and-set
+    write; ``backend_id``: the backend's own id of it (OpenShell's sandbox id,
+    which its records name), '' when it has none."""
+
+    id: str
+    placement: Placement
+    owner: str = ""
+    policy_hash: str = ""
+    resource_version: int = 0
+    backend_id: str = ""
+
+
+@dataclass(frozen=True)
+class DraftChunk:
+    """A rule that a sandbox asks for: a connection it denied, which the
+    sandbox keeps as a pending chunk of its draft policy (an OpenShell
+    ``PolicyChunk``). ``host``, ``port``, ``protocol`` (``rest`` or ``tcp``)
+    and ``access`` are those of its proposed rule (``rule_name``, for
+    ``binaries``); ``binary`` is the process that tried. ``review_token``
+    goes back with an approval: never shown, never stored."""
+
+    id: str
+    host: str
+    port: int = DEFAULT_PORT
+    binary: str = ""
+    protocol: str = DEFAULT_PROTOCOL
+    access: str = DEFAULT_ACCESS
+    rule_name: str = ""
+    binaries: tuple[str, ...] = ()
+    status: str = "pending"
+    review_token: str = ""
+    hit_count: int = 0
+
+    def rule(self) -> dict[str, Any]:
+        """The proposed rule, as an event and a record show it."""
+        return {
+            "name": self.rule_name,
+            "host": self.host,
+            "port": self.port,
+            "protocol": self.protocol,
+            "access": self.access,
+            "binaries": list(self.binaries),
+        }
+
+
+class DraftWatch(Protocol):
+    """The draft updates of one sandbox. Iterating it gives a cursor at each
+    update (new chunks to read with ``drafts``); it ends when the stream ends
+    and raises when it fails. ``cursor`` is the last cursor of the stream, to
+    resume from. ``close`` (any thread) ends it with no error."""
+
+    cursor: str
+
+    def __iter__(self) -> Iterator[str]: ...
+
+    def close(self) -> None: ...
+
+
+class SandboxPolicyWriter(ABC):
+    """Where the composed policies go: the sandbox backend. It also gives the
+    rules a sandbox asks for (its pending draft chunks) and answers them."""
+
+    @abstractmethod
+    def base(self) -> PolicyBase:
+        """The platform's base of every sandbox's policy."""
+
+    @abstractmethod
+    def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:
+        """The sandboxes of a container (an organisation's: those of each of
+        its workspaces), or every sandbox (None)."""
+
+    @abstractmethod
+    def sandbox(self, sandbox_id: str) -> LiveSandbox | None:
+        """One sandbox, read again; None when it is gone."""
+
+    @abstractmethod
+    def write(self, sandbox: LiveSandbox, policy: ComposedSandboxPolicy) -> LiveSandbox:
+        """Replace the sandbox's whole policy, at ``sandbox.resource_version``;
+        ``PolicyWriteConflict`` when the sandbox changed since. Returns it as
+        written."""
+
+    def bind_source(self, source: SandboxPolicySource) -> None:
+        """Where the backend gets the policy of a sandbox it makes or starts
+        (an adapter that makes sandboxes itself)."""
+
+    # -- drafts: the rules a sandbox asks for ----------------------------------------
+
+    @abstractmethod
+    def drafts(self, sandbox_id: str) -> list[DraftChunk]:
+        """The sandbox's pending draft chunks ([] when it is gone)."""
+
+    @abstractmethod
+    def approve_draft(self, sandbox_id: str, chunk: DraftChunk) -> None:
+        """Approve one chunk, with its ``review_token``: the sandbox's policy
+        gets its rule. ``DraftNotPending`` when it is not pending any more."""
+
+    @abstractmethod
+    def reject_draft(self, sandbox_id: str, chunk_id: str, reason: str) -> None:
+        """Reject one chunk: the connection stays denied. ``DraftNotPending``
+        when it is not pending any more."""
+
+    @abstractmethod
+    def watch_drafts(self, sandbox_id: str, after_cursor: str = "") -> DraftWatch:
+        """Follow the sandbox's draft updates from ``after_cursor`` (empty:
+        from now)."""
+
+    def gateway_identities(self) -> tuple[str, ...]:
+        """The names under which the backend's records name ABI's own calls
+        (the subject of ABI's mTLS certificate); none by default."""
+        return ()
+
+
+class SandboxPolicySource(Protocol):
+    """What the sandbox backend asks ABI: the policy of a new sandbox, and to
+    write the policy of one that starts."""
+
+    def policy_for(self, placement: Placement) -> ComposedSandboxPolicy: ...
+
+    def sandbox_started(self, sandbox_id: str) -> None: ...
+
+
+class SandboxPolicyStore(ABC):
+    """The documents, by container. ``put`` is a compare-and-set on
+    ``document.version`` (0: create-only) and returns the document at its new
+    version; a lost compare-and-set raises ``StoreConflict``."""
+
+    @abstractmethod
+    def get(self, container: str) -> SandboxPolicyDocument | None: ...
+
+    @abstractmethod
+    def put(self, document: SandboxPolicyDocument) -> SandboxPolicyDocument: ...
+
+    @abstractmethod
+    def first_failure(self, sandbox_id: str, policy_hash: str, at: datetime) -> bool:
+        """True the first time a write of ``policy_hash`` to the sandbox
+        failed, then False: a failure is recorded once."""
+
+    @abstractmethod
+    def forget_failures(self, live: set[str]) -> int:
+        """Forget the failures of each sandbox that is not in ``live`` (the
+        reconcile run: the sandbox is gone). The number forgotten."""
+
+    @abstractmethod
+    def first_record(self, key: str, at: datetime) -> bool:
+        """True the first time the sandbox backend's record ``key`` (an OCSF
+        ``metadata.uid``) comes, then False: a record that comes twice is
+        recorded once. A create-only mark, kept with its time ``at``."""
+
+    @abstractmethod
+    def unmark_record(self, key: str) -> None:
+        """Remove the mark of record ``key`` (its event was not written: the
+        record is new again when it comes again). No mark: nothing."""
+
+    @abstractmethod
+    def forget_records(self, before: datetime) -> int:
+        """Forget the record marks made before ``before``. The number
+        forgotten."""

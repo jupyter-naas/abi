@@ -46,6 +46,8 @@ import { openRequests } from '@/lib/agent-sessions/reducer';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
+import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
+import type { SendAccessAnswer } from './request-cards';
 import { FileChip } from './file-chip';
 import { useAgentSession, type SessionEventSource } from './use-agent-session';
 import { SessionTimeline } from './session-timeline';
@@ -189,6 +191,47 @@ export function AgentSessionView({
       }
     },
     [api, report, sessionId],
+  );
+
+  // -- access requests: what the caller may answer, read once the session has one ----------
+  // A read that fails leaves it unknown (no button): the next access request reads it again.
+  const accessRequestCount = useMemo(
+    () => Object.values(view.requests).filter((request) => request.kind === 'access').length,
+    [view.requests],
+  );
+  const [accessRights, setAccessRights] = useState<SessionAccessRights | null>(null);
+  useEffect(() => {
+    // A read-only view (or another source's events) reads no rights: the caller may not own the session.
+    if (accessRequestCount === 0 || viewOnly || accessRights !== null) return;
+    let live = true;
+    api
+      .accessRights(sessionId)
+      .then((rights) => live && setAccessRights(rights))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api, sessionId, accessRequestCount, viewOnly, accessRights]);
+
+  const workspaceId = session?.workspace_id ?? null;
+  const sendAccessAnswer: SendAccessAnswer = useCallback(
+    async (requestId, decision, scope) => {
+      if (!workspaceId) return 'failed';
+      try {
+        await api.answerAccess(workspaceId, requestId, { session_id: sessionId, decision, scope: scope ?? 'sandbox' });
+        return 'sent';
+      } catch (err) {
+        if (isApiError(err, 'conflict')) {
+          // Answered by someone else, or closed (the sandbox does not hold the connection any
+          // more): its answer event says which, when the session gets one.
+          toast({ tone: 'info', title: 'This request is not open any more' });
+          return 'not_open';
+        }
+        report(err, 'The answer was not sent');
+        return 'failed';
+      }
+    },
+    [api, report, sessionId, workspaceId],
   );
 
   // -- files: each one uploads at once and shows as a chip ----------------------------------
@@ -341,7 +384,9 @@ export function AgentSessionView({
   const subtitle = session
     ? `${profile}${session.repository ? ` · ${session.repository}${session.branch ? `@${session.branch}` : ''}` : ''}`
     : (events?.subtitle ?? '');
-  const open = openRequests(view);
+  // The agent waits for these. An access request is the sandbox's: it does not stop a turn, and
+  // a workspace admin often answers it, so it is not counted here.
+  const open = openRequests(view).filter((request) => request.kind !== 'access');
   const composerOff = filesOff;
   const canStop = !viewOnly && state !== null && CAN_STOP.includes(state);
   const ended = state !== null && ENDED.includes(state);
@@ -392,7 +437,14 @@ export function AgentSessionView({
           {view.turns.length === 0 && state === 'starting' && (
             <p className="agent-session-status-line">The agent starts…</p>
           )}
-          <SessionTimeline view={view} readOnly={viewOnly} currentUserId={currentUserId} onAnswer={sendAnswer} />
+          <SessionTimeline
+            view={view}
+            readOnly={viewOnly}
+            currentUserId={currentUserId}
+            onAnswer={sendAnswer}
+            accessRights={viewOnly ? null : accessRights}
+            onAccessAnswer={viewOnly ? undefined : sendAccessAnswer}
+          />
         </div>
       </div>
       {newBelow && (
