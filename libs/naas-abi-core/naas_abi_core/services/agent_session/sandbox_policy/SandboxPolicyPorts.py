@@ -22,6 +22,14 @@ An allowed entry never names the host that the sandbox runs on
 (``HOST_NAMES``: ``host.openshell.internal``, ``localhost`` and the like); a
 ``blocked`` or a ``may_allow`` entry may.
 
+**Public addresses only.** Any name can resolve to a private address (a DNS
+record that a person controls, ``10-0-0-1.nip.io``): no name list closes
+that. So each rule from an ``allowed`` entry or a grant is ``public_only``:
+the sandbox connects only when the name resolves to an address in
+``PUBLIC_ADDRESSES`` (no private, shared, loopback, link-local, documentation,
+benchmark, multicast or reserved range). The platform's rules (the configured
+egress list) and ABI's own are the operator's: they are not limited.
+
 * In an ``allowed`` entry, ``*.example.com`` lets through one label under the
   domain (``api.example.com``, not ``a.b.example.com`` nor ``example.com``),
   as the sandbox matches it.
@@ -35,6 +43,7 @@ An allowed entry never names the host that the sandbox runs on
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Sequence
@@ -617,6 +626,57 @@ def inside_boundary(boundary: Sequence[HostPattern], entry: AllowedHost) -> bool
     )
 
 
+# -- public addresses -------------------------------------------------------------------
+
+# The ranges that are not on the public Internet (IANA's special-purpose
+# registries): a rule of a person reaches none of them.
+NOT_PUBLIC = (
+    "0.0.0.0/8",  # this network
+    "10.0.0.0/8",  # private
+    "100.64.0.0/10",  # shared (carrier-grade NAT)
+    "127.0.0.0/8",  # loopback
+    "169.254.0.0/16",  # link-local (a cloud's metadata server)
+    "172.16.0.0/12",  # private (Docker's bridges)
+    "192.0.0.0/24",  # IETF protocol assignments
+    "192.0.2.0/24",  # documentation
+    "192.88.99.0/24",  # 6to4 relay
+    "192.168.0.0/16",  # private
+    "198.18.0.0/15",  # benchmarking (OpenShell's synthetic addresses)
+    "198.51.100.0/24",  # documentation
+    "203.0.113.0/24",  # documentation
+    "224.0.0.0/4",  # multicast
+    "240.0.0.0/4",  # reserved, broadcast
+    "2001::/23",  # IETF protocol assignments (Teredo, benchmarking, ORCHID)
+    "2001:db8::/32",  # documentation
+    "2002::/16",  # 6to4 (holds an IPv4 address, a private one too)
+    "3fff::/20",  # documentation
+)
+# Global unicast: IPv4, and IPv6's 2000::/3 (not ULA fc00::/7, link-local
+# fe80::/10, loopback ::1, NAT64 64:ff9b::/96, mapped ::ffff:0:0/96).
+_GLOBAL = ("0.0.0.0/0", "2000::/3")
+
+
+def _public_addresses() -> tuple[str, ...]:
+    networks: list[Any] = [ipaddress.ip_network(n) for n in _GLOBAL]
+    for excluded in (ipaddress.ip_network(n) for n in NOT_PUBLIC):
+        kept: list[Any] = []
+        for network in networks:
+            if network.version != excluded.version:
+                kept.append(network)
+            elif excluded.subnet_of(network):
+                kept.extend(network.address_exclude(excluded))
+            elif not network.subnet_of(excluded):
+                kept.append(network)
+        networks = kept
+    return tuple(
+        str(n) for n in sorted(networks, key=lambda n: (n.version, n.network_address))
+    )
+
+
+# The CIDRs of the public Internet: ``allowed_ips`` of a ``public_only`` rule.
+PUBLIC_ADDRESSES = _public_addresses()
+
+
 # -- the composed policy ----------------------------------------------------------------
 
 # Where a rule of the composed policy comes from.
@@ -638,6 +698,9 @@ class PolicyRule:
     access: str = DEFAULT_ACCESS
     source: str = SOURCE_PLATFORM
     note: str = ""
+    # Only to an address in ``PUBLIC_ADDRESSES`` (the rules of entries and
+    # grants; see "Public addresses only").
+    public_only: bool = False
 
 
 @dataclass(frozen=True)

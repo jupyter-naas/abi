@@ -313,3 +313,94 @@ def test_no_level_allows_what_the_platform_blocks(container):
         platform_blocked=blocks,
     )
     assert len(checked.allowed) == 2
+
+
+# -- public addresses -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "93.184.215.14",
+        "8.8.8.8",
+        "1.1.1.1",
+        "172.15.255.255",
+        "172.32.0.1",
+        "2606:4700:4700::1111",
+        "2a00:1450:4007::64",
+    ],
+)
+def test_a_public_address_is_in_the_list(address):
+    import ipaddress
+
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        PUBLIC_ADDRESSES,
+    )
+
+    ip = ipaddress.ip_address(address)
+    assert any(ip in ipaddress.ip_network(n) for n in PUBLIC_ADDRESSES)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "10.1.2.3",
+        "172.17.0.1",
+        "172.21.0.2",
+        "192.168.1.1",  # private, Docker
+        "127.0.0.1",
+        "0.0.0.0",
+        "169.254.169.254",  # loopback, metadata
+        "100.64.0.1",
+        "198.18.0.8",  # shared, OpenShell's synthetic
+        "192.0.2.1",
+        "198.51.100.1",
+        "203.0.113.1",
+        "224.0.0.1",
+        "255.255.255.255",
+        "::1",
+        "fd00::1",
+        "fe80::1",
+        "::ffff:10.0.0.1",
+        "64:ff9b::a00:1",
+        "2001:db8::1",
+        "2002:a00:1::1",
+        "2001::1",
+    ],
+)
+def test_no_private_or_reserved_address_is_in_the_list(address):
+    import ipaddress
+
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        PUBLIC_ADDRESSES,
+    )
+
+    ip = ipaddress.ip_address(address)
+    assert not any(
+        ip.version == n.version and ip in n
+        for n in map(ipaddress.ip_network, PUBLIC_ADDRESSES)
+    )
+
+
+def test_the_public_list_never_names_a_range_that_openshell_always_blocks():
+    """OpenShell refuses an ``allowed_ips`` entry in loopback, link-local or
+    unspecified ranges: none is in the list, and none overlaps another."""
+    import ipaddress
+
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        PUBLIC_ADDRESSES,
+    )
+
+    networks = [ipaddress.ip_network(n) for n in PUBLIC_ADDRESSES]
+    for blocked in (
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "0.0.0.0/8",
+        "::1/128",
+        "fe80::/10",
+    ):
+        b = ipaddress.ip_network(blocked)
+        assert not any(n.version == b.version and n.overlaps(b) for n in networks)
+    for i, a in enumerate(networks):
+        for b in networks[i + 1 :]:
+            assert a.version != b.version or not a.overlaps(b)

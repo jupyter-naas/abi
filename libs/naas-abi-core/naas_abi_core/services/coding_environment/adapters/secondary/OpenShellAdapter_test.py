@@ -834,6 +834,33 @@ def test_a_kill_from_another_task_leaves_the_exit_to_the_reader(gateway):
     assert items[-1].stream == "exit" and items[-1].exit_code == 143 == code
 
 
+def test_a_public_only_rule_gets_the_public_addresses():
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        PUBLIC_ADDRESSES,
+        ComposedSandboxPolicy,
+        PolicyRule,
+    )
+
+    message = OpenShellAdapter.policy_message(
+        ComposedSandboxPolicy(
+            rules=(
+                PolicyRule(
+                    "abi_ws_1",
+                    "a.example.com",
+                    443,
+                    ("/usr/bin/curl",),
+                    public_only=True,
+                ),
+                PolicyRule("abi_git", "forge.example.org", 443, ("/usr/bin/git",)),
+            )
+        )
+    )
+    (limited,) = message.network_policies["abi_ws_1"].endpoints
+    (forge,) = message.network_policies["abi_git"].endpoints
+    assert list(limited.allowed_ips) == list(PUBLIC_ADDRESSES)
+    assert list(forge.allowed_ips) == []
+
+
 # -- the platform's blocks ------------------------------------------------------------
 
 

@@ -22,7 +22,8 @@ Drafts: ``propose`` puts a pending ``PolicyChunk`` in a sandbox's draft (as a
 denied connection does) and a ``draft_policy_update`` on its event stream.
 ``GetDraftPolicy`` lists the chunks; ``ApproveDraftChunk`` takes the chunk's
 ``review_token`` and adds its rule to the sandbox's policy (its version
-moves); ``RejectDraftChunk`` marks it rejected. ``WatchSandbox`` with
+moves); ``EditDraftChunk`` replaces a pending chunk's proposed rule (a new
+``review_token``); ``RejectDraftChunk`` marks it rejected. ``WatchSandbox`` with
 ``follow_events`` streams the events after ``resume_after_cursor`` (none:
 from now); ``cut_watches`` makes the next watch polls fail (``UNAVAILABLE``),
 as a dropped stream does.
@@ -97,7 +98,8 @@ class FakeState:
     drafts: dict[tuple[str, str], list[Any]] = field(default_factory=dict)
     # (workspace, sandbox) -> its events (cursor, SandboxStreamEvent), in order.
     events: dict[tuple[str, str], list[tuple[str, Any]]] = field(default_factory=dict)
-    # ("approve" | "reject", sandbox, chunk id) of each draft answer, in order.
+    # ("edit" | "approve" | "reject", sandbox, chunk id) of each draft answer,
+    # in order.
     draft_answers: list[tuple[str, str, str]] = field(default_factory=list)
     # How many of the next watch polls fail (UNAVAILABLE): a dropped stream.
     cut_watches: int = 0
@@ -498,6 +500,20 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         return pb.ApproveDraftChunkResponse(
             policy_version=found.metadata.resource_version, policy_hash=digest
         )
+
+    async def EditDraftChunk(self, request, context):
+        ws = _ws(request.workspace_scope)
+        chunk = self.s.chunk(ws, request.sandbox, request.chunk_id)
+        if (ws, request.sandbox) not in self.s.sandboxes or chunk is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "chunk not found")
+        if chunk.status != "pending":
+            await context.abort(
+                grpc.StatusCode.FAILED_PRECONDITION, f"chunk is {chunk.status}"
+            )
+        chunk.proposed_rule.CopyFrom(request.proposed_rule)
+        chunk.review_token = secrets.token_hex(8)
+        self.s.draft_answers.append(("edit", request.sandbox, chunk.id))
+        return pb.EditDraftChunkResponse()
 
     async def RejectDraftChunk(self, request, context):
         ws = _ws(request.workspace_scope)

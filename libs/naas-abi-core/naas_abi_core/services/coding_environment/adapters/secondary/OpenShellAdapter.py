@@ -42,6 +42,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer i
     compose,
 )
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    PUBLIC_ADDRESSES,
     SOURCE_ABI,
     SOURCE_PLATFORM,
     ComposedSandboxPolicy,
@@ -560,7 +561,10 @@ class OpenShellAdapter(ISandboxAdapter):
     @staticmethod
     def policy_message(policy: ComposedSandboxPolicy) -> Any:
         """The whole OpenShell policy of a composed one: files read-write on
-        /sandbox and /tmp, the network rules of ``policy``. The attached
+        /sandbox and /tmp, the network rules of ``policy``. A ``public_only``
+        rule gets ``allowed_ips``: the public addresses, so its host never
+        reaches a private one (OpenShell 0.1.10 lets a name through to a
+        private address when a rule names no addresses). The attached
         providers add their own endpoints for their binaries."""
         return policy_of(
             [
@@ -571,6 +575,7 @@ class OpenShellAdapter(ISandboxAdapter):
                     protocol=rule.protocol,
                     access=rule.access,
                     name=rule.name,
+                    allowed_ips=PUBLIC_ADDRESSES if rule.public_only else (),
                 )
                 for rule in policy.rules
             ]

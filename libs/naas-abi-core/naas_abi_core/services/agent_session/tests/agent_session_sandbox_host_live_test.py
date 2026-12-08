@@ -31,6 +31,12 @@ What it checks:
    pending. When the sandbox no longer holds the other's chunk (answered at
    the gateway), ABI's approval of it is a conflict (``ACCESS_REQUEST_NOT_OPEN``)
    and closes it: no request is left pending.
+5. Any name may resolve to a private address. A listener on a private
+   address of the host (Docker's bridge), and ``<a-b-c-d>.nip.io``, a public
+   name of it: the workspace admin may save it (it is a name), and an
+   approver may approve an access request for it, but the sandbox's rules
+   reach public addresses only (``allowed_ips``): the listener gets no
+   connection. An approved public host (``example.com``) still connects.
 """
 
 from __future__ import annotations
@@ -70,12 +76,12 @@ DROP_SECONDS = 600.0
 class Listener:
     """A TCP listener on the host's loopback that counts the connections."""
 
-    def __init__(self) -> None:
+    def __init__(self, address: str = "127.0.0.1") -> None:
         self.port = _free_port()
         self.connections = 0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._socket.bind(("127.0.0.1", self.port))
+        self._socket.bind((address, self.port))
         self._socket.listen(8)
         self._socket.settimeout(0.5)
         self._stop = threading.Event()
@@ -95,6 +101,22 @@ class Listener:
         self._stop.set()
         self._thread.join(timeout=5)
         self._socket.close()
+
+
+def _private_address() -> str:
+    """A private IPv4 address of this host (Docker's bridge, as a rule)."""
+    import ipaddress
+    import subprocess  # nosec B404 - ip, with fixed arguments
+
+    shown = subprocess.run(  # nosec B603 B607
+        ["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, check=True
+    ).stdout
+    for line in shown.splitlines():
+        address = line.split()[3].split("/")[0]
+        ip = ipaddress.ip_address(address)
+        if ip.is_private and not ip.is_loopback and not ip.is_link_local:
+            return address
+    raise AssertionError("this host has no private IPv4 address")
 
 
 def test_live_no_sandbox_reaches_its_host_and_a_late_approval_closes_the_request(
@@ -156,6 +178,7 @@ def test_live_no_sandbox_reaches_its_host_and_a_late_approval_closes_the_request
 
     gw, _token = gateway
     listener = Listener()
+    inner: list[Listener] = []
     forge_port = _free_port()  # nothing listens: only the name matters
 
     iam = contract_iam()
@@ -443,6 +466,10 @@ def test_live_no_sandbox_reaches_its_host_and_a_late_approval_closes_the_request
         assert approved.state == APPROVED
         assert [r.id for r in requests_for(ASKED, PENDING)] == [other.id]
         _say(f"request {asked.id} approved; {other.id} (another process) still pending")
+        settle(env_id, "the approval")
+        reached = _wait(lambda: deny() == "200", f"{ASKED} after the approval")
+        assert reached
+        _say(f"{ASKED} 200 after the approval (a public address)")
         # The sandbox drops the second chunk (answered at the gateway, not
         # through ABI): ABI's approval of it is a conflict, and closes it.
         writer.reject_draft(env_id, other.chunk_id, "answered outside ABI")
@@ -456,8 +483,86 @@ def test_live_no_sandbox_reaches_its_host_and_a_late_approval_closes_the_request
             f"request {other.id}: its chunk gone, an approval is a conflict and "
             f"closes it ({closed.reason}); no request pending"
         )
+
+        # -- 5. a public name of a private address -----------------------------
+        from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+            PUBLIC_ADDRESSES,
+        )
+
+        bridge = _private_address()
+        name = f"{bridge.replace('.', '-')}.nip.io"
+        asked_name = f"asked-{name}"  # nip.io resolves it to the same address
+        saved, asked_for = Listener(bridge), Listener(bridge)
+        inner.extend((saved, asked_for))
+
+        def to(host: str, port: int) -> str:
+            return run(
+                env_id,
+                'curl -s -o /dev/null -w "%{http_code}" --max-time 10 '
+                f'http://{host}:{port}/; echo " exit=$?"',
+            )
+
+        first = to(asked_name, asked_for.port)
+        request = _wait(
+            lambda: next(iter(requests_for(asked_name, PENDING)), None),
+            f"an access request for {asked_name}",
+        )
+        with call(ws_admin):
+            assert (
+                service.answer_access(session_id, request.id, approve=True).state
+                == APPROVED
+            )
+        settle(env_id, "the private name approved")
+        second = to(asked_name, asked_for.port)
+        _say(f"{asked_name}:{asked_for.port} asked for: {first}; approved: {second}")
+        with call(ws_admin):
+            current = service.get_sandbox_policy()
+            service.update_sandbox_policy(
+                SandboxPolicyDocument(
+                    container="",
+                    allowed=(
+                        AllowedHost(
+                            name,
+                            port=saved.port,
+                            binaries=("/usr/bin/curl",),
+                            protocol="tcp",
+                            access="full",
+                        ),
+                    ),
+                ),
+                if_version=current.version,
+            )
+        settle(env_id, "the private name saved")
+        _say(
+            f"{name}:{saved.port} saved by the workspace admin: {to(name, saved.port)}"
+        )
+        ws_name, sandbox_name = adapter.parse_environment(env_id)
+        written = adapter.client.rpc(
+            "GetSandboxPolicyStatus",
+            _openshell()[1].GetSandboxPolicyStatusRequest(
+                workspace_scope=adapter.client.selector(ws_name),
+                sandbox=sandbox_name,
+            ),
+        ).revision.policy  # the policy that the sandbox loaded last
+        for_name = [
+            e
+            for rule in written.network_policies.values()
+            for e in rule.endpoints
+            if e.host in (name, asked_name)
+        ]
+        assert {e.host for e in for_name} == {name, asked_name}
+        assert all(list(e.allowed_ips) == list(PUBLIC_ADDRESSES) for e in for_name)
+        time.sleep(1)
+        assert (saved.connections, asked_for.connections) == (0, 0)
+        assert listener.connections == 0
+        _say(
+            f"the rules for {name} reach public addresses only "
+            f"({len(PUBLIC_ADDRESSES)} CIDRs); its listeners got no connection"
+        )
     finally:
         listener.close()
+        for other_listener in inner:
+            other_listener.close()
         if env_id is not None:
             with call(owner):
                 ce.delete(workspace_id=env_id)

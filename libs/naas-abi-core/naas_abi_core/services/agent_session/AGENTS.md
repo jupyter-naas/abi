@@ -536,6 +536,19 @@ lets one of them through counts too (`*.openshell.internal`). A `blocked` or a
 entries, and the configured `egress` list is the operator's: neither is
 checked.
 
+**Public addresses only.** Any name can resolve to a private address (a
+DNS record that a person controls, such as `10-0-0-1.nip.io`), and OpenShell
+0.1.10 lets a name through to a private address when its rule names no
+addresses: no name list closes that. So each rule of an `allowed` entry or a
+grant is `public_only`: the OpenShell adapter writes it with `allowed_ips` =
+`PUBLIC_ADDRESSES` (IPv4 and IPv6 global unicast, without the private,
+shared, loopback, link-local, documentation, benchmarking, multicast, 6to4
+and reserved ranges of `NOT_PUBLIC`). The sandbox then connects only when the
+name resolves to a public address. An approval limits the chunk's own rule
+the same way before it approves it (see "Access requests"). The platform's
+rules (the configured `egress`) and ABI's own are the operator's: not
+limited.
+
 **The platform's blocks.** `PolicyBase.blocked`: the `blocked` patterns of
 the coding environment's configuration (the OpenShell adapter's `blocked`).
 Below every level: they remove the platform's rules and every level's
@@ -570,6 +583,7 @@ policy = base (the platform's rules and ABI's own)
        - each rule that a blocked entry of any level, or of the platform, blocks
        - each allowed entry and grant outside the non-empty boundary
        - each allowed entry and grant for the host that the sandbox runs on
+each rule of an allowed entry or a grant: public_only (public addresses only)
 ```
 
 - **A block wins**, except over ABI's own rules (`SOURCE_ABI`): the forge for
@@ -582,7 +596,8 @@ policy = base (the platform's rules and ABI's own)
   access from two levels is one rule.
 - **Deterministic.** The rules are sorted by name; `hash` is the sha256 of
   what the sandbox enforces (names, hosts, ports, binaries, protocols,
-  access). The same inputs give the same rules and the same hash.
+  access, `public_only`; format `abi-sandbox-policy/2`: a sandbox written
+  before the limit gets a new hash, and the reconcile writes it again). The same inputs give the same rules and the same hash.
 - **Case.** A host name has no case: the composer matches each rule's host
   in lower case, so a block or a boundary also matches a configured egress
   host such as `API.Example.com`. The written rule keeps the host as
@@ -868,8 +883,16 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
 rule, and the floor checks one host, one port and one binary. So the floor
 refuses a chunk whose rule names more than one endpoint, more than one port
 (`port` and `ports` together), more than one binary, another binary than
-the one that tried, or addresses (`allowed_ips`): `DraftChunk.too_wide`
-gives the reason (`OpenShellSandboxPolicyWriter.too_wide`). The sandbox's
+the one that tried, or addresses (`allowed_ips`, other than the public
+addresses alone): `DraftChunk.too_wide` gives the reason
+(`OpenShellSandboxPolicyWriter.too_wide`). Before `ApproveDraftChunk`, the
+OpenShell writer limits the chunk's rule to the public addresses
+(`EditDraftChunk`, `allowed_ips` = `PUBLIC_ADDRESSES`), reads its new review
+token, and checks that it still asks for the same connection; a chunk whose
+review token moved since the read (its proposal changed) is
+`DraftNotPending`. So the rule that an approval adds is as limited as the
+composed one, also at workspace or project scope, where no composed write
+comes after it. The sandbox's
 own chunks (one denied connection each) have one endpoint, one port and one
 binary: the live check on OpenShell 0.1.10 confirms it. A rule that the
 agent in the sandbox proposes through the gateway's policy advisor
@@ -2026,7 +2049,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   and detached (what an agent's stop does) and a retry; another process
   makes its own request for the same host (one approval leaves it pending);
   when the sandbox no longer holds a chunk, ABI's approval is a conflict and
-  closes the request. What it showed of OpenShell 0.1.10:
+  closes the request. Then a public name of a private address of the host
+  (`<a-b-c-d>.nip.io`, a listener on Docker's bridge or the VPC address): an
+  approved request for it and a workspace's entry for it are written with
+  the public addresses only, and its listeners get no connection; an
+  approved public host still connects. What it showed of OpenShell 0.1.10:
   - With ABI's forge on `host.openshell.internal` (a development host), the
     sandbox resolves the name, and a rule for another port would open the
     host's 127.0.0.1 to it: the gap that `HOST_NAMES` closes. A denied
@@ -2034,6 +2061,10 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   - A pending chunk keeps its id when the policy changes or a provider comes
     and goes; only its `review_token` changes (an approval reads it again).
   - Each process makes its own chunk for the same host and port.
+  - A rule with no `allowed_ips` lets a public name through to a private
+    address (`Policy DNS mapped ... resolved=172.x`, `NET:OPEN ALLOWED`); with
+    the public addresses as `allowed_ips`, the sandbox refuses the name
+    (curl exit 6). `EditDraftChunk` and `UpdateConfig` take the 161 CIDRs.
 
 - `AgentSessionService_test.py`: each event kind, permission and question
   answers, cancel with an open permission (answered `cancelled`), close, a

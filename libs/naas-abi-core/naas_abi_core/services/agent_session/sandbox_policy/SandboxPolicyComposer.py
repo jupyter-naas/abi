@@ -12,7 +12,9 @@
              them)
 
 A block wins over everything except ABI's own rules (``SOURCE_ABI``: its MCP
-endpoint and the forge for git). The rules are named and sorted by name, and
+endpoint and the forge for git). Each rule of an allowed entry or a grant is
+``public_only``: the sandbox reaches it only at a public address (see
+``PUBLIC_ADDRESSES``); the base's rules are not limited. The rules are named and sorted by name, and
 the same inputs give the same rules and the same hash. With no document and
 no grant, the rules are the base's: the policy a sandbox got before sandbox
 policies existed.
@@ -43,7 +45,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 )
 
 # The format of the hash: a change of what it covers changes it.
-HASH_FORMAT = "abi-sandbox-policy/1"
+HASH_FORMAT = "abi-sandbox-policy/2"
 BLOCKED = "blocked"
 OUTSIDE_BOUNDARY = "outside_boundary"
 HOST = "host"
@@ -89,14 +91,15 @@ def rule_of(
         access=entry.access,
         source=source,
         note=entry.note,
+        public_only=True,
     )
 
 
 def policy_hash(rules: Iterable[PolicyRule]) -> str:
     """The hash of what a policy enforces: its rules' names, hosts, ports,
-    binaries, protocols and access, in name order."""
+    binaries, protocols, access and public-only limit, in name order."""
     body = [
-        [r.name, r.host, r.port, list(r.binaries), r.protocol, r.access]
+        [r.name, r.host, r.port, list(r.binaries), r.protocol, r.access, r.public_only]
         for r in sorted(rules, key=lambda r: r.name)
     ]
     text = json.dumps([HASH_FORMAT, body], separators=(",", ":"))

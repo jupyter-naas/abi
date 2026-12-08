@@ -387,3 +387,49 @@ def test_a_platform_block_removes_every_rule_but_abi_own():
         ("x.test", 8080): (BLOCKED, "Blocked by the platform (x.test:8080)"),
         ("a.example.org", 443): (BLOCKED, "Blocked by the platform (*.example.org)"),
     }
+
+
+# -- public addresses only ------------------------------------------------------------
+
+
+def test_the_rules_of_entries_and_grants_are_public_only():
+    """Any name may resolve to a private address: each rule of a person (an
+    entry at any level, a grant) is limited to the public addresses; the
+    operator's rules (the platform's egress, ABI's own) are not."""
+    policy = compose(
+        BASE,
+        [
+            doc(ORG, allowed=(AllowedHost("org.example.com"),)),
+            doc(
+                WS,
+                allowed=(
+                    AllowedHost(
+                        "10-0-0-1.nip.io", port=5432, protocol="tcp", access="full"
+                    ),
+                ),
+            ),
+            doc(PROJECT, allowed=(AllowedHost("project.example.com"),)),
+        ],
+        grants=[AllowedHost("granted.example.com", binaries=("/usr/bin/curl",))],
+    )
+    limited = {r.host: r.public_only for r in policy.rules}
+    assert limited == {
+        "pypi.org": False,
+        "api.example.org": False,
+        "forge.example.org": False,
+        "org.example.com": True,
+        "10-0-0-1.nip.io": True,
+        "project.example.com": True,
+        "granted.example.com": True,
+    }
+
+
+def test_the_hash_covers_the_public_only_limit():
+    """A sandbox whose rules lacked the limit gets a new hash, so the
+    reconcile writes its policy again."""
+    (rule,) = compose(
+        PolicyBase(), [doc(WS, allowed=(AllowedHost("a.example.com"),))]
+    ).rules
+    assert rule.public_only
+    unlimited = PolicyRule(**{**rule.__dict__, "public_only": False})
+    assert policy_hash([rule]) != policy_hash([unlimited])

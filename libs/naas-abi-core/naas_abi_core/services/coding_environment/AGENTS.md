@@ -209,7 +209,9 @@ coding_environment_adapter:
   `abi_egress_<i>`, which a block removes; the forge `abi_git` and the MCP
   endpoint `abi_mcp` as ABI's own, which no block removes; the `blocked`
   list as the platform's blocks, checked at start as a `blocked` entry of a
-  sandbox policy), and
+  sandbox policy; a `public_only` rule, of an entry or a grant, is written
+  with `allowed_ips` = `PUBLIC_ADDRESSES`, so its host never reaches a private
+  address), and
   `composed_policy(placement)` asks the bound `SandboxPolicySource`
   (`use_sandbox_policy`). With no source, or no document, the policy is the
   one of earlier versions. The fixed part (filesystem, Landlock, process) is
