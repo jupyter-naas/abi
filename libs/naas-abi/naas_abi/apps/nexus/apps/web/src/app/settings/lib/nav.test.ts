@@ -62,12 +62,14 @@ describe('platformSettingsGroups', () => {
       ['Users', '/settings/users'],
       ['Groups', '/settings/access/groups'],
     ]);
-    // Features, Services and Modules open an organization's, picked atop each page.
+    // Features, Services, Modules, Datasets and Vectors open an organization's, picked atop each page.
     expect(items('Access')).toEqual([
       ['Policies', '/settings/access/policies'],
       ['Features', '/settings/access/features'],
       ['Core Services', '/settings/access/core-services'],
       ['Modules', '/settings/access/modules'],
+      ['Datasets', '/settings/access/datasets'],
+      ['Vectors', '/settings/access/vectors'],
       ['Service accounts', '/settings/access/service-accounts'],
       ['Module approvals', '/settings/access/approvals'],
       ['Simulator', '/settings/access/simulator'],
@@ -156,7 +158,7 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    expect(ids(platformAdmin)).toHaveLength(44);
+    expect(ids(platformAdmin)).toHaveLength(46);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -180,6 +182,8 @@ describe('what the caller sees', () => {
       'access-features',
       'access-core-services',
       'access-modules',
+      'access-datasets',
+      'access-vectors',
       'access-audit',
     ]);
     expect(ids(systemReader)).not.toContain('users');
@@ -191,7 +195,7 @@ describe('what the caller sees', () => {
     const groups = visiblePlatformSettingsGroups(systemReader);
     expect(groups.map((group) => group.label)).toEqual(GROUPS);
     expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations']);
-    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
+    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules', 'Datasets', 'Vectors', 'Audit']);
   });
 
   it('shows Users to whoever IAM lets list the users, and nothing else to them', () => {

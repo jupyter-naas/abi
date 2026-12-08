@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
 import '@/components/access/offer/offer.css';
 import { ownerHref } from '@/components/access/policies/policy-owners';
@@ -20,7 +20,7 @@ import {
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
-import { isOrgTarget } from '@/lib/access-model/target';
+import { isNewOrganizationsTarget, isOrgOfferTarget } from '@/lib/access-model/target';
 import { createDatasetsOfferApi, type DatasetsOfferApi } from './datasets-api';
 import {
   DATASET_COLUMNS,
@@ -60,11 +60,14 @@ export function DatasetsOffer({
   target,
   policyId = null,
   api = DEFAULT_API,
+  pickerPrefix,
 }: {
   target: string;
   /** The policy picked in the Settings column (`?policy=`); "<W> access" when null. */
   policyId?: string | null;
   api?: DatasetsOfferApi;
+  /** Platform settings › Access: the Organization picker (an organization, or New organizations). */
+  pickerPrefix?: ReactNode;
 }) {
   const [state, setState] = useState<DatasetsState | null>(null);
   const [error, setError] = useState('');
@@ -88,7 +91,8 @@ export function DatasetsOffer({
     void load();
   }, [load]);
 
-  const org = isOrgTarget(target);
+  const org = isOrgOfferTarget(target);
+  const newOrganizations = isNewOrganizationsTarget(target);
   const rows = useMemo(() => state?.rows ?? [], [state]);
   const table = useSettingsTable({
     rows,
@@ -169,7 +173,13 @@ export function DatasetsOffer({
         badge={state ? `${rows.length} namespace${rows.length === 1 ? '' : 's'}` : undefined}
         description={
           <>
-            The datasets {org ? 'the workspaces of this organization may use' : 'this workspace uses'}, by namespace
+            The datasets{' '}
+            {newOrganizations
+              ? 'a new organization starts offering its workspaces (a copy, made once)'
+              : org
+                ? 'the workspaces of this organization may use'
+                : 'this workspace uses'}
+            , by namespace
             {accessHref && access ? (
               <>
                 {' '}
@@ -185,6 +195,13 @@ export function DatasetsOffer({
           </>
         }
       />
+
+      {/* The Organization picker of Platform settings › Access, under the page's words, at its left. */}
+      {pickerPrefix ? (
+        <div className="-mt-3 flex flex-wrap items-center justify-start gap-4" data-policy-picker="">
+          {pickerPrefix}
+        </div>
+      ) : null}
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>

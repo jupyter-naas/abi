@@ -1,11 +1,11 @@
 'use client';
 
 /**
- * Platform settings › Access › Features, Services and Modules: an organization's own page (on its
+ * Platform settings › Access › Features, Services, Modules, Datasets and Vectors: an organization's own page (on its
  * "<O> access", `org:<id>`), the organization picked before its Policy dropdown, in the same row
  * and style (`?org=`, the first one the caller opens by default). Features lists the platform first
  * (`platform`): "Platform access", what it offers every organization, the base the organizations'
- * offers stay within. Features and Modules also list New organizations (`new-organizations`): "Default
+ * offers stay within. All but Services also list New organizations (`new-organizations`): "Default
  * organization access", the offer a new organization copies, once, when it is made.
  */
 import { Suspense, type ReactNode } from 'react';
@@ -101,7 +101,8 @@ export function OrganizationOffer({
   render: OrganizationPage;
   /** "Platform" first in the picker: what the platform offers every organization (Features). */
   platform?: boolean;
-  /** "New organizations" in the picker: the offer a new organization copies (Features, Modules). */
+  /** "New organizations" in the picker: the offer a new organization copies (Features, Modules,
+   *  Datasets, Vectors). */
   newOrganizations?: boolean;
 }) {
   return (
