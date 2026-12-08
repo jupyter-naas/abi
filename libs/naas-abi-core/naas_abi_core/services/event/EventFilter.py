@@ -9,10 +9,12 @@ and whose values are one of:
   ``{"in": [...]}``, ``{"exists": False}``, ``{"ne": "x"}``
 
 Multiple keys are AND-joined. The whole thing is a small declarative
-subset of EventBridge's content-filter language, with three keys of its own:
+subset of EventBridge's content-filter language, with keys of its own:
 
 - ``"$or": [filter, ...]``: any of the filters (each one a whole filter, its
   keys AND-joined); an empty list matches nothing, an empty filter everything;
+- ``"$and": [filter, ...]``: all of them, for filters whose keys would clash
+  in one dict (two ``$or``); an empty list matches everything;
 - ``"$not": filter``: what the filter does not match, an event without the key
   included (a missing value never matches, so its negation does);
 - ``"$type"``: the event's type IRI (the stored column, not the payload), with
@@ -57,15 +59,17 @@ def _extractor(column: str, key: str) -> str:
 
 
 OR = "$or"
+AND = "$and"
 NOT = "$not"
 TYPE = "$type"
 _TYPE_OPS = {"eq", "ne", "in", "prefix", "suffix", "contains"}
 
 
-def branches(value: Any) -> list[dict[str, Any]]:
-    """The filters of an ``$or``; raises ``FilterError`` unless a list of dicts."""
+def branches(value: Any, key: str = OR) -> list[dict[str, Any]]:
+    """The filters of an ``$or`` or ``$and``; raises ``FilterError`` unless a list
+    of dicts."""
     if not isinstance(value, list) or not all(isinstance(b, dict) for b in value):
-        raise FilterError(f"{OR} takes a list of filters, not {value!r}")
+        raise FilterError(f"{key} takes a list of filters, not {value!r}")
     return value
 
 
@@ -121,6 +125,12 @@ def _where(filter: dict[str, Any], column: str, type_column: str) -> tuple[str, 
                 parts.append(f"({sql})")
                 params.extend(branch_params)
             clauses.append("(" + " OR ".join(parts) + ")" if parts else "0 = 1")
+            continue
+        if key == AND:
+            for branch in branches(value, AND):
+                sql, branch_params = _where(branch, column, type_column)
+                clauses.append(f"({sql})")
+                params.extend(branch_params)
             continue
         if key == NOT:
             sql, inner = _where(negated(value), column, type_column)
@@ -262,6 +272,9 @@ def matches(data: dict, filter: dict[str, Any], event_type: str | None = None) -
     for key, expected in filter.items():
         if key == OR:
             if not any(matches(data, b, event_type) for b in branches(expected)):
+                return False
+        elif key == AND:
+            if not all(matches(data, b, event_type) for b in branches(expected, AND)):
                 return False
         elif key == NOT:
             if matches(data, negated(expected), event_type):

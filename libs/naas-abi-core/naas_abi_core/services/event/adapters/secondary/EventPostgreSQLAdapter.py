@@ -35,6 +35,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from naas_abi_core.services.event.EventFilter import (
+    AND,
     NOT,
     OR,
     TYPE,
@@ -97,7 +98,7 @@ def build_where(
 ) -> tuple[str, list]:
     """An EventBridge-style filter as a PostgreSQL WHERE fragment over ``column``
     (JSONB), with the semantics of ``EventFilter.build_where`` for SQLite: values
-    compare as extracted text, ranges numerically; ``$or``, ``$not`` and ``$type``
+    compare as extracted text, ranges numerically; ``$or``, ``$and``, ``$not`` and ``$type``
     (over ``type_column``) as there."""
     if not filter:
         return "", []
@@ -117,6 +118,12 @@ def _where(filter: dict[str, Any], column: str, type_column: str) -> tuple[str, 
                 parts.append(f"({sql})")
                 params.extend(branch_params)
             clauses.append("(" + " OR ".join(parts) + ")" if parts else "FALSE")
+            continue
+        if key == AND:
+            for branch in branches(value, AND):
+                sql, branch_params = _where(branch, column, type_column)
+                clauses.append(f"({sql})")
+                params.extend(branch_params)
             continue
         if key == NOT:
             sql, inner = _where(negated(value), column, type_column)

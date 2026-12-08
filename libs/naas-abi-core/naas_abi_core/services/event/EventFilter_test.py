@@ -28,6 +28,13 @@ FILTERS = [
         ]
     },
     {"$or": []},
+    {
+        "$and": [
+            {"$or": [{"user_id": "u1"}, {"n": {"gte": 3, "lte": 3}}]},
+            {"$or": [{"n": {"exists": True}}, {"actor_user_id": "u2"}]},
+        ]
+    },
+    {"$and": []},
     {"$or": [{}, {"user_id": "u2"}]},
     {"$not": {"user_id": "u1"}},
     {"$not": {"n": {"gte": 5}}},

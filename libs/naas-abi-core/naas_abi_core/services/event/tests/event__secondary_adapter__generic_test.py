@@ -477,6 +477,17 @@ class EventStorageContract(EventSecondaryAdapterContract):
             "urn:x5",
         ]
 
+    def test_and_matches_all_of_its_filters_even_two_ors(self, adapter):
+        self._acts(adapter)
+        both = {
+            "$and": [
+                {"$or": [{"user_id": "u1"}, {"actor_user_id": "u1"}]},
+                {"$or": [{"actor_user_id": {"exists": False}}, {"actor_user_id": "u2"}]},
+            ]
+        }
+        assert self._ids(adapter, both) == ["urn:x1", "urn:x2"]
+        assert len(self._ids(adapter, {"$and": []})) == 6
+
     def test_type_filters_on_the_events_type(self, adapter):
         self._acts(adapter)
         ns = self._NS
@@ -511,6 +522,7 @@ class EventStorageContract(EventSecondaryAdapterContract):
         [
             {"$or": "x"},
             {"$or": ["x"]},
+            {"$and": {"user_id": "u1"}},
             {"$not": ["x"]},
             {"$type": {"gte": 1}},
             {"$type": {"exists": True}},
