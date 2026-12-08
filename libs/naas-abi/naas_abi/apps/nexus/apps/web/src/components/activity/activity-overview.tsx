@@ -1,10 +1,12 @@
 'use client';
 
 /**
- * The Overview tab, as Orchestrations': the frame bar (type, 1–48 h, ‹ Now ›), the frame's
- * figures, its timeline by service, then "Last events | Most active actors".
+ * The Overview tab, as Orchestrations': the frame bar (type, 1–48 h, ‹ Now ›, Live / Paused),
+ * the frame's figures, its timeline by service, then "Last events | Most active actors". Live,
+ * a frame that ends now moves forward: the events stored from then on are counted in as they
+ * arrive (`activity-live`), and the frame slides with the clock; nothing is read again.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Shapes, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -17,7 +19,9 @@ import { absoluteTime } from '@/app/settings/system/data/data-model';
 import type { Failure } from '@/app/settings/system/data/data-api';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import type { ActivityApi } from './activity-api';
-import { withFacet } from './activity-facets';
+import { noFacets, withFacet } from './activity-facets';
+import { addToSummary, mergeLive, newestSeq, slideSummary, type LiveStream } from './activity-live';
+import { LiveToggle, useLiveEvents } from './activity-live-ui';
 import {
   FRAME_WINDOWS,
   eventActor,
@@ -87,6 +91,7 @@ export function FrameBar({
   onWindow,
   offset,
   onOffset,
+  live,
 }: {
   types: EventTypeRow[];
   type: string;
@@ -95,6 +100,8 @@ export function FrameBar({
   onWindow: (window: FrameWindow) => void;
   offset: number;
   onOffset: (offset: number) => void;
+  /** Live / Paused, for a frame that ends now. */
+  live?: ReactNode;
 }) {
   return (
     <div className="activity-frame-bar" role="toolbar" aria-label="Activity frame">
@@ -112,6 +119,7 @@ export function FrameBar({
         ))}
       </Select>
       <FrameControls window={window} onWindow={onWindow} offset={offset} onOffset={onOffset} />
+      {live}
     </div>
   );
 }
@@ -270,6 +278,10 @@ export function ActivityOverview({
   onLocation,
   onOpenEvent,
   onOpenActor,
+  live,
+  paused,
+  onPaused,
+  onRetry,
 }: {
   api: ActivityApi;
   location: ActivityLocation;
@@ -279,12 +291,38 @@ export function ActivityOverview({
   onLocation: (patch: Partial<ActivityLocation>) => void;
   onOpenEvent: (event: PlatformEvent) => void;
   onOpenActor: (actor: string) => void;
+  live: LiveStream;
+  paused: boolean;
+  onPaused: (paused: boolean) => void;
+  onRetry: () => void;
 }) {
   const [summary, setSummary] = useState<EventSummary | null>(null);
   const [last, setLast] = useState<PlatformEvent[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const { window, offset } = location;
   const type = locationType(location);
+  // Live only for a frame that ends now.
+  const liveOn = !paused && offset === 0;
+
+  const onEvents = useCallback((events: PlatformEvent[]) => {
+    setSummary((current) => (current ? addToSummary(current, events) : current));
+    setLast((current) => mergeLive(current ?? [], events, LAST_EVENTS));
+  }, []);
+  const liveState = useLiveEvents({
+    stream: live,
+    enabled: liveOn && summary !== null && last !== null,
+    query: { facets: withFacet(noFacets(), 'type', type ? [type] : []) },
+    queryKey: `${type}|${window}|${nonce}`,
+    afterSeq: newestSeq(last ?? []),
+    onEvents,
+  });
+
+  // Live, the frame follows the clock even when nothing happens.
+  useEffect(() => {
+    if (!liveOn) return;
+    const timer = globalThis.setInterval(() => setSummary((current) => (current ? slideSummary(current, Date.now()) : current)), 30_000);
+    return () => globalThis.clearInterval(timer);
+  }, [liveOn]);
 
   useEffect(() => {
     let live = true;
@@ -316,6 +354,7 @@ export function ActivityOverview({
         onWindow={(next) => onLocation({ window: next, offset: 0 })}
         offset={offset}
         onOffset={(next) => onLocation({ offset: next })}
+        live={offset === 0 ? <LiveToggle live={liveState} paused={paused} onPaused={onPaused} onRetry={onRetry} /> : null}
       />
       {failure ? (
         <Notice tone="error">The event log cannot be read: {failure.reason}</Notice>

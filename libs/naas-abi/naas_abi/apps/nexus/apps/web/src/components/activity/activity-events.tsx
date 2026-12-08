@@ -5,7 +5,9 @@
  * filter, sort and grouping), newest first. Its filters (type, service, actor, workspace) and
  * its search are applied by the server, over the whole log, and kept in the URL; their choices
  * come from the frame's summary and the event types, not from the events loaded. Its sort and
- * grouping order the events loaded; older pages on demand. A row opens the inspector.
+ * grouping order the events loaded; older pages on demand. Live, the events stored from then on
+ * that pass the filters arrive on top (`activity-live`); Paused, they wait. A row opens the
+ * inspector.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, List, ScrollText, Table2 } from 'lucide-react';
@@ -42,6 +44,8 @@ import {
   hasFacets,
   type EventFacets,
 } from './activity-facets';
+import { mergeLive, newestSeq, type LiveStream } from './activity-live';
+import { LiveToggle, useLiveEvents } from './activity-live-ui';
 import type { ActivityScope, EventSummary, EventTypeRow } from './activity-types';
 
 /** The lowest seq of the rows held: the next page is older than it. */
@@ -88,6 +92,10 @@ export function ActivityEvents({
   onSearch,
   onOpen,
   onRows,
+  live,
+  paused,
+  onPaused,
+  onRetry,
 }: {
   api: ActivityApi;
   scope: ActivityScope;
@@ -104,6 +112,10 @@ export function ActivityEvents({
   onOpen: (event: PlatformEvent) => void;
   /** The rows held, for the inspector (its graph draws them). */
   onRows: (rows: PlatformEvent[]) => void;
+  live: LiveStream;
+  paused: boolean;
+  onPaused: (paused: boolean) => void;
+  onRetry: () => void;
 }) {
   const views = useDatabaseViews(scope, EVENT_VIEWS);
   const view = views.activeView;
@@ -215,6 +227,16 @@ export function ActivityEvents({
     setMore(read.data.length >= EVENTS_PAGE);
   }, [api, rows, facets, q]);
 
+  const onLive = useCallback((events: PlatformEvent[]) => setRows((current) => (current ? mergeLive(current, events) : current)), []);
+  const liveState = useLiveEvents({
+    stream: live,
+    enabled: !paused && rows !== null && failure === null,
+    query: { facets, q },
+    queryKey: `${urlKey}|${q}|${nonce}`,
+    afterSeq: newestSeq(rows ?? []),
+    onEvents: onLive,
+  });
+
   const records = useMemo(() => (rows ?? []).map(eventRecord), [rows]);
   const groups = useMemo(() => eventGroups(records, view), [records, view]);
   const serverFilters = useMemo<ServerFilters<EventKey>>(
@@ -237,6 +259,7 @@ export function ActivityEvents({
         defaultFilterProperty="actor"
         defaultGroupBy="service"
         serverFilters={serverFilters}
+        actions={<LiveToggle live={liveState} paused={paused} onPaused={onPaused} onRetry={onRetry} />}
         iconOnly
         singleRow
         flush

@@ -31,6 +31,7 @@ import { useAuthStore } from '@/stores/auth';
 import { createActivityApi, type ActivityApi } from './activity-api';
 import { ActivityEvents } from './activity-events';
 import { noFacets, withFacet, type EventFacets } from './activity-facets';
+import { streamEvents } from './activity-live';
 import {
   ACTIVITY_TABS,
   activityLocation,
@@ -102,6 +103,10 @@ function ActivityDashboardBody({
   const [typesFailure, setTypesFailure] = useState<Failure | null>(null);
   const [rows, setRows] = useState<PlatformEvent[]>([]);
   const [opened, setOpened] = useState<PlatformEvent | null>(null);
+  // Live / Paused: whether the events stored from now on arrive (both tabs).
+  const [paused, setPaused] = useState(false);
+  const live = api.live ?? streamEvents;
+  const refresh = useCallback(() => setRefreshed((n) => n + 1), []);
 
   const go = useCallback(
     (patch: Partial<ActivityLocation>) => {
@@ -189,7 +194,7 @@ function ActivityDashboardBody({
           badge={types && !typesFailure ? typesBadge(types.length) : undefined}
           description={meta?.description}
           actions={
-            <Button variant="secondary" size="sm" onClick={() => setRefreshed((n) => n + 1)}>
+            <Button variant="secondary" size="sm" onClick={refresh}>
               <RefreshCw size={14} aria-hidden="true" /> Refresh
             </Button>
           }
@@ -213,6 +218,10 @@ function ActivityDashboardBody({
                 nonce={nonce}
                 onLocation={go}
                 onOpenEvent={openEvent}
+                live={live}
+                paused={paused}
+                onPaused={setPaused}
+                onRetry={refresh}
                 onOpenActor={(actor) =>
                   go({ view: 'events', facets: withFacet(location.facets, 'actor', [actor]), event: null })
                 }
@@ -231,6 +240,10 @@ function ActivityDashboardBody({
                 onSearch={openSearch}
                 onOpen={openEvent}
                 onRows={setRows}
+                live={live}
+                paused={paused}
+                onPaused={setPaused}
+                onRetry={refresh}
               />
             ) : (
               <ActivityTypesDatabase
