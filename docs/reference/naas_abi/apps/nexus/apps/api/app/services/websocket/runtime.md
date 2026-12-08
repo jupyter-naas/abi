@@ -5,7 +5,6 @@ An in-process Socket.IO (ASGI) real-time service for NEXUS that:
 - Authenticates Socket.IO connections using a Bearer token
 - Tracks user presence per workspace (in-memory)
 - Broadcasts workspace-scoped collaboration events (typing, messages, cursor)
-- Supports a superadmin-only platform admin event stream room
 - Mounts Socket.IO onto an existing FastAPI app
 
 ## Public API
@@ -66,14 +65,6 @@ Registered via `@sio.event` (invoked by Socket.IO clients):
   - Requires the socket to have joined the workspace.
   - Emits `cursor_update` to the workspace room (excluding sender).
 
-- `join_admin_events(sid, data=None)`  
-  - Re-checks superadmin status from DB at join time (does not rely solely on cached flag).
-  - If superadmin, joins `ADMIN_EVENTS_ROOM` and returns `{"status":"joined","room":...}`.
-  - Otherwise returns `{"error":"superadmin required"}`.
-
-- `leave_admin_events(sid, data=None)`  
-  - Leaves `ADMIN_EVENTS_ROOM`, returns `{"status":"left","room":...}`.
-
 ## Configuration/Dependencies
 - **Settings**
   - `settings.websocket_path` (default fallback: `"/ws/socket.io"`) used to compute the mount prefix.
@@ -101,7 +92,7 @@ runtime.init_websocket(app)
 ```
 
 ### Event names (server expects/emits)
-- Client emits: `join_workspace`, `leave_workspace`, `typing_start`, `typing_stop`, `message_created`, `cursor_position`, `join_admin_events`, `leave_admin_events`
+- Client emits: `join_workspace`, `leave_workspace`, `typing_start`, `typing_stop`, `message_created`, `cursor_position`
 - Server emits: `user_joined`, `user_left`, `user_typing`, `new_message`, `cursor_update`
 
 ## Caveats

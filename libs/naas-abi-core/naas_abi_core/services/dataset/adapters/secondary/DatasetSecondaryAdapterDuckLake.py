@@ -10,7 +10,8 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -68,6 +69,15 @@ MAINTENANCE_CHANGES = (
 )
 
 _T = TypeVar("_T")
+# The dataset list is cached per (namespace or all, snapshot): at most this
+# many entries, all of the newest snapshot listed (``_store_listing``).
+LIST_CACHE_ENTRIES = 256
+# Parsed specs, by their comment text: a table whose comment did not change
+# keeps its spec from one snapshot to the next.
+SPEC_CACHE_ENTRIES = 4096
+# Statement kinds ``query`` runs without changing the catalog; any other kind
+# (DDL, DML, CALL, ...) makes the next ``list`` read the snapshot again.
+_READ_ONLY_STATEMENTS = ("SELECT", "EXPLAIN")
 # Files no snapshot needs any more are deleted once scheduled for this long, so
 # a read that started on a snapshot just expired can finish.
 CLEANUP_GRACE = timedelta(hours=1)
@@ -240,6 +250,17 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
     Pinned queries reuse a bounded cache of snapshot-specific connections,
     since SNAPSHOT_VERSION is fixed at ATTACH time. Each query validates that
     its snapshot still exists and uses an independent cursor.
+
+    ``list`` is cached per process (``_listing_snapshot``, ``_listed``): the
+    datasets at a snapshot never change, so the answer is kept per
+    ``(namespace or all, snapshot_id)``, and each spec is parsed once per
+    comment text. The current snapshot is read again at most every
+    ``list_cache_seconds`` (default 1 s; 0 reads it on every call), and at
+    once after a write through this adapter. A list therefore shows every
+    commit made through this adapter before the call, and another writer's
+    commit (another process, another adapter) at most ``list_cache_seconds``
+    plus one snapshot read after it. The IAM filter is the service's, on
+    every call.
     """
 
     def __init__(
@@ -260,7 +281,10 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
         s3_region: str = "",
         s3_url_style: str = "",
         s3_use_ssl: bool | None = None,
+        list_cache_seconds: float = 1.0,
     ) -> None:
+        if list_cache_seconds < 0:
+            raise ValueError("list_cache_seconds must be non-negative")
         if data_inlining_row_limit < 0:
             raise ValueError("data_inlining_row_limit must be non-negative")
         self._data_inlining_row_limit = data_inlining_row_limit
@@ -318,6 +342,21 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
         self._read_connection_lock = threading.Lock()
         self._snapshot_connections: OrderedDict[int, tuple[float, Any]] = OrderedDict()
         self._snapshot_connection_lock = threading.Lock()
+        # The dataset list cache (``list``). One lock guards all of it and is
+        # never held during a catalog read; a read in flight is shared by the
+        # callers that need it (``_single_flight``).
+        self._list_cache_seconds = list_cache_seconds
+        self._clock: Callable[[], float] = time.monotonic
+        self._listing_lock = threading.Lock()
+        self._listing_epoch = 0  # moved by every write (``_listing_changed``)
+        self._listing_snapshot_id: int | None = None
+        self._listing_snapshot_read_at = 0.0
+        self._snapshot_flights: dict[Hashable, Future[Any]] = {}
+        self._listing_flights: dict[Hashable, Future[Any]] = {}
+        self._listings: OrderedDict[tuple[str | None, int], tuple[DatasetInfo, ...]]
+        self._listings = OrderedDict()
+        self._listings_snapshot: int | None = None
+        self._specs: OrderedDict[str, DatasetSpec] = OrderedDict()
         self._prepare_local_paths()
 
     def create(self, spec: DatasetSpec) -> DatasetInfo:
@@ -375,32 +414,197 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
         return self._read(read)
 
     def list(self, *, namespace: str | None = None) -> list[DatasetInfo]:
-        def read(con: Any) -> list[DatasetInfo]:
-            # From the metadata catalog, as ``_read_spec``: ``duckdb_tables()``
-            # lists every table in the lake, seconds a call past a few hundred.
-            # A read on its own cursor (``_read``), outside any write transaction.
-            snapshot_id = self._current_snapshot(con)
-            metadata = self._ident(f"__ducklake_metadata_{CATALOG_ALIAS}")
-            sql = (
-                "SELECT s.schema_name, t.table_name, g.value "
-                f"FROM {metadata}.ducklake_table t "  # nosec B608
-                f"JOIN {metadata}.ducklake_schema s ON t.schema_id = s.schema_id "
-                f"JOIN {metadata}.ducklake_tag g ON g.object_id = t.table_id "
-                "AND g.key = 'comment' AND g.end_snapshot IS NULL "
-                "WHERE t.end_snapshot IS NULL AND s.end_snapshot IS NULL "
-                "AND g.value LIKE ?"
-            )
-            parameters: list[Any] = [SPEC_COMMENT_PREFIX + "%"]
-            if namespace is not None:
-                sql += " AND s.schema_name = ?"
-                parameters.append(namespace)
-            sql += " ORDER BY s.schema_name, t.table_name"
-            return [
-                self._to_info(self._spec_from_comment(comment), snapshot_id)
-                for _, _, comment in con.execute(sql, parameters).fetchall()
-            ]
+        """The datasets at the current snapshot, from the cache when it holds
+        that snapshot's list (class docstring: the staleness bound). A new
+        list each call, of frozen ``DatasetInfo``: a caller cannot change
+        what the next one gets."""
+        snapshot_id = self._listing_snapshot()
+        return builtins.list(self._listed(namespace, snapshot_id))
 
-        return self._read(read)
+    def _listing_snapshot(self) -> int:
+        """The snapshot ``list`` answers for: the one read less than
+        ``list_cache_seconds`` ago, else a new read. A read that a write
+        overlapped is used by its callers but not kept (``_listing_epoch``)."""
+
+        def cached() -> int | None:
+            if (
+                self._listing_snapshot_id is not None
+                and self._clock() - self._listing_snapshot_read_at
+                < self._list_cache_seconds
+            ):
+                return self._listing_snapshot_id
+            return None
+
+        def store(snapshot_id: int, epoch: int, started: float) -> None:
+            if epoch == self._listing_epoch:
+                self._listing_snapshot_id = snapshot_id
+                self._listing_snapshot_read_at = started
+
+        return self._single_flight(
+            self._snapshot_flights,
+            "current",
+            cached,
+            lambda: self._read(self._current_snapshot),
+            store,
+        )
+
+    def _listed(
+        self, namespace: str | None, snapshot_id: int
+    ) -> tuple[DatasetInfo, ...]:
+        key = (namespace, snapshot_id)
+
+        def cached() -> tuple[DatasetInfo, ...] | None:
+            listing = self._listings.get(key)
+            if listing is not None:
+                self._listings.move_to_end(key)
+            return listing
+
+        def store(listing: tuple[DatasetInfo, ...], epoch: int, started: float) -> None:
+            self._store_listing(key, listing)
+
+        return self._single_flight(
+            self._listing_flights,
+            key,
+            cached,
+            lambda: self._read(lambda con: self._list_at(con, namespace, snapshot_id)),
+            store,
+        )
+
+    def _store_listing(
+        self, key: tuple[str | None, int], listing: tuple[DatasetInfo, ...]
+    ) -> None:
+        """Keep ``listing`` unless a newer snapshot is listed already; a newer
+        snapshot retires the older lists. Under ``_listing_lock``."""
+        snapshot_id = key[1]
+        newest = self._listings_snapshot
+        if newest is not None and snapshot_id < newest:
+            return
+        if newest is None or snapshot_id > newest:
+            self._listings.clear()
+            self._listings_snapshot = snapshot_id
+        self._listings[key] = listing
+        self._listings.move_to_end(key)
+        while len(self._listings) > LIST_CACHE_ENTRIES:
+            self._listings.popitem(last=False)
+
+    def _single_flight(
+        self,
+        flights: dict[Hashable, Future[Any]],
+        key: Hashable,
+        cached: Callable[[], _T | None],
+        load: Callable[[], _T],
+        store: Callable[[_T, int, float], None],
+    ) -> _T:
+        """``cached()`` when it holds a value, else ``load()`` once for every
+        caller that asks for ``key`` while it runs, then ``store`` it with the
+        write epoch and the clock from before the load. The lock is held to
+        look and to store, never during ``load``."""
+        with self._listing_lock:
+            value = cached()
+            if value is not None:
+                return value
+            flight = flights.get(key)
+            leader = flight is None
+            if flight is None:
+                flight = flights[key] = Future()
+            epoch, started = self._listing_epoch, self._clock()
+        if not leader:
+            return flight.result()
+        try:
+            value = load()
+        except BaseException as exc:
+            with self._listing_lock:
+                if flights.get(key) is flight:
+                    del flights[key]
+            flight.set_exception(exc)
+            raise
+        with self._listing_lock:
+            if flights.get(key) is flight:
+                del flights[key]
+            store(value, epoch, started)
+        flight.set_result(value)
+        return value
+
+    def _listing_changed(self) -> None:
+        """A write through this adapter: the next ``list`` reads the snapshot
+        again, and a snapshot read already running is not kept."""
+        with self._listing_lock:
+            self._listing_epoch += 1
+            self._listing_snapshot_id = None
+            self._snapshot_flights.clear()
+
+    def _list_at(
+        self, con: Any, namespace: str | None, snapshot_id: int
+    ) -> tuple[DatasetInfo, ...]:
+        """The datasets at ``snapshot_id``, from the metadata catalog.
+
+        Not ``duckdb_tables()``, which lists every table in the lake, seconds
+        a call past a few hundred. Each row is bounded by the snapshot, as
+        DuckLake reads one (valid from ``begin_snapshot``, until
+        ``end_snapshot``): a commit landing after the snapshot was read does
+        not show, so the list is exactly that snapshot's and may be cached
+        under it. A read on its own cursor (``_read``), outside any write
+        transaction.
+        """
+        metadata = self._ident(f"__ducklake_metadata_{CATALOG_ALIAS}")
+
+        def live(alias: str) -> str:
+            return (
+                f"{alias}.begin_snapshot <= $snapshot AND "
+                f"({alias}.end_snapshot IS NULL OR {alias}.end_snapshot > $snapshot)"
+            )
+
+        sql = (
+            "SELECT s.schema_name, t.table_name, g.value "
+            f"FROM {metadata}.ducklake_table t "  # nosec B608
+            f"JOIN {metadata}.ducklake_schema s ON t.schema_id = s.schema_id "
+            f"AND {live('s')} "
+            f"JOIN {metadata}.ducklake_tag g ON g.object_id = t.table_id "
+            f"AND g.key = 'comment' AND {live('g')} "
+            f"WHERE {live('t')} AND g.value LIKE $prefix"
+        )
+        parameters: dict[str, Any] = {
+            "snapshot": snapshot_id,
+            "prefix": SPEC_COMMENT_PREFIX + "%",
+        }
+        if namespace is not None:
+            sql += " AND s.schema_name = $namespace"
+            parameters["namespace"] = namespace
+        sql += " ORDER BY s.schema_name, t.table_name"
+        comments = [
+            comment for _, _, comment in con.execute(sql, parameters).fetchall()
+        ]
+        return tuple(
+            self._to_info(spec, snapshot_id) for spec in self._parsed_specs(comments)
+        )
+
+    def _parsed_specs(self, comments: builtins.list[str]) -> builtins.list[DatasetSpec]:
+        """The spec of each comment, parsed once per distinct text (bounded
+        by ``SPEC_CACHE_ENTRIES``). Parsing runs outside the lock."""
+        with self._listing_lock:
+            known = {
+                comment: self._specs[comment]
+                for comment in comments
+                if comment in self._specs
+            }
+            for comment in known:
+                self._specs.move_to_end(comment)
+        parsed = {
+            comment: self._spec_from_comment(comment)
+            for comment in dict.fromkeys(comments)
+            if comment not in known
+        }
+        if parsed:
+            with self._listing_lock:
+                for comment, spec in parsed.items():
+                    self._specs[comment] = spec
+                    self._specs.move_to_end(comment)
+                while len(self._specs) > SPEC_CACHE_ENTRIES:
+                    self._specs.popitem(last=False)
+        return [
+            known[comment] if comment in known else parsed[comment]
+            for comment in comments
+        ]
 
     def write(
         self,
@@ -596,7 +800,10 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
         timeout_seconds: float | None = None,  # in process: runs to completion
     ) -> QueryResult:
         if snapshot_id is None:
-            return self._read(lambda con: self._run_query(con, sql, namespace))
+            try:
+                return self._read(lambda con: self._run_query(con, sql, namespace))
+            finally:
+                self._after_sql(sql)
 
         with self._catalog_lock.shared():
             if not self._snapshot_exists(snapshot_id):
@@ -677,8 +884,12 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
         them. Like ``query``, this never replays the SQL. The file goes when
         the block exits."""
         with tempfile.TemporaryFile(prefix="abi-dataset-query-") as spool:
-            with self._catalog_lock.shared():
-                columns = self._spool_query(spool, sql, namespace, snapshot_id)
+            try:
+                with self._catalog_lock.shared():
+                    columns = self._spool_query(spool, sql, namespace, snapshot_id)
+            finally:
+                if snapshot_id is None:
+                    self._after_sql(sql)
             spool.seek(0)
             yield RowStream(columns=columns, rows=self._spooled(spool, columns))
 
@@ -1141,8 +1352,31 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
         return True
 
     def _write_transaction(self, operation: Callable[[Any], _T]) -> tuple[_T, int]:
-        with self._catalog_lock.exclusive():
-            return self._retry_write_transaction(operation)
+        """Every write of this adapter (create, write, write_stream, drop,
+        flush, compact, clean_up) runs here: the next ``list`` reads the
+        snapshot again, whether the commit succeeded or not."""
+        try:
+            with self._catalog_lock.exclusive():
+                return self._retry_write_transaction(operation)
+        finally:
+            self._listing_changed()
+
+    def _after_sql(self, sql: str) -> None:
+        """``query`` runs any SQL it is given (the engine's maintenance:
+        ``QueryUnchecked``): after one that may have changed the catalog, the
+        next ``list`` reads the snapshot again. A ``SELECT`` that writes (a
+        DuckLake maintenance table function) is seen within the bound, as
+        another writer's commit."""
+        import duckdb
+
+        try:
+            kinds = [
+                statement.type.name for statement in duckdb.extract_statements(sql)
+            ]
+        except duckdb.Error:
+            kinds = []  # unparsable: assume the worst
+        if not kinds or any(kind not in _READ_ONLY_STATEMENTS for kind in kinds):
+            self._listing_changed()
 
     def _retry_write_transaction(
         self, operation: Callable[[Any], _T]
@@ -1210,11 +1444,10 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
         ).fetchall()
         return self._spec_from_row(rows[0] if rows else None, namespace, name)
 
-    @staticmethod
-    def _spec_from_row(row: Any, namespace: str, name: str) -> DatasetSpec:
+    def _spec_from_row(self, row: Any, namespace: str, name: str) -> DatasetSpec:
         if row is None or not str(row[0] or "").startswith(SPEC_COMMENT_PREFIX):
             raise DatasetNotFoundError(name, namespace)
-        return DatasetSecondaryAdapterDuckLake._spec_from_comment(row[0])
+        return self._parsed_specs([row[0]])[0]
 
     @staticmethod
     def _spec_from_comment(comment: str) -> DatasetSpec:

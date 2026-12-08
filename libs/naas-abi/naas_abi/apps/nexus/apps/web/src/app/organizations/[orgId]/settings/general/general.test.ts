@@ -109,6 +109,17 @@ describe('Organization › General is laid out as Workspace › General', () => 
     expect(head.querySelector('a[href="/organizations/acme/settings/branding"]')).not.toBeNull();
   });
 
+  it('shows the slug next to the name, read-only, and no Organization ID field', async () => {
+    await open();
+    const slug = mounted!.host.querySelector<HTMLInputElement>('#org-slug')!;
+    expect(slug.value).toBe('acme-group');
+    expect(slug.disabled).toBe(true);
+    // Name and Slug share the first row.
+    expect(slug.closest('.org-settings-general-grid')?.querySelector('#org-name')).not.toBeNull();
+    expect(mounted!.host.querySelector('#org-id')).toBeNull();
+    expect(mounted!.host.textContent).not.toContain('Organization ID');
+  });
+
   it('shows the logo when the organization has one', async () => {
     organization = { ...organization, logo_url: '/uploads/acme.png' };
     await open();

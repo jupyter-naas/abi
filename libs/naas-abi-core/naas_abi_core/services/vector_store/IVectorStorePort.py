@@ -101,19 +101,24 @@ class EmbeddingModelLockedError(Exception):
 
 
 def must_write_embedding_model(
-    collection_name: str, current: str | None, wanted: str | None, size: int
+    collection_name: str,
+    current: str | None,
+    wanted: str | None,
+    size: int,
+    correct: bool = False,
 ) -> bool:
     """The rule of ``set_collection_embedding_model``, for the adapters: False when
     ``wanted`` is already recorded (nothing to do); True for a first model on a
     collection that records none, filled or not (it says what its vectors already
     are), and for any change on an empty collection (write it);
     ``EmbeddingModelLockedError`` for a recorded model replaced or cleared while the
-    collection holds vectors."""
+    collection holds vectors, unless ``correct``: the record was wrong, and is
+    corrected (the vectors are left as they are)."""
     if current == wanted:
         return False
     if current is None:
         return True
-    if size > 0:
+    if size > 0 and not correct:
         raise EmbeddingModelLockedError(collection_name, current, wanted, size)
     return True
 
@@ -338,13 +343,16 @@ class IVectorStorePort(ABC):
 
     @abstractmethod
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         """Record the collection's embedding model (None clears it). The model already
         recorded is a no-op; a first model on a collection that records none is
         written, filled or not; replacing or clearing a recorded one only while the
-        collection holds no vector, else ``EmbeddingModelLockedError``
-        (``must_write_embedding_model``)."""
+        collection holds no vector, else ``EmbeddingModelLockedError``, unless
+        ``correct`` (a wrong record corrected; ``must_write_embedding_model``)."""
 
     @abstractmethod
     def delete_collection(self, collection_name: str) -> None:

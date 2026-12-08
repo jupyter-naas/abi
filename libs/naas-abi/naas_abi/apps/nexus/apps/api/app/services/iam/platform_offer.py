@@ -21,6 +21,7 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import PLATFORM
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
@@ -35,8 +36,11 @@ DESCRIPTION = (
     "offer their workspaces. Made from the deployment's enabled_features; changed in Platform "
     "settings › Access › Features."
 )
-# How long this process keeps what it read: a change made by another process is seen then.
+# How long this process keeps what it read: a change Nexus makes is dropped at once in
+# every API process (``forget``, on ``CHANNEL``); one whose message was lost, or made
+# outside Nexus, is seen then.
 TTL_SECONDS = 10.0
+CHANNEL = "iam.platform_offer"
 
 _cache: tuple[float, str | None, frozenset[str] | None] | None = None
 
@@ -112,9 +116,18 @@ def offered() -> frozenset[str] | None:
 
 
 def forget() -> None:
-    """Read "Platform access" again at the next question (a change made here)."""
+    """Read "Platform access" again at the next question (a change made here), in
+    every API process."""
+    INVALIDATION.invalidate(CHANNEL)
+
+
+def _drop(_key: str | None = None) -> None:
     global _cache
     _cache = None
+
+
+# A change made in another API process is dropped here when it is heard (#1795).
+INVALIDATION.on(CHANNEL, _drop)
 
 
 __all__ = [

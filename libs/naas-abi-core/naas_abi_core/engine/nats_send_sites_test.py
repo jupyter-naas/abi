@@ -71,8 +71,8 @@ REVIEWED = {
         "abi.iam.v1.changed: a ChangeEvent holding one int64 revision",
     ),
     "naas-abi-core/naas_abi_core/services/bus/adapters/secondary/NATSJetStreamAdapter.py": (
-        2,
-        "bus publish/enqueue: claim_check.prepare (JetStream header reserved)",
+        3,
+        "bus publish/publish_many/enqueue: claim_check.prepare (JetStream header reserved)",
     ),
     "naas-abi-core/naas_abi_core/services/discovery/adapters/secondary/discovery_jetstream.py": (
         1,
