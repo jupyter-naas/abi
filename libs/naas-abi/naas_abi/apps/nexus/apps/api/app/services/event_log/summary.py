@@ -11,7 +11,12 @@ payload), so a frame is summed without rebuilding an event instance per record:
 An event's **service** is the first segment of its type IRI under the ABI namespace
 (``.../abi/bus/BusError`` is ``bus``); a type with none is ``platform``. An **error** is a type
 whose name ends in ``Error``. Its **actor** is the user it happened for (``actor_user_id``,
-else ``user_id``).
+else ``user_id``). Its **workspace** is the one it is about (``target_workspace_id``), else
+its container's (``actor_container``), else the id events recorded before container paths
+(``actor_workspace_id``, then ``workspace_id``).
+
+The summary also lists the frame's actors and workspaces (``facets``): the choices the
+Events tab's filters offer, read from the frame rather than from the page of events shown.
 """
 
 from __future__ import annotations
@@ -34,7 +39,10 @@ MAX_SUMMARY_EVENTS = 50_000
 MAX_BUCKETS = 48
 BUCKET_STEPS = (60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600)
 TOP_ACTORS = 8
+# The facets list at most this many actors and workspaces, the most active first.
+MAX_FACET_CHOICES = 200
 ACTOR_KEYS = ("actor_user_id", "user_id")
+WORKSPACE_KEYS = ("target_workspace_id", "actor_container", "actor_workspace_id", "workspace_id")
 
 
 class InvalidFrameError(ValueError):
@@ -111,6 +119,29 @@ def actor_of(payload: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _text(value: Any) -> str | None:
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
+def event_workspace(payload: Mapping[str, Any]) -> str | None:
+    """The workspace an event is about or happened in (the order of ``WORKSPACE_KEYS``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_of
+
+    target, container_key, actor_workspace, legacy = WORKSPACE_KEYS
+    container = _text(payload.get(container_key))
+    return (
+        _text(payload.get(target))
+        or (workspace_of(container) if container else None)
+        or _text(payload.get(actor_workspace))
+        or _text(payload.get(legacy))
+    )
+
+
+def _choices(counts: Counter[str], key: str) -> list[dict[str, Any]]:
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:MAX_FACET_CHOICES]
+    return [{key: value, "count": count} for value, count in ranked]
+
+
 def _payload(raw: bytes | str | Mapping[str, Any] | None) -> Mapping[str, Any]:
     if isinstance(raw, Mapping):
         return raw
@@ -142,6 +173,7 @@ def summarize(
     type_last: dict[str, str] = {}
     actors: Counter[str] = Counter()
     actor_last: dict[str, str] = {}
+    workspaces: Counter[str] = Counter()
     total = errors = 0
     truncated = False
     for row in rows:
@@ -164,7 +196,11 @@ def summarize(
         if is_error_type(event_type):
             errors += 1
         per_bucket.setdefault(_floor(at, frame.since, step), Counter())[service] += 1
-        actor = actor_of(_payload(row.payload))
+        payload = _payload(row.payload)
+        workspace = event_workspace(payload)
+        if workspace:
+            workspaces[workspace] += 1
+        actor = actor_of(payload)
         if actor:
             actors[actor] += 1
             if row.timestamp > actor_last.get(actor, ""):
@@ -205,6 +241,10 @@ def summarize(
             }
             for event_type, count in sorted(types.items(), key=lambda item: (-item[1], item[0]))
         ],
+        "facets": {
+            "actors": _choices(actors, "actor"),
+            "workspaces": _choices(workspaces, "workspace"),
+        },
     }
 
 
@@ -238,6 +278,7 @@ __all__ = [
     "MAX_SUMMARY_EVENTS",
     "actor_of",
     "bucket_seconds",
+    "event_workspace",
     "frame_of",
     "is_error_type",
     "label_of",

@@ -4,6 +4,7 @@
  * and the inspector draw from the API's answers.
  */
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
+import { facetParams, facetsOfParams, type EventFacets } from './activity-facets';
 import type { EventSummary } from './activity-types';
 
 export type ActivityView = 'overview' | 'events' | 'types';
@@ -29,8 +30,9 @@ const HOUR = 3_600_000;
 
 export interface ActivityLocation {
   view: ActivityView;
-  /** The event type IRI the page is narrowed to; '' for every type. */
-  type: string;
+  /** What the page is narrowed to: the Events tab's filters (type, service, actor, workspace);
+   *  the Overview reads the first type. */
+  facets: EventFacets;
   /** The Events search; ''. */
   q: string;
   /** The open event's IRI. */
@@ -53,7 +55,7 @@ export function activityLocation(params: URLSearchParams): ActivityLocation {
   const offset = Number.parseInt(params.get('offset') ?? '', 10);
   return {
     view: viewOf(params.get('view')),
-    type: params.get('type') ?? '',
+    facets: facetsOfParams(params),
     q: params.get('q') ?? '',
     event: params.get('event') || params.get('item') || null,
     window: windowOf(params.get('window')),
@@ -65,12 +67,17 @@ export function activityLocation(params: URLSearchParams): ActivityLocation {
 export function activityQuery(location: ActivityLocation): string {
   const params = new URLSearchParams();
   if (location.view !== 'overview') params.set('view', location.view);
-  if (location.type) params.set('type', location.type);
+  for (const [key, value] of facetParams(location.facets)) params.append(key, value);
   if (location.q) params.set('q', location.q);
   if (location.window !== DEFAULT_WINDOW) params.set('window', location.window);
   if (location.offset > 0) params.set('offset', String(location.offset));
   if (location.event) params.set('event', location.event);
   return params.toString();
+}
+
+/** The one type the Overview is narrowed to; '' for every type. */
+export function locationType(location: Pick<ActivityLocation, 'facets'>): string {
+  return location.facets.type.any[0] ?? '';
 }
 
 /** The frame `offset` windows back from `now`, as ISO times. */

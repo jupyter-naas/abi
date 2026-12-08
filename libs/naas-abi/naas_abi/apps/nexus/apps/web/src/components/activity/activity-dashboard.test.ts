@@ -8,6 +8,7 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 import { useAuthStore } from '@/stores/auth';
 import type { ActivityApi } from './activity-api';
 import { ActivityDashboard } from './activity-dashboard';
+import { noFacets, withFacet } from './activity-facets';
 import type { EventSummary, EventTypeRow } from './activity-types';
 
 let search = '';
@@ -62,6 +63,10 @@ const SUMMARY: EventSummary = {
   ],
   top_actors: [{ actor: 'usr_a', name: 'Ada', count: 3, last_at: '2026-12-08T11:30:00+00:00' }],
   types: [],
+  facets: {
+    actors: [{ actor: 'usr_a', name: 'Ada', count: 3 }],
+    workspaces: [{ workspace: 'w1', name: 'Research', count: 3 }],
+  },
 };
 
 const ok = <T,>(data: T): Promise<Result<T>> => Promise.resolve({ ok: true, data });
@@ -150,30 +155,77 @@ describe('Activity page', () => {
     await open(fakeApi());
 
     await mounted!.click([...document.querySelectorAll('[data-active-actors] button')][0]);
-    expect(lastUrl()).toBe('/settings/activity?view=events&q=usr_a');
+    expect(lastUrl()).toBe('/settings/activity?view=events&actor=usr_a');
     await mounted!.click([...document.querySelectorAll('[data-last-events] button')][0]);
     expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(2)._uri)}`);
   });
 
-  it('lists the events newest first, and a row opens it', async () => {
+  it('lists the events newest first as a database, and a row opens it', async () => {
     search = 'view=events';
     const api = fakeApi();
     await open(api);
 
-    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ type: '', q: '' });
-    const rows = [...document.querySelectorAll('tr[data-event]')];
+    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ facets: noFacets(), q: '' });
+    const rows = [...document.querySelectorAll('[data-events] [data-event]')];
     expect(rows.map((r) => r.getAttribute('data-event'))).toEqual([event(2)._uri, event(1)._uri]);
+    expect(document.querySelector('[data-events] table')?.textContent).toContain('usr_a');
     await mounted!.click(rows[1]);
     expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(1)._uri)}`);
   });
 
-  it('filters the events on the server by type', async () => {
-    search = `view=events&type=${encodeURIComponent(BUS_ERROR)}`;
+  it("filters the events on the server with the URL's facets, which become the view's filters", async () => {
+    search = `view=events&type=${encodeURIComponent(BUS_ERROR)}&not_actor=usr_b`;
     const api = fakeApi();
     await open(api);
 
-    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ type: BUS_ERROR });
-    expect((document.querySelector('[aria-label="Events toolbar"] select') as HTMLSelectElement).value).toBe(BUS_ERROR);
+    const asked = vi.mocked(api.events).mock.calls.at(-1)![0];
+    expect(asked.facets).toEqual({ ...withFacet(noFacets(), 'type', [BUS_ERROR]), actor: { any: [], none: ['usr_b'] } });
+    expect(document.querySelector('[data-events] [aria-label="Filter"]')?.textContent).toContain('(2)');
+    // Read again only when the filters change: the URL already says them.
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("offers the frame's actors by name, and a filter picked goes to the URL", async () => {
+    search = 'view=events';
+    const api = fakeApi();
+    await open(api);
+
+    // The frame's summary offers the choices, not the events loaded.
+    expect(vi.mocked(api.summary).mock.calls.at(-1)![0]).not.toHaveProperty('type');
+    await mounted!.click(document.querySelector('[data-events] [aria-label="Filter"]'));
+    const add = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Add filter'));
+    await mounted!.click(add ?? null);
+    const [property, operator, value] = [...document.querySelectorAll('select')] as HTMLSelectElement[];
+    expect([...property.options].map((o) => o.value)).toEqual(['type', 'service', 'actor', 'workspace']);
+    expect([...operator.options].map((o) => o.value)).toEqual(['is', 'is_not']);
+    expect([...value.options].map((o) => o.textContent)).toEqual(['Select a value…', 'Ada (usr_a)']);
+
+    await mounted!.select(value, 'usr_a');
+    expect(lastUrl()).toBe('/settings/activity?view=events&actor=usr_a');
+  });
+
+  it("opens on a plain link with the saved view's filters, written to the URL", async () => {
+    localStorage.setItem(
+      'nexus.activity.events.views.v1.platform',
+      JSON.stringify({
+        views: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            type: 'table',
+            visible: ['time', 'actor'],
+            filters: [{ id: 'f1', property: 'workspace', operator: 'is', value: 'w1' }],
+            sort: { property: 'seq', direction: 'desc' },
+            groupBy: null,
+          },
+        ],
+        activeViewId: 'mine',
+      }),
+    );
+    search = 'view=events';
+    await open(fakeApi());
+
+    expect(lastUrl()).toBe('/settings/activity?view=events&workspace=w1');
   });
 
   it("opens the URL's event in the inspector: Fields, Payload, Graph, and Trace when it names one", async () => {

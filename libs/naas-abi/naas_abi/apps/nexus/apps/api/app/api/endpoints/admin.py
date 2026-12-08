@@ -312,8 +312,33 @@ async def admin_events_summary(
     except Exception as exc:
         logger.exception("admin events summary: query failed")
         raise HTTPException(status_code=503, detail="The event log cannot be read") from exc
-    await _name_actors(summary["top_actors"])
+    await _name_actors(summary["top_actors"] + summary["facets"]["actors"])
+    await _name_workspaces(summary["facets"]["workspaces"])
     return summary
+
+
+async def _name_workspaces(workspaces: list[dict[str, Any]]) -> None:
+    """Add ``name`` to each workspace the identity graph knows. Best effort, as for actors."""
+    if not workspaces:
+        return
+    try:
+        from naas_abi import ABIModule
+        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.resolver import (
+            IdentityResolver,
+        )
+
+        triple_store = ABIModule.get_instance().engine.services.triple_store
+        resolver = IdentityResolver(query=triple_store.query)
+        identities = await asyncio.to_thread(
+            resolver.resolve, workspace_ids=[w["workspace"] for w in workspaces]
+        )
+    except Exception:
+        logger.exception("admin events summary: workspace names unresolved")
+        return
+    for workspace in workspaces:
+        known = identities.workspaces.get(workspace["workspace"])
+        if known is not None and known.name:
+            workspace["name"] = known.name
 
 
 async def _name_actors(actors: list[dict[str, Any]]) -> None:
@@ -358,14 +383,29 @@ async def admin_events_recent(
     ),
     since: str | None = Query(None, description="Only events at or after this time (ISO 8601)."),
     until: str | None = Query(None, description="Only events at or before this time (ISO 8601)."),
+    actor: list[str] | None = Query(None, description="Only events of one of these actors."),
+    not_actor: list[str] | None = Query(None, description="No event of these actors."),
+    service: list[str] | None = Query(None, description="Only events of one of these services."),
+    not_service: list[str] | None = Query(None, description="No event of these services."),
+    workspace: list[str] | None = Query(
+        None, description="Only events about or in one of these workspaces."
+    ),
+    not_workspace: list[str] | None = Query(None, description="No event of these workspaces."),
+    type: list[str] | None = Query(None, description="Only events of one of these type IRIs."),
+    not_type: list[str] | None = Query(None, description="No event of these type IRIs."),
     _: User = Depends(require_superadmin),
 ) -> list[dict[str, Any]]:
     """Return the most recent ``limit`` LogProcess events matching the filters.
 
-    The ``limit`` is applied AFTER ``event_class`` / ``q`` filtering, so a rare
+    The ``limit`` is applied AFTER ``event_class`` / ``q`` / facet filtering, so a rare
     type yields its last N occurrences rather than being lost in a window of
     recent all-type activity. Events come back oldest-first; the frontend
     reverses them for display.
+
+    The facets (``actor``, ``service``, ``workspace``, ``type`` and their ``not_``) are the
+    Events tab's filters, read as the page reads an event (``event_log.facets``): each one
+    any of its values, none of its ``not_`` values; together, all of them. Each event
+    carries ``_workspace``, the workspace it is about or happened in.
     """
     try:
         from naas_abi import ABIModule
@@ -416,6 +456,30 @@ async def admin_events_recent(
         since_timestamp = frame.since_iso if since else None
         until_timestamp = frame.until_iso if until else None
 
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.facets import (
+        Facet,
+        Facets,
+        facet_filter,
+    )
+
+    facets = Facets(
+        actor=Facet.of(actor, not_actor),
+        service=Facet.of(service, not_service),
+        workspace=Facet.of(workspace, not_workspace),
+        type=Facet.of(type, not_type),
+    )
+    json_filter = None
+    if facets:
+        known_types: list[str] = []
+        if facets.service:
+            # ``platform`` is the known types of no service: every type registered or stored.
+            known_types = list(_registered_event_types())
+            try:
+                known_types += [t.event_type for t in event_service.event_types()]
+            except Exception:
+                logger.exception("admin events recent: stored types unreadable")
+        json_filter = facet_filter(facets, known_types)
+
     try:
         # newest_first=True + limit → the last N matching events; reversed below
         # to the oldest-first contract the frontend expects.
@@ -424,6 +488,7 @@ async def admin_events_recent(
             until_seq=until_seq,
             since_timestamp=since_timestamp,
             until_timestamp=until_timestamp,
+            filter=json_filter,
             search=q,
             newest_first=True,
             limit=limit,
@@ -431,6 +496,8 @@ async def admin_events_recent(
     except Exception:
         logger.exception("admin events recent: query failed")
         return []
+
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import event_workspace
 
     site = _runtime_site()
     out: list[dict[str, Any]] = []
@@ -440,6 +507,7 @@ async def admin_events_recent(
             payload["_seq"] = getattr(ev, "_seq", None)
             payload["_stored_at"] = getattr(ev, "_stored_at", None) or None
             payload["_site"] = site
+            payload["_workspace"] = event_workspace(payload)
             # JSON round-trip drops anything non-JSON-safe.
             out.append(json.loads(json.dumps(payload, default=str)))
         except Exception:

@@ -271,3 +271,19 @@
   height: 100%;
   min-height: 420px;
 }
+
+/* The Events database: a mark before each event's type, red for an error. */
+.activity-event-mark {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--muted-foreground-hex);
+  opacity: 0.5;
+}
+
+.activity-event-mark[data-error] {
+  background: var(--destructive-hex);
+  opacity: 1;
+}

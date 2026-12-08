@@ -5,6 +5,7 @@
 import { authFetch } from '@/stores/auth';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { query, type Failure, type Fetch, type Result } from '@/app/settings/system/data/data-api';
+import { facetParams, type EventFacets } from './activity-facets';
 import type { ActivityScope, EventSummary, EventTypeRow } from './activity-types';
 
 export const EVENTS_API = '/api/admin/events';
@@ -12,7 +13,10 @@ export const EVENTS_API = '/api/admin/events';
 export const EVENTS_PAGE = 100;
 
 export interface EventsQuery {
+  /** One type IRI (the Overview's). */
   type?: string;
+  /** The Events tab's filters, applied by the server. */
+  facets?: EventFacets;
   q?: string;
   since?: string;
   until?: string;
@@ -50,14 +54,16 @@ async function call<T>(fetcher: Fetch, path: string): Promise<Result<T>> {
 
 /** The query of an events read: the API's parameter names, empty ones left out. */
 export function eventsPath(q: EventsQuery): string {
-  return `/recent${query({
+  const base = query({
     limit: q.limit ?? EVENTS_PAGE,
     event_class: q.type || null,
     q: q.q || null,
     since: q.since ?? null,
     until: q.until ?? null,
     before_seq: q.beforeSeq ?? null,
-  })}`;
+  });
+  const facets = q.facets ? new URLSearchParams(facetParams(q.facets)).toString() : '';
+  return `/recent${base}${facets ? `${base ? '&' : '?'}${facets}` : ''}`;
 }
 
 export function createActivityApi(_scope: ActivityScope = 'platform', fetcher: Fetch = authFetch): ActivityApi {
