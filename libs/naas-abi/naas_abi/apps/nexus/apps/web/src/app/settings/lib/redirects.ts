@@ -9,6 +9,7 @@ import {
   SYSTEM_PATH,
   legacyDataPath,
   legacySystemTabPath,
+  movedActivityPath,
   movedTracesPath,
   systemViewPath,
 } from '../system/system-tabs';
@@ -51,6 +52,8 @@ const WORKSPACE_ADMIN = /^(?:\/org\/[^/]+)?\/workspace\/[^/]+\/admin\/(system|ev
 const OLD_SYSTEM_PAGE = /^\/settings\/system\/([^/]+)\/?$/;
 // `/settings/activity/{traffic,traces}`: Activity pages until Traces moved to System (#1872).
 const OLD_ACTIVITY_TRACES = /^\/settings\/activity\/(traffic|traces)\/?$/;
+// `/settings/activity/{events,event-store}`: the Activity pages before they were one (#1871).
+const OLD_ACTIVITY_PAGE = /^\/settings\/activity\/(events|event-store)\/?$/;
 // `/settings/<table slug>[/<row id>]`, the table pages before the Nexus tables page.
 const OLD_TABLE_PAGE = /^\/settings\/([A-Za-z0-9_]+)(\/.*)?$/;
 // `/settings/users/<row id>`, a row of the users table before Users was a page of its own. A
@@ -62,10 +65,12 @@ const OLD_USERS_ROW = /^\/settings\/users\/(user-[^/]+)$/;
  * - `/settings/roles?section=…` (Roles & permissions, split up) → the page of Access it opened,
  *   People & roles to Users (`components/access/access-paths.ts`, `oldAccessRedirect`);
  * - `/workspace/<id>/admin/system?tab=<tab>` → that System page (Access: Platform › Access);
- * - `/workspace/<id>/admin/events` → System's Events page;
+ * - `/workspace/<id>/admin/events` → the Activity page;
  * - `/settings/system/access` → Platform › Access;
  * - `/settings/system/data?service=<name>` → that service's page;
- * - `/settings/system/events` → the same page under `/settings/activity`;
+ * - `/settings/system/events` → the Activity page (`/settings/activity`);
+ * - `/settings/activity/events` → the Activity page, `/settings/activity/event-store` → its
+ *   Types (or the event its `item` named), their query kept (#1871);
  * - `/settings/system/traffic`, `/settings/activity/traffic` (Live traffic) → Traces' Live mode,
  *   `/settings/activity/traces` → Traces under System, their query kept;
  * - `/settings/system/jobs` → `/settings/system/orchestrations` (renamed);
@@ -95,6 +100,9 @@ export function platformSettingsRedirect(pathname: string, search = ''): string 
 
   const activityTraces = OLD_ACTIVITY_TRACES.exec(pathname)?.[1];
   if (activityTraces === 'traffic' || activityTraces === 'traces') return movedTracesPath(activityTraces, params);
+
+  const activityPage = OLD_ACTIVITY_PAGE.exec(pathname)?.[1];
+  if (activityPage === 'events' || activityPage === 'event-store') return movedActivityPath(activityPage, params);
 
   const systemPage = OLD_SYSTEM_PAGE.exec(pathname)?.[1];
   if (systemPage === 'data') return legacyDataPath(params);

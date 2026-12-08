@@ -17,7 +17,6 @@ import {
   Globe,
   HardDrive,
   Hash,
-  History,
   IdCardLanyard,
   KeyRound,
   Layers,
@@ -115,7 +114,6 @@ const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
 export const SERVICE_ICONS: Record<string, LucideIcon> = {
   discovery: Radar,
   bus: MessagesSquare,
-  event: History,
   activity_log: ScrollText,
   model_registry: Cpu,
   secret: LockKeyhole,
@@ -274,8 +272,8 @@ export const DIAGRAMS_ITEM: PlatformSettingsNavItem = {
   needs: READ_SYSTEM,
 };
 
-// Discovery sits by Modules, Bus by NATS and the Event store by Events: each shows the
-// same things as its neighbour, until the two pages are one.
+// Discovery sits by Modules and Bus by NATS: each shows the same things as its neighbour,
+// until the two pages are one.
 /** Pages that keep the shell's padding (Administration: General, Organizations, Users;
  * Resources › Drives; and Access). The other pages (System, Activity, Resources, Data)
  * lay out their own panes with their own padding; Nexus tables have their own layout.
@@ -333,8 +331,8 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
   {
     label: 'Activity',
     items: [
+      // What happened: the event log, its figures and its types (#1871).
       systemItem('events'),
-      serviceItem('event'),
       serviceItem('activity_log'),
     ],
   },

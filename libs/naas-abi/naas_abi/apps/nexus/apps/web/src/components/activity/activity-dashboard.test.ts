@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import { createElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Result } from '@/app/settings/system/data/data-api';
+import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
+import type { TracesApi } from '@/app/settings/system/traces/traces-api';
+import { mount, type Mounted } from '@/lib/testing/mount';
+import { useAuthStore } from '@/stores/auth';
+import type { ActivityApi } from './activity-api';
+import { ActivityDashboard } from './activity-dashboard';
+import type { EventSummary, EventTypeRow } from './activity-types';
+
+let search = '';
+const replace = vi.fn();
+const push = vi.fn();
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace, push }),
+  usePathname: () => '/settings/activity',
+  useSearchParams: () => new URLSearchParams(search),
+}));
+
+// The graph draws on a canvas jsdom has not: a stand-in that names the event it centres on.
+vi.mock('@/app/settings/system/events/event-graph-canvas', () => ({
+  EventGraphCanvas: ({ model }: { model: { nodes: unknown[] } }) =>
+    createElement('div', { 'data-graph': '' }, `${model.nodes.length} nodes`),
+}));
+
+const KV = 'http://ontology.naas.ai/abi/keyvalue/KeyValueSet';
+const BUS_ERROR = 'http://ontology.naas.ai/abi/bus/BusError';
+
+const TYPES: EventTypeRow[] = [
+  { uri: BUS_ERROR, label: 'BusError', service: 'bus', count: 1, last_at: '2026-12-08T11:00:00+00:00', registered: true },
+  { uri: KV, label: 'KeyValueSet', service: 'keyvalue', count: 3, last_at: '2026-12-08T11:30:00+00:00', registered: true },
+];
+
+const event = (n: number, fields: Partial<PlatformEvent> = {}): PlatformEvent => ({
+  _uri: `http://ontology.naas.ai/abi/event/${n}`,
+  _class_uri: KV,
+  _seq: n,
+  _stored_at: '2026-12-08T11:30:00+00:00',
+  created_at: '2026-12-08T11:30:00+00:00',
+  actor_user_id: 'usr_a',
+  key: `k${n}`,
+  ...fields,
+});
+
+const SUMMARY: EventSummary = {
+  since: '2026-12-07T12:00:00+00:00',
+  until: '2026-12-08T12:00:00+00:00',
+  bucket_seconds: 1800,
+  total: 4,
+  actors: 1,
+  errors: 1,
+  truncated: false,
+  services: [
+    { service: 'keyvalue', count: 3 },
+    { service: 'bus', count: 1 },
+  ],
+  timeline: [
+    { at: '2026-12-08T11:00:00+00:00', counts: { bus: 1 } },
+    { at: '2026-12-08T11:30:00+00:00', counts: { keyvalue: 3 } },
+  ],
+  top_actors: [{ actor: 'usr_a', name: 'Ada', count: 3, last_at: '2026-12-08T11:30:00+00:00' }],
+  types: [],
+};
+
+const ok = <T,>(data: T): Promise<Result<T>> => Promise.resolve({ ok: true, data });
+
+function fakeApi(overrides: Partial<ActivityApi> = {}): ActivityApi {
+  return {
+    summary: vi.fn(() => ok(SUMMARY)),
+    events: vi.fn(() => ok([event(2), event(1, { _class_uri: BUS_ERROR, trace_id: 'abc' })])),
+    types: vi.fn(() => ok(TYPES)),
+    ...overrides,
+  };
+}
+
+const tracesApi: TracesApi = {
+  services: vi.fn(() => ok({ services: [], ui_url: null })),
+  operations: vi.fn(() => ok({ operations: [] })),
+  search: vi.fn(() => ok({ traces: [] })),
+  trace: vi.fn(() => Promise.resolve({ ok: false as const, status: 404, reason: 'not found' })),
+};
+
+let mounted: Mounted | null = null;
+beforeEach(() => {
+  search = '';
+  replace.mockClear();
+  push.mockClear();
+  localStorage.clear();
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+async function open(api: ActivityApi) {
+  mounted = await mount(ActivityDashboard, { api, tracesApi });
+  await mounted.flush();
+  await mounted.flush();
+  return mounted;
+}
+
+const tabs = (label: string) => [...document.querySelectorAll(`[role="tablist"][aria-label="${label}"] [role="tab"]`)];
+const tab = (list: string, name: string) =>
+  tabs(list).find((t) => t.textContent?.trim() === name) as HTMLButtonElement;
+const lastUrl = () => String(replace.mock.calls.at(-1)?.[0]);
+const text = () => document.body.textContent ?? '';
+
+describe('Activity page', () => {
+  it('opens on the Overview under one header: the title, the number of event types, the tabs', async () => {
+    const api = fakeApi();
+    await open(api);
+
+    expect(document.querySelector('h2')?.textContent).toBe('Activity');
+    expect(text()).toContain('2 event types');
+    expect(tabs('Activity views').map((t) => t.textContent?.trim())).toEqual(['Overview', 'Events', 'Types']);
+    expect(tab('Activity views', 'Overview').getAttribute('aria-selected')).toBe('true');
+    // The last 24 h, every type.
+    const frame = vi.mocked(api.summary).mock.calls[0][0];
+    expect(Date.parse(frame.until) - Date.parse(frame.since)).toBe(24 * 3_600_000);
+    expect(frame.type).toBe('');
+  });
+
+  it("shows the frame's figures, its timeline by service, its last events and most active actors", async () => {
+    await open(fakeApi());
+
+    const kpis = document.querySelector('[aria-label="Figures"]')?.textContent ?? '';
+    expect(kpis).toContain('Events4');
+    expect(kpis).toContain('Actors1');
+    expect(kpis).toContain('Errors1');
+    expect(document.querySelectorAll('[data-timeline] [data-service]')).toHaveLength(2);
+    expect(document.querySelector('[aria-label="Services"]')?.textContent).toContain('keyvalue · 3');
+    expect(document.querySelector('[data-last-events]')?.textContent).toContain('KeyValueSet');
+    expect(document.querySelector('[data-active-actors]')?.textContent).toContain('Ada');
+  });
+
+  it('keeps the frame in the URL: its window, how far back, and its type', async () => {
+    await open(fakeApi());
+
+    await mounted!.click(tab('Frame', '6 h'));
+    expect(lastUrl()).toBe('/settings/activity?window=6');
+    await mounted!.click(document.querySelector('[aria-label="Back one window"]'));
+    expect(lastUrl()).toBe('/settings/activity?offset=1');
+    await mounted!.select(document.querySelector('[aria-label="Activity frame"] select'), KV);
+    expect(lastUrl()).toBe(`/settings/activity?type=${encodeURIComponent(KV)}`);
+  });
+
+  it("opens an actor's events and a last event in Events", async () => {
+    await open(fakeApi());
+
+    await mounted!.click([...document.querySelectorAll('[data-active-actors] button')][0]);
+    expect(lastUrl()).toBe('/settings/activity?view=events&q=usr_a');
+    await mounted!.click([...document.querySelectorAll('[data-last-events] button')][0]);
+    expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(2)._uri)}`);
+  });
+
+  it('lists the events newest first, and a row opens it', async () => {
+    search = 'view=events';
+    const api = fakeApi();
+    await open(api);
+
+    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ type: '', q: '' });
+    const rows = [...document.querySelectorAll('tr[data-event]')];
+    expect(rows.map((r) => r.getAttribute('data-event'))).toEqual([event(2)._uri, event(1)._uri]);
+    await mounted!.click(rows[1]);
+    expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(1)._uri)}`);
+  });
+
+  it('filters the events on the server by type', async () => {
+    search = `view=events&type=${encodeURIComponent(BUS_ERROR)}`;
+    const api = fakeApi();
+    await open(api);
+
+    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ type: BUS_ERROR });
+    expect((document.querySelector('[aria-label="Events toolbar"] select') as HTMLSelectElement).value).toBe(BUS_ERROR);
+  });
+
+  it("opens the URL's event in the inspector: Fields, Payload, Graph, and Trace when it names one", async () => {
+    search = `view=events&event=${encodeURIComponent(event(2)._uri)}`;
+    await open(fakeApi());
+
+    const inspector = document.querySelector('[aria-label="Selected event"]');
+    expect(inspector?.textContent).toContain('KeyValueSet');
+    expect(tabs('Event views').map((t) => t.textContent?.trim())).toEqual(['Fields', 'Payload', 'Graph']);
+    expect(document.querySelector('[data-fields]')?.textContent).toContain('k2');
+
+    await mounted!.click(tab('Event views', 'Graph'));
+    await mounted!.flush();
+    await mounted!.flush();
+    expect(document.querySelector('[data-graph]')).not.toBeNull();
+
+    await mounted!.click(inspector!.querySelector('[aria-label="Close"]'));
+    expect(lastUrl()).toBe('/settings/activity?view=events');
+  });
+
+  it('shows the Trace tab of an event with a trace, and opens it in Traces', async () => {
+    search = `view=events&event=${encodeURIComponent(event(1)._uri)}`;
+    await open(fakeApi());
+
+    expect(tabs('Event views').map((t) => t.textContent?.trim())).toEqual(['Fields', 'Payload', 'Graph', 'Trace']);
+    await mounted!.click(tab('Event views', 'Trace'));
+    await mounted!.flush();
+    expect(tracesApi.trace).toHaveBeenCalledWith('abc');
+  });
+
+  it('lists the types as a database, and a type opens its events', async () => {
+    search = 'view=types';
+    await open(fakeApi());
+
+    expect(text()).toContain('BusError');
+    expect(text()).toContain('KeyValueSet');
+    const cell = [...document.querySelectorAll('[data-types] *')].find(
+      (el) => el.children.length === 0 && el.textContent === 'KeyValueSet',
+    );
+    await mounted!.click(cell!);
+    expect(lastUrl()).toBe(`/settings/activity?view=events&type=${encodeURIComponent(KV)}`);
+  });
+
+  it('says so, with the kit, when the event log is not theirs to read', async () => {
+    await open(fakeApi({ types: vi.fn(() => Promise.resolve({ ok: false as const, status: 403, reason: 'Forbidden' })) }));
+
+    expect(text()).toContain('The event log is not yours to read');
+    expect(document.querySelector('[data-overview]')).toBeNull();
+  });
+
+  it('starts over for another person', async () => {
+    const api = fakeApi();
+    useAuthStore.setState({ user: { id: 'usr_one', email: 'one@example.com', name: 'One', createdAt: new Date(0) } });
+    await open(api);
+    expect(api.types).toHaveBeenCalledTimes(1);
+
+    useAuthStore.setState({ user: { id: 'usr_two', email: 'two@example.com', name: 'Two', createdAt: new Date(0) } });
+    await mounted!.flush();
+    expect(api.types).toHaveBeenCalledTimes(2);
+  });
+});

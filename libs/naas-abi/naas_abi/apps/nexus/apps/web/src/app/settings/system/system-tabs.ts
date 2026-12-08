@@ -1,6 +1,7 @@
 /**
  * The pages of the System app: the System group of the Platform Settings sidebar at
- * `/settings/system[/<view>]`, and the Activity group at `/settings/activity/<view>`.
+ * `/settings/system[/<view>]`, and the Activity page at `/settings/activity` (#1871: one page
+ * over the event log, Overview · Events · Types in `?view=`).
  * Traces (how it ran) is a System page, with a Search and a Live mode (`?view=`); Live
  * replaces the Live traffic page (#1872).
  * No React here: src/middleware.ts imports it.
@@ -33,7 +34,7 @@ export const SYSTEM_VIEWS: { id: SystemView; label: string; description: string 
   { id: 'orchestrations', label: 'Orchestrations', description: 'Jobs and workflows of the modules: their schedules, runs and failures' },
   { id: 'nats', label: 'NATS', description: 'The broker, its connections and JetStream' },
   { id: 'traces', label: 'Traces', description: 'Search traces and read their spans, or follow calls live' },
-  { id: 'events', label: 'Events', description: 'Recent platform activity, as BFO processes' },
+  { id: 'events', label: 'Activity', description: 'What happened on the platform: the event log, its figures and its types' },
 ];
 
 /** The views of the Activity group: what happened, rather than what runs or how it ran. */
@@ -66,9 +67,11 @@ export function systemViewOf(value: string | null | undefined): SystemView | nul
   return Object.hasOwn(RENAMED_SYSTEM_VIEWS, value) ? RENAMED_SYSTEM_VIEWS[value] : null;
 }
 
-/** `/settings/system` for the overview, `/settings/{system,activity}/<view>` for the others. */
+/** `/settings/system` for the overview, `/settings/activity` for Activity (the event log),
+ *  `/settings/system/<view>` for the others. */
 export function systemViewPath(view: SystemView): string {
   if (view === 'overview') return SYSTEM_PATH;
+  if (view === 'events') return ACTIVITY_PATH;
   return `${ACTIVITY_VIEWS.includes(view) ? ACTIVITY_PATH : SYSTEM_PATH}/${view}`;
 }
 
@@ -93,6 +96,31 @@ export function movedTracesPath(old: 'traffic' | 'traces', params: URLSearchPara
   if (old === 'traffic' && !rest.has('view')) rest.set('view', 'live');
   const query = rest.toString();
   return query ? `${systemViewPath('traces')}?${query}` : systemViewPath('traces');
+}
+
+/** The Activity page's old pages (#1871): Events and the Event store's generic browser. */
+export type OldActivityPage = 'events' | 'event-store';
+
+/**
+ * Where a link to an old Activity page goes: the Activity page, its query kept. Events opens
+ * as it was (its query names no view); the Event store opens Types, or the event its `item`
+ * named in Events.
+ */
+export function movedActivityPath(old: OldActivityPage, params: URLSearchParams): string {
+  const rest = new URLSearchParams(params);
+  if (old === 'event-store') {
+    const item = rest.get('item');
+    rest.delete('item');
+    rest.delete('in');
+    if (item) {
+      rest.set('view', 'events');
+      rest.set('event', item);
+    } else if (!rest.has('view')) {
+      rest.set('view', 'types');
+    }
+  }
+  const query = rest.toString();
+  return query ? `${ACTIVITY_PATH}?${query}` : ACTIVITY_PATH;
 }
 
 /**

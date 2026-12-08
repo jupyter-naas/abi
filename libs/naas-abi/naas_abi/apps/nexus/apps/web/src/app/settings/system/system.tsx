@@ -29,14 +29,18 @@ const AgentsTab = dynamic(() => import('./agents/agents').then((m) => m.AgentsTa
 const TracesPage = dynamic(() => import('./traces/traces-page').then((m) => m.TracesPage), { ssr: false, loading: () => <Loading /> });
 const SystemModules = dynamic(() => import('./system-modules').then((m) => m.SystemModules), { ssr: false, loading: () => <Loading /> });
 const SystemNats = dynamic(() => import('./system-nats').then((m) => m.SystemNats), { ssr: false, loading: () => <Loading /> });
-const EventsView = dynamic(() => import('./events/events-view').then((m) => m.EventsView), { ssr: false, loading: () => <Loading /> });
+const ActivityDashboard = dynamic(() => import('@/components/activity/activity-dashboard').then((m) => m.ActivityDashboard), {
+  ssr: false,
+  loading: () => <Loading />,
+});
 
 // Views that lay out their own panes edge to edge (no padding, no page scroll).
 const OWN_REFRESH: SystemView[] = ['events', 'orchestrations', 'agents', 'traces'];
 const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events'];
 // Views that draw their own title: Orchestrations names the open job there, with a way back;
-// Traces puts its Search · Live tabs under its header.
-const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces'];
+// Traces puts its Search · Live tabs under its header; Activity its Overview · Events · Types
+// tabs above it, and the number of event types beside its title.
+const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events'];
 
 function Failed({ state }: { state: Extract<Loaded<unknown>, { ok: false }> }) {
   return <SourceNote label={state.status === 403 ? 'Access' : 'This view'} reason={state.reason} />;
@@ -89,7 +93,7 @@ function SystemViewBody({ view }: { view: SystemView }) {
         <View state={modules} render={(data) => <SystemModules view={data} onChanged={refresh} />} />
       )}
       {view === 'nats' && <SystemNats server={server} connections={connections} jetstream={jetstream} />}
-      {view === 'events' && <EventsView />}
+      {view === 'events' && <ActivityDashboard scope="platform" nonce={nonce} />}
     </SystemFrame>
   );
 }
