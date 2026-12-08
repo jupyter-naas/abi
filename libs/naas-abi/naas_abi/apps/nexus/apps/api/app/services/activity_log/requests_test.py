@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from naas_abi.apps.nexus.apps.api.app.services.activity_log import requests as requests_module
 from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
     InvalidCursorError,
     cursor_of,
@@ -11,13 +12,16 @@ from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
     read_requests,
     recent_requests,
     request_view,
+    requests_since,
     summarize_requests,
 )
 from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import frame_of
 from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityEvent,
     ActivityLogQuery,
+    across_filters,
     paged_events,
+    timeline_key,
 )
 
 T0 = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
@@ -39,11 +43,28 @@ def request(actor: str, minutes: float, seq: int, **attributes) -> ActivityEvent
 
 
 class FakeLog:
-    """The activity log's read surface (``list_actors``, ``query``, ``query_stream``) over a list."""
+    """The activity log's read surface (``list_actors``, ``query``, ``query_stream``,
+    ``query_across``) over a list; ``query_across`` reads every actor at once, by time, as the
+    document store does."""
 
     def __init__(self, events: list[ActivityEvent]) -> None:
         self.events = events
         self.queries: list[tuple[str, ActivityLogQuery | None]] = []
+        self.across: list[tuple[ActivityLogQuery, list[str] | None]] = []
+
+    @contextmanager
+    def query_across(self, query: ActivityLogQuery | None = None, actors=None):
+        q = across_filters(query)
+        self.across.append((q, None if actors is None else list(actors)))
+        rows = [e for e in self.events if actors is None or e.actor_id in actors]
+        if q.event_type:
+            rows = [e for e in rows if e.event_type == q.event_type]
+        if q.since:
+            rows = [e for e in rows if e.timestamp >= q.since]
+        if q.until:
+            rows = [e for e in rows if e.timestamp <= q.until]
+        rows.sort(key=timeline_key, reverse=q.newest_first)
+        yield iter(rows[: q.limit] if q.limit is not None else rows)
 
     def list_actors(self) -> list[str]:
         return sorted({e.actor_id for e in self.events})
@@ -139,11 +160,16 @@ def test_an_empty_frame_has_no_error_rate_and_no_p95():
 
 def test_the_frame_is_read_from_every_actor_or_one():
     log = FakeLog([request("alice", 1, 1), request("bob", 2, 1), request("bob", 300, 2)])
-    assert sorted(e.actor_id for e in read_requests(log, FRAME)) == ["alice", "bob"]
+    assert [e.actor_id for e in read_requests(log, FRAME)] == ["alice", "bob"]
     assert [e.actor_id for e in read_requests(log, FRAME, actor="bob")] == ["bob"]
-    # The frame reads ask for requests only (the snapshot pin before them reads the newest).
-    framed = [q for _, q in log.queries if q is not None and q.since is not None]
-    assert framed and all(q.event_type == "http.request" for q in framed)
+    assert [e.actor_id for e in read_requests(log, FRAME, limit=1)] == ["alice"]
+    # One read of the frame's requests across actors each time, never one per actor (#1916).
+    assert log.queries == []
+    assert [actors for _, actors in log.across] == [None, ["bob"], None]
+    assert all(
+        (q.event_type, q.since, q.until) == ("http.request", FRAME.since, FRAME.until)
+        for q, _ in log.across
+    )
 
 
 def test_recent_requests_merge_every_actor_newest_first_and_page_on():
@@ -195,3 +221,44 @@ def test_a_cursor_reads_back_and_a_bad_one_is_refused():
     assert parse_cursor(cursor_of(view)) == (view["at"], "a|b", 3)
     with pytest.raises(InvalidCursorError):
         parse_cursor("nonsense")
+
+
+def test_recent_requests_read_one_stream_and_stop_once_the_page_is_full():
+    log = FakeLog([request(f"actor{n}", n, 1) for n in range(30)])
+    rows, cursor = recent_requests(log, frame=FRAME, limit=5)
+    assert [r["actor"] for r in rows] == [f"actor{n}" for n in range(29, 24, -1)]
+    assert cursor is not None
+    assert log.queries == [] and len(log.across) == 1
+    assert log.across[0][0].newest_first
+
+
+def test_recent_requests_follow_the_time_of_arrival_not_an_actor_s_seq():
+    """A slow request is recorded after quicker ones that arrived later: newest first is by
+    the time each one arrived, across actors and within one."""
+    log = FakeLog([request("alice", 5, 1), request("bob", 3, 1), request("alice", 1, 2)])
+    rows, _ = recent_requests(log, frame=FRAME, limit=10)
+    assert [(r["actor"], r["seq"]) for r in rows] == [("alice", 1), ("bob", 1), ("alice", 2)]
+
+
+def test_a_search_reads_a_bounded_number_of_requests_and_resumes_below_the_last_one_read(
+    monkeypatch,
+):
+    monkeypatch.setattr(requests_module, "SEARCH_SCAN", 4)
+    events = [request("alice", m, s, path="/api/chat") for s, m in enumerate(range(10, 4, -1))]
+    events += [request("alice", 1, 99, path="/api/files")]
+    log = FakeLog(events)
+    rows, cursor = recent_requests(log, frame=FRAME, limit=10, q="files")
+    assert rows == [] and cursor is not None
+    # The next page starts below the fourth request read (minute 7), not at the top again.
+    assert parse_cursor(cursor)[0] == request_view(request("alice", 7, 3))["at"]
+    rows, cursor = recent_requests(
+        log, frame=FRAME, limit=10, q="files", before=parse_cursor(cursor)
+    )
+    assert [r["seq"] for r in rows] == [99] and cursor is None
+
+
+def test_the_requests_since_a_time_are_read_oldest_first_as_the_page_shows_them():
+    log = FakeLog([request("alice", 1, 1), request("bob", 2, 1), request("alice", 3, 2)])
+    rows = requests_since(log, T0 + timedelta(minutes=2), 10)
+    assert [r["id"] for r in rows] == ["bob/1", "alice/2"]
+    assert requests_since(log, T0, 1)[0]["id"] == "alice/1"

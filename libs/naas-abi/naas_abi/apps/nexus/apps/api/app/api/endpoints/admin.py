@@ -14,6 +14,7 @@ import logging
 import os
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -771,6 +772,7 @@ async def admin_requests_summary(
     first, named when the identity graph knows them. At most ``MAX_SUMMARY_REQUESTS`` are
     read (``truncated`` then says the figures are partial)."""
     from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
+        MAX_SUMMARY_REQUESTS,
         read_requests,
         summarize_requests,
     )
@@ -780,8 +782,12 @@ async def admin_requests_summary(
     if log is None:
         return summarize_requests([], frame)
     try:
+        # One more than the limit: the summary then knows it is partial.
         summary = await asyncio.to_thread(
-            lambda: summarize_requests(read_requests(log, frame, actor=actor or None), frame)
+            lambda: summarize_requests(
+                read_requests(log, frame, actor=actor or None, limit=MAX_SUMMARY_REQUESTS + 1),
+                frame,
+            )
         )
     except Exception as exc:
         logger.exception("admin requests summary: query failed")
@@ -828,9 +834,134 @@ async def admin_requests_recent(
     except Exception as exc:
         logger.exception("admin requests recent: query failed")
         raise HTTPException(status_code=503, detail="The activity log cannot be read") from exc
-    actors = [{"actor": one} for one in dict.fromkeys(row["actor"] for row in rows)]
-    await _name_actors(actors)
-    names = {a["actor"]: a["name"] for a in actors if a.get("name")}
-    for row in rows:
-        row["actor_name"] = names.get(row["actor"])
+    await _name_requests(rows)
     return {"requests": rows, "next": following}
+
+
+async def _name_requests(
+    rows: list[dict[str, Any]], known: dict[str, str | None] | None = None
+) -> None:
+    """``actor_name`` on each request, from the identity graph; ``known``: the names already
+    looked up (a live stream's), extended with the new ones."""
+    known = {} if known is None else known
+    missing = [
+        {"actor": one} for one in dict.fromkeys(row["actor"] for row in rows) if one not in known
+    ]
+    if missing:
+        await _name_actors(missing)
+        known.update({a["actor"]: a.get("name") for a in missing})
+    for row in rows:
+        row["actor_name"] = known.get(row["actor"])
+
+
+# --- Live requests (#1916): the request log's tail, pushed while someone watches ----------
+
+_live_requests_hubs: Any = None
+
+
+async def _live_requests_hub(log: Any) -> Any:
+    """This process's live requests hub for this event loop."""
+    global _live_requests_hubs
+    if _live_requests_hubs is None:
+        from naas_abi.apps.nexus.apps.api.app.services.activity_log.live_requests import (
+            LiveRequestsHub,
+        )
+        from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
+            requests_since,
+        )
+        from naas_abi.apps.nexus.apps.api.app.services.event_log.live import PerLoop
+
+        _live_requests_hubs = PerLoop(
+            lambda: LiveRequestsHub(lambda since, limit: requests_since(log, since, limit))
+        )
+    return _live_requests_hubs.get()
+
+
+@router.get("/requests/stream")
+async def admin_requests_stream(
+    request: Request,
+    after: str | None = Query(
+        None,
+        description="The time of the newest request the viewer holds: the later ones are "
+        "sent first.",
+    ),
+    actor: str | None = Query(None, description="Only this actor's requests."),
+    q: str | None = Query(None, description="As /requests/recent's search."),
+    max_seconds: float = Query(900, gt=0, le=3600),
+    _: User = Depends(require_superadmin),
+) -> StreamingResponse:
+    """The requests recorded from now on, as server-sent events, narrowed as
+    ``/requests/recent``.
+
+    One tail per API process reads the request log while at least one stream is open
+    (``activity_log.live_requests``). Frames, as ``/events/stream``'s:
+    ``{"type": "status", "state": "live"}``, then ``{"type": "events", "events": [...],
+    "dropped": n}`` oldest first (first the ones after ``after``, at most ``LIVE_CATCH_UP``,
+    ``"gap": true`` when there were more), and ``{"type": "status", "state": "ended" |
+    "unavailable", "reason": ...}``. Each request is a ``/requests/recent`` row.
+    """
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
+        recent_requests,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import Frame
+
+    held: datetime | None = None
+    if after:
+        try:
+            held = datetime.fromisoformat(after.strip().replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="after must be an ISO 8601 time") from exc
+        if held.tzinfo is None:
+            held = held.replace(tzinfo=UTC)
+    log = _activity_log()
+    hub = await _live_requests_hub(log) if log is not None else None
+
+    async def frames() -> AsyncIterator[str]:
+        if hub is None:
+            yield _sse({"type": "status", "state": "unavailable", "reason": "No activity log"})
+            return
+        names: dict[str, str | None] = {}
+        async with hub.subscribe(actor or "", q or "") as viewer:
+            yield _sse({"type": "status", "state": "live"})
+            if held is not None and held < viewer.start:
+                frame = Frame(since=held, until=viewer.start)
+                try:
+                    missed, more = await asyncio.to_thread(
+                        lambda: recent_requests(
+                            log, frame=frame, limit=LIVE_CATCH_UP, actor=actor or None, q=q or ""
+                        )
+                    )
+                except Exception:
+                    logger.exception("admin requests stream: catch-up failed")
+                    missed, more = [], None
+                # After the newest request held: not that one again.
+                missed = [r for r in missed if datetime.fromisoformat(r["at"]) > held]
+                if missed:
+                    missed.reverse()
+                    await _name_requests(missed, names)
+                    yield _sse(
+                        {"type": "events", "events": missed, "dropped": 0, "gap": more is not None}
+                    )
+            deadline = time.monotonic() + max_seconds
+            last_frame = time.monotonic()
+            while time.monotonic() < deadline:
+                if await request.is_disconnected():
+                    return
+                try:
+                    first = await asyncio.wait_for(viewer.get(), timeout=1.0)
+                except TimeoutError:
+                    if time.monotonic() - last_frame >= LIVE_KEEPALIVE_SECONDS:
+                        last_frame = time.monotonic()
+                        yield ": keepalive\n\n"
+                    continue
+                batch = [first, *viewer.drain(LIVE_BATCH - 1)]
+                await _name_requests(batch, names)
+                last_frame = time.monotonic()
+                yield _sse({"type": "events", "events": batch, "dropped": viewer.dropped})
+            yield _sse({"type": "status", "state": "ended", "reason": "stream time limit"})
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

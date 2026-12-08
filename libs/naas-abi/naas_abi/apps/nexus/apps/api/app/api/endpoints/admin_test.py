@@ -731,3 +731,86 @@ def test_the_real_live_hub_is_one_per_process_and_loop(monkeypatch) -> None:
 
     first, second = asyncio.run(twice())
     assert first is second and first is not None
+
+
+def _live_request_frames(monkeypatch, query: str) -> list[dict]:
+    import json
+    from datetime import timedelta
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.live_requests import (
+        LiveRequestsHub,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import requests_since
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests_test import (
+        T0,
+        FakeLog,
+        request,
+    )
+
+    log = FakeLog([request("usr_a", 1, 1), request("svc", 2, 1), request("usr_a", 3, 2)])
+    hub = LiveRequestsHub(
+        lambda since, limit: requests_since(log, since, limit),
+        now=lambda: T0 + timedelta(minutes=2.5),
+        interval=0.01,
+    )
+
+    async def live_hub(_log):
+        return hub
+
+    async def name(actors):
+        for actor in actors:
+            if actor["actor"] == "usr_a":
+                actor["name"] = "Ada"
+
+    monkeypatch.setattr(admin, "_activity_log", lambda: log)
+    monkeypatch.setattr(admin, "_live_requests_hub", live_hub)
+    monkeypatch.setattr(admin, "_name_actors", name)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+    with client.stream("GET", f"/api/admin/requests/stream?max_seconds=1&{query}") as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        frames = [
+            json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")
+        ]
+    assert not hub.running  # the tail stops with its last viewer
+    return frames
+
+
+def test_the_live_requests_catch_up_then_send_what_is_recorded_named(monkeypatch) -> None:
+    frames = _live_request_frames(monkeypatch, "after=2026-12-08T10:01:30Z")
+
+    assert frames[0] == {"type": "status", "state": "live"}
+    batches = [f for f in frames if f["type"] == "events"]
+    # Caught up from the newest request held to the stream's start, then the tail.
+    assert [[r["id"] for r in b["events"]] for b in batches] == [["svc/1"], ["usr_a/2"]]
+    assert batches[0]["gap"] is False
+    assert batches[1]["events"][0]["actor_name"] == "Ada"
+    assert frames[-1] == {"type": "status", "state": "ended", "reason": "stream time limit"}
+
+
+def test_the_live_requests_narrow_to_an_actor_and_a_search(monkeypatch) -> None:
+    frames = _live_request_frames(monkeypatch, "after=2026-12-08T10:00:00Z&actor=usr_a")
+    batches = [f for f in frames if f["type"] == "events"]
+    assert [[r["id"] for r in b["events"]] for b in batches] == [["usr_a/1"], ["usr_a/2"]]
+
+
+def test_the_live_requests_without_a_log_say_so_and_a_bad_time_is_422(monkeypatch) -> None:
+    import json
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    monkeypatch.setattr(admin, "_activity_log", lambda: None)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+    with client.stream("GET", "/api/admin/requests/stream") as response:
+        frames = [
+            json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")
+        ]
+    assert frames == [{"type": "status", "state": "unavailable", "reason": "No activity log"}]
+    assert client.get("/api/admin/requests/stream", params={"after": "soon"}).status_code == 422
+
+
+def test_the_live_requests_are_superadmin_only() -> None:
+    client = _client(superadmin=False, auth_service=AsyncMock())
+
+    assert client.get("/api/admin/requests/stream").status_code == 403

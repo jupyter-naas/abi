@@ -21,7 +21,7 @@ import logging
 import weakref
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from naas_abi_core.services.event.EventFilter import matches
 
@@ -161,16 +161,19 @@ class LiveEventsHub:
                         await task
 
 
-class PerLoop:
+Hub = TypeVar("Hub")
+
+
+class PerLoop(Generic[Hub]):
     """One hub per event loop of the process (its lock and task belong to that loop)."""
 
-    def __init__(self, build: Callable[[], LiveEventsHub]) -> None:
+    def __init__(self, build: Callable[[], Hub]) -> None:
         self._build = build
-        self._hubs: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, LiveEventsHub] = (
+        self._hubs: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Hub] = (
             weakref.WeakKeyDictionary()
         )
 
-    def get(self) -> LiveEventsHub:
+    def get(self) -> Hub:
         loop = asyncio.get_running_loop()
         hub = self._hubs.get(loop)
         if hub is None:
