@@ -354,39 +354,11 @@
 
 /* -- Graph ------------------------------------------------------------------------- */
 
-/* The Graph tab: no frame of its own (as the database pages), its bar, then the graph. */
-.activity-graph-db {
+/* The Events database's Graph view (#1920): how much is drawn, then the graph. */
+.activity-graph-view {
   display: flex;
-  flex: none;
   flex-direction: column;
-  gap: 12px;
-}
-
-.activity-graph-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.activity-graph-filters {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.activity-graph-chip-remove {
-  display: inline-flex;
-  align-items: center;
-  color: inherit;
-  opacity: 0.7;
-}
-
-.activity-graph-chip-remove:hover {
-  opacity: 1;
+  gap: 8px;
 }
 
 .activity-graph-count {

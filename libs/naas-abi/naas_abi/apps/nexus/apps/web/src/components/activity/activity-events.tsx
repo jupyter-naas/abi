@@ -1,16 +1,16 @@
 'use client';
 
 /**
- * The Events tab: the event log as a database (table and list views, saved per scope, with
- * filter, sort and grouping), newest first. Its filters (type, service, actor, workspace) and
- * its search are applied by the server, over the whole log, and kept in the URL; their choices
- * come from the frame's summary and the event types, not from the events loaded. Its sort and
- * grouping order the events loaded; older pages on demand. Live, the events stored from then on
- * that pass the filters arrive on top (`activity-live`); Paused, they wait. A row opens the
- * inspector.
+ * The Events tab: the event log as a database (table, list and graph views, saved per scope,
+ * with filter, sort and grouping), newest first. Its filters (type, service, actor, workspace)
+ * and its search are applied by the server, over the whole log, and kept in the URL; their
+ * choices come from the frame's summary and the event types, not from the events loaded. Its
+ * sort and grouping order the events loaded; older pages on demand. A Graph view draws them as
+ * BFO processes (`activity-graph`). Live, the events stored from then on that pass the filters
+ * arrive on top (`activity-live`); Paused, they wait. A row, or a process, opens the inspector.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, List, ScrollText, Table2 } from 'lucide-react';
+import { Activity, List, ScrollText, Share2, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,6 +31,7 @@ import {
   EVENTS_SCHEMA,
   eventGroups,
   eventRecord,
+  listsRows,
   type EventKey,
   type EventRecord,
   type EventViewType,
@@ -44,6 +45,7 @@ import {
   hasFacets,
   type EventFacets,
 } from './activity-facets';
+import { EventsGraph } from './activity-graph';
 import { mergeLive, newestSeq, type LiveStream } from './activity-live';
 import { useLiveEvents, type LiveState } from './activity-live-ui';
 import type { ActivityScope, EventSummary, EventTypeRow } from './activity-types';
@@ -60,7 +62,11 @@ export function oldestSeq(rows: PlatformEvent[]): number | null {
 const VIEW_TYPES: ViewTypeDef<EventViewType>[] = [
   { type: 'table', label: 'Table', icon: Table2 },
   { type: 'list', label: 'List', icon: List },
+  { type: 'graph', label: 'Graph', icon: Share2 },
 ];
+
+/** The views that draw the events rather than list them. */
+const DRAWN_TYPES: EventViewType[] = ['graph'];
 
 function EventValue({ record, propertyKey, timeZone }: { record: EventRecord; propertyKey: EventKey; timeZone?: string }) {
   if (propertyKey === 'type') {
@@ -91,6 +97,10 @@ export function ActivityEvents({
   onFacets,
   onSearch,
   onOpen,
+  focusUri = null,
+  onPick,
+  graph = false,
+  onGraphShown,
   onRows,
   live,
   paused,
@@ -109,6 +119,14 @@ export function ActivityEvents({
   onFacets: (facets: EventFacets) => void;
   onSearch: (q: string) => void;
   onOpen: (event: PlatformEvent) => void;
+  /** The open event: a Graph view centres on it. */
+  focusUri?: string | null;
+  /** A process clicked in a Graph view, by IRI: the inspector opens beside the graph. */
+  onPick: (uri: string) => void;
+  /** An old Graph tab link (`?view=graph`): open on a Graph view. */
+  graph?: boolean;
+  /** The Graph view such a link asked for is shown: the URL can say `view=events`. */
+  onGraphShown?: () => void;
   /** The rows held, for the inspector (its graph draws them). */
   onRows: (rows: PlatformEvent[]) => void;
   live: LiveStream;
@@ -137,7 +155,9 @@ export function ActivityEvents({
   // The URL says what is shown. A view picked (or the page opened on a plain link) writes its
   // filters to the URL. A link's filters (or Back's) narrow this visit only: the bar shows them
   // as the view's current, unsaved state, and the saved view keeps its own. A saved view's
-  // filters change only when they are edited in its bar.
+  // filters change only when they are edited in its bar. An old Graph tab link opens on a
+  // Graph view (added if the person removed theirs) before any of this, as if it were the
+  // saved one: its filters narrow the visit as any link's.
   const urlKey = facetsKey(facets);
   const viewFacets = useMemo(() => facetsOfFilters(view.filters), [view.filters]);
   const viewKey = facetsKey(viewFacets);
@@ -148,17 +168,26 @@ export function ActivityEvents({
     [view, urlKey, viewKey],
   );
   const shownView = useRef<string | null>(null);
-  const latest = useRef({ facets, viewFacets, urlKey, viewKey, onFacets });
-  latest.current = { facets, viewFacets, urlKey, viewKey, onFacets };
+  const latest = useRef({ facets, viewFacets, urlKey, viewKey, onFacets, graph, onGraphShown, views });
+  latest.current = { facets, viewFacets, urlKey, viewKey, onFacets, graph, onGraphShown, views };
 
   useEffect(() => {
     if (!views.hydrated) return;
     const now = latest.current;
     const before = shownView.current;
+    const legacyGraph = before === null && now.graph;
+    if (legacyGraph && now.views.activeView.type !== 'graph') {
+      const saved = now.views.views.find((v) => v.type === 'graph');
+      if (saved) now.views.selectView(saved.id);
+      else now.views.addView('graph');
+      return;
+    }
     shownView.current = view.id;
-    if (before === view.id || now.urlKey === now.viewKey) return;
     // Opened on a link with filters: they hold for this visit, the view is left as saved.
-    if (before === null && hasFacets(now.facets)) return;
+    if (before === view.id || now.urlKey === now.viewKey || (before === null && hasFacets(now.facets))) {
+      if (legacyGraph) now.onGraphShown?.();
+      return;
+    }
     now.onFacets(now.viewFacets);
   }, [views.hydrated, view.id]);
 
@@ -260,6 +289,7 @@ export function ActivityEvents({
         countLabel={(n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'event' : 'events'}${more ? ' loaded' : ''}`}
         defaultFilterProperty="actor"
         defaultGroupBy="service"
+        drawnTypes={DRAWN_TYPES}
         serverFilters={serverFilters}
         iconOnly
         singleRow
@@ -278,36 +308,40 @@ export function ActivityEvents({
         )
       ) : (
         <>
-          <DatabaseBody
-            schema={EVENTS_SCHEMA}
-            view={shown}
-            groups={groups}
-            getId={(record) => record.uri}
-            onOpen={(record) => onOpen(record.event)}
-            renderCard={(record) => (
-              <DataCard
-                icon={Activity}
-                title={record.type}
-                titleHint={record.typeUri}
-                badges={[<Badge key="service">{record.service}</Badge>]}
-                facts={[
-                  { id: 'time', label: 'Time', value: <EventValue record={record} propertyKey="time" timeZone={timeZone} /> },
-                  { id: 'actor', label: 'Actor', value: record.actor ?? '—' },
-                ]}
-                onClick={() => onOpen(record.event)}
-              />
-            )}
-            renderValue={(record, key) => <EventValue record={record} propertyKey={key} timeZone={timeZone} />}
-            renderLeading={(record) => (
-              <span
-                className="activity-event-mark"
-                data-event={record.uri}
-                data-error={record.error ? '' : undefined}
-                title={record.error ? 'An error' : undefined}
-                aria-hidden="true"
-              />
-            )}
-          />
+          {!listsRows(shown) ? (
+            <EventsGraph rows={rows} focusUri={focusUri} onPick={onPick} />
+          ) : (
+            <DatabaseBody
+              schema={EVENTS_SCHEMA}
+              view={shown}
+              groups={groups}
+              getId={(record) => record.uri}
+              onOpen={(record) => onOpen(record.event)}
+              renderCard={(record) => (
+                <DataCard
+                  icon={Activity}
+                  title={record.type}
+                  titleHint={record.typeUri}
+                  badges={[<Badge key="service">{record.service}</Badge>]}
+                  facts={[
+                    { id: 'time', label: 'Time', value: <EventValue record={record} propertyKey="time" timeZone={timeZone} /> },
+                    { id: 'actor', label: 'Actor', value: record.actor ?? '—' },
+                  ]}
+                  onClick={() => onOpen(record.event)}
+                />
+              )}
+              renderValue={(record, key) => <EventValue record={record} propertyKey={key} timeZone={timeZone} />}
+              renderLeading={(record) => (
+                <span
+                  className="activity-event-mark"
+                  data-event={record.uri}
+                  data-error={record.error ? '' : undefined}
+                  title={record.error ? 'An error' : undefined}
+                  aria-hidden="true"
+                />
+              )}
+            />
+          )}
           {more ? (
             <div className="activity-more">
               <Button variant="secondary" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>

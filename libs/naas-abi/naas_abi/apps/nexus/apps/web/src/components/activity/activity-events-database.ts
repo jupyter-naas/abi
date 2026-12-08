@@ -1,8 +1,8 @@
 /**
  * The Events tab as a database (the Vectors and Datasets pattern), without React: an event is
- * a row (its type, time, service, actor, workspace and seq), with table and list views, saved
- * per scope. Its filters are the server's (`activity-facets`); its sort and grouping order the
- * events loaded.
+ * a row (its type, time, service, actor, workspace and seq), with table, list and graph views,
+ * saved per scope. Its filters are the server's (`activity-facets`); its sort and grouping
+ * order the events loaded (a graph draws them as BFO processes, unsorted and ungrouped).
  */
 import { createSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
 import type { DatabaseViewsOptions } from '@/components/database-view/use-database-views';
@@ -27,7 +27,13 @@ export interface EventRecord {
 }
 
 export type EventKey = 'type' | 'time' | 'service' | 'actor' | 'workspace' | 'seq';
-export type EventViewType = 'table' | 'list';
+export type EventViewType = 'table' | 'list' | 'graph';
+/** The views that list the events as rows (the database body's layouts). */
+export type EventRowsType = Exclude<EventViewType, 'graph'>;
+
+export function listsRows(view: ViewConfig<EventKey, EventViewType>): view is ViewConfig<EventKey, EventRowsType> {
+  return view.type !== 'graph';
+}
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
@@ -73,15 +79,29 @@ export const EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(PROPERTIES);
 /** The properties the server filters on. */
 export const EVENT_FILTER_KEYS: EventKey[] = ['type', 'service', 'actor', 'workspace'];
 
-const VIEW_TYPE_LABELS: Record<EventViewType, string> = { table: 'Table', list: 'List' };
+const VIEW_TYPE_LABELS: Record<EventViewType, string> = { table: 'Table', list: 'List', graph: 'Graph' };
 
 const DEFAULT_VISIBLE: Record<EventViewType, EventKey[]> = {
   table: ['time', 'service', 'actor', 'workspace', 'seq'],
   list: ['time', 'actor', 'workspace'],
+  graph: [],
 };
 
+/** A set saved before the Graph was a view (version 1, #1920) gains one, once: the version
+ *  saved with it then keeps a Graph view the person removed from coming back. */
+function upgradeEventViews(
+  views: ViewConfig<EventKey, EventViewType>[],
+  from: number,
+): (ViewConfig<EventKey, EventViewType> | Omit<ViewConfig<EventKey, EventViewType>, 'id'>)[] {
+  if (from >= 2 || views.some((view) => view.type === 'graph')) return views;
+  return [...views, EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph)];
+}
+
 export const EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
+  // The key keeps its `v1`: the sets saved under it carry their own version.
   storagePrefix: 'nexus.activity.events.views.v1',
+  version: 2,
+  upgrade: upgradeEventViews,
   viewTypeLabels: VIEW_TYPE_LABELS,
   propertyKeys: PROPERTIES.map((p) => p.key),
   titleKey: 'type',
@@ -98,6 +118,7 @@ export const EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
     EVENT_VIEWS.createView('table', 'Events'),
     { ...EVENT_VIEWS.createView('list', 'By service'), groupBy: 'service' },
     { ...EVENT_VIEWS.createView('list', 'By actor'), groupBy: 'actor' },
+    EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph),
   ],
 };
 

@@ -381,6 +381,7 @@ export function ViewBar<R, K extends string, T extends string>({
   countLabel,
   defaultFilterProperty,
   groupedTypes = [],
+  drawnTypes = [],
   defaultGroupBy,
   actions,
   tabs,
@@ -404,6 +405,8 @@ export function ViewBar<R, K extends string, T extends string>({
   defaultFilterProperty: K;
   /** Layouts that always need a grouping axis (a board's columns). */
   groupedTypes?: T[];
+  /** Layouts that draw the rows rather than list them (a graph): no Sort, Group or Properties. */
+  drawnTypes?: T[];
   /** Axis a grouped layout falls back to when the view has none. */
   defaultGroupBy?: K;
   /** Extra controls at the end of the bar (e.g. a "New" button). */
@@ -427,6 +430,7 @@ export function ViewBar<R, K extends string, T extends string>({
   const activeFilters =
     view.filters.length + Object.values(view.columnFilters ?? {}).filter((state) => !isBlank(state as ColumnFilterState)).length;
   const alwaysGrouped = groupedTypes.includes(view.type);
+  const drawn = drawnTypes.includes(view.type);
 
   const groupByForType = (type: T, current: K | null): K | null =>
     groupedTypes.includes(type) ? current ?? defaultGroupBy ?? null : current;
@@ -549,187 +553,192 @@ export function ViewBar<R, K extends string, T extends string>({
           </div>
         </Popover>
 
-        {/* Sort */}
-        <Popover
-          align="right"
-          width="w-64"
-          trigger={({ toggle }) => (
-            <ToolbarButton onClick={toggle} active={!!view.sort} title="Sort" aria-label="Sort">
-              <ArrowUpDown size={13} />
-              {!iconOnly && 'Sort'}
-            </ToolbarButton>
-          )}
-        >
-          <div className="space-y-2">
-            <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Sort by
-            </p>
-            <MenuSelect
-              value={view.sort?.property ?? schema.titleKey}
-              onChange={(value) =>
-                api.updateActiveView({
-                  sort: { property: value as K, direction: view.sort?.direction ?? 'asc' },
-                })
-              }
-            >
-              <option value={schema.titleKey}>{titleLabel}</option>
-              {schema.optionalProperties.map((property) => (
-                <option key={property.key} value={property.key}>
-                  {property.label}
-                </option>
-              ))}
-            </MenuSelect>
-            <MenuSelect
-              value={view.sort?.direction ?? 'asc'}
-              onChange={(value) =>
-                api.updateActiveView({
-                  sort: {
-                    property: view.sort?.property ?? schema.titleKey,
-                    direction: value as 'asc' | 'desc',
-                  },
-                })
-              }
-            >
-              <option value="asc">Ascending</option>
-              <option value="desc">Descending</option>
-            </MenuSelect>
-            {view.sort && (
-              <button
-                onClick={() => api.updateActiveView({ sort: null })}
-                className="px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-              >
-                Reset to {titleLabel.toLowerCase()}
-              </button>
-            )}
-          </div>
-        </Popover>
-
-        {/* Group */}
-        <Popover
-          align="right"
-          width="w-56"
-          trigger={({ toggle }) => (
-            <ToolbarButton onClick={toggle} active={!!view.groupBy} title="Group" aria-label="Group">
-              <Group size={13} />
-              {!iconOnly && 'Group'}
-            </ToolbarButton>
-          )}
-        >
-          {(close) => (
-            <div className="space-y-1">
-              <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                Group by
-              </p>
-              <button
-                onClick={() => {
-                  api.updateActiveView({ groupBy: null });
-                  close();
-                }}
-                disabled={alwaysGrouped}
-                className={cn(
-                  'flex w-full items-center px-2 py-1.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                  view.groupBy === null
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )}
-              >
-                None
-              </button>
-              {schema.groupableProperties.map((property) => (
-                <button
-                  key={property.key}
-                  onClick={() => {
-                    api.updateActiveView({ groupBy: property.key });
-                    close();
-                  }}
-                  className={cn(
-                    'flex w-full items-center px-2 py-1.5 text-sm transition-colors',
-                    view.groupBy === property.key
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
-                >
-                  {property.label}
-                </button>
-              ))}
-              {alwaysGrouped && (
-                <p className="px-2 pt-1 text-[11px] text-muted-foreground">
-                  A board is always grouped.
-                </p>
+        {/* Sort, Group and Properties order and show rows: a layout that draws them has none. */}
+        {!drawn && (
+          <>
+            {/* Sort */}
+            <Popover
+              align="right"
+              width="w-64"
+              trigger={({ toggle }) => (
+                <ToolbarButton onClick={toggle} active={!!view.sort} title="Sort" aria-label="Sort">
+                  <ArrowUpDown size={13} />
+                  {!iconOnly && 'Sort'}
+                </ToolbarButton>
               )}
-            </div>
-          )}
-        </Popover>
-
-        {/* Properties */}
-        <Popover
-          align="right"
-          width="w-64"
-          trigger={({ toggle }) => (
-            <ToolbarButton onClick={toggle} title="Properties" aria-label="Properties">
-              <Settings2 size={13} />
-              {!iconOnly && 'Properties'}
-            </ToolbarButton>
-          )}
-        >
-          <div className="space-y-1">
-            <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Shown
-            </p>
-            {view.visible.length === 0 && (
-              <p className="px-1 pb-1 text-xs text-muted-foreground">
-                Only the {titleLabel.toLowerCase()} is shown.
-              </p>
-            )}
-            {view.visible.map((key, index) => (
-              <div key={key} className="flex items-center gap-1 px-1 py-0.5">
-                <span className="flex-1 truncate text-sm">{schema.propertyByKey[key].label}</span>
-                <button
-                  onClick={() => moveProperty(key, -1)}
-                  disabled={index === 0}
-                  title="Move up"
-                  className="p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
+            >
+              <div className="space-y-2">
+                <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Sort by
+                </p>
+                <MenuSelect
+                  value={view.sort?.property ?? schema.titleKey}
+                  onChange={(value) =>
+                    api.updateActiveView({
+                      sort: { property: value as K, direction: view.sort?.direction ?? 'asc' },
+                    })
+                  }
                 >
-                  <ArrowUp size={11} />
-                </button>
-                <button
-                  onClick={() => moveProperty(key, 1)}
-                  disabled={index === view.visible.length - 1}
-                  title="Move down"
-                  className="p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
+                  <option value={schema.titleKey}>{titleLabel}</option>
+                  {schema.optionalProperties.map((property) => (
+                    <option key={property.key} value={property.key}>
+                      {property.label}
+                    </option>
+                  ))}
+                </MenuSelect>
+                <MenuSelect
+                  value={view.sort?.direction ?? 'asc'}
+                  onChange={(value) =>
+                    api.updateActiveView({
+                      sort: {
+                        property: view.sort?.property ?? schema.titleKey,
+                        direction: value as 'asc' | 'desc',
+                      },
+                    })
+                  }
                 >
-                  <ArrowDown size={11} />
-                </button>
-                <button
-                  onClick={() => toggleProperty(key)}
-                  title="Hide property"
-                  className="p-1 text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <Eye size={12} />
-                </button>
-              </div>
-            ))}
-
-            <div className="my-1 border-t border-border/60" />
-            <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Hidden
-            </p>
-            {schema.optionalProperties
-              .filter((property) => !view.visible.includes(property.key))
-              .map((property) => (
-                <div key={property.key} className="flex items-center gap-1 px-1 py-0.5">
-                  <span className="flex-1 truncate text-sm text-muted-foreground">{property.label}</span>
+                  <option value="asc">Ascending</option>
+                  <option value="desc">Descending</option>
+                </MenuSelect>
+                {view.sort && (
                   <button
-                    onClick={() => toggleProperty(property.key)}
-                    title="Show property"
-                    className="p-1 text-muted-foreground transition-colors hover:text-foreground"
+                    onClick={() => api.updateActiveView({ sort: null })}
+                    className="px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
                   >
-                    <EyeOff size={12} />
+                    Reset to {titleLabel.toLowerCase()}
                   </button>
+                )}
+              </div>
+            </Popover>
+
+            {/* Group */}
+            <Popover
+              align="right"
+              width="w-56"
+              trigger={({ toggle }) => (
+                <ToolbarButton onClick={toggle} active={!!view.groupBy} title="Group" aria-label="Group">
+                  <Group size={13} />
+                  {!iconOnly && 'Group'}
+                </ToolbarButton>
+              )}
+            >
+              {(close) => (
+                <div className="space-y-1">
+                  <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Group by
+                  </p>
+                  <button
+                    onClick={() => {
+                      api.updateActiveView({ groupBy: null });
+                      close();
+                    }}
+                    disabled={alwaysGrouped}
+                    className={cn(
+                      'flex w-full items-center px-2 py-1.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                      view.groupBy === null
+                        ? 'bg-muted text-foreground'
+                        : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
+                  >
+                    None
+                  </button>
+                  {schema.groupableProperties.map((property) => (
+                    <button
+                      key={property.key}
+                      onClick={() => {
+                        api.updateActiveView({ groupBy: property.key });
+                        close();
+                      }}
+                      className={cn(
+                        'flex w-full items-center px-2 py-1.5 text-sm transition-colors',
+                        view.groupBy === property.key
+                          ? 'bg-muted text-foreground'
+                          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                      )}
+                    >
+                      {property.label}
+                    </button>
+                  ))}
+                  {alwaysGrouped && (
+                    <p className="px-2 pt-1 text-[11px] text-muted-foreground">
+                      A board is always grouped.
+                    </p>
+                  )}
                 </div>
-              ))}
-          </div>
-        </Popover>
+              )}
+            </Popover>
+
+            {/* Properties */}
+            <Popover
+              align="right"
+              width="w-64"
+              trigger={({ toggle }) => (
+                <ToolbarButton onClick={toggle} title="Properties" aria-label="Properties">
+                  <Settings2 size={13} />
+                  {!iconOnly && 'Properties'}
+                </ToolbarButton>
+              )}
+            >
+              <div className="space-y-1">
+                <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Shown
+                </p>
+                {view.visible.length === 0 && (
+                  <p className="px-1 pb-1 text-xs text-muted-foreground">
+                    Only the {titleLabel.toLowerCase()} is shown.
+                  </p>
+                )}
+                {view.visible.map((key, index) => (
+                  <div key={key} className="flex items-center gap-1 px-1 py-0.5">
+                    <span className="flex-1 truncate text-sm">{schema.propertyByKey[key].label}</span>
+                    <button
+                      onClick={() => moveProperty(key, -1)}
+                      disabled={index === 0}
+                      title="Move up"
+                      className="p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
+                    >
+                      <ArrowUp size={11} />
+                    </button>
+                    <button
+                      onClick={() => moveProperty(key, 1)}
+                      disabled={index === view.visible.length - 1}
+                      title="Move down"
+                      className="p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
+                    >
+                      <ArrowDown size={11} />
+                    </button>
+                    <button
+                      onClick={() => toggleProperty(key)}
+                      title="Hide property"
+                      className="p-1 text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      <Eye size={12} />
+                    </button>
+                  </div>
+                ))}
+
+                <div className="my-1 border-t border-border/60" />
+                <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Hidden
+                </p>
+                {schema.optionalProperties
+                  .filter((property) => !view.visible.includes(property.key))
+                  .map((property) => (
+                    <div key={property.key} className="flex items-center gap-1 px-1 py-0.5">
+                      <span className="flex-1 truncate text-sm text-muted-foreground">{property.label}</span>
+                      <button
+                        onClick={() => toggleProperty(property.key)}
+                        title="Show property"
+                        className="p-1 text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <EyeOff size={12} />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </Popover>
+          </>
+        )}
 
         {actions}
       </div>

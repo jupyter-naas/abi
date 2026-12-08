@@ -69,6 +69,13 @@ describe('the Activity location', () => {
     });
   });
 
+  it('opens an old Graph tab link on Events, never writing it back', () => {
+    const at = activityLocation(new URLSearchParams('view=graph&actor=usr_1&event=e1'));
+    expect(at).toMatchObject({ view: 'events', graph: true, event: 'e1' });
+    expect(activityQuery(at)).toBe('view=events&actor=usr_1&event=e1');
+    expect(activityLocation(new URLSearchParams('view=events'))).not.toHaveProperty('graph');
+  });
+
   it("opens an old Event store link's item as the event", () => {
     expect(activityLocation(new URLSearchParams('view=types&item=e9')).event).toBe('e9');
   });

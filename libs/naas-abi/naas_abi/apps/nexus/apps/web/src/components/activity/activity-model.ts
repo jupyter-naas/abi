@@ -7,15 +7,14 @@ import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-proje
 import { facetParams, facetsOfParams, type EventFacets } from './activity-facets';
 import type { EventSummary } from './activity-types';
 
-export type ActivityView = 'overview' | 'events' | 'graph' | 'types';
+export type ActivityView = 'overview' | 'events' | 'types';
 
 export const ACTIVITY_TABS: { id: ActivityView; label: string; description: string }[] = [
   { id: 'overview', label: 'Overview', description: 'What happened in a frame of time: its events, actors and errors, by service' },
-  { id: 'events', label: 'Events', description: 'The event log, newest first: open an event for its fields, payload, graph and trace' },
   {
-    id: 'graph',
-    label: 'Graph',
-    description: "The events Events lists, drawn as processes in the 7 BFO buckets: open one for its fields, payload and trace",
+    id: 'events',
+    label: 'Events',
+    description: 'The event log, newest first, as a table, a list or a graph: open an event for its fields, payload, graph and trace',
   },
   { id: 'types', label: 'Types', description: 'Every event type, with its service, how many are stored and the last one' },
 ];
@@ -45,20 +44,27 @@ export interface ActivityLocation {
   window: FrameWindow;
   /** How many windows back the Overview's frame is (0: it ends now). */
   offset: number;
+  /** An old Graph tab link (`?view=graph`, #1920): Events opens on a Graph view. Never written
+   *  back: the next URL the page writes says `view=events`. */
+  graph?: boolean;
 }
 
 function viewOf(value: string | null): ActivityView {
-  return value === 'events' || value === 'graph' || value === 'types' ? value : 'overview';
+  // The Graph was a tab of its own: it is a view of Events now (#1920).
+  if (value === 'graph') return 'events';
+  return value === 'events' || value === 'types' ? value : 'overview';
 }
 
 function windowOf(value: string | null): FrameWindow {
   return FRAME_WINDOWS.some((w) => w.id === value) ? (value as FrameWindow) : DEFAULT_WINDOW;
 }
 
-/** Where the page is, from its query. An old Event store link's `?item=` opens that event. */
+/** Where the page is, from its query. An old Event store link's `?item=` opens that event; an
+ *  old Graph tab link (`?view=graph`) opens Events on a Graph view. */
 export function activityLocation(params: URLSearchParams): ActivityLocation {
   const offset = Number.parseInt(params.get('offset') ?? '', 10);
   return {
+    ...(params.get('view') === 'graph' ? { graph: true } : {}),
     view: viewOf(params.get('view')),
     facets: facetsOfParams(params),
     q: params.get('q') ?? '',
