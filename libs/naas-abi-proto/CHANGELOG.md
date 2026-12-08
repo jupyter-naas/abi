@@ -2,6 +2,22 @@
 
 <!-- version list -->
 
+## v0.10.0 (2026-12-08)
+
+### Features
+
+- **core**: A wrong embedding model of a filled collection can be corrected
+  ([`931098a`](https://github.com/jupyter-naas/abi/commit/931098acf00e5f6ae42d2e0a5c2ae64820ab0e73))
+
+- **core**: Record_many, a batch in one call with one authorization per actor
+  ([#1817](https://github.com/jupyter-naas/abi/pull/1817),
+  [`add6ea0`](https://github.com/jupyter-naas/abi/commit/add6ea0d5d14fec41c90f8dc13dedc1d5d9603b5))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+
 ## v0.9.0 (2026-12-04)
 
 ### Features

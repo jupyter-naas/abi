@@ -20,6 +20,19 @@ vi.mock('../../home/components/background-image-editor', () => ({
 vi.mock('./workspace-configuration', () => ({ WorkspaceConfiguration: () => null }));
 vi.mock('@/lib/home-background', () => ({ fetchCurrentBackgroundImage: vi.fn(async () => undefined) }));
 vi.mock('@/lib/workspace-groups', () => ({ existingWorkspaceGroups: vi.fn(async () => ['Audit']) }));
+// The organizations the Organization field lists: two, the workspace's own among them.
+const orgs = vi.hoisted(() => ({
+  state: {
+    organizations: [
+      { id: 'org-1', name: 'Acme', slug: 'acme' },
+      { id: 'org-2', name: 'Beta', slug: 'beta' },
+    ],
+    fetchOrganizations: async () => undefined,
+  },
+}));
+vi.mock('@/stores/organization', () => ({
+  useOrganizationStore: (select: (state: typeof orgs.state) => unknown) => select(orgs.state),
+}));
 
 import { clearPageState } from '@/lib/page-state';
 import { clearResources } from '@/lib/resource-cache';
@@ -72,14 +85,24 @@ async function open() {
 const label = (m: Mounted, id: string) => m.host.querySelector(`label[for="${id}"]`)?.textContent;
 
 describe('Workspace › General', () => {
-  it('lays out Name and Slug side by side, then Workspace Group', async () => {
+  it('lays out Name and Slug side by side, then Organization and Workspace Group', async () => {
     const m = await open();
     const fields = [...m.host.querySelectorAll('.account-profile-form-grid > .account-profile-field label')].map(
       (l) => l.textContent
     );
-    expect(fields).toEqual(['Name', 'Slug', 'Workspace Group']);
+    expect(fields).toEqual(['Name', 'Slug', 'Organization', 'Workspace Group']);
     expect(label(m, 'workspace-name')).toBe('Name');
     expect(label(m, 'workspace-group')).toBe('Workspace Group');
+  });
+
+  it("shows the workspace's organization among the caller's, read-only until a move exists", async () => {
+    useWorkspaceStore.setState({ workspaces: [{ ...WORKSPACE, organizationId: 'org-2' }], currentWorkspaceId: 'ws-1' });
+    const m = await open();
+    const select = m.host.querySelector('#workspace-organization') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Acme', 'Beta']);
+    expect(select.value).toBe('org-2');
+    expect(select.disabled).toBe(true);
+    expect(m.host.querySelector('[data-workspace-organization]')?.textContent).toContain('not available yet');
   });
 
   it('says there are unsaved changes, as Organization › General, and discards them', async () => {

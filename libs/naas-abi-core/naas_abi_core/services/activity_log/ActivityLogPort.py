@@ -23,9 +23,7 @@ class ActivityEvent(BaseModel):
 
     actor_id: str
     event_type: str
-    timestamp: datetime = Field(
-        default_factory=lambda: datetime.now(UTC)
-    )
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     correlation_id: str | None = None
     attributes: dict[str, Any] = Field(default_factory=dict)
     # Assigned by the store, increasing per actor; set on events read back,
@@ -106,6 +104,14 @@ class IActivityLogAdapter(ABC):
         raise NotImplementedError()
 
     @abstractmethod
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """Store ``events``, each under its own ``actor_id``, in the order given:
+        an actor's events get increasing ``seq`` in that order, as if recorded
+        one by one. An event the store refuses keeps no other out; the first
+        such error is raised once the others are stored."""
+        raise NotImplementedError()
+
+    @abstractmethod
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None
     ) -> list[ActivityEvent]:
@@ -133,6 +139,11 @@ class IActivityLogAdapter(ABC):
 class IActivityLogDomain(ABC):
     @abstractmethod
     def record(self, event: ActivityEvent) -> None:
+        raise NotImplementedError()
+
+    @abstractmethod
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """A batch, each event under its own ``actor_id``, in order."""
         raise NotImplementedError()
 
     @abstractmethod

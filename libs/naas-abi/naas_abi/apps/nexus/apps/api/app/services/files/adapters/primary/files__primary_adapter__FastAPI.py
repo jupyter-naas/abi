@@ -814,23 +814,26 @@ async def download_folder_archive(
     Authorized first; then one recursive listing, in a worker thread, checks
     the limits: past them, 413 (``archive_too_large``) before any byte. The
     zip is read from storage and written in worker threads as the client
-    downloads it. A person builds one archive at a time and the process a few
+    downloads it. A person builds one archive at a time and the deployment a few
     (429 ``archive_busy``). No database session is held while it streams.
     """
     scoped_path = await _authorize_path(
         current_user, path, workspace_id, scope, "read", files_service=files_service
     )
     slots = archive_slots()
-    slot = slots.claim(current_user.id)
+    # The slots may be the shared key-value store's: off the event loop.
+    slot = await run_in_threadpool(slots.claim, current_user.id)
     if slot is None:
-        return archive_busy(slots, current_user.id)
+        return await run_in_threadpool(archive_busy, slots, current_user.id)
     try:
         plan = await run_in_threadpool(files_service.plan_folder_archive, scoped_path)
     except BaseException:
         slot.release()
         raise
     return ArchiveResponse(
-        files_service.iter_folder_archive(plan), filename=plan.filename, on_close=slot.release
+        slot.kept(files_service.iter_folder_archive(plan)),
+        filename=plan.filename,
+        on_close=slot.release,
     )
 
 

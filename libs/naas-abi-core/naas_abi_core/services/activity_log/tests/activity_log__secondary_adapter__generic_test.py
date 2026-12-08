@@ -29,6 +29,7 @@ class GenericActivityLogSecondaryAdapterTest(ABC):
 
     def test_adapter_has_required_methods(self, adapter_class):
         assert callable(getattr(adapter_class, "record", None))
+        assert callable(getattr(adapter_class, "record_many", None))
         assert callable(getattr(adapter_class, "query", None))
         assert callable(getattr(adapter_class, "list_actors", None))
         assert callable(getattr(adapter_class, "shutdown", None))
@@ -137,9 +138,7 @@ class GenericActivityLogSecondaryAdapterTest(ABC):
             "bool": True,
             "float": 1.5,
         }
-        adapter.record(
-            ActivityEvent(actor_id=actor, event_type="x", attributes=attrs)
-        )
+        adapter.record(ActivityEvent(actor_id=actor, event_type="x", attributes=attrs))
         results = adapter.query(actor)
         assert results[0].attributes == attrs
 
@@ -155,7 +154,9 @@ class GenericActivityLogSecondaryAdapterTest(ABC):
     def test_events_read_back_carry_an_increasing_seq(self, adapter):
         actor = f"user:{uuid4()}"
         for i in range(3):
-            adapter.record(ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i}))
+            adapter.record(
+                ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i})
+            )
 
         seqs = [e.seq for e in adapter.query(actor)]
 
@@ -165,11 +166,14 @@ class GenericActivityLogSecondaryAdapterTest(ABC):
     def test_pages_newest_first_with_a_seq_cursor(self, adapter):
         actor = f"user:{uuid4()}"
         for i in range(5):
-            adapter.record(ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i}))
+            adapter.record(
+                ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i})
+            )
 
         first = adapter.query(actor, ActivityLogQuery(newest_first=True, limit=2))
         second = adapter.query(
-            actor, ActivityLogQuery(newest_first=True, limit=2, before_seq=first[-1].seq)
+            actor,
+            ActivityLogQuery(newest_first=True, limit=2, before_seq=first[-1].seq),
         )
         rest = adapter.query(
             actor, ActivityLogQuery(newest_first=True, before_seq=second[-1].seq)
@@ -180,12 +184,96 @@ class GenericActivityLogSecondaryAdapterTest(ABC):
     def test_after_seq_reads_one_event_by_seq(self, adapter):
         actor = f"user:{uuid4()}"
         for i in range(3):
-            adapter.record(ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i}))
+            adapter.record(
+                ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i})
+            )
         middle = adapter.query(actor)[1]
 
-        (found,) = adapter.query(actor, ActivityLogQuery(after_seq=middle.seq - 1, limit=1))
+        (found,) = adapter.query(
+            actor, ActivityLogQuery(after_seq=middle.seq - 1, limit=1)
+        )
 
         assert (found.seq, found.attributes) == (middle.seq, {"i": 1})
+
+    # ------------------------------------------------------------------
+    # record_many: a batch, each event under its own actor, in order.
+    # ------------------------------------------------------------------
+
+    def test_record_many_stores_each_event_under_its_actor_in_order(self, adapter):
+        a, b = f"user:{uuid4()}", f"user:{uuid4()}"
+        adapter.record_many(
+            [
+                ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i})
+                for actor, i in ((a, 0), (b, 0), (a, 1), (a, 2), (b, 1))
+            ]
+        )
+
+        for actor, expected in ((a, [0, 1, 2]), (b, [0, 1])):
+            events = adapter.query(actor)
+            assert [e.attributes["i"] for e in events] == expected
+            assert all(e.actor_id == actor for e in events)
+            seqs = [e.seq for e in events]
+            assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
+
+    def test_record_many_continues_each_actor_s_numbering(self, adapter):
+        actor = f"user:{uuid4()}"
+        adapter.record(
+            ActivityEvent(actor_id=actor, event_type="x", attributes={"i": 0})
+        )
+        adapter.record_many(
+            [
+                ActivityEvent(actor_id=actor, event_type="x", attributes={"i": i})
+                for i in (1, 2)
+            ]
+        )
+        adapter.record(
+            ActivityEvent(actor_id=actor, event_type="x", attributes={"i": 3})
+        )
+
+        events = adapter.query(actor)
+        assert [e.attributes["i"] for e in events] == [0, 1, 2, 3]
+        # Paging by seq reads the batch: nothing below the cursor is missed.
+        after_first = adapter.query(actor, ActivityLogQuery(after_seq=events[0].seq))
+        assert [e.attributes["i"] for e in after_first] == [1, 2, 3]
+
+    def test_record_many_keeps_every_field_of_an_event(self, adapter):
+        actor = f"user:{uuid4()}"
+        at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        attrs = {"nested": {"deep": [1, {"k": "v"}]}, "null": None, "float": 1.5}
+        adapter.record_many(
+            [
+                ActivityEvent(
+                    actor_id=actor,
+                    event_type="http.request",
+                    timestamp=at,
+                    correlation_id="req-1",
+                    attributes=attrs,
+                )
+            ]
+        )
+
+        (got,) = adapter.query(actor)
+        assert (got.event_type, got.correlation_id, got.attributes) == (
+            "http.request",
+            "req-1",
+            attrs,
+        )
+        assert got.timestamp == at
+
+    def test_record_many_of_no_event_records_nothing(self, adapter):
+        adapter.record_many([])
+
+    def test_record_many_actors_are_listed(self, adapter):
+        a, b = f"user:{uuid4()}", f"user:{uuid4()}"
+        adapter.record_many(
+            [
+                ActivityEvent(actor_id=a, event_type="x"),
+                ActivityEvent(actor_id=b, event_type="x"),
+            ]
+        )
+
+        actors = adapter.list_actors()
+        assert a in actors and b in actors
 
     # ------------------------------------------------------------------
     # query_stream: an actor's log read as the caller iterates.

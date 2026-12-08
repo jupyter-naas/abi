@@ -237,3 +237,236 @@ def test_a_change_notice_cannot_publish_a_revision_before_discarding_old_grants(
         release.set()
         notice.join(5)
         assert not notice.is_alive()
+
+
+# -- one compute per key (#1819) --------------------------------------------------------
+#
+# When an entry expires, every thread that asks for it at that moment used to read
+# the store for it. Now one computes and the others wait for its answer.
+
+_WAIT = 5  # seconds: a test that waits longer than this has deadlocked
+
+
+def _in_threads(*targets) -> list[threading.Thread]:
+    threads = [threading.Thread(target=target, daemon=True) for target in targets]
+    for thread in threads:
+        thread.start()
+    return threads
+
+
+def _joined(threads: list[threading.Thread]) -> None:
+    for thread in threads:
+        thread.join(_WAIT)
+    assert not any(thread.is_alive() for thread in threads), "deadlocked"
+
+
+def _waiting(cache, key, count: int) -> None:
+    """Until ``count`` callers wait for the compute of ``key`` in flight."""
+    deadline = time.monotonic() + _WAIT
+    while time.monotonic() < deadline:
+        with cache._lock:
+            flight = cache._flights.get(key)
+            if flight is not None and flight.waiters >= count:
+                return
+        time.sleep(0.001)
+    raise AssertionError(f"{count} waiters never came")
+
+
+class _Blocked:
+    """A compute that blocks until released, counting its runs."""
+
+    def __init__(self, value="value", error: Exception | None = None) -> None:
+        self.value = value
+        self.error = error
+        self.runs = 0
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self):
+        self.runs += 1
+        self.started.set()
+        assert self.release.wait(_WAIT)
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+
+def test_concurrent_callers_on_an_expired_key_compute_it_once():
+    cache = iam_service_module._TTLCache(60, 10)
+    assert cache.get("k", lambda: "old") == "old"
+    with cache._lock:  # expired
+        cache._entries["k"] = (time.monotonic() - 1, "old")
+    compute = _Blocked("new")
+    got: list[str] = []
+    leader = _in_threads(lambda: got.append(cache.get("k", compute)))
+    assert compute.started.wait(_WAIT)
+    others = _in_threads(*[lambda: got.append(cache.get("k", compute))] * 7)
+    _waiting(cache, "k", 7)
+    compute.release.set()
+    _joined(leader + others)
+    assert compute.runs == 1
+    assert got == ["new"] * 8
+    assert cache.get("k", lambda: "never") == "new"  # and it was stored
+
+
+def test_other_keys_do_not_wait_for_a_compute_in_flight():
+    cache = iam_service_module._TTLCache(60, 10)
+    compute = _Blocked()
+    leader = _in_threads(lambda: cache.get("slow", compute))
+    assert compute.started.wait(_WAIT)
+    assert cache.get("fast", lambda: "fast") == "fast"
+    compute.release.set()
+    _joined(leader)
+
+
+def test_a_failed_compute_reaches_every_waiter_and_stores_nothing():
+    cache = iam_service_module._TTLCache(60, 10)
+    compute = _Blocked(error=RuntimeError("store unreachable"))
+    errors: list[BaseException] = []
+
+    def call():
+        try:
+            cache.get("k", compute)
+        except RuntimeError as exc:
+            errors.append(exc)
+
+    leader = _in_threads(call)
+    assert compute.started.wait(_WAIT)
+    others = _in_threads(call, call, call)
+    _waiting(cache, "k", 3)
+    compute.release.set()
+    _joined(leader + others)
+    assert compute.runs == 1
+    assert len(errors) == 4
+    assert all(str(exc) == "store unreachable" for exc in errors)
+    assert cache.get("k", lambda: "fresh") == "fresh"  # nothing was stored
+
+
+def test_a_clear_during_a_compute_is_honoured():
+    """A compute that straddles a ``clear`` answers the calls that were already
+    waiting for it (they began before the change), but no call made after the
+    ``clear`` gets it, and it is not stored."""
+    cache = iam_service_module._TTLCache(60, 10)
+    stale = _Blocked("stale")
+    got: dict[str, str] = {}
+    leader = _in_threads(lambda: got.__setitem__("leader", cache.get("k", stale)))
+    assert stale.started.wait(_WAIT)
+    early = _in_threads(lambda: got.__setitem__("early", cache.get("k", stale)))
+    _waiting(cache, "k", 1)
+
+    cache.clear()  # a change lands while the old state is being read
+    # A call after the change does not wait for the read that began before it.
+    assert cache.get("k", lambda: "fresh") == "fresh"
+    stale.release.set()
+    _joined(leader + early)
+    assert stale.runs == 1
+    assert got == {"leader": "stale", "early": "stale"}
+    assert cache.get("k", lambda: "never") == "fresh"
+
+
+def test_a_compute_across_a_clear_is_not_stored_even_when_nothing_replaced_it():
+    cache = iam_service_module._TTLCache(60, 10)
+    stale = _Blocked("stale")
+    leader = _in_threads(lambda: cache.get("k", stale))
+    assert stale.started.wait(_WAIT)
+    cache.clear()
+    stale.release.set()
+    _joined(leader)
+    assert cache.get("k", lambda: "fresh") == "fresh"
+
+
+def test_a_compute_that_reads_another_cache_does_not_deadlock():
+    """Subjects are computed from floors and placements, each a cache of its own:
+    nothing is locked cache-wide while a value is computed."""
+    subjects = iam_service_module._TTLCache(60, 10)
+    floors = iam_service_module._TTLCache(60, 10)
+    load = _Blocked({"usr": 1})
+
+    def subject(name):
+        return lambda: (name, floors.get("floors", load))
+
+    got: list = []
+    first = _in_threads(lambda: got.append(subjects.get("bob", subject("bob"))))
+    assert load.started.wait(_WAIT)
+    # While floors load: the same subject waits, another one reads floors too,
+    # and an unrelated key is answered at once.
+    others = _in_threads(
+        lambda: got.append(subjects.get("bob", subject("bob"))),
+        lambda: got.append(subjects.get("alice", subject("alice"))),
+    )
+    _waiting(subjects, "bob", 1)
+    _waiting(floors, "floors", 1)
+    assert subjects.get("carol", lambda: "carol") == "carol"
+    load.release.set()
+    _joined(first + others)
+    assert load.runs == 1
+    assert sorted(got) == [
+        ("alice", {"usr": 1}),
+        ("bob", {"usr": 1}),
+        ("bob", {"usr": 1}),
+    ]
+
+
+def test_a_compute_that_asks_for_its_own_key_does_not_wait_for_itself():
+    cache = iam_service_module._TTLCache(60, 10)
+
+    def outer():
+        return ("outer", cache.get("k", lambda: "inner"))
+
+    done = _in_threads(lambda: cache.get("k", outer))
+    _joined(done)
+    assert cache.get("k", lambda: "never") == ("outer", "inner")
+
+
+# -- token floors in one read (#1819) ---------------------------------------------------
+
+
+def _counting_store_reads(monkeypatch, store) -> dict[str, int]:
+    calls: dict[str, int] = {}
+    for name in (
+        "token_floors",
+        "list_token_floors",
+        "get_principal",
+        "get_principals",
+    ):
+        original = getattr(store, name)
+
+        def counting(*args, _name=name, _original=original, **kwargs):
+            calls[_name] = calls.get(_name, 0) + 1
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(store, name, counting)
+    return calls
+
+
+def test_floors_load_in_one_store_read_with_legacy_subjects_mapped(h, monkeypatch):
+    legacy = [
+        h.admin("ensure_user", iam_service_module.LEGACY_NEXUS_ISSUER, f"user-{n:012x}")
+        for n in range(5)
+    ]
+    other = h.user("bob")
+    account = h.service_account("ci/nightly")
+    for record in (*legacy, other, account):
+        h.admin("revoke_tokens", record.id)
+    stored = h.iam.store.token_floors()
+
+    calls = _counting_store_reads(monkeypatch, h.iam.store)
+    floors = h.iam._load_floors()
+
+    assert calls == {"list_token_floors": 1}
+    expected = dict(stored)
+    for record in legacy:
+        expected[record.subject] = stored[record.id]  # the Nexus id its tokens carry
+    assert floors == expected
+    assert other.subject not in floors  # only the old Nexus login's subjects
+
+
+def test_a_legacy_subject_is_revoked_at_its_floor_a_tie_included(h):
+    record = h.admin("ensure_user", iam_service_module.LEGACY_NEXUS_ISSUER, "user-1")
+    h.admin("revoke_tokens", record.id)
+    floor = h.iam.store.token_floors()[record.id]
+    at = floor.timestamp()
+    for name in (record.id, "user-1"):
+        assert h.iam.revoked_since(name, at)  # a tie is refused
+        assert h.iam.revoked_since(name, at - 1)
+        assert not h.iam.revoked_since(name, at + 1)

@@ -28,6 +28,10 @@ from naas_abi.apps.nexus.apps.api.app.core.user_content import harden_active_con
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_worker import (
     start_chat_ingestion_consumer,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coordination.leader import (
+    periodically,
+    run_claimed,
+)
 from naas_abi.apps.nexus.apps.api.app.services.exceptions import (
     register_service_exception_handlers,
 )
@@ -107,13 +111,24 @@ async def _sync_identity_graph() -> None:
     users and persons, organizations, workspaces, memberships and access roles,
     features and policies, and their setup processes. Event payloads only hold
     ids; this graph resolves them to people. One at a time: the boot's and one an
-    identity event scheduled would each read everything and rewrite the same graph.
+    identity event scheduled would each read everything and rewrite the same graph,
+    in this process or another.
     """
     global _identity_graph_sync_lock
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary import (
+        advisory_lock,
+    )
+
     if _identity_graph_sync_lock is None:
         _identity_graph_sync_lock = asyncio.Lock()
     async with _identity_graph_sync_lock:
-        await _sync_identity_graph_now()
+        # And one API process at a time (#1795): the others wait, then rebuild from
+        # what is committed by then.
+        async with advisory_lock.held(
+            database.async_engine, advisory_lock.IDENTITY_GRAPH_LOCK, what="Identity graph sync"
+        ):
+            await _sync_identity_graph_now()
 
 
 async def _sync_identity_graph_now() -> None:
@@ -690,6 +705,55 @@ async def _place_workspace_resources() -> None:
         logging.getLogger(__name__).exception("Nexus could not place its workspaces' resources")
 
 
+# A job every API process asks for at start, run by the one whose claim lands: the
+# others starting within this many seconds skip it (#1795).
+BOOT_JOB_SECONDS = 60.0
+RATE_LIMIT_CLEANUP_SECONDS = 24 * 3600.0
+# This process's own background tasks, cancelled at shutdown.
+_BACKGROUND: set[asyncio.Task[Any]] = set()
+
+
+def _start_coordination() -> None:
+    """Shared invalidation, limits and claims (``services/coordination``), and the
+    Socket.IO rooms on the same broadcast when it reaches other processes."""
+    log = logging.getLogger(__name__)
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.coordination import (
+            runtime as coordination,
+        )
+
+        coordination.start_coordination()
+        if coordination.shared():
+            from naas_abi.apps.nexus.apps.api.app.services.websocket.broadcast_manager import (
+                BroadcastSocketIOManager,
+                use_manager,
+            )
+            from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import sio
+
+            use_manager(sio, BroadcastSocketIOManager(coordination.broadcast()))
+            log.info("✓ Coordination with the other API processes on the engine's bus")
+    except Exception:  # noqa: BLE001 - one process still works alone
+        log.exception("Coordination could not start: this process works alone")
+
+
+def _stop_coordination() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coordination import runtime as coordination
+    from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import sio
+
+    listener = getattr(sio.manager, "thread", None)
+    if listener is not None and hasattr(listener, "cancel"):
+        listener.cancel()
+    coordination.stop_coordination()
+
+
+async def _cleanup_rate_limit_events() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
+        cleanup_old_rate_limit_events,
+    )
+
+    await cleanup_old_rate_limit_events()
+
+
 async def _startup(app: FastAPI) -> None:
     """Application startup handler."""
     configure_logging()
@@ -700,8 +764,29 @@ async def _startup(app: FastAPI) -> None:
 
     initialize_nexus_service_registry()
 
-    # Validate critical security settings
+    # How this process works with the other API processes (#1795): the engine's bus
+    # and key-value store when it has them, this process alone otherwise.
+    _start_coordination()
 
+    # What every start does once for all: one API process at a time (#1795).
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary import (
+        advisory_lock,
+    )
+
+    async with advisory_lock.held(
+        database.async_engine, advisory_lock.BOOT_LOCK, what="The start-up section"
+    ):
+        await _boot_section(app)
+
+    await _after_boot(app)
+
+
+async def _boot_section(app: FastAPI) -> None:
+    """Migrations, the secrets' move, IAM's preparation, the seeds and what follows
+    them: idempotent, and run by one API process at a time (``_startup`` holds the
+    boot lock), so processes starting together never race on the schema or on a
+    find-or-create."""
     # Initialize database (run migrations) with retry logic
     try:
         await init_db()
@@ -749,6 +834,9 @@ async def _startup(app: FastAPI) -> None:
     # and default groups (those the routes create get them at once).
     await _container_defaults_after_seeds()
 
+
+async def _after_boot(app: FastAPI) -> None:
+    """What each API process starts for itself once the boot section is done."""
     # Maps feeds, layers and basemaps declared by modules (artifacts/maps/{layers/**,basemaps/*}/manifest.json),
     # then config Maps ids (workspaces[].maps) that nothing provides. Both only
     # log errors, never fail the start.
@@ -777,11 +865,16 @@ async def _startup(app: FastAPI) -> None:
     await asyncio.to_thread(_invalidate_settings_cache)
 
     # Tasks copy the context they are created in: Nexus's own housekeeping.
+    from naas_abi_core.engine.call_context import as_service_account
+
     with as_service_account("api"):
-        # After seeds, so seeded users/workspaces are in the graph on first boot.
-        asyncio.create_task(_sync_identity_graph())
+        # After seeds, so seeded users/workspaces are in the graph on first boot. By
+        # one of the API processes starting together (#1795).
+        asyncio.create_task(
+            run_claimed("identity_graph.start", BOOT_JOB_SECONDS, _sync_identity_graph)
+        )
         # After seeds too: users and workspaces created before the drive writers get theirs.
-        asyncio.create_task(_backfill_drives())
+        asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives))
         # After seeds and the moves: pending invitations become invited people.
         asyncio.create_task(_migrate_pending_invitations())
         # The access move's report: who gains and loses what, compared from IAM as
@@ -817,17 +910,6 @@ async def _startup(app: FastAPI) -> None:
     except Exception:
         logging.getLogger(__name__).exception("Unable to start the analytics rollups")
 
-    # Relay platform LogProcess events to the Socket.IO admin_events room
-    # for the superadmin live event stream UI.
-    try:
-        from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-            start_admin_event_relay,
-        )
-
-        start_admin_event_relay()
-    except Exception:
-        logging.getLogger(__name__).exception("Unable to start admin event relay")
-
     # Pre-populate the agent class registry in the background so the first
     # GET /agents/ request returns instantly from cache instead of waiting
     # for all agent modules to be imported.  create_task returns immediately.
@@ -837,8 +919,21 @@ async def _startup(app: FastAPI) -> None:
     asyncio.create_task(_prefetch_modules_catalog())
 
     # Reconcile the AI model catalog into Postgres (new models + source changes),
-    # preserving any frontend property overrides.
-    asyncio.create_task(_sync_model_catalog())
+    # preserving any frontend property overrides. By one of the processes starting.
+    asyncio.create_task(run_claimed("model_catalog.sync", BOOT_JOB_SECONDS, _sync_model_catalog))
+
+    # The rate limiter's old attempts, removed daily by one API process.
+    with as_service_account("api"):
+        _BACKGROUND.add(
+            asyncio.create_task(
+                periodically(
+                    "rate_limit.cleanup",
+                    RATE_LIMIT_CLEANUP_SECONDS,
+                    _cleanup_rate_limit_events,
+                    first_delay=60.0,
+                )
+            )
+        )
 
     # # Auto-start Ollama and pull the project's default chat model
     # print("Checking Ollama status...")
@@ -888,6 +983,11 @@ async def _shutdown(app: FastAPI) -> None:
     )
 
     await stop_archive_jobs()
+
+    for task in list(_BACKGROUND):
+        task.cancel()
+    _BACKGROUND.clear()
+    _stop_coordination()
 
 
 @asynccontextmanager
