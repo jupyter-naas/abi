@@ -3,6 +3,10 @@
 - **Status:** Accepted
 - **Date:** 2026-12-08
 
+> Updated by `20261208_organization_offer_layer`: the copy made here is the organization's "<O> access",
+> the platform's layer. The organization's own layer, "<O> offer", is made under it from its Allows; with
+> `offer_from`, only the source's "<O> access" is copied.
+
 ## Context
 
 A new organization's "<O> access" offered nothing (`container_defaults.nothing_document`): every workspace
