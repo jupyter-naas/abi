@@ -39,6 +39,11 @@ from naas_abi_core.services.iam.policy import PolicyDocument, Statement
 ORG = container_name("nexus", "organization", "org-1")
 WS = container_name("nexus", "workspace", "ws-1", parent=ORG)
 WS_2 = container_name("nexus", "workspace", "ws-2", parent=ORG)
+ORG_2 = container_name("nexus", "organization", "org-2")
+PROJECT = container_name("crm", "project", "p-1", parent=WS)
+# ws-1 and its project once ws-1 moved to org-2.
+MOVED = container_name("nexus", "workspace", "ws-1", parent=ORG_2)
+MOVED_PROJECT = container_name("crm", "project", "p-1", parent=MOVED)
 
 DOCUMENT = PolicyDocument(
     statements=(
@@ -757,6 +762,269 @@ class IAMStoreContract(ABC):
             Placement("document", "nexus-ws-2", WS_2),
         ]
 
+    # -- moving a container ------------------------------------------------------------
+
+    def _moving_world(self, store: IAMStore) -> dict:
+        """org-1 holding ws-1 (with a CRM project) and ws-2, and an empty org-2;
+        names under ws-1 in every table, and names outside it beside them."""
+        from dataclasses import replace
+
+        for record in (
+            ContainerRecord("nexus", "organization", "org-1"),
+            ContainerRecord("nexus", "organization", "org-2"),
+            ContainerRecord("nexus", "workspace", "ws-1", ORG),
+            ContainerRecord("nexus", "workspace", "ws-2", ORG),
+            ContainerRecord("crm", "project", "p-1", WS),
+        ):
+            store.put_container(record)
+        reads = PolicyDocument(
+            statements=(
+                Statement("Allow", ("triple_store:Query",), (WS + "/*",)),
+                Statement("Allow", ("triple_store:Query",), (ORG + "/files/*",)),
+                Statement("Allow", ("triple_store:Insert",), ("${scope}/*",)),
+            )
+        )
+        owned = store.create_policy(replace(policy(), document=reads, owner_scope=WS))
+        deep = store.create_policy(
+            replace(policy(), document=DOCUMENT, owner_scope=PROJECT)
+        )
+        org_owned = store.create_policy(
+            replace(policy(), document=reads, owner_scope=ORG)
+        )
+        team = store.create_principal(
+            replace(group("ws-1 workspace"), owner_scope=WS, membership_of=WS)
+        )
+        org_team = store.create_principal(
+            replace(group("org-1 people"), owner_scope=ORG, membership_of=ORG)
+        )
+        bob = store.create_principal(user())
+        attachments = {
+            "at": store.attach(Attachment(new_id("att"), owned.id, bob.id, WS)),
+            "below": store.attach(
+                Attachment(new_id("att"), org_owned.id, bob.id, WS + "/*")
+            ),
+            "deep": store.attach(Attachment(new_id("att"), deep.id, bob.id, PROJECT)),
+            "org": store.attach(Attachment(new_id("att"), owned.id, bob.id, ORG)),
+            "ws_2": store.attach(Attachment(new_id("att"), owned.id, bob.id, WS_2)),
+        }
+        invited = store.add_pending_grant(
+            PendingGrant(new_id("pgr"), "builtin", "ann@example.com", owned.id, WS)
+        )
+        org_invited = store.add_pending_grant(
+            PendingGrant(new_id("pgr"), "builtin", "ann@example.com", owned.id, ORG)
+        )
+        for placement in (
+            Placement("document", "nexus-ws-1", WS),
+            Placement("document", "nexus-ws-1/*", WS),
+            Placement("crm", "deal-1", PROJECT),
+            Placement("document", "nexus-ws-2", WS_2),
+            Placement("document", "org-files", ORG),
+        ):
+            store.put_placement(placement)
+        # A placement a kernel service claimed at creation, a path already.
+        store.claim_placement(Placement("vector_store", "docs", WS))
+        store.create_key(
+            KeyRecord(
+                "abcdefghijklmnop",
+                bob.id,
+                "a" * 64,
+                kind="personal",
+                resource=WS + "/triple_store:graph/g",
+                scope=(
+                    {
+                        "effect": "Allow",
+                        "actions": ["triple_store:Query"],
+                        "resources": [WS + "/triple_store:graph/*", ORG + "/*"],
+                    },
+                ),
+            )
+        )
+        account = store.create_principal(service_account())
+        store.put_manifest(
+            ManifestRecord(
+                principal_id=account.id,
+                sha256="b" * 64,
+                module_id="crm",
+                project="acme",
+                document={
+                    "statements": [
+                        {"effect": "Allow", "actions": ["crm:*"], "resources": [WS]}
+                    ],
+                    "catalog": {"service": "crm", "note": WS},
+                },
+                status="pending",
+            )
+        )
+        return {
+            "owned": owned,
+            "deep": deep,
+            "org_owned": org_owned,
+            "team": team,
+            "org_team": org_team,
+            "bob": bob,
+            "attachments": attachments,
+            "invited": invited,
+            "org_invited": org_invited,
+            "account": account,
+        }
+
+    def test_moving_a_container_renames_every_name_below_it(self, store: IAMStore):
+        world = self._moving_world(store)
+        ws = ContainerRecord("nexus", "workspace", "ws-1", ORG)
+        before = store.revision()
+
+        counts = store.move_container(ws, ORG_2)
+
+        assert store.revision() > before
+        assert counts == {
+            "containers": 2,
+            "policies": 2,
+            "principals": 1,
+            "memberships": 1,
+            "attachments": 3,
+            "pending_grants": 1,
+            "placements": 4,
+            "keys": 1,
+            "manifests": 1,
+        }
+        assert store.get_container("nexus", "workspace", "ws-1") == replace(
+            ws, parent=ORG_2
+        )
+        project = store.get_container("crm", "project", "p-1")
+        assert project is not None and project.parent == MOVED
+        # Policies owned below it: owner and document; the others as they were.
+        owned = store.get_policy(world["owned"].id)
+        assert owned.owner_scope == MOVED
+        assert owned.revision == world["owned"].revision + 1
+        assert [s.resources for s in owned.document.statements] == [
+            (MOVED + "/*",),
+            (ORG + "/files/*",),  # names org-1: the module that moves decides
+            ("${scope}/*",),
+        ]
+        assert store.get_policy(world["deep"].id).owner_scope == MOVED_PROJECT
+        assert store.get_policy(world["org_owned"].id) == world["org_owned"]
+        team = store.get_principal(world["team"].id)
+        assert (team.owner_scope, team.membership_of) == (MOVED, MOVED)
+        assert store.membership_groups(MOVED) == [world["team"].id]
+        assert store.membership_groups(WS) == []
+        assert store.get_principal(world["org_team"].id) == world["org_team"]
+        scopes = {
+            a.id: a.scope for a in store.list_attachments(principal_id=world["bob"].id)
+        }
+        found = world["attachments"]
+        assert scopes == {
+            found["at"].id: MOVED,
+            found["below"].id: MOVED + "/*",
+            found["deep"].id: MOVED_PROJECT,
+            found["org"].id: ORG,
+            found["ws_2"].id: WS_2,
+        }
+        invited = store.get_pending_grant(world["invited"].id)
+        assert invited is not None and invited.scope == MOVED
+        org_invited = store.get_pending_grant(world["org_invited"].id)
+        assert org_invited is not None and org_invited.scope == ORG
+        assert store.list_placements() == [
+            Placement("crm", "deal-1", MOVED_PROJECT),
+            Placement("document", "nexus-ws-1", MOVED),
+            Placement("document", "nexus-ws-1/*", MOVED),
+            Placement("document", "nexus-ws-2", WS_2),
+            Placement("document", "org-files", ORG),
+            Placement("vector_store", "docs", MOVED),
+        ]
+        key = store.get_key("abcdefghijklmnop")
+        assert key is not None and key.scope is not None
+        assert key.resource == MOVED + "/triple_store:graph/g"
+        assert key.scope[0]["resources"] == [
+            MOVED + "/triple_store:graph/*",
+            ORG + "/*",
+        ]
+        manifest = store.list_manifests(world["account"].id)[0]
+        assert manifest.document["statements"][0]["resources"] == [MOVED]
+        assert manifest.document["catalog"] == {"service": "crm", "note": WS}
+
+    def test_moving_back_restores_every_name(self, store: IAMStore):
+        world = self._moving_world(store)
+        ws = ContainerRecord("nexus", "workspace", "ws-1", ORG)
+        placements = store.list_placements()
+        attachments = store.list_attachments(principal_id=world["bob"].id)
+
+        store.move_container(ws, ORG_2)
+        store.move_container(replace(ws, parent=ORG_2), ORG)
+
+        assert store.get_container("nexus", "workspace", "ws-1") == ws
+        assert store.list_placements() == placements
+        assert store.list_attachments(principal_id=world["bob"].id) == attachments
+        assert store.get_policy(world["owned"].id).document == (world["owned"].document)
+        assert store.get_principal(world["team"].id).membership_of == WS
+
+    def test_a_move_to_the_same_parent_changes_nothing(self, store: IAMStore):
+        self._moving_world(store)
+        before = store.revision()
+        counts = store.move_container(
+            ContainerRecord("nexus", "workspace", "ws-1", ORG), ORG
+        )
+        assert set(counts.values()) == {0}
+        assert store.revision() == before
+
+    def test_a_refused_move_changes_nothing(self, store: IAMStore):
+        world = self._moving_world(store)
+        ws = ContainerRecord("nexus", "workspace", "ws-1", ORG)
+        before = store.revision()
+        snapshot = _snapshot(store, world)
+        # A name already sits where the container would go.
+        store.put_placement(Placement("document", "stale", MOVED))
+        taken = store.revision()
+
+        with pytest.raises(IAMConflictError):
+            store.move_container(ws, ORG_2)
+        store.delete_placement("document", "stale")
+        assert before < taken
+        unknown = container_name("nexus", "organization", "org-9")
+        refusals = (
+            (ws, unknown, IAMNotFoundError),  # the new parent is unknown
+            (  # registered elsewhere: another process moved it meanwhile
+                replace(ws, parent=ORG_2),
+                ORG,
+                IAMConflictError,
+            ),
+            (
+                ContainerRecord("nexus", "workspace", "ws-9", ORG),
+                ORG_2,
+                IAMNotFoundError,
+            ),
+            (ws, WS, ValueError),  # into itself
+            (
+                ContainerRecord("nexus", "organization", "org-1"),
+                WS,
+                ValueError,
+            ),  # a cycle
+            (ContainerRecord("nexus", "organization", "org-1"), PROJECT, ValueError),
+        )
+        for record, parent, error in refusals:
+            revision = store.revision()
+            with pytest.raises(error):
+                store.move_container(record, parent)
+            assert store.revision() == revision
+        assert _snapshot(store, world) == snapshot
+
+    def test_a_move_failing_midway_changes_nothing(self, store: IAMStore, monkeypatch):
+        world = self._moving_world(store)
+        snapshot = _snapshot(store, world)
+        revision = store.revision()
+
+        def broken(cls, data, *args, **kwargs):
+            raise RuntimeError("the store fails while moving")
+
+        monkeypatch.setattr(PolicyDocument, "from_dict", classmethod(broken))
+        with pytest.raises(RuntimeError):
+            store.move_container(
+                ContainerRecord("nexus", "workspace", "ws-1", ORG), ORG_2
+            )
+        monkeypatch.undo()
+
+        assert store.revision() == revision
+        assert _snapshot(store, world) == snapshot
+
     def test_rewriting_the_names(self, store: IAMStore):
         from dataclasses import replace
 
@@ -1220,6 +1488,20 @@ class _Rewriter(NameRewriter):
     def placement(self, placement: LegacyPlacement) -> str:
         self.seen.append(placement)
         return self._container(placement.scope)
+
+
+def _snapshot(store: IAMStore, world: dict) -> tuple:
+    """What a move rewrites, read back: compared before and after a refused one."""
+    return (
+        store.list_containers(),
+        [store.get_policy(world[k].id) for k in ("owned", "deep", "org_owned")],
+        [store.get_principal(world[k].id) for k in ("team", "org_team")],
+        store.list_attachments(principal_id=world["bob"].id),
+        [store.get_pending_grant(world[k].id) for k in ("invited", "org_invited")],
+        store.list_placements(),
+        store.get_key("abcdefghijklmnop"),
+        store.list_manifests(world["account"].id),
+    )
 
 
 def run_a_container_registered_meanwhile_by_another_process(store, other) -> None:

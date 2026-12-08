@@ -96,6 +96,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `IAMService_given_test.py` | Given statements: members of any membership group receive them while members, capped by their level, unbounded by the chain, `explain`; writing, attaching and narrowing them, no re-giving, the refusals |
 | `IAMService_record_cache_test.py` | Principal, attachment and policy records through the caches (#1833): read once, decided per caller, a change here seen at once, another service's within the revision check, never past `cache_ttl_seconds`, immutable, `_TTLCache.get_many` |
 | `IAMService_membership_cache_test.py` | Who is in which group through the caches (#1850): read once, a batch reads only what is not cached, one read for concurrent readers, decided per caller, adds, removals, group and principal deletion and container changes seen at once here and by another service (SQLite, PostgreSQL) within the revision check and not before, never past `cache_ttl_seconds`, an unreadable revision drops them, immutable |
+| `IAMService_move_container_test.py` | Moving a container (#1857), on the memory, SQLite and PostgreSQL stores: what it holds keeps its access under the new path, the old parent's policies stop reaching it, the refusals, a failure midway changes nothing, re-registering at start; the store side is in `IAMStoreContract` |
 | `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception, markers, listing, `grantable` |
 
 ## Ports
@@ -109,7 +110,8 @@ once: `group_member_dates_of(group_ids)`, `groups_of_members(member_ids)`, #1789
 policies with optimistic revisions and their parents (`list_sub_policies`; a
 parent is not deleted while it has sub-policies), attachments (unique per policy, principal
 and scope; read by principal, by policy, or for several principals or policies at once:
-`attachments_for`, `attachments_of`), containers (unique per type and id, with their parent), placements, catalogs, keys (hashed), manifests (one row
+`attachments_for`, `attachments_of`), containers (unique per type and id, with their parent; moved, with every name below
+them, by `move_container`), placements, catalogs, keys (hashed), manifests (one row
 per submitted version), token floors (with their principals' issuer and subject in one read:
 `list_token_floors`, #1819) and signing keys (public half and schedule). What an older version
 recorded of the sets of orgs and workspaces (`iam_scope_sets`) is read as stored
@@ -590,7 +592,7 @@ unique within its type, so its path is read from its type and id alone
   platform or a registered container, and the type a container type of a registered
   catalog. A type that names its `parents` sits in those only (`ValueError`
   elsewhere). Registering again under the same parent changes nothing; under another parent
-  it is refused (`IAMConflictError`): a container never moves.
+  it is refused (`IAMConflictError`): a container moves only through `move_container`.
 - **Deleting** (`iam.delete_container(service, type, id)`) needs the type's delete action
   (marked `deletes: true`) on its name. It drops what the container owns and everything
   below it, deepest first: its containers, the policies and groups they own (a policy with
@@ -598,6 +600,39 @@ unique within its type, so its path is read from its type and id alone
   sub-policies before their parents), every attachment, pending grant and binding at them
   (deep ones included), and their placements. A user left with no attachment within the
   top container of its path leaves the groups owned there.
+- **Moving** (`iam.move_container(name, new_parent)`, in process only, #1857) puts a
+  registered container in another parent, the platform or a registered container. Its
+  path changes, so IAM writes every name at or below the old path at the new one
+  (`names.rebased`), in one store transaction (`IAMStore.move_container`):
+  - the container, and the parent of every container below it;
+  - the owner and the document of every policy owned at or below it (revision bumped),
+    managed or not;
+  - the owner and the `membership_of` marker of every principal (`${my workspaces}`
+    follows);
+  - the scope of attachments and pending grants;
+  - placements, the ones services claimed at creation included;
+  - keys' narrowing (`resource` and statements) and manifests (their policy, not their
+    catalog).
+
+  **What is left alone.** The documents of policies owned outside it, even when they name
+  it: their owner decides. Such a statement names the old path, which resolves to nothing
+  any more. A policy scoped above it (`<old parent>/*`) stops reaching it.
+
+  **Who may move it.** The caller needs the type's delete action on the old name and its
+  create action on the new one: the container leaves one place and is created in the other.
+
+  **Refusals.** A move into the parent it is in changes nothing. Each of these is refused
+  and changes nothing:
+  - an unknown container (under that path) or parent: `IAMNotFoundError`;
+  - a parent that is the container or below it, or one its type does not sit in:
+    `ValueError`;
+  - a destination already named by a stored row, or a container moved meanwhile:
+    `IAMConflictError`.
+
+  **Afterwards.** `_changed()` forgets the caches and tells the change listeners. It
+  returns a `ContainerMove`: the name before and after, and the rows it rewrote
+  (`MOVE_COUNTS`). Registering the container again under its new parent changes nothing;
+  under the old one it is a conflict.
 - **Who registers.** naas_abi registers its organisations and workspaces as it creates
   them, with its own account (`api`), and deletes them with them: a workspace's parent is
   its organisation, a workspace in no organisation sits at the platform. A remote module's
@@ -1973,7 +2008,8 @@ a statement reached through a scoped attachment keeps only those Allow patterns,
 `policy.within_scope`), placements (`put_placement(service, id_key, container)`,
 `placement_of`: exact key, then the longest prefix, else None; `resolve_placement`: its
 container, else the platform), containers (`register_container`, `delete_container`,
-`container`, `list_containers`, `call_container`: "Containers"),
+`move_container` in process only, `container`, `list_containers`, `call_container`:
+"Containers"),
 `register_catalog` (highest
 version wins; refuses dropping an action a policy names), listers (`register_lister`, in
 process only; `has_lister`; `remote_listers`: "Publishers and listing").

@@ -49,6 +49,7 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.port import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import (
     access_levels,
+    default_org_offer,
     given_datasets,
     given_files,
     given_graphs,
@@ -112,6 +113,10 @@ PRINCIPAL_PREFIXES = ("usr_", "grp_")
 MAX_POLICY_SCAN = 2000
 # A chain is at most this deep (core's ``policy.MAX_DEPTH``).
 MAX_CHAIN = 8
+# The target of Platform settings › Access › New organizations: "Default organization
+# access" (``default_org_offer``), the offer a new organization copies. Edited at the
+# platform, as "Platform access" is, bounded by what the platform offers.
+DEFAULT_ORGANIZATION = "default-organization"
 
 ContainerOf = Callable[[str], Awaitable[str | None]]
 DefaultsOf = Callable[[str], Awaitable[Any]]
@@ -665,6 +670,16 @@ def with_feature(
     return replace(offer, features=features, agents=frozenset(kept))
 
 
+def _default_org_offer_id() -> str | None:
+    """The id of "Default organization access", read from IAM's store as ``api`` (Nexus
+    reading its own configuration, as ``platform_offer`` does)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+    from naas_abi_core.engine.call_context import as_service_account
+
+    with as_service_account("api"):
+        return default_org_offer.policy_id(runtime.iam())
+
+
 @dataclass(frozen=True)
 class _PlatformRecord:
     """The platform's defaults, as a container's: "Platform access", no groups."""
@@ -705,7 +720,15 @@ class FeatureAccessService:
         workspace's id, an organization's container (``abi:...``, ``org_container``):
         Organization › Access edits "<O> access" as a workspace's pages edit "<W> access";
         or the platform (``PLATFORM``): Platform › Access › Features edits "Platform
-        access", what the platform offers its organizations (``platform_offer``)."""
+        access", what the platform offers its organizations (``platform_offer``); or the
+        offer a new organization copies (``DEFAULT_ORGANIZATION``), at the platform too."""
+        if workspace_id == DEFAULT_ORGANIZATION:
+            policy_id = await run_in_threadpool(_default_org_offer_id)
+            if policy_id is None:
+                raise IAMNotFoundError(
+                    "Default organization access is not made yet: the next start makes it"
+                )
+            return PLATFORM, _PlatformRecord(policy_id)
         if workspace_id == PLATFORM:
             policy_id = await run_in_threadpool(platform_offer.policy_id)
             if policy_id is None:
@@ -855,6 +878,11 @@ class FeatureAccessService:
         offer = offer_of(target.document) if target is not None else Offer()
         grantable = session.grantable(container)
         target_id = target.id if target is not None else access_id
+        # The offer new organizations copy is bounded by what the platform offers: no IAM
+        # chain (a copy, never a child), Nexus's own ceiling (``platform_offer``).
+        platform_ceiling = (
+            platform_offer.offered() if workspace_id == DEFAULT_ORGANIZATION else None
+        )
         # At the platform, "Platform access" alone: the organizations' own are their pages'.
         others = (
             []
@@ -902,9 +930,13 @@ class FeatureAccessService:
                     # chain above it; a workspace in none has nothing above it); for
                     # another policy, what the workspace offers.
                     offered_here=(
-                        (offered(chain[1:], resource, container) if chain[1:] else True)
-                        if on_offer
-                        else (offered(chain, resource, container) if chain else True)
+                        key in platform_ceiling
+                        if platform_ceiling is not None
+                        else (
+                            (offered(chain[1:], resource, container) if chain[1:] else True)
+                            if on_offer
+                            else (offered(chain, resource, container) if chain else True)
+                        )
                     ),
                     held=holds(grantable, resource, container),
                     also=also,
@@ -1018,12 +1050,12 @@ class FeatureAccessService:
                     f"feature-access.{change.choice}",
                     f"{workspace_id}/{change.feature}",
                     lambda offer, key=change.feature, on=change.choice == "everyone": with_feature(
-                        offer, key, on, agents=container != PLATFORM, allowed=agent_allowed
+                        offer, key, on, agents=workspace_id != PLATFORM, allowed=agent_allowed
                     ),
                 )
             except (PermissionDeniedError, IAMNotFoundError, IAMConflictError, ValueError) as exc:
                 errors[change.feature] = str(exc)
-        if container == PLATFORM:
+        if workspace_id == PLATFORM:
             # What every organization may offer changed: read at the next question.
             platform_offer.forget()
         after = await self.read(user, workspace_id, policy_id)
@@ -1111,7 +1143,13 @@ class FeatureAccessService:
                 "scope": container,
                 "access_policy": _ref(access) if access is not None else None,
                 "policy": _ref(target) if target is not None else None,
-                "policies": self._choices(session, container, access),
+                # At the platform, the policy edited alone: the organizations' own are
+                # their pages'.
+                "policies": (
+                    [_ref(access)]
+                    if container == PLATFORM and access is not None
+                    else self._choices(session, container, access)
+                ),
                 "editable": widen,
                 "whole_module": WHOLE_MODULE,
                 "offered": _offer_json(offer),
@@ -1593,7 +1631,11 @@ class FeatureAccessService:
         """The deployment's ontology files and those the caller may assign; None where
         it lists none, the failure's words where the listing failed (the rest of the
         offer is still read)."""
-        if self._ontology_catalog is None or is_container(workspace_id):
+        if (
+            self._ontology_catalog is None
+            or is_container(workspace_id)
+            or workspace_id == DEFAULT_ORGANIZATION
+        ):
             return None
         try:
             return await self._ontology_catalog(user, workspace_id)
@@ -1854,6 +1896,7 @@ class FeatureAccessService:
 
 
 __all__ = [
+    "DEFAULT_ORGANIZATION",
     "FeatureAccessService",
     "OfferChange",
     "check_changes",

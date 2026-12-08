@@ -34,11 +34,13 @@ import {
   ScrollText,
   Server,
   Database,
+  DatabaseZap,
   SlidersHorizontal,
   Spline,
   Table2,
   TerminalSquare,
   Users,
+  VectorSquare,
   Group,
   Waypoints,
   Zap,
@@ -239,12 +241,15 @@ export const ACCESS_ITEMS: PlatformSettingsNavItem[] = ACCESS_SECTIONS.map((sect
 export const GROUPS_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-groups') as PlatformSettingsNavItem;
 export const POLICIES_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-policies') as PlatformSettingsNavItem;
 
-/** An organization's Features, Services and Modules (its "<O> access"), picked atop each page:
- *  the platform has no offer of its own above the organizations. For the platform's admins. */
+/** An organization's Features, Services, Modules, Datasets and Vectors (its "<O> access"), picked
+ *  atop each page (Features also the platform's; all but Services also New organizations'). For the
+ *  platform's admins. Datasets and Vectors have icons of their own: the stores' are taken. */
 export const ORGANIZATION_OFFER_ITEMS: PlatformSettingsNavItem[] = [
   { id: 'access-features', label: 'Features', href: `${PLATFORM_ACCESS_PATH}/features`, icon: SlidersHorizontal, needs: READ_SYSTEM },
   { id: 'access-core-services', label: 'Core Services', href: `${PLATFORM_ACCESS_PATH}/core-services`, icon: ServerCog, needs: READ_SYSTEM },
   { id: 'access-modules', label: 'Modules', href: `${PLATFORM_ACCESS_PATH}/modules`, icon: Package, needs: READ_SYSTEM },
+  { id: 'access-datasets', label: 'Datasets', href: `${PLATFORM_ACCESS_PATH}/datasets`, icon: DatabaseZap, needs: READ_SYSTEM },
+  { id: 'access-vectors', label: 'Vectors', href: `${PLATFORM_ACCESS_PATH}/vectors`, icon: VectorSquare, needs: READ_SYSTEM },
 ];
 
 /** Platform settings › Models: the model sets (who chats with which model directly), read from

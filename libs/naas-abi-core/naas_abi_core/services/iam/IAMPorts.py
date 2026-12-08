@@ -27,7 +27,12 @@ from naas_abi_core.engine.call_context import CallContext
 from naas_abi_core.engine.nats_auth import IssuedToken
 from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogRegistry
 from naas_abi_core.services.iam.listing import ResourcePage
-from naas_abi_core.services.iam.names import PLATFORM_SCOPE, container_name
+from naas_abi_core.services.iam.names import (
+    PLATFORM_SCOPE,
+    container_name,
+    rebased_json,
+    within,
+)
 from naas_abi_core.services.iam.policy import PolicyDocument, Statement
 
 PrincipalKind = Literal["user", "group", "service_account"]
@@ -413,6 +418,54 @@ class ScopeRewrite:
 
     scopes: dict[str, str | None]
     merged: dict[str, str]
+
+
+# What ``IAMStore.move_container`` counts, each the rows it rewrote.
+MOVE_COUNTS = (
+    "containers",
+    "policies",
+    "principals",
+    "memberships",
+    "attachments",
+    "pending_grants",
+    "placements",
+    "keys",
+    "manifests",
+)
+
+
+@dataclass(frozen=True)
+class ContainerMove:
+    """A container that moved (``IAMService.move_container``): its name before
+    and after, and how many stored rows of each kind (``MOVE_COUNTS``) were
+    rewritten. ``before == after`` when it was in that parent already."""
+
+    before: str
+    after: str
+    counts: Mapping[str, int]
+
+
+def container_move(record: ContainerRecord, parent: str) -> tuple[str, str]:
+    """The names of ``record`` before and after it moves to ``parent``, for
+    ``IAMStore.move_container``: ``ValueError`` when ``parent`` is the container
+    or sits below it (the move would make a cycle)."""
+    before = record.name
+    if parent != PLATFORM_SCOPE and within(parent, before):
+        raise ValueError(f"{before} cannot move into itself ({parent})")
+    return before, container_name(record.service, record.type, record.id, parent=parent)
+
+
+def moved_manifest(
+    document: Mapping[str, Any], before: str, after: str
+) -> dict[str, Any]:
+    """A manifest as stored (its policy, and its catalog under ``catalog``), its
+    policy's names below ``before`` written below ``after``; the catalog as it is."""
+    moved = rebased_json(
+        {k: v for k, v in document.items() if k != "catalog"}, before, after
+    )
+    if "catalog" in document:
+        moved["catalog"] = document["catalog"]
+    return moved
 
 
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
@@ -905,6 +958,26 @@ class IAMStore(ABC):
     @abstractmethod
     def delete_containers(self, records: Sequence[ContainerRecord]) -> int:
         """Forget these containers and every placement in them; how many went."""
+
+    @abstractmethod
+    def move_container(self, record: ContainerRecord, parent: str) -> dict[str, int]:
+        """Put ``record`` (the container as the caller read it) in ``parent`` and
+        write every name at or below its old path at its new one
+        (``names.rebased``), in one transaction: the container and the containers
+        below it, the owner and the document of every policy owned there (the
+        documents of policies owned elsewhere are left as they are), the owner and
+        the ``membership_of`` marker of every principal, the scope of attachments
+        and pending grants, placements (claimed ones too), keys' narrowing
+        (resource and statements) and manifests. How many of each changed, under
+        the keys of ``MOVE_COUNTS``.
+
+        Nothing changes when ``parent`` is the record's: every count is 0. Refused,
+        nothing written: ``IAMNotFoundError`` when the container or ``parent`` (a
+        container other than the platform) is not registered;
+        ``IAMConflictError`` when the container is registered in another parent
+        than ``record.parent`` (moved meanwhile) or a stored name already sits
+        at or below the new path (the destination is taken); ``ValueError`` when
+        ``parent`` is the container or below it (a cycle)."""
 
     # -- the names before container paths ------------------------------------
 

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import type { DatasetsOfferApi } from './datasets-api';
+import { createElement } from 'react';
+import { createDatasetsOfferApi, type DatasetsOfferApi } from './datasets-api';
 import {
   bulkChanges,
   changesFrom,
@@ -177,6 +178,34 @@ describe('DatasetsOffer', () => {
     const m = await render(api, 'org:acme');
     expect(api.read).toHaveBeenCalledWith('org:acme', null);
     expect(m.host.textContent).toContain('workspaces of this organization');
+  });
+
+  it('on New organizations, edits what a new organization starts closing, the picker atop', async () => {
+    const api = fakeApi();
+    api.read.mockResolvedValue({ ...BEFORE, ceiling: null, access_policy: null, policy: { id: 'pol_default', name: 'Default organization access', owner_scope: 'abi:' } });
+    mounted = await mount(DatasetsOffer, {
+      target: 'new-organizations',
+      api: api as unknown as DatasetsOfferApi,
+      pickerPrefix: createElement('span', { 'data-organization-picker': '' }, 'Organization'),
+    });
+    await mounted.flush();
+    expect(api.read).toHaveBeenCalledWith('new-organizations', null);
+    expect(mounted.host.textContent).toContain('a new organization starts offering its workspaces');
+    expect(mounted.host.querySelector('[data-policy-picker] [data-organization-picker]')).not.toBeNull();
+    await mounted.click(box(mounted, 'finance'));
+    await mounted.flush();
+    expect(api.save).toHaveBeenCalledWith('new-organizations', { finance: false }, null);
+  });
+});
+
+describe('the datasets offer API', () => {
+  it('answers New organizations under the platform', async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(BEFORE), { status: 200 }));
+    const api = createDatasetsOfferApi(fetcher);
+    await api.read('new-organizations');
+    expect(fetcher.mock.calls[0][0]).toBe('/api/platform/default-organization/offer/datasets');
+    await api.save('org:acme', { hr: false });
+    expect(fetcher.mock.calls[1][0]).toBe('/api/organizations/acme/offer/datasets');
   });
 });
 

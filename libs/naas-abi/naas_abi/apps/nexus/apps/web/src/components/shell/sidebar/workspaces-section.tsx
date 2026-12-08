@@ -83,16 +83,11 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
             />
           ))
         ) : (
-          sections
-            .flatMap((section) => section.groups)
-            .map((group) => (
-              <GroupBlock
-                key={group.group}
-                group={group}
-                currentWorkspaceId={currentWorkspaceId}
-                onPick={pick}
-              />
-            ))
+          <GroupList
+            groups={sections.flatMap((section) => section.groups)}
+            currentWorkspaceId={currentWorkspaceId}
+            onPick={pick}
+          />
         )}
       </div>
     </div>
@@ -111,44 +106,78 @@ function OrganizationBlock({
   onPick: (workspace: Workspace) => void;
 }) {
   const count = section.groups.reduce((total, group) => total + group.workspaces.length, 0);
-  // An organization whose workspaces have no group lists them without an "Others" subheading.
-  const flat = section.groups.length === 1 && section.groups[0].group === OTHERS_GROUP;
+  // The organization is the parent: its heading reads larger than the rows it holds, and its
+  // workspaces (and their groups) sit indented under it, along a guide line.
   return (
-    <section aria-label={section.name} className="flex flex-col gap-1 border-b border-border/50 pb-2 last:border-b-0">
-      <h2 className="flex items-center gap-2 px-2 pt-2 text-xs font-semibold text-foreground">
+    <section
+      aria-label={section.name}
+      data-organization=""
+      className="flex flex-col gap-1 border-b border-border/50 pb-2 last:border-b-0"
+    >
+      <h2 className="flex items-center gap-2 px-2 pt-2.5 pb-0.5 text-sm font-semibold text-foreground">
         {section.organizationId ? (
           <WorkspaceMarkFrame
             backgroundColor={logoUrl ? undefined : '#64748b'}
-            className="h-5 w-5"
+            className="h-6 w-6"
           >
             <WorkspaceMark
               name={section.name}
               logoUrl={logoUrl}
-              letterClassName="text-[10px] text-white"
+              letterClassName="text-[11px] text-white"
             />
           </WorkspaceMarkFrame>
         ) : null}
         <span className="min-w-0 flex-1 truncate">{section.name}</span>
         <span className="tabular-nums text-[11px] font-normal text-muted-foreground">{count}</span>
       </h2>
-      {flat
-        ? section.groups[0].workspaces.map((workspace) => (
-            <WorkspaceRow
-              key={workspace.id}
-              workspace={workspace}
-              current={workspace.id === currentWorkspaceId}
-              onPick={onPick}
-            />
-          ))
-        : section.groups.map((group) => (
-            <GroupBlock
-              key={group.group}
-              group={group}
-              currentWorkspaceId={currentWorkspaceId}
-              onPick={onPick}
-            />
-          ))}
+      <div
+        role="group"
+        aria-label={`Workspaces of ${section.name}`}
+        className="ml-5 flex flex-col gap-1 border-l border-border/70 pl-1"
+      >
+        {/* An organization whose workspaces have no group lists them without "Others". */}
+        <GroupList groups={section.groups} currentWorkspaceId={currentWorkspaceId} onPick={onPick} />
+      </div>
     </section>
+  );
+}
+
+/** Groups of workspaces; with no named group, the workspaces alone, without an "Others"
+ * subheading (the same rule as an organization's, ``OrganizationBlock``). */
+function GroupList({
+  groups,
+  currentWorkspaceId,
+  onPick,
+}: {
+  groups: WorkspaceGroup<Workspace>[];
+  currentWorkspaceId: string | null;
+  onPick: (workspace: Workspace) => void;
+}) {
+  if (groups.length === 1 && groups[0].group === OTHERS_GROUP) {
+    return (
+      <>
+        {groups[0].workspaces.map((workspace) => (
+          <WorkspaceRow
+            key={workspace.id}
+            workspace={workspace}
+            current={workspace.id === currentWorkspaceId}
+            onPick={onPick}
+          />
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      {groups.map((group) => (
+        <GroupBlock
+          key={group.group}
+          group={group}
+          currentWorkspaceId={currentWorkspaceId}
+          onPick={onPick}
+        />
+      ))}
+    </>
   );
 }
 

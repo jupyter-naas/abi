@@ -35,14 +35,23 @@ export function listOrganizations(fetcher: Fetcher = authFetch) {
   return call<PlatformOrganization[]>(fetcher, ORGANIZATIONS_API);
 }
 
-/** The name and slug, and what is known of its identity (legal name, address...). */
+/**
+ * The name and slug, and what is known of its identity (legal name, address...).
+ * `offerFrom`: another organization whose offer it copies; without it, it copies the
+ * platform's default offer for new organizations (a copy, never linked to it).
+ */
 export function createOrganization(
   name: string,
   slug: string,
   fetcher: Fetcher = authFetch,
-  identity: Record<string, string> = {}
+  identity: Record<string, string> = {},
+  offerFrom?: string
 ) {
-  return call<PlatformOrganization>(fetcher, ORGANIZATIONS_API, json('POST', { ...identity, name, slug }));
+  return call<PlatformOrganization>(
+    fetcher,
+    ORGANIZATIONS_API,
+    json('POST', { ...identity, name, slug, ...(offerFrom ? { offer_from: offerFrom } : {}) })
+  );
 }
 
 export function renameOrganization(id: string, name: string, fetcher: Fetcher = authFetch) {
