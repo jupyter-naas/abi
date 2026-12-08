@@ -82,6 +82,7 @@ export function FeatureAccess({
   onPolicyChange,
   pickerPrefix,
   policyPicker = true,
+  featureHref,
 }: {
   workspaceId: string;
   api?: FeatureAccessApi;
@@ -96,9 +97,18 @@ export function FeatureAccess({
   /** The Policy dropdown in the page; a workspace's Settings pick the policy in their column
    *  (`SettingsPolicyPicker`, `?policy=`) and leave it out. */
   policyPicker?: boolean;
+  /** The page a feature's row links to, where the offer is not a workspace's: an organization's
+   *  (Platform settings › Features, Organization settings' Features group). A workspace's rows
+   *  link to its own pages (`featurePage`). */
+  featureHref?: (key: string) => string | null;
 }) {
   // Links keep the policy picked in the Settings column (`?policy=`).
   const policyHref = usePolicyHref();
+  /** A workspace's own page of a feature, the policy picked kept; null when it has none. */
+  const workspacePageHref = (key: string) => {
+    const page = featurePage(workspaceId, key);
+    return page ? policyHref(page) : null;
+  };
   const [policyId, setPolicyId] = useState<string | null>(initialPolicy);
   const [state, setState] = useState<FeatureAccessState | null>(null);
   const [error, setError] = useState('');
@@ -443,9 +453,16 @@ export function FeatureAccess({
                       <td className="whitespace-nowrap text-right">
                         {(() => {
                           // No page to configure for a feature given to no one (Access None).
-                          const href = org || shownOf(row) === 'none' ? null : featurePage(workspaceId, row.key);
+                          const href =
+                            shownOf(row) === 'none'
+                              ? null
+                              : featureHref
+                                ? featureHref(row.key)
+                                : org
+                                  ? null
+                                  : workspacePageHref(row.key);
                           return href ? (
-                            <Link href={policyHref(href)} className="text-xs text-primary hover:underline" data-action="configure">
+                            <Link href={href} className="text-xs text-primary hover:underline" data-action="configure">
                               Configure {row.label} →
                             </Link>
                           ) : null;

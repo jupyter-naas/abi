@@ -120,11 +120,17 @@ afterEach(async () => {
   mounted = null;
 });
 
-async function render(api: ReturnType<typeof fakeApi>, levelsApi: unknown = fakeLevels(), workspaceId = 'ws1') {
+async function render(
+  api: ReturnType<typeof fakeApi>,
+  levelsApi: unknown = fakeLevels(),
+  workspaceId = 'ws1',
+  featureHref?: (key: string) => string | null,
+) {
   mounted = await mount(FeatureAccess, {
     workspaceId,
     api: api as unknown as FeatureAccessApi,
     levelsApi: levelsApi as never,
+    ...(featureHref ? { featureHref } : {}),
   });
   await mounted.flush();
   return mounted;
@@ -387,5 +393,13 @@ describe('FeatureAccess', () => {
     expect(m.host.querySelector('tr[data-feature="graph"]')).not.toBeNull();
     expect(m.host.querySelector('[data-action="configure"]')).toBeNull();
     expect(m.host.textContent).toContain('workspaces of this organization');
+  });
+
+  it("on an organization, links a feature to the page of its level's offer when given one (#1911)", async () => {
+    const m = await render(fakeApi(), fakeLevels(), 'org:acme', (key) =>
+      key === 'chat' ? '/settings/features/models?org=acme' : null,
+    );
+    expect(at(m, 'chat', '[data-action="configure"]')?.getAttribute('href')).toBe('/settings/features/models?org=acme');
+    expect(at(m, 'graph', '[data-action="configure"]')).toBeNull();
   });
 });

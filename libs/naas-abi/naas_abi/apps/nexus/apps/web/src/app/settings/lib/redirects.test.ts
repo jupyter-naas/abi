@@ -198,4 +198,19 @@ describe('isPlatformSettingsPath', () => {
     expect(isPlatformSettingsPath('/settings/members')).toBe(false);
     expect(isPlatformSettingsPath('/settings/tablesx')).toBe(false);
   });
+
+  it("serves a feature's detail pages under /settings/features/, bare /settings/features staying a workspace link", () => {
+    expect(isPlatformSettingsPath('/settings/features/datasets')).toBe(true);
+    expect(isPlatformSettingsPath('/settings/features/vectors')).toBe(true);
+    expect(isPlatformSettingsPath('/settings/features')).toBe(false);
+    expect(isPlatformSettingsPath('/settings/features/unknown')).toBe(false);
+  });
+});
+
+describe('Datasets and Vectors, moved from Access to Features (#1911)', () => {
+  it('send their old Access links to Features, the organization picked kept', () => {
+    expect(platformSettingsRedirect('/settings/access/datasets', '?org=org-1')).toBe('/settings/features/datasets?org=org-1');
+    expect(platformSettingsRedirect('/settings/access/vectors')).toBe('/settings/features/vectors');
+    expect(platformSettingsRedirect('/settings/access/features')).toBeNull();
+  });
 });
