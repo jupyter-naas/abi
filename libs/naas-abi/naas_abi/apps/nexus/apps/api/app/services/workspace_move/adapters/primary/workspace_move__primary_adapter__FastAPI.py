@@ -2,9 +2,11 @@
 
 - ``GET /api/workspaces/{id}/move?organization_id=O2``: the plan (``MovePlan``), 200;
   or the blocker, with its status (``STATUS_OF``).
-- ``POST /api/workspaces/{id}/move`` ``{"organization_id": O2}``: the move, 200 with
-  the workspace moved; or the blocker, with its status; or 500 when a step failed
-  (the move undone: ``WorkspaceMoveService``).
+- ``POST /api/workspaces/{id}/move`` ``{"organization_id": O2, "keep": [...]}``: the
+  move, 200 with the workspace moved and the people kept; or the blocker, with its
+  status; or 500 when a step failed (the move undone: ``WorkspaceMoveService``).
+  ``keep``: of the plan's ``losing``, the user ids kept as members of the workspace
+  (left out: every one of them; ``[]``: none). No mail is sent to them.
 
 Who may: the platform admin, or an owner or admin of both organizations; the service
 decides (``MoveAccessPort.may_move``). A move deletes W in O1 and creates it in O2, as
@@ -80,6 +82,8 @@ MOVE_ACTIONS = [declares("DeleteWorkspace"), declares("CreateWorkspace")]
 
 class MoveRequest(BaseModel):
     organization_id: str = Field(..., min_length=1, max_length=200)
+    # Of the plan's ``losing``, those kept as members; None: every one of them.
+    keep: list[str] | None = Field(default=None, max_length=1000)
 
 
 def _activity_log(request: Request) -> Any:
@@ -116,6 +120,7 @@ def _moved(moved: MovedWorkspace) -> dict[str, Any]:
         "from_organization": moved.from_organization,
         "to_organization": moved.to_organization,
         "plan": moved.plan.to_dict(),
+        "kept": list(moved.kept),
     }
 
 
@@ -140,7 +145,9 @@ async def move_workspace(
     service: WorkspaceMoveService = Depends(get_workspace_move_service),
 ) -> dict[str, Any]:
     try:
-        moved = await service.move(workspace_id, body.organization_id, current_user.id)
+        moved = await service.move(
+            workspace_id, body.organization_id, current_user.id, keep=body.keep
+        )
     except WorkspaceMoveRefused as refused:
         reason = refused.reason if refused.reason in STATUS_OF else MOVE_FAILED
         raise await _refused(reason, refused.plan, workspace_id, current_user) from refused
