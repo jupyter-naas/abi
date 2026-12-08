@@ -28,6 +28,7 @@ import { toast } from '@/components/ui/toast';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { useBoard } from '@/components/work/use-board';
 import { useSearchText } from '@/components/work/use-search-text';
+import { afterUrlChange, navigationBase, queryText, withSent, type SentQuery } from '@/lib/work/sent-queries';
 import { useShortcuts } from '@/components/work/work-shortcuts';
 import { BoardSidePanel } from '@/components/work/task-panel/board-side-panel';
 import { rememberBoardOrder } from '@/lib/work/board-order';
@@ -101,12 +102,22 @@ export default function WorkBoardRoute() {
 
   // -- the URL ----------------------------------------------------------------------------
 
+  // The queries sent that the URL has not given back yet: a navigation builds on the newest
+  // (`lib/work/sent-queries.ts`), so the search's write and a filter key close together both hold.
+  const sent = useRef<SentQuery[]>([]);
+  const urlText = useMemo(() => queryText(search), [search]);
+  useEffect(() => {
+    sent.current = afterUrlChange(sent.current, urlText);
+  }, [urlText]);
+
   const navigate = useCallback(
     (next: Partial<BoardQuery>) => {
       if (!workspaceId) return;
-      router.replace(workPath(workspaceId, { ...query, ...next }), { scroll: false });
+      const target = { ...navigationBase(sent.current, query), ...next };
+      sent.current = withSent(sent.current, target, urlText);
+      router.replace(workPath(workspaceId, target), { scroll: false });
     },
-    [router, workspaceId, query],
+    [router, workspaceId, query, urlText],
   );
 
   // The filters remembered for the workspace: restored once when the URL names none, then kept.
