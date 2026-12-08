@@ -193,7 +193,8 @@ export function AllowedListEditor({
       ) : (
         <ul className="sandbox-policy-list-rows">
           {entries.map((entry, index) => (
-            <li key={`${entry.host}:${entry.port}`} className="sandbox-policy-list-row" data-host={entry.host}>
+            // Two entries for one host and port can differ (an approval adds one for each process).
+            <li key={`${index}:${entry.host}:${entry.port}`} className="sandbox-policy-list-row" data-host={entry.host}>
               <AllowedEntryLine entry={entry} />
               {!readOnly && (
                 <RemoveButton

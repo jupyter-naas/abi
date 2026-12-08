@@ -13,7 +13,9 @@ Else the session gets an ``access_request`` event and the approvers a "Needs
 you" item.
 
 **An answer** (``answer``): a call made in an organisation, a workspace or a
-project answers only a request of a sandbox in it (else ``NOT_FOUND``).
+project, or in a container inside one, answers only a request of a sandbox in
+it (else ``NOT_FOUND``); a call made in a container in none of them (the
+platform, a service's own) is left to IAM alone.
 ``ApproveAccess`` on the session's container; the
 session's owner rejects without it (``Answer`` on the session). An approval
 with the scope of a workspace or a project needs ``UpdateSandboxPolicy``
@@ -54,6 +56,13 @@ request is pending again; else the decision stands.
 process (no binary, none in the rule: a grant would let any process through),
 a glob (``*``: an access request names one process, never a set of them), or
 a binary path that a policy does not take (too long, not absolute).
+
+**One connection**: ``ApproveDraftChunk`` adds the chunk's whole proposed
+rule, and the floor checks one host, one port and one binary. So the floor
+refuses a chunk whose rule names more than one endpoint, port or binary,
+another binary than the one that tried, or addresses (``allowed_ips``): the
+chunk's ``too_wide``. An approval checks it again on the chunk it reads again
+before ``ApproveDraftChunk`` (a 422, the request stays pending).
 
 **One event**: under the lock, a reader marks the request ``announced``
 before it writes the event (only a pending one), so a second reader of the
@@ -105,6 +114,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     StoredSessionNotFound,
 )
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    MAX_NOTE,
     ORGANIZATION,
     PROJECT,
     WORKSPACE,
@@ -117,9 +127,10 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     canonical_container,
     check_binaries,
     check_host,
-    holds,
+    enclosing_placement,
     inside_boundary,
     placement_of,
+    within,
 )
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
     SandboxPolicyService,
@@ -136,7 +147,7 @@ ENGINE = "engine"
 # The reason a rejection gives the sandbox.
 REJECTED_REASON = "Rejected in ABI"
 
-_OWNER = {ORGANIZATION: "organisation", WORKSPACE: "workspace", PROJECT: "project"}
+_OWNER = {ORGANIZATION: "organization", WORKSPACE: "workspace", PROJECT: "project"}
 
 # ``(session id, kind, data) -> written``: the runner's ``note_event``.
 NoteEvent = Callable[[str, EventKind, dict[str, Any]], bool]
@@ -144,6 +155,16 @@ Record = Callable[[str, dict[str, Any]], None]
 
 # The locks of the requests: a request takes one of these by its id.
 _LOCKS = 64
+
+
+def approval_note(request: AccessRequest) -> str:
+    """The note of a level's entry that an approval adds: what a person reads
+    in the list (the request's id stays in the audit record)."""
+    who = f" by {request.binary}" if request.binary else ""
+    when = (
+        f" on {request.decided_at:%Y-%m-%d}" if request.decided_at is not None else ""
+    )
+    return f"Allowed from an access request{who}{when}"[:MAX_NOTE]
 
 
 class _Closed(Exception):
@@ -228,14 +249,14 @@ class AccessRequestService:
         documents = {d.level: d for d in self.policy._documents(placement)}
         floor = documents.get(ORGANIZATION)
         if floor is not None and not floor.access_requests:
-            return "The organisation does not take access requests"
+            return "The organization does not take access requests"
         for level in (ORGANIZATION, WORKSPACE, PROJECT):
             document = documents.get(level)
             pattern = blocked_by(document.blocked, entry) if document else None
             if pattern is not None:
                 return f"Blocked by the {_OWNER[level]} ({pattern.label})"
         if floor is not None and not inside_boundary(floor.may_allow, entry):
-            return "Outside the organisation's boundary (may_allow: " + (
+            return "Outside the organization's boundary (may_allow: " + (
                 ", ".join(p.label for p in floor.may_allow) + ")"
             )
         return None
@@ -290,7 +311,7 @@ class AccessRequestService:
                 self._again(held, chunk)
                 return
             # Not shown yet: the floor first, each time.
-            why = self.floor(held)
+            why = chunk.too_wide or self.floor(held)
             if why is not None:
                 refused, marked = self._refuse(held, why), None
             else:
@@ -448,17 +469,20 @@ class AccessRequestService:
         return claimed
 
     def _in_call_container(self, request: AccessRequest) -> bool:
-        """Whether the request's sandbox is in the call's container, when the
-        call is made in an organisation, a workspace or a project (a caller
-        that checks its own rules there, such as a feature, answers only the
-        requests of that container). A call made elsewhere: IAM decides alone."""
+        """Whether the request's sandbox is in the organisation, workspace or
+        project of the call's container (a caller that checks its own rules
+        there, such as a feature, answers only the requests of that
+        container). A call made in no container, or in one that is in none of
+        these (the platform, a service's own): IAM decides alone. A container
+        name that does not parse holds no request."""
         container = self.policy._call_container()
         if not container:
             return True
         try:
-            return holds(container, request.placement)
+            where = enclosing_placement(container)
         except InvalidContentError:
-            return False  # a container that does not parse holds nothing
+            return False
+        return where is None or within(where, request.placement)
 
     def _decide(
         self,
@@ -609,12 +633,17 @@ class AccessRequestService:
         )
         if chunk is None:
             raise DraftNotPending(f"No pending chunk {request.chunk_id}")
+        if chunk.too_wide:
+            # Nothing changed yet: the request is pending again.
+            raise InvalidContentError(
+                f"The floor refuses {request.host}: {chunk.too_wide}"
+            )
         if scope_container is not None:
             # The level's list first: it lets the host through in each of its
             # sandboxes, this one too, also when the chunk then goes.
             self.policy.allow(
                 scope_container,
-                request.entry(note=f"Access request {request.id}"),
+                request.entry(note=approval_note(request)),
                 access_request=request.id,
             )
             try:
@@ -733,10 +762,18 @@ class AccessRequestService:
         inbox item too. None when it was answered meanwhile. ``show``: the
         session gets its ``access_answer`` event (``outcome: closed``); never
         with a lock held, nor for an ended session (its ``status`` event
-        closes the card)."""
+        closes the card). No one decided a closed request: an answer that
+        claimed it and found no chunk leaves no ``decided_by``, ``decided_at``
+        nor ``scope``."""
         now = self._now()
         closed = self._settle(
-            request, state=CLOSED, reason=why[:MAX_REASON], updated_at=now
+            request,
+            state=CLOSED,
+            reason=why[:MAX_REASON],
+            decided_by="",
+            decided_at=None,
+            scope="",
+            updated_at=now,
         )
         if closed is not None:
             self.inbox.close(closed)

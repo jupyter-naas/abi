@@ -257,7 +257,11 @@ class SandboxPolicyService:
         floor = None
         if placement.level != ORGANIZATION and placement.organization:
             floor = self.store.get(placement.organization_container() or "")
-        checked = check_document(document.but(container=where), floor)
+        checked = check_document(
+            document.but(container=where),
+            floor,
+            kept=current.allowed if current is not None else (),
+        )
         principal = call_subject() or ANONYMOUS_PRINCIPAL.id
         try:
             stored = self.store.put(
@@ -330,7 +334,9 @@ class SandboxPolicyService:
             held = current or SandboxPolicyDocument(container=where)
             if placement.level != ORGANIZATION and placement.organization:
                 floor = self.store.get(placement.organization_container() or "")
-            checked = check_document(held.but(allowed=(*held.allowed, entry)), floor)
+            checked = check_document(
+                held.but(allowed=(*held.allowed, entry)), floor, kept=held.allowed
+            )
             if current is not None and checked.allowed == current.allowed:
                 return None
             try:

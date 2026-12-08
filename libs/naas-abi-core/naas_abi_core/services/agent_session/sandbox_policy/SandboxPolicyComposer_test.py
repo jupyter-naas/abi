@@ -119,7 +119,7 @@ def test_a_block_wins_at_each_level():
             h for h, _ in hosts(policy)
         }, level
         reasons = {i.rule.host: (i.reason, i.detail) for i in policy.inactive}
-        owner = {ORG: "organisation", WS: "workspace", PROJECT: "project"}[level]
+        owner = {ORG: "organization", WS: "workspace", PROJECT: "project"}[level]
         assert reasons["a.example.com"] == (
             BLOCKED,
             f"Blocked by the {owner} (*.example.com)",

@@ -49,7 +49,7 @@ _PREFIX = {
     SOURCE_GRANT: "abi_grant",
 }
 _OWNER = {
-    ORGANIZATION: "the organisation",
+    ORGANIZATION: "the organization",
     WORKSPACE: "the workspace",
     PROJECT: "the project",
 }
@@ -161,7 +161,7 @@ def compose(
                 InactiveRule(
                     rule=rule,
                     reason=OUTSIDE_BOUNDARY,
-                    detail="Outside the organisation's boundary (may_allow: "
+                    detail="Outside the organization's boundary (may_allow: "
                     + ", ".join(p.label for p in boundary)
                     + ")",
                 )

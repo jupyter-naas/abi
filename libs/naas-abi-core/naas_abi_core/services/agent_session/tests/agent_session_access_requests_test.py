@@ -284,14 +284,14 @@ def test_a_host_name_is_kept_in_lower_case(world):
                 container="", blocked=(HostPattern("*.bad.example"),)
             ),
             "x.bad.example",
-            "Blocked by the organisation",
+            "Blocked by the organization",
         ),
         (
             SandboxPolicyDocument(
                 container="", may_allow=(HostPattern("*.example.com"),)
             ),
             "pypi.org",
-            "Outside the organisation's boundary",
+            "Outside the organization's boundary",
         ),
         (
             SandboxPolicyDocument(container="", access_requests=False),
@@ -355,7 +355,7 @@ def test_the_floor_is_checked_again_before_a_late_announce(world):
     assert world.writer.answers == []
     world.drain(session)
     held = world.requests.get(request.id)
-    assert held.state == REFUSED and "Blocked by the organisation" in held.reason
+    assert held.state == REFUSED and "Blocked by the organization" in held.reason
     assert world.events(session, EventKind.ACCESS_REQUEST) == []
     assert world.inbox.history == []
     assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
@@ -415,6 +415,46 @@ def test_a_grant_that_names_no_process_is_left_out(world):
     )
     sandbox = world.writer.sandbox("w1.a")
     assert world.service.access_ops.grants(sandbox) == []
+
+
+def test_a_rule_for_more_than_one_connection_is_refused(world):
+    """``ApproveDraftChunk`` adds the whole rule: a chunk whose rule names
+    more than the one host, port and binary that the floor checks is
+    refused at once, with no prompt."""
+    session = world.session("w1.a")
+    request = world.ask(
+        session, "api.example.com", too_wide="The rule names more than one endpoint"
+    )
+    assert request.state == REFUSED
+    assert request.reason == "The rule names more than one endpoint"
+    assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+    assert world.events(session, EventKind.ACCESS_REQUEST) == []
+    assert world.inbox.history == []
+    (entry,) = world.entries("engine", REFUSED_EVENT)
+    assert "more than one endpoint" in entry.attributes["reason"]
+
+
+@pytest.mark.parametrize("scope", ["sandbox", "workspace"])
+def test_an_approval_checks_the_rule_of_the_chunk_it_reads_again(world, scope):
+    """The chunk read again at an approval asks for more than the shown
+    request: refused (422), nothing approved, nothing added to a list, the
+    request still pending."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    (chunk,) = world.writer.chunks["w1.a"]
+    world.writer.chunks["w1.a"][0] = chunk.__class__(
+        **{**chunk.__dict__, "too_wide": "The rule names addresses (allowed_ips)"}
+    )
+    with (
+        world.call(world.admin),
+        pytest.raises(InvalidContentError, match="allowed_ips"),
+    ):
+        world.service.answer_access(session.id, request.id, approve=True, scope=scope)
+    assert world.requests.get(request.id).state == PENDING
+    assert world.writer.answers == []
+    assert grant_hosts(world, "w1.a") == set()
+    held = world.policies.get(world.ws_1)
+    assert held is None or not held.allowed
 
 
 def test_an_address_is_refused(world):
@@ -486,6 +526,10 @@ def test_an_approval_for_the_workspace_goes_in_its_allowed_list(world):
     document = world.policies.get(world.ws_1)
     assert [e.host for e in document.allowed] == ["api.example.com"]
     assert document.allowed[0].binaries == ("/usr/bin/curl",)
+    # The note is for a person: what asked and when, not the request's id.
+    note = document.allowed[0].note
+    assert note.startswith("Allowed from an access request by /usr/bin/curl on ")
+    assert "ar_" not in note
     assert "api.example.com" in hosts(world, "w1.a")
     assert "api.example.com" in hosts(world, "w1.b")
     assert "api.example.com" not in hosts(world, "w2.c")
@@ -565,8 +609,13 @@ def test_a_chunk_the_sandbox_dropped_closes_the_request(world):
     request = world.ask(session, "api.example.com")
     world.writer.chunks["w1.a"].clear()
     with world.call(world.admin), pytest.raises(AccessRequestNotOpenError):
-        world.service.answer_access(session.id, request.id, approve=True)
-    assert world.requests.get(request.id).state == CLOSED
+        world.service.answer_access(
+            session.id, request.id, approve=True, scope="workspace"
+        )
+    closed = world.requests.get(request.id)
+    assert closed.state == CLOSED
+    # No one decided it: the answer that claimed it leaves no trace.
+    assert (closed.decided_by, closed.decided_at, closed.scope) == ("", None, "")
     # The session's card closes: an answer event with the outcome "closed".
     (closed,) = world.events(session, EventKind.ACCESS_ANSWER)
     assert closed.data["request_id"] == request.id
@@ -851,6 +900,55 @@ def test_a_call_container_that_does_not_parse_holds_no_request(world, monkeypatc
     with world.call(world.admin), pytest.raises(ResourceNotFoundError):
         world.service.answer_access(session.id, request.id, approve=False)
     assert world.requests.get(request.id).state == PENDING
+
+
+def test_a_call_container_of_another_kind_leaves_it_to_iam(world, monkeypatch):
+    """A call made in a container that is in no organisation, workspace or
+    project (the platform, a service's own): IAM decides alone. A container
+    inside a workspace answers only the requests of that workspace."""
+    session = world.session("w1.a")
+    first = world.ask(session, "a.example.com")
+    second = world.ask(session, "b.example.com")
+    third = world.ask(session, "c.example.com")
+    policy = world.service.access_ops.policy
+    inside_ws_2 = world.ws_2 + "/files:folder/f-1"
+    monkeypatch.setattr(policy, "_call_container", lambda: inside_ws_2)
+    with world.call(world.admin), pytest.raises(ResourceNotFoundError):
+        world.service.answer_access(session.id, first.id, approve=False)
+    assert world.requests.get(first.id).state == PENDING
+    inside_ws_1 = world.ws_1 + "/files:folder/f-1"
+    monkeypatch.setattr(policy, "_call_container", lambda: inside_ws_1)
+    with world.call(world.admin):
+        answered = world.service.answer_access(session.id, first.id, approve=False)
+    assert answered.state == REJECTED
+    for elsewhere, request in (
+        ("abi:", second),
+        ("abi:files:folder/shared", third),
+    ):
+        monkeypatch.setattr(policy, "_call_container", lambda c=elsewhere: c)
+        with world.call(world.admin):
+            answered = world.service.answer_access(
+                session.id, request.id, approve=False
+            )
+        assert answered.state == REJECTED
+
+
+def test_enclosing_placement():
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        enclosing_placement,
+    )
+
+    org_1 = "abi:nexus:organization/org-1"
+    ws = org_1 + "/nexus:workspace/ws-1"
+    assert enclosing_placement(org_1) == Placement(organization="org-1")
+    assert enclosing_placement(ws + "/work:project/p-1/files:folder/x") == Placement(
+        organization="org-1", workspace="ws-1", project="p-1"
+    )
+    assert enclosing_placement("abi:") is None
+    assert enclosing_placement("abi:files:folder/x/nexus:workspace/ws-1") is None
+    for bad in ("not a container", "abi:iam:unresolved/-", "abi:work:project/p-1"):
+        with pytest.raises(InvalidContentError):
+            enclosing_placement(bad)
 
 
 # -- who answers ------------------------------------------------------------------------

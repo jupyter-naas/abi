@@ -10,6 +10,8 @@ import type {
   SandboxPolicyApi,
 } from '@/lib/agent-sessions/sandbox-policy';
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/toast', () => ({ toast }));
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
 vi.mock('next/navigation', () => ({
   useParams: () => ({ workspaceId: 'w1' }),
@@ -67,7 +69,7 @@ const EFFECTIVE: EffectivePolicy = {
         note: '',
       },
       reason: 'blocked',
-      detail: 'Blocked by the organisation (*.evil.example.com)',
+      detail: 'Blocked by the organization (*.evil.example.com)',
     },
   ],
 };
@@ -144,7 +146,7 @@ describe('Workspace settings › Sandbox policy', () => {
     const inactive = part(mounted, 'sandbox-policy-inactive');
     expect(inactive?.textContent).toContain('old.evil.example.com:443');
     expect(inactive?.textContent).toContain('Blocked');
-    expect(inactive?.textContent).toContain('Blocked by the organisation (*.evil.example.com)');
+    expect(inactive?.textContent).toContain('Blocked by the organization (*.evil.example.com)');
   });
 
   it('adds an allowed host, and shows why the service refuses one', async () => {
@@ -153,7 +155,7 @@ describe('Workspace settings › Sandbox policy', () => {
         throw errorFromBody(422, {
           detail: {
             code: 'INVALID_REQUEST',
-            message: "other.test:443 is outside the organisation's boundary (may_allow: *.example.com)",
+            message: "other.test:443 is outside the organization's boundary (may_allow: *.example.com)",
           },
         });
       }),
@@ -173,7 +175,7 @@ describe('Workspace settings › Sandbox policy', () => {
       blocked: [],
       if_version: 1,
     });
-    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain("outside the organisation's boundary");
+    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain("outside the organization's boundary");
   });
 
   it('answers a pending request, and lists the recent decisions', async () => {
@@ -208,7 +210,7 @@ describe('Workspace settings › Sandbox policy', () => {
       binaries: ['/usr/bin/curl'],
       protocol: 'rest' as const,
       access: 'read-write' as const,
-      note: 'Access request ar_1',
+      note: 'Allowed from an access request by /usr/bin/curl on 2026-12-08',
     };
     const after: PolicyRead = { ...ADMIN, policy: { ...POLICY, allowed: [...POLICY.allowed, approved], version: 2 } };
     const workspace = vi.fn().mockResolvedValueOnce(ADMIN).mockResolvedValue(after);
@@ -233,6 +235,26 @@ describe('Workspace settings › Sandbox policy', () => {
       blocked: [{ host: 'tracker.example.com', port: null }],
       if_version: 2,
     });
+  });
+
+  it('says that an answer was sent when the policy is not read again after it', async () => {
+    toast.mockClear();
+    const workspace = vi
+      .fn()
+      .mockResolvedValueOnce(ADMIN)
+      .mockRejectedValue(errorFromBody(503, { detail: { code: 'UNAVAILABLE', message: 'Try again' } }));
+    const api = fakeApi(ADMIN, { workspace });
+    mounted = await mount(WorkspaceSandboxPolicy, { workspaceId: 'w1', organizationId: 'o1', api });
+    await mounted.flush();
+    await mounted.click(buttonNamed(part(mounted, 'sandbox-policy-pending')!, 'Allow in this workspace'));
+    await mounted.flush();
+    expect(api.answer).toHaveBeenCalledTimes(1);
+    const titles = toast.mock.calls.map(([input]) => (input as { title: string }).title);
+    expect(titles).toContain('files.example.com:443: Allowed in this workspace');
+    expect(titles).toContain('The host is allowed, but the policy was not read again');
+    expect(titles).not.toContain('The answer was not sent');
+    // The request is answered: it leaves the pending list.
+    expect(mounted.host.textContent).toContain('No request waits for an answer.');
   });
 
   it('takes the approved host as is when nothing was edited', async () => {

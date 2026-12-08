@@ -101,9 +101,11 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
         access: str = "read-write",
         chunk_id: str = "",
         update: bool = True,
+        too_wide: str = "",
     ) -> DraftChunk:
         """A connection the sandbox denied: a pending chunk, and (``update``) a
-        draft update on its watches."""
+        draft update on its watches. ``too_wide``: the chunk's rule asks for
+        more than this connection (why)."""
         with self._lock:
             chunks = self.chunks.setdefault(sandbox_id, [])
             chunk = DraftChunk(
@@ -117,6 +119,7 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
                 binaries=(binary,),
                 review_token=f"token-{sandbox_id}-{len(chunks) + 1}",
                 hit_count=1,
+                too_wide=too_wide,
             )
             chunks.append(chunk)
             if update:

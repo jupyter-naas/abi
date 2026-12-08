@@ -121,7 +121,7 @@ def test_an_entry_the_organisation_blocks_is_refused():
         container=ORG, blocked=(HostPattern("*.bad.example"),)
     )
     with pytest.raises(
-        InvalidContentError, match=r"blocked by the organisation \(\*\.bad"
+        InvalidContentError, match=r"blocked by the organization \(\*\.bad"
     ):
         check(WS, floor, allowed=(AllowedHost("x.bad.example"),))
     with pytest.raises(InvalidContentError):
@@ -135,7 +135,7 @@ def test_an_entry_outside_the_boundary_names_it():
     )
     with pytest.raises(
         InvalidContentError,
-        match=r"evil\.test:443 is outside the organisation's boundary "
+        match=r"evil\.test:443 is outside the organization's boundary "
         r"\(may_allow: \*\.example\.com, pypi\.org\)",
     ):
         check(WS, floor, allowed=(AllowedHost("evil.test"),))

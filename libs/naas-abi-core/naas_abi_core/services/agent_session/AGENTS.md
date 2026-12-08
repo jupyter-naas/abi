@@ -525,11 +525,17 @@ label under the domain, as the sandbox matches it; in a `blocked` or a
 
 **Checks at a save** (`check_document`, `InvalidContentError`, 422): the
 fields above, 200 entries a list at most, and for a workspace's or a
-project's document, each `allowed` entry against the floor. An entry that
-the organisation blocks is refused; an entry outside a non-empty boundary is
-refused, and the message names the boundary (`... is outside the
-organisation's boundary (may_allow: *.example.com)`). The organisation's own
-`allowed` entries must be inside its own boundary.
+project's document, each **new or changed** `allowed` entry against the
+floor. An entry that the organisation blocks is refused; an entry outside a
+non-empty boundary is refused, and the message names the boundary (`... is
+outside the organization's boundary (may_allow: *.example.com)`). An entry
+that the document stores already (the same host, port, binaries, protocol
+and access) is not checked again: when the organisation blocks it later, or
+puts it outside its boundary, it stays, inactive with its reason, and does
+not stop a save of the other entries. The organisation's own `allowed`
+entries must be inside its own boundary. The messages and reasons that a
+person reads (these checks, the inactive reasons, the floor's reasons of an
+access request) write "organization", as Nexus does.
 
 **The composer** (`SandboxPolicyComposer.compose`, a pure function):
 
@@ -616,14 +622,24 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   and writes the ones whose policy hash is not the composed one (a write
   that a save missed, a sandbox that was down). Its result counts
   `checked`, `repaired` and `failed`. Then it forgets the recorded write
-  failures of the sandboxes that are gone (`forget_failures`). The engine
-  hosts it in NATS mode only (`Engine.job_owners`), and not with `writer:
-  none`, nor when the writer found no backend at the wiring.
+  failures of the sandboxes that are gone (`forget_failures`). It runs on
+  the engine that owns the service, and not with `writer: none`, nor when
+  the writer found no backend at the wiring. In NATS mode the job host runs
+  it (`Engine.job_owners`). Without NATS there is no job host: the process
+  that serves the agent sessions runs the same reconcile on a thread
+  (`InProcessReconcile`), which `start_runner(..., reconcile=True)` starts
+  and `stop_runner` stops (`Engine` passes `reconcile` when it has no
+  NATS). A run that fails is logged; the next one tries again.
 - **A writer with no backend.** `writer: coding_environment` needs the
   coding environment in the same engine, with a backend that writes
   policies (OpenShell). Without it, the wiring logs a warning once
   (`sandbox policies are stored but not enforced`), a save stores the
   document and updates no sandbox, and the engine hosts no reconcile job.
+- **Limit (NATS mode).** The NATS wiring gives `agent_session` a NATS
+  client of the coding environment (`EngineNATSDependencies.build`), also
+  when the coding environment runs in the same engine. That client writes
+  no policy, so in NATS mode the writer has no backend and no reconcile job
+  is hosted, until `agent_session` gets the engine's own coding environment.
 
 **Audit** (the activity log, best effort: a failure to record never stops a
 save):
@@ -728,7 +744,8 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    or a process that a policy cannot name (no binary and none in the
    proposed rule, which would make a rule for any process; a glob such as
    `/**` or `/usr/bin/*`, as an access request names one process; a binary
-   path that is not absolute or longer than 1024 characters): ABI rejects
+   path that is not absolute or longer than 1024 characters), or a rule
+   for more than one connection (see "One connection" below): ABI rejects
    the chunk at once (`RejectDraftChunk` with the
    reason), the request is `refused` (`decided_by: engine`), the activity
    log gets `sandbox_access.refused`, and **nothing is shown**: no event, no
@@ -753,14 +770,20 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
      level's document too; a sandbox in no project has no `project` scope
      (`INVALID_REQUEST`).
    - **Where.** An answer made in a call whose container is an organisation,
-     a workspace or a project (`CallContext.container`) answers only a
-     request of a sandbox in it: else `AccessRequestNotFoundError` (404), as
-     a request that does not exist. A call with no container answers any.
-     Nexus answers in the workspace's container that its route names.
+     a workspace or a project, or a container inside one
+     (`CallContext.container`), answers only a request of a sandbox in that
+     organisation, workspace or project: else `AccessRequestNotFoundError`
+     (404), as a request that does not exist. A call with no container, or
+     with a container in none of them (the platform, a service's own),
+     answers any: IAM alone decides. A container name that does not parse
+     (or the unresolved one) answers none. Nexus answers in the workspace's
+     container that its route names.
    - A request that is not `pending`: `ACCESS_REQUEST_NOT_OPEN` (409). Two
      answers at once: one wins (compare-and-set), the other gets 409.
    - **An approval checks the floor again** (a block saved since: 422, the
-     request stays pending), then:
+     request stays pending), and the rule of the chunk it reads again (a
+     rule for more than one connection: 422, the request stays pending; see
+     "One connection" below), then:
      - scope `sandbox` (the default): `ApproveDraftChunk` with the chunk's
        review token (read again: never stored), then the sandbox's composed
        policy is written with the **grant**. The composer adds the approved
@@ -770,7 +793,9 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
        `allowed` list (`SandboxPolicyService.allow`: the same checks and
        compare-and-set as a save, audited as `sandbox_policy.updated` with
        `access_request`), so each live sandbox of that level gets it, then
-       `ApproveDraftChunk`. It is not a grant.
+       `ApproveDraftChunk`. It is not a grant. The entry's note is for a
+       person (`approval_note`: `Allowed from an access request by
+       <binary> on <date>`); the request's id is in the audit record.
    - **A rejection**: `RejectDraftChunk` (`Rejected in ABI`).
    - Then an `access_answer` event, the item closes, and the activity log
      gets `sandbox_access.approved` (with `scope`) or
@@ -802,6 +827,20 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    event with `outcome: closed`, `by: null` and the `reason`, written with
    no lock held: its card closes. An ended session gets none: its `status`
    event closes the card.
+
+**One connection.** `ApproveDraftChunk` adds the chunk's whole proposed
+rule, and the floor checks one host, one port and one binary. So the floor
+refuses a chunk whose rule names more than one endpoint, more than one port
+(`port` and `ports` together), more than one binary, another binary than
+the one that tried, or addresses (`allowed_ips`): `DraftChunk.too_wide`
+gives the reason (`OpenShellSandboxPolicyWriter.too_wide`). The sandbox's
+own chunks (one denied connection each) have one endpoint, one port and one
+binary: the live check on OpenShell 0.1.10 confirms it. A rule that the
+agent in the sandbox proposes through the gateway's policy advisor
+(`agent_policy_proposals_enabled`, off by default) can name more: do not
+turn the advisor on for a gateway that ABI manages. An approval checks the
+chunk that it reads again before `ApproveDraftChunk`: such a rule is a 422,
+and the request stays pending (reject it).
 
 **States.** `pending` (shown, waiting), `approved`, `rejected`, `refused`
 (the floor: never shown), `closed` (the session or the sandbox ended, or the
@@ -998,8 +1037,8 @@ its attributes and its resource's add `ocsf.metadata.uid` and
 | Device Config State Change (5019) | `state` `updated`, `enabled` or `disabled` with `unmapped.key` (a setting) | `sandbox.setting.changed` |
 | Device Config State Change (5019) | otherwise (`detected`, Landlock, discovery) | dropped |
 | Authentication (3002) | `status_id` not 2 (a logon) | dropped |
-| Authentication (3002) | `status_detail` `stale_identity` of a `Sandbox` principal that ABI saw live (in the last day) and the gateway has no more (the short retries of a sandbox that ABI deleted) | dropped |
-| Authentication (3002) | `status_detail` `stale_identity`, `auth_protocol` `sandbox_jwt`, a principal with no `uid` and no sandbox named (OpenShell 0.1.10 gives `Unknown` for a deleted sandbox's token), while a sandbox that ABI saw live went a short time ago (`SandboxDirectory.went`: seen live at most `sandbox_cache_seconds` + 600 s before) | dropped |
+| Authentication (3002) | `status_detail` `stale_identity` of a `Sandbox` principal that went (see below), while that sandbox accounts for fewer than 64 such failures | dropped |
+| Authentication (3002) | `status_detail` `stale_identity`, `auth_protocol` `sandbox_jwt`, a principal with no `uid` and no sandbox named (OpenShell 0.1.10 gives `Unknown` for a deleted sandbox's token), while a sandbox that went accounts for fewer than 64 such failures | dropped |
 | Authentication (3002) | other failures | `sandbox.authentication.failed` |
 | API Activity (6003), gateway | `actor.user` ABI's identity: an `Admin` (mTLS operator) whose `uid` is one of ABI's, or a `User` whose `uid` is one of ABI's `user:` identities | dropped (ABI records its own calls with the person) |
 | API Activity (6003), gateway | `status_id` 2 and an authorization reason (`not_workspace_member`, `cross_sandbox`, ...) | `sandbox.gateway.denied` |
@@ -1011,6 +1050,21 @@ its attributes and its resource's add `ocsf.metadata.uid` and
 | API Activity (6003), supervisor | otherwise | dropped |
 | Other classes (0, 1007, 2004, 4007, 6002) | always (a Detection Finding comes with its denial, which is kept) | dropped |
 | OpenShell's gap record (`openshell.ocsf.gap`) | records lost by the gateway | `sandbox.audit.gap` (by the engine, once for each gap) |
+
+**The retries of a deleted sandbox.** After a delete, the sandbox's
+supervisor retries with its old token for a short time (52 failures in one
+test). The receiver drops these failures only when they match a sandbox that
+went (`SandboxDirectory.stale_retry`). A sandbox went when ABI saw it live
+(in its list of the gateway's sandboxes) at most `sandbox_cache_seconds` +
+600 s ago, and the gateway has it no more (by a list at most
+`sandbox_refresh_seconds` old). Each sandbox that went accounts for at most
+64 failures (`STALE_RETRIES`). A failure that names a sandbox counts against
+that sandbox. A failure that names no sandbox counts against the sandbox
+that went first. When no sandbox that went has a count left, the failure is
+kept as `sandbox.authentication.failed`. Thus a token that someone replays
+after the retries, or many failures at once on a platform with many deleted
+sandboxes, still show in the activity log. A sandbox that ABI never listed,
+or a list that failed, accounts for no failure.
 
 The rows are read in this order; the first that matches decides. A number
 that is not an integer (`"--1"`, `"²"`) is no number: a `class_uid` that is
@@ -1811,7 +1865,7 @@ services:
     machines: false              # true: sessions may run on enrolled machines
     sandbox_policy:              # the network policy of the agents' sandboxes
       writer: coding_environment # the coding environment's backend (OpenShell), in_memory or none
-      reconcile_seconds: 300     # the reconcile job (10 to 86400); NATS mode only
+      reconcile_seconds: 300     # the reconcile (10 to 86400): the job (NATS) or the runner's thread
       max_write_attempts: 3      # writes of one sandbox that meet another writer (1 to 10)
       write_workers: 8           # the sandboxes a save writes at a time (1 to 64)
       apply_seconds: 5           # a save answers after this at most (above 0, 8 at most)
@@ -1969,11 +2023,13 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   from `CredentialDelivery` and their revoke; a workspace admin manages
   profiles, a member lists and uses them; the workspace is the container's.
 - `agent_session_sandbox_policy_test.py` (a real IAM and activity log): the
-  floor, the boundary and blocks at a save (422 that names the boundary),
+  floor, the boundary and blocks at a save (422 that names the boundary; an
+  entry stored before a block stays inactive and does not stop a save),
   compare-and-set (409), the call's container, an organisation's, a
   workspace's and a project's admin, a viewer, the writes after a save with
   their counts, a write that meets another writer, a failure recorded once,
-  the reconcile, and `sandbox_policy.updated` by the person.
+  the reconcile (and its thread without NATS), and `sandbox_policy.updated`
+  by the person.
   `sandbox_policy/SandboxPolicyComposer_test.py` and
   `SandboxPolicyPorts_test.py`: the composer (blocks, ABI's rules, the
   boundary, grants, names, the hash) and the checks and matching.
@@ -2009,8 +2065,9 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   401 (no token, another one, another scheme, no secret), the token read by
   its name, no secret value in a log line, 413 (and after gzip), 400, 415,
   the partial success, a denial kept for the owner with its attributes, an
-  allowed connection dropped, the retries of a deleted sandbox dropped, the
-  `stale_identity` of a live sandbox and of a sandbox ABI never had kept,
+  allowed connection dropped, the retries of a deleted sandbox dropped (at
+  most 64 for each sandbox that went, also with many sandboxes that went),
+  the `stale_identity` of a live sandbox and of a sandbox ABI never had kept,
   ABI's own gateway record dropped, ABI's identity read again after a failed
   read, another identity's change kept, configuration records, a record that
   comes twice recorded once, a 503 and its retry (store, no activity log, an

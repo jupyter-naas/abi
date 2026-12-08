@@ -70,7 +70,8 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz, runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import ORGANIZATION
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import SERVICE as NEXUS
 from naas_abi_core.engine.call_context import (
     call_subject,
     current_call_context,
@@ -121,12 +122,15 @@ async def _workspace(user: User, workspace_id: str) -> str:
 
 
 async def _organization(org_id: str) -> str:
-    """The container of ``org_id``, once its offer has the feature (and the
-    deployment does); else a 404. Who may read or change its document is the
+    """The container of ``org_id``, as IAM registered it, once its offer has
+    the feature (and the deployment does); else a 404, as for an organisation
+    that IAM does not know. Who may read or change its document is the
     service's IAM check, on that container."""
     if not org_id or len(org_id) > MAX_ID or not authz.feature_exists(FEATURE):
         raise _not_found()
-    container = org_container(org_id)
+    container = await run_in_threadpool(runtime.iam().container, NEXUS, ORGANIZATION, org_id)
+    if container is None:
+        raise _not_found()
     offer = await authz.AUTHZ.offer_of(container)
     if offer is not None and FEATURE not in offer.features:
         raise _not_found()

@@ -296,6 +296,54 @@ def test_stale_tokens_that_name_no_sandbox_after_a_delete_are_dropped(world: Wor
     assert len(world.engine_entries()) == 1
 
 
+def test_each_deleted_sandbox_accounts_for_a_limited_number_of_retries(
+    world: World,
+):
+    """With sandboxes that come and go, each one that went accounts for at
+    most ``STALE_RETRIES`` stale tokens: a token replayed after the retries
+    shows as a failed authentication, also on a busy platform."""
+    from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+        STALE_RETRIES,
+    )
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        Placement,
+    )
+
+    placement = Placement(organization="org-1", workspace="ws-1")
+    turnover = 3
+    for n in range(turnover):
+        world.writer.add(
+            f"w-org-ws.short-{n}",
+            placement,
+            owner=world.alice.id,
+            backend_id=f"6b1f2c3d-0000-4000-8000-0000000001{n:02d}",
+        )
+    world.receiver.directory._listed_at = None
+    ok(world.post(samples.network(ALICE_SANDBOX)))  # ABI sees them live
+    for n in range(turnover):
+        world.writer.remove(f"w-org-ws.short-{n}")
+    world.receiver.directory._listed_at = None  # the sandbox list is read again
+    # Their supervisors' retries: dropped.
+    for _ in range(turnover):
+        ok(world.post(*(samples.stale_token_failure() for _ in range(STALE_RETRIES))))
+    assert world.engine_entries() == []
+    # One more (a replayed token): kept, though sandboxes went a short time ago.
+    ok(world.post(samples.stale_token_failure()))
+    (kept,) = world.engine_entries()
+    assert kept.event_type == OcsfRecords.AUTHENTICATION_FAILED
+    # A failure that names a sandbox counts against that sandbox only.
+    world.writer.remove("w-org-ws.agent-b")
+    world.receiver.directory._listed_at = None
+    failures = [
+        samples.authentication_failure(BOB_SANDBOX) for _ in range(STALE_RETRIES + 1)
+    ]
+    ok(world.post(*failures))
+    # The sandbox is gone: no owner found, the engine records it.
+    (_, replayed) = world.engine_entries()
+    assert replayed.event_type == OcsfRecords.AUTHENTICATION_FAILED
+    assert replayed.attributes["sandbox_uid"] == BOB_SANDBOX
+
+
 def test_a_stale_token_long_after_a_delete_is_kept(world: World):
     from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
         STALE_RETRY_SECONDS,

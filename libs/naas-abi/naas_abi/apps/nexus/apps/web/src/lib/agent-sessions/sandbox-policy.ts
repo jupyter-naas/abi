@@ -339,11 +339,24 @@ export function draftChanged(draft: PolicyDraft, policy: SandboxPolicy): boolean
   return JSON.stringify(draft) !== JSON.stringify(draftOf(policy));
 }
 
+/** Whether two allowed entries are the same entry: each field, the binaries in any order. Two
+ *  entries for one host and port can differ (an approval adds one for each process that asked). */
+export function sameAllowedEntry(a: AllowedEntry, b: AllowedEntry): boolean {
+  const binaries = (entry: AllowedEntry) => JSON.stringify([...entry.binaries].sort());
+  return (
+    sameHostPort(a, b) &&
+    a.protocol === b.protocol &&
+    a.access === b.access &&
+    a.note === b.note &&
+    binaries(a) === binaries(b)
+  );
+}
+
 /** The draft after the workspace's list changed under it (an approval in the workspace): the
  *  entries the new policy adds go in the draft too, and the person's other edits stay. */
 export function draftWithNewEntries(draft: PolicyDraft, before: SandboxPolicy, after: SandboxPolicy): PolicyDraft {
-  const added = after.allowed.filter((entry) => !before.allowed.some((old) => sameHostPort(old, entry)));
-  const missing = added.filter((entry) => !draft.allowed.some((mine) => sameHostPort(mine, entry)));
+  const added = after.allowed.filter((entry) => !before.allowed.some((old) => sameAllowedEntry(old, entry)));
+  const missing = added.filter((entry) => !draft.allowed.some((mine) => sameAllowedEntry(mine, entry)));
   return missing.length ? { ...draft, allowed: [...draft.allowed, ...missing] } : draft;
 }
 

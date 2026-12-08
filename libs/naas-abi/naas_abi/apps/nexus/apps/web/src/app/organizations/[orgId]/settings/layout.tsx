@@ -68,7 +68,8 @@ export default function OrganizationSettingsLayout({
   const analyticsEntry = useAnalyticsAccess(analyticsScope);
   const readsAnalytics = analyticsEntry.access?.can_read === true;
   // Access › Sandbox policy is listed when the organization offers agent sessions.
-  const sandboxPolicyOffered = useSandboxPolicyOffered(orgId, listReady && isOrgAdminRole(viewerRole));
+  // Asked again at each page while it is not offered: the offer can change in these settings.
+  const sandboxPolicyOffered = useSandboxPolicyOffered(orgId, listReady && isOrgAdminRole(viewerRole), pathname ?? '');
   const visibleNav = useMemo(
     () =>
       orgSettingsNavForRole(viewerRole, {

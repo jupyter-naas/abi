@@ -154,11 +154,11 @@ def test_an_org_admin_sets_the_floor_and_a_workspace_admin_adds_a_host(world):
     assert outside.status_code == 422, outside.text
     detail = outside.json()["detail"]
     assert detail["code"] == "INVALID_REQUEST"
-    assert "outside the organisation's boundary" in detail["message"]
-    # Blocked by the organisation: refused too.
+    assert "outside the organization's boundary" in detail["message"]
+    # Blocked by the organization: refused too.
     blocked = ada.put(WS1, {"allowed": [{"host": "a.blocked.example"}], "if_version": 1})
     assert blocked.status_code == 422
-    assert "blocked by the organisation" in blocked.json()["detail"]["message"]
+    assert "blocked by the organization" in blocked.json()["detail"]["message"]
 
     # The effective policy: the workspace's rule, and an entry the floor makes inactive.
     olga.put(
@@ -173,7 +173,7 @@ def test_an_org_admin_sets_the_floor_and_a_workspace_admin_adds_a_host(world):
     assert effective.status_code == 200, effective.text
     inactive = effective.json()["inactive"]
     assert [(i["rule"]["host"], i["reason"]) for i in inactive] == [("api.example.com", "blocked")]
-    assert "Blocked by the organisation" in inactive[0]["detail"]
+    assert "Blocked by the organization" in inactive[0]["detail"]
     assert "api.example.com" not in {r["host"] for r in effective.json()["rules"]}
 
 
@@ -356,6 +356,14 @@ def test_every_route_is_a_404_when_the_service_is_off(world):
     for method, url, body in _every_route("s-x"):
         answer = client.request(method, url, json=body, headers={"X-Test-User": "olga"})
         assert answer.status_code == 404, (method, url, answer.text)
+
+
+def test_an_unknown_organisation_is_a_404_as_a_hidden_one(world):
+    olga = world.as_("olga")
+    for org_id in ("nowhere", "org-1x"):
+        url = f"{PREFIX}/sandbox-policy/organizations/{org_id}"
+        assert olga.get(url).status_code == 404
+        assert olga.put(url, {"blocked": [], "if_version": 0}).status_code == 404
 
 
 def test_an_unknown_workspace_is_a_404(world):

@@ -9,13 +9,20 @@ runs in a worker thread, as the engine.
   configuration ``services.agent_session.sandbox_policy``): it writes the
   composed policy of each live sandbox whose policy hash is not the composed
   one (a save whose write failed, a sandbox that was down).
+
+Without NATS there is no job host: the process that serves the agent
+sessions runs the same reconcile on a thread of its own
+(``InProcessReconcile``, started and stopped with the runner).
 """
 
 from __future__ import annotations
 
+import threading
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from naas_abi_core import logger
+from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.module.jobs import Every, JobContext, JobDescriptor, JobsMixin
 
 if TYPE_CHECKING:
@@ -53,3 +60,53 @@ class AgentSessionJobs(JobsMixin):
                 f"{counts['failed']} failed, of {counts['checked']}"
             )
         return counts
+
+
+class InProcessReconcile:
+    """The reconcile without a job host (an engine without NATS): a daemon
+    thread that runs ``reconcile_sandbox_policies`` every ``seconds``, as the
+    engine, from ``start`` (the runner's start) to ``stop`` (its stop). A run
+    that fails is logged; the next one tries again."""
+
+    def __init__(self, service: AgentSessionService, seconds: float) -> None:
+        self.service = service
+        self.seconds = seconds
+        self.runs = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._loop, name="agent-session-policy-reconcile", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.seconds):
+            try:
+                with as_service_account("engine"):
+                    counts = self.service.reconcile_sandbox_policies()
+                if counts["repaired"] or counts["failed"]:
+                    logger.info(
+                        f"agent_session: sandbox policies: {counts['repaired']} "
+                        f"repaired, {counts['failed']} failed, of {counts['checked']}"
+                    )
+            except Exception as exc:  # noqa: BLE001 - the next run tries again
+                logger.warning(
+                    f"agent_session: the sandbox policy reconcile failed "
+                    f"({type(exc).__name__})"
+                )
+            self.runs += 1
