@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
+from naas_abi.apps.nexus.apps.api.app.services.activity_log.HttpActivityLogMiddleware import (
+    flush_activity_log,
+)
 from naas_abi.apps.nexus.apps.api.app.services.view_as.full_app_testing import (
     bind_database,
     build_full_app,
@@ -14,18 +17,24 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as.view_as_http_test import 
     ALPHA,
     start,
 )
-from naas_abi_core.engine.call_context import current_call_context
 
 
 class RecordingLog:
-    """The activity log service: each event, with the actor the call names."""
+    """The activity log service: each event, with the actor it names. Read, it
+    first records what the app has queued."""
 
     def __init__(self) -> None:
-        self.events: list[tuple[str | None, object]] = []
+        self.app: object | None = None
+        self._events: list[tuple[str | None, object]] = []
 
-    def record(self, event) -> None:
-        caller = current_call_context().on_behalf_of
-        self.events.append((caller.id if caller else None, event))
+    def record_many(self, events) -> None:
+        self._events.extend((event.actor_id, event) for event in events)
+
+    @property
+    def events(self) -> list[tuple[str | None, object]]:
+        if self.app is not None:
+            flush_activity_log(self.app)
+        return self._events
 
     def by(self, actor: str) -> list:
         return [event for who, event in self.events if who == actor]
@@ -35,6 +44,7 @@ class RecordingLog:
 async def logged(world, monkeypatch):
     log = RecordingLog()
     app = build_full_app(activity_log=log)
+    log.app = app
     bind_database(monkeypatch)
     world.app, world.log = app, log
     with services_installed():

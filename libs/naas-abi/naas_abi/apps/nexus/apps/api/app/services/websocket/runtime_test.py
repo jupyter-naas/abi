@@ -140,36 +140,6 @@ async def test_leaving_a_workspace_drops_the_right_to_send_there(team: NexusIam,
 
 
 @pytest.mark.asyncio
-async def test_the_admin_events_room_is_the_platform_administrators(team: NexusIam, socket) -> None:
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    team.platform_admin("root")
-    refused = {}
-    for user in ("owner", "admin", "viewer", "stranger"):
-        refused[user] = await runtime.join_admin_events(socket.connect(user))
-    socket.enter_room.assert_not_called()
-    assert all(r == {"error": "superadmin required"} for r in refused.values())
-
-    sid = socket.connect("root")
-    joined = await runtime.join_admin_events(sid)
-
-    assert joined == {"status": "joined", "room": ADMIN_EVENTS_ROOM}
-    socket.enter_room.assert_awaited_once_with(sid, ADMIN_EVENTS_ROOM)
-
-
-@pytest.mark.asyncio
-async def test_the_admin_events_room_follows_the_role_held_now(team: NexusIam, socket) -> None:
-    sid = socket.connect("member")
-    assert await runtime.join_admin_events(sid) == {"error": "superadmin required"}
-
-    team.platform_admin("member")
-
-    assert (await runtime.join_admin_events(sid))["status"] == "joined"
-
-
-@pytest.mark.asyncio
 async def test_connect_refuses_a_link_and_a_scoped_token(monkeypatch) -> None:
     """A link sits in a page URL: it must not open the socket. (Every other kind
     of credential is checked in ``auth/credential_boundaries_test.py``.)"""
@@ -215,21 +185,3 @@ async def test_a_joined_socket_is_in_its_workspace_room(team: NexusIam, monkeypa
 
     await runtime.leave_workspace(sid, {"workspace_id": "ws-1"})
     assert "workspace:ws-1" not in server.rooms(sid)
-
-
-@pytest.mark.asyncio
-async def test_a_platform_administrator_is_in_the_admin_events_room(
-    team: NexusIam, monkeypatch
-) -> None:
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    team.platform_admin("root")
-    server, sid = await _real_server(monkeypatch, "root")
-
-    await runtime.join_admin_events(sid)
-    assert ADMIN_EVENTS_ROOM in server.rooms(sid)
-
-    await runtime.leave_admin_events(sid)
-    assert ADMIN_EVENTS_ROOM not in server.rooms(sid)

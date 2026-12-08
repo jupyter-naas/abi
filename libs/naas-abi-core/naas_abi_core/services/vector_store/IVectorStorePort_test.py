@@ -244,6 +244,24 @@ class CollectionModelContract(ABC):
         assert test_collection_name in str(refused.value)
         assert self._model(adapter, test_collection_name) == "acme/embed-a"
 
+    @pytest.mark.parametrize("wanted", ["acme/embed-b", None])
+    def test_a_wrong_model_of_a_filled_collection_is_corrected(
+        self, adapter, test_collection_name, test_dimension, text_id, wanted
+    ):
+        adapter.initialize()
+        adapter.create_collection(
+            test_collection_name, test_dimension, embedding_model="acme/embed-a"
+        )
+        self._one_vector(adapter, test_collection_name, test_dimension, text_id)
+
+        adapter.set_collection_embedding_model(
+            test_collection_name, wanted, correct=True
+        )
+
+        info = adapter.get_collection_info(test_collection_name)
+        # The record changes; the vectors are left as they are.
+        assert (info.embedding_model, info.size) == (wanted, 1)
+
     def test_a_first_model_is_declared_on_a_filled_collection_without_one(
         self, adapter, test_collection_name, test_dimension, text_id
     ):

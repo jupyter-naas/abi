@@ -108,6 +108,14 @@ class Engine(IEngine):
         return self.__services
 
     @property
+    def serving(self) -> bool:
+        """Whether this engine serves the kernel services on NATS now (it holds
+        the lease and its primaries run). False for a standby, a client, an
+        engine of role ``api`` and an engine without NATS."""
+        with self.__serving_lock:
+            return bool(self.__nats_primary_adapters)
+
+    @property
     def instance_id(self) -> str:
         """This engine: its lease holder id, and the owner id in the subjects of
         the sessions it serves (transfers, model streams, overflow replies)."""
@@ -183,9 +191,17 @@ class Engine(IEngine):
         claim = self.__claim_ownership(module_dependencies)
         # In NATS mode, an engine that neither serves nor stands by is a client.
         client = self.__configuration.nats is not None and claim is None
+        # The HTTP API apart from the engine (#1796): a client holding IAM.
+        api_role = (
+            client
+            and self.__ownership is not None
+            and self.__ownership.settings.role == "api"
+        )
 
         logger.debug("Loading engine services")
-        if client:
+        if api_role:
+            self.__services = self.__api_services()
+        elif client:
             self.__services = self.__nats_clients()
         else:
             self.__services = self.__engine_service_loader.load_services(
@@ -195,6 +211,13 @@ class Engine(IEngine):
 
         # Before modules load: their factories build agents with memory=None.
         self.__bind_agent_memory()
+
+        if api_role:
+            # What a serving engine attaches when it serves (``__serve``): this
+            # process's identity reads the built-in IdP, and its IAM asks the
+            # remote modules' listers, over NATS.
+            self.__attach_builtin_idp()
+            self.__attach_remote_listers()
 
         # Config-gated: a no-op unless config.yaml has a top-level `nats:`
         # block. See EngineNATSLoader / EngineConfiguration.NATSConfiguration.
@@ -333,6 +356,57 @@ class Engine(IEngine):
                 entry.load() if entry.adapter == "nats_rpc" else None
                 for entry in services.secret.secret_adapters
             ],
+        )
+
+    def __api_services(self) -> IEngine.Services:
+        """An engine of role ``api``: the HTTP API apart from the serving engine.
+
+        Every kernel service through its NATS client (``build_clients``, as a
+        client engine), but IAM and identity in process, on the store the
+        serving engine shares: Nexus decides per request with the caller's
+        context in this process, as the serving engine's modules do, and the
+        many API processes share IAM's work. It signs its tokens with the keys
+        the serving engine published (the same secret adapters), so it first
+        waits for that engine, bounded, and refuses to start without it.
+        """
+        from naas_abi_core.engine import nats_credentials
+        from naas_abi_core.engine.engine_loaders.EngineNATSDependencies import (
+            EngineNATSDependencies,
+        )
+        from naas_abi_core.engine.serving_engine import (
+            jwks_probe,
+            require_shared_signing_keys,
+            wait_for_serving_engine,
+        )
+
+        nats = self.__configuration.nats
+        assert nats is not None and self.__ownership is not None
+        wait_for_serving_engine(
+            jwks_probe(nats.nats_url),
+            timeout=self.__ownership.settings.serving_wait_seconds,
+        )
+        local = self.__configuration.services.local_backends(["iam"])
+        if local:
+            logger.warning(
+                f"Role api uses IAM's store in process ({local['iam']}): it must "
+                "be the serving engine's own, on a filesystem both processes share"
+            )
+        iam, identity = self.__engine_service_loader.load_identity_services()
+        require_shared_signing_keys(iam)
+        self.__credentials = nats_credentials.issuer_source(iam, "engine")
+        self.__nats_dependencies = EngineNATSDependencies(nats, self.__credentials)
+        self.__nats_runtime_started = True
+        services = self.__configuration.services
+        return self.__nats_dependencies.build_clients(
+            services.model_registry.load(),
+            cache_tiers=[entry.tier for entry in services.cache.adapters],
+            emit_message_events=services.bus.emit_message_events,
+            secret_routes=[
+                entry.load() if entry.adapter == "nats_rpc" else None
+                for entry in services.secret.secret_adapters
+            ],
+            iam=iam,
+            identity=identity,
         )
 
     def __serve(self) -> None:

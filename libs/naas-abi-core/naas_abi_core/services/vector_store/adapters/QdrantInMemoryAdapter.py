@@ -131,11 +131,16 @@ class QdrantInMemoryAdapter(IVectorStorePort):
             )
 
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         check_collection_name(collection_name)
         with self._lock:
-            set_model(self._require_initialized(), collection_name, embedding_model)
+            set_model(
+                self._require_initialized(), collection_name, embedding_model, correct
+            )
 
     def delete_collection(self, collection_name: str) -> None:
         check_collection_name(collection_name)

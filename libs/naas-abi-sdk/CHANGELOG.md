@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.12.0 (2026-12-08)
+
+### Features
+
+- **core**: Record_many, a batch in one call with one authorization per actor
+  ([#1817](https://github.com/jupyter-naas/abi/pull/1817),
+  [`add6ea0`](https://github.com/jupyter-naas/abi/commit/add6ea0d5d14fec41c90f8dc13dedc1d5d9603b5))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+
 ## v0.11.0 (2026-12-03)
 
 ### Features
