@@ -24,8 +24,20 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     UserModel,
     WorkspaceModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.local_broadcast import (  # noqa: E501
+    LocalBroadcast,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coordination.invalidation import (
+    CacheInvalidation,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import use_coordination
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import CHANNEL_OFFERS, CHANNEL_WORKSPACES
+from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+    CHANNEL as DEFAULTS_CHANNEL,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
+    ContainerDefaults,
     widen_offer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
@@ -462,6 +474,32 @@ async def test_the_move_changes_iam_the_rows_and_the_caches(world, sessions):
     assert await CONTAINER_DEFAULTS.record_of(world.before) is None
     assert [e.event_type for e in log.events] == [MOVED_EVENT]
     assert log.events[0].attributes["to_organization"] == O2
+
+
+async def test_another_api_process_forgets_the_workspace_it_remembered(world, sessions):
+    """Two API processes on one broadcast: the move is made in this one. The other
+    remembered the defaults record under the old name and a miss under the new one;
+    it reads the record under the new name at once, not after ``MISS_SECONDS``, and
+    drops the workspace's container and every offer it had read."""
+    await world.rows(sessions)
+    bus = LocalBroadcast()
+    other = CacheInvalidation(bus)
+    other_defaults = ContainerDefaults(session_factory=sessions)
+    other.on(DEFAULTS_CHANNEL, other_defaults._drop)
+    told: dict[str, list[str | None]] = {CHANNEL_WORKSPACES: [], CHANNEL_OFFERS: []}
+    for channel, keys in told.items():
+        other.on(channel, keys.append)
+    assert (await other_defaults.record_of(world.before)) is not None
+    assert await other_defaults.record_of(world.after) is None  # a miss, kept 60 s
+
+    with use_coordination(broadcast=bus):
+        async with _service(sessions) as (service, _db):
+            await service.move(WS, O2, "boss")
+
+    assert await other_defaults.record_of(world.before) is None
+    record = await other_defaults.record_of(world.after)
+    assert record is not None and record.container == world.after
+    assert told == {CHANNEL_WORKSPACES: [WS], CHANNEL_OFFERS: [None]}
 
 
 async def test_the_platform_admin_moves_it_and_it_moves_back(world, sessions):

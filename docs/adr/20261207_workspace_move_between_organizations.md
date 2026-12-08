@@ -67,16 +67,18 @@ Some rows that are not IAM also name O1, or W's path:
    - organization-scoped skills created in W.
 
 7. **After a move:**
-   - the authz `container_of` and offer caches, the IAM caches and the container-default records are forgotten in every process, over the NATS broadcast of `20261204_nexus_multi_process_state`. The service (S2) forgets them in its own process; IAM forgets its own in `move_container`. The routes (S3) add the broadcast, because the bus is not on the epic's base. Until then another process sees the move within the 30 s of `container_of`;
-   - W's connections are re-checked (S3, with the routes);
+   - the authz `container_of` and offer caches, the IAM caches and the container-default records are forgotten in every process, over the NATS broadcast of `20261204_nexus_multi_process_state`. The service forgets them in its own process (`LocalMoveCaches`), and IAM forgets its own in `move_container`. Other processes' IAM follows the store's revision. `forget_workspace`, `forget_offers` and `ContainerDefaults.moved` each tell the other processes (#1794): `moved` sends both container names, so another process drops the record under the old one and a miss it holds under the new one (`MISS_SECONDS`), and reads the record again. A test runs two processes on one broadcast. A lost message leaves each cache to its TTL: 30 s for `container_of`;
+   - W's connections are re-checked by the connection warden (`20261119_kick_connections_on_iam_change`), with no code of the move's: `move_container` notifies IAM's change listeners in the process that moved, and the warden of another process sees the store's revision move;
    - the identity graph is resynced: the workspace row is updated through the ORM, so its identity event is published after the commit and schedules the sync;
    - the engine's activity log (`ActivityLogService`, not a workspace's activity feed) records `workspace.moved` with from, to and the caller. A lost record is logged and leaves the move made.
 
-8. **Platform seeds never move a workspace back.** `org_seed` already leaves an existing workspace where it is, and a test pins that.
+8. **Platform seeds never move a workspace back.** `org_seed` and `workspaces_import` leave an existing workspace's organization as it is (the import fills only a missing one), and `users_import` gives roles where the workspace is now. A test pins each.
 
-9. **`PATCH /api/workspaces/{id}` keeps refusing `organization_id`.** A move has its own routes:
-   - `GET /api/workspaces/{id}/move?organization_id=`: the plan;
-   - `POST /api/workspaces/{id}/move`: the move.
+9. **`PATCH /api/workspaces/{id}` refuses `organization_id`** with a 400 naming the move route; it used to ignore it. A move has its own routes, which declare `DeleteWorkspace` and `CreateWorkspace` (W leaves O1 and arrives in O2, as `move_container` requires):
+   - `GET /api/workspaces/{id}/move?organization_id=`: the plan (200);
+   - `POST /api/workspaces/{id}/move` with `{organization_id}`: the move (200).
+
+   A refusal says its reason: 403 `forbidden` (a caller who sees W), 404 `unknown_workspace` (also a caller who does not see W) or `unknown_organization`, 409 `same_organization` or `organization_not_ready`, 500 `move_failed` (nothing changed; the cause is logged, not returned).
 
 ## Consequences
 
