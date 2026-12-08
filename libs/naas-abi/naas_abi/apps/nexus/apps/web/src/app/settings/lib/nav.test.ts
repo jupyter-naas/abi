@@ -83,12 +83,11 @@ describe('platformSettingsGroups', () => {
       ['Orchestrations', '/settings/system/orchestrations'],
       ['NATS', '/settings/system/nats'],
       ['Bus', '/settings/system/bus'],
+      ['Traces', '/settings/system/traces'],
       ['Layers', '/settings/system/layers'],
       ['Diagrams', '/settings/system/diagrams'],
     ]);
     expect(items('Activity')).toEqual([
-      ['Live traffic', '/settings/activity/traffic'],
-      ['Traces', '/settings/activity/traces'],
       ['Events', '/settings/activity/events'],
       ['Event store', '/settings/activity/event-store'],
       ['Activity log', '/settings/activity/log'],
@@ -156,7 +155,8 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    expect(ids(platformAdmin)).toHaveLength(44);
+    // 43: Live traffic became the Live mode of Traces (#1872).
+    expect(ids(platformAdmin)).toHaveLength(43);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -276,7 +276,8 @@ describe('parsePlatformSettingsRoute', () => {
   });
 
   it('matches the longest item', () => {
-    expect(platformSettingsItemFor('/settings/activity/traces?trace=abc')?.id).toBe('system-traces');
+    expect(platformSettingsItemFor('/settings/system/traces?trace=abc')?.id).toBe('system-traces');
+    expect(platformSettingsItemFor('/settings/system/traces?view=live')?.id).toBe('system-traces');
     expect(platformSettingsItemFor('/settings/data/documents?item=ns%2Fa')?.id).toBe('service-document');
     expect(platformSettingsItemFor('/settings/systemic')).toBeNull();
     expect(platformSettingsItemFor('/settings')).toBeNull();
