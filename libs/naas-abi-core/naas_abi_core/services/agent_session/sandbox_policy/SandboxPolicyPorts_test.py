@@ -349,7 +349,7 @@ def test_a_public_address_is_in_the_list(address):
         "172.21.0.2",
         "192.168.1.1",  # private, Docker
         "127.0.0.1",
-        "0.0.0.0",
+        "0.1.2.3",
         "169.254.169.254",  # loopback, metadata
         "100.64.0.1",
         "198.18.0.8",  # shared, OpenShell's synthetic
