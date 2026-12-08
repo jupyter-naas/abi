@@ -33,14 +33,19 @@ const ActivityDashboard = dynamic(() => import('@/components/activity/activity-d
   ssr: false,
   loading: () => <Loading />,
 });
+const RequestsDashboard = dynamic(() => import('@/components/requests/requests-dashboard').then((m) => m.RequestsDashboard), {
+  ssr: false,
+  loading: () => <Loading />,
+});
 
 // Views that lay out their own panes edge to edge (no padding, no page scroll).
-const OWN_REFRESH: SystemView[] = ['events', 'orchestrations', 'agents', 'traces'];
-const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events'];
+const OWN_REFRESH: SystemView[] = ['events', 'requests', 'orchestrations', 'agents', 'traces'];
+const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events', 'requests'];
 // Views that draw their own title: Orchestrations names the open job there, with a way back;
 // Traces puts its Search · Live tabs under its header; Activity its Overview · Events · Types
-// tabs above it, and the number of event types beside its title.
-const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events'];
+// tabs above it, and the number of event types beside its title; Requests (#1873) its Overview ·
+// Requests · Actors tabs, and the number of requests of its frame.
+const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events', 'requests'];
 
 function Failed({ state }: { state: Extract<Loaded<unknown>, { ok: false }> }) {
   return <SourceNote label={state.status === 403 ? 'Access' : 'This view'} reason={state.reason} />;
@@ -94,6 +99,7 @@ function SystemViewBody({ view }: { view: SystemView }) {
       )}
       {view === 'nats' && <SystemNats server={server} connections={connections} jetstream={jetstream} />}
       {view === 'events' && <ActivityDashboard scope="platform" nonce={nonce} />}
+      {view === 'requests' && <RequestsDashboard scope="platform" nonce={nonce} />}
     </SystemFrame>
   );
 }

@@ -89,7 +89,7 @@ describe('platformSettingsGroups', () => {
     ]);
     expect(items('Activity')).toEqual([
       ['Activity', '/settings/activity'],
-      ['Activity log', '/settings/activity/log'],
+      ['Requests', '/settings/activity/requests'],
     ]);
     expect(items('Resources')).toEqual([
       // Workflows first: what the modules bring that no feature shows yet.
@@ -254,8 +254,8 @@ describe('parsePlatformSettingsRoute', () => {
     expect(parsePlatformSettingsRoute('/settings/system').item?.id).toBe('system-overview');
     expect(parsePlatformSettingsRoute('/settings/system/orchestrations').item?.id).toBe('system-orchestrations');
     expect(parsePlatformSettingsRoute('/settings/activity').item?.id).toBe('system-events');
-    // The Activity log is its own page, not the Activity page it sits under.
-    expect(parsePlatformSettingsRoute('/settings/activity/log').item?.id).toBe('service-activity_log');
+    // Requests is its own page, not the Activity page it sits under.
+    expect(parsePlatformSettingsRoute('/settings/activity/requests').item?.id).toBe('system-requests');
     expect(parsePlatformSettingsRoute('/settings/system/bus').item?.id).toBe('service-bus');
     expect(parsePlatformSettingsRoute('/settings/resources/models').item?.id).toBe('service-model_registry');
     expect(parsePlatformSettingsRoute('/settings/data/documents').item?.id).toBe('service-document');

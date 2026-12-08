@@ -13,7 +13,7 @@ import {
 } from './system-tabs';
 
 describe('system views', () => {
-  it('lists the pages in order, Events last, Access gone to Platform › Access and Data to the services', () => {
+  it('lists the pages in order, the Activity group last, Access gone to Platform › Access and Data to the services', () => {
     expect(SYSTEM_VIEWS.map((v) => v.id)).toEqual([
       'overview',
       'services',
@@ -23,6 +23,7 @@ describe('system views', () => {
       'nats',
       'traces',
       'events',
+      'requests',
     ]);
     expect(isSystemView('access')).toBe(false);
     expect(isSystemView('data')).toBe(false);
@@ -35,6 +36,8 @@ describe('system views', () => {
     expect(systemViewPath('traces')).toBe('/settings/system/traces');
     expect(systemViewPath('events')).toBe('/settings/activity');
     expect(SYSTEM_VIEWS.find((v) => v.id === 'events')?.label).toBe('Activity');
+    // Requests (#1873, the Activity log before) is an Activity page of its own.
+    expect(systemViewPath('requests')).toBe('/settings/activity/requests');
     expect(systemTracePath('a b')).toBe('/settings/system/traces?trace=a%20b');
   });
 

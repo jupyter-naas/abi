@@ -58,7 +58,7 @@ describe('middleware auth redirects', () => {
       '/settings/tables/users/user-1',
       '/settings/system',
       '/settings/activity',
-      '/settings/activity/log',
+      '/settings/activity/requests',
       '/settings/data/documents',
       '/settings/access/policies',
       '/settings/access/policies/builtin.owner',

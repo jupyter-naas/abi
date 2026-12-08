@@ -29,11 +29,53 @@ import {
   typeLabel,
   type ActivityLocation,
   type FrameWindow,
+  type TimelineSource,
 } from './activity-model';
 import type { EventSummary, EventTypeRow } from './activity-types';
 
 /** How many events "Last events" lists. */
 export const LAST_EVENTS = 8;
+
+/** The frame's window (1–48 h) and ‹ Now ›: the Activity page's, and any page that reads a frame. */
+export function FrameControls({
+  window,
+  onWindow,
+  offset,
+  onOffset,
+}: {
+  window: FrameWindow;
+  onWindow: (window: FrameWindow) => void;
+  offset: number;
+  onOffset: (offset: number) => void;
+}) {
+  return (
+    <span className="activity-frame-controls">
+      <Tabs
+        variant="segmented"
+        label="Frame"
+        value={window}
+        onChange={onWindow}
+        items={FRAME_WINDOWS.map((w) => ({ id: w.id, label: w.label }))}
+      />
+      <Button variant="secondary" size="icon" aria-label="Back one window" title="Back one window" onClick={() => onOffset(offset + 1)}>
+        <ChevronLeft size={15} aria-hidden="true" />
+      </Button>
+      <Button variant="secondary" size="sm" aria-pressed={offset === 0} disabled={offset === 0} onClick={() => onOffset(0)}>
+        Now
+      </Button>
+      <Button
+        variant="secondary"
+        size="icon"
+        aria-label="Forward one window"
+        title="Forward one window"
+        disabled={offset === 0}
+        onClick={() => onOffset(Math.max(0, offset - 1))}
+      >
+        <ChevronRight size={15} aria-hidden="true" />
+      </Button>
+    </span>
+  );
+}
 
 export function FrameBar({
   types,
@@ -67,31 +109,7 @@ export function FrameBar({
           </option>
         ))}
       </Select>
-      <span className="activity-frame-controls">
-        <Tabs
-          variant="segmented"
-          label="Frame"
-          value={window}
-          onChange={onWindow}
-          items={FRAME_WINDOWS.map((w) => ({ id: w.id, label: w.label }))}
-        />
-        <Button variant="secondary" size="icon" aria-label="Back one window" title="Back one window" onClick={() => onOffset(offset + 1)}>
-          <ChevronLeft size={15} aria-hidden="true" />
-        </Button>
-        <Button variant="secondary" size="sm" aria-pressed={offset === 0} disabled={offset === 0} onClick={() => onOffset(0)}>
-          Now
-        </Button>
-        <Button
-          variant="secondary"
-          size="icon"
-          aria-label="Forward one window"
-          title="Forward one window"
-          disabled={offset === 0}
-          onClick={() => onOffset(Math.max(0, offset - 1))}
-        >
-          <ChevronRight size={15} aria-hidden="true" />
-        </Button>
-      </span>
+      <FrameControls window={window} onWindow={onWindow} offset={offset} onOffset={onOffset} />
     </div>
   );
 }
@@ -111,17 +129,31 @@ export function ActivityKpis({ summary, period }: { summary: EventSummary; perio
   );
 }
 
-export function ActivityTimeline({ summary, timeZone }: { summary: EventSummary; timeZone?: string }) {
+export function ActivityTimeline({
+  summary,
+  timeZone,
+  label = 'Timeline by service',
+  legend = 'Services',
+  unit = ['event', 'events'],
+}: {
+  summary: TimelineSource;
+  timeZone?: string;
+  /** What the timeline stacks, for its label and its legend's. */
+  label?: string;
+  legend?: string;
+  /** What it counts: singular, plural. */
+  unit?: [string, string];
+}) {
   const services = timelineServices(summary);
   const bars = timelineBars(summary);
   return (
-    <section className="activity-timeline" aria-label="Timeline by service">
+    <section className="activity-timeline" aria-label={label}>
       <div className="activity-timeline-bars" data-timeline="">
         {bars.map((bar) => (
           <div
             key={bar.at}
             className="activity-timeline-bar"
-            title={`${absoluteTime(bar.at, timeZone)}: ${bar.total} ${bar.total === 1 ? 'event' : 'events'}`}
+            title={`${absoluteTime(bar.at, timeZone)}: ${bar.total} ${bar.total === 1 ? unit[0] : unit[1]}`}
           >
             <div className="activity-timeline-stack" style={{ height: `${bar.height}%` }}>
               {bar.segments.map((segment) => (
@@ -144,7 +176,7 @@ export function ActivityTimeline({ summary, timeZone }: { summary: EventSummary;
         <span>{absoluteTime(summary.until, timeZone)}</span>
       </div>
       {services.length > 0 ? (
-        <ul className="activity-legend" aria-label="Services">
+        <ul className="activity-legend" aria-label={legend}>
           {summary.services.map((s) => (
             <li key={s.service}>
               <span

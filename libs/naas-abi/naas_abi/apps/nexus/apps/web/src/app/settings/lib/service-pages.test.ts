@@ -45,7 +45,10 @@ describe('service pages', () => {
 
   it('put each service under the question it answers', () => {
     expect(servicePagesIn('system').map((page) => page.service)).toEqual(['discovery', 'bus']);
-    expect(servicePagesIn('activity').map((page) => page.service)).toEqual(['activity_log']);
+    // The Activity group's pages are its own: the event log's and the activity log's (#1871, #1873).
+    expect(servicePagesIn('activity')).toEqual([]);
+    expect(servicePagePath('event')).toBe('/settings/activity?view=types');
+    expect(servicePagePath('activity_log')).toBe('/settings/activity/requests');
     expect(servicePagesIn('resources').map((page) => page.service)).toEqual([
       'model_registry',
       'secret',
