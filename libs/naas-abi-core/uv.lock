@@ -2332,7 +2332,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi-core"
-version = "6.11.1"
+version = "6.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
