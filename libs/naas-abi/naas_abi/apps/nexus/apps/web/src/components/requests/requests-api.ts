@@ -4,6 +4,7 @@
  */
 import { authFetch } from '@/stores/auth';
 import { query, type Failure, type Fetch, type Result } from '@/app/settings/system/data/data-api';
+import type { LiveRequestsStream } from './requests-live';
 import type { RequestsPage, RequestsScope, RequestsSummary } from './requests-types';
 
 export const REQUESTS_API = '/api/admin/requests';
@@ -24,6 +25,8 @@ export interface RequestsApi {
   summary(frame: { since: string; until: string; actor?: string }): Promise<Result<RequestsSummary>>;
   /** Newest first. */
   requests(q: RequestsQuery): Promise<Result<RequestsPage>>;
+  /** The requests recorded from now on (`requests-live`); the API's stream when left out. */
+  live?: LiveRequestsStream;
 }
 
 async function call<T>(fetcher: Fetch, path: string): Promise<Result<T>> {

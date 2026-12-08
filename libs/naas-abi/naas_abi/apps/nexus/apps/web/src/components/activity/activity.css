@@ -242,6 +242,21 @@
   gap: 12px;
 }
 
+/* Requests (#1916), as Events: no frame of its own, its bar, then the table, a gap between. */
+.activity-requests-db {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.activity-requests-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
 .activity-row {
   cursor: pointer;
 }

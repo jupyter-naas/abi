@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Result } from '@/app/settings/system/data/data-api';
 import type { TracesApi } from '@/app/settings/system/traces/traces-api';
 import { mount, type Mounted } from '@/lib/testing/mount';
+import type { StreamFrame } from '@/components/activity/activity-live-ui';
 import type { RequestsApi } from './requests-api';
 import { RequestsDashboard } from './requests-dashboard';
+import type { LiveRequestsQuery, LiveRequestsStream } from './requests-live';
 import type { RequestRow, RequestsPage, RequestsSummary } from './requests-types';
 
 let search = '';
@@ -58,12 +60,36 @@ const SUMMARY: RequestsSummary = {
 const ok = <T,>(data: T): Promise<Result<T>> => Promise.resolve({ ok: true, data });
 const page = (requests: RequestRow[], next: string | null = null): Promise<Result<RequestsPage>> => ok({ requests, next });
 
+/** A live stream the test drives: `send` pushes a frame to the open one. */
+function liveStream() {
+  let push: ((frame: StreamFrame<RequestRow>) => void) | null = null;
+  const queries: LiveRequestsQuery[] = [];
+  const signals: AbortSignal[] = [];
+  const stream: LiveRequestsStream = (query, onFrame, signal) => {
+    queries.push(query);
+    signals.push(signal);
+    push = onFrame;
+    onFrame({ type: 'status', state: 'live' });
+    return new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+  };
+  return {
+    stream: vi.fn(stream),
+    queries,
+    signals,
+    send: async (frame: StreamFrame<RequestRow>) => {
+      push?.(frame);
+      await mounted!.flush();
+    },
+  };
+}
+
 function fakeApi(overrides: Partial<RequestsApi> = {}): RequestsApi {
   return {
     summary: vi.fn(() => ok(SUMMARY)),
     requests: vi.fn((q) =>
       q.before ? page([row('usr_a', 1)]) : page([row('usr_a', 3), row('svc', 2, { status: 503, trace_id: 'abc' })], 'cursor-1'),
     ),
+    live: liveStream().stream,
     ...overrides,
   };
 }
@@ -190,6 +216,94 @@ describe('Requests page', () => {
     const ada = [...document.querySelectorAll('[data-actors] tr')].find((r) => r.textContent?.includes('Ada')) as HTMLElement;
     await mounted!.click(ada);
     expect(lastUrl()).toBe('/settings/activity/requests?view=requests&actor=usr_a');
+  });
+
+  it("has one Refresh, an icon, and Live right-most in the page's corner, as Activity", async () => {
+    search = 'view=requests';
+    const api = fakeApi();
+    await open(api);
+
+    const actions = [...document.querySelectorAll('[data-page-actions] > *')];
+    expect(actions.at(-1)?.getAttribute('data-live')).toBe('live');
+    expect(actions.at(-2)?.getAttribute('aria-label')).toBe('Refresh');
+    expect(document.querySelectorAll('[aria-label="Refresh"]')).toHaveLength(1);
+    expect([...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Refresh')).toBe(false);
+    // Refresh reads the frame and the requests again.
+    const reads = vi.mocked(api.requests).mock.calls.length;
+    await mounted!.click(document.querySelector('[data-page-actions] [aria-label="Refresh"]'));
+    await mounted!.flush();
+    expect(api.summary).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.requests).mock.calls.slice(reads).some(([q]) => q.limit === 100)).toBe(true);
+  });
+
+  it('lists the requests without a frame of their own: the bar, then the table', async () => {
+    search = 'view=requests';
+    await open(fakeApi());
+    const section = document.querySelector('[data-requests]');
+    expect(section?.className).toBe('activity-requests-db');
+    expect(section?.querySelector('[role="toolbar"]')?.className).toBe('activity-requests-bar');
+  });
+
+  it('adds the requests recorded from now on, narrowed by the server, on top of the table', async () => {
+    search = 'view=requests&actor=usr_a&q=things';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+
+    expect(live.queries[0]).toMatchObject({ actor: 'usr_a', q: 'things', after: '2026-12-08T11:30:00+00:00' });
+    await live.send({ type: 'events', events: [row('usr_a', 4, { at: '2026-12-08T11:40:00+00:00' })], dropped: 0 });
+    expect([...document.querySelectorAll('tr[data-request]')].map((r) => r.getAttribute('data-request'))).toEqual([
+      'usr_a/4',
+      'usr_a/3',
+      'svc/2',
+    ]);
+  });
+
+  it('pauses: the stream closes, and Live opens one from the newest request held', async () => {
+    search = 'view=requests';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+    await live.send({ type: 'events', events: [row('usr_a', 9, { at: '2026-12-08T11:45:00+00:00' })], dropped: 0 });
+
+    const toggle = document.querySelector('[data-live]') as HTMLButtonElement;
+    await mounted!.click(toggle);
+    expect(live.signals[0].aborted).toBe(true);
+    expect(toggle.getAttribute('data-live')).toBe('paused');
+    await mounted!.click(toggle);
+    expect(live.queries).toHaveLength(2);
+    expect(live.queries[1].after).toBe('2026-12-08T11:45:00+00:00');
+  });
+
+  it('counts live requests into the Overview and its last requests, each once, without reading again', async () => {
+    const live = liveStream();
+    const api = fakeApi({ live: live.stream });
+    await open(api);
+    const kpis = () => document.querySelector('[aria-label="Figures"]')?.textContent ?? '';
+    expect(kpis()).toContain('Requests3');
+
+    const fresh = row('svc', 7, { status: 502, at: '2026-12-08T11:50:00+00:00', path: '/api/fresh' });
+    await live.send({ type: 'events', events: [row('usr_a', 3), fresh], dropped: 0 });
+    await live.send({ type: 'events', events: [fresh], dropped: 0 });
+
+    expect(kpis()).toContain('Requests4');
+    expect(kpis()).toContain('50 %');
+    expect(document.querySelector('[data-last-requests]')?.textContent).toContain('/api/fresh');
+    expect(api.summary).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no Live on Actors, and none to a frame that does not end now', async () => {
+    search = 'view=actors';
+    await open(fakeApi());
+    expect(document.querySelector('[data-live]')).toBeNull();
+    expect(document.querySelector('[data-page-actions] [aria-label="Refresh"]')).not.toBeNull();
+
+    await mounted!.unmount();
+    search = 'view=requests&offset=1';
+    const live = liveStream();
+    await open(fakeApi({ live: live.stream }));
+    const toggle = document.querySelector('[data-page-actions] [data-live]') as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toBe('Live follows the present: go back to now');
+    expect(live.queries).toHaveLength(0);
   });
 
   it('tells someone without access that the request log is not theirs to read', async () => {

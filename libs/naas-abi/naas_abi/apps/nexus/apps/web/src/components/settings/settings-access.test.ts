@@ -136,7 +136,7 @@ const ALL_PLATFORM = ['nexus:ReadSystem', 'nexus:ListUsers', 'nexus:ListDrives',
 // At an organization or a workspace IAM answers its platform-only actions false.
 const IAM_CONTAINER = ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListGroups', 'iam:ListAttachments'];
 // The first group has no heading: the test names it after its level (Platform).
-const PLATFORM_GROUPS = ['Platform', 'Access', 'System', 'Activity', 'Resources', 'Data'];
+const PLATFORM_GROUPS = ['Platform', 'Access', 'System', 'Observability', 'Resources', 'Data'];
 const PLATFORM_ACCESS = ['Policies', 'Features', 'Core Services', 'Modules', 'Datasets', 'Vectors', 'Service accounts', 'Module approvals', 'Simulator', 'Audit', 'Models'];
 
 describe('who sees what in Settings', () => {

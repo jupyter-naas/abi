@@ -3,7 +3,8 @@
  * `/settings/system[/<view>]`, and the Activity page at `/settings/activity` (#1871: one page
  * over the event log, Overview · Events · Graph · Types in `?view=`).
  * Traces (how it ran) is a System page, with a Search and a Live mode (`?view=`); Live
- * replaces the Live traffic page (#1872).
+ * replaces the Live traffic page (#1872). In the sidebar it sits with Activity and Requests in
+ * the Observability group (#1916), its URL unchanged.
  * No React here: src/middleware.ts imports it.
  */
 import { PLATFORM_ACCESS_PATH } from '@/components/access/access-paths';
@@ -40,8 +41,15 @@ export const SYSTEM_VIEWS: { id: SystemView; label: string; description: string 
   { id: 'requests', label: 'Requests', description: 'Who called the API: every request, its status and duration, by actor' },
 ];
 
-/** The views of the Activity group: what happened, rather than what runs or how it ran. */
+/** The views served under `/settings/activity`: what happened, and who called. */
 export const ACTIVITY_VIEWS: readonly SystemView[] = ['events', 'requests'];
+
+/**
+ * The Observability group of the sidebar (#1916), in its order: what happened (Activity), who
+ * called (Requests), how it ran (Traces). Each keeps its URL: Traces stays under
+ * `/settings/system`.
+ */
+export const OBSERVABILITY_VIEWS: readonly SystemView[] = ['events', 'requests', 'traces'];
 
 /** The modes of the Traces page, in `?view=`: Search (the default, no parameter) and Live. */
 export type TracesMode = 'search' | 'live';

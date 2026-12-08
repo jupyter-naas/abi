@@ -45,7 +45,7 @@ const ids = (actions: PlatformActions | null) =>
   visiblePlatformSettingsGroups(actions).flatMap((group) => group.items.map((item) => item.id));
 
 // The first group has no heading: the Platform tab names it.
-const GROUPS = [null, 'Access', 'System', 'Activity', 'Resources', 'Data'];
+const GROUPS = [null, 'Access', 'System', 'Observability', 'Resources', 'Data'];
 const items = (label: string | null) =>
   (platformSettingsGroups.find((group) => group.label === label)?.items ?? []).map((item) => [
     item.label,
@@ -53,7 +53,7 @@ const items = (label: string | null) =>
   ]);
 
 describe('platformSettingsGroups', () => {
-  it('is its pages (no heading), then Access, System, Activity, Resources and Data', () => {
+  it('is its pages (no heading), then Access, System, Observability, Resources and Data', () => {
     expect(platformSettingsGroups.map((group) => group.label)).toEqual(GROUPS);
     expect(items(null)).toEqual([
       ['General', '/settings/general'],
@@ -85,13 +85,14 @@ describe('platformSettingsGroups', () => {
       ['Orchestrations', '/settings/system/orchestrations'],
       ['NATS', '/settings/system/nats'],
       ['Bus', '/settings/system/bus'],
-      ['Traces', '/settings/system/traces'],
       ['Layers', '/settings/system/layers'],
       ['Diagrams', '/settings/system/diagrams'],
     ]);
-    expect(items('Activity')).toEqual([
+    // What happened, who called, how it ran (#1916): Traces left System, its URL did not.
+    expect(items('Observability')).toEqual([
       ['Activity', '/settings/activity'],
       ['Requests', '/settings/activity/requests'],
+      ['Traces', '/settings/system/traces'],
     ]);
     expect(items('Resources')).toEqual([
       // Workflows first: what the modules bring that no feature shows yet.

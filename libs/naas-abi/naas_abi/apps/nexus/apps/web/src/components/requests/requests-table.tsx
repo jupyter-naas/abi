@@ -3,16 +3,18 @@
 /**
  * The Requests tab: every API call of the frame, newest first across actors, narrowed on the
  * server to an actor and by a search (method, path, status, actor, ids); older pages on
- * demand. A row opens the inspector.
+ * demand. A row opens the inspector. As Activity's Events (#1916): no frame of its own (its
+ * bar, then the table, the page scrolling them), Refresh and Live in the page's header. Live,
+ * the requests recorded from then on that the actor and search keep arrive on top
+ * (`requests-live`); Paused, they wait.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeftRight, RefreshCw, X } from 'lucide-react';
+import { ArrowLeftRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
-import { Toolbar, ToolbarGroup } from '@/components/ui/toolbar';
 import { settingsTable } from '@/components/settings/settings-ui';
 import { cn } from '@/lib/utils';
 import { absoluteTime } from '@/app/settings/system/data/data-model';
@@ -20,7 +22,9 @@ import type { Failure } from '@/app/settings/system/data/data-api';
 import { MethodPill, StatusCode } from '@/app/settings/system/data/services/activity-log';
 import { FrameControls } from '@/components/activity/activity-overview';
 import { frameBounds, type FrameWindow } from '@/components/activity/activity-model';
+import { useLiveStream, type LiveState } from '@/components/activity/activity-live-ui';
 import { REQUESTS_PAGE, type RequestsApi } from './requests-api';
+import { mergeLiveRequests, newestAt, type LiveRequestsStream } from './requests-live';
 import { actorLabel, formatDuration } from './requests-model';
 import type { RequestRow } from './requests-types';
 
@@ -37,6 +41,9 @@ export function RequestsTable({
   onFrame,
   onOpen,
   onRows,
+  live,
+  paused,
+  onLiveState,
 }: {
   api: RequestsApi;
   actor: string;
@@ -52,17 +59,21 @@ export function RequestsTable({
   onOpen: (row: RequestRow) => void;
   /** The rows held, for the inspector. */
   onRows: (rows: RequestRow[]) => void;
+  live: LiveRequestsStream;
+  /** Paused, or a frame that does not end now: nothing arrives live. */
+  paused: boolean;
+  /** What the stream does, for the page's Live. */
+  onLiveState: (state: LiveState) => void;
 }) {
   const [rows, setRows] = useState<RequestRow[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [search, setSearch] = useState(q);
-  const [refreshed, setRefreshed] = useState(0);
   const [bounds, setBounds] = useState(() => frameBounds(frameWindow, offset, Date.now()));
 
   useEffect(() => setSearch(q), [q]);
-  useEffect(() => setBounds(frameBounds(frameWindow, offset, Date.now())), [frameWindow, offset, nonce, refreshed]);
+  useEffect(() => setBounds(frameBounds(frameWindow, offset, Date.now())), [frameWindow, offset, nonce]);
 
   // The search reaches the URL (and the server) once typing pauses.
   useEffect(() => {
@@ -109,37 +120,42 @@ export function RequestsTable({
     setNext(read.data.next);
   }, [api, rows, next, bounds, actor, q]);
 
+  const onLive = useCallback(
+    (incoming: RequestRow[]) => setRows((current) => (current ? mergeLiveRequests(current, incoming) : current)),
+    [],
+  );
+  const liveState = useLiveStream({
+    stream: live,
+    enabled: !paused && rows !== null && failure === null,
+    query: { actor, q, after: newestAt(rows ?? []) ?? bounds.until },
+    queryKey: `${actor}|${q}|${bounds.since}|${bounds.until}`,
+    onEvents: onLive,
+  });
+  // The page's one Live (its header) shows this stream's state.
+  useEffect(() => onLiveState(liveState), [liveState, onLiveState]);
+
   return (
-    <section className="activity-events" aria-label="Requests">
-      <Toolbar
-        label="Requests toolbar"
-        end={
-          <Button variant="ghost" size="icon" aria-label="Refresh" title="Refresh" onClick={() => setRefreshed((n) => n + 1)}>
-            <RefreshCw size={15} aria-hidden="true" />
+    <section className="activity-requests-db" aria-label="Requests" data-requests="">
+      <div className="activity-requests-bar" role="toolbar" aria-label="Requests toolbar">
+        <SearchBox
+          value={search}
+          onChange={setSearch}
+          placeholder="Search method, path, status, actor…"
+          label="Search requests"
+          className="max-w-sm flex-1"
+        />
+        {actor ? (
+          <Button variant="secondary" size="sm" aria-label={`Every actor (now ${actor})`} title={actor} onClick={() => onFilters({ actor: '' })}>
+            {actor} <X size={13} aria-hidden="true" />
           </Button>
-        }
-      >
-        <ToolbarGroup className="flex-1">
-          <SearchBox
-            value={search}
-            onChange={setSearch}
-            placeholder="Search method, path, status, actor…"
-            label="Search requests"
-            className="max-w-sm flex-1"
-          />
-          {actor ? (
-            <Button variant="secondary" size="sm" aria-label={`Every actor (now ${actor})`} title={actor} onClick={() => onFilters({ actor: '' })}>
-              {actor} <X size={13} aria-hidden="true" />
-            </Button>
-          ) : null}
-          <FrameControls
-            window={frameWindow}
-            onWindow={(next_) => onFrame({ window: next_, offset: 0 })}
-            offset={offset}
-            onOffset={(next_) => onFrame({ offset: next_ })}
-          />
-        </ToolbarGroup>
-      </Toolbar>
+        ) : null}
+        <FrameControls
+          window={frameWindow}
+          onWindow={(next_) => onFrame({ window: next_, offset: 0 })}
+          offset={offset}
+          onOffset={(next_) => onFrame({ offset: next_ })}
+        />
+      </div>
       {failure ? <Notice tone="error">The request log cannot be read: {failure.reason}</Notice> : null}
       {rows === null ? (
         <Loading label="Reading the request log…" />

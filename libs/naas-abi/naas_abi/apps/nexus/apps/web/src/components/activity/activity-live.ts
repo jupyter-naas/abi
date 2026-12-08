@@ -43,13 +43,11 @@ export function livePath(query: LiveQuery): string {
   return `/stream?${params.toString()}`;
 }
 
-/** Read the stream until it ends or `signal` aborts. Raw fetch, as Live traffic's: authFetch
- *  would keep the network indicator busy for the whole stream. */
-export const streamEvents: LiveStream = async (query, onFrame, signal) => {
-  const res = await fetch(
-    `${getApiUrl()}${EVENTS_API}${livePath(query)}`,
-    await withAuth({ headers: { Accept: 'text/event-stream' }, signal }),
-  );
+/** Read the server-sent events of `path` (under the API) until they end or `signal` aborts.
+ *  Raw fetch, as Live traffic's: authFetch would keep the network indicator busy for the whole
+ *  stream. Shared by the Activity and Requests pages. */
+export async function readFrames<F>(path: string, onFrame: (frame: F) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch(`${getApiUrl()}${path}`, await withAuth({ headers: { Accept: 'text/event-stream' }, signal }));
   if (!res.ok || !res.body) {
     throw new Error(res.status === 403 ? 'Platform admin role required' : `HTTP ${res.status}`);
   }
@@ -62,9 +60,13 @@ export const streamEvents: LiveStream = async (query, onFrame, signal) => {
     buffer += decoder.decode(value, { stream: true });
     const { frames, rest } = parseSseFrames(buffer);
     buffer = rest;
-    for (const frame of frames) onFrame(frame as LiveFrame);
+    for (const frame of frames) onFrame(frame as F);
   }
-};
+}
+
+/** Read the stream until it ends or `signal` aborts. */
+export const streamEvents: LiveStream = (query, onFrame, signal) =>
+  readFrames<LiveFrame>(`${EVENTS_API}${livePath(query)}`, onFrame, signal);
 
 /** The highest seq held, where a stream picks up from. */
 export function newestSeq(rows: PlatformEvent[]): number | null {
