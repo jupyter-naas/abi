@@ -102,6 +102,11 @@ class WorkClient:
             "abi.svc.work.v1.unlink_tasks", request, pb.UnlinkTasksResponse
         )
 
+    async def remove_file(self, request: pb.RemoveFileRequest) -> pb.RemoveFileResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.remove_file", request, pb.RemoveFileResponse
+        )
+
     async def approve_stage(
         self, request: pb.ApproveStageRequest
     ) -> pb.ApproveStageResponse:

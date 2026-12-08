@@ -64,6 +64,10 @@ const OrchestrationsSection = dynamic(
   () => import('./orchestrations-section').then((m) => m.OrchestrationsSection),
   { ssr: false, loading: sectionLoading },
 );
+const WorkSection = dynamic(
+  () => import('./work-section').then((m) => m.WorkSection),
+  { ssr: false, loading: sectionLoading },
+);
 const AgentSessionsSection = dynamic(
   () => import('./agent-sessions-section').then((m) => m.AgentSessionsSection),
   { ssr: false, loading: sectionLoading },
@@ -95,6 +99,7 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   slides: () => import('./slides-section'),
   documents: () => import('./documents-section'),
   sheets: () => import('./sheets-section'),
+  work: () => import('./work-section'),
   orchestrations: () => import('./orchestrations-section'),
   'agent-sessions': () => import('./agent-sessions-section'),
   marketplace: () => import('./marketplace-section'),
@@ -119,6 +124,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canSlides = useFeature('slides');
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
+  const canWork = useFeature('work');
   const canOrchestrations = useFeature('orchestrations');
   const canAgentSessions = useFeature('agent_session');
 
@@ -135,6 +141,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   if (section === 'slides' && canSlides) return <SlidesSection collapsed={false} detailOnly />;
   if (section === 'documents' && canDocuments) return <DocumentsSection collapsed={false} detailOnly />;
   if (section === 'sheets' && canSheets) return <SheetsSection collapsed={false} detailOnly />;
+  if (section === 'work' && canWork) return <WorkSection />;
   if (section === 'orchestrations' && canOrchestrations) return <OrchestrationsSection collapsed={false} detailOnly />;
   if (section === 'apps') return <AppsSection collapsed={false} detailOnly />;
   if (section === 'marketplace' && canMarketplace) return <MarketplaceSection collapsed={false} detailOnly />;

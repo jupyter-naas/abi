@@ -5,8 +5,9 @@ import { FEATURE_OFFICE_AGENTS } from './feature-office-agents';
 
 // Chat answers with the workspace default agent (Abi when none is set), by design.
 // Agent sessions: each session is a conversation with an agent of its own (its profile's).
+// Work: a task's agents are its workflow's, each in an agent session of its own.
 // Keep in sync with WITHOUT_AGENT in naas_abi/agents/feature/coverage_test.py.
-const WITHOUT_AGENT: FeatureKey[] = ['chat', 'agent_session'];
+const WITHOUT_AGENT: FeatureKey[] = ['chat', 'agent_session', 'work'];
 
 describe('FEATURE_OFFICE_AGENTS coverage', () => {
   it('gives every feature an agent, but those without one by design', () => {

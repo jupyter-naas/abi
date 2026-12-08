@@ -2,6 +2,7 @@
 runs and workflows, as the NATS adapter and the routes call them. The IAM checks are in `WorkService_iam_test.py`."""
 
 import asyncio
+import dataclasses
 import threading
 import time
 from collections.abc import Iterator
@@ -22,6 +23,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
 from naas_abi_core.services.work.store.change_events import EVENT_TYPE
 from naas_abi_core.services.work.store.documents import NAMESPACE, Partition
 from naas_abi_core.services.work.WorkPorts import (
+    MAX_BOARD_TASK_IDS,
     NewProject,
     NewTask,
     ProjectChanges,
@@ -178,6 +180,52 @@ def test_the_board_of_a_task_s_life(work, project):
         work.delete_task(other.id)
         with pytest.raises(WorkNotFound):
             work.get_task(other.id)
+
+
+def test_the_board_says_why_a_task_is_held(work, host, project):
+    with as_service_account("engine"):
+        task = work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        assert work.board(WS).states[0].held is None
+
+    # Agents sent it back as often as Standard allows.
+    async def sent_back_often() -> None:
+        board = (await host.workspace(WS)).board
+        card = await board.task(task.id)
+        await board._tasks.save_many([dataclasses.replace(card, send_backs=99)])
+
+    host.run(sent_back_often)
+    with as_service_account("engine"):
+        held = work.board(WS).states[0].held
+    assert held is not None and held.startswith("Sent back")
+    assert "stopped starting agents on it" in held
+
+    # A read of the task alone, as the board does after a change, says the same; a move by
+    # hand lifts the hold, and the next read of the task alone says so.
+    with as_service_account("engine"):
+        assert work.board(WS, task_ids=[task.id]).states[0].held == held
+        work.move_task(task.id, "in_progress")
+        after = work.board(WS, task_ids=[task.id])
+    assert [t.stage for t in after.tasks] == ["in_progress"]
+    assert after.states[0].held is None
+
+
+def test_a_board_read_names_at_most_the_limit_of_tasks(work, project):
+    with as_service_account("engine"), pytest.raises(WorkInvalid):
+        work.board(WS, task_ids=range(1, MAX_BOARD_TASK_IDS + 2))
+
+
+def test_a_board_read_of_named_tasks_gives_none_of_another_workspace(work, project):
+    """With no IAM, too: a task of ws-1 named in ws-2's board is left out."""
+    with as_service_account("engine"):
+        task = work.create_task(project.id, NewTask("Fix the login"))
+        other = work.create_project("ws-2", NewProject("api"))
+        theirs = work.create_task(other.id, NewTask("Write the spec"))
+
+        assert work.board("ws-2", task_ids=[task.id]).tasks == ()
+        assert [
+            t.id for t in work.board("ws-2", task_ids=[task.id, theirs.id]).tasks
+        ] == [theirs.id]
+        assert [t.id for t in work.board(WS, task_ids=[task.id]).tasks] == [task.id]
 
 
 def test_a_repeat_of_an_idempotency_key_finds_its_task_in_its_project_only(

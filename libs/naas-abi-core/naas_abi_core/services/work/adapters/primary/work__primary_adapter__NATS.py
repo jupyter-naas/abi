@@ -61,6 +61,7 @@ from naas_abi_core.services.work.adapters.work_codec import (
 )
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
+    ELEMENT,
     EVENTS_PREFIX,
     INTERNAL,
     OPERATIONS,
@@ -70,6 +71,7 @@ from naas_abi_core.services.work.adapters.work_nats_contract import (
     SERVICE_VERSION,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
+    element_of,
     error_of,
 )
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
@@ -192,6 +194,11 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.UnlinkTasksResponse,
                 self._unlink_tasks,
             ),
+            "remove_file": (
+                pb.RemoveFileRequest,
+                pb.RemoveFileResponse,
+                self._remove_file,
+            ),
             "approve_stage": (
                 pb.ApproveStageRequest,
                 pb.ApproveStageResponse,
@@ -304,6 +311,7 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 message,
                 retryable=retryable,
                 stored_version=stored_version,
+                element=element_of(exc),
             )
             return
         await respond_protobuf(request, response, response_cls)
@@ -317,12 +325,15 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         *,
         retryable: bool = False,
         stored_version: int | None = None,
+        element: str | None = None,
     ) -> None:
         response: Any = response_cls(
             error=common_pb2.CallError(code=code, message=message, retryable=retryable)
         )
         if stored_version is not None:
             response.conflict_detail.stored_version = stored_version
+        if element is not None and ELEMENT in response.DESCRIPTOR.fields_by_name:
+            setattr(response, ELEMENT, element)
         await respond_protobuf(request, response, response_cls)
 
     # -- projects (worker threads, the caller's CallContext) ---------------------------
@@ -357,8 +368,12 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             project_id=req.project_id if req.HasField("project_id") else None,
             stage=req.stage if req.HasField("stage") else None,
             archived=req.archived,
+            task_ids=tuple(req.task_ids),
         )
-        return pb.BoardResponse(tasks=[to_pb(t, pb.Task) for t in board.tasks])
+        return pb.BoardResponse(
+            tasks=[to_pb(t, pb.Task) for t in board.tasks],
+            states=[to_pb(s, pb.TaskState) for s in board.states],
+        )
 
     def _get_task(self, req: pb.GetTaskRequest) -> pb.GetTaskResponse:
         detail = self._work.get_task(req.task_id)
@@ -403,6 +418,10 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     def _unlink_tasks(self, req: pb.UnlinkTasksRequest) -> pb.UnlinkTasksResponse:
         self._work.unlink_tasks(req.task_id, req.other_id)
         return pb.UnlinkTasksResponse()
+
+    def _remove_file(self, req: pb.RemoveFileRequest) -> pb.RemoveFileResponse:
+        removed = self._work.remove_file(req.task_id, req.file_id)
+        return pb.RemoveFileResponse(file=to_pb(removed, pb.TaskFile))
 
     def _approve_stage(self, req: pb.ApproveStageRequest) -> pb.ApproveStageResponse:
         task = self._work.approve_stage(

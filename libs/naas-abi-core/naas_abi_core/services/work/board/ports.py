@@ -107,6 +107,11 @@ class TaskRepository(Protocol):
         """Every task of the project, archived ones included."""
         ...
 
+    async def of_family(self, task_id: int) -> list[Task]:
+        """The task and its subtasks, archived ones included, without reading the rest of its project; [] for a task
+        that does not exist."""
+        ...
+
     async def made_by(self, schedule_id: int, scheduled_for: datetime) -> Task | None:
         """The task the schedule made for that due time, archived or not, or None."""
         ...

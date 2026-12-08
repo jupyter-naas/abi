@@ -5,6 +5,7 @@ export const DEFAULT_NAV_ORDER = [
   'files',
   'chat',
   'agent-sessions',
+  'work',
   'maps',
   'ontology',
   'graph',

@@ -14,6 +14,7 @@ export type FeatureKey =
   | 'slides'
   | 'documents'
   | 'sheets'
+  | 'work'
   | 'orchestrations'
   | 'agent_session'
   | 'vectors'
@@ -39,6 +40,7 @@ export const FEATURE_KEYS: FeatureKey[] = [
   'slides',
   'documents',
   'sheets',
+  'work',
   'orchestrations',
   'agent_session',
   'vectors',
@@ -52,7 +54,8 @@ export const FEATURE_KEYS: FeatureKey[] = [
 // owner/admin "everything" baseline so the default state is disabled.
 // `agent_session` is the API's key of the same name: it ships off, and the platform admin
 // offers it (Platform settings › Access › Features); the workspace's flags then turn it on.
-const OPT_IN_FEATURES: FeatureKey[] = ['code', 'agent_session'];
+// `work` (the Work pages) is the API's key of the same name, off the same way.
+const OPT_IN_FEATURES: FeatureKey[] = ['code', 'agent_session', 'work'];
 
 const DEFAULT_ROLE_BASELINE: Record<string, FeatureKey[]> = {
   owner: FEATURE_KEYS.filter((f) => !OPT_IN_FEATURES.includes(f)),
@@ -77,6 +80,7 @@ const FEATURE_FALLBACK_ROUTE: Record<FeatureKey, string> = {
   slides: '/slides',
   documents: '/documents',
   sheets: '/sheets',
+  work: '/work',
   orchestrations: '/orchestrations',
   agent_session: '/agent-sessions',
   vectors: '/vectors',
@@ -162,6 +166,9 @@ export function getFeatureForWorkspacePath(pathname: string): FeatureKey | null 
   }
   if (firstSegment === 'sheets') {
     return 'sheets';
+  }
+  if (firstSegment === 'work') {
+    return 'work';
   }
   if (firstSegment === 'orchestrations') {
     return 'orchestrations';
