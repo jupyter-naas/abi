@@ -5,35 +5,20 @@
  * then Fields · Payload · Graph · Trace. Graph is the BFO 7-bucket graph of the events held,
  * centred on this one; Trace shows only when the event names its trace.
  */
-import { useCallback, useMemo, useState } from 'react';
-import dynamic from 'next/dynamic';
+import { useMemo, useState } from 'react';
 import { Activity, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Loading } from '@/components/ui/spinner';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '@/app/settings/system/data/data-model';
 import { CopyButton, Hint } from '@/app/settings/system/data/data-ui';
 import { JsonTree } from '@/app/settings/system/data/viewers/json-tree';
 import { eventIdentity, type PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { buildEventGraphModel, emptyFilters, type GraphFilters } from '@/app/settings/system/events/event-graph-model';
-import {
-  DEFAULT_VIEW,
-  defaultGraphParams,
-  readStoredParams,
-  writeStoredParams,
-  type GraphParams,
-  type GraphView,
-} from '@/app/settings/system/events/event-graph-params';
 import type { TracesApi } from '@/app/settings/system/traces/traces-api';
 import { TraceView } from '@/app/settings/system/traces/trace-view';
 import { cn } from '@/lib/utils';
 import { eventActor, eventFields, eventTime, eventTraceId, isErrorType, typeLabel, typeService } from './activity-model';
-
-// The graph draws on a canvas with its own physics: loaded when its tab opens.
-const EventGraphCanvas = dynamic(
-  () => import('@/app/settings/system/events/event-graph-canvas').then((m) => m.EventGraphCanvas),
-  { ssr: false, loading: () => <Loading label="Drawing the graph…" /> },
-);
+import { EventGraphCanvas, useGraphParams } from './graph-canvas';
 
 export type InspectorTab = 'fields' | 'payload' | 'graph' | 'trace';
 
@@ -56,16 +41,9 @@ function EventGraph({
   events: PlatformEvent[];
   onPick: (uri: string) => void;
 }) {
-  const [params, setParams] = useState<GraphParams>(() =>
-    typeof window === 'undefined' ? defaultGraphParams(DEFAULT_VIEW) : readStoredParams(),
-  );
+  const { params, onParamChange, onSwitchView, onResetParams } = useGraphParams();
   const [filters, setFilters] = useState<GraphFilters>(emptyFilters);
   const [search, setSearch] = useState('');
-
-  const update = useCallback((next: GraphParams) => {
-    setParams(next);
-    writeStoredParams(next);
-  }, []);
 
   const held = useMemo(() => (events.some((e) => e._uri === event._uri) ? events : [event, ...events]), [event, events]);
   const model = useMemo(
@@ -80,9 +58,9 @@ function EventGraph({
         params={params}
         filters={filters}
         searchValue={search}
-        onParamChange={(key, value) => update({ ...params, [key]: value } as GraphParams)}
-        onSwitchView={(view: GraphView) => update({ ...defaultGraphParams(view), processCount: params.processCount })}
-        onResetParams={() => update(defaultGraphParams(params.view))}
+        onParamChange={onParamChange}
+        onSwitchView={onSwitchView}
+        onResetParams={onResetParams}
         onFiltersChange={setFilters}
         onSearchChange={setSearch}
         onPickProcess={onPick}

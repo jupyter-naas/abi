@@ -42,7 +42,7 @@ const RequestsDashboard = dynamic(() => import('@/components/requests/requests-d
 const OWN_REFRESH: SystemView[] = ['events', 'requests', 'orchestrations', 'agents', 'traces'];
 const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events', 'requests'];
 // Views that draw their own title: Orchestrations names the open job there, with a way back;
-// Traces puts its Search · Live tabs under its header; Activity its Overview · Events · Types
+// Traces puts its Search · Live tabs under its header; Activity its Overview · Events · Graph · Types
 // tabs above it, and the number of event types beside its title; Requests (#1873) its Overview ·
 // Requests · Actors tabs, and the number of requests of its frame.
 const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events', 'requests'];

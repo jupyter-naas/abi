@@ -3,7 +3,7 @@
 /**
  * Settings › Activity: what happened on the platform, read from the event log (EventService).
  * One page in the pattern of Orchestrations, Datasets and Vectors: the tabs Overview · Events ·
- * Types in `?view=`, the page header with the number of event types, then the tab. The
+ * Graph · Types in `?view=`, the page header with the number of event types, then the tab. The
  * filters (`type`, `service`, `actor`, `workspace` and their `not_`, and `q`), the frame
  * (`window`, `offset`) and the open event (`event`) are in the URL too, so any state of the
  * page is a link.
@@ -16,7 +16,7 @@ import './activity.css';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { Activity, BarChart3, Layers, List, Lock, RefreshCw } from 'lucide-react';
+import { Activity, BarChart3, Layers, List, Lock, RefreshCw, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
@@ -30,6 +30,7 @@ import { createTracesApi, type TracesApi } from '@/app/settings/system/traces/tr
 import { useAuthStore } from '@/stores/auth';
 import { createActivityApi, type ActivityApi } from './activity-api';
 import { ActivityEvents } from './activity-events';
+import { ActivityGraph } from './activity-graph';
 import { noFacets, withFacet, type EventFacets } from './activity-facets';
 import { streamEvents } from './activity-live';
 import {
@@ -49,6 +50,7 @@ import { EventInspector } from './event-inspector';
 const TAB_ICONS: Record<ActivityView, React.ReactNode> = {
   overview: <BarChart3 size={14} aria-hidden="true" />,
   events: <List size={14} aria-hidden="true" />,
+  graph: <Share2 size={14} aria-hidden="true" />,
   types: <Layers size={14} aria-hidden="true" />,
 };
 
@@ -157,6 +159,8 @@ function ActivityDashboardBody({
     },
     [go],
   );
+  // A process clicked in the Graph tab: the inspector opens beside the graph.
+  const pickEvent = useCallback((uri: string) => go({ event: uri }), [go]);
   const closeEvent = useCallback(() => go({ event: null }), [go]);
   const openFacets = useCallback((facets: EventFacets) => go({ facets, event: null }), [go]);
   const openSearch = useCallback((q: string) => go({ q, event: null }), [go]);
@@ -245,6 +249,25 @@ function ActivityDashboardBody({
                 onPaused={setPaused}
                 onRetry={refresh}
               />
+            ) : location.view === 'graph' ? (
+              <ActivityGraph
+                api={api}
+                types={types ?? []}
+                facets={location.facets}
+                q={location.q}
+                frame={frame}
+                focusUri={eventUri}
+                nonce={nonce}
+                onFacets={openFacets}
+                onSearch={openSearch}
+                onEditFilters={() => go({ view: 'events', event: null })}
+                onOpen={pickEvent}
+                onRows={setRows}
+                live={live}
+                paused={paused}
+                onPaused={setPaused}
+                onRetry={refresh}
+              />
             ) : (
               <ActivityTypesDatabase
                 scope={scope}
@@ -256,7 +279,7 @@ function ActivityDashboardBody({
           </>
         )}
       </section>
-      {location.view === 'events' && opened && opened._uri === eventUri ? (
+      {(location.view === 'events' || location.view === 'graph') && opened && opened._uri === eventUri ? (
         <EventInspector
           key={opened._uri}
           event={opened}
