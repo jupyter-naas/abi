@@ -6,6 +6,7 @@ vi.mock('@/stores/auth', () => ({ authFetch: api.authFetch }));
 import {
   blockerMessage,
   fetchMovePlan,
+  losingLabel,
   moveTargets,
   moveWorkspace,
   planSections,
@@ -100,6 +101,18 @@ describe('planSections', () => {
   });
 });
 
+describe('losingLabel', () => {
+  it('names a person the move takes out, with their role in the old organization', () => {
+    expect(losingLabel({ user_id: 'u-1', name: 'Ada', email: 'ada@example.org', role: 'admin' }, 'Acme')).toBe(
+      'Ada · ada@example.org (admin of Acme)'
+    );
+    expect(losingLabel({ user_id: 'u-2', name: null, email: 'bo@example.org', role: 'owner' }, 'Acme')).toBe(
+      'bo@example.org (owner of Acme)'
+    );
+    expect(losingLabel({ user_id: 'u-3', name: null, email: null, role: 'admin' }, 'Acme')).toBe('u-3 (admin of Acme)');
+  });
+});
+
 describe('the move API', () => {
   it('reads the plan, changing nothing', async () => {
     api.authFetch.mockResolvedValue(json(200, PLAN));
@@ -128,6 +141,14 @@ describe('the move API', () => {
     });
     api.authFetch.mockRejectedValueOnce(new TypeError('offline'));
     expect(await moveWorkspace('ws-1', 'org-2')).toMatchObject({ ok: false, reason: 'move_failed' });
+  });
+
+  it('sends whom the move keeps, when asked', async () => {
+    api.authFetch.mockResolvedValueOnce(json(200, { from_organization: 'org-1', to_organization: 'org-2', kept: [] }));
+    await moveWorkspace('ws-1', 'org-2', []);
+    expect(api.authFetch.mock.calls[0][1]).toMatchObject({
+      body: JSON.stringify({ organization_id: 'org-2', keep: [] }),
+    });
   });
 
   it('refreshes the workspaces, the organizations and the permissions after a move', async () => {

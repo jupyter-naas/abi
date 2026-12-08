@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
 import {
   blockerMessage,
   fetchMovePlan,
+  losingLabel,
   moveWorkspace,
   planSections,
   type MovePlan,
@@ -17,6 +19,10 @@ import {
  * Confirms moving the workspace to `to`: reads the plan when it opens and lists what the move
  * changes. A blocker (or a plan that cannot be read) disables Confirm. `onMoved` runs once the
  * move is made; a refused move keeps the dialog open with the reason.
+ *
+ * The people who reach the workspace only through their role in its organization (`losing`) are
+ * listed with a box each, ticked: kept, they become members of the workspace in the new
+ * organization (never its admins), without any mail. Unticked, the move takes it from them.
  */
 export function MoveOrganizationDialog({
   workspaceId,
@@ -38,12 +44,15 @@ export function MoveOrganizationDialog({
   const [loading, setLoading] = useState(false);
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The user ids of `losing` NOT kept: every one is kept until unticked.
+  const [left, setLeft] = useState<Set<string>>(new Set());
   const targetId = to?.id;
 
   useEffect(() => {
     setPlan(null);
     setBlocked(null);
     setError(null);
+    setLeft(new Set());
     if (!targetId) return;
     let cancelled = false;
     setLoading(true);
@@ -67,7 +76,15 @@ export function MoveOrganizationDialog({
     if (!ready || !to) return;
     setMoving(true);
     setError(null);
-    const answer = await moveWorkspace(workspaceId, to.id);
+    const losing = plan?.losing ?? [];
+    const answer =
+      losing.length > 0
+        ? await moveWorkspace(
+            workspaceId,
+            to.id,
+            losing.map((p) => p.user_id).filter((id) => !left.has(id))
+          )
+        : await moveWorkspace(workspaceId, to.id);
     if (!answer.ok) {
       setMoving(false);
       setError(answer.message);
@@ -80,6 +97,14 @@ export function MoveOrganizationDialog({
     }
   };
   const sections = plan ? planSections(plan, from.label) : [];
+  const losing = plan?.losing ?? [];
+  const toggle = (userId: string, kept: boolean) =>
+    setLeft((current) => {
+      const next = new Set(current);
+      if (kept) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
 
   return (
     <Dialog
@@ -115,7 +140,28 @@ export function MoveOrganizationDialog({
             <Notice tone="error">{blocked}</Notice>
           </div>
         ) : null}
-        {!blocked && plan && sections.length === 0 ? (
+        {!blocked && losing.length > 0 ? (
+          <section data-move-losing="">
+            <h3 className="text-sm font-medium">Reach it through {from.label} only</h3>
+            <p className="text-sm text-muted-foreground">
+              Ticked, they stay as members of this workspace in {to?.label}. No mail is sent.
+            </p>
+            <ul className="mt-1 space-y-1">
+              {losing.map((person) => (
+                <li key={person.user_id}>
+                  <Checkbox
+                    label={losingLabel(person, from.label)}
+                    checked={!left.has(person.user_id)}
+                    disabled={moving}
+                    onCheckedChange={(kept) => toggle(person.user_id, kept)}
+                    data-move-keep={person.user_id}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {!blocked && plan && sections.length === 0 && losing.length === 0 ? (
           <p data-move-nothing="">Nothing else changes.</p>
         ) : null}
         {!blocked
