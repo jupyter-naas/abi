@@ -339,6 +339,67 @@ class GenericActivityLogSecondaryAdapterTest(ABC):
         assert [e.attributes["i"] for e in first] == list(range(10))
         assert len(adapter.query(actor, ActivityLogQuery(limit=5))) == 5
 
+    # -- query_across: every actor's events in one stream, by time ------------------
+
+    def _two_actors(self, adapter):
+        base = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
+        a, b = f"user:a-{uuid4()}", f"user:b-{uuid4()}"
+        adapter.record_many(
+            [
+                ActivityEvent(
+                    actor_id=actor,
+                    event_type="http.request" if minute != 4 else "other",
+                    timestamp=base + timedelta(minutes=minute),
+                    attributes={"minute": minute},
+                )
+                for actor, minute in ((a, 1), (b, 2), (a, 3), (b, 4), (a, 5), (b, 6))
+            ]
+        )
+        return base, a, b
+
+    def test_query_across_reads_every_actor_in_one_stream_by_time(self, adapter):
+        _, a, b = self._two_actors(adapter)
+
+        with adapter.query_across() as events:
+            ours = [e for e in events if e.actor_id in (a, b)]
+        assert [e.attributes["minute"] for e in ours] == [1, 2, 3, 4, 5, 6]
+        assert all(e.seq is not None for e in ours)
+        with adapter.query_across(
+            ActivityLogQuery(newest_first=True), [a, b]
+        ) as events:
+            assert [e.attributes["minute"] for e in events] == [6, 5, 4, 3, 2, 1]
+
+    def test_query_across_narrows_to_actors_a_type_a_frame_and_a_limit(self, adapter):
+        base, a, b = self._two_actors(adapter)
+
+        def minutes(query=None, actors=None):
+            with adapter.query_across(query, actors) as events:
+                return [e.attributes["minute"] for e in events]
+
+        assert minutes(actors=[a]) == [1, 3, 5]
+        assert minutes(actors=[]) == []
+        assert minutes(ActivityLogQuery(event_type="http.request"), [a, b]) == [
+            1,
+            2,
+            3,
+            5,
+            6,
+        ]
+        frame = ActivityLogQuery(
+            since=base + timedelta(minutes=2), until=base + timedelta(minutes=5)
+        )
+        assert minutes(frame, [a, b]) == [2, 3, 4, 5]
+        newest = ActivityLogQuery(newest_first=True, limit=2)
+        assert minutes(newest, [a, b]) == [6, 5]
+
+    def test_query_across_refuses_one_actor_s_seq_cursor(self, adapter):
+        for cursor in ({"before_seq": 3}, {"after_seq": 3}):
+            with (
+                pytest.raises(ValueError),
+                adapter.query_across(ActivityLogQuery(**cursor)),
+            ):
+                pass
+
     def test_shutdown_is_idempotent(self, adapter):
         adapter.shutdown()
         adapter.shutdown()

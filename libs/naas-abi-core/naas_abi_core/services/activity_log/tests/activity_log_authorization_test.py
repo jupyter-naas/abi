@@ -167,6 +167,24 @@ def test_list_actors_returns_only_the_actors_the_caller_may_list(h, log):
         assert log.list_actors() == []
 
 
+def test_query_across_reads_only_the_actors_the_caller_may_read(h, log):
+    bob, carol = h.user("bob"), h.user("carol")
+    for who in (bob, carol):
+        with h.as_(actor="api", on_behalf_of=who):
+            log.record(ActivityEvent(actor_id="x", event_type="x"))
+    admin = h.user("admin")
+    h.grant(
+        admin.id, statement("Allow", ["activity_log:QueryStream"], [actor(carol.id)])
+    )
+    with h.as_(actor="api", on_behalf_of=admin):
+        with log.query_across() as events:
+            assert [e.actor_id for e in events] == [carol.id]
+        with log.query_across(actors=[bob.id, carol.id]) as events:
+            assert [e.actor_id for e in events] == [carol.id]
+    with h.as_(actor="api", on_behalf_of=bob), log.query_across() as events:
+        assert [e.actor_id for e in events] == [bob.id]
+
+
 def test_shutdown_is_an_admin_action(h, log):
     bob = h.user()
     with h.as_(actor="api", on_behalf_of=bob), pytest.raises(ResourceNotFoundError):

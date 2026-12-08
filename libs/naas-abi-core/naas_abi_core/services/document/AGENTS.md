@@ -202,9 +202,12 @@ accelerates containment candidates; exact equality still checks full values.
 prefix of the text/bytes sort key. `unique=True` instead indexes a fixed-width
 hash of the value, sparse via the same NULLIF exemption. Both keep optional
 and unique B-tree entries below PostgreSQL's size limit even for long
-incompressible values. Queries and cursors compare full values; sorting
-strings/bytes can require an explicit sort, while type/numeric ordering can
-use the leading index expressions. Equality candidates, including `in`,
+incompressible values. Queries and cursors compare full values, and repeat
+the prefix (`DocumentSQL.index_text`) so the index serves strings, datetimes
+and bytes too (#1916): a range adds its bound on the prefix (implied, since a
+prefix is monotonic), a sort orders by the prefix then the full text (the same
+order, read from the index), and a page's cursor bounds the index columns, so
+each page starts its index scan where the last one stopped. Equality candidates, including `in`,
 continue to use the GIN index; `ne`/`nin` cannot, since containment only
 narrows a positive match.
 Collection locks coordinate writes with declaration changes and teardown; CAS
