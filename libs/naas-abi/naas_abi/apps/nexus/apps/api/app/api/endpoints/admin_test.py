@@ -213,3 +213,158 @@ def test_superadmin_reads_one_row_and_missing_rows_404(monkeypatch) -> None:
     assert resp.json()["label"] == "Users"
     assert client.get("/api/admin/tables/users/rows/nobody").json()["detail"] == "Row not found"
     assert client.get("/api/admin/tables/alembic_version/rows/x").status_code == 404
+
+
+# -- the event log (Settings › Activity) --------------------------------------------------
+
+
+class _FakeEvents:
+    """The engine's event service as the Activity routes read it."""
+
+    def __init__(self, rows, stored_types=()):
+        self.rows = rows
+        self.stored_types = list(stored_types)
+        self.asked: dict = {}
+
+    def event_types(self):
+        return self.stored_types
+
+    def query_stored_stream(self, **kwargs):
+        from contextlib import contextmanager
+
+        self.asked = kwargs
+
+        @contextmanager
+        def block():
+            yield iter(self.rows)
+
+        return block()
+
+
+def test_the_event_log_routes_are_superadmin_only() -> None:
+    client = _client(superadmin=False, auth_service=AsyncMock())
+
+    assert client.get("/api/admin/events/summary").status_code == 403
+    assert client.get("/api/admin/events/types").status_code == 403
+
+
+def test_the_summary_sums_the_frame_read_from_the_stored_records(monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    kv = "http://ontology.naas.ai/abi/keyvalue/KeyValueSet"
+    rows = [
+        SimpleNamespace(
+            event_type=kv,
+            timestamp="2026-12-08T11:30:00+00:00",
+            payload=json.dumps({"actor_user_id": "usr_a"}).encode(),
+        )
+    ]
+    events = _FakeEvents(rows)
+    monkeypatch.setattr(admin, "_event_service", lambda: events)
+
+    async def name(actors):
+        for actor in actors:
+            actor["name"] = "Ada"
+
+    monkeypatch.setattr(admin, "_name_actors", name)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    response = client.get(
+        "/api/admin/events/summary",
+        params={
+            "since": "2026-12-08T11:00:00Z",
+            "until": "2026-12-08T12:00:00Z",
+            "event_class": kv,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["total"], body["actors"], body["errors"]) == (1, 1, 0)
+    assert body["top_actors"] == [
+        {"actor": "usr_a", "count": 1, "last_at": "2026-12-08T11:30:00+00:00", "name": "Ada"}
+    ]
+    assert events.asked == {
+        "event_type": kv,
+        "since_timestamp": "2026-12-08T11:00:00+00:00",
+        "until_timestamp": "2026-12-08T12:00:00+00:00",
+    }
+
+
+def test_a_summary_of_an_unreadable_frame_is_422_and_without_a_log_it_is_empty(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    monkeypatch.setattr(admin, "_event_service", lambda: None)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    assert client.get("/api/admin/events/summary", params={"since": "soon"}).status_code == 422
+    empty = client.get("/api/admin/events/summary").json()
+    assert (empty["total"], empty["top_actors"], empty["types"]) == (0, [], [])
+    assert len(empty["timeline"]) == 48
+
+
+def test_the_types_join_the_registered_and_the_stored(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    kv = "http://ontology.naas.ai/abi/keyvalue/KeyValueSet"
+    gone = "http://ontology.naas.ai/abi/bus/BusGone"
+    monkeypatch.setattr(admin, "_registered_event_types", lambda: {kv: "KeyValueSet"})
+    stored = [
+        SimpleNamespace(
+            event_type=gone, count=3, last_seq=7, last_timestamp="2026-12-08T10:00:00+00:00"
+        )
+    ]
+    monkeypatch.setattr(admin, "_event_service", lambda: _FakeEvents([], stored))
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    body = client.get("/api/admin/events/types").json()
+
+    assert [(t["label"], t["service"], t["count"], t["registered"]) for t in body] == [
+        ("BusGone", "bus", 3, False),
+        ("KeyValueSet", "keyvalue", 0, True),
+    ]
+    assert body[0]["uri"] == gone and body[0]["last_at"] == "2026-12-08T10:00:00+00:00"
+
+
+def test_the_most_active_actors_are_named_when_the_identity_graph_knows_them(monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from naas_abi import ABIModule
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi.apps.nexus.apps.api.app.services.identity_graph import resolver
+
+    engine = SimpleNamespace(
+        services=SimpleNamespace(triple_store=SimpleNamespace(query=lambda q: []))
+    )
+    monkeypatch.setattr(
+        ABIModule, "get_instance", classmethod(lambda cls: SimpleNamespace(engine=engine))
+    )
+
+    class Resolver:
+        def __init__(self, query):
+            self.query = query
+
+        def resolve(self, user_ids=()):
+            assert list(user_ids) == ["usr_a", "usr_b"]
+            return SimpleNamespace(users={"usr_a": SimpleNamespace(name="Ada")})
+
+    monkeypatch.setattr(resolver, "IdentityResolver", Resolver)
+    actors = [{"actor": "usr_a", "count": 2}, {"actor": "usr_b", "count": 1}]
+    asyncio.run(admin._name_actors(actors))
+    assert actors == [{"actor": "usr_a", "count": 2, "name": "Ada"}, {"actor": "usr_b", "count": 1}]
+
+    # The graph unreadable: the actors keep their ids, the summary is still answered.
+    class Broken(Resolver):
+        def resolve(self, user_ids=()):
+            raise RuntimeError("no graph")
+
+    monkeypatch.setattr(resolver, "IdentityResolver", Broken)
+    unnamed = [{"actor": "usr_c", "count": 1}]
+    asyncio.run(admin._name_actors(unnamed))
+    assert unnamed == [{"actor": "usr_c", "count": 1}]
