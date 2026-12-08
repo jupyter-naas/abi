@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * The BFO 7-bucket graph as Activity draws it, in the Graph tab and in the inspector's: the
- * canvas, loaded when first drawn (it has its own physics), and its parameters, kept for the
- * session (`event-graph-params`).
+ * The BFO 7-bucket graph as Activity draws it, in Events' Graph view and in the inspector's:
+ * the canvas, loaded when first drawn (it has its own physics), and its parameters, kept for
+ * the session (`event-graph-params`).
  */
 import { useCallback, useState } from 'react';
 import dynamic from 'next/dynamic';

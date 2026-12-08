@@ -160,7 +160,7 @@ describe('Activity page', () => {
 
     expect(document.querySelector('h2')?.textContent).toBe('Activity');
     expect(text()).toContain('2 event types');
-    expect(tabs('Activity views').map((t) => t.textContent?.trim())).toEqual(['Overview', 'Events', 'Graph', 'Types']);
+    expect(tabs('Activity views').map((t) => t.textContent?.trim())).toEqual(['Overview', 'Events', 'Types']);
     expect(tab('Activity views', 'Overview').getAttribute('aria-selected')).toBe('true');
     // The last 24 h, every type.
     const frame = vi.mocked(api.summary).mock.calls[0][0];
@@ -420,7 +420,7 @@ describe('Activity page', () => {
     expect(document.querySelector('[data-events] [data-live]')).toBeNull();
   });
 
-  it('pauses Events and Graph alike from the one Live', async () => {
+  it('pauses Events and its Graph view alike from the one Live', async () => {
     search = 'view=events';
     const live = liveStream();
     await open(fakeApi({ live: live.stream }));
@@ -470,54 +470,80 @@ describe('Activity page', () => {
   });
 });
 
-describe('Activity › Graph', () => {
+describe('Activity › Events › Graph', () => {
+  const STORE = 'nexus.activity.events.views.v1.platform';
   const nodes = () => [...document.querySelectorAll('[data-activity-graph] [data-node]')].map((n) => n.getAttribute('data-node'));
-
-  it('is a tab of its own, in the URL', async () => {
-    await open(fakeApi());
-
-    await mounted!.click(tab('Activity views', 'Graph'));
-    expect(lastUrl()).toBe('/settings/activity?view=graph');
+  const viewTab = (name: string) =>
+    [...document.querySelectorAll('[data-events] button')].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
+  const saved = () => JSON.parse(localStorage.getItem(STORE) ?? '{}');
+  const savedView = (id: string, name: string, type: string) => ({
+    id,
+    name,
+    type,
+    visible: ['time', 'actor'],
+    filters: [],
+    sort: { property: 'seq', direction: 'desc' },
+    groupBy: null,
   });
 
-  it("draws the events the URL's filters keep, read by the server as Events reads them", async () => {
+  it('is a view of Events, picked from its bar, not a tab of the page', async () => {
+    search = 'view=events';
+    await open(fakeApi());
+
+    expect(tab('Activity views', 'Graph')).toBeUndefined();
+    expect(document.querySelector('[data-activity-graph]')).toBeNull();
+    await mounted!.click(viewTab('Graph')!);
+    await mounted!.flush();
+    expect(document.querySelector('[data-events] [data-activity-graph] [data-graph]')).not.toBeNull();
+    expect(nodes()).toEqual(expect.arrayContaining([event(2)._uri, event(1)._uri]));
+    // It draws the events, it does not list them: no Sort, Group or Properties; Filter and search stay.
+    expect(document.querySelector('[data-events] [aria-label="Filter"]')).not.toBeNull();
+    for (const tool of ['Sort', 'Group', 'Properties']) {
+      expect(document.querySelector(`[data-events] [aria-label="${tool}"]`), tool).toBeNull();
+    }
+    // Its filters are the view's, in the URL, as any view's.
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("opens an old Graph tab link on Events' Graph view, its filters narrowing the visit", async () => {
     search = 'view=graph&actor=usr_a';
     const api = fakeApi();
     await open(api);
 
-    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ facets: withFacet(noFacets(), 'actor', ['usr_a']), q: '' });
-    expect(document.querySelector('[data-activity-graph] [data-graph]')).not.toBeNull();
-    expect(nodes()).toEqual(expect.arrayContaining([event(2)._uri, event(1)._uri]));
-    // No frame around the view, as the database pages.
-    expect(document.querySelector('[data-activity-graph]')?.className).toBe('activity-graph-db');
-    // The filter reads by name (the frame's actors), and goes away from the URL with its ×.
-    const filters = document.querySelector('[data-activity-graph] [aria-label="Filters"]');
-    expect(filters?.textContent).toContain('Actor is Ada');
-    await mounted!.click(filters!.querySelector('[aria-label="Remove the filter Actor is Ada (usr_a)"]'));
-    expect(lastUrl()).toBe('/settings/activity?view=graph');
-  });
-
-  it('edits its filters in Events, which keeps them', async () => {
-    search = 'view=graph&actor=usr_a';
-    await open(fakeApi());
-
-    await mounted!.click(
-      [...document.querySelectorAll('[data-activity-graph] button')].find((b) => b.textContent?.includes('Filter in Events')),
-    );
+    expect(tab('Activity views', 'Events').getAttribute('aria-selected')).toBe('true');
+    expect(vi.mocked(api.events).mock.calls.at(-1)![0]).toMatchObject({ facets: withFacet(noFacets(), 'actor', ['usr_a']), q: '' });
+    expect(document.querySelector('[data-events] [data-activity-graph] [data-graph]')).not.toBeNull();
+    expect(document.querySelector('[data-events] [aria-label="Filter"]')?.textContent).toContain('(1)');
+    // The URL says Events now, the filter kept; the saved view keeps none.
     expect(lastUrl()).toBe('/settings/activity?view=events&actor=usr_a');
+    const graph = saved().views.find((view: { type: string }) => view.type === 'graph');
+    expect(saved().activeViewId).toBe(graph.id);
+    expect(graph.filters).toEqual([]);
   });
 
-  it('opens a process clicked in the graph in the inspector, and stays on Graph', async () => {
+  it('opens a process clicked in the graph in the inspector, beside the graph', async () => {
     search = 'view=graph';
     await open(fakeApi());
+    expect(lastUrl()).toBe('/settings/activity?view=events');
 
     await mounted!.click(document.querySelector(`[data-activity-graph] [data-node="${event(1)._uri}"]`));
-    expect(lastUrl()).toBe(`/settings/activity?view=graph&event=${encodeURIComponent(event(1)._uri)}`);
+    expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(1)._uri)}`);
 
+    // The link, opened again: the Graph view (the one saved active), the event in the inspector.
     await mounted!.unmount();
+    search = `view=events&event=${encodeURIComponent(event(1)._uri)}`;
+    await open(fakeApi());
+    expect(document.querySelector('[data-activity-graph] [data-graph]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Selected event"]')?.textContent).toContain('BusError');
+
+    // An old link with its event opens both too.
+    await mounted!.unmount();
+    localStorage.clear();
     search = `view=graph&event=${encodeURIComponent(event(1)._uri)}`;
     await open(fakeApi());
+    expect(document.querySelector('[data-activity-graph] [data-graph]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Selected event"]')?.textContent).toContain('BusError');
+    expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent(event(1)._uri)}`);
   });
 
   it('adds the events stored from now on to the graph, live', async () => {
@@ -528,6 +554,43 @@ describe('Activity › Graph', () => {
 
     await live.send({ type: 'events', events: [event(3)], dropped: 0 });
     expect(nodes()).toHaveLength(3);
-    expect(live.queries[0]).toMatchObject({ facets: noFacets(), q: '', afterSeq: 2 });
+    expect(live.queries.at(-1)).toMatchObject({ facets: noFacets(), q: '' });
+  });
+
+  it('adds a Graph view to the views a browser saved before, once, keeping them and the active one', async () => {
+    localStorage.setItem(
+      STORE,
+      JSON.stringify({ views: [savedView('mine', 'Mine', 'table'), savedView('feed', 'Feed', 'list')], activeViewId: 'feed' }),
+    );
+    search = 'view=events';
+    await open(fakeApi());
+
+    expect(saved().views.map((view: { name: string; type: string }) => [view.name, view.type])).toEqual([
+      ['Mine', 'table'],
+      ['Feed', 'list'],
+      ['Graph', 'graph'],
+    ]);
+    expect(saved().activeViewId).toBe('feed');
+    expect(saved().version).toBe(2);
+    expect(document.querySelector('[data-activity-graph]')).toBeNull();
+
+    // Removed since, it does not come back.
+    await mounted!.unmount();
+    localStorage.setItem(STORE, JSON.stringify({ ...saved(), views: saved().views.slice(0, 2) }));
+    await open(fakeApi());
+    expect(saved().views.map((view: { name: string }) => view.name)).toEqual(['Mine', 'Feed']);
+    expect(viewTab('Graph')).toBeUndefined();
+  });
+
+  it('opens an old Graph tab link on a Graph view of its own when theirs was removed', async () => {
+    localStorage.setItem(STORE, JSON.stringify({ views: [savedView('mine', 'Mine', 'table')], activeViewId: 'mine', version: 2 }));
+    search = 'view=graph';
+    await open(fakeApi());
+
+    expect(document.querySelector('[data-activity-graph] [data-graph]')).not.toBeNull();
+    expect(saved().views.map((view: { name: string; type: string }) => [view.name, view.type])).toEqual([
+      ['Mine', 'table'],
+      ['Graph', 'graph'],
+    ]);
   });
 });
