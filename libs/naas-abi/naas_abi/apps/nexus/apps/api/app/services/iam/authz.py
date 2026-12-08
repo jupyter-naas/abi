@@ -219,7 +219,9 @@ class Authz:
         converts): nothing to narrow by."""
         from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
             CONTAINER_DEFAULTS,
+            org_offer_id,
         )
+        from naas_abi.apps.nexus.apps.api.app.services.iam.names import is_org_container
         from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
             in_offer_form,
             offer_of,
@@ -232,7 +234,12 @@ class Authz:
         if found is not None and found[1] > now:
             return found[0]
         record = await CONTAINER_DEFAULTS.record_of(container)
-        policy_id = getattr(record, "access_policy_id", None)
+        # A workspace's "<W> access"; an organization's "<O> offer" (``org_offer_id``).
+        policy_id = (
+            org_offer_id(record)
+            if is_org_container(container)
+            else getattr(record, "access_policy_id", None)
+        )
 
         def read() -> Any:
             if not policy_id:

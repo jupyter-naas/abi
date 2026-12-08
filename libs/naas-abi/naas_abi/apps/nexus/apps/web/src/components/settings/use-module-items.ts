@@ -18,7 +18,7 @@ import {
   type OfferKind,
   type OfferState,
 } from '@/lib/access-model/workspace-offer';
-import { isOrgTarget } from '@/lib/access-model/target';
+import { isOrgTarget, listsEveryItem } from '@/lib/access-model/target';
 import { createIamAdminApi, type IamAdminApi } from '@/lib/iam-admin/api';
 import {
   catalogItems,
@@ -121,7 +121,7 @@ export function useModuleItems({
           publishers,
           read.offered,
           kindsKey.split(',') as OfferKind[],
-          ceilingFor(read, isOrgTarget(workspaceId)),
+          ceilingFor(read, listsEveryItem(workspaceId)),
         );
         const failed: string[] = [];
         const found = await Promise.all(
@@ -152,7 +152,7 @@ export function useModuleItems({
   const items = useMemo(
     () =>
       offer && listings
-        ? catalogItems(listings, offer.offered, ceilingFor(offer, Boolean(workspaceId && isOrgTarget(workspaceId))))
+        ? catalogItems(listings, offer.offered, ceilingFor(offer, Boolean(workspaceId && listsEveryItem(workspaceId))))
         : [],
     [offer, listings, workspaceId],
   );

@@ -37,7 +37,8 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, is_dataclass, replace
+from types import SimpleNamespace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
@@ -58,6 +59,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     platform_offer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import org_offer_id
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
     LABELS,
     MODES,
@@ -134,10 +136,38 @@ DatasetCatalog = Callable[[], Awaitable[list[tuple[str, str]]]]
 VectorCatalog = Callable[[], Awaitable[list[str]]]
 
 
+# A platform page's target for an organization's limit ("<O> access"): ``org_limit``.
+LIMIT_PREFIX = "limit:"
+
+
+def org_limit(container: str) -> str:
+    """The target of an organization's "<O> access", the platform's limit on it, which
+    Platform settings edit (``container``: the organization's); its container alone names
+    "<O> offer", which Organization settings edit (ADR ``20261208_organization_offer_layer``)."""
+    return LIMIT_PREFIX + container
+
+
+def is_limit(target: str) -> bool:
+    return target.startswith(LIMIT_PREFIX)
+
+
 def is_container(target: str) -> bool:
-    """Whether a page's target names a container (an organization's) rather than a
-    workspace by its id."""
-    return target.startswith("abi:")
+    """Whether a page's target names a container (an organization's, or its limit) rather
+    than a workspace by its id."""
+    return target.startswith("abi:") or is_limit(target)
+
+
+def _with(record: Any, **changes: Any) -> Any:
+    """``record`` (a container's defaults) with ``changes``."""
+    if is_dataclass(record) and not isinstance(record, type):
+        return replace(record, **changes)
+    return SimpleNamespace(**{**vars(record), **changes})
+
+
+def _owner(policy: Any, container: str) -> str:
+    """Where ``policy`` lives, for IAM's decision on changing it: its owner ("<O> access"
+    is the platform's, though an organization's page shows it), else ``container``."""
+    return str(getattr(policy, "owner_scope", None) or container)
 
 
 def feature_label(key: str) -> str:
@@ -478,18 +508,22 @@ def dataset_rows(
     *,
     editable: bool,
     above: str | None,
+    closed_by: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """The Datasets rows of an offer, by namespace (A to Z): its tables, whether the
     deployment still has it, whether it is offered (closed neither here nor above), and
     whether the caller may change it (never what the ceiling above closes). A namespace is
     offered whole or dataset by dataset (as a module its items): ``datasets`` lists its
-    tables A to Z, each offered or not, and changeable only while its namespace is offered."""
+    tables A to Z, each offered or not, and changeable only while its namespace is offered.
+    ``closed_by``: the policy that closes an entry above (lower case), when it is not
+    ``above``."""
     counts = Counter(namespace for namespace, _name in tables)
     here, here_datasets = _closures(closed)
     ceiling, ceiling_datasets = _closures(closed_above)
     closure_namespaces = [given_datasets.split_entry(e)[0] for e in [*closed_above, *closed]]
     known = {ns.lower(): ns for ns in [*closure_namespaces, *counts]}
     who_above = above or "the organization"
+    by = {k.lower(): v for k, v in (closed_by or {}).items()}
     rows: list[dict[str, Any]] = []
     for key in sorted(known):
         namespace = known[key]
@@ -500,7 +534,7 @@ def dataset_rows(
         row_editable = editable and not is_above
         reason = None
         if is_above:
-            reason = f"Not offered by {who_above}: open it there first."
+            reason = f"Not offered by {by.get(key, who_above)}: open it there first."
         elif not editable:
             reason = "Only who may change this access policy changes it."
         datasets: list[dict[str, Any]] = []
@@ -514,7 +548,10 @@ def dataset_rows(
                     and (key, name.lower()) not in here_datasets,
                     "closed_above": is_above or one_above,
                     "editable": row_editable and offered and not one_above,
-                    "reason": f"Not offered by {who_above}: open it there first."
+                    "reason": (
+                        f"Not offered by {by.get(f'{key}/{name.lower()}', who_above)}: "
+                        "open it there first."
+                    )
                     if one_above and not is_above
                     else None,
                 }
@@ -541,19 +578,21 @@ def vector_rows(
     *,
     editable: bool,
     above: str | None,
+    closed_by: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """The Vectors rows of an offer, A to Z: each collection the caller lists (or any closed
     one it lost), whether the deployment still has it, whether it is offered (closed neither
     here nor above), and whether the caller may change it (never what the ceiling above
-    closes)."""
+    closes). ``closed_by``: the policy that closes a collection above, when not ``above``."""
     here, ceiling, known = set(closed), set(closed_above), set(collections)
     who_above = above or "the organization"
+    by = closed_by or {}
     rows: list[dict[str, Any]] = []
     for name in sorted(known | here | ceiling):
         is_above = name in ceiling
         reason = None
         if is_above:
-            reason = f"Not offered by {who_above}: open it there first."
+            reason = f"Not offered by {by.get(name.lower(), who_above)}: open it there first."
         elif not editable:
             reason = "Only who may change this access policy changes it."
         rows.append(
@@ -734,11 +773,21 @@ class FeatureAccessService:
             if policy_id is None:
                 raise IAMNotFoundError("Platform access is not made yet: the next start makes it")
             return PLATFORM, _PlatformRecord(policy_id)
+        if is_limit(workspace_id):
+            # "<O> access", the platform's limit on the organization (Platform settings).
+            container = workspace_id[len(LIMIT_PREFIX) :]
+            record = await self._defaults_of(container)
+            if record is None:
+                raise IAMNotFoundError("Organization not found")
+            return container, _with(record, offer_policy_id=None)
         if is_container(workspace_id):
+            # "<O> offer", what the organization offers its workspaces (Organization
+            # settings); "<O> access" for one that has none yet (``organization_offer``).
             record = await self._defaults_of(workspace_id)
             if record is None:
                 raise IAMNotFoundError("Organization not found")
-            return workspace_id, record
+            offer = getattr(record, "offer_policy_id", None)
+            return workspace_id, _with(record, access_policy_id=offer) if offer else record
         container = await self._container_of(workspace_id)
         if container is None:
             raise IAMNotFoundError("Workspace not found")
@@ -835,14 +884,14 @@ class FeatureAccessService:
             return []
         return found
 
-    @staticmethod
-    def _can(session: IIAMService, container: str, access_id: str | None) -> dict[str, bool]:
+    def _can(self, session: IIAMService, container: str, access_id: str | None) -> dict[str, bool]:
         any_policy = policy_resource("*", container)
         any_attachment = attachment_resource("*", "*", container)
+        access = self._gateway.policy(access_id) if access_id else None
         widen = (
-            bool(access_id)
+            access is not None
             and session.authorize(
-                "iam:UpdatePolicy", policy_resource(str(access_id), container)
+                "iam:UpdatePolicy", policy_resource(str(access.id), _owner(access, container))
             ).allowed
         )
         return {
@@ -872,7 +921,7 @@ class FeatureAccessService:
             can = {
                 **can,
                 "widen": session.authorize(
-                    "iam:UpdatePolicy", policy_resource(target.id, container)
+                    "iam:UpdatePolicy", policy_resource(target.id, _owner(target, container))
                 ).allowed,
             }
         offer = offer_of(target.document) if target is not None else Offer()
@@ -1135,7 +1184,7 @@ class FeatureAccessService:
             widen = (
                 target is not None
                 and session.authorize(
-                    "iam:UpdatePolicy", policy_resource(target.id, container)
+                    "iam:UpdatePolicy", policy_resource(target.id, _owner(target, container))
                 ).allowed
             )
             return {
@@ -1346,15 +1395,44 @@ class FeatureAccessService:
     # -- datasets ----------------------------------------------------------------------
 
     async def _ceiling_id(self, container: str, workspace_id: str) -> str | None:
-        """The access policy above a workspace's: its organization's "<O> access"; none
-        for an organization's own page or a workspace in no organization."""
-        if is_container(workspace_id):
+        """The policy just above the one a page edits: for a workspace, its organization's
+        offer ("<O> offer", its "<O> access" for one that has none yet); for an
+        organization's "<O> offer", its "<O> access"; none for the platform's limit or a
+        workspace in no organization. The policies above it are its chain."""
+        if is_limit(workspace_id):
             return None
         org = org_of(container)
         if org is None:
             return None
         record = await self._defaults_of(org_container(org))
-        return getattr(record, "access_policy_id", None)
+        if is_container(workspace_id):
+            return (
+                getattr(record, "access_policy_id", None)
+                if getattr(record, "offer_policy_id", None)
+                else None
+            )
+        return org_offer_id(record)
+
+    def _closed_above(
+        self, nearest: Sequence[Policy], ceiling: Policy | None, field: str
+    ) -> tuple[frozenset[str], dict[str, str]]:
+        """What the policies above the one edited close (``field``: ``datasets_closed`` or
+        ``vectors_closed``): ``nearest`` ("<W> access" above another policy of the workspace),
+        then ``ceiling`` and the policies above it (an organization's offer, the platform's
+        limit on it); and, by entry (lower case), the name of the nearest that closes it."""
+        closed: frozenset[str] = frozenset()
+        names: dict[str, str] = {}
+        chain = [*nearest, *(self._chain(ceiling.id) if ceiling is not None else [])]
+        for policy in chain:
+            entries = getattr(offer_of(policy.document), field)
+            closed = closed | entries
+            for entry in entries:
+                names.setdefault(entry.lower(), policy.name)
+        return closed, names
+
+    def _ceilings(self, ceiling_id: str | None) -> list[str]:
+        """``ceiling_id`` and the policies above it, nearest first."""
+        return [str(policy.id) for policy in self._chain(ceiling_id)] if ceiling_id else []
 
     async def read_datasets(
         self, user: Any, workspace_id: str, policy_id: str | None = None
@@ -1391,18 +1469,16 @@ class FeatureAccessService:
             else:
                 edited = self._gateway.policy(edited_id)
             offer = offer_of(edited.document) if edited is not None else Offer()
-            above_closed = (
-                offer_of(org_above.document).datasets_closed if org_above else frozenset()
-            )
             # Another policy works within "<W> access": what the workspace closes is closed above.
             above = org_above
+            nearest: list[Policy] = []
             if edited is not None and access is not None and edited.id != access.id:
-                above_closed = above_closed | offer_of(access.document).datasets_closed
-                above = access
+                nearest, above = [access], access
+            above_closed, closed_by = self._closed_above(nearest, org_above, "datasets_closed")
             editable = (
                 edited is not None
                 and session.authorize(
-                    "iam:UpdatePolicy", policy_resource(edited.id, container)
+                    "iam:UpdatePolicy", policy_resource(edited.id, _owner(edited, container))
                 ).allowed
             )
             return {
@@ -1418,6 +1494,7 @@ class FeatureAccessService:
                     above_closed,
                     editable=editable,
                     above=above.name if above is not None else None,
+                    closed_by=closed_by,
                 ),
                 "error": error,
             }
@@ -1447,8 +1524,9 @@ class FeatureAccessService:
         access_id = getattr(record, "access_policy_id", None)
         edited_id = await self._edited_id(container, record, policy_id)
         ceiling_id = await self._ceiling_id(container, workspace_id)
-        # The policies above the one written: the organization's, and "<W> access" for another.
-        ceilings = [ceiling_id] if ceiling_id else []
+        # The policies above the one written: the organization's (its offer, the platform's
+        # limit), and "<W> access" for another.
+        ceilings = await run_in_threadpool(self._ceilings, ceiling_id)
         if access_id and edited_id != access_id:
             ceilings.append(access_id)
         if ceilings and any(changes.values()):
@@ -1538,16 +1616,16 @@ class FeatureAccessService:
             else:
                 edited = self._gateway.policy(edited_id)
             offer = offer_of(edited.document) if edited is not None else Offer()
-            above_closed = offer_of(org_above.document).vectors_closed if org_above else frozenset()
             # Another policy works within "<W> access": what the workspace closes is closed above.
             above = org_above
+            nearest: list[Policy] = []
             if edited is not None and access is not None and edited.id != access.id:
-                above_closed = above_closed | offer_of(access.document).vectors_closed
-                above = access
+                nearest, above = [access], access
+            above_closed, closed_by = self._closed_above(nearest, org_above, "vectors_closed")
             editable = (
                 edited is not None
                 and session.authorize(
-                    "iam:UpdatePolicy", policy_resource(edited.id, container)
+                    "iam:UpdatePolicy", policy_resource(edited.id, _owner(edited, container))
                 ).allowed
             )
             return {
@@ -1563,6 +1641,7 @@ class FeatureAccessService:
                     above_closed,
                     editable=editable,
                     above=above.name if above is not None else None,
+                    closed_by=closed_by,
                 ),
                 "error": error,
             }
@@ -1591,7 +1670,7 @@ class FeatureAccessService:
         access_id = getattr(record, "access_policy_id", None)
         edited_id = await self._edited_id(container, record, policy_id)
         ceiling_id = await self._ceiling_id(container, workspace_id)
-        ceilings = [ceiling_id] if ceiling_id else []
+        ceilings = await run_in_threadpool(self._ceilings, ceiling_id)
         if access_id and edited_id != access_id:
             ceilings.append(access_id)
         if ceilings and any(changes.values()):
@@ -1821,7 +1900,7 @@ class FeatureAccessService:
             editable = (
                 target is not None
                 and session.authorize(
-                    "iam:UpdatePolicy", policy_resource(target.id, container)
+                    "iam:UpdatePolicy", policy_resource(target.id, _owner(target, container))
                 ).allowed
             )
             reason = (

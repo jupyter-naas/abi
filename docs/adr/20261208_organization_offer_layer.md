@@ -46,13 +46,16 @@ organization what it offers its workspaces, the workspace what it uses. One poli
 8. **Migration** (`organization_offer_v1`, once, as `api`): for each recorded organization, make
    "<O> offer", record it, move "<O> admins" and re-parent the policies below "<O> access" (point 11). Nothing is closed or opened: a workspace's chain allows exactly what it allowed.
    Idempotent, an organization at a time; a failure leaves that organization as it was, retried at the
-   next start.
+   next start. It runs last of the start's moves, after those that still write "<O> access" (search
+   sources, ontologies, files, graphs, models, maps), so that the offer copies what they wrote; until it
+   ran, the start-up pass makes an organization it finds with no record as before (no "<O> offer",
+   "<O> access" held by its admins), which the move then converts.
 
 9. **What "<O> offer" is written as (Q1).** An allow-list in the offer's form, as "<W> access": features,
    modules, models, search sources, ontologies, files… and its Denies. It starts as a copy of the Allows
    of "<O> access" (when made, and in the migration); the platform's Denies stay in "<O> access", which
-   applies them through the chain. A feature the platform adds later reaches O's workspaces once O's
-   admins offer it too, as a feature O adds reaches a workspace once its admins do.
+   applies them through the chain. A feature the platform adds later reaches O's workspaces once "<O>
+   offer" offers it too (see Consequences: the platform admin widens it).
 10. **The organization's Access pages (Q2).** Organization › Access › Features, Core Services, Modules and
     their levels (caps) edit "<O> offer", within "<O> access" (shown as the ceiling, as a workspace's
     pages show its organization's). "<O> access" is edited from Platform settings alone, at
@@ -67,6 +70,13 @@ organization what it offers its workspaces, the workspace what it uses. One poli
 
 - An organization's admins edit what their workspaces get, and the platform's limit holds whatever
   they do.
+- **They narrow, they do not widen.** Core IAM checks "grant only what you hold" where a policy is
+  attached and refuses an edit that drops a Deny to anyone the policy restricts
+  (`_require_keeps_own_denies`). O's admins hold "<O> offer" below O, so they close and take back in it,
+  but widening it (even within "<O> access") and reopening what it closed are the platform admin's, as
+  in a workspace, whose admins hold its "<W> access". The organization's pages say so through
+  `editable` and the 403 IAM answers. Letting them widen within the limit is a separate decision (hold
+  "<O> access" below O as well, or a core change that checks a widening against the parent chain).
 - A workspace's chain is one policy deeper (4 of `policy.MAX_DEPTH` 8 with a policy made in it).
 - "Default organization access" and the source of `offer_from` stay the platform's layer only.
 - Organization settings get a Features group; its pages and Access › Features link to each other.

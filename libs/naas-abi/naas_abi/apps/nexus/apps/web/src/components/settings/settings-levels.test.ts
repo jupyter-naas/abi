@@ -71,9 +71,13 @@ describe('the levels of Settings', () => {
     expect(labels(all, 'organization')).not.toContain('Roles & permissions');
   });
 
-  it('puts the organization’s Access pages under their own heading, after its pages', () => {
+  it('puts the organization’s Access pages under their own heading, after its pages, then its Features', () => {
     const organization = settingsLevels(all).find((level) => level.id === 'organization');
-    expect(organization?.groups.map((group) => group.label)).toEqual([null, 'Access']);
+    expect(organization?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features']);
+    expect(organization?.groups[2].links.map((link) => [link.label, link.href])).toEqual([
+      ['Datasets', '/organizations/acme/settings/datasets'],
+      ['Vectors', '/organizations/acme/settings/vectors'],
+    ]);
     expect(organization?.groups[1].links.map((link) => [link.label, link.href])).toEqual([
       ['Policies', '/organizations/acme/settings/policies'],
       ['Features', '/organizations/acme/settings/features'],

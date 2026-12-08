@@ -173,6 +173,7 @@ describe('who sees what in Settings', () => {
     expect(organization.column).toEqual({
       Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
+      Features: ['Datasets', 'Vectors'],
     });
   });
 
@@ -210,6 +211,7 @@ describe('who sees what in Settings', () => {
     expect(organization.column).toEqual({
       Organization: ['General', 'Branding', 'Workspaces', 'Users'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
+      Features: ['Datasets', 'Vectors'],
     });
   });
 

@@ -30,7 +30,7 @@ import { downloadTableExport, type UsersExportFormat } from '@/components/settin
 import { reloadWorkspaceResources } from '@/hooks/use-workspace-resources';
 import { PolicyPicker } from '@/components/settings/policy-picker';
 import { BulkBar, SelectAllCell, SelectRowCell, useRowSelection, type BulkAction } from '@/components/settings/bulk-access';
-import { isNewOrganizationsTarget, isOrgOfferTarget } from '@/lib/access-model/target';
+import { isNewOrganizationsTarget, isOrgOfferTarget, listsEveryItem } from '@/lib/access-model/target';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import Link from 'next/link';
 import {
@@ -156,7 +156,7 @@ export function WorkspaceModules({
   }, [load]);
 
   // A workspace shows what its organization offers alone (#1690); an organization, every module.
-  const ceiling = useMemo(() => ceilingFor(offer, isOrgOfferTarget(workspaceId)), [offer, workspaceId]);
+  const ceiling = useMemo(() => ceilingFor(offer, listsEveryItem(workspaceId)), [offer, workspaceId]);
   const rows = useMemo(() => (offer ? moduleGroups(publishers, offer.offered, ceiling) : []), [offer, publishers, ceiling]);
   const table = useSettingsTable({
     rows,

@@ -38,7 +38,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     ContainerDefaults,
-    widen_offer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
@@ -47,7 +46,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     WORKSPACE,
     org_container,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam, widen_org
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
     OrgFiles,
@@ -150,13 +149,10 @@ class World:
         self.iam = iam
         o1, o2 = nexus.grouped_org(O1), nexus.grouped_org(O2)
         with as_service_account("api"):
-            widen_offer(
-                iam,
-                o1.access_policy_id,
-                Offer.of(modules=["acme", "shared"], features=["chat", "files"]),
-            )
-            widen_offer(iam, o2.access_policy_id, Offer.of(modules=["acme"], features=["chat"]))
-        self.o2_access = o2.access_policy_id
+            widen_org(iam, o1, Offer.of(modules=["acme", "shared"], features=["chat", "files"]))
+            widen_org(iam, o2, Offer.of(modules=["acme"], features=["chat"]))
+        # What O2 offers its workspaces ("<O2> offer"): a moved workspace goes under it.
+        self.o2_access = o2.offer_policy_id
         self.record = nexus.grouped_workspace(
             O1,
             WS,

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { isOrgAdminRole, orgSectionRedirect, orgSettingsAccess, orgSettingsNavForRole } from './nav';
+import {
+  isOrgAdminRole,
+  orgFeaturePage,
+  orgSectionRedirect,
+  orgSettingsAccess,
+  orgSettingsNavForRole,
+} from './nav';
 import { orgSettingsRedirect } from './redirects';
 
 const iam = (...actions: string[]) => ({ actions: Object.fromEntries(actions.map((a) => [a, true])) });
@@ -50,8 +56,27 @@ describe('org settings nav', () => {
       'features',
       'core-services',
       'modules',
+      'datasets',
+      'vectors',
     ]);
     expect(slugs('admin')).not.toContain('secrets');
+  });
+});
+
+describe('org settings nav › Features (#1912)', () => {
+  it("gives a feature's detail its own heading after Access, for owners and admins", () => {
+    const features = orgSettingsNavForRole('admin', { access: BOTH }).filter((item) => item.group === 'Features');
+    expect(features.map((item) => [item.slug, item.label])).toEqual([
+      ['datasets', 'Datasets'],
+      ['vectors', 'Vectors'],
+    ]);
+    expect(slugs('member', null)).not.toContain('datasets');
+  });
+
+  it("links a feature's row of Access › Features to its page, for the features that have one", () => {
+    expect(orgFeaturePage('org-1', 'datasets')).toBe('/organizations/org-1/settings/datasets');
+    expect(orgFeaturePage('org 1', 'vectors')).toBe('/organizations/org%201/settings/vectors');
+    expect(orgFeaturePage('org-1', 'chat')).toBeNull();
   });
 });
 
@@ -101,6 +126,8 @@ describe('org settings nav › Analytics', () => {
       'features',
       'core-services',
       'modules',
+      'datasets',
+      'vectors',
     ]);
   });
 });

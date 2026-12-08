@@ -13,7 +13,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
-import { NEW_ORGANIZATIONS_TARGET, PLATFORM_TARGET, orgTarget } from '@/lib/access-model/target';
+import { NEW_ORGANIZATIONS_TARGET, PLATFORM_TARGET, orgLimitTarget } from '@/lib/access-model/target';
 import { PICKER_LABEL_CLASS, PICKER_SELECT_CLASS } from '@/components/settings/policy-picker';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 // The choices and notes of a row (Workspace › General's CSS) and the table of Users.
@@ -84,7 +84,8 @@ function Picked({
   return (
     <div key={orgId}>
       {render({
-        target: orgId === PLATFORM_TARGET || orgId === NEW_ORGANIZATIONS_TARGET ? orgId : orgTarget(orgId),
+        // An organization: the platform's limit on it ("<O> access"), Platform settings' to edit.
+        target: orgId === PLATFORM_TARGET || orgId === NEW_ORGANIZATIONS_TARGET ? orgId : orgLimitTarget(orgId),
         initialPolicy: policy,
         onPolicyChange: (next) => go(orgId, next),
         pickerPrefix: picker,

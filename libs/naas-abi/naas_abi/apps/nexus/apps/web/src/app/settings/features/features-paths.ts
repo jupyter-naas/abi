@@ -8,7 +8,7 @@
  * Bare `/settings/features` stays a workspace link (`LEGACY_WORKSPACE_SETTINGS_SLUGS`): only the
  * pages below are the platform's.
  */
-import { PLATFORM_TARGET, isOrgTarget, orgTarget } from '@/lib/access-model/target';
+import { PLATFORM_TARGET, orgIdOf } from '@/lib/access-model/target';
 
 export const PLATFORM_FEATURES_PATH = '/settings/features';
 
@@ -25,12 +25,12 @@ export function isPlatformFeaturePath(pathname: string): boolean {
   );
 }
 
-/** The page a feature's row links to, for `target` (`org:<id>` or New organizations), picked
- *  there too; null for a feature with no page, or for the platform's own offer ("Platform
- *  access" names no namespace or collection). */
+/** The page a feature's row links to, for `target` (an organization, `org-limit:<id>`, or New
+ *  organizations), picked there too; null for a feature with no page, or for the platform's own
+ *  offer ("Platform access" names no namespace or collection). */
 export function platformFeaturePage(key: string, target: string): string | null {
   const path = Object.hasOwn(PLATFORM_FEATURE_PAGES, key) ? PLATFORM_FEATURE_PAGES[key] : null;
   if (!path || target === PLATFORM_TARGET) return null;
-  const org = isOrgTarget(target) ? target.slice(orgTarget('').length) : target;
+  const org = orgIdOf(target) ?? target;
   return `${path}?${new URLSearchParams({ org }).toString()}`;
 }

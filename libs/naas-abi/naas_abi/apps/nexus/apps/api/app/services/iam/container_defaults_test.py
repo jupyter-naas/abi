@@ -18,6 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     NOTHING_SID,
     SqlDefaultsStore,
+    org_offer_id,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS
 from naas_abi.apps.nexus.apps.api.app.services.iam.membership_routes_test import (  # noqa: F401
@@ -93,6 +94,14 @@ def _agents(*names: str) -> dict:
     }
 
 
+def _widen_org(nexus: NexusIam, record, document: dict) -> None:
+    """What an organization may use ("<O> access", the platform's) and offers its workspaces
+    ("<O> offer", under it): ``document`` in both, as the caller."""
+    for policy_id in filter(None, (record.access_policy_id, record.offer_policy_id)):
+        policy = nexus.iam.get_policy(policy_id)
+        nexus.iam.update_policy(policy_id, expected_revision=policy.revision, document=document)
+
+
 def _uses(nexus: NexusIam, user: str, resource: str) -> bool:
     with use_call_context(NexusIam.context(user)):
         return nexus.iam.authorize(USE, resource).allowed
@@ -149,6 +158,7 @@ async def test_a_new_organization_and_workspace_get_their_access_and_groups(worl
     assert org_record is not None and ws_record is not None
     with as_service_account("api"):
         org_access = world.iam.get_policy(org_record.access_policy_id)
+        org_offer = world.iam.get_policy(org_record.offer_policy_id)
         ws_access = world.iam.get_policy(ws_record.access_policy_id)
         org_groups = {g.id: g for g in world.iam.list_groups(scope=org_container("acme")).items}
         ws_groups = {
@@ -162,11 +172,17 @@ async def test_a_new_organization_and_workspace_get_their_access_and_groups(worl
     # "<O> access": the platform's, allowing nothing yet.
     assert (org_access.name, org_access.owner_scope) == ("Acme access", PLATFORM)
     assert [s.sid for s in org_access.document.statements] == [NOTHING_SID]
-    # "<W> access": the workspace's, a sub-policy of the organization's.
+    # "<O> offer": the organization's, under it (ADR 20261208_organization_offer_layer).
+    assert (org_offer.name, org_offer.owner_scope, org_offer.parent_id) == (
+        "Acme offer",
+        org_container("acme"),
+        org_access.id,
+    )
+    # "<W> access": the workspace's, a sub-policy of the organization's offer.
     assert (ws_access.name, ws_access.owner_scope, ws_access.parent_id) == (
         "Alpha access",
         ALPHA,
-        org_access.id,
+        org_offer.id,
     )
     # #1585: "<O> people" and "<W> workspace" (membership groups), and the admins.
     assert {g.name for g in org_groups.values()} == {"Acme people", "Acme admins"}
@@ -182,7 +198,7 @@ async def test_a_new_organization_and_workspace_get_their_access_and_groups(worl
         if not a.policy_id.startswith("builtin.platform.")
     ) == sorted(
         [
-            (org_access.id, below),
+            (org_offer.id, below),
             (roles.ADMIN, org_container("acme")),
             (roles.ADMIN, below),
         ]
@@ -250,11 +266,7 @@ async def test_a_new_workspace_exposes_nothing_until_widened_and_narrows_below_i
     assert not _uses(world, "bob", _agent(ALPHA, "recruiter"))
     world.platform_admin("root")
     with use_call_context(NexusIam.context("root")):
-        world.iam.update_policy(
-            org_record.access_policy_id,
-            expected_revision=1,
-            document=_agents("recruiter", "scout", "coach"),
-        )
+        _widen_org(world, org_record, _agents("recruiter", "scout", "coach"))
     # Olivia, an admin of Acme, uses what Acme may in every workspace of it.
     assert _uses(world, "olivia", _agent(ALPHA, "coach"))
     assert not _uses(world, "bob", _agent(ALPHA, "recruiter"))
@@ -316,21 +328,19 @@ async def test_a_new_workspace_exposes_nothing_until_widened_and_narrows_below_i
 @pytest.mark.asyncio
 async def test_a_workspace_admin_edits_its_access_within_the_organizations(world, nexus_db):
     """The builder of "<W> access" at W reads what may be granted within its parent,
-    "<O> access", which W's admins may neither read nor derive from."""
+    "<O> offer", which W's admins may neither read nor derive from."""
     _org, _ws, org_record, ws_record = await _acme(nexus_db)
     world.platform_admin("root")
     with use_call_context(NexusIam.context("root")):
-        world.iam.update_policy(
-            org_record.access_policy_id, expected_revision=1, document=_agents("a", "b")
-        )
+        _widen_org(world, org_record, _agents("a", "b"))
         world.iam.update_policy(
             ws_record.access_policy_id, expected_revision=1, document=_agents("a", "b")
         )
     await MEMBERSHIPS.grant("carol", "admin", ALPHA)
     with use_call_context(NexusIam.context("carol")):
-        offered = world.iam.grantable(ALPHA, parent=org_record.access_policy_id)
+        offered = world.iam.grantable(ALPHA, parent=org_record.offer_policy_id)
         with pytest.raises(PermissionDeniedError):
-            world.iam.grantable(ALPHA, parent=org_record.access_policy_id, derive=True)
+            world.iam.grantable(ALPHA, parent=org_record.offer_policy_id, derive=True)
     agents = {r for c in offered for a in c.actions if a.action == USE for r in a.resources}
     assert agents == {"${scope}/module:agent/people/a", "${scope}/module:agent/people/b"}
 
@@ -380,14 +390,14 @@ async def test_an_agent_turned_off_in_a_workspace_is_still_granted_to_another_or
     holds that Deny there. Granting the agents of ``people`` to Globex, a new
     organization, is held where "Globex access" applies (below Globex), not in
     every container: Alpha's Deny does not stop it, and Scout stays off in Alpha.
-    A Deny where it applies (Iota, in Initech) still does."""
+    A Deny where it applies (Iota, in Initech: "Initech offer", held below it) still does."""
     async with nexus_db() as db:
         await _users(db, "root", "olivia", "bob")
     world.platform_admin("root")
     acme, alpha = await _org_and_workspace(nexus_db, "acme", "alpha", "root")
     await MEMBERSHIPS.grant("bob", "admin", ALPHA)
     with use_call_context(NexusIam.context("root")):
-        world.iam.update_policy(acme.access_policy_id, expected_revision=1, document=_agents("*"))
+        _widen_org(world, acme, _agents("*"))
         world.iam.update_policy(
             alpha.access_policy_id, expected_revision=1, document=_turned_off("scout")
         )
@@ -395,7 +405,7 @@ async def test_an_agent_turned_off_in_a_workspace_is_still_granted_to_another_or
     globex, _gamma = await _org_and_workspace(nexus_db, "globex", "gamma", "olivia")
     gamma = workspace_container("globex", "gamma")
     with use_call_context(NexusIam.context("root")):
-        world.iam.update_policy(globex.access_policy_id, expected_revision=1, document=_agents("*"))
+        _widen_org(world, globex, _agents("*"))
     # Globex's admins use every agent of people in its workspaces, Scout included.
     assert _uses(world, "olivia", _agent(gamma, "scout"))
     assert _uses(world, "olivia", _agent(gamma, "recruiter"))
@@ -409,9 +419,14 @@ async def test_an_agent_turned_off_in_a_workspace_is_still_granted_to_another_or
         world.iam.update_policy(
             iota.access_policy_id, expected_revision=1, document=_turned_off("scout")
         )
+        # "Initech access", attached to nobody, is widened; "Initech offer", held below
+        # Initech (by its admins), is not.
+        world.iam.update_policy(
+            initech.access_policy_id, expected_revision=1, document=_agents("*")
+        )
         with pytest.raises(PermissionDeniedError, match="nexus:workspace/iota/module:agent"):
             world.iam.update_policy(
-                initech.access_policy_id, expected_revision=1, document=_agents("*")
+                initech.offer_policy_id, expected_revision=1, document=_agents("*")
             )
 
 
@@ -588,7 +603,7 @@ async def _check_upgrade(nexus, nexus_db) -> None:
                 for sub in nexus.iam.list_sub_policies(access.id):
                     assert sub.owner_scope.startswith(record.container)
                 if org:
-                    assert access.parent_id == records[org_container(org)].access_policy_id
+                    assert access.parent_id == org_offer_id(records[org_container(org)])
                 # Held by no group: that would bound (or give) what the move kept.
                 for group in (record.members_group_id, record.admins_group_id):
                     assert record.access_policy_id not in {
@@ -600,9 +615,8 @@ async def _check_upgrade(nexus, nexus_db) -> None:
                 (a.policy_id, a.scope)
                 for a in nexus.iam.list_attachments(principal_id=made.members_group_id)
             ] == [(made.access_policy_id, late)]
-            assert (
-                nexus.iam.get_policy(made.access_policy_id).parent_id
-                == records[org_container("org-late")].access_policy_id
+            assert nexus.iam.get_policy(made.access_policy_id).parent_id == org_offer_id(
+                records[org_container("org-late")]
             )
             # The groups are made empty (#1585): the roles of before stay attachments
             # until the access move (#1587).
@@ -920,9 +934,7 @@ async def test_two_organizations_with_one_name_get_two_access_policies(world, ne
     world.workspace("acme-2", "w2")
     world.platform_admin("root")
     with use_call_context(NexusIam.context("root")):
-        world.iam.update_policy(
-            first.access_policy_id, expected_revision=1, document=_agents("recruiter")
-        )
+        _widen_org(world, first, _agents("recruiter"))
     assert _uses(world, "olivia", _agent(workspace_container("acme-1", "w1"), "recruiter"))
     assert not _uses(world, "paul", _agent(workspace_container("acme-2", "w2"), "recruiter"))
     # An unrecorded one is found again for its own organization only.
@@ -964,16 +976,14 @@ async def test_a_workspace_of_an_organization_with_no_record_is_under_its_access
     assert org_record is not None and ws_record is not None
     with as_service_account("api"):
         assert world.iam.get_policy(ws_record.access_policy_id).parent_id == (
-            org_record.access_policy_id
+            org_offer_id(org_record)
         )
     assert _named(world, "Acme access") and len(_named(world, "Acme access")) == 1
     # Narrowing Acme narrows Beta.
     await MEMBERSHIPS.grant("bob", "owner", beta)
     world.platform_admin("root")
     with use_call_context(NexusIam.context("root")):
-        world.iam.update_policy(
-            org_record.access_policy_id, expected_revision=1, document=_agents("recruiter", "coach")
-        )
+        _widen_org(world, org_record, _agents("recruiter", "coach"))
     # Olivia's role at Acme is one of before (an attachment made while the moves were
     # pending), not "Acme admins": the platform admin widens Beta.
     with use_call_context(NexusIam.context("root")):
@@ -982,9 +992,7 @@ async def test_a_workspace_of_an_organization_with_no_record_is_under_its_access
         )
     assert _uses(world, "bob", _agent(beta, "coach"))
     with use_call_context(NexusIam.context("root")):
-        world.iam.update_policy(
-            org_record.access_policy_id, expected_revision=2, document=_agents("recruiter")
-        )
+        _widen_org(world, org_record, _agents("recruiter"))
     assert not _uses(world, "bob", _agent(beta, "coach"))
     assert _uses(world, "bob", _agent(beta, "recruiter"))
 
@@ -1006,7 +1014,7 @@ async def test_a_recorded_workspace_access_with_no_parent_is_put_under_its_organ
     assert report.reparented == [ALPHA] and report.failed == []
     with as_service_account("api"):
         assert world.iam.get_policy(ws_record.access_policy_id).parent_id == (
-            org_record.access_policy_id
+            org_offer_id(org_record)
         )
     async with nexus_db() as db:
         assert (await container_defaults.migrate(db)).reparented == []
