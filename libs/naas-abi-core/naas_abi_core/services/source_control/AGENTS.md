@@ -213,8 +213,9 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
 - InMemory runs all of it; LocalGit runs its branch and file steps; the NATS
   client runs it over a local `nats-server` on an in-memory forge
   (`SourceControlSecondaryAdapterNATSClient_broker_test.py`). Forgejo keeps its
-  `FakeSession` tests: there is no live Forgejo in CI. GitLab runs it live on a
-  scratch project when its variables are set (`GitLabAdapter_live_test.py`).
+  `FakeSession` tests: there is no live Forgejo in CI. GitLab can run it live on
+  a scratch project when its variables are set (`GitLabAdapter_live_test.py`),
+  but that run has not been done yet: see the GitLab adapter's tests below.
 
 ### GitLab adapter
 
@@ -340,7 +341,11 @@ GitLab limits:
   the API origin) and `GitLabAdapter_live_test.py`, the landing scenario on a
   scratch project, which runs only when `SOURCE_CONTROL_LIVE_GITLAB_TOKEN` and
   `SOURCE_CONTROL_LIVE_GITLAB_PROJECT` are set (`SOURCE_CONTROL_LIVE_GITLAB_API_URL`
-  for another GitLab than gitlab.com), with `repo_tokens: false`.
+  for another GitLab than gitlab.com), with `repo_tokens: false`. Else it is
+  skipped.
+- **Not run live yet.** The GitLab landing scenario has not run on a real
+  GitLab. The adapter is checked only against the fake GitLab answers of
+  `GitLabAdapter_test.py`. Run the live test before you depend on GitLab.
 
 ## Factory
 

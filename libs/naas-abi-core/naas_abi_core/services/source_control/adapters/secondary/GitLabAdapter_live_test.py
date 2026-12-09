@@ -11,6 +11,9 @@ It runs only when these variables are set (else it is skipped):
 ``https://gitlab.com/api/v4``). The adapter runs with ``repo_tokens: false``
 (gitlab.com Free): the repository token step is skipped, and
 ``repo_tokens: true`` is tested with a fake session only.
+
+This scenario has not run on a real GitLab yet: until it does, only the fake
+session of ``GitLabAdapter_test.py`` checks the adapter.
 """
 
 from __future__ import annotations
