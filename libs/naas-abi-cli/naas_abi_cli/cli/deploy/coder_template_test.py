@@ -261,8 +261,10 @@ def test_the_helper_is_registered_for_the_url_the_workspace_clones(
     # git's cache first (one token for many operations), then the helper.
     assert added == [
         "config|--global|--add|credential.http://forgejo:3000.helper|cache --timeout=3600|",
-        "config|--global|--add|credential.http://forgejo:3000.helper|"
-        f"{tmp_path}/.abi-git-credential forgejo:3000|",
+        (
+            "config|--global|--add|credential.http://forgejo:3000.helper|"
+            f"{tmp_path}/.abi-git-credential forgejo:3000|"
+        ),
     ]
     assert "tok-of-before" not in calls.read_text()
 
