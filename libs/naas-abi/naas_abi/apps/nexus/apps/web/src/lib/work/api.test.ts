@@ -144,6 +144,58 @@ describe('createWorkApi', () => {
   });
 });
 
+describe('schedule calls', () => {
+  it('reads the field and the busy task of a refusal', () => {
+    expect(errorFromBody(422, { detail: { code: 'INVALID', message: 'bad cron', field: 'cron' } })).toMatchObject({
+      kind: 'invalid',
+      field: 'cron',
+      message: 'bad cron',
+    });
+    expect(errorFromBody(409, { detail: { code: 'BUSY', message: 'open', task_id: 12 } })).toMatchObject({
+      kind: 'conflict',
+      code: 'BUSY',
+      taskId: 12,
+    });
+    expect(errorFromBody(409, { detail: { code: 'CONFLICT', message: 'x', version: 2 } }).taskId).toBeNull();
+  });
+
+  it('builds the paths of the schedule routes', async () => {
+    const { fetchFn, work } = api(200, { items: [], due: [] });
+    await work.schedules('a b');
+    await work.previewSchedule('ws', { cron: '0 9 * * 1-5', timezone: 'Europe/Paris', count: 5, projectId: 3 });
+    await work.previewSchedule('ws', { cron: '@daily', timezone: 'UTC' });
+    await work.schedule(4);
+    await work.createSchedule(3, { title: 'Nightly', cron: '0 3 * * *', timezone: 'UTC' });
+    await work.updateSchedule(4, { title: 'New', version: 2 });
+    await work.pauseSchedule(4);
+    await work.resumeSchedule(4);
+    await work.runSchedule(4);
+    await work.handOverSchedule(4, 'principal-1');
+    await work.addScheduleFile(4, 'a b.txt', new Blob(['x']), 'text/plain');
+    await work.removeScheduleFile(4, 6);
+    await work.deleteSchedule(4);
+    const calls = fetchFn.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`);
+    expect(calls).toEqual([
+      'GET /api/work/workspaces/a%20b/schedules',
+      'GET /api/work/workspaces/ws/schedules/preview?cron=0+9+*+*+1-5&timezone=Europe%2FParis&count=5&project_id=3',
+      'GET /api/work/workspaces/ws/schedules/preview?cron=%40daily&timezone=UTC',
+      'GET /api/work/schedules/4',
+      'POST /api/work/projects/3/schedules',
+      'PATCH /api/work/schedules/4',
+      'POST /api/work/schedules/4/pause',
+      'POST /api/work/schedules/4/resume',
+      'POST /api/work/schedules/4/run',
+      'POST /api/work/schedules/4/owner',
+      'POST /api/work/schedules/4/files?name=a+b.txt',
+      'DELETE /api/work/schedules/4/files/6',
+      'DELETE /api/work/schedules/4',
+    ]);
+    expect(fetchFn.mock.calls[9][1]?.body).toBe(JSON.stringify({ owner_id: 'principal-1' }));
+    expect(new Headers(fetchFn.mock.calls[10][1]?.headers).get('Content-Type')).toBe('text/plain');
+    expect(work.scheduleFilePath(4, 6)).toBe('/api/work/schedules/4/files/6');
+  });
+});
+
 describe('helpers', () => {
   it('builds a query with only the values given', () => {
     expect(query({ a: 1, b: null, c: undefined, d: '', e: true })).toBe('?a=1&e=true');

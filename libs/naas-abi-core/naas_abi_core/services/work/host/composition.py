@@ -9,7 +9,10 @@ What a domain hears from another:
   (`TaskBoard.on_stage_ops_leaving(RunService.mark_real)`), and the board reads a build's hold on the task's branch
   from the runs and the cards (`RunsTargetRules(tasks=)`);
 - the workflows tasks follow come from the workflows catalog, the one a project's new tasks follow from the projects
-  catalog.
+  catalog;
+- the schedules make their tasks on the board (`BoardTaskMaker`), register their jobs in the due index
+  (`DocumentScheduleJobs`, read by the tick), and the workflows catalog reads where they start
+  (`SchedulesSchedulePlaces`).
 
 The ports of later phases stay on in-memory or refusing adapters (the work service's `AGENTS.md`, "Host").
 """
@@ -92,6 +95,20 @@ from naas_abi_core.services.work.runs.adapters.secondary.sources import (
 from naas_abi_core.services.work.runs.domain.providers import PROVIDERS as AGENTS
 from naas_abi_core.services.work.runs.domain.service import RunService
 from naas_abi_core.services.work.runs.ports import OfferedModels, Runs
+from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
+    BoardTaskMaker,
+)
+from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
+    DocumentScheduleJobs,
+)
+from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_repository import (
+    DocumentScheduleRepository,
+)
+from naas_abi_core.services.work.schedules.adapters.secondary.native_cron import (
+    NativeCron,
+)
+from naas_abi_core.services.work.schedules.domain.schedules import Schedules
+from naas_abi_core.services.work.schedules.ports import OwnerAccess
 from naas_abi_core.services.work.store.documents import WorkStore
 from naas_abi_core.services.work.workflows.adapters.secondary.board_task_places import (
     BoardTaskPlaces,
@@ -108,6 +125,9 @@ from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_recipe_c
 )
 from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_seed_source import (
     InMemorySeedSource,
+)
+from naas_abi_core.services.work.workflows.adapters.secondary.schedules_schedule_places import (
+    SchedulesSchedulePlaces,
 )
 from naas_abi_core.services.work.workflows.domain.catalog import WorkflowCatalog
 from naas_abi_core.services.work.workflows.domain.models import SeedData
@@ -171,6 +191,7 @@ class WorkspaceWork:
     runs: RunService
     tasks: DocumentTaskRepository
     files: DocumentTaskFileRepository
+    schedules: Schedules
     seed_agent: str = CLAUDE
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
 
@@ -229,11 +250,13 @@ def compose(
     labels: ProjectLabels,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     recipes: RecipeBinding | None = None,
+    owners: OwnerAccess | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
     `labels`: the names of the projects the board's links reach, in every workspace.
-    `recipes`: how its workflows' recipes are checked (the agent providers alone by default)."""
+    `recipes`: how its workflows' recipes are checked (the agent providers alone by default).
+    `owners`: whether a schedule's owner works on its project (`IAMOwnerAccess`); None: they always do."""
     recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
@@ -266,12 +289,23 @@ def compose(
         sessions=column_sessions,
         events=DocumentTaskEventRepository(store),
     )
+    schedules = Schedules(
+        DocumentScheduleRepository(
+            store, objects, CatalogProjectDirectory(projects), clock
+        ),
+        NativeCron(),
+        BoardTaskMaker(board),
+        clock=clock,
+        owners=owners,
+        jobs=DocumentScheduleJobs(store, workspace, clock),
+    )
     workflow_catalog.append(
         WorkflowCatalog(
             DocumentWorkflowRepository(store, workspace),
             CatalogProjectWorkflows(projects),
             recipes.check(workspace),
             tasks=BoardTaskPlaces(board),
+            schedules=SchedulesSchedulePlaces(schedules),
         )
     )
     order = TaskOrder(
@@ -301,6 +335,7 @@ def compose(
         engine,
         tasks,
         files,
+        schedules,
         recipes.seed_agent,
     )
 

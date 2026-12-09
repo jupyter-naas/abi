@@ -1,10 +1,14 @@
 // NATS-RPC contract for the work kernel domain (projects, tasks, runs,
-// workflows). Mirrors naas_abi_core/services/work/WorkPorts.py (Work).
+// workflows, schedules). Mirrors naas_abi_core/services/work/WorkPorts.py
+// (Work, WorkSchedules).
 //
 // Subjects: abi.svc.work.v1.<operation>, one per Request below. A file's bytes
 // travel on the transfer/v1 stream abi.svc.work.v1.transfer, operations
 // "add_file" (an upload; metadata AddFile, one frame back: the TaskFile) and
-// "read_file" (metadata ReadFile; frames: the TaskFile, then the bytes in order).
+// "read_file" (metadata ReadFile; frames: the TaskFile, then the bytes in order),
+// and for a schedule's files "add_schedule_file" (an upload; metadata
+// AddScheduleFile, one frame back: the ScheduleFile) and "read_schedule_file"
+// (metadata ReadScheduleFile; frames: the ScheduleFile, then the bytes).
 // A run's events travel on the transfer/v1 stream abi.svc.work.v1.events,
 // operation "run_events" (metadata ReadRunEvents; frames: agent_session's
 // FollowFrame).
@@ -18,7 +22,9 @@
 // request; the message says what to change), VERSION_CONFLICT (changed since
 // read; conflict_detail.stored_version when known), UNAVAILABLE (retryable:
 // the engine that answered does not serve the work service now, and did
-// nothing), RESULT_UNKNOWN (the call began and its result is not known).
+// nothing), RESULT_UNKNOWN (the call began and its result is not known),
+// BUSY (a schedule's run now while the task of its last run is open;
+// busy_detail.task_id is that task).
 syntax = "proto3";
 
 package abi.work.v1;
@@ -30,6 +36,11 @@ import "naas_abi_proto/common/v1/common.proto";
 message ConflictDetail {
   // The version of the resource as it is stored now; unset: not known.
   optional int64 stored_version = 1;
+}
+
+// What a BUSY refusal knows: the open task that holds the run back.
+message BusyDetail {
+  optional int64 task_id = 1;
 }
 
 // -- Projects --------------------------------------------------------------------
@@ -547,6 +558,262 @@ message SetDefaultWorkflowResponse {
   optional ConflictDetail conflict_detail = 15;
 }
 
+// -- Schedules -------------------------------------------------------------------
+
+// The start agent's provider, model and effort for each run's task.
+message ScheduleChoice {
+  string provider = 1;
+  optional string model = 2;
+  optional string effort = 3;
+}
+
+// A file of a schedule: each run's task gets a copy.
+message ScheduleFile {
+  int64 id = 1;
+  int64 schedule_id = 2;
+  string name = 3;
+  string content_type = 4;
+  int64 size = 5;
+  string sha256 = 6;
+  google.protobuf.Timestamp added_at = 7;
+}
+
+// What the latest due time handled came to: "created #N", "skipped: #N still
+// open", "failed: <reason>" or "caught up".
+message ScheduleRun {
+  google.protobuf.Timestamp due = 1;
+  google.protobuf.Timestamp at = 2;
+  string outcome = 3;
+  optional int64 task_id = 4;  // unset for a failure
+}
+
+// A schedule of a project: a template for tasks, and the times (a 5-field cron
+// expression in an IANA zone) to make one from it. Each run's task belongs to
+// owner_id.
+message Schedule {
+  int64 id = 1;
+  int64 project_id = 2;
+  string workspace_id = 3;
+  string title = 4;
+  string cron = 5;
+  string timezone = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  string description = 9;
+  optional int64 workflow_id = 10;
+  optional string stage = 11;
+  repeated string links = 12;
+  optional string target = 13;
+  bool lands = 14;
+  bool new_branch = 15;
+  optional string new_from = 16;
+  ScheduleChoice choice = 17;  // unset: none
+  bool paused = 18;
+  // Why the work service paused it; unset for one paused by hand.
+  optional string paused_reason = 19;
+  optional string owner_id = 20;
+  google.protobuf.Timestamp next_run = 21;  // unset while paused
+  ScheduleRun last_run = 22;  // unset: no run yet
+  optional int64 latest_task = 23;
+  repeated ScheduleFile files = 24;
+  int64 version = 25;
+}
+
+// Every field is sent: a reader takes them as they are (no proto default).
+message NewSchedule {
+  string title = 1;
+  string cron = 2;
+  string timezone = 3;
+  string description = 4;
+  optional int64 workflow_id = 5;  // unset: the project's
+  optional string stage = 6;  // unset: the workflow's first column
+  repeated string links = 7;
+  optional string target = 8;
+  bool lands = 9;
+  bool new_branch = 10;
+  optional string new_from = 11;
+  ScheduleChoice choice = 12;  // unset: none
+  bool paused = 13;
+}
+
+// Unset: keep the field. clear names the fields to empty (workflow_id, stage,
+// target, new_from, choice). project_id moves the schedule to another project
+// of its workspace.
+message ScheduleChanges {
+  optional string title = 1;
+  optional string description = 2;
+  optional string cron = 3;
+  optional string timezone = 4;
+  optional int64 project_id = 5;
+  optional int64 workflow_id = 6;
+  optional string stage = 7;
+  optional LinkList links = 8;
+  optional string target = 9;
+  optional bool lands = 10;
+  optional bool new_branch = 11;
+  optional string new_from = 12;
+  ScheduleChoice choice = 13;  // unset: keep
+  repeated string clear = 14;
+}
+
+// -- Schedule operations ---------------------------------------------------------
+
+// The schedules of the workspace's projects where the caller holds
+// ListSchedules (of one project when project_id is set).
+message ListSchedulesRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  optional int64 project_id = 3;
+}
+
+message ListSchedulesResponse {
+  abi.common.v1.CallError error = 1;
+  repeated Schedule schedules = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message GetScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+}
+
+message GetScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  Schedule schedule = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// Its owner is the caller: each run's task is theirs.
+message CreateScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 project_id = 2;
+  NewSchedule schedule = 3;
+}
+
+message CreateScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  Schedule schedule = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// version: the version the caller read; unset: no check. A move
+// (changes.project_id) also needs CreateSchedule on the target project.
+message UpdateScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+  ScheduleChanges changes = 3;
+  optional int64 version = 4;
+}
+
+message UpdateScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  Schedule schedule = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message PauseScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+}
+
+message PauseScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  Schedule schedule = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// Refused (INVALID_ARGUMENT) while its owner does not work on its project.
+message ResumeScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+}
+
+message ResumeScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  Schedule schedule = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// The tasks it made stay.
+message DeleteScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+}
+
+message DeleteScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// Run now: a task, for its owner, under the rules of a due run. BUSY while the
+// task of its last run is open.
+message RunScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+}
+
+message RunScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  Schedule schedule = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// It and the tasks its runs make from now on belong to owner_id, who must work
+// on its project (work:CreateTask).
+message HandOverScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+  string owner_id = 3;
+}
+
+message HandOverScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  Schedule schedule = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message RemoveScheduleFileRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 schedule_id = 2;
+  int64 file_id = 3;
+}
+
+message RemoveScheduleFileResponse {
+  abi.common.v1.CallError error = 1;
+  ScheduleFile file = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+// The next count due times (unset: 3) of a cron expression in a zone
+// (ListSchedules in the workspace, or in project_id when set: a project of the
+// workspace, else NOT_FOUND). INVALID_ARGUMENT, with why, for one that is
+// wrong.
+message PreviewScheduleRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  string cron = 3;
+  string timezone = 4;
+  optional int32 count = 5;
+  optional int64 project_id = 6;
+}
+
+message PreviewScheduleResponse {
+  abi.common.v1.CallError error = 1;
+  repeated google.protobuf.Timestamp due = 2;
+  optional BusyDetail busy_detail = 14;
+  optional ConflictDetail conflict_detail = 15;
+}
+
 // -- Files (transfer/v1, abi.svc.work.v1.transfer) -------------------------------
 
 // The metadata of an "add_file" transfer: the bytes are its upload, size
@@ -562,6 +829,24 @@ message AddFile {
 // the next ones are the file's bytes, in order, TaskFile.size bytes in all.
 message ReadFile {
   int64 task_id = 1;
+  int64 file_id = 2;
+}
+
+// The metadata of an "add_schedule_file" transfer: the bytes are its upload,
+// size bytes in all. The open checks UpdateSchedule on the schedule. Its one
+// frame back is the ScheduleFile.
+message AddScheduleFile {
+  int64 schedule_id = 1;
+  string name = 2;
+  string content_type = 3;
+  int64 size = 4;
+}
+
+// The metadata of a "read_schedule_file" transfer. Its first frame is the
+// ScheduleFile; the next ones are the file's bytes, in order,
+// ScheduleFile.size bytes in all.
+message ReadScheduleFile {
+  int64 schedule_id = 1;
   int64 file_id = 2;
 }
 

@@ -28,7 +28,11 @@ export type WorkAction =
   | 'GetWorkflow'
   | 'UpdateWorkflow'
   | 'DeleteWorkflow'
-  | 'CreateWorkflow';
+  | 'CreateWorkflow'
+  | 'CreateSchedule'
+  | 'GetSchedule'
+  | 'UpdateSchedule'
+  | 'DeleteSchedule';
 
 export interface Project {
   id: number;
@@ -323,6 +327,117 @@ export interface WorkflowOptions {
   profiles: RecipeOption[];
   /** The profile that each agent provider id names (`claude`, as Standard was seeded before recipes named profiles). */
   providers?: Record<string, string>;
+}
+
+// -- schedules -----------------------------------------------------------------------
+
+/** The start agent of each run's task: an agent profile, and its model and effort when chosen. */
+export interface ScheduleChoice {
+  provider: string;
+  model: string | null;
+  effort: string | null;
+}
+
+export interface ScheduleFile {
+  id: number;
+  schedule_id: number;
+  name: string;
+  content_type: string;
+  size: number;
+  sha256: string;
+  added_at: string;
+}
+
+/**
+ * What the latest due time handled came to: `created #N`, `skipped: #N still open`,
+ * `failed: <reason>` or `caught up`. `task_id`: the task it made, or the open one it skipped for.
+ */
+export interface ScheduleRun {
+  due: string;
+  at: string;
+  outcome: string;
+  task_id: number | null;
+}
+
+/**
+ * A schedule: a template of a task of its project, and the times (a 5-field cron expression in
+ * an IANA zone) to make one from it. `next_run` is null while paused. `paused_reason` says why
+ * the work service paused it (its owner no longer works on the project); null for a pause by
+ * hand. `owner_id` is an IAM principal id; `owner_name` is null for a reader who may not list
+ * the workspace's members.
+ */
+export interface Schedule {
+  id: number;
+  project_id: number;
+  workspace_id: string;
+  title: string;
+  cron: string;
+  timezone: string;
+  created_at: string;
+  updated_at: string;
+  description: string;
+  workflow_id: number | null;
+  stage: string | null;
+  links: string[];
+  target: string | null;
+  lands: boolean;
+  new_branch: boolean;
+  new_from: string | null;
+  choice: ScheduleChoice | null;
+  paused: boolean;
+  paused_reason: string | null;
+  owner_id: string | null;
+  owner_name: string | null;
+  owner_is_you: boolean;
+  next_run: string | null;
+  last_run: ScheduleRun | null;
+  latest_task: number | null;
+  files: ScheduleFile[];
+  version: number;
+  allowed: string[];
+}
+
+export interface ScheduleList {
+  items: Schedule[];
+}
+
+/** The template and the times of a new schedule (`POST /projects/<id>/schedules`). */
+export interface NewScheduleInput {
+  title: string;
+  cron: string;
+  timezone: string;
+  description?: string;
+  workflow_id?: number | null;
+  stage?: string | null;
+  links?: string[];
+  target?: string | null;
+  lands?: boolean;
+  new_branch?: boolean;
+  new_from?: string | null;
+  choice?: ScheduleChoice | null;
+  paused?: boolean;
+}
+
+/** The fields a schedule's form can empty (`clear`). */
+export type ClearableScheduleField = 'workflow_id' | 'stage' | 'target' | 'new_from' | 'choice';
+
+/** `PATCH /schedules/<id>`: the fields to change; `project_id` moves it; `version` is the one read. */
+export interface ScheduleChanges {
+  title?: string;
+  description?: string;
+  cron?: string;
+  timezone?: string;
+  project_id?: number;
+  workflow_id?: number;
+  stage?: string;
+  links?: string[];
+  target?: string;
+  lands?: boolean;
+  new_branch?: boolean;
+  new_from?: string;
+  choice?: ScheduleChoice;
+  clear?: ClearableScheduleField[];
+  version?: number;
 }
 
 // -- live changes ------------------------------------------------------------------

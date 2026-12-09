@@ -7,7 +7,10 @@ A change is kept for a reader who may use the feature ``work`` in the workspace 
   the route recorded it): ``work:ListTasks`` on the task in that project, as the board
   lists it;
 - ``work_workflow`` (a workflow's id, which counts per workspace): ``work:GetWorkflow``
-  on the workflow of this workspace.
+  on the workflow of this workspace;
+- ``work_schedule`` (``<project id>/<schedule id>``, the project the schedule was
+  stored in when the route recorded it): ``work:GetSchedule`` on the schedule in that
+  project, as a read of the schedule checks it.
 
 A project is the IAM container IAM registered for it: one registered in another
 workspace gives nothing. A deleted project's container is gone: its name is built
@@ -25,21 +28,31 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz, runtime
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
     WORK_PROJECT,
+    WORK_SCHEDULE,
     WORK_TASK,
     WORK_WORKFLOW,
 )
 from naas_abi_core.engine.call_context import use_call_context
 from naas_abi_core.services.iam.names import container_name, resource_name
-from naas_abi_core.services.work.iam_catalog import PROJECT, SERVICE, TASK, WORKFLOW
+from naas_abi_core.services.work.iam_catalog import (
+    PROJECT,
+    SCHEDULE,
+    SERVICE,
+    TASK,
+    WORKFLOW,
+)
 from starlette.concurrency import run_in_threadpool
 
 FEATURE = "work"
-TYPES = (WORK_PROJECT, WORK_TASK, WORK_WORKFLOW)
+TYPES = (WORK_PROJECT, WORK_TASK, WORK_WORKFLOW, WORK_SCHEDULE)
 _ACTION = {
     WORK_PROJECT: f"{SERVICE}:GetProject",
     WORK_TASK: f"{SERVICE}:ListTasks",
     WORK_WORKFLOW: f"{SERVICE}:GetWorkflow",
+    WORK_SCHEDULE: f"{SERVICE}:GetSchedule",
 }
+# The type of the item a ``<project id>/<item id>`` change names.
+_IN_PROJECT = {WORK_TASK: TASK, WORK_SCHEDULE: SCHEDULE}
 
 
 def _number(value: str) -> str | None:
@@ -60,13 +73,14 @@ def _name(iam: Any, resource_type: str, workspace: str, resource_id: str) -> str
     if resource_type == WORK_PROJECT:
         project = _number(resource_id)
         return _project(iam, workspace, project) if project else None
-    if resource_type == WORK_TASK:
-        project_part, sep, task_part = resource_id.partition("/")
-        project, task = _number(project_part), _number(task_part)
-        if not sep or project is None or task is None:
+    if resource_type in _IN_PROJECT:
+        project_part, sep, item_part = resource_id.partition("/")
+        project, item = _number(project_part), _number(item_part)
+        if not sep or project is None or item is None:
             return None
         container = _project(iam, workspace, project)
-        return resource_name(SERVICE, TASK, task, container=container) if container else None
+        kind = _IN_PROJECT[resource_type]
+        return resource_name(SERVICE, kind, item, container=container) if container else None
     if resource_type == WORK_WORKFLOW:
         workflow = _number(resource_id)
         return resource_name(SERVICE, WORKFLOW, workflow, container=workspace) if workflow else None
