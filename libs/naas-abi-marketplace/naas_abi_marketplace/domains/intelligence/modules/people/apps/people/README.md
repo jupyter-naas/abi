@@ -116,12 +116,26 @@ materialize_graph(service, config, iri, graph, name=GraphNamespace(
 
 The name, label and description are recorded in the table `graph_namespaces`
 of the registry namespace (one row per graph: `graph`, `namespace`, `label`,
-`description`), and the app reads the graph's dataset from there. A graph with
-no row keeps the default name. `rename_graph_namespace` moves an existing
-dataset to its chosen name from the rows already written (copy, row counts
-checked, then the registry is switched), and `drop_namespace` removes the old
-one. The registry lists every graph's name and description: keep its namespace
-out of what workspaces are given.
+`description`, and `previous`, its earlier chosen names), and the app reads
+the graph's dataset from there. A graph with no row keeps the default name.
+
+A chosen name is a lower-case SQL identifier outside the default names
+(`<data.namespace>` and `<data.namespace>__*`), not the registry, not another
+graph's, and not a namespace already holding tables.
+
+`rename_graph_namespace` moves an existing dataset to its chosen name from the
+rows already written: copy, row counts checked, then the registry is switched.
+`drop_namespace` removes a graph's previous dataset; anything else (a live
+default-named dataset, `data.namespace`) needs `force=True`.
+
+**Renames must not overlap syncs of the same graph.** A rename aborts with
+`NamespaceChangedError` if the old dataset was written during the copy (run it
+again), but a sync landing after the switch still writes the old name, and
+dropping the old dataset under a running sync or reader loses that write or
+read. Pause the graph's syncs while renaming, and drop on a later run.
+
+The registry lists every graph's name and description: keep its namespace out
+of what workspaces are given.
 
 ## A second directory, on the same app
 

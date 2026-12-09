@@ -400,6 +400,182 @@ def test_copy_namespace_copies_a_dataset_that_is_no_graphs(
     assert gd.read_registry(warehouse, registered) == {}
 
 
+# --- What a chosen name may not take, and what may be dropped (review of #1944) ---
+
+
+def test_a_chosen_name_in_the_rules_space_is_refused(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    """Graph B's default dataset is never another graph's chosen name."""
+    gd.materialize_graph(warehouse, registered, OTHER_PEOPLE, Graph())
+    others = gd.graph_namespace(registered, OTHER_PEOPLE)
+    base = registered["data"]["namespace"]
+
+    for taken in (others, base, f"{base}__anything"):
+        with pytest.raises(ValueError, match="rule"):
+            gd.materialize_graph(
+                warehouse,
+                registered,
+                WS_PEOPLE,
+                demo_graph,
+                name=gd.GraphNamespace(WS_PEOPLE, taken),
+            )
+
+    assert gd.read_registry(warehouse, registered) == {}
+    tables = gd.read_namespace(warehouse, registered, others)
+    assert tables is not None and tables["people"] == []
+
+
+def test_a_chosen_name_in_upper_case_is_refused(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+    shouting = gd.GraphNamespace(OTHER_PEOPLE, "People_Acme")
+
+    with pytest.raises(ValueError, match="lower-case"):
+        gd.materialize_graph(
+            warehouse, registered, OTHER_PEOPLE, Graph(), name=shouting
+        )
+
+
+def test_a_chosen_name_that_already_holds_tables_is_refused(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    """Tables no registry entry explains are someone's: never written over."""
+    tables = gd.export.build_rows(demo_graph, registered)
+    gd.export.publish(warehouse, gd._for_namespace(registered, "people_acme"), tables)
+    before = gd.dataset_version(warehouse, registered, "people_acme")
+
+    with pytest.raises(gd.NamespaceTakenError, match="already holds tables"):
+        gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+    with pytest.raises(gd.NamespaceTakenError, match="already holds tables"):
+        gd.rename_graph_namespace(warehouse, registered, ACME)
+
+    assert gd.dataset_version(warehouse, registered, "people_acme") == before
+    assert gd.read_registry(warehouse, registered) == {}
+
+
+def test_the_rule_never_writes_into_a_namespace_another_graph_holds(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    """An entry recorded before names were checked, giving OTHER's default name
+    to WS_PEOPLE: OTHER's default-rule writer must not write over it."""
+    others = gd.graph_namespace(registered, OTHER_PEOPLE)
+    spec = gd._registry_spec(REGISTRY)
+    ds.ensure_dataset(warehouse, spec)
+    warehouse.write(
+        spec.name,
+        [
+            {
+                "graph": WS_PEOPLE,
+                "namespace": others,
+                "label": None,
+                "description": None,
+                "previous": None,
+            }
+        ],
+        namespace=REGISTRY,
+        mode="upsert",
+    )
+
+    with pytest.raises(gd.NamespaceTakenError, match=WS_PEOPLE):
+        gd.materialize_graph(warehouse, registered, OTHER_PEOPLE, Graph())
+
+
+def test_a_live_default_dataset_is_not_dropped_without_force(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    live = gd.materialize_graph(warehouse, registered, OTHER_PEOPLE, demo_graph)
+
+    with pytest.raises(ValueError, match="force"):
+        gd.drop_namespace(warehouse, registered, live["namespace"])
+    assert gd.read_namespace(warehouse, registered, live["namespace"]) is not None
+
+    assert gd.drop_namespace(warehouse, registered, live["namespace"], force=True)
+    assert warehouse.list(namespace=live["namespace"]) == []
+
+
+def test_the_whole_directory_is_not_dropped_without_force(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    base = registered["data"]["namespace"]
+    gd.export.publish(
+        warehouse, registered, gd.export.build_rows(demo_graph, registered)
+    )
+
+    with pytest.raises(ValueError, match="force"):
+        gd.drop_namespace(warehouse, registered, base)
+    assert gd.drop_namespace(warehouse, registered, base, force=True)
+
+
+def test_without_a_registry_nothing_is_dropped_without_force(
+    warehouse: DatasetService, config: dict[str, Any], demo_graph: Graph
+) -> None:
+    written = gd.materialize_graph(warehouse, config, WS_PEOPLE, demo_graph)
+
+    with pytest.raises(ValueError, match="force"):
+        gd.drop_namespace(warehouse, config, written["namespace"])
+
+
+def test_an_earlier_chosen_name_may_be_dropped(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph, name=ACME)
+    moved = gd.GraphNamespace(WS_PEOPLE, "people_acme_corp")
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph, name=moved)
+
+    assert gd.drop_namespace(warehouse, registered, "people_acme")
+    assert warehouse.list(namespace="people_acme") == []
+
+
+def test_a_write_to_the_source_during_the_copy_aborts_the_switch(
+    warehouse: DatasetService,
+    registered: dict[str, Any],
+    demo_graph: Graph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sync that lands while the rows are copied would be lost by the switch."""
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+    copy = gd.copy_namespace
+
+    def copy_then_sync(*args: Any, **kwargs: Any) -> Any:
+        copied = copy(*args, **kwargs)
+        gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph())
+        return copied
+
+    monkeypatch.setattr(gd, "copy_namespace", copy_then_sync)
+
+    with pytest.raises(gd.NamespaceChangedError, match="during the copy"):
+        gd.rename_graph_namespace(warehouse, registered, ACME)
+
+    assert gd.read_registry(warehouse, registered) == {}
+    # The partial copy is gone, so the next run can make it again.
+    assert warehouse.list(namespace="people_acme") == []
+
+
+def test_a_rename_runs_again_after_a_failed_copy(
+    warehouse: DatasetService,
+    registered: dict[str, Any],
+    demo_graph: Graph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+    publish = gd.export.publish
+
+    def lossy(service: Any, config: dict[str, Any], tables: Any) -> None:
+        publish(service, config, {**tables, "people": tables["people"][:1]})
+
+    monkeypatch.setattr(gd.export, "publish", lossy)
+    with pytest.raises(gd.NamespaceCopyError):
+        gd.rename_graph_namespace(warehouse, registered, ACME)
+    monkeypatch.undo()
+
+    renamed = gd.rename_graph_namespace(warehouse, registered, ACME)
+
+    assert renamed["rows"]["people"] == old["people"]
+    assert gd.read_registry(warehouse, registered)[WS_PEOPLE] == ACME
+
+
 def test_a_linkedin_url_only_a_later_source_states_is_kept(
     config: dict[str, Any],
 ) -> None:

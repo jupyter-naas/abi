@@ -345,6 +345,29 @@ def test_the_command_line_can_write_another_namespace(tmp_path) -> None:
     assert service.namespace_version(CONFIG["data"]["namespace"]) is None
 
 
-def test_the_command_line_refuses_a_namespace_that_is_no_identifier(tmp_path) -> None:
-    with pytest.raises(SystemExit):
-        export.main(["--catalog", "sqlite:x", "--namespace", "people all"])
+@pytest.mark.parametrize(
+    ("namespace", "message"),
+    [
+        ("people all", "lower-case SQL identifier"),
+        ("People_All", "lower-case SQL identifier"),
+        # The rule's space: another graph's dataset.
+        (f"{CONFIG['data']['namespace']}__ws_other_people", "rule"),
+    ],
+)
+def test_the_command_line_refuses_a_namespace_it_may_not_write(
+    tmp_path, capsys, namespace: str, message: str
+) -> None:
+    catalog = f"sqlite:{tmp_path / 'datasets.sqlite'}"
+    with pytest.raises(SystemExit) as stopped:
+        export.main(
+            [
+                "--catalog",
+                catalog,
+                "--data-path",
+                str(tmp_path / "data"),
+                "--namespace",
+                namespace,
+            ]
+        )
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err

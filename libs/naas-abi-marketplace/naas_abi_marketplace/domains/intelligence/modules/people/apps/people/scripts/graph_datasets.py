@@ -49,10 +49,12 @@ SYNC_COMMAND = (
 )
 
 
-IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
-# The registry's one table, in ``data.registry_namespace``.
+# A chosen name: lower case, as the dataset adapter folds names.
+CHOSEN_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+# The registry's one table, in ``data.registry_namespace``. ``previous`` holds
+# the graph's earlier chosen names (space separated): what may be dropped.
 REGISTRY_TABLE = "graph_namespaces"
-REGISTRY_COLUMNS = ("graph", "namespace", "label", "description")
+REGISTRY_COLUMNS = ("graph", "namespace", "label", "description", "previous")
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,10 @@ class NamespaceCopyError(RuntimeError):
     """A copied dataset does not hold the rows of the one it was copied from."""
 
 
+class NamespaceChangedError(NamespaceCopyError):
+    """The dataset being renamed was written while it was copied: run it again."""
+
+
 def registry_namespace(config: dict[str, Any]) -> str | None:
     """Where the instance records its graphs' namespaces; None if it keeps no registry."""
     return config["data"].get("registry_namespace") or None
@@ -93,23 +99,32 @@ def _registry_spec(namespace: str) -> DatasetSpec:
     )
 
 
+def _registry_rows(
+    service: DatasetService, config: dict[str, Any]
+) -> list[dict[str, Any]]:
+    namespace = registry_namespace(config)
+    if namespace is None:
+        return []
+    try:
+        return ds.query(
+            service,
+            f"SELECT * FROM {REGISTRY_TABLE}",
+            namespace=namespace,
+            table=REGISTRY_TABLE,
+        )
+    except ds.DatasetsMissingError:
+        return []
+
+
 def read_registry(
     service: DatasetService, config: dict[str, Any]
 ) -> dict[str, GraphNamespace]:
     """Graph IRI -> its entry. Empty when the instance keeps no registry or
     nothing was recorded yet; the service is not asked in the first case."""
-    namespace = registry_namespace(config)
-    if namespace is None:
-        return {}
-    try:
-        rows = ds.query(
-            service,
-            f"SELECT {', '.join(REGISTRY_COLUMNS)} FROM {REGISTRY_TABLE}",
-            namespace=namespace,
-            table=REGISTRY_TABLE,
-        )
-    except ds.DatasetsMissingError:
-        return {}
+    return _entries(_registry_rows(service, config))
+
+
+def _entries(rows: list[dict[str, Any]]) -> dict[str, GraphNamespace]:
     return {
         str(row["graph"]): GraphNamespace(
             graph=str(row["graph"]),
@@ -122,13 +137,33 @@ def read_registry(
     }
 
 
-def _check_name(config: dict[str, Any], entry: GraphNamespace) -> None:
-    if not IDENTIFIER.match(entry.namespace):
+def check_chosen_name(config: dict[str, Any], namespace: str) -> None:
+    """Refuse a name no graph (or export) may choose: not a lower-case SQL
+    identifier, the registry, ``data.namespace`` or a name in the rule's space
+    (``<data.namespace>__*``, every unregistered graph's dataset)."""
+    if not CHOSEN_NAME.match(namespace):
         raise ValueError(
-            f"A dataset namespace must be a SQL identifier: {entry.namespace!r}"
+            "A chosen dataset namespace must be a lower-case SQL identifier "
+            f"(a-z, then a-z, 0-9 or _): {namespace!r}"
         )
-    if entry.namespace == registry_namespace(config):
-        raise ValueError(f"{entry.namespace!r} is the registry, not a graph's dataset")
+    if namespace == registry_namespace(config):
+        raise ValueError(f"{namespace!r} is the registry, not a graph's dataset")
+    base = config["data"]["namespace"]
+    if namespace == base or namespace.startswith(f"{base}__"):
+        raise ValueError(
+            f"{namespace!r} is in the rule's space ({base}, {base}__<graph>): "
+            "the dataset of a graph that chose no name"
+        )
+
+
+def _check_name(config: dict[str, Any], entry: GraphNamespace) -> None:
+    check_chosen_name(config, entry.namespace)
+
+
+def _has_tables(service: DatasetService, namespace: str) -> bool:
+    return any(
+        info.namespace == namespace for info in service.list(namespace=namespace)
+    )
 
 
 def _holder(registry: dict[str, GraphNamespace], namespace: str) -> str | None:
@@ -147,6 +182,24 @@ def _refuse_taken(registry: dict[str, GraphNamespace], entry: GraphNamespace) ->
         )
 
 
+def _refuse_target(
+    service: DatasetService,
+    registry: dict[str, GraphNamespace],
+    entry: GraphNamespace,
+) -> None:
+    """Refuse a name another graph holds, or one holding tables the registry
+    does not give this graph: they are someone else's."""
+    _refuse_taken(registry, entry)
+    if _holder(registry, entry.namespace) is None and _has_tables(
+        service, entry.namespace
+    ):
+        raise NamespaceTakenError(
+            f"{entry.namespace} already holds tables that are not {entry.graph}'s "
+            "dataset; drop them first (drop_namespace(..., force=True)) if they "
+            "are a copy that failed"
+        )
+
+
 def record_namespace(
     service: DatasetService, config: dict[str, Any], entry: GraphNamespace
 ) -> GraphNamespace | None:
@@ -158,11 +211,17 @@ def record_namespace(
             "A chosen dataset name needs a registry: set data.registry_namespace"
         )
     _check_name(config, entry)
-    registry = read_registry(service, config)
+    raw = _registry_rows(service, config)
+    rows = {str(row.get("graph")): row for row in raw}
+    registry = _entries(raw)
     _refuse_taken(registry, entry)
     previous = registry.get(entry.graph)
     if previous == entry:
         return previous
+    earlier = str((rows.get(entry.graph) or {}).get("previous") or "").split()
+    if previous is not None:
+        earlier.append(previous.namespace)
+    earlier = [name for name in dict.fromkeys(earlier) if name != entry.namespace]
     spec = _registry_spec(namespace)
     ds.ensure_dataset(service, spec)
     service.write(
@@ -173,6 +232,7 @@ def record_namespace(
                 "namespace": entry.namespace,
                 "label": entry.label,
                 "description": entry.description,
+                "previous": " ".join(earlier) or None,
             }
         ],
         namespace=namespace,
@@ -228,6 +288,11 @@ def materialize_graph(
     registry = read_registry(service, config)
     if name is None:
         namespace = graph_namespace(config, iri, registry)
+        holder = _holder(registry, namespace)
+        if holder is not None and holder != iri:
+            raise NamespaceTakenError(
+                f"{namespace} is the dataset of {holder}: not written for {iri}"
+            )
     else:
         if name.graph != iri:
             raise ValueError(
@@ -238,7 +303,7 @@ def materialize_graph(
                 "A chosen dataset name needs a registry: set data.registry_namespace"
             )
         _check_name(config, name)
-        _refuse_taken(registry, name)
+        _refuse_target(service, registry, name)
         namespace = name.namespace
     tables = export.build_rows(graph, config)
     export.publish(service, _for_namespace(config, namespace), tables)
@@ -274,17 +339,25 @@ def copy_namespace(
     service: DatasetService, config: dict[str, Any], source: str, target: str
 ) -> dict[str, int]:
     """Write every table of *source* into *target*, then check *target* holds
-    as many rows of each; return those counts. Nothing is recorded or dropped.
+    as many rows of each; return those counts. Nothing is recorded.
 
-    Raises ``DatasetsMissingError`` if *source* was never written and
-    ``NamespaceCopyError`` if a table came out with another row count.
+    *target* must hold no tables. Raises ``DatasetsMissingError`` if *source*
+    was never written and ``NamespaceCopyError`` if a table came out with
+    another row count; the tables written to *target* are then dropped, so the
+    copy can be made again.
     """
+    if _has_tables(service, target):
+        raise NamespaceTakenError(f"{target} already holds tables: not copied over")
     tables = read_namespace(service, config, source)
     if tables is None:
         raise ds.DatasetsMissingError(
             config["data"]["tables"]["people"], source, command=SYNC_COMMAND
         )
-    export.publish(service, _for_namespace(config, target), tables)
+    try:
+        export.publish(service, _for_namespace(config, target), tables)
+    except Exception:
+        _drop_tables(service, config, target)
+        raise
     copied = read_namespace(service, config, target) or {}
     wrong = {
         logical: (len(rows), len(copied.get(logical) or []))
@@ -296,6 +369,7 @@ def copy_namespace(
             f"{logical}: {expected} rows, {found} copied"
             for logical, (expected, found) in sorted(wrong.items())
         )
+        _drop_tables(service, config, target)
         raise NamespaceCopyError(f"{source} -> {target}: {detail}")
     return {logical: len(rows) for logical, rows in tables.items()}
 
@@ -313,14 +387,27 @@ def rename_graph_namespace(
     Copies the current dataset, checks the row counts, then switches the
     registry entry, so readers move only to a complete copy. The old dataset
     stays unless *drop_previous*. A graph already under that name only has its
-    label and description recorded: running it again is safe.
+    label and description recorded: running it again is safe, and so is
+    running it again after a failed copy (its partial copy is dropped).
+
+    **A rename must not overlap a sync of the same graph.** A sync that read
+    the old entry writes the old namespace: if that lands during the copy, the
+    copy is stale, so the source's snapshot version is compared before the copy
+    and before the switch and ``NamespaceChangedError`` is raised (nothing
+    switched, the copy dropped; run it again). A sync landing after the switch
+    still writes the old namespace, and *drop_previous* can drop it under a
+    sync or a reader still on it: stop the graph's syncs while renaming, and
+    drop the old dataset on a later run.
     """
     if registry_namespace(config) is None:
         raise ValueError("Renaming needs a registry: set data.registry_namespace")
     _check_name(config, entry)
     registry = read_registry(service, config)
-    _refuse_taken(registry, entry)
     current = graph_namespace(config, entry.graph, registry)
+    if current != entry.namespace:
+        _refuse_target(service, registry, entry)
+    else:
+        _refuse_taken(registry, entry)
     result: dict[str, Any] = {
         "graph": entry.graph,
         "from": current,
@@ -329,26 +416,67 @@ def rename_graph_namespace(
         "dropped": [],
     }
     if current != entry.namespace:
+        before = dataset_version(service, config, current)
         result["rows"] = copy_namespace(service, config, current, entry.namespace)
+        if dataset_version(service, config, current) != before:
+            _drop_tables(service, config, entry.namespace)
+            raise NamespaceChangedError(
+                f"{current} was written during the copy to {entry.namespace} "
+                "(a sync?): nothing switched, run the rename again"
+            )
     record_namespace(service, config, entry)
     if drop_previous and current != entry.namespace:
         result["dropped"] = drop_namespace(service, config, current)
     return result
 
 
+def _previous_names(service: DatasetService, config: dict[str, Any]) -> set[str]:
+    """The namespaces graphs held before their current registry entry: their
+    default-rule name and their earlier chosen names."""
+    names: set[str] = set()
+    for row in _registry_rows(service, config):
+        graph, current = str(row.get("graph") or ""), str(row.get("namespace") or "")
+        if not graph:
+            continue
+        names.add(graph_namespace(config, graph))
+        names.update(str(row.get("previous") or "").split())
+        names.discard(current)
+    return names
+
+
 def drop_namespace(
-    service: DatasetService, config: dict[str, Any], namespace: str
+    service: DatasetService,
+    config: dict[str, Any],
+    namespace: str,
+    *,
+    force: bool = False,
 ) -> list[str]:
     """Drop the app's tables in *namespace*; return the ones dropped.
 
-    Refused while the registry points a graph at it, and for the registry
-    itself. Tables of other names are left alone.
+    Never the registry, nor a namespace the registry gives a graph. Without
+    *force*, only a graph's previous dataset (its default-rule name or an
+    earlier chosen name, its entry now pointing elsewhere): anything else, a
+    live default-named dataset, ``data.namespace``, or anything at all when
+    there is no registry, needs *force*. Tables of other names are left alone.
+    Dropping under a sync or a reader still on the old name loses their write
+    or read: drop after the graph's syncs moved to the new name.
     """
     if namespace == registry_namespace(config):
         raise ValueError(f"{namespace} is the registry, not a graph's dataset")
     holder = _holder(read_registry(service, config), namespace)
     if holder is not None:
         raise ValueError(f"{namespace} is still the dataset of {holder}")
+    if not force and namespace not in _previous_names(service, config):
+        raise ValueError(
+            f"{namespace} is no graph's previous dataset: it may be live "
+            "(a default-named graph, data.namespace); pass force=True to drop it"
+        )
+    return _drop_tables(service, config, namespace)
+
+
+def _drop_tables(
+    service: DatasetService, config: dict[str, Any], namespace: str
+) -> list[str]:
     ours = set(config["data"]["tables"].values())
     dropped = []
     for info in service.list(namespace=namespace):

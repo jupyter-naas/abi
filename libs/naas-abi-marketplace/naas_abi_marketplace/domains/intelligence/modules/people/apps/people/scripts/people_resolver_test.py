@@ -355,3 +355,43 @@ def test_the_refresher_reads_the_chosen_names_too(
 
     assert pr.refresh_workspace_datasets(_registered_config()) == 2
     assert loaded == ["people_acme", "people_x__ws_b_people"]
+
+
+def test_a_moved_registry_is_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rename switches an entry: the next request reads the new name."""
+
+    async def readable(_user: str, _ws: str) -> frozenset[str]:
+        return frozenset({ACME_PEOPLE})
+
+    loaded: list[str] = []
+    registry_version = {"n": 1}
+    entries = {
+        1: ACME,
+        2: pr.graph_datasets.GraphNamespace(ACME_PEOPLE, "people_acme_corp"),
+    }
+
+    def version(_service: Any, _config: dict[str, Any], namespace: str) -> int:
+        return registry_version["n"] if namespace == "registry" else 1
+
+    def read_namespace(_service: Any, _config: dict[str, Any], namespace: str) -> Any:
+        loaded.append(namespace)
+        return {"people": []}
+
+    monkeypatch.setattr(pr, "workspace_readable_iris", readable)
+    monkeypatch.setattr(pr, "_dataset_service", lambda: object())
+    monkeypatch.setattr(pr.graph_datasets, "dataset_version", version)
+    monkeypatch.setattr(pr.graph_datasets, "read_namespace", read_namespace)
+    monkeypatch.setattr(
+        pr.graph_datasets,
+        "read_registry",
+        lambda *_a: {ACME_PEOPLE: entries[registry_version["n"]]},
+    )
+    for cache in (pr._dataset_cache, pr._namespace_cache, pr._registry_cache):
+        cache.clear()
+
+    config = _registered_config()
+    asyncio.run(pr.resolve_people_store(config, workspace_id="ws-acme", user_id="u"))
+    registry_version["n"] = 2
+    asyncio.run(pr.resolve_people_store(config, workspace_id="ws-acme", user_id="u"))
+
+    assert loaded == ["people_acme", "people_acme_corp"]
