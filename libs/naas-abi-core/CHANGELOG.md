@@ -20,7 +20,9 @@
   work goes on, and the clients wait 120 s for these two calls; `give_back`
   returns the session `starting` when its agent is not up by then. A
   terminal tab checks the caller's use of the feature, as a prompt does. Work
-  runs count a taken-over session as busy. **Clients and the serving engine
+  runs count a taken-over session as busy. The Claude Code and OpenCode
+  example programs have their TUI (checked live on OpenShell); Claude Code's
+  merges its first-run answers into `~/.claude.json` first. **Clients and the serving engine
   must know the new event kinds and the state `taken_over`: update the
   clients first, or with the engine.**
 - **agent_session**: `AgentTransport.open(spec, terminal=)` and

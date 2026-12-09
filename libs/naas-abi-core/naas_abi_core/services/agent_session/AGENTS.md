@@ -498,6 +498,24 @@ credentials as the agent gets them. A program without `terminal` cannot be
 taken over (`TAKEOVER_UNSUPPORTED`); `ProfileView.terminal` says whether a
 profile's program has one. Check the flags live for each CLI version.
 
+The example programs (`EngineConfiguration_AgentSessionService.py`) have
+their TUI, checked live on OpenShell:
+
+- **Claude Code**: `/bin/sh -c 'node -e "$CLAUDE_TUI_SEED" && exec
+  /usr/local/bin/claude --resume "$1" --permission-mode default' claude-tui
+  {session_id}`. Its first run asks questions that only `~/.claude.json`
+  answers, so the seed (`CLAUDE_TUI_SEED` in `terminal_env`, no secret)
+  merges them in first: onboarding done, a theme, the session folder
+  trusted, and the API key approved (its last 20 characters: in a sandbox,
+  the placeholder's). The session id goes to the shell as `$1`, never into
+  the script. Without `--permission-mode default` the TUI starts in `auto`.
+- **OpenCode**: `/usr/local/bin/opencode --session {session_id}`, with the
+  program's configuration (`OPENCODE_CONFIG_CONTENT`); no first-run
+  question.
+
+Each transport gives a TUI `TERM=xterm-256color` unless the program sets
+one.
+
 **Take over** (`take_over(session, cancel_turn)`, IAM `TakeOver`):
 
 1. From `idle`, `stopped` or `waiting`, or `running` with `cancel_turn`

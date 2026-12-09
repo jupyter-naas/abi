@@ -317,6 +317,25 @@ class AgentProfileConfiguration(BaseModel):
 
 # Example programs (``AGENTS.md``, "Programs"): ABI's agent image puts the real
 # binaries at /usr/local/bin. Set ``image`` to that image, pinned by digest.
+# What the Claude Code TUI asks at its first run, answered in ``~/.claude.json``
+# (merged, so the TUI's own keys stay): onboarding done, a theme, the session
+# folder trusted, and the API key approved (its last 20 characters: in a
+# sandbox, the placeholder's). No secret value.
+CLAUDE_TUI_SEED = (
+    'const fs=require("fs"),p=process.env.HOME+"/.claude.json";'
+    'const j=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};'
+    'j.hasCompletedOnboarding=true;j.theme=j.theme||"dark";'
+    "j.lastOnboardingVersion=j.lastOnboardingVersion||j.firstStartVersion||"
+    '"0.0.0";'
+    "const d=process.cwd();j.projects=j.projects||{};"
+    "j.projects[d]=Object.assign(j.projects[d]||{},"
+    "{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true});"
+    'const k=process.env.ANTHROPIC_API_KEY||"";'
+    "if(k){const r=j.customApiKeyResponses||{approved:[],rejected:[]};"
+    "const s=k.slice(-20);if(!r.approved.includes(s))r.approved.push(s);"
+    "j.customApiKeyResponses=r;}"
+    "fs.writeFileSync(p,JSON.stringify(j,null,2));"
+)
 CLAUDE_CODE: dict[str, Any] = {
     "id": "claude-code",
     "name": "Claude Code",
@@ -340,6 +359,21 @@ CLAUDE_CODE: dict[str, Any] = {
         {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "abi-claude-code"}
     ],
     "allowed_env": ["BASH_DEFAULT_TIMEOUT_MS"],
+    # The TUI of a takeover (checked live with claude-code 2.1.333). Its first
+    # run asks questions that only ``~/.claude.json`` answers: the seed merges
+    # them in first, then the TUI resumes the session ($1, never in the script
+    # text) in mode ``default`` (without the flag it starts in ``auto``).
+    "terminal": [
+        "/bin/sh",
+        "-c",
+        (
+            'node -e "$CLAUDE_TUI_SEED" && exec /usr/local/bin/claude --resume "$1" '
+            "--permission-mode default"
+        ),
+        "claude-tui",
+        "{session_id}",
+    ],
+    "terminal_env": {"CLAUDE_TUI_SEED": CLAUDE_TUI_SEED, "COLORTERM": "truecolor"},
 }
 OPENCODE: dict[str, Any] = {
     "id": "opencode",
