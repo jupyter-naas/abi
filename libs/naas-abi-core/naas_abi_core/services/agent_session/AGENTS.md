@@ -709,8 +709,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | write | `UseProfile`: `profile` (no subject: `start` checks it) |
 | admin | `CreateProfile` (creates, `create_profile`), `UpdateProfile` (`update_profile`), `DeleteProfile` (`delete_profile`): `profile` |
 | list | `ListLogins`: each of the caller's logins (`list_logins`) |
-| read | `GetLogin` (`get_login`, `refresh_login_usage`): `login` |
-| write | `CreateLogin`: `login/<the call's principal>/-` (creates; in process only); `UpdateLogin` (`rename_login`, `set_login_order`; a token replaced in process); `DeleteLogin` (`remove_login`): `login` |
+| read | `GetLogin` (`get_login`): `login` |
+| write | `CreateLogin`: `login/<the call's principal>/-` (creates; in process only); `UpdateLogin` (`rename_login`, `set_login_order`, `refresh_login_usage`: it writes the reading; a token replaced in process); `DeleteLogin` (`remove_login`): `login` |
 
 - `session/<owner principal id>/<session id>` is **personal** and placed in
   the container of the start call; a role reaches it only through its owner.

@@ -241,7 +241,6 @@ CATALOG = ActionCatalog(
             "read",
             (LOGIN,),
             "get_login",
-            "refresh_login_usage",
             description="Read one of one's logins and its usage (never its token).",
         ),
         _action(
@@ -257,7 +256,11 @@ CATALOG = ActionCatalog(
             (LOGIN,),
             "rename_login",
             "set_login_order",
-            description="Rename a login, replace its token (in process only), set the order.",
+            "refresh_login_usage",
+            description=(
+                "Rename a login, replace its token (in process only), set the order, "
+                "read its usage again (a write of the reading)."
+            ),
         ),
         _action(
             "DeleteLogin",

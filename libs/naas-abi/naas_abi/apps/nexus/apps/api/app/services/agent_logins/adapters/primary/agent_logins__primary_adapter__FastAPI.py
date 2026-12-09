@@ -374,7 +374,7 @@ async def set_order(
 @router.post(
     "/{login_id}/usage",
     response_model=LoginOut,
-    dependencies=[declares("agent_session:GetLogin")],
+    dependencies=[declares("agent_session:UpdateLogin")],
 )
 async def refresh_usage(
     login_id: str,

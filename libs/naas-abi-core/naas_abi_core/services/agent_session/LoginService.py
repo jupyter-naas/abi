@@ -421,7 +421,7 @@ class LoginService(Logins):
         """Read the login's usage again: at most one vendor call a minute for
         each login (else the stored reading, with its age). HTTP 401 or 403
         makes it ``rejected``; no answer keeps the last reading."""
-        login = self._check("GetLogin", login_id)
+        login = self._check("UpdateLogin", login_id)
         key_id = self._key_id()
         now = self.clock.now()
         if login.state == LoginState.UNREADABLE or login.key_id != key_id:

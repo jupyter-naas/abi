@@ -243,12 +243,12 @@ A person's own Claude subscription, for their agent sessions: a token that the p
 
 | Route | Action (`agent_session:`) | Answer |
 |---|---|---|
-| `GET /api/agent-logins?refresh=` | `ListLogins` | `{logins, orders, kinds, acknowledgement: {version, text}}`; `refresh=true` reads each login's usage again first (once a minute at most for each) |
+| `GET /api/agent-logins?refresh=` | `ListLogins` (and `UpdateLogin` on each login for `refresh=true`) | `{logins, orders, kinds, acknowledgement: {version, text}}`; `refresh=true` reads each login's usage again first (once a minute at most for each) |
 | `POST /api/agent-logins` (`kind`, `name`, `token`, `acknowledged`) | `CreateLogin` | 201, the login. 422 `TOKEN_REJECTED` (nothing stored), 503 `TOKEN_CHECK_FAILED` ("try again"), 422 `INVALID_LOGIN`, 422 `ACKNOWLEDGEMENT_REQUIRED`, 409 for a name taken or 20 logins |
 | `PATCH /api/agent-logins/{id}` (`name?`, `token?`) | `UpdateLogin` | the login: renamed, and/or its token checked and sealed again |
 | `DELETE /api/agent-logins/{id}` | `DeleteLogin` | 204: the login and its sealed token are deleted |
 | `PUT /api/agent-logins/order` (`kind`, `entries`) | `UpdateLogin` | `{kind, entries}`: each own login of the kind once, `organisation` at most once |
-| `POST /api/agent-logins/{id}/usage` | `GetLogin` | the login, its usage read again (once a minute at most) |
+| `POST /api/agent-logins/{id}/usage` | `UpdateLogin` (it writes the reading) | the login, its usage read again (once a minute at most) |
 
 - **Never the token.** No answer holds it (a login's metadata only). The routes parse their own bodies (at most 64 KiB) and a refused body is a 422 that names fields, never values (FastAPI's own 422 repeats the input). The activity log records no body of these routes (`HttpActivityLogMiddleware.DEFAULT_SKIP_BODY_PATH_PREFIXES`), and no route logs one. The token never goes in a URL.
 - **Who.** The owner is the signed-in user, never a request field (a body with another field is a 422). A session only (`credentials.SESSION_ONLY_PREFIXES`: an API key reaches no route). A login of another user is a 404 on every route, for the platform admin too.
