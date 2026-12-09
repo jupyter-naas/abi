@@ -266,6 +266,27 @@ describe('live updates', () => {
     expect(api.schedules.mock.calls.length).toBeGreaterThan(reads);
   });
 
+  it("reads the list again when a project's or the workspace's documents changed as a whole", async () => {
+    const { api, state } = fakeApi([fakeSchedule(1, { title: 'Old' }), fakeSchedule(2)], VIEWER_PROJECT);
+    await render(api);
+    const reads = api.schedules.mock.calls.length;
+
+    state.schedules = [fakeSchedule(1, { title: 'New', next_run: '2026-12-09T09:00:00Z', version: 2 }), fakeSchedule(2)];
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 1, documents: [], all: true });
+    });
+    await wait(() => expect(row(1).textContent).toContain('New'));
+    expect(api.schedules.mock.calls.length).toBe(reads + 1);
+
+    state.schedules = [fakeSchedule(1, { title: 'New', version: 2 }), fakeSchedule(2, { title: 'Renamed', version: 2 })];
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: null, documents: [], all: true });
+    });
+    await wait(() => expect(row(2).textContent).toContain('Renamed'));
+    expect(api.schedules.mock.calls.length).toBe(reads + 2);
+    expect(api.schedule).not.toHaveBeenCalled();
+  });
+
   it('shows a new run of a schedule, and reads its task again when the task changes', async () => {
     const { api, state } = fakeApi([fakeSchedule(1)], VIEWER_PROJECT);
     await render(api);
@@ -409,6 +430,46 @@ describe('the form', () => {
     expect(($('work-schedule-stage') as HTMLSelectElement).value).toBe(column);
     await mounted!.select($('work-schedule-project'), '2');
     expect(($('work-schedule-stage') as HTMLSelectElement).value).toBe('');
+  });
+
+  it("shows a move's workflow and start column as the move makes them, and sends those the person chooses", async () => {
+    const stored = fakeSchedule(1, { project_id: 1, workflow_id: 1, stage: 'review', allowed: ADMIN_SCHEDULE, version: 3 });
+    const { api } = fakeApi([stored], ADMIN_PROJECT);
+    api.updateSchedule.mockImplementation(async () => ({ ...stored, project_id: 2, version: 4 }));
+    await render(api);
+    await mounted!.click($('work-schedule-edit', row(1)));
+    await mounted!.flush();
+    const workflow = () => ($('work-schedule-workflow') as HTMLSelectElement).value;
+    const stage = () => ($('work-schedule-stage') as HTMLSelectElement).value;
+    expect([workflow(), stage()]).toEqual(['1', 'review']);
+
+    // Another project: its own workflow, from its first column.
+    await mounted!.select($('work-schedule-project'), '2');
+    expect([workflow(), stage()]).toEqual(['', '']);
+    // Back in its project: the schedule's again.
+    await mounted!.select($('work-schedule-project'), '1');
+    expect([workflow(), stage()]).toEqual(['1', 'review']);
+
+    // The move, with the workflow and the column chosen again: they go with it.
+    await mounted!.select($('work-schedule-project'), '2');
+    await mounted!.select($('work-schedule-workflow'), '1');
+    await mounted!.select($('work-schedule-stage'), 'review');
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.updateSchedule).toHaveBeenCalled());
+    expect(api.updateSchedule).toHaveBeenCalledWith(1, { project_id: 2, workflow_id: 1, stage: 'review', version: 3 });
+  });
+
+  it("sends a move without a workflow or a column when the person keeps the project's", async () => {
+    const stored = fakeSchedule(1, { project_id: 1, workflow_id: 1, stage: 'review', allowed: ADMIN_SCHEDULE, version: 3 });
+    const { api } = fakeApi([stored], ADMIN_PROJECT);
+    api.updateSchedule.mockImplementation(async () => ({ ...stored, project_id: 2, stage: null, version: 4 }));
+    await render(api);
+    await mounted!.click($('work-schedule-edit', row(1)));
+    await mounted!.flush();
+    await mounted!.select($('work-schedule-project'), '2');
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.updateSchedule).toHaveBeenCalled());
+    expect(api.updateSchedule).toHaveBeenCalledWith(1, { project_id: 2, clear: ['workflow_id', 'stage'], version: 3 });
   });
 
   it("shows a preview's 422 on its field, and no due times for a 403", async () => {

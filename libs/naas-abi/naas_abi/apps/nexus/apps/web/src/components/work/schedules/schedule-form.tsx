@@ -308,9 +308,19 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
               value={draft.projectId === null ? '' : String(draft.projectId)}
               onChange={(event) => {
                 const value = Number(event.target.value);
-                set('projectId', Number.isInteger(value) && value > 0 ? value : null);
-                // On the project's workflow, another project can have other columns.
-                if (draft.workflowId === '') set('stage', '');
+                const chosen = Number.isInteger(value) && value > 0 ? value : null;
+                set('projectId', chosen);
+                if (base !== null) {
+                  // A move follows the project's workflow from its first column, unless the person chooses
+                  // others: the form shows that. Back in its own project, the schedule's are shown again.
+                  const own = draftOf(base);
+                  const back = chosen === base.project_id;
+                  set('workflowId', back ? own.workflowId : '');
+                  set('stage', back ? own.stage : '');
+                } else if (draft.workflowId === '') {
+                  // On the project's workflow, another project can have other columns.
+                  set('stage', '');
+                }
               }}
               data-testid="work-schedule-project"
             >

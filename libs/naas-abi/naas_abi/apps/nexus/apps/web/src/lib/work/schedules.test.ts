@@ -119,6 +119,24 @@ describe('the form', () => {
     });
   });
 
+  it('on a move, sends the workflow and the column the draft keeps: else the project\'s first column is taken', () => {
+    const schedule = fakeSchedule(4, { workflow_id: 2, stage: 'review', version: 7 });
+    expect(changesOf(schedule, { ...draftOf(schedule), projectId: 9 })).toEqual({
+      project_id: 9,
+      workflow_id: 2,
+      stage: 'review',
+      version: 7,
+    });
+    // A new workflow: the column goes too, also when it has the stored id.
+    expect(changesOf(schedule, { ...draftOf(schedule), workflowId: '5' })).toEqual({
+      workflow_id: 5,
+      stage: 'review',
+      version: 7,
+    });
+    // In its own project, on its own workflow: nothing.
+    expect(changesOf(schedule, draftOf(schedule))).toBeNull();
+  });
+
   it('maps the field of a refusal to its input', () => {
     expect(draftFieldOf('cron')).toBe('cron');
     expect(draftFieldOf('timezone')).toBe('timezone');

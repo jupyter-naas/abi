@@ -183,7 +183,9 @@ function sameChoice(a: ScheduleChoice | null, b: ScheduleChoice | null): boolean
 /**
  * The fields of `draft` that differ from `schedule`, with `clear` for those emptied, and the
  * version read (a schedule changed since is refused with a 409). A new project is a move. Null
- * when nothing changed.
+ * when nothing changed. A move chooses the workflow again (the project's) and a new workflow its
+ * start column (the first), unless the same change names them: then the draft's workflow and
+ * column go also when they are the stored ones.
  */
 export function changesOf(schedule: Schedule, draft: ScheduleDraft): ScheduleChanges | null {
   const changes: ScheduleChanges = {};
@@ -195,14 +197,18 @@ export function changesOf(schedule: Schedule, draft: ScheduleDraft): ScheduleCha
   if (cron !== schedule.cron) changes.cron = cron;
   const timezone = draft.timezone.trim();
   if (timezone !== schedule.timezone) changes.timezone = timezone;
-  if (draft.projectId !== null && draft.projectId !== schedule.project_id) changes.project_id = draft.projectId;
+  const moved = draft.projectId !== null && draft.projectId !== schedule.project_id;
+  if (moved) changes.project_id = draft.projectId as number;
   const workflowId = idOf(draft.workflowId);
-  if (workflowId !== schedule.workflow_id) {
+  if (moved && workflowId !== null) changes.workflow_id = workflowId;
+  else if (workflowId !== schedule.workflow_id) {
     if (workflowId === null) clear.push('workflow_id');
     else changes.workflow_id = workflowId;
   }
+  const rechosen = moved || workflowId !== schedule.workflow_id;
   const stage = textOrNull(draft.stage);
-  if (stage !== schedule.stage) {
+  if (rechosen && stage !== null) changes.stage = stage;
+  else if (stage !== schedule.stage) {
     if (stage === null) clear.push('stage');
     else changes.stage = stage;
   }

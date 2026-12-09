@@ -176,7 +176,9 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
   );
 
   useWorkEvents((event) => {
-    if (event.type === 'sync') {
+    // A project's or the workspace's documents changed as a whole (`all`): no document is named, so the
+    // list is read again, as after a sync.
+    if (event.type === 'sync' || event.change.all) {
       reload();
       return;
     }
