@@ -17,6 +17,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LoginSealerAdapters
     SealingKeyInMemory,
     SealingKeySecretService,
     decode_key,
+    encode_key,
     key_id_of,
 )
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
@@ -28,6 +29,7 @@ from naas_abi_core.services.agent_session.tests.agent_session__login_sealer__gen
     GenericLoginSealerTest,
     fake_token,
 )
+from naas_abi_core.services.agent_session.tests.login_support import captured_logs
 from naas_abi_core.services.agent_session.tests.machine_support import as_user
 from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (
     DocumentSecondaryAdapterSQLite,
@@ -40,6 +42,9 @@ from naas_abi_core.services.iam.tests.authorization_contract import (
     wire,
 )
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness
+from naas_abi_core.services.secret.adaptors.secondary.dotenv_secret_secondaryadaptor import (
+    DotenvSecretSecondaryAdaptor,
+)
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.secret.SecretPorts import ISecretAdapter
 
@@ -251,6 +256,69 @@ def test_a_claim_with_no_key_after_the_lease_is_taken_over(claims):
     assert decode_key(secrets.values[SEALING_KEY_SECRET]) == key
     assert claims.get(KEY_CLAIMS, KEY_CLAIM_ID).data["by"] != "another"
     assert ticks.at == 0.0  # an old claim is not waited for
+
+
+def test_the_claim_records_the_key_id_never_the_key(claims):
+    secrets = MemorySecrets()
+    key = SealingKeySecretService(Secret([secrets]), claims).current(create=True)
+    assert key is not None
+    data = claims.get(KEY_CLAIMS, KEY_CLAIM_ID).data
+    assert data["key_id"] == key_id_of(key)
+    assert secrets.values[SEALING_KEY_SECRET] not in str(data)
+
+
+def test_a_process_that_reads_its_secrets_only_at_start_never_writes(tmp_path, claims):
+    """Two processes, each with its own dotenv adapter on one file (it reads
+    the file once, when it opens). A makes the key; past the lease, B does
+    not see it: the claim says the key is made, so B answers "not ready"
+    and never writes; a process that starts later reads A's key."""
+    env = tmp_path / ".env"
+    env.write_text("")
+    wall = [1000.0]
+    a = SealingKeySecretService(
+        Secret([DotenvSecretSecondaryAdaptor(str(env))]), claims, wall=lambda: wall[0]
+    )
+    b = SealingKeySecretService(
+        Secret([DotenvSecretSecondaryAdaptor(str(env))]),
+        claims,
+        wall=lambda: wall[0],
+        wait_seconds=0.2,
+    )
+    made = a.current(create=True)
+    assert made is not None
+    wall[0] += 200  # past the 120 s lease
+    with captured_logs() as lines, pytest.raises(LoginKeyNotReadyError):
+        b.current(create=True)
+    assert any(key_id_of(made) in line for line in lines)
+    assert all(encode_key(made) not in line for line in lines)
+    later = SealingKeySecretService(
+        Secret([DotenvSecretSecondaryAdaptor(str(env))]), claims
+    )
+    assert later.current(create=True) == made
+    assert a.current(create=True) == made
+
+
+def test_an_old_claim_with_a_key_id_is_never_taken_over(claims):
+    secrets = MemorySecrets()
+    claims.ensure_collection(CollectionSpec(name=KEY_CLAIMS, fields=()))
+    claims.put(
+        KEY_CLAIMS,
+        KEY_CLAIM_ID,
+        {"by": "another", "at": 1000.0, "key_id": "0123abcd"},
+        if_version=0,
+    )
+    ticks = Ticks()
+    source = SealingKeySecretService(
+        Secret([secrets]),
+        claims,
+        monotonic=ticks.now,
+        sleep=ticks.sleep,
+        wall=lambda: 5000.0,
+    )
+    with pytest.raises(LoginKeyNotReadyError):
+        source.current(create=True)
+    assert SEALING_KEY_SECRET not in secrets.values
+    assert claims.get(KEY_CLAIMS, KEY_CLAIM_ID).data["by"] == "another"
 
 
 def test_with_no_document_service_a_key_is_read_but_never_made():

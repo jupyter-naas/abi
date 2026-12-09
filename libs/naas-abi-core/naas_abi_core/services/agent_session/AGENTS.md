@@ -2147,16 +2147,34 @@ another login does not open. The key is one 32-byte key in the secret service,
 `agent_session_logins/sealing-key` (base64url), made at first use as the
 engine. A key is never written over. The secret service has no create-only
 write, so the first write is behind a claim: the create-only document
-`login_key_claims/sealing-key` in the sessions' namespace (who and when, no
-key). Only the process that makes the claim writes the key, then reads it
-back. Another process that finds no key and loses the claim waits for that
-key (`KEY_WAIT_SECONDS`, 10 s), then answers `LoginKeyNotReadyError`
-(`LOGIN_KEY_NOT_READY`, 503, "try again"), and never writes. A claim with no
-key after `KEY_CLAIM_LEASE_SECONDS` (120 s; its maker stopped) is taken over
-with a compare-and-set on its version. The limit: a maker that stops for
-longer than the lease between its last check of the claim and its write can
-still write over the key of the process that took the claim over. With no
-Document Service, a stored key is read but a missing one is not made. The prefix
+`login_key_claims/sealing-key` in the sessions' namespace (who and when, and
+the key's `key_id` once it is made; never the key).
+
+* Only the process that makes the claim writes the key. It reads the key
+  back, then records its `key_id` in the claim (a compare-and-set).
+* Another process that finds no key and loses the claim waits for that key
+  (`KEY_WAIT_SECONDS`, 10 s), then answers `LoginKeyNotReadyError`
+  (`LOGIN_KEY_NOT_READY`, 503, "try again"). It never writes.
+* A claim with a `key_id` is never taken over. A process that does not see
+  that key answers `LoginKeyNotReadyError` and logs a warning with the key id
+  only ("the sealing key exists but this process does not see it"). This is
+  the case of a secret adapter that reads its store only at start (dotenv,
+  the default): the key that another process made after this one started is
+  seen at this process's next start.
+* A claim with no `key_id` after `KEY_CLAIM_LEASE_SECONDS` (120 s: its maker
+  stopped before its write) is taken over with a compare-and-set on its
+  version. The limit: a maker that stops for longer than the lease between
+  its last check of the claim and its write can still write over the key of
+  the process that took the claim over.
+* With no Document Service, a stored key is read but a missing one is not
+  made.
+* **A key removed on purpose** (a new key, every login then unreadable): an
+  operator removes the secret `agent_session_logins/sealing-key` and the
+  document `login_key_claims/sealing-key` of the namespace
+  `naas_abi_core.services.agent_session`, then restarts the engines. With
+  the claim left in place, no process makes a new key.
+
+The prefix
 `agent_session_logins/` is sealed to the engine (`secret/iam_catalog.py`): no
 person, the platform admin included, reads it. `key_id` is the first 8 hex
 digits of the key's SHA-256. A login sealed under another key is
@@ -2662,8 +2680,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `adapters/secondary/LoginSealerAdapters_test.py` (a round trip, bound to the
   login, the owner and the kind, another key, a new nonce, the key made once
   and sealed to the engine; two key sources that find no key at once keep one
-  key with one write; a claim of another process is waited for and never
-  written over; a claim with no key after the lease is taken over; no
+  key with one write; the claim records the key id, never the key; a claim
+  of another process is waited for and never written over; two dotenv
+  adapters on one file, past the lease: the process that does not see the
+  key answers "not ready" and never writes; a claim with a key id is never
+  taken over; a claim with no key after the lease is taken over; no
   Document Service makes no key); `agent_session__login_usage__generic_test.py` and
   `adapters/secondary/LoginUsageReaderAdapters_test.py` (each answer's status,
   no redirect, the 1 MiB cap, no answer); `agent_session_logins_test.py` (the
