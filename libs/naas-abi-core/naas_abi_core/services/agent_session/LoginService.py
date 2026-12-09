@@ -77,6 +77,7 @@ WRITE_ATTEMPTS = 5
 LOGIN_ADDED = "agent_session.login.added"
 LOGIN_TOKEN_REPLACED = "agent_session.login.token_replaced"
 LOGIN_REMOVED = "agent_session.login.removed"
+LOGIN_USED = "agent_session.login.used"
 
 
 def checked_token(token: str | LoginToken) -> LoginToken:
@@ -146,6 +147,9 @@ class LoginService(Logins):
         # process): an add and a token replaced each make one vendor call.
         self._token_checks: dict[str, list[datetime]] = {}
         self._lock = threading.Lock()
+        # Called with a login id and ``removed`` or ``replaced`` once its token
+        # ends: the service stops the agents that run on it (never raises).
+        self.on_token_end: Callable[[str, str], object] | None = None
 
     # -- who ----------------------------------------------------------------------
 
@@ -364,6 +368,7 @@ class LoginService(Logins):
                 self._check_name(login.owner, login.kind, name, but=login.id)
                 login = self._write(login, change)
         self._activity(LOGIN_TOKEN_REPLACED, login)
+        self._token_ended(login.id, "replaced")
         return self._view(login, key_id)
 
     # -- other writes ------------------------------------------------------------------
@@ -402,6 +407,7 @@ class LoginService(Logins):
         with self._lock:
             self._usage_calls.pop(login_id, None)
         self._activity(LOGIN_REMOVED, login)
+        self._token_ended(login.id, "removed")
 
     def set_order(self, kind: str, entries: list[str]) -> LoginOrder:
         owner = self._principal()
@@ -545,6 +551,65 @@ class LoginService(Logins):
         if login.state != LoginState.OK:
             raise LoginNotUsableError(f"Login {login_id} is {login.state.value}")
         return self._open(login)
+
+    def login_for_session(self, login_id: str, *, session_owner: str) -> Login:
+        """The login's metadata, for a session of ``session_owner``: in process
+        only. A login of anyone else is not found (``LoginNotFoundError``), as
+        one that does not exist."""
+        try:
+            login = self.store.get_login(login_id)
+        except StoredLoginNotFound:
+            raise LoginNotFoundError(login_id) from None
+        if not session_owner or login.owner != session_owner:
+            raise LoginNotFoundError(login_id)
+        return self._view(login, self._key_id())
+
+    def order_for_session(self, kind: str, *, session_owner: str) -> list[Login | str]:
+        """The order of ``session_owner``'s logins of ``kind`` as a session
+        tries them: each entry's login (metadata), or ``organisation``. In
+        process only. Empty: the owner has no login of that kind."""
+        logins = {x.id: x for x in self.store.logins_of(session_owner, kind=kind)}
+        if not logins:
+            return []
+        key_id = self._key_id()
+        order = self._entries(self.store.get_order(session_owner, kind), set(logins))
+        named = set(order)
+        # A login that the order misses (a write lost between the two) goes last.
+        entries = [*order, *(x for x in logins if x not in named)]
+        return [
+            ORGANISATION if e == ORGANISATION else self._view(logins[e], key_id)
+            for e in entries
+        ]
+
+    def record_used(self, login: Login, *, session_id: str, workspace_id: str) -> None:
+        """The activity entry of a login a session's agent starts on: the
+        session, the login and the workspace (metadata only)."""
+        try:
+            self._record(
+                LOGIN_USED,
+                {
+                    "login_id": login.id,
+                    "kind": login.kind,
+                    "session_id": session_id,
+                    "workspace_id": workspace_id,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - the log never breaks the start
+            logger.warning(
+                f"agent_session: a login's activity entry failed ({type(exc).__name__})"
+            )
+
+    def _token_ended(self, login_id: str, reason: str) -> None:
+        hook = self.on_token_end
+        if hook is None:
+            return
+        try:
+            hook(login_id, reason)
+        except Exception as exc:  # noqa: BLE001 - the remove or replace is done
+            logger.warning(
+                f"agent_session: the sessions on login {login_id} were not "
+                f"stopped ({type(exc).__name__})"
+            )
 
     # -- helpers ------------------------------------------------------------------------
 

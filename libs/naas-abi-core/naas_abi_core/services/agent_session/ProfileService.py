@@ -15,7 +15,7 @@ call reads is the workspace of that container, never a request field: a
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from naas_abi_core.engine.call_context import ANONYMOUS_PRINCIPAL, call_subject
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -228,7 +228,21 @@ class ProfileService:
             usable=self.allowed("UseProfile", container, profile.id),
             model_offered=self._model_offered(container, profile.spec.model),
             terminal=self._has_terminal(profile),
+            **self._credential_sources(profile),
         )
+
+    def _credential_sources(self, profile: AgentProfile) -> dict[str, Any]:
+        """The kinds of login its program takes, and whether a slot that a
+        login fills has no key in the profile (it runs on a login only)."""
+        program = self.catalog.programs.get(profile.spec.program)
+        if program is None:
+            return {}
+        slots = [slot for slot in program.secrets if slot.logins]
+        kinds = tuple(
+            dict.fromkeys(source.kind for slot in slots for source in slot.logins)
+        )
+        login_only = any(slot.name not in profile.spec.secrets for slot in slots)
+        return {"logins": kinds, "login_only": login_only}
 
     def _has_terminal(self, profile: AgentProfile) -> bool:
         program = self.catalog.programs.get(profile.spec.program)

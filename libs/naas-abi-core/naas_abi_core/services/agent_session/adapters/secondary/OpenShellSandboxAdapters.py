@@ -57,6 +57,7 @@ from naas_abi_core.services.agent_session.paste_files import (
 )
 from naas_abi_core.services.agent_session.ProfilePorts import (
     CredentialDelivery,
+    LoginLaunch,
     refuse_on_machine,
 )
 
@@ -254,6 +255,12 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
       header carries the placeholder, as the sandbox's processes see it.
     * ``rotate``: a new value under the same placeholder; a process that runs
       sends the new value at its next request.
+    * ``launch_login``: the session owner's own login (``grant_login``: only
+      to a sandbox of the login's owner), as the provider type of the
+      program's login source, in place of the slot's secret: that secret is
+      not granted, and a grant of it that the sandbox still holds goes first.
+      ``launch`` takes away a login the sandbox still holds the same way: a
+      sandbox never holds a login and the key it replaces.
     * ``revoke``: detach and delete each credential granted to the sandbox.
 
     It keeps nothing in memory: the grants are read from the sandbox
@@ -264,6 +271,8 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     # The key changes under the live agent (``rotate``); the runner keeps the
     # old key for its grace, longer than the agent takes to send the new one.
     rotates_live = True
+    # A login reaches the agent as a placeholder only.
+    takes_logins = True
 
     @staticmethod
     def _environment(session: Session) -> str:
@@ -276,16 +285,58 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         # Before anything: no grant_secret for a session on a machine.
         refuse_on_machine(session)
-        if not profile.secrets:
+        if not profile.secrets and not profile.logins:
             return {}
         environment = self._environment(session)
         service = self.service
         with use_call_context(acting_for(session)):
+            # A login an earlier start of the agent got goes first.
+            self._take_away(
+                service, environment, {env for _k, env, _p, _r in profile.logins}
+            )
             for env, provider, key in profile.secrets:
                 service.grant_secret(
                     workspace_id=environment, key=key, profile=provider, env_var=env
                 )
         return {}
+
+    def launch_login(
+        self, session: Session, profile: Profile, login: LoginLaunch
+    ) -> dict[str, str]:
+        refuse_on_machine(session)
+        environment = self._environment(session)
+        service = self.service
+        with use_call_context(acting_for(session)):
+            # The organisation's key it replaces goes first, if the sandbox
+            # still holds it: never both for one agent.
+            self._take_away(service, environment, {login.replaces})
+            for env, provider, key in profile.secrets:
+                if env == login.replaces:
+                    continue
+                service.grant_secret(
+                    workspace_id=environment, key=key, profile=provider, env_var=env
+                )
+            service.grant_login(
+                workspace_id=environment,
+                login_owner=login.owner,
+                profile=login.provider,
+                env_var=login.env,
+                token=login.token,
+                label=f"login/{login.login_id}",
+            )
+        return {}
+
+    @staticmethod
+    def _take_away(service: Any, environment: str, env_vars: set[str]) -> None:
+        """Detach and delete each grant of the sandbox that holds one of
+        ``env_vars``."""
+        if not env_vars:
+            return
+        for grant in service.credential_grants(workspace_id=environment):
+            if env_vars & set(grant.env_vars):
+                service.revoke_credential(
+                    workspace_id=environment, provider=grant.provider
+                )
 
     @staticmethod
     def _mcp_grant(service: Any, environment: str) -> str | None:

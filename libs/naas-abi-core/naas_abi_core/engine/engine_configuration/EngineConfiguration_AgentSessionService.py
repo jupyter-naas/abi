@@ -27,7 +27,12 @@ services:
         mcp_timeout_env: MCP_TOOL_TIMEOUT
         mcp_timeout_ms: 600000
         models: {claude-sonnet-5: claude-sonnet-5}
-        secrets: [{name: model_key, env: ANTHROPIC_API_KEY, provider: abi-claude-code}]
+        secrets:
+          - name: model_key
+            env: ANTHROPIC_API_KEY
+            provider: abi-claude-code
+            # Or the session owner's own login, in place of this key:
+            logins: [{kind: claude_code_token, env: CLAUDE_CODE_OAUTH_TOKEN, provider: abi-claude-code-subscription}]
         machine_credentials: []  # on an enrolled machine: more of its node's credentials
     profiles:                  # built-in profiles (none by default)
       - id: claude-code
@@ -95,6 +100,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import AgentTransport
 from naas_abi_core.services.agent_session.ProfilePorts import (
+    LoginSource,
     ProfileSpec,
     Program,
     SecretSlot,
@@ -201,9 +207,22 @@ class AgentTransportConfiguration(GenericLoader):
         return self.custom_local_storage()
 
 
+class LoginSourceConfiguration(BaseModel):
+    """A person's own login that may fill a slot in place of its secret
+    (``ProfilePorts.LoginSource``): its kind, the environment name the program
+    reads it from, and the OpenShell provider type that holds it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str
+    env: str
+    provider: str
+
+
 class SecretSlotConfiguration(BaseModel):
     """A secret a program needs: the environment name its process reads and
-    the OpenShell provider type that may hold it."""
+    the OpenShell provider type that may hold it. ``logins``: the session
+    owner's own logins that may run the program in place of it."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -211,6 +230,7 @@ class SecretSlotConfiguration(BaseModel):
     env: str
     provider: str
     required: bool = True
+    logins: list[LoginSourceConfiguration] = Field(default_factory=list)
 
 
 class AgentProgramConfiguration(BaseModel):
@@ -266,7 +286,14 @@ class AgentProgramConfiguration(BaseModel):
             models=dict(self.models),
             secrets=tuple(
                 SecretSlot(
-                    name=s.name, env=s.env, provider=s.provider, required=s.required
+                    name=s.name,
+                    env=s.env,
+                    provider=s.provider,
+                    required=s.required,
+                    logins=tuple(
+                        LoginSource(kind=x.kind, env=x.env, provider=x.provider)
+                        for x in s.logins
+                    ),
                 )
                 for s in self.secrets
             ),
@@ -372,7 +399,21 @@ CLAUDE_CODE: dict[str, Any] = {
     # The provider type of ABI's Claude Code profile: the key reaches only
     # api.anthropic.com, and only from /usr/local/bin/claude.
     "secrets": [
-        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "abi-claude-code"}
+        {
+            "name": "model_key",
+            "env": "ANTHROPIC_API_KEY",
+            "provider": "abi-claude-code",
+            # Or the session owner's own Claude subscription login, in place
+            # of the key: it too reaches only api.anthropic.com, from
+            # /usr/local/bin/claude.
+            "logins": [
+                {
+                    "kind": "claude_code_token",
+                    "env": "CLAUDE_CODE_OAUTH_TOKEN",
+                    "provider": "abi-claude-code-subscription",
+                }
+            ],
+        }
     ],
     "allowed_env": ["BASH_DEFAULT_TIMEOUT_MS"],
     # The TUI of a takeover (checked live with claude-code 2.1.333). Its first
@@ -670,25 +711,32 @@ class AgentSessionServiceConfiguration(BaseModel):
             for profile in load_profiles(None)
             if profile.get("category") == "agent"
         }
+
+        def check(where: str, provider: str, env: str) -> None:
+            profile = profiles.get(provider)
+            if profile is None:
+                raise ValueError(
+                    f"{where}: provider {provider!r} is not an OpenShell "
+                    f"provider profile of ABI for an agent "
+                    f"({', '.join(sorted(profiles))})"
+                )
+            credentials = profile.get("credentials") or []
+            if len(credentials) != 1 or env not in (
+                credentials[0].get("env_vars") or []
+            ):
+                raise ValueError(
+                    f"{where}: provider {provider!r} must have one "
+                    f"credential, {env}: a slot's secret reaches only "
+                    f"its provider's hosts"
+                )
+
         for program in self.programs:
             for slot in program.secrets:
                 where = f"services.agent_session.programs[{program.id}].secrets[{slot.name}]"
-                profile = profiles.get(slot.provider)
-                if profile is None:
-                    raise ValueError(
-                        f"{where}: provider {slot.provider!r} is not an OpenShell "
-                        f"provider profile of ABI for an agent "
-                        f"({', '.join(sorted(profiles))})"
-                    )
-                credentials = profile.get("credentials") or []
-                if len(credentials) != 1 or slot.env not in (
-                    credentials[0].get("env_vars") or []
-                ):
-                    raise ValueError(
-                        f"{where}: provider {slot.provider!r} must have one "
-                        f"credential, {slot.env}: a slot's secret reaches only "
-                        f"its provider's hosts"
-                    )
+                check(where, slot.provider, slot.env)
+                # A login too: it reaches only its own provider's hosts.
+                for source in slot.logins:
+                    check(f"{where}.logins[{source.kind}]", source.provider, source.env)
 
     def catalog(self) -> Any:
         from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog

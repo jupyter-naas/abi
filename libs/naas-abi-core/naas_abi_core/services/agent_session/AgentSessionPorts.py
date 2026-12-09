@@ -41,7 +41,13 @@ if TYPE_CHECKING:
         SandboxPolicyUpdate,
     )
 
-SCHEMA = 1  # ``_schema`` of the stored session and event documents
+SCHEMA = 1  # ``_schema`` of the stored event, machine and login documents
+# ``_schema`` of a stored session: 2 adds ``credential`` (1 is upcast: a session
+# on ABI ran on the organisation's key, one on a machine on its node's).
+SESSION_SCHEMA = 2
+# A session's credential when it is not a login: the organisation's key, the
+# secret its profile names (``LoginPorts.ORGANISATION`` is the same word).
+ORGANISATION_CREDENTIAL = "organisation"
 
 # ---------------------------------------------------------------------------
 # States, kinds, reasons
@@ -252,6 +258,11 @@ class Session:
     # takeover until the replay import (it outlives an engine stop).
     lease: TerminalLease | None = None
     import_mark: ImportMark | None = None
+    # What its agent runs on, chosen at each start of the agent: the
+    # organisation's key (``organisation``) or one of its owner's own logins
+    # (its id). Never a value. None: not chosen yet, or a session on an
+    # enrolled machine (its node gives its credentials).
+    credential: str | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -315,6 +326,10 @@ class Profile:
     runs: str = "sandbox"
     # (environment name, provider type, secret key name) of each filled slot.
     secrets: tuple[tuple[str, str, str], ...] = ()
+    # The people's own logins the profile's program takes in place of a
+    # slot's secret: (login kind, environment name, provider type, the
+    # environment name of the slot it replaces). Empty: no login is used.
+    logins: tuple[tuple[str, str, str, str], ...] = ()
     builtin: bool = True
     version: int = 0  # the workspace profile's version at the start
     # The command of the program's own TUI for one session, with the
@@ -800,12 +815,16 @@ class AgentSessions(ABC):
         direct: bool = False,
         repository: str | None = None,
         branch: str | None = None,
+        credential: str | None = None,
     ) -> Session:
         """``machine_id``: on that enrolled machine of the caller; ``direct``:
         ask to run there as the user (see ``AGENTS.md``, "Sessions on
         machines"). ``repository`` (``<owner>/<name>`` of the platform's
         forge) is cloned into the session's sandbox, on ``branch`` when given
-        (checked out, or made): see ``AGENTS.md``, "Sandboxes"."""
+        (checked out, or made): see ``AGENTS.md``, "Sandboxes".
+        ``credential``: ``organisation`` or one of the caller's own login ids;
+        None: the first entry of the caller's order that has room (see
+        ``AGENTS.md``, "The credential of a session")."""
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
@@ -839,7 +858,9 @@ class AgentSessions(ABC):
     def cancel(self, session_id: str) -> bool: ...
 
     @abstractmethod
-    def resume(self, session_id: str) -> SessionState: ...
+    def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
+        """Start a stopped session's agent again. ``credential``: as at a
+        start; None: the session's own, else the owner's order."""
 
     @abstractmethod
     def close(self, session_id: str) -> Session: ...

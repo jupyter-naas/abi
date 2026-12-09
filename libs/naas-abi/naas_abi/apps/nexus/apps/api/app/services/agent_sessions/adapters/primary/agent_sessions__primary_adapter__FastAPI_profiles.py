@@ -110,6 +110,10 @@ def view_json(view: ProfileView) -> dict[str, Any]:
         "model_offered": view.model_offered,
         # Its program has a TUI: a session of it may be taken over.
         "terminal": view.terminal,
+        # The kinds of a person's own login it may run on, and whether it has
+        # no organisation key (a start then needs one of the person's logins).
+        "logins": list(view.logins),
+        "login_only": view.login_only,
     }
 
 

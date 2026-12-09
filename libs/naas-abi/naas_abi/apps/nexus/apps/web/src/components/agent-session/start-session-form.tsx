@@ -4,7 +4,10 @@
  * Start an agent session: a profile (the ones the person may use here), where it runs
  * ("Run on": ABI, or one of the person's online enrolled machines, and there "directly as
  * you" when the organization and the machine's node allow it), an optional repository and
- * branch to clone into the session's sandbox on ABI, an optional title and the first prompt.
+ * branch to clone into the session's sandbox on ABI, what the agent runs on there ("Runs on":
+ * the person's order, one of their own logins by name, or the organisation key, when the
+ * profile takes a login and the platform offers own logins), an optional title and the first
+ * prompt.
  * Start opens the session page at once: it shows `starting` until the agent is ready.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -16,13 +19,16 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import { BY_ORDER, credentialChoices, credentialToSend } from '@/lib/agent-sessions/credential';
+import { listLogins, type LoginList } from '@/lib/agent-logins';
+import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { ON_ABI, directOffered, directUnavailableReason, runOnChoices } from '@/lib/agent-sessions/run-on';
 import type { AgentProfile, AgentSession, BranchItem, RepoItem } from '@/lib/agent-sessions/types';
 import type { Machine } from '@/lib/machines';
 import './agent-session.css';
 
 /** The fields the form shows: a 422 for another field shows above the form. */
-const FORM_FIELDS = new Set(['profile_id', 'machine_id', 'direct', 'repository', 'branch', 'title', 'prompt']);
+const FORM_FIELDS = new Set(['profile_id', 'machine_id', 'direct', 'repository', 'branch', 'credential', 'title', 'prompt']);
 
 export function StartSessionForm({
   workspaceId,
@@ -33,7 +39,15 @@ export function StartSessionForm({
   api: AgentSessionsApi;
   onStarted: (session: AgentSession) => void;
 }) {
-  const ids = { profile: useId(), runOn: useId(), repo: useId(), branch: useId(), title: useId(), prompt: useId() };
+  const ids = {
+    profile: useId(),
+    runOn: useId(),
+    repo: useId(),
+    branch: useId(),
+    credential: useId(),
+    title: useId(),
+    prompt: useId(),
+  };
   const [profiles, setProfiles] = useState<AgentProfile[] | null>(null);
   const [profilesError, setProfilesError] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepoItem[]>([]);
@@ -46,6 +60,10 @@ export function StartSessionForm({
   const [direct, setDirect] = useState(false);
   const [repoId, setRepoId] = useState('');
   const [branch, setBranch] = useState('');
+  // The person's own logins (Account › Logins), when the platform offers them.
+  const loginsOffered = useLoginsOffered();
+  const [logins, setLogins] = useState<LoginList | null>(null);
+  const [credential, setCredential] = useState(BY_ORDER);
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [starting, setStarting] = useState(false);
@@ -90,6 +108,21 @@ export function StartSessionForm({
   }, [api, workspaceId]);
 
   useEffect(() => {
+    if (!loginsOffered) return;
+    let live = true;
+    // Cannot be read: no choice (the start uses the person's order).
+    listLogins().then(
+      (list) => {
+        if (live) setLogins(list);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [loginsOffered]);
+
+  useEffect(() => {
     setBranches(null);
     setBranch('');
     if (!repoId) return;
@@ -115,6 +148,7 @@ export function StartSessionForm({
   const machine = machines.find((m) => m.id === machineId);
   const canDirect = directOffered(machine, orgAllowsDirect);
   const directReason = directUnavailableReason(machine, orgAllowsDirect);
+  const credentials = useMemo(() => credentialChoices(selected, logins, machineId === ON_ABI), [selected, logins, machineId]);
   const pickRunOn = (value: string) => {
     setMachineId(value);
     setDirect(false);
@@ -137,6 +171,7 @@ export function StartSessionForm({
         branch: repoId && branch ? branch : undefined,
         machine_id: machineId || undefined,
         direct: machineId && canDirect && direct ? true : undefined,
+        credential: credentialToSend(credential, credentials),
       });
       onStarted(session);
     } catch (err) {
@@ -228,6 +263,27 @@ export function StartSessionForm({
             </Field>
           )}
         </div>
+      )}
+      {credentials.length > 0 && (
+        <Field
+          label="Runs on"
+          htmlFor={ids.credential}
+          error={errorOf('credential')}
+          hint="Your own login stays out of the agent's sandbox: the sandbox sees a placeholder only."
+        >
+          <Select
+            id={ids.credential}
+            value={credentials.some((c) => c.value === credential) ? credential : BY_ORDER}
+            onChange={(e) => setCredential(e.target.value)}
+            data-testid="agent-session-credential"
+          >
+            {credentials.map((choice) => (
+              <option key={choice.value || 'order'} value={choice.value} disabled={choice.disabled}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
       )}
       <Field label="Title (optional)" htmlFor={ids.title} error={errorOf('title')}>
         <Input id={ids.title} value={title} maxLength={512} onChange={(e) => setTitle(e.target.value)} />

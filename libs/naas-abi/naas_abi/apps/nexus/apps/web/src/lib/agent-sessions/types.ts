@@ -49,6 +49,8 @@ export interface AgentSession {
   branch: string | null;
   /** Set while the session is `taken_over` (absent from an API with no terminal takeover). */
   lease?: TerminalLease | null;
+  /** What its agent runs on: `organisation` or the id of one of its owner's logins; never a value. */
+  credential?: string | null;
 }
 
 export interface SessionPage {
@@ -80,6 +82,10 @@ export interface AgentProfile {
   model_offered: boolean;
   /** Its program has a TUI: a session of it can be taken over in a terminal. */
   terminal?: boolean;
+  /** The kinds of the person's own logins its program can run on (Account › Logins). */
+  logins?: string[];
+  /** It has no organisation key: it runs on one of the person's logins only. */
+  login_only?: boolean;
 }
 
 export interface RepoItem {
@@ -123,6 +129,8 @@ export interface StartInput {
   /** Ask to run directly as the caller on that machine (it runs in its sandbox unless the
    *  organization and the machine's node allow it too). */
   direct?: boolean;
+  /** What the agent runs on: `organisation` or one of the caller's login ids (none: their order). */
+  credential?: string;
 }
 
 /** A permission takes `option_id`; a question takes `action` (and `content` on accept). */

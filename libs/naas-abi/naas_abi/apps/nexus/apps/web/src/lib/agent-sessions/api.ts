@@ -161,7 +161,12 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
         input,
       ),
     cancel: (sessionId: string) => post<{ cancelled: boolean }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/cancel`),
-    resume: (sessionId: string) => post<{ state: SessionState }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/resume`),
+    /** `credential`: `organisation` or one of the caller's login ids (none: the session's own, else their order). */
+    resume: (sessionId: string, credential?: string) =>
+      post<{ state: SessionState }>(
+        `${AGENT_SESSIONS_API}/${id(sessionId)}/resume`,
+        credential === undefined ? undefined : { credential },
+      ),
     close: (sessionId: string) => post<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}/close`),
     /** Run the agent's own TUI in place of the agent. During a turn only with `cancelTurn` (else `turn_running`). */
     takeOver: (sessionId: string, cancelTurn = false) =>

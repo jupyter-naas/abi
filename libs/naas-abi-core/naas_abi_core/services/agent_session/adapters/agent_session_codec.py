@@ -90,6 +90,7 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         "environment_id",
         "repository",
         "branch",
+        "credential",
     ):
         value = getattr(session, name)
         if value is not None:
@@ -162,6 +163,7 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         repository=_optional(message, "repository"),
         branch=_optional(message, "branch"),
         lease=lease,
+        credential=_optional(message, "credential"),
     )
 
 
@@ -409,6 +411,8 @@ def view_to_pb(view: ProfileView) -> pb.ProfileView:
         usable=view.usable,
         model_offered=view.model_offered,
         terminal=view.terminal,
+        logins=list(view.logins),
+        login_only=view.login_only,
     )
 
 
@@ -418,6 +422,8 @@ def pb_to_view(message: pb.ProfileView) -> ProfileView:
         usable=message.usable,
         model_offered=message.model_offered,
         terminal=message.terminal,
+        logins=tuple(message.logins),
+        login_only=message.login_only,
     )
 
 

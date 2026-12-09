@@ -1,0 +1,716 @@
+"""The credential of a session: the organisation's key or its owner's own
+login, in process, with a real IAM. Each owner rule alone refuses before
+anything reaches the sandbox; a call that is not the owner's in person runs on
+the organisation's key; a removed or replaced token stops the agents on it at
+once; the token is in no event, document, activity entry, log line or error.
+
+The tokens are made at run time (``fake_token``): none sits in the source."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, replace
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    Principal,
+    use_call_context,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+    CredentialDeliveryInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.session_codec import (
+    session_to_data,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    Profile,
+    Session,
+    SessionState,
+)
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.LoginPorts import (
+    CLAUDE_CODE_TOKEN,
+    ORGANISATION,
+    CredentialNotAvailableError,
+    LoginNotFoundError,
+    LoginNotInPersonError,
+    LoginsNotOfferedError,
+    LoginState,
+)
+from naas_abi_core.services.agent_session.LoginService import LOGIN_USED
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    LoginSource,
+    SecretSlot,
+)
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+from naas_abi_core.services.agent_session.SessionCredentials import in_person
+from naas_abi_core.services.agent_session.tests.login_support import (
+    LoginWorld,
+    captured_logs,
+    fake_token,
+    login_world,
+)
+from naas_abi_core.services.agent_session.tests.machine_support import for_user
+from naas_abi_core.services.agent_session.tests.nats_support import Served
+from naas_abi_core.services.agent_session.tests.support import (
+    FAKE,
+    events,
+    of_kind,
+    program_of,
+    spec_of,
+    wait_for,
+)
+from naas_abi_core.services.iam.IAMPorts import PrincipalRecord
+from naas_abi_core.services.iam.names import anywhere
+from naas_abi_core.services.iam.tests.authorization_contract import nats_server
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, statement
+
+ORG_KEY = "ORGANISATION_KEY"
+KEY_ENV = "FAKE_API_KEY"
+LOGIN_ENV = "FAKE_OAUTH_TOKEN"
+SOURCE = LoginSource(kind=CLAUDE_CODE_TOKEN, env=LOGIN_ENV, provider="fake-login")
+# A program whose one slot is the organisation's key, or its owner's login.
+ON_KEY_OR_LOGIN = Profile(
+    id="key-or-login",
+    command=FAKE.command,
+    mode="default",
+    name="Key or login",
+    secrets=((KEY_ENV, "fake-key", ORG_KEY),),
+)
+# The same program with no key: it runs on a login only.
+LOGIN_ONLY = Profile(
+    id="login-only", command=FAKE.command, mode="default", name="Login only"
+)
+# A program that takes no login: always the organisation's key.
+KEY_ONLY = Profile(
+    id="key-only",
+    command=FAKE.command,
+    mode="default",
+    name="Key only",
+    secrets=((KEY_ENV, "fake-key", ORG_KEY),),
+)
+ORG_VALUE = "org-" + "value"
+
+
+def _catalog() -> ProfileCatalog:
+    slot = SecretSlot(
+        name="model_key", env=KEY_ENV, provider="fake-key", logins=(SOURCE,)
+    )
+    program = program_of(ON_KEY_OR_LOGIN, secrets=(slot,))
+    return ProfileCatalog(
+        programs=[program, program_of(KEY_ONLY)],
+        builtins=[
+            (
+                ON_KEY_OR_LOGIN.id,
+                spec_of(ON_KEY_OR_LOGIN, secrets={"model_key": ORG_KEY}),
+            ),
+            (
+                LOGIN_ONLY.id,
+                spec_of(LOGIN_ONLY, program=ON_KEY_OR_LOGIN.id, secrets={}),
+            ),
+            (KEY_ONLY.id, spec_of(KEY_ONLY)),
+        ],
+    )
+
+
+class Rig:
+    """Alice and Bob in workspace ws-1, each with the right to run sessions;
+    the in-memory credential delivery records what each sandbox holds."""
+
+    def __init__(self, world: LoginWorld, delivery: CredentialDeliveryInMemoryAdapter):
+        self.world, self.delivery = world, delivery
+        self.service = world.service
+        world.iam._register_catalog(NEXUS)
+        self.ws = world.h.register("ws-1")
+        for user in (world.alice, world.bob):
+            world.h.grant(
+                user.id,
+                statement(
+                    "Allow",
+                    ["agent_session:*"],
+                    [
+                        *anywhere(f"agent_session:session/{user.id}/*"),
+                        *anywhere("agent_session:profile/*"),
+                    ],
+                ),
+            )
+        self.accounts: dict[str, str] = {}
+        self.service.start_runner("engine-1")
+
+    def account(self, name: str) -> str:
+        """The id of service account ``name`` (made if new), with the right to
+        run sessions for anyone: what a coordinator's or a schedule's host
+        has."""
+        if name not in self.accounts:
+            iam = self.world.iam
+            found = iam.store.find_service_account(name)
+            record = found or self.world.h.service_account(name)
+            self.world.h.grant(
+                record.id,
+                statement(
+                    "Allow",
+                    ["agent_session:*"],
+                    [
+                        *anywhere("agent_session:session/*"),
+                        *anywhere("agent_session:profile/*"),
+                    ],
+                ),
+            )
+            self.accounts[name] = record.id
+        return self.accounts[name]
+
+    def for_service(self, name: str, user: PrincipalRecord) -> CallContext:
+        """Service account ``name`` acting for ``user``."""
+        return CallContext(
+            principal=Principal(
+                id=self.account(name), kind="service_account", name=name
+            ),
+            on_behalf_of=Principal(id=user.id, kind="user"),
+        )
+
+    @contextmanager
+    def as_(
+        self, user: PrincipalRecord, context: CallContext | None = None
+    ) -> Iterator[None]:
+        """Nexus's ``api`` for ``user`` in the workspace, or ``context`` there."""
+        with use_call_context(replace(context or for_user(user), container=self.ws)):
+            yield
+
+    def start(
+        self,
+        user: PrincipalRecord | None = None,
+        *,
+        context: CallContext | None = None,
+        **options: Any,
+    ):
+        options.setdefault("profile_id", ON_KEY_OR_LOGIN.id)
+        with self.as_(user or self.world.alice, context):
+            return self.service.start(workspace_id="ws-1", **options)
+
+    def started(self, user: PrincipalRecord | None = None, **options: Any) -> Session:
+        """A session that reached ``idle`` (its agent is up)."""
+        session = self.start(user, **options)
+        return self.wait(session.id, SessionState.IDLE)
+
+    def wait(self, session_id: str, *states: SessionState) -> Session:
+        return wait_for(
+            lambda: (
+                stored
+                if (stored := self.service.store.get_session(session_id)).state
+                in states
+                else None
+            ),
+            what=f"state {', '.join(s.value for s in states)}",
+        )
+
+    def held(self, session_id: str) -> dict[str, str]:
+        return dict(self.delivery.held.get(session_id, {}))
+
+    def errors(self, session_id: str) -> list[dict[str, Any]]:
+        return [e.data for e in of_kind(self.service, session_id, EventKind.ERROR)]
+
+
+@pytest.fixture
+def rig(tmp_path):
+    delivery = CredentialDeliveryInMemoryAdapter({ORG_KEY: ORG_VALUE})
+    world = login_world(
+        tmp_path,
+        profiles=_catalog(),
+        credentials=delivery,
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60),
+    )
+    rig = Rig(world, delivery)
+    try:
+        yield rig
+    finally:
+        rig.service.stop_runner()
+
+
+# Calls for Alice that are not hers in person: a coordinator's or a schedule's
+# (the work service, the engine), Master's, a module's delegation, a token
+# narrowed to a scope (an agent's session key).
+SERVICES = ("work", "engine", "master")
+NOT_IN_PERSON = {
+    **{name: (lambda rig, u, name=name: rig.for_service(name, u)) for name in SERVICES},
+    "module delegation": lambda rig, u: replace(
+        for_user(u), audience="abi:delegated:agent", delegated_token="t"
+    ),
+    "scoped key": lambda rig, u: replace(
+        for_user(u),
+        audience="abi:delegated:agent-session",
+        scope=(
+            {
+                "effect": "Allow",
+                "actions": ["agent_session:*"],
+                "resources": ["*"],
+            },
+        ),
+    ),
+}
+
+
+# -- the choice ------------------------------------------------------------------
+
+
+def test_a_session_on_its_owners_login_holds_the_login_and_no_key(rig):
+    token = fake_token("a")
+    login = rig.world.add(rig.world.alice, "Work", token)
+    session = rig.started(credential=login.id)
+    assert session.credential == login.id
+    assert rig.delivery.launched_logins == [
+        (session.id, login.id, LOGIN_ENV, "fake-login", KEY_ENV)
+    ]
+    # The sandbox holds the login's placeholder only: no organisation key.
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+    assert KEY_ENV not in rig.held(session.id)
+    assert rig.delivery.login_tokens[session.id].reveal() == token
+    used = [e for e in rig.world.activity.events if e.event_type == LOGIN_USED]
+    assert [e.attributes for e in used] == [
+        {
+            "login_id": login.id,
+            "kind": CLAUDE_CODE_TOKEN,
+            "session_id": session.id,
+            "workspace_id": "ws-1",
+        }
+    ]
+    assert used[0].actor_id == rig.world.alice.id
+
+
+def test_with_no_choice_the_first_entry_of_the_order_with_room_runs_it(rig):
+    first = rig.world.add(rig.world.alice, "First")
+    second = rig.world.add(rig.world.alice, "Second")
+    logins = rig.service.logins
+    with rig.as_(rig.world.alice):
+        logins.set_order(CLAUDE_CODE_TOKEN, [second.id, first.id])
+    assert rig.started().credential == second.id
+    # The second is out until later: the next with room.
+    stored = logins.store.get_login(second.id)
+    logins.store.put_login(
+        stored.but(
+            state=LoginState.OUT,
+            out_until=rig.world.clock.now() + timedelta(hours=1),
+        )
+    )
+    assert rig.started().credential == first.id
+    with rig.as_(rig.world.alice):
+        logins.set_order(CLAUDE_CODE_TOKEN, [ORGANISATION, first.id, second.id])
+    session = rig.started()
+    assert session.credential == ORGANISATION
+    assert rig.held(session.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+
+
+def test_a_person_with_no_login_runs_on_the_organisations_key(rig):
+    session = rig.started()
+    assert session.credential == ORGANISATION
+    assert rig.held(session.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+    assert rig.delivery.launched_logins == []
+
+
+def test_organisation_is_an_explicit_choice_too(rig):
+    rig.world.add(rig.world.alice)
+    session = rig.started(credential=ORGANISATION)
+    assert session.credential == ORGANISATION
+    assert rig.delivery.launched_logins == []
+
+
+def test_a_profile_that_takes_no_login_never_uses_one(rig):
+    rig.world.add(rig.world.alice)
+    session = rig.started(profile_id=KEY_ONLY.id)
+    assert session.credential == ORGANISATION
+    assert rig.delivery.launched_logins == []
+    login = rig.world.add(rig.world.alice, "Other")
+    with pytest.raises(CredentialNotAvailableError):
+        rig.start(profile_id=KEY_ONLY.id, credential=login.id)
+
+
+def test_a_profile_with_no_key_cannot_be_asked_for_the_organisations(rig):
+    with pytest.raises(CredentialNotAvailableError):
+        rig.start(profile_id=LOGIN_ONLY.id, credential=ORGANISATION)
+
+
+def test_a_login_at_its_limit_gives_a_usage_limit_error_with_its_reset(rig):
+    login = rig.world.add(rig.world.alice)
+    resets = rig.world.clock.now() + timedelta(hours=2)
+    store = rig.service.logins.store
+    store.put_login(
+        store.get_login(login.id).but(state=LoginState.OUT, out_until=resets)
+    )
+    session = rig.start(profile_id=LOGIN_ONLY.id)
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    [error] = rig.errors(session.id)
+    assert error["code"] == "usage_limit"
+    assert error["resets_at"] == resets.isoformat()
+    assert rig.delivery.launched == []
+    assert rig.delivery.launched_logins == []
+
+
+def test_a_recorded_login_runs_the_session_again_at_a_resume(rig):
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    with rig.as_(rig.world.alice):
+        rig.service.close(session.id)
+    session = rig.started(credential=login.id)
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id)
+    rig.wait(session.id, SessionState.IDLE)
+    assert [x[1] for x in rig.delivery.launched_logins] == [login.id] * 3
+    # A resume may name another credential.
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=ORGANISATION)
+    resumed = rig.wait(session.id, SessionState.IDLE)
+    assert resumed.credential == ORGANISATION
+    assert rig.held(session.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+
+
+def _stop(rig: Rig, session_id: str) -> None:
+    """The idle agents stop; the session is ``stopped``."""
+    rig.world.clock.advance(61)
+    rig.service.runner.check_idle()
+    rig.wait(session_id, SessionState.STOPPED)
+
+
+# -- the owner rules, each alone ---------------------------------------------------
+
+
+def test_another_users_login_is_not_found_and_reaches_no_sandbox(rig):
+    bobs = rig.world.add(rig.world.bob, "Bob's")
+    with pytest.raises(LoginNotFoundError) as refused:
+        rig.start(credential=bobs.id)
+    assert str(refused.value) == f"Login {bobs.id} not found"
+    # The same answer as for a login that does not exist.
+    with pytest.raises(LoginNotFoundError) as missing:
+        rig.start(credential="no-such-login")
+    assert str(missing.value) == "Login no-such-login not found"
+    _nothing_reached_a_sandbox(rig)
+
+
+def test_a_session_whose_owner_is_not_the_logins_owner_never_runs_on_it(rig):
+    """A session document that names another person's login (written by
+    hand): its resume never opens that login."""
+    bobs = rig.world.add(rig.world.bob, "Bob's")
+    session = rig.started(credential=ORGANISATION)
+    _stop(rig, session.id)
+    store = rig.service.store
+    stored = store.get_session(session.id)
+    store.put_session(stored.but(credential=bobs.id))
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id)
+    resumed = rig.wait(session.id, SessionState.IDLE)
+    assert resumed.credential == ORGANISATION
+    assert all(x[1] != bobs.id for x in rig.delivery.launched_logins)
+    # Bob's login cannot be opened for Alice's session either.
+    with pytest.raises(LoginNotFoundError):
+        rig.service.logins.open_login(bobs.id, session_owner=rig.world.alice.id)
+
+
+@pytest.mark.parametrize("caller", sorted(NOT_IN_PERSON))
+def test_a_call_that_is_not_the_owners_in_person_cannot_name_a_login(rig, caller):
+    login = rig.world.add(rig.world.alice)
+    context = NOT_IN_PERSON[caller](rig, rig.world.alice)
+    with pytest.raises(LoginNotInPersonError):
+        rig.start(context=context, credential=login.id)
+    _nothing_reached_a_sandbox(rig)
+
+
+def test_nexus_for_its_signed_in_person_is_the_person_in_person(rig):
+    """``api`` for Alice (a signed-in route) is Alice in person; ``api`` for
+    no one, or another service for her, is not."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    assert session.credential == login.id
+
+
+def test_a_workspace_that_does_not_offer_own_logins_refuses_one(rig):
+    login = rig.world.add(rig.world.alice)
+    rig.world.offers.logins = False
+    with pytest.raises(LoginsNotOfferedError):
+        rig.start(credential=login.id)
+    _nothing_reached_a_sandbox(rig)
+    # With no choice: the organisation's key.
+    session = rig.started()
+    assert session.credential == ORGANISATION
+    assert rig.delivery.launched_logins == []
+
+
+def test_a_login_in_a_workspace_that_does_not_offer_it_and_no_key_fails(rig):
+    rig.world.add(rig.world.alice)
+    rig.world.offers.logins = False
+    session = rig.start(profile_id=LOGIN_ONLY.id)
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    assert [e["code"] for e in rig.errors(session.id)] == ["login_not_offered"]
+    _nothing_reached_a_sandbox(rig)
+
+
+def _nothing_reached_a_sandbox(rig: Rig) -> None:
+    assert rig.delivery.launched_logins == []
+    assert rig.delivery.login_tokens == {}
+    assert all(
+        not any(v.startswith("login:") for v in held.values())
+        for held in rig.delivery.held.values()
+    )
+
+
+# -- coordinators, schedules, Master: the organisation's key -----------------------
+
+
+@pytest.mark.parametrize("caller", SERVICES)
+def test_a_session_started_for_its_owner_by_a_service_runs_on_the_key(rig, caller):
+    rig.world.add(rig.world.alice)  # first in her order
+    session = rig.start(context=rig.for_service(caller, rig.world.alice))
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.credential == ORGANISATION
+    assert rig.held(session.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+    _nothing_reached_a_sandbox(rig)
+
+
+@pytest.mark.parametrize("caller", SERVICES)
+def test_a_service_with_a_login_only_profile_gets_an_error_event(rig, caller):
+    rig.world.add(rig.world.alice)
+    session = rig.start(
+        context=rig.for_service(caller, rig.world.alice), profile_id=LOGIN_ONLY.id
+    )
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    assert [e["code"] for e in rig.errors(session.id)] == ["login_not_in_person"]
+    _nothing_reached_a_sandbox(rig)
+
+
+def test_a_resume_by_a_service_runs_a_login_session_on_the_key(rig):
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice, rig.for_service("work", rig.world.alice)):
+        rig.service.resume(session.id)
+    resumed = rig.wait(session.id, SessionState.IDLE)
+    assert resumed.credential == ORGANISATION
+    assert rig.held(session.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+    assert [x[0] for x in rig.delivery.launched_logins] == [
+        session.id
+    ]  # the first only
+
+
+# -- a removed or replaced token stops its agents ----------------------------------
+
+
+@pytest.mark.parametrize("how", ["removed", "replaced"])
+def test_a_removed_or_replaced_token_stops_its_sessions_at_once(rig, how):
+    login = rig.world.add(rig.world.alice)
+    on_login = rig.started(credential=login.id)
+    on_key = rig.started(credential=ORGANISATION)
+    with rig.as_(rig.world.alice):
+        if how == "removed":
+            rig.service.logins.remove_login(login.id)
+        else:
+            rig.service.logins.replace_token(login.id, fake_token("r"))
+    stopped = rig.wait(on_login.id, SessionState.STOPPED)
+    errors = rig.errors(stopped.id)
+    assert [e["code"] for e in errors] == ["login_removed"]
+    assert errors[0]["reason"] == how
+    assert on_login.id in rig.delivery.revoked
+    assert rig.held(on_login.id) == {}
+    # The session on the key goes on.
+    assert rig.service.store.get_session(on_key.id).state == SessionState.IDLE
+    assert rig.held(on_key.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+    # Its owner resumes it on another credential.
+    with rig.as_(rig.world.alice):
+        rig.service.resume(on_login.id, credential=ORGANISATION)
+    assert rig.wait(on_login.id, SessionState.IDLE).credential == (ORGANISATION)
+
+
+def test_a_prompt_after_the_offer_of_logins_ends_stops_the_agent(rig):
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    rig.world.offers.logins = False
+    with rig.as_(rig.world.alice):
+        rig.service.prompt(session.id, "hello")
+    rig.wait(session.id, SessionState.STOPPED)
+    assert [e["code"] for e in rig.errors(session.id)] == ["login_not_offered"]
+    assert rig.held(session.id) == {}
+    assert of_kind(rig.service, session.id, EventKind.TURN_START) == []
+
+
+# -- the token search --------------------------------------------------------------
+
+
+def test_the_token_is_in_no_event_document_activity_entry_log_or_error(rig):
+    token = fake_token("q")
+    with captured_logs() as lines:
+        login = rig.world.add(rig.world.alice, "Searched", token)
+        session = rig.started(credential=login.id)
+        bobs_try: list[str] = []
+        try:
+            rig.start(rig.world.bob, credential=login.id)
+        except Exception as exc:  # noqa: BLE001 - its text is searched
+            bobs_try.append(f"{type(exc).__name__}: {exc}")
+        with rig.as_(rig.world.alice):
+            rig.service.logins.replace_token(login.id, fake_token("z"))
+        rig.wait(session.id, SessionState.STOPPED)
+    texts = {
+        "events": json.dumps(
+            [asdict(e) for e in events(rig.service, session.id)], default=str
+        ),
+        "session": json.dumps(
+            session_to_data(rig.service.store.get_session(session.id)), default=str
+        ),
+        "activity": repr(rig.world.activity.events),
+        "audit": json.dumps([repr(e) for e in rig.world.events.emitted]),
+        "logs": "\n".join(lines),
+        "errors": "\n".join(bobs_try),
+        "delivery": repr(rig.delivery.launched_logins)
+        + repr(rig.delivery.held)
+        + repr(rig.delivery.login_tokens),
+    }
+    found = sorted(name for name, text in texts.items() if token in text)
+    assert found == []
+    assert bobs_try and "not found" in bobs_try[0]
+
+
+def test_a_session_on_a_login_shows_its_id_never_a_value(rig):
+    token = fake_token("v")
+    login = rig.world.add(rig.world.alice, "Shown", token)
+    session = rig.started(credential=login.id)
+    with rig.as_(rig.world.alice):
+        shown = rig.service.get(session.id)
+    assert shown.credential == login.id
+    assert (token in repr(shown)) is False
+
+
+def test_the_choice_waits_for_nothing_in_a_running_session(rig):
+    """Two starts at once on one login: both run on it."""
+    login = rig.world.add(rig.world.alice)
+    first = rig.start(credential=login.id)
+    second = rig.start(credential=login.id)
+    for session in (first, second):
+        rig.wait(session.id, SessionState.IDLE)
+    wait_for(lambda: len(rig.delivery.launched_logins) == 2, what="two launches")
+
+
+# -- over NATS ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def served(rig) -> Iterator[Served]:
+    with nats_server() as url:
+        served = Served(rig.service, url)
+        try:
+            yield served
+        finally:
+            served.stop()
+
+
+def test_over_nats_a_start_and_a_resume_name_the_credential(rig, served):
+    login = rig.world.add(rig.world.alice)
+    client = served.client("api")
+    with rig.as_(rig.world.alice):
+        session = client.start(
+            workspace_id="ws-1", profile_id=ON_KEY_OR_LOGIN.id, credential=login.id
+        )
+    assert session.credential is None  # chosen when the agent starts
+    started = rig.wait(session.id, SessionState.IDLE)
+    assert started.credential == login.id
+    with rig.as_(rig.world.alice):
+        assert client.get(session.id).credential == login.id
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        client.resume(session.id, credential=ORGANISATION)
+    assert rig.wait(session.id, SessionState.IDLE).credential == ORGANISATION
+
+
+def test_over_nats_another_users_login_is_not_found(rig, served):
+    alices = rig.world.add(rig.world.alice)
+    client = served.client("api")
+    with rig.as_(rig.world.bob), pytest.raises(LoginNotFoundError) as refused:
+        client.start(
+            workspace_id="ws-1", profile_id=ON_KEY_OR_LOGIN.id, credential=alices.id
+        )
+    assert str(refused.value) == f"Login {alices.id} not found"
+    bobs_session = rig.started(rig.world.bob, credential=ORGANISATION)
+    _stop(rig, bobs_session.id)
+    with rig.as_(rig.world.bob), pytest.raises(LoginNotFoundError):
+        client.resume(bobs_session.id, credential=alices.id)
+    _nothing_reached_a_sandbox(rig)
+
+
+def test_over_nats_the_refusals_keep_their_codes(rig, served):
+    login = rig.world.add(rig.world.alice)
+    client = served.client("api")
+    rig.world.offers.logins = False
+    with rig.as_(rig.world.alice):
+        with pytest.raises(LoginsNotOfferedError):
+            client.start(
+                workspace_id="ws-1", profile_id=ON_KEY_OR_LOGIN.id, credential=login.id
+            )
+        with pytest.raises(CredentialNotAvailableError):
+            client.start(
+                workspace_id="ws-1", profile_id=LOGIN_ONLY.id, credential=ORGANISATION
+            )
+    _nothing_reached_a_sandbox(rig)
+
+
+def test_over_nats_a_modules_delegation_cannot_name_a_login(rig, served):
+    """The engine's delegation for Alice (a module host's, a schedule's) is
+    not Alice in person; Nexus's (``api``) is."""
+    login = rig.world.add(rig.world.alice)
+    rig.account("engine")
+    client = served.client("engine")
+    with rig.as_(rig.world.alice), pytest.raises(LoginNotInPersonError):
+        client.start(
+            workspace_id="ws-1", profile_id=ON_KEY_OR_LOGIN.id, credential=login.id
+        )
+    _nothing_reached_a_sandbox(rig)
+
+
+# -- in person ---------------------------------------------------------------------
+
+
+def _ctx(**fields: Any) -> CallContext:
+    return CallContext(**fields)
+
+
+ALICE = Principal(id="u-alice", kind="user")
+API = Principal(id="sa-api", kind="service_account", name="api")
+ENGINE = Principal(id="sa-engine", kind="service_account", name="engine")
+
+
+@pytest.mark.parametrize(
+    ("context", "expected"),
+    [
+        (_ctx(principal=ALICE), True),  # her own session token
+        (_ctx(principal=API, on_behalf_of=ALICE), True),  # Nexus in process
+        (
+            _ctx(principal=API, on_behalf_of=ALICE, audience="abi:delegated:agent"),
+            True,  # Nexus over NATS
+        ),
+        (_ctx(principal=ENGINE, on_behalf_of=ALICE), False),
+        (
+            _ctx(principal=ENGINE, on_behalf_of=ALICE, audience="abi:delegated:agent"),
+            False,  # a module host's delegation
+        ),
+        (
+            _ctx(principal=API, on_behalf_of=ALICE, audience="abi:delegated:api-key"),
+            False,  # her personal API key: a script
+        ),
+        (
+            _ctx(principal=ALICE, audience="abi:delegated:api-key"),
+            False,
+        ),
+        (
+            _ctx(principal=API, on_behalf_of=ALICE, audience="abi:delegated:coding"),
+            False,  # a coding agent's key
+        ),
+        (_ctx(principal=API, on_behalf_of=ALICE, scope=()), False),  # narrowed
+        (_ctx(principal=API, on_behalf_of=ALICE, delegated_token="t"), False),
+        (_ctx(principal=API), False),  # api for no one
+        (_ctx(principal=API, on_behalf_of=Principal(id="u-bob", kind="user")), False),
+    ],
+)
+def test_in_person(context, expected):
+    assert in_person(context, "u-alice") is expected

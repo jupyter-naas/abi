@@ -1,0 +1,29 @@
+# Claude Code in ABI's agent image (docker/images/agent-sandbox), on a
+# person's own Claude subscription: a token of `claude setup-token`, which the
+# CLI reads from CLAUDE_CODE_OAUTH_TOKEN and sends as a bearer token. The
+# sandbox's processes see only a placeholder; the proxy puts the token in the
+# Authorization header, for this endpoint and this binary only.
+# agent_session grants it only to a sandbox of the token's owner, in place of
+# the organisation's key (abi-claude-code): never both for one agent.
+# The CLI's telemetry hosts are not here: they stay denied.
+id: abi-claude-code-subscription
+display_name: Claude Code (subscription)
+description: Claude Code CLI with a person's own Claude subscription token
+category: agent
+inference_capable: true
+credentials:
+  - name: oauth_token
+    description: The person's Claude subscription token (claude setup-token)
+    env_vars: [CLAUDE_CODE_OAUTH_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+discovery:
+  credentials: [oauth_token]
+endpoints:
+  - host: api.anthropic.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: [/usr/local/bin/claude]

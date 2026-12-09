@@ -103,6 +103,11 @@ def launch_profile_to_data(profile: Profile) -> dict[str, Any]:
             {"env": env, "provider": provider, "key": key}
             for env, provider, key in profile.secrets
         ],
+        # The people's own logins its program takes (kinds and names, no value).
+        "logins": [
+            {"kind": kind, "env": env, "provider": provider, "replaces": replaces}
+            for kind, env, provider, replaces in profile.logins
+        ],
         "builtin": profile.builtin,
         "version": profile.version,
         # The program's TUI command, for a takeover (no secret: checked at load).
@@ -132,6 +137,11 @@ def launch_profile_from_data(data: dict[str, Any] | None) -> Profile | None:
         secrets=tuple(
             (str(s["env"]), str(s["provider"]), str(s["key"]))
             for s in data.get("secrets") or ()
+        ),
+        # Absent in a copy stored before own logins: no login is used.
+        logins=tuple(
+            (str(x["kind"]), str(x["env"]), str(x["provider"]), str(x["replaces"]))
+            for x in data.get("logins") or ()
         ),
         builtin=bool(data.get("builtin", True)),
         version=int(data.get("version") or 0),

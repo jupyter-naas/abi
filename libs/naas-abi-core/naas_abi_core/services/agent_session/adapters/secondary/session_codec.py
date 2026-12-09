@@ -11,7 +11,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.profile_codec impor
     launch_profile_to_data,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ORGANISATION_CREDENTIAL,
     SCHEMA,
+    SESSION_SCHEMA,
     AgentInfo,
     EventKind,
     ImportMark,
@@ -35,7 +37,7 @@ def _utc(value: datetime) -> datetime:
 def session_to_data(session: Session) -> dict[str, Any]:
     agent = session.agent
     return {
-        "_schema": SCHEMA,
+        "_schema": SESSION_SCHEMA,
         "id": session.id,
         "owner": session.owner,
         "workspace_id": session.workspace_id,
@@ -78,6 +80,8 @@ def session_to_data(session: Session) -> dict[str, Any]:
         # terminal byte), and the history count of the replay import.
         "lease": _lease_to_data(session.lease),
         "import_mark": _mark_to_data(session.import_mark),
+        # What its agent runs on: ``organisation`` or a login id, never a value.
+        "credential": session.credential,
     }
 
 
@@ -114,8 +118,22 @@ def _mcp_key_to_data(key: McpKeyRef | None) -> dict[str, Any] | None:
     }
 
 
+def _upcast(data: dict[str, Any]) -> dict[str, Any]:
+    """A stored session in the shape of ``SESSION_SCHEMA``. 1 -> 2: before own
+    logins, a session on ABI that had started ran on the organisation's key;
+    one on a machine, or one that never started, has no credential."""
+    if int(data.get("_schema") or 1) < 2:
+        data = dict(data)
+        started = bool(data.get("acp_session_id"))
+        data["credential"] = (
+            ORGANISATION_CREDENTIAL if started and not data.get("machine_id") else None
+        )
+        data["_schema"] = 2
+    return data
+
+
 def session_from_data(data: dict[str, Any], version: int) -> Session:
-    # ``_schema`` 1 is the only shape so far: upcast older shapes here.
+    data = _upcast(data)
     agent = data.get("agent")
     return Session(
         id=data["id"],
@@ -158,6 +176,7 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         # Absent in a session stored before terminal takeover: none.
         lease=_lease_from_data(data.get("lease")),
         import_mark=_mark_from_data(data.get("import_mark")),
+        credential=data.get("credential"),
         version=version,
     )
 

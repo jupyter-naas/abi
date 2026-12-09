@@ -141,6 +141,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
     SandboxPolicyService,
 )
+from naas_abi_core.services.agent_session.SessionCredentials import SessionCredentials
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     branch_name_ok,
     repository_ok,
@@ -587,6 +588,19 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self.logins: LoginService = self._login_service(
             login_store, login_sealer, login_usage
         )
+        # Each agent's credential: the organisation's key or its owner's own
+        # login. A removed or replaced token stops the agents on it at once.
+        self.session_credentials = SessionCredentials(
+            logins=self.logins,
+            logins_offered=self.logins_offered,
+            takes_logins=lambda: bool(
+                self.credentials is not None
+                and getattr(self.credentials, "takes_logins", False)
+            ),
+            clock=self.clock,
+        )
+        self.runner.session_credentials = self.session_credentials
+        self.logins.on_token_end = self.runner.stop_on_login
         if direct_switch is None:
             # The organisation's switch, in its sandbox policy (off by default).
             from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
@@ -926,9 +940,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
         direct: bool = False,
         repository: str | None = None,
         branch: str | None = None,
+        credential: str | None = None,
     ) -> Session:
         """Write the session (``starting``) and return at once; the agent starts
         in the background, then takes the first prompt if given.
+
+        ``credential``: ``organisation`` or one of the caller's own login ids
+        (``AGENTS.md``, "The credential of a session"); checked here, before
+        anything is written. None: the first entry of the caller's order that
+        has room, chosen when the agent starts.
 
         ``repository`` (``<owner>/<name>``) is cloned into the session's
         sandbox, on ``branch`` when given (checked out, or made). Both need
@@ -976,6 +996,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._require_use(container)
         self.profile_ops.require("UseProfile", container, profile_id)
         profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
+        credential = self.session_credentials.checked(credential)
+        self.session_credentials.check_choice(
+            credential,
+            profile=profile,
+            owner=principal,
+            container=container,
+            machine_id=machine_id,
+            context=current_call_context(),
+        )
         refusal = self.offer_refusal(container, profile.model)
         if refusal is not None:
             # At once: no session, no agent, no sandbox.
@@ -1023,6 +1052,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 session,
                 content,
                 placement=None if machine is None else self._placement(direct, missing),
+                credential=credential,
             )
         except CapacityError:
             self.store.put_session(session.but(state=SessionState.FAILED, runner=None))
@@ -1337,14 +1367,29 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self._emit(AgentSessionCancelled(user=principal, session_id=session_id))
         return cancelled
 
-    def resume(self, session_id: str) -> SessionState:
-        """On ``stopped``: start the agent and load its session again."""
+    def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
+        """On ``stopped``: start the agent and load its session again.
+        ``credential``: as at a start (checked before anything is done); None:
+        the session's own, else the owner's order."""
         session, principal = self._act("Resume", session_id)
         self._require_use(session.container)
+        credential = self.session_credentials.checked(credential)
+        if credential is not None:
+            profile = session.profile or self.profiles.resolve(
+                session.profile_id, session.workspace_id
+            )
+            self.session_credentials.check_choice(
+                credential,
+                profile=profile,
+                owner=session.owner,
+                container=session.container,
+                machine_id=session.machine_id,
+                context=current_call_context(),
+            )
         direct_on = None
         if session.state not in FINAL_STATES:
             direct_on = self._machine_ready(session)
-        state = self.runner.resume(session)
+        state = self.runner.resume(session, credential)
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         return state

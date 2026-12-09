@@ -45,7 +45,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
 | read | `GetStatus`, `GetLogs`: `environment` |
-| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
+| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `grant_login` (to a sandbox of the login's owner only), `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 
 - **Resources.** `environment/<owner principal id>/<environment id>` is personal,
@@ -285,7 +285,10 @@ coding_environment_adapter:
     ABI writes `/**` for an allowed entry that names no binary, and a
     document that names binaries narrows the rule to them.
 - **Provider profiles.** `naas_abi_sdk/openshell/profiles/*.yaml`, imported
-  into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
+  into each workspace (updated when they exist): `abi-claude-code`,
+  `abi-claude-code-subscription` (a person's own Claude subscription login,
+  `CLAUDE_CODE_OAUTH_TOKEN` as a bearer `authorization` header,
+  api.anthropic.com only, from `/usr/local/bin/claude`), `abi-codex`
   (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
   back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key, and
   the three hosts: for a person's own grant), `abi-opencode-anthropic` (an
@@ -309,6 +312,15 @@ coding_environment_adapter:
     that the caller made (an agent session's MCP key), not a secret of the
     secret service, in a provider of `profile` attached to this one sandbox
     (`GrantSecret`). `label` says where it comes from, never the value.
+  - `grant_login(workspace_id, login_owner, profile, env_var, token, label)`:
+    a person's own login, in a provider of `profile` attached to this one
+    sandbox. `token` comes from `agent_session` (its `open_login`), never from
+    a request: an object whose `reveal()` gives the value. Checks
+    `GrantSecret` on the environment, and that the sandbox's owner as the
+    gateway records it (its `abi.owner` label, read again at the call) is
+    `login_owner`: a login never reaches another person's sandbox
+    (`AccessDeniedError`). It never returns the value; its error texts are
+    scrubbed of it and of `sk-ant-` forms, with no chained cause.
   - `rotate_credential(workspace_id, provider, value)`: a new value of that
     provider (`GrantSecret`), with OpenShell's `UpdateProvider`.
     `RotateProviderCredential` is not used: it takes no value (it starts a
@@ -378,7 +390,7 @@ coding_environment_adapter:
   goes too, in all three cases. A command that clears its environment escapes
   the mark. `resize` needs stdin open. A background child that keeps stdout open
   makes the gateway end the exec with code 74.
-- **In process only.** `open_process`, `grant_secret`, `grant_credential`,
+- **In process only.** `open_process`, `grant_secret`, `grant_credential`, `grant_login`,
   `rotate_credential`, `revoke_credential`, `credential_grants`,
   `credential_placeholder` and `use_mcp_endpoint` have no NATS subject, and
   no NATS field sets `provision`'s `purpose`:

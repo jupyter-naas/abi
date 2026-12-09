@@ -34,6 +34,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Profile,
     Session,
 )
+from naas_abi_core.services.agent_session.LoginPorts import KINDS, LoginToken
 
 PROFILE_SCHEMA = 1  # ``_schema`` of a stored workspace profile
 
@@ -118,15 +119,32 @@ def settable_env_name(name: str) -> bool:
 
 
 @dataclass(frozen=True)
+class LoginSource:
+    """A person's own login that a program takes in place of a slot's secret:
+    its kind (``LoginPorts.KINDS``), the environment name its process reads,
+    and the OpenShell provider type that holds it. Only the session owner's
+    own login of that kind fills it, never a secret a profile names."""
+
+    kind: str
+    env: str
+    provider: str
+
+
+@dataclass(frozen=True)
 class SecretSlot:
     """A secret a program needs: the environment name its process reads, and
     the OpenShell provider type that may hold it (so a model key goes only to
-    its vendor's hosts). A profile fills a slot with a secret key name."""
+    its vendor's hosts). A profile fills a slot with a secret key name: the
+    organisation's key. ``logins``: the owners' own logins that the program
+    takes in its place; a session on one gets no value in ``env``. A slot
+    with logins may stay empty in a profile: its sessions then run on logins
+    only."""
 
     name: str
     env: str
     provider: str
     required: bool = True
+    logins: tuple[LoginSource, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -213,7 +231,12 @@ def check_program(program: Program) -> None:
             raise ValueError(f"{where}: secret slot {slot.name!r}: a lower-case name")
         if not PROVIDER_TYPE.fullmatch(slot.provider):
             raise ValueError(f"{where}: secret slot {slot.name!r}: a provider type")
-    reserved = {n for n in named if n} | {s.env for s in program.secrets}
+    check_login_sources(program, where)
+    reserved = (
+        {n for n in named if n}
+        | {s.env for s in program.secrets}
+        | {source.env for s in program.secrets for source in s.logins}
+    )
     for name in program.allowed_env:
         if name in reserved or not settable_env_name(name):
             raise ValueError(
@@ -228,6 +251,31 @@ def check_program(program: Program) -> None:
     if program.mcp_timeout_ms is not None and program.mcp_timeout_ms < 1:
         raise ValueError(f"{where}: mcp_timeout_ms is positive")
     check_terminal(program.terminal, program.terminal_env, where)
+
+
+def check_login_sources(program: Program, where: str) -> None:
+    """The logins a program's slots take: a known kind, once in the program;
+    an environment name of its own (not a slot's, not the program's); a
+    provider type."""
+    kinds: set[str] = set()
+    envs = {s.env for s in program.secrets} | set(program.env)
+    for slot in program.secrets:
+        for source in slot.logins:
+            here = f"{where}: secret slot {slot.name!r}: login {source.kind!r}"
+            if source.kind not in KINDS:
+                raise ValueError(f"{here}: a login kind, one of {sorted(KINDS)}")
+            if source.kind in kinds:
+                raise ValueError(f"{here}: each login kind in one slot, once")
+            kinds.add(source.kind)
+            if not ENV_NAME.fullmatch(source.env) or source.env in envs:
+                raise ValueError(
+                    f"{here}: an environment name of its own (not a slot's)"
+                )
+            envs.add(source.env)
+            if not PROVIDER_TYPE.fullmatch(source.provider):
+                raise ValueError(f"{here}: a provider type")
+            if source.provider == slot.provider:
+                raise ValueError(f"{here}: a provider type of its own, not the slot's")
 
 
 def check_terminal(
@@ -355,13 +403,18 @@ class AgentProfile:
 @dataclass(frozen=True)
 class ProfileView:
     """A profile as a caller lists it: ``usable`` (the caller may start it,
-    ``UseProfile``), ``model_offered`` (the workspace offers its model) and
-    ``terminal`` (its program has a TUI: its session may be taken over)."""
+    ``UseProfile``), ``model_offered`` (the workspace offers its model),
+    ``terminal`` (its program has a TUI: its session may be taken over),
+    ``logins`` (the kinds of a person's own login its program may run on, in
+    its order) and ``login_only`` (it has no organisation key for a slot a
+    login fills: it runs on its owner's login only)."""
 
     profile: AgentProfile
     usable: bool
     model_offered: bool
     terminal: bool = False
+    logins: tuple[str, ...] = ()
+    login_only: bool = False
 
 
 def check_profile_id(profile_id: str) -> None:
@@ -447,7 +500,9 @@ def check_spec(
                 f"The secret slot {slot_name} takes a secret's key name, not a value"
             )
     for slot in program.secrets:
-        if slot.required and slot.name not in spec.secrets:
+        # A slot that takes logins may stay empty: its sessions run on their
+        # owners' logins only (no organisation's key).
+        if slot.required and not slot.logins and slot.name not in spec.secrets:
             raise InvalidProfileError(
                 f"The program {program.id} needs its secret slot {slot.name!r}"
             )
@@ -533,6 +588,11 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
             (slot.env, slot.provider, spec.secrets[slot.name])
             for slot in program.secrets
             if slot.name in spec.secrets
+        ),
+        logins=tuple(
+            (source.kind, source.env, source.provider, slot.env)
+            for slot in program.secrets
+            for source in slot.logins
         ),
         builtin=profile.builtin,
         version=profile.version,
@@ -627,6 +687,23 @@ def refuse_on_machine(session: Session) -> None:
         )
 
 
+@dataclass(frozen=True)
+class LoginLaunch:
+    """A login a session's agent runs on, for ``CredentialDelivery.launch_login``:
+    the login (its id, kind and owner), where it goes (``env`` of the provider
+    type ``provider``, a program's ``LoginSource``), the slot variable it
+    replaces (``replaces``: that slot's secret is not given), and the token, in
+    process only (its ``repr`` shows ``***``)."""
+
+    login_id: str
+    kind: str
+    owner: str
+    env: str
+    provider: str
+    replaces: str
+    token: LoginToken = field(repr=False)
+
+
 class CredentialDelivery(ABC):
     """The credentials of a session's agent process.
 
@@ -651,9 +728,27 @@ class CredentialDelivery(ABC):
     # provider does). False: the runner renews a key by a restart of the agent
     # between turns (``session/load`` with the new key in its header).
     rotates_live: bool = True
+    # Whether ``launch_login`` gives an agent a person's own login. Only an
+    # adapter that keeps the token out of the agent's reach does (a sandbox's
+    # provider: placeholders only). False: every session runs on the
+    # organisation's key.
+    takes_logins: bool = False
 
     @abstractmethod
-    def launch(self, session: Session, profile: Profile) -> dict[str, str]: ...
+    def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        """The profile's secrets, on the organisation's key. A credential of
+        the profile's logins that the agent still holds goes first: an agent
+        never holds a login and the key it replaces."""
+
+    def launch_login(
+        self, session: Session, profile: Profile, login: LoginLaunch
+    ) -> dict[str, str]:
+        """As ``launch``, on the session owner's own login: the login in
+        ``login.env``, and no secret of the slot it replaces (that one goes
+        first when the agent still holds it). Only for ``takes_logins``."""
+        raise NotImplementedError(
+            f"{type(self).__name__} gives no agent a person's own login"
+        )
 
     @abstractmethod
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]: ...
