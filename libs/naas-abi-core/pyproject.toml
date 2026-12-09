@@ -119,10 +119,12 @@ otel = [
 # SDK's (naas_abi_sdk.openshell), whose extra pins openshell exactly: the client
 # uses the package's gRPC stubs, which are in a private module
 # (``openshell._proto``). Not in ``all``: a deployment that runs sandboxes adds it.
-# 0.12.0 is the first naas-abi-sdk release with naas_abi_sdk.openshell (0.11.0,
-# released from main, has no such extra).
+# No release of naas-abi-sdk has naas_abi_sdk.openshell yet: 0.12.0 (released
+# from main) has no openshell extra. The floor is the next minor release. If main
+# releases 0.13.0 before this module is on main, raise the floor to the release
+# that has it.
 openshell = [
-    "naas-abi-sdk[openshell]>=0.12.0",
+    "naas-abi-sdk[openshell]>=0.13.0",
 ]
 [project.scripts]
 onto2py = "naas_abi_core.utils.onto2py.__main__:main"
