@@ -105,6 +105,13 @@ jobs:
           # A test skipped for want of nats-server fails instead.
           ABI_REQUIRE_NATS_SERVER: '1'
         run: make test-work-nexus
+      - name: Run the agent session routes and the terminal takeover over NATS
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
+          # A test skipped for want of nats-server fails instead.
+          ABI_REQUIRE_NATS_SERVER: '1'
+        run: make test-agent-sessions-nexus
       - name: Run Workspace Tasks' retirement at start on SQLite and PostgreSQL
         env:
           UV_PYTHON: ${{ matrix.python-version }}

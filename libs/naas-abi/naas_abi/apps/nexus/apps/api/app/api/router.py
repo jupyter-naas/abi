@@ -31,6 +31,9 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
     sandbox_policy_router as agent_sandbox_policy_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
+    terminal_router as agent_terminal_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
 from naas_abi.apps.nexus.apps.api.app.services.api_keys.handlers import router as api_keys_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.handlers import router as apps_router
@@ -173,6 +176,8 @@ api_router.include_router(
     agent_sandbox_policy_router, prefix="/agent-sessions", tags=["agent-sessions"]
 )
 api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
+# The terminal of a taken-over session: a WebSocket that signs in with the session cookie.
+api_router.include_router(agent_terminal_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(machines_router, prefix="/machines", tags=["machines"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])

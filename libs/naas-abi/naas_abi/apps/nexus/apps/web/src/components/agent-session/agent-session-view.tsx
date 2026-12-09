@@ -12,10 +12,15 @@
  * The composer takes files too: pasted, dropped or picked. Each one uploads at once into the
  * session's sandbox and shows as a chip; Send gives the text and the links of the ready files
  * (off while a file uploads).
+ *
+ * Terminal takeover: when the session's profile has a TUI, "Take over" runs it in place of the
+ * agent (during a turn after a confirm: the turn is cancelled). While the session is
+ * `taken_over` the terminal panel shows and the composer is off; "Give back" starts the agent
+ * again, and the TUI's turns come in the timeline marked "From the terminal".
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowDown, MoreHorizontal, Paperclip, Send, Square } from 'lucide-react';
+import { ArrowDown, MoreHorizontal, Paperclip, Send, Square, SquareTerminal, Undo2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -47,19 +52,23 @@ import { openRequests } from '@/lib/agent-sessions/reducer';
 import { placementText } from '@/lib/agent-sessions/run-on';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
+import { terminalEndLabel } from '@/lib/agent-sessions/terminal-socket';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
 import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 import type { SendAccessAnswer } from './request-cards';
 import { FileChip } from './file-chip';
 import { useAgentSession, type SessionEventSource } from './use-agent-session';
 import { SessionTimeline } from './session-timeline';
+import { TerminalPanel } from './terminal-panel';
 import './agent-session.css';
 
 /** How near the bottom (px) still counts as "at the bottom": the timeline follows. */
 const FOLLOW_SLACK_PX = 48;
 
-const COMPOSER_OFF: readonly SessionState[] = ['starting', 'running', 'waiting'];
+const COMPOSER_OFF: readonly SessionState[] = ['starting', 'running', 'waiting', 'taken_over'];
 const CAN_STOP: readonly SessionState[] = ['running', 'waiting'];
+/** The states a takeover starts from (`running` with a confirm: the turn is cancelled). */
+const CAN_TAKE_OVER: readonly SessionState[] = ['idle', 'stopped', 'waiting', 'running'];
 const ENDED: readonly SessionState[] = ['closed', 'failed'];
 
 function UsageMeter({ used, size, cost }: { used: number; size: number; cost: { amount: number; currency: string } | null }) {
@@ -91,6 +100,7 @@ export function AgentSessionView({
   api,
   readOnly = false,
   profileName,
+  hasTerminal,
   listHref,
   onSessionChange,
   events,
@@ -101,6 +111,8 @@ export function AgentSessionView({
   readOnly?: boolean;
   /** The name of the session's profile, when the caller knows it. */
   profileName?: (profileId: string) => string | undefined;
+  /** Whether the profile's program has a TUI (a session of it can be taken over). */
+  hasTerminal?: (profileId: string) => boolean | undefined;
   /** Where "not found" leads back to. */
   listHref?: string;
   /** The session as read, after each change of its state. */
@@ -130,6 +142,11 @@ export function AgentSessionView({
   const [stopping, setStopping] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [confirmTakeOver, setConfirmTakeOver] = useState(false);
+  const [takingOver, setTakingOver] = useState(false);
+  const [givingBack, setGivingBack] = useState(false);
+  // Why this tab's terminal ended, while it is not taken over again.
+  const [terminalEnd, setTerminalEnd] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const [newBelow, setNewBelow] = useState(false);
@@ -340,6 +357,56 @@ export function AgentSessionView({
     }
   };
 
+  // -- terminal takeover -------------------------------------------------------------------
+  const takeOver = async (cancelTurn: boolean) => {
+    setTakingOver(true);
+    try {
+      await api.takeOver(sessionId, cancelTurn);
+      setConfirmTakeOver(false);
+      setTerminalEnd(null);
+      void refresh();
+    } catch (err) {
+      if (!cancelTurn && isApiError(err, 'turn_running')) {
+        // A turn started since: the person confirms its cancel.
+        setConfirmTakeOver(true);
+      } else {
+        setConfirmTakeOver(false);
+        report(err, 'The terminal did not start');
+      }
+    } finally {
+      setTakingOver(false);
+    }
+  };
+
+  const startTakeOver = () => {
+    if (state === 'running') setConfirmTakeOver(true);
+    else void takeOver(false);
+  };
+
+  const giveBack = async () => {
+    setGivingBack(true);
+    try {
+      await api.giveBack(sessionId);
+      void refresh();
+    } catch (err) {
+      report(err, 'The terminal was not given back');
+    } finally {
+      setGivingBack(false);
+    }
+  };
+
+  const stillTakenOver = useCallback(
+    async () => (await api.get(sessionId)).state === 'taken_over',
+    [api, sessionId],
+  );
+  const terminalEnded = useCallback(
+    (reason: string) => {
+      setTerminalEnd(reason);
+      void refresh();
+    },
+    [refresh],
+  );
+
   // The person's own turn in progress keeps "Stop" usable while the turn ends.
   useEffect(() => {
     if (state && !CAN_STOP.includes(state)) setStopping(false);
@@ -406,6 +473,9 @@ export function AgentSessionView({
   const composerOff = filesOff;
   const canStop = !viewOnly && state !== null && CAN_STOP.includes(state);
   const ended = state !== null && ENDED.includes(state);
+  const takenOver = state === 'taken_over';
+  const canTakeOver =
+    !viewOnly && !!session && hasTerminal?.(session.profile_id) === true && state !== null && CAN_TAKE_OVER.includes(state);
 
   return (
     <div className="agent-session-view" data-state={state ?? undefined} data-read-only={viewOnly ? '' : undefined}>
@@ -441,6 +511,32 @@ export function AgentSessionView({
               Reconnecting…
             </Badge>
           )}
+          {canTakeOver && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={startTakeOver}
+              disabled={takingOver}
+              title="Work in the agent's own terminal, in the same session"
+              data-testid="agent-session-take-over"
+            >
+              {takingOver ? <Spinner size={12} /> : <SquareTerminal size={12} aria-hidden="true" />}
+              Take over
+            </Button>
+          )}
+          {!viewOnly && takenOver && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void giveBack()}
+              disabled={givingBack}
+              title="Stop the terminal and give the session back to the agent"
+              data-testid="agent-session-give-back"
+            >
+              {givingBack ? <Spinner size={12} /> : <Undo2 size={12} aria-hidden="true" />}
+              Give back
+            </Button>
+          )}
           {canStop && (
             <Button size="sm" variant="secondary" onClick={() => void stop()} disabled={stopping} data-testid="agent-session-stop">
               {stopping ? <Spinner size={12} /> : <Square size={12} aria-hidden="true" />}
@@ -461,6 +557,21 @@ export function AgentSessionView({
           )}
         </div>
       </header>
+
+      {!viewOnly && takenOver && session && (
+        <TerminalPanel
+          key={session.id}
+          sessionId={session.id}
+          lease={session.lease ?? null}
+          stillTakenOver={stillTakenOver}
+          onEnded={terminalEnded}
+        />
+      )}
+      {!viewOnly && !takenOver && terminalEnd !== null && (
+        <div className="agent-session-terminal-end" data-testid="agent-session-terminal-end">
+          <Notice tone="info">{terminalEndLabel(terminalEnd)}</Notice>
+        </div>
+      )}
 
       <div className="agent-session-scroll" ref={scroller} onScroll={onScroll} data-testid="agent-session-timeline">
         <div className="agent-session-timeline">
@@ -497,6 +608,11 @@ export function AgentSessionView({
             <>
               {state === 'stopped' && (
                 <p className="agent-session-note">The agent stopped after a time with no work. A new message starts it again.</p>
+              )}
+              {takenOver && (
+                <p className="agent-session-note" data-testid="agent-session-taken-over-note">
+                  You work in the terminal above. Give it back to write to the agent here.
+                </p>
               )}
               {open.length > 0 && (
                 <p className="agent-session-note">
@@ -544,7 +660,13 @@ export function AgentSessionView({
                 <Field label={<span className="sr-only">Message</span>} error={promptError ?? undefined} className="agent-session-composer-field">
                   <Textarea
                     aria-label="Message to the agent"
-                    placeholder={composerOff ? 'The agent is working…' : 'Write to the agent (Ctrl+Enter sends)'}
+                    placeholder={
+                      takenOver
+                        ? 'The session is in the terminal'
+                        : composerOff
+                          ? 'The agent is working…'
+                          : 'Write to the agent (Ctrl+Enter sends)'
+                    }
                     value={text}
                     rows={3}
                     disabled={composerOff || sending}
@@ -606,6 +728,16 @@ export function AgentSessionView({
         </footer>
       )}
 
+      <ConfirmDialog
+        open={confirmTakeOver}
+        title="Take over during a turn?"
+        description="The running turn is cancelled. Then the agent's own terminal starts in the same session."
+        confirmLabel="Cancel the turn and take over"
+        cancelLabel="Keep the turn"
+        busy={takingOver}
+        onConfirm={() => void takeOver(true)}
+        onCancel={() => setConfirmTakeOver(false)}
+      />
       <ConfirmDialog
         open={confirmClose}
         title="Close this session?"

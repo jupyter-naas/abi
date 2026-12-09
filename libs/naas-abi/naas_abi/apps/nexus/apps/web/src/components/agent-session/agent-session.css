@@ -839,3 +839,79 @@
     max-width: 160px;
   }
 }
+
+/* -- terminal takeover ------------------------------------------------------------------ */
+
+.agent-session-terminal {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: min(60vh, 560px);
+  min-height: 240px;
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.agent-session-terminal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.agent-session-terminal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: 600;
+  color: var(--foreground-hex);
+}
+
+.agent-session-terminal-readonly {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-6);
+  border-top: 1px solid var(--border-hex);
+  font-size: var(--font-size-sm);
+  background: var(--card-hex);
+}
+
+.agent-session-terminal-notice {
+  margin: 0 var(--space-6) var(--space-2);
+}
+
+.agent-session-terminal-screen {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  background: #0b0b0c;
+  overflow: hidden;
+}
+
+.agent-session-terminal-screen[data-read-only] {
+  opacity: 0.85;
+}
+
+.agent-session-terminal-end {
+  padding: var(--space-2) var(--space-6) 0;
+}
+
+.agent-session-terminal-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.agent-session-from-terminal {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}

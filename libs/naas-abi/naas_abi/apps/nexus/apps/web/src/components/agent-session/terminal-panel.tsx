@@ -1,0 +1,194 @@
+'use client';
+
+/**
+ * The terminal of a taken-over session: xterm.js on the terminal's WebSocket
+ * (`lib/agent-sessions/terminal-socket.ts`). One tab is the writer; another tab of the
+ * same person is read only, with a banner and "Take the keyboard here". After a short
+ * network drop the panel connects again; when the terminal ends, it says why.
+ *
+ * xterm.js loads in the browser only (`xterm-loader.ts`). No terminal byte is kept here.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Keyboard, SquareTerminal } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Notice } from '@/components/ui/notice';
+import { Spinner } from '@/components/ui/spinner';
+import { getApiUrl } from '@/lib/config';
+import {
+  TerminalConnection,
+  terminalEndLabel,
+  terminalSocketUrl,
+  type SocketLike,
+  type TerminalConnectionState,
+} from '@/lib/agent-sessions/terminal-socket';
+import type { TerminalLease } from '@/lib/agent-sessions/types';
+import { loadXterm, type FitLike, type TerminalLike } from './xterm-loader';
+import '@xterm/xterm/css/xterm.css';
+
+function sinceLabel(since: string): string | null {
+  const at = Date.parse(since);
+  if (Number.isNaN(at)) return null;
+  return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+/** A string of `onBinary` (one byte for each character) as bytes. */
+function binaryBytes(data: string): Uint8Array {
+  const bytes = new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i += 1) bytes[i] = data.charCodeAt(i) & 0xff;
+  return bytes;
+}
+
+export function TerminalPanel({
+  sessionId,
+  lease,
+  stillTakenOver,
+  onEnded,
+  openSocket,
+}: {
+  sessionId: string;
+  lease: TerminalLease | null;
+  /** Before a retry: a read of the session (is it still taken over?). */
+  stillTakenOver: () => Promise<boolean>;
+  /** The terminal ended for this tab (the page reads the session again). */
+  onEnded?: (reason: string) => void;
+  /** A test gives a fake socket. */
+  openSocket?: (url: string) => SocketLike;
+}) {
+  const screen = useRef<HTMLDivElement>(null);
+  const connection = useRef<TerminalConnection | null>(null);
+  const terminal = useRef<TerminalLike | null>(null);
+  const [state, setState] = useState<TerminalConnectionState>('connecting');
+  const [writer, setWriter] = useState<boolean | null>(null);
+  const [ended, setEnded] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const checkRef = useRef(stillTakenOver);
+  checkRef.current = stillTakenOver;
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
+
+  useEffect(() => {
+    let disposed = false;
+    let term: TerminalLike | null = null;
+    let fit: FitLike | null = null;
+    let observer: ResizeObserver | null = null;
+    let conn: TerminalConnection | null = null;
+    const encoder = new TextEncoder();
+    const refit = () => {
+      try {
+        fit?.fit();
+      } catch {
+        // A hidden panel has no size: the next resize fits it.
+      }
+    };
+
+    loadXterm().then(
+      (xterm) => {
+        if (disposed || !screen.current) return;
+        term = xterm.createTerminal();
+        fit = xterm.createFit();
+        term.loadAddon(fit);
+        term.options.disableStdin = true;
+        term.open(screen.current);
+        refit();
+        terminal.current = term;
+        const current = term;
+        conn = new TerminalConnection({
+          url: ({ cols, rows }) => terminalSocketUrl(getApiUrl(), sessionId, cols, rows, window.location.href),
+          size: () => ({ cols: current.cols, rows: current.rows }),
+          openSocket,
+          stillTakenOver: () => checkRef.current(),
+          onAttach: () => {
+            current.reset();
+            setNotice(null);
+          },
+          onBytes: (bytes) => current.write(bytes),
+          onStatus: (status) => {
+            setWriter(status.writer);
+            current.options.disableStdin = !status.writer;
+            if (status.writer) current.focus();
+          },
+          onError: (error) => setNotice(error.message || error.code),
+          onState: setState,
+          onEnded: (reason) => {
+            current.options.disableStdin = true;
+            setEnded(reason);
+            endedRef.current?.(reason);
+          },
+        });
+        connection.current = conn;
+        current.onData((data) => conn?.send(encoder.encode(data)));
+        current.onBinary((data) => conn?.send(binaryBytes(data)));
+        current.onResize(({ cols, rows }) => conn?.resize(cols, rows));
+        if (typeof ResizeObserver !== 'undefined') {
+          observer = new ResizeObserver(refit);
+          observer.observe(screen.current);
+        }
+        conn.start();
+      },
+      () => {
+        if (!disposed) setFailed(true);
+      },
+    );
+
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      conn?.dispose();
+      term?.dispose();
+      connection.current = null;
+      terminal.current = null;
+    };
+  }, [openSocket, sessionId]);
+
+  const takeKeyboard = useCallback(() => connection.current?.takeKeyboard(), []);
+  const since = lease ? sinceLabel(lease.since) : null;
+  const readOnly = writer === false && ended === null;
+
+  return (
+    <section className="agent-session-terminal" aria-label="Terminal" data-testid="agent-session-terminal" data-state={state}>
+      <div className="agent-session-terminal-bar">
+        <span className="agent-session-terminal-title">
+          <SquareTerminal size={14} aria-hidden="true" />
+          Terminal
+        </span>
+        {since && <span className="agent-session-terminal-lease">Taken over since {since}</span>}
+        {state === 'connecting' && (
+          <Badge variant="info">
+            <Spinner size={10} /> Connecting…
+          </Badge>
+        )}
+        {state === 'reconnecting' && (
+          <Badge variant="warning" title="The connection dropped: it connects again">
+            Reconnecting…
+          </Badge>
+        )}
+        {state === 'open' && writer === true && <Badge variant="success">You type here</Badge>}
+      </div>
+      {readOnly && (
+        <div className="agent-session-terminal-readonly" data-testid="agent-session-terminal-readonly">
+          <span>Read only: another tab has the keyboard.</span>
+          <Button size="sm" variant="secondary" onClick={takeKeyboard} data-testid="agent-session-take-keyboard">
+            <Keyboard size={12} aria-hidden="true" />
+            Take the keyboard here
+          </Button>
+        </div>
+      )}
+      {notice && (
+        <Notice tone="error" className="agent-session-terminal-notice">
+          {notice}
+        </Notice>
+      )}
+      {ended !== null && (
+        <div data-testid="agent-session-terminal-ended" data-reason={ended}>
+          <Notice tone={ended === 'button' ? 'info' : 'warning'} className="agent-session-terminal-notice">
+            {terminalEndLabel(ended)}
+          </Notice>
+        </div>
+      )}
+      {failed && <Notice tone="error">The terminal could not load in this browser.</Notice>}
+      <div className="agent-session-terminal-screen" ref={screen} data-read-only={readOnly ? '' : undefined} />
+    </section>
+  );
+}

@@ -2,8 +2,10 @@
 
 The routes of the core ``agent_session`` service (``naas_abi_core.services.
 agent_session``): start, list, get, prompt, answer, cancel, resume, close, add a
-file, a page of stored events, and the events as Server-Sent Events
-(``agent_sessions__primary_adapter__streaming``).
+file, a page of stored events, the events as Server-Sent Events
+(``agent_sessions__primary_adapter__streaming``), and the terminal takeover:
+``POST /{id}/takeover``, ``POST /{id}/give-back`` and the terminal's WebSocket
+(``agent_sessions__primary_adapter__terminal``).
 
 Off unless both are true; else every route is a 404, as for a session that does
 not exist:
@@ -36,6 +38,16 @@ first (with the user's email and name), and a deployment with no
 ``source_control`` refuses a repository (``SOURCE_CONTROL_UNAVAILABLE``, 422).
 In a view (``view_as``), the person's sessions are private: the list
 is empty and a session is a 404.
+
+**Terminal takeover.** ``POST /{id}/takeover`` (body ``{"cancel_turn": bool}``)
+runs the agent's own TUI in place of the agent: the session is ``taken_over``,
+with its ``lease``. During a turn the call needs ``cancel_turn`` (else
+``TURN_RUNNING``), and the turn ends ``cancelled``. ``POST /{id}/give-back``
+ends the TUI and starts the agent again on the same ACP session. Only the owner
+(``agent_session:TakeOver``). A profile whose program has no TUI is
+``TAKEOVER_UNSUPPORTED`` (409); a prompt while taken over is ``TAKEN_OVER``
+(409); a takeover or a give-back that the engine did not end in 90 s is
+``TERMINAL_TIMEOUT`` (504): it goes on, and the session's events tell its end.
 
 **Files.** ``POST /{id}/files`` takes one file (multipart, field ``file``) and
 writes it into the session's sandbox, outside its clone; 201 with the ACP
@@ -108,6 +120,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import SourceContr
 from naas_abi_core.services.source_control.SourceControlService import SourceControlService
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import UploadFile
+from starlette.requests import HTTPConnection
 
 FEATURE = "agent_session"
 T = TypeVar("T")
@@ -126,8 +139,9 @@ def _not_found() -> HTTPException:
 # -- the service -------------------------------------------------------------------
 
 
-def get_agent_session_service(request: Request) -> AgentSessions | None:
-    """The engine's ``agent_session`` service, or None when it is not configured."""
+def get_agent_session_service(request: HTTPConnection) -> AgentSessions | None:
+    """The engine's ``agent_session`` service, or None when it is not configured.
+    A request's or a WebSocket's (the terminal)."""
     service = getattr(request.app.state, "agent_session", None)
     if service is not None:
         return service
@@ -248,6 +262,10 @@ def session_json(session: Session) -> dict[str, Any]:
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
+        # While taken over: who holds the agent in its TUI, and since when.
+        "lease": None
+        if session.lease is None
+        else {"holder": session.lease.holder, "since": session.lease.since.isoformat()},
     }
 
 
@@ -307,6 +325,13 @@ class PromptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: Content
+
+
+class TakeOverRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # During a turn: cancel it (else TURN_RUNNING).
+    cancel_turn: bool = False
 
 
 class AnswerRequest(BaseModel):
@@ -469,6 +494,32 @@ async def close_session(
     """Stop the agent and close the session (read only from then). Can be done again."""
     await _session(service, user, session_id)
     return session_json(await _call(service.close, session_id))
+
+
+@router.post("/{session_id}/takeover", dependencies=[declares("agent_session:TakeOver")])
+async def take_over(
+    session_id: str,
+    body: TakeOverRequest | None = None,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessions = Depends(_service),
+) -> dict[str, Any]:
+    """Run the agent's own TUI in place of the agent (``taken_over``). The browser
+    then opens the terminal's WebSocket. During a turn only with ``cancel_turn``."""
+    await _session(service, user, session_id)
+    cancel = body.cancel_turn if body is not None else False
+    return session_json(await _call(service.take_over, session_id, cancel_turn=cancel))
+
+
+@router.post("/{session_id}/give-back", dependencies=[declares("agent_session:TakeOver")])
+async def give_back(
+    session_id: str,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessions = Depends(_service),
+) -> dict[str, Any]:
+    """End the TUI and give the agent back its keyboard: it starts again on the
+    same ACP session, and the TUI's turns become events (``source: terminal``)."""
+    await _session(service, user, session_id)
+    return session_json(await _call(service.give_back, session_id))
 
 
 # A multipart body holds its boundaries and part headers around the file: a

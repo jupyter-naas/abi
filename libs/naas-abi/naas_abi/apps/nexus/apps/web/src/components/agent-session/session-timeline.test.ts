@@ -84,3 +84,38 @@ describe('SessionTimeline', () => {
   });
 });
 
+
+describe('SessionTimeline: terminal takeover', () => {
+  it('shows the takeover and give-back rows, and marks the TUI\'s turns "From the terminal"', async () => {
+    seq = 0;
+    const view = reduceEvents(emptyView(), [
+      ev('user_message', { content: [{ type: 'text', text: 'from the agent page' }] }),
+      ev('turn_end', { turn_id: 't1', stop_reason: 'cancelled' }),
+      ev('takeover', { by: 'user-1', turn_cancelled: true }, null),
+      ev('user_message', { content: [{ type: 'text', text: 'typed in the TUI' }], source: 'terminal' }, null),
+      ev('text', { role: 'thought', text: 'Thinking.', source: 'terminal' }, null),
+      ev('text', { role: 'agent', text: 'Hello from the TUI.', source: 'terminal' }, null),
+      ev('give_back', { reason: 'tui_exit', by: 'user-1', import: 'done', count: 2 }, null),
+      ev('give_back', { reason: 'button', by: 'user-1', import: 'skipped', count: 0 }, null),
+    ]);
+    mounted = await mount(Harness, { initial: view });
+    const host = mounted.host;
+    expect(host.querySelector('[data-kind="takeover"]')?.textContent).toBe(
+      'Taken over in the terminal (the running turn was cancelled)',
+    );
+    const rows = Array.from(host.querySelectorAll('[data-kind="give_back"]')).map((row) => row.textContent);
+    expect(rows).toEqual([
+      'Given back to the agent: the terminal program exited (2 events from the terminal)',
+      "Given back to the agent (the terminal's turns could not be added here)",
+    ]);
+    const marked = Array.from(host.querySelectorAll('[data-source="terminal"]'));
+    expect(marked.map((node) => node.className)).toEqual(['agent-session-user', '', 'agent-session-agent']);
+    expect(marked[1].querySelector('.agent-session-thought')).not.toBeNull();
+    for (const node of marked) {
+      expect(node.querySelector('[data-testid="agent-session-from-terminal"]')?.textContent).toBe('From the terminal');
+    }
+    // The agent page's own message has no mark.
+    const own = Array.from(host.querySelectorAll('.agent-session-user')).find((n) => n.textContent?.includes('from the agent page'));
+    expect(own?.querySelector('[data-testid="agent-session-from-terminal"]')).toBeNull();
+  });
+});

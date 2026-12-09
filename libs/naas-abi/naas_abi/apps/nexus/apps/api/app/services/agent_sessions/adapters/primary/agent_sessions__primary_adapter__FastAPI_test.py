@@ -281,6 +281,8 @@ def _routes(sid: str, request_id: str = "r-1") -> list[tuple[str, str, dict | No
         ("POST", f"{PREFIX}/{sid}/resume", None),
         ("POST", f"{PREFIX}/{sid}/files", FILE),
         ("POST", f"{PREFIX}/{sid}/close", None),
+        ("POST", f"{PREFIX}/{sid}/takeover", {"cancel_turn": False}),
+        ("POST", f"{PREFIX}/{sid}/give-back", None),
         ("GET", f"{PREFIX}/{sid}/events", None),
         ("GET", f"{PREFIX}/{sid}/stream", None),
     ]

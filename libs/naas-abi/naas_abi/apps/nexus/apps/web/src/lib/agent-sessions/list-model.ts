@@ -18,14 +18,14 @@ const GROUP_LABELS: Record<SessionGroupKey, string> = {
 
 export function groupOf(state: SessionState): SessionGroupKey {
   if (state === 'waiting') return 'waiting';
-  if (state === 'starting' || state === 'running') return 'running';
+  if (state === 'starting' || state === 'running' || state === 'taken_over') return 'running';
   return 'recent';
 }
 
 const byActivity = (a: AgentSession, b: AgentSession) =>
   (Date.parse(b.last_activity_at) || 0) - (Date.parse(a.last_activity_at) || 0);
 
-/** Waiting, Running (`starting`, `running`), then Recent (the other states), each newest first. Empty groups go. */
+/** Waiting, Running (`starting`, `running`, `taken_over`), then Recent (the other states), each newest first. Empty groups go. */
 export function groupSessions(sessions: readonly AgentSession[]): SessionGroup[] {
   const groups: SessionGroup[] = (['waiting', 'running', 'recent'] as const).map((key) => ({
     key,
@@ -42,6 +42,7 @@ const STATE_LABELS: Record<SessionState, string> = {
   idle: 'Ready',
   running: 'Running',
   waiting: 'Waits for you',
+  taken_over: 'In the terminal',
   stopped: 'Stopped',
   closed: 'Closed',
   failed: 'Failed',
@@ -56,6 +57,8 @@ export function stateTone(state: SessionState | string): 'neutral' | 'primary' |
   switch (state) {
     case 'waiting':
       return 'warning';
+    case 'taken_over':
+      return 'primary';
     case 'running':
     case 'starting':
       return 'info';

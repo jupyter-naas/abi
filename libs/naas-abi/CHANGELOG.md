@@ -119,6 +119,30 @@
   module, the manifest's `catalog` for a remote one); see core
   `services/iam/AGENTS.md`, "Module scopes".
 
+## Next release: terminal takeover in Nexus
+
+- **agent_sessions**: `POST /api/agent-sessions/{id}/takeover` (`cancel_turn`) and
+  `POST /api/agent-sessions/{id}/give-back`, behind the feature `agent_session`. A
+  session gives its `lease`, and a profile says whether its program has a TUI
+  (`terminal`).
+- **agent_sessions**: The WebSocket `/api/agent-sessions/{id}/terminal`, one browser tab
+  on a taken-over session's TUI. It signs in with the session cookie, takes only the
+  API's CORS origins, refuses a view (403) and a session the caller cannot see (404),
+  and reads the caller's rights again every 60 seconds (1008, and the tab detached, when
+  one is gone). Binary messages are terminal bytes; text messages are JSON control
+  messages (`resize`, `take_keyboard`, `give_back`; `status`, `ended`). 1 MiB per
+  message; 64 open terminals per API process, 8 per user. In process or over NATS.
+  No terminal byte in a log line, an error or a trace: uvicorn's WebSocket lines show
+  the terminal's path only, and the WebSocket library's frame debug lines are dropped.
+- **nexus-web**: The session page has Take over (it asks first during a turn), Give
+  back, and an xterm.js terminal (`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0,
+  loaded in the browser only). A second tab is read only, with "Take the keyboard
+  here". The prompt box is off while the session is taken over. The panel connects
+  again after a short drop and says why the terminal ended. The timeline shows the
+  takeover and the give-back, and marks the TUI's turns "From the terminal".
+- **ci**: `make test-agent-sessions-nexus` runs the Nexus agent session tests, with the
+  terminal takeover end to end over a local `nats-server`.
+
 ## Next release: WebSockets for remote module apps
 
 - **apps**: A remote app's page opens a WebSocket at a relative URL below its grant

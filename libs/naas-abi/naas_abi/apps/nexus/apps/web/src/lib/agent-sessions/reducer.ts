@@ -4,6 +4,10 @@
  * Events come in `seq` order. An event whose `seq` the view has already (a replay after
  * a reconnect, or the events that `session/load` sends again) changes nothing, so no
  * event shows two times. An event kind the page does not know becomes a small generic row.
+ *
+ * Terminal takeover: `takeover` and `give_back` are small rows; the turns that the owner
+ * did in the agent's TUI come after the give-back as events with `source: "terminal"` (and
+ * no turn): their items have `fromTerminal`.
  */
 import { placementOf, type SessionPlacement } from './run-on';
 import type { SessionEvent, SessionState } from './types';
@@ -165,12 +169,18 @@ export interface FileLink {
   size: number | null;
 }
 
+/** A give-back's import of the TUI's turns: `done`, `skipped` (the history changed in a way
+ *  the service does not know), `none` (a close with a pending import). */
+export type GiveBackImport = 'done' | 'skipped' | 'none' | string;
+
 export type TimelineItem =
-  | { type: 'user'; seq: number; text: string; files: FileLink[]; truncated: boolean }
-  | { type: 'text'; seq: number; role: 'agent' | 'thought'; text: string; truncated: boolean }
-  | { type: 'tool'; seq: number; toolCallId: string }
+  | { type: 'user'; seq: number; text: string; files: FileLink[]; truncated: boolean; fromTerminal: boolean }
+  | { type: 'text'; seq: number; role: 'agent' | 'thought'; text: string; truncated: boolean; fromTerminal: boolean }
+  | { type: 'tool'; seq: number; toolCallId: string; fromTerminal: boolean }
   | { type: 'request'; seq: number; requestId: string }
-  | { type: 'plan'; seq: number; entries: PlanEntry[]; truncated: boolean }
+  | { type: 'plan'; seq: number; entries: PlanEntry[]; truncated: boolean; fromTerminal: boolean }
+  | { type: 'takeover'; seq: number; by: string | null; turnCancelled: boolean }
+  | { type: 'give_back'; seq: number; reason: string; by: string | null; import: GiveBackImport; count: number }
   | { type: 'mode'; seq: number; mode: string }
   | { type: 'status'; seq: number; state: string; detail: string | null }
   | { type: 'error'; seq: number; code: string; message: string; stderr: string | null; truncated: boolean }
@@ -271,7 +281,10 @@ function planEntries(value: unknown): PlanEntry[] {
   }));
 }
 
-const STATES = new Set<string>(['starting', 'idle', 'running', 'waiting', 'stopped', 'closed', 'failed']);
+const STATES = new Set<string>(['starting', 'idle', 'running', 'waiting', 'taken_over', 'stopped', 'closed', 'failed']);
+
+/** The event came from the agent's TUI, imported at a give-back. */
+const fromTerminal = (event: SessionEvent): boolean => event.data.source === 'terminal';
 
 // -- the timeline ------------------------------------------------------------------------
 
@@ -311,15 +324,16 @@ function addText(view: SessionView, event: SessionEvent): SessionView {
   const role = event.data.role === 'thought' ? 'thought' : 'agent';
   const text = str(event.data.text);
   const truncated = event.data.truncated === true;
+  const terminal = fromTerminal(event);
   const index = turnIndex(view.turns, event.turn_id);
   const last = index >= 0 ? view.turns[index].items[view.turns[index].items.length - 1] : undefined;
-  if (last && last.type === 'text' && last.role === role) {
+  if (last && last.type === 'text' && last.role === role && last.fromTerminal === terminal) {
     return updateTurn(view, event.turn_id, (turn) => ({
       ...turn,
       items: [...turn.items.slice(0, -1), { ...last, text: last.text + text, truncated: last.truncated || truncated }],
     }));
   }
-  return addItem(view, event.turn_id, { type: 'text', seq: event.seq, role, text, truncated });
+  return addItem(view, event.turn_id, { type: 'text', seq: event.seq, role, text, truncated, fromTerminal: terminal });
 }
 
 function newTool(toolCallId: string, seq: number): ToolStep {
@@ -357,7 +371,9 @@ function addToolCall(view: SessionView, event: SessionEvent): SessionView {
     truncated: base.truncated || data.truncated === true,
   };
   const next = { ...view, tools: { ...view.tools, [toolCallId]: step } };
-  return known ? next : addItem(next, event.turn_id, { type: 'tool', seq: event.seq, toolCallId });
+  return known
+    ? next
+    : addItem(next, event.turn_id, { type: 'tool', seq: event.seq, toolCallId, fromTerminal: fromTerminal(event) });
 }
 
 function addDiff(view: SessionView, event: SessionEvent): SessionView {
@@ -373,7 +389,9 @@ function addDiff(view: SessionView, event: SessionEvent): SessionView {
   const known = view.tools[toolCallId];
   const base = known ?? { ...newTool(toolCallId, event.seq), title: change.path, kind: 'edit', status: 'completed' };
   const next = { ...view, tools: { ...view.tools, [toolCallId]: { ...base, diffs: [...base.diffs, change] } } };
-  return known ? next : addItem(next, event.turn_id, { type: 'tool', seq: event.seq, toolCallId });
+  return known
+    ? next
+    : addItem(next, event.turn_id, { type: 'tool', seq: event.seq, toolCallId, fromTerminal: fromTerminal(event) });
 }
 
 /** The latest plan of a turn, at the place of its latest event; older plans of the turn go. */
@@ -383,6 +401,7 @@ function addPlan(view: SessionView, event: SessionEvent): SessionView {
     seq: event.seq,
     entries: planEntries(event.data.entries),
     truncated: event.data.truncated === true,
+    fromTerminal: fromTerminal(event),
   };
   return updateTurn(view, event.turn_id, (turn) => ({
     ...turn,
@@ -577,6 +596,7 @@ function apply(view: SessionView, event: SessionEvent): SessionView {
         text: textOfContent(data.content),
         files: linksOfContent(data.content),
         truncated: data.truncated === true,
+        fromTerminal: fromTerminal(event),
       });
     case 'text':
       return addText(view, event);
@@ -598,6 +618,22 @@ function apply(view: SessionView, event: SessionEvent): SessionView {
       return addAccessAnswer(view, event);
     case 'usage':
       return addUsage(view, event);
+    case 'takeover':
+      return addItem(view, event.turn_id, {
+        type: 'takeover',
+        seq: event.seq,
+        by: strOrNull(data.by),
+        turnCancelled: data.turn_cancelled === true,
+      });
+    case 'give_back':
+      return addItem(view, event.turn_id, {
+        type: 'give_back',
+        seq: event.seq,
+        reason: str(data.reason, 'button'),
+        by: strOrNull(data.by),
+        import: str(data.import, 'none'),
+        count: num(data.count) ?? 0,
+      });
     case 'mode': {
       const mode = str(data.mode);
       if (!mode || mode === view.mode) return { ...view, mode: mode || view.mode };
@@ -658,6 +694,26 @@ export function stopReasonLabel(reason: string): string {
       return 'Max turn requests';
     case 'refusal':
       return 'Refused';
+    default:
+      return reason;
+  }
+}
+
+/** Why a terminal takeover ended (a `give_back` event's `reason`), in words. */
+export function giveBackReasonLabel(reason: string): string {
+  switch (reason) {
+    case 'button':
+      return 'given back';
+    case 'tui_exit':
+      return 'the terminal program exited';
+    case 'no_browser':
+      return 'no browser tab was open for a long time';
+    case 'engine_stop':
+      return 'the engine stopped';
+    case 'close':
+      return 'the session was closed';
+    case 'error':
+      return 'the terminal failed';
     default:
       return reason;
   }

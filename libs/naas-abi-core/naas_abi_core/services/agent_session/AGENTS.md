@@ -1849,6 +1849,10 @@ profiles are under `/api/agent-sessions/profiles`, the organisation's switch
 for a workspace is `GET /api/agent-sessions/direct-mode?workspace_id=`, and
 ABI's MCP route is `/api/agent-sessions/mcp` (routers mounted first, so
 `profiles`, `direct-mode` and `mcp` are never read as a session id).
+The terminal takeover has `POST .../{id}/takeover` and `POST .../{id}/give-back`,
+and the terminal's WebSocket `/api/agent-sessions/{id}/terminal` (one browser
+tab: the session cookie, the API's CORS origins, the caller's rights read again
+every 60 s, the bytes rule).
 
 ## Machines
 
