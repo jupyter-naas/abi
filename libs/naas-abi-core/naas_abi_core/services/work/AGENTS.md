@@ -42,10 +42,11 @@ Each domain is hexagonal:
 | Path | What |
 |---|---|
 | `WorkPorts.py` | The primary port `Work` (sync), its plain models and errors, and the `History` port |
-| `WorkService.py` | `Work` in the process that holds the work lease: the IAM checks, then the domains on the host |
+| `WorkService.py` | `Work` and `WorkSchedules` in the process that holds the work lease: the IAM checks, then the domains on the host |
+| `WorkScheduleJobs.py` | The kernel job `work_schedules`: the schedules' tick each minute (see "Schedules on jobs") |
 | `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
 | `adapters/` | `Work` over NATS: the contract and its error codes (`work_nats_contract.py`), the models on the wire (`work_codec.py`), the primary adapter (`primary/`) and the client (`secondary/WorkSecondaryAdapterNATSClient.py`) |
-| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption and the sweeps (`host.py`), `History` adapters (`history.py`) |
+| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`) |
 | `store/change_events.py` | The change event of each write of a project's or a workspace's documents |
 | `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
 | `store/documents.py` | `WorkStore`: the work service's documents on the document service |
@@ -65,17 +66,21 @@ Each domain is hexagonal:
 **The service layer.** `WorkPorts.Work` is the one interface of the service: projects (list, get, create, update,
 delete), the board (read it by workspace, project and stage; a task with its notes, files, links, history and runs;
 create, update, move, archive, unarchive, delete, add a note, add, read and remove a file (`AddFile` removes one), link,
-unlink, approve a stage), runs (start, stop) and workflows (list, get, create, update, delete, set the default). It is
-sync and its models hold plain values, so the NATS adapter, the routes and an SDK client can carry them.
-`WorkService` binds it.
+unlink, approve a stage), runs (start, stop) and workflows (list, get, create, update, delete, set the default).
+`WorkPorts.WorkSchedules` has the schedules' operations (list by workspace or project, get, create, update with a move,
+pause, resume, delete, run now, hand over, add, remove and read a file, preview): a port of its own until the NATS
+client binds them too. Both are sync and their models hold plain values, so the NATS adapter, the routes and an SDK
+client can carry them. `WorkService` binds both.
 
 - **IAM.** Each operation checks the caller's `work:<Action>` with the call's `CallContext`, before it reads or
   writes, on the stored resource: a project is the IAM container `.../nexus:workspace/W/work:project/P` of the
   workspace its stored document names; a task is `<its project>/work:task/T` of the project its stored card names; a
-  workflow is `.../nexus:workspace/W/work:workflow/F`. A request gives ids only. A list gives what the caller may
+  schedule is `<its project>/work:schedule/S` of the project its stored document names (a schedule file is checked on
+  its schedule's); a workflow is `.../nexus:workspace/W/work:workflow/F`. A request gives ids only. A list gives what the caller may
   list. A create is checked on `.../-` in its container. A project is registered as an IAM container at its create
   (undone when that fails: the caller gets the IAM error, even when the undo fails too, which is logged) and its
-  container is deleted with it; a project with tasks is not deleted. A change of a project and of its workflow is
+  container is deleted with it; a project with tasks or schedules (paused ones too) is not deleted (`WorkInvalid`). A
+  change of a project and of its workflow is
   one write, while the workflow is kept (`WorkflowCatalog.kept`: no delete or change of it until the write ends): a
   refused change of the project stores none of it.
 - **Approvals.** A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves
@@ -88,13 +93,33 @@ sync and its models hold plain values, so the NATS adapter, the routes and an SD
   `RunService.start(expect_stage=)`): a task that moved meanwhile gives `WorkConflict`.
 - **Idempotency keys** are kept per project (`project/<id>/<key>`), and the task that comes back must be in the
   call's project: a key never finds a task of another project.
+- **Schedules.** Schedule and file ids count on the platform: each id is checked on the stored schedule's project
+  (`ListSchedules` per schedule, `GetSchedule` to read it and its files, `UpdateSchedule` for an edit, a pause, a
+  resume, a run now, a hand over and a file added or removed, `DeleteSchedule`), never on a request's: an id of a
+  schedule the caller may not see is `WorkNotFound`. The check and the change are on the same project: each operation
+  gives the domain the project its check named (`project_id=` of `edit`, `pause`, `resume`, `run_now`, `hand_over`,
+  `delete`, `add_files`, `remove_file`, `read_file`), and the domain refuses a schedule moved meanwhile while it holds
+  the lock of the change (`_edits`; the run lock for a run now), so a move that saves first is never followed by a
+  change in the new project (`WorkConflict`; the host operation's first look gives the stored version). A read checks
+  the project of the schedule it read. The only project a request names is the target of a create
+  or a move: `CreateSchedule` on `.../work:project/P/work:schedule/-` (a move needs `UpdateSchedule` on its stored
+  project too, and a target in the same workspace: a project of another workspace is `WorkNotFound`, as one that does
+  not exist). An edit may carry the version the caller read
+  (`WorkConflict` with the stored version). A create's owner is the caller; a hand over checks that the new owner works
+  on the project (`OwnerAccess`, `work:CreateTask`), else `WorkInvalid` says why. Run now is admin, as its task is the
+  schedule owner's. A preview needs `ListSchedules` on `.../nexus:workspace/W/work:schedule/-`, or, with `project_id`
+  (a project of the workspace, else `WorkNotFound`), on `.../work:project/P/work:schedule/-`: a person with a role on
+  one project only gets the preview there. A run now while the task of the last run is open is `WorkBusy`, with that
+  task's id. A run now that the board refuses is recorded (its last run, and `work.run_schedule` with `failed`), then
+  `WorkInvalid` says why.
 - **History.** Each change is recorded after it is done (`work.<operation>`, with the ids it names): the activity log
   (`ActivityLogHistory`) once the engine wires the service.
 - **Errors.** `WorkUnavailable` (retriable: this process does not serve now, and did nothing), `WorkUnknown` (not
   retriable as is: the call began, but it did not answer in `CALL_SECONDS`, or a fence cancelled it; it may be done,
   in part or in full), `WorkNotFound` (or the caller may not see it), `WorkInvalid` (the rules refuse the request),
   `WorkConflict` (changed since read); IAM's `PermissionDeniedError` for a refused action on something the caller
-  sees. The NATS adapter, the routes and the SDK client keep `WorkUnknown` apart from `WorkUnavailable`: a client
+  sees; `WorkBusy` (a schedule's run now while its last task is open, `task_id`). The NATS adapter, the routes and
+  the SDK client keep `WorkUnknown` apart from `WorkUnavailable`: a client
   that repeats a call after `WorkUnknown` reads the resource first, as `add_note`, `add_file` and `create_task`
   without an idempotency key make a copy when they are done twice.
 
@@ -102,8 +127,10 @@ sync and its models hold plain values, so the NATS adapter, the routes and an SD
 (`WorkStore.on(root, OutboxChangeEvents())`: the work namespace, used as the service itself) and object storage, with
 the adapters that join two domains: `CatalogProjectDirectory`, `CatalogWorkflowSource`, `CatalogWorkflowDefaults`,
 `CatalogProjectWorkflows`, `BoardTaskPlaces`, `BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`,
-`RunsColumnSessions`, `RunsLandingStatus`, `RunsTargetRules(tasks=)`, and labels over every workspace the host
-composed. The stage engine hears the board: creates, moves, workflow changes, links, deletes, archives, halts, and the
+`RunsColumnSessions`, `RunsLandingStatus`, `RunsTargetRules(tasks=)`, labels over every workspace the host
+composed, and the workspace's `Schedules`: `DocumentScheduleRepository`, `NativeCron`, `BoardTaskMaker` (the
+workspace's board), the owner check (`IAMOwnerAccess`, from the work service's IAM; none without IAM) and the due index
+(`DocumentScheduleJobs`); `workflows.SchedulePlaces` is `SchedulesSchedulePlaces` on it. The stage engine hears the board: creates, moves, workflow changes, links, deletes, archives, halts, and the
 links that let a build start; `TaskBoard.on_stage_ops_leaving(RunService.mark_real)`. A workspace is adopted before
 it serves: its Standard workflows are seeded once, then `RunService.adopt()` and `TaskOrder.adopt()` finish before
 any start or resume.
@@ -150,7 +177,9 @@ idle for `IDLE`) and `TaskBoard.sweep_history`, per project.
 - In a handover the new engine serves only after the old one released the lease, or after it expired. So the
   in-process locks, `CatalogWorkflowSource`'s cache and `still()` stay correct: one process writes the boards.
 - **Projects.** A task's create and its project's delete hold the project's lock (`WorkspaceWork.project_lock`): no
-  task is added between the delete's check that the project has none and the delete. A project's IAM container is
+  task is added between the delete's check that the project has none and the delete. The delete also holds the
+  schedules' changes (`Schedules.still()`): no schedule is made in the project, or moved to it, between its check that
+  the project has none and the delete. A project's IAM container is
   deleted after its documents; when that fails, the container stays (logged). It gives access to nothing: project
   ids come from the platform's counter and are never used again.
 
@@ -321,17 +350,107 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
-| Schedules, coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
+| Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
+| The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
 | The routes | None | They call `Work` |
+
+## Schedules on jobs
+
+ABI jobs fire the schedules: one kernel job reads a due index each minute. The domain's 5-field cron and its daylight
+saving rules decide what is due (precision: one minute). A fire is safe to repeat: one task per due time, and none
+while the last one is open (`Schedules.fire`, "The schedules' documents").
+
+- **The tick** (`WorkHost.tick`): it reads at most 500 due entries of the due index (`next_check` not after now, or
+  after the time the tick was due when this clock is behind it), oldest first. For each one it calls `Schedules.fire`
+  of the entry's workspace, then writes `next_check = Schedules.next_run(schedule)` by CAS on the version it read, or
+  removes the entry (by CAS) when the schedule is gone or paused. A fire that raises keeps its due time (the domain
+  records nothing), and its entry's next check moves back by CAS, as the entry counts it (`failures`): the tick's
+  minute plus 1 minute (the next minute's tick), then doubled at each failure in a row, at most an hour
+  (`failed_retry`). So entries that fail each time never fill a tick
+  (500) and hold the others back. It is logged with the schedule id, and the other schedules still fire (8 at a
+  time). A fire that works starts the count again, and so does a `register` (an edit, a resume). A schedule
+  whose next due time cannot be read (a zone the machine's data lost) is checked again after an hour. One tick at a
+  time in a process: a tick while one runs does nothing (`Ticked.busy`; the job's run ends SKIPPED).
+- **Where it runs.** Only in the process that holds the work lease, and on the host's own event loop: the schedules'
+  locks (`asyncio.Lock`) belong to that loop. A tick asked from another thread (`WorkHost.run_tick`, through
+  `WorkService.tick_schedules`) runs there with `run_coroutine_threadsafe`. In NATS mode with jobs
+  (`nats.jobs.enabled`), the kernel job `work_schedules` (`WorkScheduleJobs`, owner id `naas_abi_core.work`,
+  `Cron("0 * * * * *", time_zone="UTC")`, `skip_if_running`, `max_concurrency` 2, a timeout of 4 minutes) asks for it:
+  `Engine.job_owners` hosts it when the engine owns the work service, and it runs as the engine. In an engine without
+  the work lease its run ends SKIPPED (`ctx.skip`). A run is due at the minute its trigger was stored in, on the
+  broker's clock (`JobContext.fired_at`, `due_minute`): a run that starts late, a retry or a clock behind the broker's
+  names that minute, and no run is due before its trigger fired (this clock's minute when the job host gives no time).
+  The work lease holder's own loop ticks too, at each minute on the wall clock, next to the sweeps
+  (`WorkHost.tick_in_loop`, `WorkService.start`, `Engine.__start_work`): at the minute's start without NATS (or
+  without jobs), and 15 seconds after it with the job (`WorkService.start(job_ticks=True)`,
+  `TICK_AFTER_JOB_SECONDS`). Why both: the job host gives each trigger to one replica of a durable consumer that
+  every engine shares, so with two engines (replicas, or a deploy handover) about one trigger in two reaches the
+  engine without the lease, which skips it. The loop's tick fires that minute's schedules then, in their minute. When
+  the job's run reached the lease holder, the loop's tick finds nothing due (or another tick runs: `busy`). The loop
+  looks at its tick at each renewal of the lease (every 5 seconds), so a tick is late by 5 seconds at most. The tasks
+  a fire makes belong to each schedule's owner.
+- **The due index** (`DocumentScheduleJobs`, the `schedules.ScheduleJobs` adapter): `schedule_jobs/<schedule>` in the
+  platform's partition, with `schedule_id`, `cron`, `timezone`, `workspace` (whose `Schedules` fires it) and
+  `next_check` (an indexed `datetime`), and `failures`, the fires in a row that raised (absent: none). `register` puts
+  the entry with `next_check` = now: the tick reads the true next
+  due time from the stored schedule and its cursor. `remove` deletes it (a missing entry does nothing); `jobs()` lists
+  every entry of the platform, by schedule id. A `register` during a tick wins: the tick's CAS fails and the entry
+  stays due now. An entry belongs to one workspace: a schedule moves only within its workspace.
+- **`sync_jobs`** puts the index right (a stop between a schedule's save and its entry): once the host serves after
+  its adoption, in the adoption's task, so the calls do not wait for it. The host reads every entry of the platform
+  once, gives that list to each adopted workspace's `Schedules.sync_jobs(jobs, others=False)` (it registers and
+  removes the entries of its own schedules only), then reads the numbers of every schedule on the platform once
+  (`schedule_numbers`) and removes the entries whose schedule is gone everywhere. A workspace whose adoption failed
+  is put right when a call composes it. A call during the sync is safe: the tick fires what the stored schedule says,
+  and drops the entry of a schedule gone or paused. `Schedules.sync_jobs()` alone (one workspace) reads by id only
+  the entries whose schedule is not in its own list.
+- **The owner check** (`IAMOwnerAccess`): a schedule's owner works on its project while they hold `work:CreateTask`
+  there, asked of IAM's authorizer with a `CallContext` built for the owner (`IAuthorizer.check`). A fire of a
+  schedule whose owner lost it pauses it with the reason (`paused_reason` "owner lost"); after its fires, the tick
+  starts a check of the schedules paused so (a find on the indexed `paused_reason`) in a task of its own, when IAM's
+  authorization revision (`authorization_revision()`) moved since the last check, and drops the reason when the owner
+  is back: the schedule stays paused until a person resumes it. The fires never wait for that check; it has 2 minutes
+  at most, and one check at a time runs. When IAM gives no revision (it raises, or there is none), or a check of the
+  last scan failed or ran out of time, the scan runs again each 10 minutes, not at each tick. The project's name is
+  built as the caller's checks build it (`_project_name`): a project that IAM has no container for is named under
+  its workspace (`IAMOwnerAccess.in_workspace`); one whose workspace IAM does not know either is one that no one works
+  on (the schedule pauses at its next fire, it does not raise at each tick). A hand over and a move check the owner on
+  the project they go to: a
+  move to a project where the owner can't create tasks is `WorkInvalid`. Capping `service:work` below `write`
+  denies `CreateTask` too: the workspace's schedules pause at their next fire.
+- **Limit of the owner check.** IAM decides with what it stores: the owner's policies, its groups and the workspace's
+  roles. A right that comes only from groups a live sign-in brings (an identity provider's groups in the call's
+  `Principal.groups`) is not seen: such an owner does not work on the project, and their schedules pause. The owner
+  id names a user, unless it is a service account's (`sa_...`, a built-in account's name, `module/...`).
+- **Change events.** Each schedule write is a write of the work store, so it puts one `work.changed` event in its
+  batch (see "Change events"): the workspace, the project, the collection `schedules`, the document id
+  `<project>:<schedule>` and its new document version, or `deleted`. A move to another project is a write across
+  partitions: one event in each, with its write there (the new document in the new project, the old one `deleted`).
+  The due index is the platform's: its writes make no event. Nexus's change stream sends a `schedules` document to
+  who may `ListSchedules` on that schedule (Nexus `AGENTS.md`, "Work").
 
 ## NATS
 
-**The contract.** `naas_abi_proto/work/v1/work.proto`: one request and one reply for each operation of `Work`, on
-`abi.svc.work.v1.<operation>` (`OPERATIONS` in `adapters/work_nats_contract.py`; the subjects of each action in
-`iam_catalog.py`). The caller is the call's `CallContext` (its token): never a field of the message. A file's bytes
-(at most 25 MB) travel on the transfer stream `abi.svc.work.v1.transfer`, operations `add_file` (an upload; the
-service checks `AddFile` at the open, before a byte is spooled) and `read_file` (the file, then its bytes in 1 MB
-frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): integers stay exact.
+**The contract.** `naas_abi_proto/work/v1/work.proto`: one request and one reply for each operation of `Work` and
+`WorkSchedules`, on `abi.svc.work.v1.<operation>` (`OPERATIONS` in `adapters/work_nats_contract.py`; the subjects of
+each action in `iam_catalog.py`). The caller is the call's `CallContext` (its token): never a field of the message.
+A file's bytes (at most 25 MB) travel on the transfer stream `abi.svc.work.v1.transfer`, operations `add_file` (an
+upload; the service checks `AddFile` at the open, before a byte is spooled) and `read_file` (the file, then its bytes
+in 1 MB frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): integers stay exact.
+
+**Schedules over NATS.** Each operation of `WorkSchedules` but the files' bytes is a request and a reply (`list_schedules`,
+`get_schedule`, `create_schedule`, `update_schedule`, `pause_schedule`, `resume_schedule`, `delete_schedule`,
+`run_schedule`, `hand_over_schedule`, `remove_schedule_file`, `preview_schedule`). A request names a schedule by its
+id; the service checks the action on the stored schedule's project, as in process. `ScheduleChanges.links` is wrapped
+(`LinkList`) so that "keep" and "clear" differ; `clear` is a list of field names; `UpdateScheduleRequest.version` unset
+is no check; `PreviewScheduleRequest.count` unset is 3, and `project_id` set checks the preview on that project. A
+schedule's files go on the same transfer stream, with the
+same limits (25 MB a file, 32 transfers on the engine, 8 for one caller): `add_schedule_file` (an upload, metadata
+`AddScheduleFile`; the open checks `UpdateSchedule` on the schedule, `check_add_schedule_file`, before a byte is
+spooled; one frame back, the `ScheduleFile`) and `read_schedule_file` (metadata `ReadScheduleFile`; frames: the
+`ScheduleFile`, then its bytes). In `iam_catalog.py`, `UpdateSchedule` names the stream's subjects with the upload's
+`write`, `GetSchedule` without it. The client's `check_add_schedule_file` opens an upload and closes it unstarted, as
+`check_add_file` does.
 
 **A run's events** travel on a transfer stream of their own, `abi.svc.work.v1.events` (`EVENTS_PREFIX`), operation
 `run_events` (metadata `ReadRunEvents`: the task, the run, `after_seq`). `GetTask` names its subjects (no `write`).
@@ -361,6 +480,7 @@ again after the last `seq` it got, on the next serving engine; a refusal then is
 | `VERSION_CONFLICT` | `WorkConflict`; its `version` is the stored version, when the service knows it. An edit conflict of `update_task` is a field's (`Task.edits`): no version | No |
 | `UNAVAILABLE` | `WorkUnavailable`: this engine does not hold the work lease, or no engine answers. Nothing was done | Yes |
 | `RESULT_UNKNOWN`, `INTERNAL` | `WorkUnknown`: it may have been done. An `INTERNAL` reply says "internal error" only; the log has the cause | No |
+| `BUSY` | `WorkBusy`: a schedule's run now while the task of its last run is open; `busy_detail.task_id` is that task. Nothing was done. No other code fits: the request is right, and it is right again once that task is closed | No |
 
 **The engine.** The engine that has `services.work` serves it: `EngineNATSLoader` starts
 `WorkPrimaryAdapterNATS` on it. Each engine answers, and only the holder of the work lease does the work: the others
@@ -405,8 +525,10 @@ unstarted: the service's `AddFile` check, before a route reads an upload's body,
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
   `unique` (`idempotency_key`, or `schedule_id` with `scheduled_for`): a repeat finds the task. The board finds it in
   any project first; the `unique` holds per project only (the task's partition), so two creates with one key at the
-  same time in two projects can both go through. For a schedule fire, that is two fires of one due time at the same
-  time, one before a move of the schedule to another project and one after it: the due time then runs two times.
+  same time in two projects can both go through. For a schedule fire, that would be two fires of one due time at the
+  same time, one before a move of the schedule to another project and one after it. With the work lease, that cannot
+  happen: only its holder fires, and two fires of one schedule never run at the same time in it (the schedule's run
+  lock). A fire after the move finds the task the first one made (`host/schedules_tick_test.py`).
 - **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`), in the scope's
   partition: projects and workflows live in their workspace's.
 - **Files.** Bytes go to object storage first, then the metadata document. A sweep removes orphan bytes.
@@ -473,7 +595,8 @@ ids count per project.
 
 | Collection | Id | What |
 |---|---|---|
-| `schedules` | `<project>:<schedule>` | A schedule with its template, times, last run and file metadata (`files`, `file_ids`). Its `revision` is the schedule's version. Bytes in object storage: `work/schedules/<schedule>/<file>` |
+| `schedules` | `<project>:<schedule>` | A schedule with its template, times, last run and file metadata (`files`, `file_ids`). Its `revision` is the schedule's version. Bytes in object storage: `work/schedules/<schedule>/<file>`. `paused_reason` is indexed (the tick's owner check) |
+| `schedule_jobs` | `<schedule>` | The due index, in the platform's partition: one entry per active schedule, with its workspace and `next_check` (see "Schedules on jobs") |
 
 - **Ids** count on the platform (counters `schedules`, `schedule_files`). The schedules of a workspace are read
   project by project (`ProjectDirectory.ids`); a schedule or a file is read by its id in any project. A find by file
@@ -486,8 +609,8 @@ ids count per project.
 - **A fire** (`Schedules.fire`, what a schedule's job calls, at least once for each due time) skips while the latest
   task it made is open, looks for the task of its due time, else makes it: the board holds `schedule_id` and
   `scheduled_for` unique together in a project, and finds them in any project first, so a repeat finds that task.
-  Only two fires of one due time at the same time, on the two sides of a move of the schedule to another project,
-  can both make a task (see "Idempotency keys"). Then it records the run on the schedule by CAS, on top
+  Two fires of one due time at the same time, on the two sides of a move of the schedule to another project, could
+  both make a task; the work lease keeps them apart (see "Idempotency keys"). Then it records the run on the schedule by CAS, on top
   of what another process saved meanwhile (the newer latest task stays). A refusal of the board (`RunFailed`) is
   recorded; when the board or the store does not answer, or the schedule changes while its owner's access is checked,
   `fire` raises, records nothing and leaves the due time, and the job fires again. `fire(at=…)` takes the time the job
@@ -495,7 +618,8 @@ ids count per project.
 - **Jobs.** A schedule's job is registered after the schedule is saved, and removed when it is paused or deleted,
   from the schedule as stored then, while changes are held. `Schedules.sync_jobs` puts right what a stop between the
   two left, and drops the reason of a schedule paused for its owner once the owner is back (a paused schedule has no
-  job to fire it): run it at start and when sharing changes.
+  job to fire it): the host runs it at the work lease start, and the tick starts its owner part when IAM changes (see
+  "Schedules on jobs").
 - **Sweep rule** of the document adapter: `DocumentScheduleRepository.sweep` (the copy a stopped move left, and bytes
   no schedule names).
 
@@ -712,7 +836,31 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
   and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
-  codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`.
+  codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`, its
+  schedules too. The contract has the schedules' operations (a run now and `WorkBusy`, a conflict with the stored
+  version, a file's bytes, a preview); `tests/work_schedules_nats_test.py` checks over NATS each schedule refusal's code
+  (`BUSY` with the open task), `UNAVAILABLE` from an engine without the work lease, a caller without the action, ids
+  of another workspace, the cap at `read` on each schedule write, a 25 MB schedule file, and a client engine's
+  `services.work`.
+- Schedules: `host/schedules_tick_test.py` (the tick: one task per due time, the same due time again, "skipped: #N
+  still open", a new task once closed; the loop without NATS; no fire without the work lease, and after a handover;
+  a fire during a move; a tick from another event loop's thread; `sync_jobs` at the lease start, other workspaces'
+  entries and a workspace composed late; an owner check that hangs and fails while the due schedules fire; a fire
+  that raises, tried again at the next minute's tick, while the others fire; the loop's tick times, with the kernel
+  job and without it),
+  `WorkScheduleJobs_test.py` (the kernel job on a real `nats-server` and the engine's job host; two engines that host
+  it, one with the work lease: each due minute fires in its minute, also when its trigger reached the other one).
+  These tests run the host on a fake clock, months ahead of the store's own times (`updated_at`): they wait for the
+  host's first sweep before they start (`served`), as a sweep during a task's create would take the new task's body
+  for one that a stopped write left (it keeps a body that no card names while it is younger than a minute, by those
+  times),
+  `WorkService_schedules_test.py` (IAM: each operation without its action, ids of another workspace, a move, a hand
+  over, the owner on a move's target project, a project IAM has no container for, nor its workspace, the
+  `service:work` cap at `read`, an owner who loses and gets back `work:CreateTask`, a project's delete while it has
+  schedules, a move that saves while a delete waits for the lock, a run now that the board refuses, a preview of a
+  project), `schedules/domain/schedules_test.py` (each change refused once a move saved first),
+  `host/schedules_change_events_test.py`, and the adapters' contracts (`document_schedule_jobs_test.py`,
+  `iam_owner_access_test.py`).
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves
@@ -728,10 +876,6 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; composed by the host |
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board, composed by the host; its `still()` holds one process only: the work lease's |
 | `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: only the holder of the work lease changes them |
-| `workflows.SchedulePlaces` | `SchedulesSchedulePlaces` joins it to the schedules; its `still()` holds one process only; the composition comes with the API |
-| `schedules.ScheduleJobs` | ABI's jobs, which fire each active schedule at its due times (at least once) |
-| `schedules.OwnerAccess` | The work service's access port, bound to IAM (`InMemoryOwnerAccess(allow_all=True)` until then) |
-| `schedules.TaskMaker` | Already joined (`BoardTaskMaker`); composed with the API |
 | `workflows.SeedSource` | Workspace settings, with the API |
 | `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; composed by the host |

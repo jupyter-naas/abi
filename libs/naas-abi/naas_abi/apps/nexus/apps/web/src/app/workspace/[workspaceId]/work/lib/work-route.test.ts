@@ -5,6 +5,7 @@ import {
   workBack,
   workPath,
   workProjectsPath,
+  workSchedulesPath,
   workTaskPath,
   workWorkflowPath,
   workWorkflowsPath,
@@ -77,11 +78,14 @@ describe('Work paths', () => {
     expect(workProjectsPath(WS)).toBe('/workspace/ws1/work/projects');
     expect(workWorkflowsPath(WS)).toBe('/workspace/ws1/work/workflows');
     expect(workWorkflowPath(WS, 3)).toBe('/workspace/ws1/work/workflows/3');
+    expect(workSchedulesPath(WS)).toBe('/workspace/ws1/work/schedules');
   });
 
   it('parses what it builds', () => {
     expect(parseWorkRoute(workTaskPath(WS, 9))).toMatchObject({ page: 'task', taskId: 9 });
     expect(parseWorkRoute(workWorkflowPath(WS, 5))).toMatchObject({ page: 'workflow', workflowId: 5 });
+    expect(parseWorkRoute(workSchedulesPath(WS))).toMatchObject({ page: 'schedules', isDetail: true });
+    expect(parseWorkRoute('/workspace/ws1/work/schedules/3')).toMatchObject({ page: null });
   });
 });
 
@@ -100,15 +104,20 @@ describe('workBack', () => {
       href: '/workspace/ws1/work/workflows',
       label: 'Back to workflows',
     });
-    for (const path of ['/workspace/ws1/work/projects', '/workspace/ws1/work/workflows', '/workspace/ws1/work?view=list']) {
+    for (const path of [
+      '/workspace/ws1/work/projects',
+      '/workspace/ws1/work/workflows',
+      '/workspace/ws1/work/schedules',
+      '/workspace/ws1/work?view=list',
+    ]) {
       expect(workBack(parseWorkRoute(path), WS)).toEqual({ href: '/workspace/ws1/work', label: 'Back to Work' });
     }
   });
 });
 
 describe('WORK_VIEWS', () => {
-  it('lists Board, List, Projects and Workflows', () => {
-    expect(WORK_VIEWS.map((v) => v.id)).toEqual(['board', 'list', 'projects', 'workflows']);
+  it('lists Board, List, Projects, Workflows and Schedules', () => {
+    expect(WORK_VIEWS.map((v) => v.id)).toEqual(['board', 'list', 'projects', 'workflows', 'schedules']);
   });
 
   it('opens each view as a detail on a phone', () => {
@@ -126,6 +135,7 @@ describe('WORK_VIEWS', () => {
     expect(active('/workspace/ws1/work', 'view=list&project=2')).toEqual(['list']);
     expect(active('/workspace/ws1/work/projects')).toEqual(['projects']);
     expect(active('/workspace/ws1/work/workflows/3')).toEqual(['workflows']);
+    expect(active('/workspace/ws1/work/schedules')).toEqual(['schedules']);
     expect(active('/workspace/ws1/work/tasks/3')).toEqual([]);
   });
 });

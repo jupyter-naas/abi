@@ -11,9 +11,11 @@ from naas_abi_core.services.iam.kernel_catalogs import kernel_catalogs
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
 from naas_abi_core.services.work.iam_catalog import (
     CATALOG,
+    DOWNLOAD,
     EVENTS_PREFIX,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
+    UPLOAD,
 )
 
 LEVELS = {
@@ -234,3 +236,39 @@ def test_a_role_of_another_workspace_reaches_nothing_in_a_project(h):
     h.attach("builtin.admin", user.id, other)
     assert not h.allowed("work:GetTask", f"{project}/work:task/3", user)
     assert not h.allowed("work:GetProject", project, user)
+
+
+def test_each_schedule_operation_is_named_by_one_action():
+    """The operations of `WorkSchedules`: reads for a Viewer, the rest admin. The two file operations travel on the
+    transfer stream: `GetSchedule` names its read subjects, `UpdateSchedule` its upload's too."""
+    import inspect
+
+    from naas_abi_core.services.work.WorkPorts import WorkSchedules
+
+    operations = {
+        name
+        for name, _ in inspect.getmembers(WorkSchedules, inspect.isfunction)
+        if not name.startswith("_")
+    }
+    streamed = {"add_schedule_file", "read_schedule_file"}
+    by_subject = {
+        s.removeprefix(f"{SUBJECT_PREFIX}."): a
+        for a in CATALOG.actions
+        for s in a.subjects
+        if "schedule" in s
+    }
+    assert set(by_subject) == operations - streamed
+    assert {by_subject[o].level for o in ("list_schedules", "preview_schedule")} == {
+        "list"
+    }
+    assert by_subject["get_schedule"].level == "read"
+    assert {
+        by_subject[o].level
+        for o in operations
+        - streamed
+        - {"list_schedules", "preview_schedule", "get_schedule"}
+    } == {"admin"}
+    actions = {a.name: a for a in CATALOG.actions}
+    assert set(DOWNLOAD) <= set(actions["GetSchedule"].subjects)
+    assert not any(s.endswith(".write") for s in actions["GetSchedule"].subjects)
+    assert set(UPLOAD) <= set(actions["UpdateSchedule"].subjects)

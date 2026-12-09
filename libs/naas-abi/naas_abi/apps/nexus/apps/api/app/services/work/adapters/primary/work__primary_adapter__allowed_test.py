@@ -1,5 +1,5 @@
-"""``allowed``: the caller's ``work:`` actions with each read of a project, a task and
-a workflow, through the real routes, a real IAM and the core work service (the people
+"""``allowed``: the caller's ``work:`` actions with each read of a project, a task, a
+workflow and a schedule, through the real routes, a real IAM and the core work service (the people
 of ``services/work/testing.py``: ``vera`` a viewer, ``max`` a member, ``ada`` an
 admin of ``ws-1``).
 """
@@ -126,7 +126,7 @@ def test_an_admin_may_do_everything(as_):
     seeded = seed(as_)
     assert reads(as_("ada"), seeded) == {
         "new project": ["CreateProject"],
-        "project": ["GetProject", "UpdateProject", "DeleteProject", "CreateTask"],
+        "project": ["GetProject", "UpdateProject", "DeleteProject", "CreateTask", "CreateSchedule"],
         "task": ADMIN_TASK,
         "new workflow": ["CreateWorkflow"],
         "workflow": ["GetWorkflow", "UpdateWorkflow", "DeleteWorkflow"],
@@ -304,3 +304,61 @@ def test_start_run_needs_the_session_start_too(as_, monkeypatch):
     board = max_.get("/workspaces/ws-1/board").json()["allowed"][str(seeded.project)]
     assert task == [a for a in MEMBER_TASK if a != "StartRun"]
     assert board == task
+
+
+def schedule_reads(who: Any, project: int, schedule: int) -> list[str]:
+    """The schedule's ``allowed``, the same in each read of it."""
+    one = who.get(f"/schedules/{schedule}").json()
+    listed = who.get("/workspaces/ws-1/schedules").json()["items"]
+    of_project = who.get(f"/projects/{project}/schedules").json()["items"]
+    assert [s["allowed"] for s in listed] == [one["allowed"]]
+    assert [s["allowed"] for s in of_project] == [one["allowed"]]
+    return one["allowed"]
+
+
+@pytest.mark.parametrize(
+    ("person", "expected"),
+    [
+        ("vera", ["GetSchedule"]),
+        ("max", ["GetSchedule"]),
+        ("ada", list(may.SCHEDULE_ACTIONS)),
+    ],
+)
+def test_a_schedule_gives_its_actions_and_only_an_admin_changes_it(as_, person, expected):
+    seeded = seed(as_)
+    made = as_("ada").post(
+        f"/projects/{seeded.project}/schedules",
+        json={"title": "Nightly", "cron": "0 3 * * *", "timezone": "UTC"},
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["allowed"] == list(may.SCHEDULE_ACTIONS)
+    sid = made.json()["id"]
+    who = as_(person)
+    allowed = schedule_reads(who, seeded.project, sid)
+    assert allowed == expected
+    project = who.get(f"/projects/{seeded.project}").json()["allowed"]
+    assert ("CreateSchedule" in project) == (person == "ada")
+    # What ``allowed`` names works; what it does not name is refused.
+    paused = who.post(f"/schedules/{sid}/pause")
+    assert (paused.status_code == 200) == ("UpdateSchedule" in allowed), paused.text
+    if paused.status_code == 200:
+        assert paused.json()["allowed"] == expected
+    made_too = who.post(
+        f"/projects/{seeded.project}/schedules",
+        json={"title": person, "cron": "0 4 * * *", "timezone": "UTC"},
+    )
+    assert (made_too.status_code == 201) == ("CreateSchedule" in project), made_too.text
+
+
+def test_a_schedule_names_its_owner_for_who_may_list_the_members(as_):
+    seeded = seed(as_)
+    made = as_("ada").post(
+        f"/projects/{seeded.project}/schedules",
+        json={"title": "Nightly", "cron": "0 3 * * *", "timezone": "UTC"},
+    )
+    assert made.status_code == 201, made.text
+    mine = made.json()
+    assert mine["owner_is_you"] is True
+    theirs = as_("vera").get(f"/schedules/{mine['id']}").json()
+    assert theirs["owner_is_you"] is False
+    assert theirs["owner_id"] == mine["owner_id"]

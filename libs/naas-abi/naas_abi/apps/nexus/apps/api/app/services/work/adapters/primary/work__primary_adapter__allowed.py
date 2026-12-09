@@ -1,14 +1,14 @@
 """What the caller may do: the ``allowed`` of a read of ``/api/work``.
 
-A read of a project, a task or a workflow gives, with each one, the ``work:`` actions
+A read of a project, a task, a workflow or a schedule gives, with each one, the ``work:`` actions
 the caller may perform on it (the bare action names: ``UpdateProject``,
 ``MoveTask``...). The web pages hide the write actions that are not in it. The
 service still decides each write: ``allowed`` only says what to show.
 
 The decisions are IAM's ``filter``, as the caller (the context the routes' calls of
 the service run in), on the names the service checks (``WorkService``): a project is
-its container (``.../nexus:workspace/W/work:project/P``), a task is in its project's
-container, a workflow in its workspace's. A new task or project is the name the
+its container (``.../nexus:workspace/W/work:project/P``), a task and a schedule are in
+their project's container, a workflow in its workspace's. A new task or project is the name the
 service checks its create on (``-`` for the id). One ``filter`` for each action of a
 read, whatever the number of items: a board of many tasks asks each action once.
 
@@ -40,12 +40,17 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi_core.engine.call_context import CallContext, call_subject, use_call_context
 from naas_abi_core.services.iam.guard import NEW_ID
 from naas_abi_core.services.iam.names import container_name, resource_name
-from naas_abi_core.services.work.iam_catalog import PROJECT, SERVICE, TASK, WORKFLOW
+from naas_abi_core.services.work.iam_catalog import PROJECT, SCHEDULE, SERVICE, TASK, WORKFLOW
 
 # The actions on a project, on its container.
 PROJECT_ACTIONS: tuple[str, ...] = ("GetProject", "UpdateProject", "DeleteProject")
 # The actions on a project's new task (``<project>/work:task/-``): may the caller make one there.
 PROJECT_NEW_TASK_ACTIONS: tuple[str, ...] = ("CreateTask",)
+# The actions on a project's new schedule (``<project>/work:schedule/-``).
+PROJECT_NEW_SCHEDULE_ACTIONS: tuple[str, ...] = ("CreateSchedule",)
+# The actions on a schedule: read it, change it (edit, pause, resume, run now, files, hand
+# over), delete it.
+SCHEDULE_ACTIONS: tuple[str, ...] = ("GetSchedule", "UpdateSchedule", "DeleteSchedule")
 # The actions on a task: the task panel's and the board's.
 TASK_ACTIONS: tuple[str, ...] = (
     "GetTask",
@@ -129,6 +134,10 @@ class Names:
         item = NEW_ID if task_id is None else str(task_id)
         return resource_name(SERVICE, TASK, item, container=self.project(project_id))
 
+    def schedule(self, project_id: int, schedule_id: int | None) -> str:
+        item = NEW_ID if schedule_id is None else str(schedule_id)
+        return resource_name(SERVICE, SCHEDULE, item, container=self.project(project_id))
+
     def workflow(self, workflow_id: int | None) -> str:
         item = NEW_ID if workflow_id is None else str(workflow_id)
         return resource_name(SERVICE, WORKFLOW, item, container=self.workspace)
@@ -173,7 +182,8 @@ async def _run(user: Any, workspace_id: str, build: Any) -> list[list[str]] | No
 async def for_projects(
     user: Any, workspace_id: str, project_ids: Iterable[int]
 ) -> dict[int, list[str]]:
-    """Each project's allowed actions: its own, then ``CreateTask`` in it."""
+    """Each project's allowed actions: its own, then ``CreateTask`` and ``CreateSchedule``
+    in it."""
     ids = list(dict.fromkeys(project_ids))
     if not ids:
         return {}
@@ -183,12 +193,13 @@ async def for_projects(
         for pid in ids:
             asks.append(Ask(PROJECT_ACTIONS, names.project(pid)))
             asks.append(Ask(PROJECT_NEW_TASK_ACTIONS, names.task(pid, None)))
+            asks.append(Ask(PROJECT_NEW_SCHEDULE_ACTIONS, names.schedule(pid, None)))
         return asks
 
     found = await _run(user, workspace_id, build)
     if found is None:
         return {pid: [] for pid in ids}
-    return {pid: found[2 * i] + found[2 * i + 1] for i, pid in enumerate(ids)}
+    return {pid: found[3 * i] + found[3 * i + 1] + found[3 * i + 2] for i, pid in enumerate(ids)}
 
 
 async def for_tasks(
@@ -226,6 +237,24 @@ async def for_project_tasks(
     if found is None:
         return {pid: [] for pid in ids}
     return {pid: _with_session_start(found[2 * i], found[2 * i + 1]) for i, pid in enumerate(ids)}
+
+
+async def for_schedules(
+    user: Any, workspace_id: str, schedules: Iterable[tuple[int, int]]
+) -> dict[int, list[str]]:
+    """Each schedule's allowed actions; ``schedules`` are ``(project id, schedule id)``
+    pairs."""
+    pairs = list(dict.fromkeys(schedules))
+    if not pairs:
+        return {}
+
+    def build(names: Names) -> list[Ask]:
+        return [Ask(SCHEDULE_ACTIONS, names.schedule(pid, sid)) for pid, sid in pairs]
+
+    found = await _run(user, workspace_id, build)
+    if found is None:
+        return {sid: [] for _, sid in pairs}
+    return {sid: found[i] for i, (_, sid) in enumerate(pairs)}
 
 
 async def for_workflows(

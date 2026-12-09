@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
+from naas_abi_core.services.work.schedules.domain.models import MAX_CRON, MAX_TITLE, MAX_ZONE
 from pydantic import BaseModel, ConfigDict, Field
 
 # The largest id the document stores keep (a signed 64-bit integer).
@@ -75,7 +76,8 @@ class ProjectResponse(_Response):
     allowed: list[str] = Field(
         default_factory=list,
         description="The caller's actions on the project (GetProject, UpdateProject, "
-        "DeleteProject) and CreateTask when it may make a task in it.",
+        "DeleteProject), CreateTask when it may make a task in it, and CreateSchedule "
+        "when it may make a schedule in it.",
     )
 
 
@@ -382,19 +384,172 @@ class WorkflowOptionsResponse(BaseModel):
     providers: dict[str, str] = {}
 
 
+# -- schedules -----------------------------------------------------------------------
+
+# A schedule's title (each run adds its date to it), cron expression and zone, at most:
+# the schedules domain's limits.
+SCHEDULE_TITLE = MAX_TITLE
+CRON = MAX_CRON
+ZONE = MAX_ZONE
+# The fields a change can empty (``ScheduleChangesRequest.clear``).
+ClearableField = Literal["workflow_id", "stage", "target", "new_from", "choice"]
+
+
+class ScheduleChoiceModel(_Request):
+    """The start agent's provider, model and effort for each run's task."""
+
+    provider: str = Field(min_length=1, max_length=SHORT)
+    model: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    effort: str | None = Field(default=None, min_length=1, max_length=SHORT)
+
+
+class NewScheduleRequest(_Request):
+    """A schedule of the path's project; its owner is the caller. ``cron``: five fields
+    (minute hour day-of-month month day-of-week) or a macro such as ``@daily``, in
+    ``timezone`` (an IANA name). ``workflow_id``: a workflow of the workspace (none: the
+    project's). ``stage``: the column each run's task starts in (none: the first).
+    Nothing runs at once: the first run is the first due time after now."""
+
+    title: str = Field(min_length=1, max_length=SCHEDULE_TITLE)
+    cron: str = Field(min_length=1, max_length=CRON)
+    timezone: str = Field(min_length=1, max_length=ZONE)
+    description: str = Field(default="", max_length=LONG)
+    workflow_id: int | None = Field(default=None, ge=1, le=MAX_ID)
+    stage: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    links: list[str] = Field(default_factory=list, max_length=100)
+    target: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    lands: bool = True
+    new_branch: bool = False
+    new_from: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    choice: ScheduleChoiceModel | None = None
+    paused: bool = False
+
+
+class ScheduleChangesRequest(_Request):
+    """The fields to change; a field left out (or null) is kept. ``clear`` names the
+    fields to empty. ``project_id`` moves the schedule to another project of its
+    workspace, where the caller needs ``CreateSchedule`` too. ``version``: the version
+    the caller read; a schedule changed since is refused (409, with the stored one).
+    New times (``cron``, ``timezone``) start from now."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=SCHEDULE_TITLE)
+    description: str | None = Field(default=None, max_length=LONG)
+    cron: str | None = Field(default=None, min_length=1, max_length=CRON)
+    timezone: str | None = Field(default=None, min_length=1, max_length=ZONE)
+    project_id: int | None = Field(default=None, ge=1, le=MAX_ID)
+    workflow_id: int | None = Field(default=None, ge=1, le=MAX_ID)
+    stage: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    links: list[str] | None = Field(default=None, max_length=100)
+    target: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    lands: bool | None = None
+    new_branch: bool | None = None
+    new_from: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    choice: ScheduleChoiceModel | None = None
+    clear: list[ClearableField] = Field(default_factory=list, max_length=5)
+    version: int | None = Field(default=None, ge=0, le=MAX_ID)
+
+
+class HandOverRequest(_Request):
+    """The person the schedule and the tasks of its next runs go to: they must work on
+    its project (``work:CreateTask`` there)."""
+
+    owner_id: str = Field(min_length=1, max_length=SHORT)
+
+
+class ScheduleChoiceResponse(_Response):
+    provider: str
+    model: str | None
+    effort: str | None
+
+
+class ScheduleFileResponse(_Response):
+    id: int
+    schedule_id: int
+    name: str
+    content_type: str
+    size: int
+    sha256: str
+    added_at: datetime
+
+
+class ScheduleRunResponse(_Response):
+    """What the latest due time handled came to: ``created #N``, ``skipped: #N still
+    open``, ``failed: <reason>`` or ``caught up``. ``task_id``: the task it made or the
+    open one it skipped for."""
+
+    due: datetime
+    at: datetime
+    outcome: str
+    task_id: int | None
+
+
+class ScheduleResponse(_Response):
+    """``paused_reason``: why the work service paused it (its owner no longer works on
+    its project), null for one paused by hand. ``next_run``: null while paused.
+    ``owner_name``: the owner's name, for a caller who may list the workspace's members
+    (else null); ``owner_is_you``: the caller owns it."""
+
+    id: int
+    project_id: int
+    workspace_id: str
+    title: str
+    cron: str
+    timezone: str
+    created_at: datetime
+    updated_at: datetime
+    description: str
+    workflow_id: int | None
+    stage: str | None
+    links: list[str]
+    target: str | None
+    lands: bool
+    new_branch: bool
+    new_from: str | None
+    choice: ScheduleChoiceResponse | None
+    paused: bool
+    paused_reason: str | None
+    owner_id: str | None
+    next_run: datetime | None
+    last_run: ScheduleRunResponse | None
+    latest_task: int | None
+    files: list[ScheduleFileResponse]
+    version: int
+    owner_name: str | None = None
+    owner_is_you: bool = False
+    allowed: list[str] = Field(
+        default_factory=list,
+        description="The caller's actions on the schedule (GetSchedule, UpdateSchedule, "
+        "DeleteSchedule).",
+    )
+
+
+class ScheduleList(BaseModel):
+    items: list[ScheduleResponse]
+
+
+class SchedulePreviewResponse(BaseModel):
+    """The next due times of the expression in the zone, oldest first."""
+
+    due: list[datetime]
+
+
 # -- errors --------------------------------------------------------------------------
 
 
 class ErrorDetail(BaseModel):
-    """``code``: ``INVALID`` (422), ``CONFLICT`` (409), ``UNAVAILABLE`` (503, retry
-    after ``Retry-After`` seconds), ``UNKNOWN`` (504: the call began and its result
-    is not known; read the resource before a retry). A conflict gives the stored
-    ``version`` (and a task's ``edits``) when the caller may read it."""
+    """``code``: ``INVALID`` (422; ``field``: the request's field it is about, when
+    the route knows it), ``CONFLICT`` (409), ``BUSY`` (409: a schedule's run now while
+    the task of its last run, ``task_id``, is open), ``UNAVAILABLE`` (503, retry after
+    ``Retry-After`` seconds), ``UNKNOWN`` (504: the call began and its result is not
+    known; read the resource before a retry). A conflict gives the stored ``version``
+    (and a task's ``edits``) when the caller may read it."""
 
     code: str
     message: str
     version: int | None = None
     edits: dict[str, int] | None = None
+    task_id: int | None = None
+    field: str | None = None
     element: str | None = Field(
         default=None,
         description="With INVALID: the part of a workflow the refusal names "

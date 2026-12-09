@@ -50,7 +50,10 @@ routes do:
 * of a project (``TASK_COLLECTIONS``): a task's documents, each when the caller
   may list that task (``work:ListTasks`` on its own name); the task is the
   document's id, or its first part (``<task>:...``). A document whose id names no
-  task (a run with its own id, files, notes, schedules, ...) is not sent;
+  task (a run with its own id, files, notes, ...) is not sent;
+* of a project, its schedules (``SCHEDULES``, id ``<project>:<schedule>``), each
+  when the caller may list that schedule (``work:ListSchedules`` on its own name);
+  a schedule document of another project's id is not sent;
 * of the workspace: a project when the caller may list it (``work:ListProjects``),
   a workflow when the caller may list it (``work:ListWorkflows``), and the
   workspace's default workflow (``workspace_workflows``) when the caller may list
@@ -99,7 +102,13 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.iam.guard import NEW_ID
 from naas_abi_core.services.iam.names import container_name, resource_name
-from naas_abi_core.services.work.iam_catalog import PROJECT, SERVICE, TASK, WORKFLOW
+from naas_abi_core.services.work.iam_catalog import (
+    PROJECT,
+    SCHEDULE,
+    SERVICE,
+    TASK,
+    WORKFLOW,
+)
 from naas_abi_core.services.work.store.change_events import EVENT_TYPE
 from naas_abi_core.services.work.store.documents import NAMESPACE, PROJECTS
 
@@ -154,6 +163,8 @@ TASK_COLLECTIONS = frozenset(
         "runs",
     }
 )
+# A project's schedules (``/schedules`` routes): id ``<project>:<schedule>``.
+SCHEDULES = "schedules"
 # The documents of a workspace's partition that the board reads.
 WORKFLOWS = "workflows"  # id ``<workspace>:<number>``
 WORKSPACE_WORKFLOWS = "workspace_workflows"  # id ``<workspace>``: its default workflow
@@ -689,12 +700,14 @@ class Check:
     (``<project>/work:task/<task>``), ``ListProjects`` on a project's container,
     ``ListWorkflows`` on a workflow's name (``<workspace>/work:workflow/<workflow>``),
     or with no ``workflow`` on ``<workspace>/work:workflow/-``: may the caller list
-    some workflow of the workspace."""
+    some workflow of the workspace. ``ListSchedules`` on a schedule's name
+    (``<project>/work:schedule/<schedule>``)."""
 
     action: str
     project: int | None = None
     task: int | None = None
     workflow: int | None = None
+    schedule: int | None = None
 
 
 def _number(value: str) -> int | None:
@@ -710,6 +723,17 @@ def task_of(document: ChangedDocument) -> int | None:
     if document.collection == "runs" and not colon:
         return None
     return _number(head)
+
+
+def schedule_of(document: ChangedDocument, project: int) -> int | None:
+    """The schedule a document of ``project``'s partition names (``schedules``, id
+    ``<project>:<schedule>``), or None."""
+    if document.collection != SCHEDULES:
+        return None
+    head, colon, tail = document.id.partition(":")
+    if not colon or _number(head) != project:
+        return None
+    return _number(tail)
 
 
 class StreamRights:
@@ -761,6 +785,8 @@ class StreamRights:
         project = projects[check.project]
         if project is None or check.action == "ListProjects":
             return project
+        if check.schedule is not None:
+            return resource_name(SERVICE, SCHEDULE, str(check.schedule), container=project)
         item = NEW_ID if check.task is None else str(check.task)
         return resource_name(SERVICE, TASK, item, container=project)
 
@@ -830,11 +856,16 @@ class StreamRights:
                 # the project changed, so it goes to whoever may list the project,
                 # whatever tasks they may list.
                 return [(None, Check("ListProjects", change.project))]
-            return [
-                (document, Check("ListTasks", change.project, task=task))
-                for document in change.documents
-                if (task := task_of(document)) is not None
-            ]
+            project_planned: list[tuple[ChangedDocument | None, Check | None]] = []
+            for document in change.documents:
+                if (task := task_of(document)) is not None:
+                    check = Check("ListTasks", change.project, task=task)
+                elif (schedule := schedule_of(document, change.project)) is not None:
+                    check = Check("ListSchedules", change.project, schedule=schedule)
+                else:
+                    continue
+                project_planned.append((document, check))
+            return project_planned
         if change.all:
             # Which of the workspace's documents changed is not known: its streams
             # read the board again, through the routes.
@@ -947,6 +978,7 @@ class ChangeStream:
 __all__ = [
     "HUB",
     "SSE_HEADERS",
+    "SCHEDULES",
     "TASK_COLLECTIONS",
     "TOPIC",
     "BoardChange",
@@ -963,5 +995,6 @@ __all__ = [
     "sse_message",
     "start_on_engine",
     "stop_on_exit",
+    "schedule_of",
     "task_of",
 ]

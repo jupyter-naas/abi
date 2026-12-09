@@ -5,8 +5,10 @@
  * - `not_found` (404): no such resource, or the caller may not see it, or the feature is off;
  * - `forbidden` (403): the caller may not do this; show a notice or a toast, never a broken page;
  * - `conflict` (409): it changed since it was read; `version` is the stored one (and a task's
- *   `edits`): read it again;
- * - `invalid` (422): the work rules refuse it, or a body of the wrong shape (`field` names it);
+ *   `edits`): read it again. Code `BUSY`: a schedule's run now while the task of its last run
+ *   (`taskId`) is open;
+ * - `invalid` (422): the work rules refuse it, or a body of the wrong shape (`field` names it,
+ *   when the route knows it);
  * - `too_large` (413), `capacity` (429, or 503 `CAPACITY`), `unavailable` (503: retry after
  *   `retryAfter` seconds), `unknown` (504: read the resource before a retry), `other`.
  *
@@ -16,12 +18,17 @@
 import type {
   Board,
   NewProjectInput,
+  NewScheduleInput,
   NewTaskInput,
   Note,
   Project,
   ProjectChanges,
   ProjectList,
   Run,
+  Schedule,
+  ScheduleChanges,
+  ScheduleFile,
+  ScheduleList,
   Task,
   TaskChanges,
   TaskDetail,
@@ -56,10 +63,12 @@ export class WorkApiError extends Error {
   readonly version: number | null;
   /** A 409 on a task: the stored edit count of each text field. */
   readonly edits: Record<string, number> | null;
-  /** A 422 of the wrong shape: the body field it names. */
+  /** A 422: the request's field it names (a body of the wrong shape, or a field the route knows). */
   readonly field: string | null;
   /** A 422 of the work rules: the element it names (a column, an agent, an edge), when it names one. */
   readonly element: string | null;
+  /** A 409 `BUSY`: the open task of the schedule's last run. */
+  readonly taskId: number | null;
   /** A 503: the seconds to wait before a retry. */
   readonly retryAfter: number | null;
 
@@ -73,6 +82,7 @@ export class WorkApiError extends Error {
       edits?: Record<string, number> | null;
       field?: string | null;
       element?: string | null;
+      taskId?: number | null;
       retryAfter?: number | null;
     } = {},
   ) {
@@ -85,6 +95,7 @@ export class WorkApiError extends Error {
     this.edits = extra.edits ?? null;
     this.field = extra.field ?? null;
     this.element = extra.element ?? null;
+    this.taskId = extra.taskId ?? null;
     this.retryAfter = extra.retryAfter ?? null;
   }
 }
@@ -130,7 +141,7 @@ function editsOf(value: unknown): Record<string, number> | null {
 }
 
 /**
- * The error of a refused answer: `{detail: {code, message, version?, edits?}}`,
+ * The error of a refused answer: `{detail: {code, message, version?, edits?, field?, element?, task_id?}}`,
  * `{detail: "..."}` or FastAPI's 422 list (`[{loc, msg}]`).
  */
 export function errorFromBody(status: number, body: unknown, retryAfter: string | null = null): WorkApiError {
@@ -138,6 +149,7 @@ export function errorFromBody(status: number, body: unknown, retryAfter: string 
   let message = '';
   let field: string | null = null;
   let element: string | null = null;
+  let taskId: number | null = null;
   let version: number | null = null;
   let edits: Record<string, number> | null = null;
   const detail = body && typeof body === 'object' ? (body as { detail?: unknown }).detail : undefined;
@@ -157,6 +169,8 @@ export function errorFromBody(status: number, body: unknown, retryAfter: string 
     version = numberOr(value.version);
     edits = editsOf(value.edits);
     element = typeof value.element === 'string' ? value.element : null;
+    field = typeof value.field === 'string' ? value.field : null;
+    taskId = numberOr(value.task_id);
   }
   const kind = errorKind(status, code);
   const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : null;
@@ -166,6 +180,7 @@ export function errorFromBody(status: number, body: unknown, retryAfter: string 
     edits,
     field,
     element,
+    taskId,
     retryAfter: kind === 'unavailable' ? seconds : null,
   });
 }
@@ -230,6 +245,7 @@ export function createWorkApi(fetchFn: FetchFn) {
   const c = createWorkClient(fetchFn);
   const ws = (workspaceId: string) => `/workspaces/${seg(workspaceId)}`;
   const task = (taskId: number) => `/tasks/${seg(taskId)}`;
+  const schedule = (scheduleId: number) => `/schedules/${seg(scheduleId)}`;
   return {
     client: c,
     // projects
@@ -299,6 +315,43 @@ export function createWorkApi(fetchFn: FetchFn) {
     /** What the workflow editor offers: the limits, and the agent profiles the caller may choose for a recipe. */
     workflowOptions: (workspaceId: string, signal?: AbortSignal) =>
       c.get<WorkflowOptions>(`${ws(workspaceId)}/workflow-options`, signal),
+    // schedules
+    schedules: (workspaceId: string, signal?: AbortSignal) => c.get<ScheduleList>(`${ws(workspaceId)}/schedules`, signal),
+    /**
+     * The next `count` due times of `cron` in `timezone`. With `projectId`, the right to read is
+     * checked on that project (a person with a role on one project only), else on the workspace.
+     */
+    previewSchedule: (
+      workspaceId: string,
+      params: { cron: string; timezone: string; count?: number; projectId?: number | null },
+      signal?: AbortSignal,
+    ) =>
+      c.get<{ due: string[] }>(
+        `${ws(workspaceId)}/schedules/preview${query({
+          cron: params.cron,
+          timezone: params.timezone,
+          count: params.count,
+          project_id: params.projectId,
+        })}`,
+        signal,
+      ),
+    schedule: (scheduleId: number, signal?: AbortSignal) => c.get<Schedule>(schedule(scheduleId), signal),
+    createSchedule: (projectId: number, input: NewScheduleInput) =>
+      c.post<Schedule>(`/projects/${seg(projectId)}/schedules`, input),
+    updateSchedule: (scheduleId: number, changes: ScheduleChanges) => c.patch<Schedule>(schedule(scheduleId), changes),
+    deleteSchedule: (scheduleId: number) => c.del(schedule(scheduleId)),
+    pauseSchedule: (scheduleId: number) => c.post<Schedule>(`${schedule(scheduleId)}/pause`),
+    resumeSchedule: (scheduleId: number) => c.post<Schedule>(`${schedule(scheduleId)}/resume`),
+    /** Run now: a 409 `BUSY` names the open task of the last run (`taskId`). */
+    runSchedule: (scheduleId: number) => c.post<Schedule>(`${schedule(scheduleId)}/run`),
+    /** Hand over to `ownerId`, an IAM principal id (a member's `principal_id`). */
+    handOverSchedule: (scheduleId: number, ownerId: string) =>
+      c.post<Schedule>(`${schedule(scheduleId)}/owner`, { owner_id: ownerId }),
+    addScheduleFile: (scheduleId: number, name: string, data: Blob, contentType: string) =>
+      c.upload<ScheduleFile>(`${schedule(scheduleId)}/files${query({ name })}`, data, contentType),
+    removeScheduleFile: (scheduleId: number, fileId: number) => c.del(`${schedule(scheduleId)}/files/${seg(fileId)}`),
+    /** The path of a schedule file's bytes, under the API's host. */
+    scheduleFilePath: (scheduleId: number, fileId: number) => `${WORK_API}${schedule(scheduleId)}/files/${seg(fileId)}`,
     /** The path of the board's live changes (SSE), under the API's host. */
     changesPath: (workspaceId: string) => `${WORK_API}${ws(workspaceId)}/changes`,
   };

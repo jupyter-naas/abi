@@ -1,5 +1,5 @@
-"""NATS primary adapter of ``work``: the serving engine's work service (``Work``), over request and reply, and its
-file bytes over a ``transfer/v1`` stream.
+"""NATS primary adapter of ``work``: the serving engine's work service (``Work`` and ``WorkSchedules``), over request
+and reply, and its file bytes over a ``transfer/v1`` stream.
 
 Each call is authenticated (``nats_rpc.authenticate_request``) and runs as the verified caller, on the domain's
 worker pool. The caller is never read from a request field. The service checks IAM itself, on the stored resource,
@@ -7,13 +7,16 @@ as for an in-process caller: a request names a resource by its id only.
 
 Refusals go on the wire by code (``work_nats_contract``): ``NOT_FOUND``, ``PERMISSION_DENIED``,
 ``INVALID_ARGUMENT``, ``VERSION_CONFLICT`` (with ``conflict_detail.stored_version`` when the service knows it),
-``UNAVAILABLE`` (retryable: this engine does not hold the work lease, and did nothing) and ``RESULT_UNKNOWN``. A
-fault of the service is ``INTERNAL``, logged here.
+``UNAVAILABLE`` (retryable: this engine does not hold the work lease, and did nothing), ``RESULT_UNKNOWN`` and
+``BUSY`` (a schedule's run now while its last task is open: ``busy_detail.task_id``). A fault of the service is
+``INTERNAL``, logged here.
 
 **Files.** A file's bytes (25 MB at most) never travel in one message. ``add_file`` is an upload on the transfer
 stream: its ``open`` checks ``AddFile`` on the task (``check_add_file``) before a byte is spooled; its ``start``
 adds the file, and its one frame is the ``File``. ``read_file`` gives the ``File``, then the bytes in frames of
-``FILE_FRAME_BYTES``. The transfers belong to this engine (``nats_sessions.owned_by``): at a handover ``open`` goes
+``FILE_FRAME_BYTES``. A schedule's files go the same way: ``add_schedule_file`` (its ``open`` checks
+``UpdateSchedule`` on the schedule, ``check_add_schedule_file``) and ``read_schedule_file``. The transfers belong to
+this engine (``nats_sessions.owned_by``): at a handover ``open`` goes
 to the next engine and the open transfers finish here.
 
 **A run's events.** ``run_events`` is a transfer on a stream of its own (``EVENTS_PREFIX``), with the limits of
@@ -32,7 +35,7 @@ import asyncio
 import threading
 from collections.abc import AsyncIterator, Callable
 from functools import partial
-from typing import Any
+from typing import Any, Protocol, cast
 
 import nats
 from google.protobuf.message import DecodeError, Message
@@ -61,21 +64,30 @@ from naas_abi_core.services.work.adapters.work_codec import (
 )
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
+    ADD_SCHEDULE_FILE,
     ELEMENT,
     EVENTS_PREFIX,
     INTERNAL,
     OPERATIONS,
     READ_FILE,
+    READ_SCHEDULE_FILE,
     RUN_EVENTS,
     SERVICE_NAME,
     SERVICE_VERSION,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
+    UPLOADS,
+    Refusal,
     element_of,
     error_of,
 )
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
-from naas_abi_core.services.work.WorkPorts import Work, WorkInvalid, WorkNotFound
+from naas_abi_core.services.work.WorkPorts import (
+    Work,
+    WorkInvalid,
+    WorkNotFound,
+    WorkSchedules,
+)
 
 __all__ = ["WorkPrimaryAdapterNATS"]
 
@@ -91,14 +103,20 @@ RUN_EVENTS_MAX_CALLER_SESSIONS = 32
 
 def _transfer_error(exc: Exception) -> tuple[str, str] | None:
     refused = error_of(exc)
-    return (refused[0], refused[1]) if refused is not None else None
+    return (refused.code, refused.message) if refused is not None else None
+
+
+class _WorkAndSchedules(Work, WorkSchedules, Protocol):
+    """What the primary serves: the work service's operations and its schedules'."""
 
 
 class WorkPrimaryAdapterNATS(ServiceWithTransfers):
-    """Serves ``Work`` (the serving engine's ``WorkService``)."""
+    """Serves ``Work`` and ``WorkSchedules`` (the serving engine's ``WorkService``)."""
 
     def __init__(self, work: Work, verifier: TokenVerifier) -> None:
-        self._work = work
+        # The serving engine's WorkService has both; a stub without the schedules' operations refuses them as a
+        # fault of the service (INTERNAL).
+        self._work = cast(_WorkAndSchedules, work)
         self._verifier = verifier
         self._dispatch = DomainRPCDispatcher(SERVICE_NAME)
         self._service: TracedService | None = None
@@ -106,8 +124,8 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             TRANSFER_PREFIX,
             verifier,
             self._transfer_frames,
-            operations=(ADD_FILE, READ_FILE),
-            uploads=(ADD_FILE,),
+            operations=(ADD_FILE, READ_FILE, ADD_SCHEDULE_FILE, READ_SCHEDULE_FILE),
+            uploads=UPLOADS,
             authorize=self._authorize_transfer,
             chunk_bytes=1024 * 1024,
             max_sessions=FILE_MAX_SESSIONS,
@@ -236,6 +254,61 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.SetDefaultWorkflowResponse,
                 self._set_default_workflow,
             ),
+            "list_schedules": (
+                pb.ListSchedulesRequest,
+                pb.ListSchedulesResponse,
+                self._list_schedules,
+            ),
+            "get_schedule": (
+                pb.GetScheduleRequest,
+                pb.GetScheduleResponse,
+                self._get_schedule,
+            ),
+            "create_schedule": (
+                pb.CreateScheduleRequest,
+                pb.CreateScheduleResponse,
+                self._create_schedule,
+            ),
+            "update_schedule": (
+                pb.UpdateScheduleRequest,
+                pb.UpdateScheduleResponse,
+                self._update_schedule,
+            ),
+            "pause_schedule": (
+                pb.PauseScheduleRequest,
+                pb.PauseScheduleResponse,
+                self._pause_schedule,
+            ),
+            "resume_schedule": (
+                pb.ResumeScheduleRequest,
+                pb.ResumeScheduleResponse,
+                self._resume_schedule,
+            ),
+            "delete_schedule": (
+                pb.DeleteScheduleRequest,
+                pb.DeleteScheduleResponse,
+                self._delete_schedule,
+            ),
+            "run_schedule": (
+                pb.RunScheduleRequest,
+                pb.RunScheduleResponse,
+                self._run_schedule,
+            ),
+            "hand_over_schedule": (
+                pb.HandOverScheduleRequest,
+                pb.HandOverScheduleResponse,
+                self._hand_over_schedule,
+            ),
+            "remove_schedule_file": (
+                pb.RemoveScheduleFileRequest,
+                pb.RemoveScheduleFileResponse,
+                self._remove_schedule_file,
+            ),
+            "preview_schedule": (
+                pb.PreviewScheduleRequest,
+                pb.PreviewScheduleResponse,
+                self._preview_schedule,
+            ),
         }
         assert set(self._calls) == set(OPERATIONS)
 
@@ -286,11 +359,13 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         try:
             parsed.ParseFromString(await request_payload(request))
         except RequestPayloadError as exc:
-            await self._refuse(request, response_cls, exc.code, exc.message)
+            await self._refuse(request, response_cls, Refusal(exc.code, exc.message))
             return
         except DecodeError:
             await self._refuse(
-                request, response_cls, "INVALID_ARGUMENT", "invalid protobuf request"
+                request,
+                response_cls,
+                Refusal("INVALID_ARGUMENT", "invalid protobuf request"),
             )
             return
         try:
@@ -302,17 +377,8 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 logger.opt(exception=True).error(
                     f"WorkPrimaryAdapterNATS: unexpected error on {request.subject!r}"
                 )
-                refused = (INTERNAL, "internal error", False, None)
-            code, message, retryable, stored_version = refused
-            await self._refuse(
-                request,
-                response_cls,
-                code,
-                message,
-                retryable=retryable,
-                stored_version=stored_version,
-                element=element_of(exc),
-            )
+                refused = Refusal(INTERNAL, "internal error")
+            await self._refuse(request, response_cls, refused, element=element_of(exc))
             return
         await respond_protobuf(request, response, response_cls)
 
@@ -320,18 +386,23 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     async def _refuse(
         request: Request,
         response_cls: Callable[..., Message],
-        code: str,
-        message: str,
+        refused: Refusal,
         *,
-        retryable: bool = False,
-        stored_version: int | None = None,
         element: str | None = None,
     ) -> None:
         response: Any = response_cls(
-            error=common_pb2.CallError(code=code, message=message, retryable=retryable)
+            error=common_pb2.CallError(
+                code=refused.code,
+                message=refused.message,
+                retryable=refused.retryable,
+            )
         )
-        if stored_version is not None:
-            response.conflict_detail.stored_version = stored_version
+        if refused.stored_version is not None:
+            response.conflict_detail.stored_version = refused.stored_version
+        if refused.task_id is not None and "busy_detail" in (
+            response.DESCRIPTOR.fields_by_name
+        ):
+            response.busy_detail.task_id = refused.task_id
         if element is not None and ELEMENT in response.DESCRIPTOR.fields_by_name:
             setattr(response, ELEMENT, element)
         await respond_protobuf(request, response, response_cls)
@@ -485,28 +556,159 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         workflow = self._work.set_default_workflow(req.workspace_id, req.workflow_id)
         return pb.SetDefaultWorkflowResponse(workflow=to_pb(workflow, pb.BoardWorkflow))
 
+    # -- schedules ---------------------------------------------------------------------
+
+    def _list_schedules(self, req: pb.ListSchedulesRequest) -> pb.ListSchedulesResponse:
+        schedules = self._work.list_schedules(
+            req.workspace_id,
+            req.project_id if req.HasField("project_id") else None,
+        )
+        return pb.ListSchedulesResponse(
+            schedules=[to_pb(s, pb.Schedule) for s in schedules]
+        )
+
+    def _get_schedule(self, req: pb.GetScheduleRequest) -> pb.GetScheduleResponse:
+        schedule = self._work.get_schedule(req.schedule_id)
+        return pb.GetScheduleResponse(schedule=to_pb(schedule, pb.Schedule))
+
+    def _create_schedule(
+        self, req: pb.CreateScheduleRequest
+    ) -> pb.CreateScheduleResponse:
+        schedule = self._work.create_schedule(req.project_id, from_pb(req.schedule))
+        return pb.CreateScheduleResponse(schedule=to_pb(schedule, pb.Schedule))
+
+    def _update_schedule(
+        self, req: pb.UpdateScheduleRequest
+    ) -> pb.UpdateScheduleResponse:
+        schedule = self._work.update_schedule(
+            req.schedule_id,
+            from_pb(req.changes),
+            req.version if req.HasField("version") else None,
+        )
+        return pb.UpdateScheduleResponse(schedule=to_pb(schedule, pb.Schedule))
+
+    def _pause_schedule(self, req: pb.PauseScheduleRequest) -> pb.PauseScheduleResponse:
+        schedule = self._work.pause_schedule(req.schedule_id)
+        return pb.PauseScheduleResponse(schedule=to_pb(schedule, pb.Schedule))
+
+    def _resume_schedule(
+        self, req: pb.ResumeScheduleRequest
+    ) -> pb.ResumeScheduleResponse:
+        schedule = self._work.resume_schedule(req.schedule_id)
+        return pb.ResumeScheduleResponse(schedule=to_pb(schedule, pb.Schedule))
+
+    def _delete_schedule(
+        self, req: pb.DeleteScheduleRequest
+    ) -> pb.DeleteScheduleResponse:
+        self._work.delete_schedule(req.schedule_id)
+        return pb.DeleteScheduleResponse()
+
+    def _run_schedule(self, req: pb.RunScheduleRequest) -> pb.RunScheduleResponse:
+        schedule = self._work.run_schedule(req.schedule_id)
+        return pb.RunScheduleResponse(schedule=to_pb(schedule, pb.Schedule))
+
+    def _hand_over_schedule(
+        self, req: pb.HandOverScheduleRequest
+    ) -> pb.HandOverScheduleResponse:
+        schedule = self._work.hand_over_schedule(req.schedule_id, req.owner_id)
+        return pb.HandOverScheduleResponse(schedule=to_pb(schedule, pb.Schedule))
+
+    def _remove_schedule_file(
+        self, req: pb.RemoveScheduleFileRequest
+    ) -> pb.RemoveScheduleFileResponse:
+        removed = self._work.remove_schedule_file(req.schedule_id, req.file_id)
+        return pb.RemoveScheduleFileResponse(file=to_pb(removed, pb.ScheduleFile))
+
+    def _preview_schedule(
+        self, req: pb.PreviewScheduleRequest
+    ) -> pb.PreviewScheduleResponse:
+        due = self._work.preview_schedule(
+            req.workspace_id,
+            req.cron,
+            req.timezone,
+            req.count if req.HasField("count") else 3,
+            req.project_id if req.HasField("project_id") else None,
+        )
+        response = pb.PreviewScheduleResponse()
+        for at in due:
+            response.due.add().FromDatetime(at)
+        return response
+
     # -- files (transfer/v1) -------------------------------------------------------------
 
     def _authorize_transfer(self, operation: str, metadata: bytes) -> None:
-        """At the ``open`` of an upload, as the caller: may it add a file to that task? Before any byte is spooled."""
-        request = pb.AddFile.FromString(metadata)
-        check = getattr(self._work, "check_add_file", None)
+        """At the ``open`` of an upload, as the caller: may it add a file to that task (``AddFile``), or to that
+        schedule (``UpdateSchedule``)? Before any byte is spooled."""
+        if operation == ADD_SCHEDULE_FILE:
+            self._work_check(
+                "check_add_schedule_file",
+                pb.AddScheduleFile.FromString(metadata).schedule_id,
+            )
+            return
+        self._work_check("check_add_file", pb.AddFile.FromString(metadata).task_id)
+
+    def _work_check(self, name: str, resource_id: int) -> None:
+        check = getattr(self._work, name, None)
         if callable(check):
-            check(request.task_id)
+            check(resource_id)
 
     def _transfer_frames(
         self, operation: str, metadata: bytes, source: Any
     ) -> AsyncIterator[bytes]:
         if operation == ADD_FILE:
             return self._add_file(pb.AddFile.FromString(metadata), source)
+        if operation == ADD_SCHEDULE_FILE:
+            return self._add_schedule_file(
+                pb.AddScheduleFile.FromString(metadata), source
+            )
+        if operation == READ_SCHEDULE_FILE:
+            return self._read_schedule_file(pb.ReadScheduleFile.FromString(metadata))
         return self._read_file(pb.ReadFile.FromString(metadata))
 
-    async def _add_file(self, request: pb.AddFile, source: Any) -> AsyncIterator[bytes]:
+    @staticmethod
+    async def _upload(source: Any, size: int) -> bytes:
+        """The bytes of an upload: exactly the ``size`` its open named."""
         data = await asyncio.to_thread(source.read) if source is not None else b""
-        if len(data) != request.size:
+        if len(data) != size:
             raise WorkInvalid(
-                f"The upload has {len(data)} bytes, not the {request.size} its open named."
+                f"The upload has {len(data)} bytes, not the {size} its open named."
             )
+        return data
+
+    @staticmethod
+    async def _frames(head: Message, data: bytes) -> AsyncIterator[bytes]:
+        """A file's frames: its metadata, then its bytes in ``FILE_FRAME_BYTES``."""
+        yield head.SerializeToString()
+        for offset in range(0, len(data), FILE_FRAME_BYTES):
+            yield data[offset : offset + FILE_FRAME_BYTES]
+
+    async def _add_schedule_file(
+        self, request: pb.AddScheduleFile, source: Any
+    ) -> AsyncIterator[bytes]:
+        data = await self._upload(source, request.size)
+        # As the transfer's opener: asyncio.to_thread copies its CallContext.
+        added = await asyncio.to_thread(
+            self._work.add_schedule_file,
+            request.schedule_id,
+            request.name,
+            request.content_type,
+            data,
+        )
+        yield to_pb(added, pb.ScheduleFile).SerializeToString()
+
+    async def _read_schedule_file(
+        self, request: pb.ReadScheduleFile
+    ) -> AsyncIterator[bytes]:
+        content = await asyncio.to_thread(
+            self._work.read_schedule_file, request.schedule_id, request.file_id
+        )
+        async for frame in self._frames(
+            to_pb(content.file, pb.ScheduleFile), content.data
+        ):
+            yield frame
+
+    async def _add_file(self, request: pb.AddFile, source: Any) -> AsyncIterator[bytes]:
+        data = await self._upload(source, request.size)
         # As the transfer's opener: asyncio.to_thread copies its CallContext.
         added = await asyncio.to_thread(
             self._work.add_file,
@@ -521,10 +723,8 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         content = await asyncio.to_thread(
             self._work.read_file, request.task_id, request.file_id
         )
-        yield to_pb(content.file, pb.TaskFile).SerializeToString()
-        data = content.data
-        for offset in range(0, len(data), FILE_FRAME_BYTES):
-            yield data[offset : offset + FILE_FRAME_BYTES]
+        async for frame in self._frames(to_pb(content.file, pb.TaskFile), content.data):
+            yield frame
 
     # -- a run's events (transfer/v1 on EVENTS_PREFIX) ------------------------------------
 

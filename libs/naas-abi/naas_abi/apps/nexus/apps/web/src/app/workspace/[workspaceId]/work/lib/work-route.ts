@@ -7,13 +7,14 @@
  *   /workspace/{id}/work/projects                → the projects
  *   /workspace/{id}/work/workflows               → the workflows
  *   /workspace/{id}/work/workflows/{workflow}    → the workflow editor
+ *   /workspace/{id}/work/schedules               → the schedules
  *
  * On a phone, `/work` with no board query is the section list (its views and projects);
  * every other Work URL is a detail with a back link (`workBack`).
  */
 import { boardQueryString, hasBoardQuery, type BoardQuery } from '@/lib/work/board-model';
 
-export type WorkPage = 'board' | 'task' | 'projects' | 'workflows' | 'workflow';
+export type WorkPage = 'board' | 'task' | 'projects' | 'workflows' | 'workflow' | 'schedules';
 
 export interface WorkRoute {
   isWorkRoute: boolean;
@@ -52,6 +53,7 @@ export function parseWorkRoute(
   }
   if (first === 'projects' && second === undefined) return { ...detail, page: 'projects' };
   if (first === 'workflows' && second === undefined) return { ...detail, page: 'workflows' };
+  if (first === 'schedules' && second === undefined) return { ...detail, page: 'schedules' };
   if (first === 'workflows' && id(second) !== null && rest.length === 0) {
     return { ...detail, page: 'workflow', workflowId: id(second) };
   }
@@ -84,12 +86,16 @@ export function workWorkflowsPath(workspaceId: string): string {
   return `/workspace/${workspaceId}/work/workflows`;
 }
 
+export function workSchedulesPath(workspaceId: string): string {
+  return `/workspace/${workspaceId}/work/schedules`;
+}
+
 export function workWorkflowPath(workspaceId: string, workflowId: number): string {
   return `/workspace/${workspaceId}/work/workflows/${workflowId}`;
 }
 
 /**
- * Where a phone's back goes from a detail, and what it says: the board and the projects go
+ * Where a phone's back goes from a detail, and what it says: the board, the projects and the schedules go
  * back to the section list, a task to the board (its List view: the phone's), the editor to
  * the workflows. Null on the list itself.
  */

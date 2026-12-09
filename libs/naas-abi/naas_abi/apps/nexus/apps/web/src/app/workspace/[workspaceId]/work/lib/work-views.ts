@@ -3,15 +3,15 @@
  * The one place to add a view (a page under `/work`): its path, and when it is the one open.
  */
 import { parseBoardQuery } from '@/lib/work/board-model';
-import { workPath, workProjectsPath, workWorkflowsPath, type WorkRoute } from './work-route';
+import { workPath, workProjectsPath, workSchedulesPath, workWorkflowsPath, type WorkRoute } from './work-route';
 
-export type WorkViewId = 'board' | 'list' | 'projects' | 'workflows';
+export type WorkViewId = 'board' | 'list' | 'projects' | 'workflows' | 'schedules';
 
 export interface WorkView {
   id: WorkViewId;
   label: string;
   /** A lucide icon's name, for the section (`work-section.tsx` maps it). */
-  icon: 'columns' | 'list' | 'folder' | 'workflow';
+  icon: 'columns' | 'list' | 'folder' | 'workflow' | 'schedule';
   href: (workspaceId: string) => string;
   /** Whether the view is the page open. */
   isActive: (route: WorkRoute, search: URLSearchParams | string | null) => boolean;
@@ -48,5 +48,12 @@ export const WORK_VIEWS: readonly WorkView[] = [
     icon: 'workflow',
     href: workWorkflowsPath,
     isActive: (route) => route.page === 'workflows' || route.page === 'workflow',
+  },
+  {
+    id: 'schedules',
+    label: 'Schedules',
+    icon: 'schedule',
+    href: workSchedulesPath,
+    isActive: (route) => route.page === 'schedules',
   },
 ];

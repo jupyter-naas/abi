@@ -1517,7 +1517,9 @@ class JobHost:
                 host_context=current_call_context(),
             )
         else:
-            context = JobContext(run_id, descriptor.name, attempt, trigger, payload)
+            context = JobContext(
+                run_id, descriptor.name, attempt, trigger, payload, fired_at=fired_at
+            )
         self._running[run_id] = context
         heartbeat = asyncio.create_task(self._heartbeat(msg))
         progress = asyncio.create_task(self._persist_progress(context))
