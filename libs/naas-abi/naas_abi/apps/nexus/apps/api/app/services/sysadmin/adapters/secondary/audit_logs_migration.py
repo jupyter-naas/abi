@@ -19,8 +19,10 @@ written before, once, as the same event types:
 - once every row is copied, ``audit_events_v1`` is recorded in ``iam_migrations`` with
   its report, and the copy never runs again.
 
-The table is left as it is, read only: nothing writes it any more (the sign-in records
-of ``services/audit.py`` aside), and it is dropped in a later release.
+The table is left as it is, read only: nothing writes it any more (the sign-ins,
+sign-outs and token revocations neither since #1941, whose rows ``oidc/
+auth_logs_migration.py`` copies, ``auth_events_v1``), and it is dropped in a later
+release.
 """
 
 from __future__ import annotations
