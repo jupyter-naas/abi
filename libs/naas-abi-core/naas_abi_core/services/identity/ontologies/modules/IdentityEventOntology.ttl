@@ -1,0 +1,64 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix identity: <http://ontology.naas.ai/abi/identity/> .
+
+# What the identity service records: a person signing in through a provider.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+
+identity:IdentityEventOntology a owl:Ontology ;
+  dc:title "Identity Event Ontology"@en ;
+  dc:description "Events emitted by the IdentityService when a provider's token resolves a person's IAM user: a sign-in."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.identity" ;
+  abi:ontologyResource "ontologies/modules/IdentityEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/IdentityEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# SignIn: published when a verified token of a provider resolves its IAM user
+# (IdentityService.authenticate, exchange_code, refresh), or when that user is
+# refused because it is suspended or deleted. A token that does not verify
+# names no one and is not recorded.
+identity:SignIn a owl:Class ;
+    rdfs:label "SignIn"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/identity/Authenticate>,
+        <http://ontology.naas.ai/abi/action/identity/SignIn> ;
+    skos:definition "An event recorded when a person signs in through an identity provider: the provider's verified token resolved their IAM user (created on first sign-in), or the user was refused as suspended or deleted."@en .
+
+identity:provider a owl:DatatypeProperty ;
+    rdfs:label "provider"@en ;
+    rdfs:domain identity:SignIn ;
+    rdfs:range xsd:string ;
+    skos:definition "The name of the configured identity provider the person signed in through."@en .
+
+identity:subject a owl:DatatypeProperty ;
+    rdfs:label "subject"@en ;
+    rdfs:domain identity:SignIn ;
+    rdfs:range xsd:string ;
+    skos:definition "The provider's id of the person (the token's sub claim)."@en .
+
+identity:userId a owl:DatatypeProperty ;
+    rdfs:label "user id"@en ;
+    rdfs:domain identity:SignIn ;
+    rdfs:range xsd:string ;
+    skos:definition "The IAM principal id of the user the token resolved."@en .
+
+identity:method a owl:DatatypeProperty ;
+    rdfs:label "method"@en ;
+    rdfs:domain identity:SignIn ;
+    rdfs:range xsd:string ;
+    skos:definition "How the sign-in came: token (an ID token presented to authenticate), code (a relying party's authorization code exchanged), refresh (a session refreshed)."@en .
+
+identity:outcome a owl:DatatypeProperty ;
+    rdfs:label "outcome"@en ;
+    rdfs:domain identity:SignIn ;
+    rdfs:range xsd:string ;
+    skos:definition "signed_in, or the status that refused the user (suspended, deleted)."@en .

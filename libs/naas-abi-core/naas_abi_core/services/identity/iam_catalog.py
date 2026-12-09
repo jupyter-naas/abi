@@ -10,19 +10,36 @@ they need ``SignIn`` and ``Authenticate``.
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 
 SERVICE = "identity"
 SUBJECT_PREFIX = "abi.identity.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/IdentityEventOntology.ttl``.
+EVENTS = "http://ontology.naas.ai/abi/identity/"
+# A sign-in, whichever way it came: a token authenticated, a code exchanged, a refresh.
+SIGN_IN_EVENTS = event_types(EVENTS, "SignIn")
 
 
-def _action(name: str, level: str, *subjects: str, description: str = "") -> ActionSpec:
+def _action(
+    name: str,
+    level: str,
+    *subjects: str,
+    description: str = "",
+    events: tuple[str, ...] = (),
+) -> ActionSpec:
     return ActionSpec(
         name=name,
         level=level,  # type: ignore[arg-type]
         resource_types=("provider",),
         subjects=tuple(f"{SUBJECT_PREFIX}.{s}" for s in subjects),
         description=description,
+        events=events,
     )
 
 
@@ -53,6 +70,7 @@ CATALOG = ActionCatalog(
             "write",
             "authenticate",
             description="Verify an ID token and resolve its IAM user, created on first sign-in.",
+            events=SIGN_IN_EVENTS,
         ),
         _action(
             "SignIn",
@@ -66,6 +84,7 @@ CATALOG = ActionCatalog(
                 "Run a relying party's sign-in at the provider, with its client secret. "
                 "Exchanging a code or refreshing also needs identity:Authenticate."
             ),
+            events=SIGN_IN_EVENTS,
         ),
         _action(
             "ProvisionUser",

@@ -45,6 +45,9 @@ from naas_abi_core.services.identity.IdentityPorts import (
     UnknownProviderError,
     VerifiedToken,
 )
+from naas_abi_core.services.identity.ontologies.modules.IdentityEventOntology import (
+    SignIn as SignInEvent,
+)
 from naas_abi_core.services.identity.provider_keys import ProviderKeys
 from naas_abi_core.services.identity.token_verifier import (
     CLOCK_SKEW_SECONDS,
@@ -60,6 +63,24 @@ USER_WRITER = "engine"
 # RFC 7636 §4.2: BASE64URL(SHA256(verifier)), 43 characters.
 _CODE_CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _CODE_VERIFIER = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
+# How a sign-in came (``identity:SignIn``'s method), and its outcome when the
+# user was not refused (else the user's status: suspended, deleted).
+METHOD_TOKEN = "token"
+METHOD_CODE = "code"
+METHOD_REFRESH = "refresh"
+OUTCOME_SIGNED_IN = "signed_in"
+
+
+class EventEmitter(Protocol):
+    """What identity needs of the event service: ``EventService.emit``."""
+
+    def emit(self, event: Any) -> Any: ...
+
+
+def _process_events() -> EventEmitter | None:
+    from naas_abi_core.engine.context import get_default_event_service
+
+    return get_default_event_service()
 
 
 if TYPE_CHECKING:
@@ -148,6 +169,7 @@ class IdentityService(IIdentityService):
         refetch_seconds: float = 30.0,
         clock: Callable[[], float] = time.time,
         provisioning: Mapping[str, ProvisioningPort] | None = None,
+        events: EventEmitter | None = None,
     ) -> None:
         names = [p.name for p in providers]
         if len(set(names)) != len(names):
@@ -186,6 +208,9 @@ class IdentityService(IIdentityService):
             clock_skew_seconds=clock_skew_seconds,
             clock=clock,
         )
+        # Where sign-ins are recorded (``identity:SignIn``): the engine's event
+        # service; None sends them to the process's, if any.
+        self.events: EventEmitter | None = events
 
     # =========================================================================
     # Providers
@@ -272,11 +297,16 @@ class IdentityService(IIdentityService):
         self, token: str, *, nonce: str | None = None
     ) -> AuthenticatedUser:
         self._authorize_token("identity:Authenticate", token)
-        return self._authenticate(self._verifier.verify(token, nonce=nonce))
+        return self._authenticate(
+            self._verifier.verify(token, nonce=nonce), method=METHOD_TOKEN
+        )
 
-    def _authenticate(self, verified: VerifiedToken) -> AuthenticatedUser:
+    def _authenticate(
+        self, verified: VerifiedToken, *, method: str
+    ) -> AuthenticatedUser:
         """The verified token's IAM user: created on first sign-in, refused
-        when suspended or deleted, with its groups claim mapped."""
+        when suspended or deleted, with its groups claim mapped. Recorded as a
+        sign-in (``method``: how the token came), refused or not."""
         with as_service_account(USER_WRITER):
             record = self._iam.ensure_user(
                 verified.issuer,
@@ -287,6 +317,7 @@ class IdentityService(IIdentityService):
                 display_name=verified.display_name,
             )
             if record.status != "active":
+                self._signed_in(verified, record.id, method, record.status)
                 raise PrincipalSuspendedError(record.id, record.status)
             groups = (
                 self._iam.resolve_idp_groups(verified.provider, verified.groups)
@@ -299,9 +330,32 @@ class IdentityService(IIdentityService):
                 self._iam.claim_pending_grants(record.id)
             except Exception as exc:  # noqa: BLE001 - a valid sign-in stands; the grants wait
                 logger.warning(f"Pending grants of {record.id} were not claimed: {exc}")
+        self._signed_in(verified, record.id, method, OUTCOME_SIGNED_IN)
         return AuthenticatedUser(
             principal_id=record.id, token=verified, group_ids=tuple(groups)
         )
+
+    def _signed_in(
+        self, token: VerifiedToken, principal_id: str, method: str, outcome: str
+    ) -> None:
+        """Record a sign-in (``identity:SignIn``): the provider, the person's id
+        there and in IAM, how and with what outcome; never a token or an email.
+        Best effort: the sign-in stands whatever the event log does."""
+        events = self.events if self.events is not None else _process_events()
+        if events is None:
+            return
+        try:
+            events.emit(
+                SignInEvent(
+                    provider=token.provider,
+                    subject=token.subject,
+                    user_id=principal_id,
+                    method=method,
+                    outcome=outcome,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - the sign-in is the source of truth
+            logger.warning(f"IdentityService: failed to publish event: {exc}")
 
     # =========================================================================
     # Provisioning (an invitation's first step)
@@ -424,7 +478,7 @@ class IdentityService(IIdentityService):
             },
         )
         verified = self._verify_issued(configured, tokens, nonce=nonce)
-        return self._sign_in(self._authenticate(verified), tokens)
+        return self._sign_in(self._authenticate(verified, method=METHOD_CODE), tokens)
 
     def refresh(
         self, provider: str, *, refresh_token: str, principal_id: str
@@ -446,7 +500,7 @@ class IdentityService(IIdentityService):
             )
         # A refreshed ID token names the same user.
         verified = self._verify_issued(configured, tokens, nonce=None)
-        user = self._authenticate(verified)
+        user = self._authenticate(verified, method=METHOD_REFRESH)
         if user.principal_id != principal_id:
             raise SignInError(
                 "subject_changed", "The refreshed token names another user"
@@ -471,8 +525,6 @@ class IdentityService(IIdentityService):
             raise SignInError(
                 "subject_changed", "The session's user does not belong to this provider"
             )
-        if record.status != "active":
-            raise PrincipalSuspendedError(record.id, record.status)
         now = int(self._clock())
         token = VerifiedToken(
             provider=provider.name,
@@ -485,6 +537,10 @@ class IdentityService(IIdentityService):
             email_verified=record.email_verified,
             display_name=record.display_name,
         )
+        if record.status != "active":
+            self._signed_in(token, record.id, METHOD_REFRESH, record.status)
+            raise PrincipalSuspendedError(record.id, record.status)
+        self._signed_in(token, record.id, METHOD_REFRESH, OUTCOME_SIGNED_IN)
         return AuthenticatedUser(principal_id=record.id, token=token)
 
     def revoke(self, provider: str, *, refresh_token: str) -> bool:
