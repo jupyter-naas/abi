@@ -379,7 +379,12 @@ export type AuditEntry = {
   detail: string;
   phase: AuditPhase;
   error: string;
+  /** The event type the event log records it as (`…/abi/iam/PolicyAttachmentChange`, #1866). */
+  type?: string;
 };
+
+/** A type of IAM change the audit can be narrowed to. */
+export type AuditType = { uri: string; label: string };
 
 // -- what the caller may do ---------------------------------------------------------------
 
