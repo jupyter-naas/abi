@@ -8,7 +8,10 @@ it through.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import ClassVar
+
+import pytest
 
 from naas_abi_core.engine.call_context import (
     ANONYMOUS,
@@ -212,3 +215,116 @@ def test_an_event_recorded_before_container_paths_still_reads(tmp_path) -> None:
     old, new = service.query()
     assert (old.actor_workspace_id, old.actor_container) == ("ws-1", None)
     assert (new.actor_workspace_id, new.actor_container) == (None, WS)
+
+
+# -- #1864: one actor form and one correlation key ---------------------------
+
+TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
+def test_the_actor_id_is_the_calls_principal_id_as_the_activity_log_names_it(
+    tmp_path,
+) -> None:
+    """``actor_id``: the user, else the calling service account: what
+    ``call_subject`` (the activity log's actor) names; nothing when anonymous."""
+    from naas_abi_core.engine.call_context import call_subject
+
+    service = _service(tmp_path)
+    acting_for = CallContext(
+        principal=service_account("api"), on_behalf_of=user("usr-1")
+    )
+    with use_call_context(acting_for):
+        service.publish(ObjectStored(key="a.txt"))
+        assert call_subject() == "usr-1"
+    with use_call_context(CallContext(principal=service_account("engine"))):
+        service.publish(ObjectStored(key="b.txt"))
+    token = event_author_id.set("email-sha256:abc")
+    try:
+        service.publish(ObjectStored(key="c.txt"))  # anonymous, labelled
+    finally:
+        event_author_id.reset(token)
+
+    actors = {e.key: (e.actor_id, e.actor_user_id) for e in service.query()}
+    assert actors == {
+        "a.txt": ("usr-1", "usr-1"),
+        "b.txt": ("engine", None),
+        # A label is no principal: actor_id stays empty.
+        "c.txt": (None, "email-sha256:abc"),
+    }
+
+
+def test_an_emitted_event_names_the_caller_not_the_engine(tmp_path) -> None:
+    service = _service(tmp_path)
+    with use_call_context(
+        CallContext(principal=service_account("api"), on_behalf_of=user("usr-1"))
+    ):
+        service.emit(ObjectStored(key="a.txt"))
+
+    [stored] = service.query()
+    assert (stored.actor_id, stored.actor_user_id) == ("usr-1", "usr-1")
+
+
+def test_publish_stamps_the_calls_trace_id(tmp_path) -> None:
+    """A NATS request's envelope (or Nexus, per HTTP request) puts the trace id
+    on the call: the event carries it."""
+    service = _service(tmp_path)
+    with use_call_context(replace(ANONYMOUS, trace_id=TRACE)):
+        service.publish(ObjectStored(key="a.txt"))
+    service.publish(ObjectStored(key="b.txt"))
+
+    first, second = service.query()
+    assert (first.trace_id, first.span_id) == (TRACE, None)
+    assert (second.trace_id, second.span_id) == (None, None)
+
+
+def test_publish_stamps_the_current_span(tmp_path) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import TracerProvider
+
+    service = _service(tmp_path)
+    with TracerProvider().get_tracer("test").start_as_current_span("work") as span:
+        service.publish(ObjectStored(key="a.txt"))
+        context = span.get_span_context()
+
+    [stored] = service.query()
+    assert stored.trace_id == format(context.trace_id, "032x")
+    assert stored.span_id == format(context.span_id, "016x")
+    payload = json.loads(EventCodec.serialize(stored))
+    assert (
+        payload["_property_uris"]["trace_id"] == "http://ontology.naas.ai/abi/traceId"
+    )
+
+
+def test_a_trace_the_caller_set_wins_and_takes_no_other_span(tmp_path) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import TracerProvider
+
+    service = _service(tmp_path)
+    with TracerProvider().get_tracer("test").start_as_current_span("work"):
+        service.publish(ObjectStored(key="a.txt", trace_id=TRACE))
+
+    [stored] = service.query()
+    assert (stored.trace_id, stored.span_id) == (TRACE, None)
+
+
+def test_an_event_recorded_before_the_trace_id_still_reads(tmp_path) -> None:
+    """Stored before #1864: no actor_id, trace_id or span_id in the payload."""
+    service = _service(tmp_path)
+    service.append_stored(
+        "http://example.org/old",
+        ObjectStored._class_uri,
+        "2026-01-01T00:00:00+00:00",
+        json.dumps(
+            {
+                "_uri": "http://example.org/old",
+                "_class_uri": ObjectStored._class_uri,
+                "_property_uris": {"key": "http://example.org/key"},
+                "key": "old.txt",
+                "actor_user_id": "user-1",
+            }
+        ).encode(),
+    )
+
+    [stored] = service.query(ObjectStored)
+    assert (stored.key, stored.actor_user_id) == ("old.txt", "user-1")
+    assert (stored.actor_id, stored.trace_id, stored.span_id) == (None, None, None)

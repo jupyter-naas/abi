@@ -22,7 +22,12 @@ from threading import Thread
 from typing import Any
 
 from naas_abi_core import logger
-from naas_abi_core.engine.call_context import as_service_account, current_call_context
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    call_subject,
+    current_call_context,
+)
+from naas_abi_core.engine.correlation import current_trace
 from naas_abi_core.services.bus.BusService import BusService
 from naas_abi_core.services.event import EventCodec, EventFilter
 from naas_abi_core.services.event.context import event_author_id
@@ -76,14 +81,24 @@ def _build_subclass_index(root: type = LogProcess) -> dict[str, type]:
 
 
 def _stamp(event: Any) -> None:
-    """Who and where from the call's context, unless the event says otherwise."""
+    """Who, where and in which trace, from the call's context, unless the event
+    says otherwise. ``actor_id`` is the call's IAM principal id
+    (``call_subject``), the activity log's actor; ``actor_user_id`` the user, or
+    the author label of a call with none. ``trace_id`` / ``span_id`` join the
+    event to its request (``engine/correlation.py``)."""
     context = current_call_context()
     served = context.user
     actor = served.id if served is not None else event_author_id.get()
+    trace_id, span_id = current_trace()
+    if getattr(event, "trace_id", None) not in (None, trace_id):
+        span_id = None  # the event names another trace: not this span's
     for field_name, value in (
         ("actor_user_id", actor),
+        ("actor_id", call_subject(context)),
         ("actor_container", context.container),
         ("triggered_via", context.triggered_via),
+        ("trace_id", trace_id),
+        ("span_id", span_id),
     ):
         if getattr(event, field_name, None) is None and value is not None:
             setattr(event, field_name, value)
