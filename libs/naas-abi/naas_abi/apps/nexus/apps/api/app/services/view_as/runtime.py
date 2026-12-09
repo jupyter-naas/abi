@@ -10,8 +10,8 @@ from datetime import datetime
 from typing import TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.oidc.service import ActiveSession
-from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.sql_audit_log import (
-    SqlAdminAuditLog,
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    default_audit_log,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import AdminAuditLog
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import current_view
@@ -72,9 +72,7 @@ class ViewAsRuntime:
 
 
 def _default_audit() -> AdminAuditLog:
-    from naas_abi.apps.nexus.apps.api.app.core import database
-
-    return SqlAdminAuditLog(lambda: database.async_engine, prefix=AUDIT_PREFIX)
+    return default_audit_log(AUDIT_PREFIX)
 
 
 RUNTIME = ViewAsRuntime()

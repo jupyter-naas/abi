@@ -188,3 +188,10 @@ def test_types_join_the_registered_and_the_stored():
     ]
     assert rows[0]["last_at"] is None and rows[1]["last_at"] is None
     assert rows[2]["service"] == "keyvalue" and rows[2]["last_at"] == "2026-12-08T11:00:00+00:00"
+
+
+def test_the_administration_changes_are_iam_s_and_the_system_app_s():
+    # The records of #1866: IAM's changes under iam, the System app's under sysadmin.
+    assert service_of("http://ontology.naas.ai/abi/iam/PolicyAttachmentChange") == "iam"
+    assert service_of("http://ontology.naas.ai/abi/iam/AccountChange") == "iam"
+    assert service_of("http://ontology.naas.ai/abi/sysadmin/ResourceReveal") == "sysadmin"

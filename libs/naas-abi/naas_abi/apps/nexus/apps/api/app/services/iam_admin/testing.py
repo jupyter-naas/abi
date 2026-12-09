@@ -2,11 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    IAM_PREFIX,
+    UnknownAdminOperation,
+    event_class,
+)
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
+    AdminAction,
     AuditEntry,
     AuditRecord,
     AuditUnavailable,
 )
+
+
+def iam_type_of(action: AdminAction) -> str:
+    """The event type that records an IAM change, "" for an operation none names."""
+    try:
+        return str(event_class(IAM_PREFIX, action.service, action.operation)._class_uri)
+    except UnknownAdminOperation:
+        return ""
 
 
 class MemoryAudit:
@@ -25,7 +41,12 @@ class MemoryAudit:
         self.records.append(record)
 
     async def history(
-        self, *, service: str | None = None, resource_id: str | None = None, limit: int = 50
+        self,
+        *,
+        service: str | None = None,
+        resource_id: str | None = None,
+        limit: int = 50,
+        types: Sequence[str] | None = None,
     ) -> list[AuditEntry]:
         entries = [
             AuditEntry(
@@ -38,10 +59,12 @@ class MemoryAudit:
                 phase=r.phase,
                 error=r.error,
                 detail=r.action.detail,
+                type=iam_type_of(r.action),
             )
             for r in reversed(self.records)
             if (service is None or r.action.service == service)
             and (resource_id is None or r.action.resource_id == resource_id)
+            and (types is None or iam_type_of(r.action) in types)
         ]
         return entries[:limit]
 

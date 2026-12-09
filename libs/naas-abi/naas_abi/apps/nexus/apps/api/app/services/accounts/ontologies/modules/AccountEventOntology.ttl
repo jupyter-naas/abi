@@ -1,0 +1,37 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix iam: <http://ontology.naas.ai/abi/iam/> .
+
+# The changes a platform administrator makes to the accounts of the platform
+# (Platform › Users, services/accounts): IAM changes in the Activity (iam:), recorded
+# like every other abi:AdminChange (requested, then succeeded or failed; no record,
+# no change). Decision: docs/adr/20261209_activity_permissions_bridge.md, S4 (#1866).
+
+abi:AccountEventOntology a owl:Ontology ;
+  dc:title "Account Event Ontology"@en ;
+  dc:description "Events recorded for the administration changes made to the accounts of the platform: invited, renamed, made a platform admin or not, suspended, resumed, deleted."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMChangeEventOntology>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi.apps.nexus.apps.api.app.services.accounts" ;
+  abi:ontologyResource "ontologies/modules/AccountEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/AccountEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# AccountChange: an account invited, renamed, made a platform admin or not,
+# suspended, resumed or deleted.
+iam:AccountChange a owl:Class ;
+    rdfs:label "AccountChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/DeleteUser>,
+        <http://ontology.naas.ai/abi/action/nexus/InviteUser>,
+        <http://ontology.naas.ai/abi/action/nexus/ResumeUser>,
+        <http://ontology.naas.ai/abi/action/nexus/SuspendUser>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateUser> ;
+    skos:definition "An administration change to an account of the platform: invited, renamed, made a platform admin or not, suspended, resumed or deleted."@en .

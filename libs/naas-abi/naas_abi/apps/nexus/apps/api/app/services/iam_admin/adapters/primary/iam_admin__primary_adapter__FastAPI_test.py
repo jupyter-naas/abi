@@ -25,6 +25,10 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engi
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.service import IamAdminService
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.testing import MemoryAudit
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    IAM_PREFIX,
+    types_of,
+)
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import use_view
 from naas_abi.apps.nexus.apps.api.app.services.view_as.testing import a_view
 from naas_abi_core.engine.call_context import (
@@ -79,7 +83,9 @@ def world(team, audit):
         policy = team.iam.create_policy("list-policies", READ_POLICIES)
         listing = team.iam.ensure_user(LEGACY_NEXUS_ISSUER, "lister")
         team.iam.attach_policy(policy.id, listing.id)
-    previous = runtime.configure(lambda: IamAdminService(EngineIamGateway(), audit))
+    previous = runtime.configure(
+        lambda: IamAdminService(EngineIamGateway(), audit, audit_types=types_of(IAM_PREFIX))
+    )
     app = FastAPI()
     app.include_router(router, prefix="/api/iam/admin")
     app.dependency_overrides[get_current_user_required] = _signed_in_user
@@ -1103,6 +1109,23 @@ def test_the_history_is_for_platform_admins(world):
     assert get(world, "/audit?operation=nothing").json()["items"] == []
     for user in ("admin", "lister", "stranger"):
         assert get(world, "/audit", user).status_code == 403
+
+
+def test_the_history_says_and_filters_the_type_of_each_change(world):
+    """Each change is read back with the event type that records it (#1866)."""
+    iam = "http://ontology.naas.ai/abi/iam/"
+    post(world, "/policies", name="graphs", document=GRAPH_POLICY)
+    answer = get(world, "/audit").json()
+    assert {e["type"] for e in answer["items"]} == {f"{iam}PolicyChange"}
+    assert {t["label"] for t in answer["types"]} >= {
+        "PolicyChange",
+        "PolicyAttachmentChange",
+        "GroupMembershipChange",
+        "AccountChange",
+    }
+    assert get(world, f"/audit?type={iam}PolicyAttachmentChange").json()["items"] == []
+    assert len(get(world, f"/audit?type={iam}PolicyChange").json()["items"]) == 2
+    assert get(world, "/audit?type=urn:not-a-change").status_code == 422
 
 
 # -- policies and groups of an org or a workspace ---------------------------------------------

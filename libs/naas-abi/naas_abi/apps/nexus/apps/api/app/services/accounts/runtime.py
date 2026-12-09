@@ -34,18 +34,16 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.secondary.engine im
     default_identity,
 )
 from naas_abi.apps.nexus.apps.api.app.services.people import runtime as people_runtime
-from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.sql_audit_log import (
-    SqlAdminAuditLog,
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    default_audit_log,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import AdminAuditLog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _audit() -> AdminAuditLog:
-    from naas_abi.apps.nexus.apps.api.app.core import database
-
-    # The IAM admin's rows (``iam.``): Roles & permissions > Audit shows them.
-    return SqlAdminAuditLog(lambda: database.async_engine, prefix=AUDIT_PREFIX)
+    # IAM's changes (``iam.``), in the event log: Access › Audit shows them.
+    return default_audit_log(AUDIT_PREFIX)
 
 
 class AccountRuntime:

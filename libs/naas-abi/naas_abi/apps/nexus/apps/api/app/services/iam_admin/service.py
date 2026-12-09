@@ -187,8 +187,11 @@ class IamAdminService:
         org_access_of: OrgAccessOf | None = None,
         account_names: AccountNames | None = None,
         follow_group: GroupFollower | None = None,
+        audit_types: tuple[str, ...] = (),
     ) -> None:
         self._gateway = gateway
+        # The event types the audit records IAM's changes as (Access › Audit's filter).
+        self._audit_types = audit_types
         self._org_access_of = org_access_of
         self._audit = audit
         self._clock = clock
@@ -1270,11 +1273,18 @@ class IamAdminService:
         operation: str | None = None,
         resource_id: str | None = None,
         limit: int = 100,
+        event_type: str | None = None,
     ) -> dict[str, Any]:
-        """Every change made through these pages, newest first (requested, then
-        succeeded or failed)."""
+        """Every IAM change made through these pages, newest first (requested, then
+        succeeded or failed), as the event log records them (#1866), optionally of one
+        event type (``types`` lists them)."""
+        if event_type is not None and event_type not in self._audit_types:
+            raise ValueError(f"{event_type!r} is not a type of IAM change")
         entries = await self._audit.history(
-            service=SERVICE, resource_id=resource_id, limit=min(max(limit, 1), AUDIT_LIMIT)
+            service=SERVICE,
+            resource_id=resource_id,
+            limit=min(max(limit, 1), AUDIT_LIMIT),
+            types=None if event_type is None else (event_type,),
         )
         return {
             "items": [
@@ -1287,10 +1297,15 @@ class IamAdminService:
                     "detail": e.detail,
                     "phase": e.phase,
                     "error": e.error,
+                    "type": e.type,
                 }
                 for e in entries
                 if operation is None or e.operation == operation
-            ]
+            ],
+            "types": [
+                {"uri": uri, "label": uri.rstrip("/").rsplit("/", 1)[-1]}
+                for uri in self._audit_types
+            ],
         }
 
 

@@ -9,11 +9,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engi
     EngineIamGateway,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.service import IamAdminService
-from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.sql_audit_log import (
-    SqlAdminAuditLog,
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    default_audit_log,
+    types_of,
 )
 
-# IAM's changes are kept in Nexus's ``audit_logs`` table under this action prefix.
+# IAM's changes are recorded in the event log as its IAM change types (#1866); this
+# prefix names that history (``event_audit_log.IAM_PREFIX``).
 AUDIT_PREFIX = "iam."
 
 Provider = Callable[[], IamAdminService]
@@ -54,11 +56,12 @@ def _default() -> IamAdminService:
 
     return IamAdminService(
         EngineIamGateway(),
-        SqlAdminAuditLog(lambda: database.async_engine, prefix=AUDIT_PREFIX),
+        default_audit_log(AUDIT_PREFIX),
         managed_from=SqlFeaturePolicyStore(lambda: database.AsyncSessionLocal()).managed_among,
         org_access_of=_org_access_of,
         account_names=SqlAccountNames(lambda: database.AsyncSessionLocal()).names_of,
         follow_group=follow_group,
+        audit_types=types_of(AUDIT_PREFIX),
     )
 
 

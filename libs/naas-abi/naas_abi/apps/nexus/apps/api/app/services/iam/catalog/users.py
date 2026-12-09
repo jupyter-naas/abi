@@ -10,25 +10,39 @@ asked as the caller.
 """
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi_core.services.iam.catalog import event_types
+
+# Each change is recorded as an ``abi:iam/AccountChange`` (``accounts/ontologies``, #1866).
+_CHANGE = event_types("http://ontology.naas.ai/abi/iam/", "AccountChange")
 
 TYPES = (rtype("user", platform=True, description="An account of the platform."),)
 
 ACTIONS = (
     action("ListUsers", "list", "user", description="List every account of the platform."),
-    action("InviteUser", "admin", "user", description="Invite someone to the platform."),
+    action(
+        "InviteUser", "admin", "user", description="Invite someone to the platform.", events=_CHANGE
+    ),
     action(
         "UpdateUser",
         "admin",
         "user",
         description="Rename an account, or make it a platform admin or not.",
+        events=_CHANGE,
     ),
     action(
         "SuspendUser",
         "admin",
         "user",
         description="Deactivate an account: no sign-in, no API call; data and memberships stay.",
+        events=_CHANGE,
     ),
-    action("ResumeUser", "admin", "user", description="Reactivate a deactivated account."),
+    action(
+        "ResumeUser",
+        "admin",
+        "user",
+        description="Reactivate a deactivated account.",
+        events=_CHANGE,
+    ),
     action(
         "DeleteUser",
         "admin",
@@ -37,5 +51,6 @@ ACTIONS = (
             "Delete an account: at the identity provider, in IAM, its sessions and keys; "
             "what the person wrote stays."
         ),
+        events=_CHANGE,
     ),
 )
