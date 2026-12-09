@@ -320,7 +320,7 @@ def test_approvals_of_others_count_each_reviewers_latest_review_once():
 def test_a_comment_after_an_approval_keeps_the_approval():
     """A comment (an inline one is a COMMENT review) changes no verdict: the
     reviewer's approval still counts, as the forge shows it."""
-    sc, h, adapter = _service()
+    sc, h, _ = _service()
     alice, _ = _writer(sc, h, "alice")
     bob, _ = _writer(sc, h, "bob")
     with as_service_account("engine"):
