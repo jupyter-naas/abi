@@ -42,10 +42,14 @@ import {
   type OfferState,
 } from '@/lib/access-model/workspace-offer';
 import { createIamAdminApi, type IamAdminApi } from '@/lib/iam-admin/api';
+import { ActionEmitsChips, useActionEmits } from '@/components/activity/action-emits-ui';
+import type { ActionEmitsApi } from '@/components/activity/action-emits';
 import type { PublishersView } from '@/lib/iam-admin/types';
 import {
   MODULE_COLUMNS,
+  MODULE_EMITS_SERVICES,
   MODULE_EXPORT_HEADERS,
+  MODULE_USE_ACTION,
   groupCellValues,
   groupSearchTexts,
   groupSummary,
@@ -107,6 +111,7 @@ export function WorkspaceModules({
   pickerPrefix,
   policyPicker = true,
   initialSearch = null,
+  emitsApi,
 }: {
   workspaceId: string;
   api?: IamAdminApi;
@@ -122,6 +127,9 @@ export function WorkspaceModules({
   policyPicker?: boolean;
   /** The search the table opens with (`?module=`: a page under Features linking to a module's row). */
   initialSearch?: string | null;
+  /** What each kind's action emits (`GET /api/admin/events/emits?service=module`); null reads
+   *  nothing. Left out: read for a platform administrator (#1869). */
+  emitsApi?: ActionEmitsApi | null;
 }) {
   const [policyId, setPolicyId] = useState<string | null>(initialPolicy);
   const [offer, setOffer] = useState<OfferState | null>(null);
@@ -158,6 +166,8 @@ export function WorkspaceModules({
   // A workspace shows what its organization offers alone (#1690); an organization, every module.
   const ceiling = useMemo(() => ceilingFor(offer, isOrgOfferTarget(workspaceId)), [offer, workspaceId]);
   const rows = useMemo(() => (offer ? moduleGroups(publishers, offer.offered, ceiling) : []), [offer, publishers, ceiling]);
+  // One read for the page: what each kind's action emits, shown in its row's Contents cell.
+  const emits = useActionEmits(MODULE_EMITS_SERVICES, emitsApi);
   const table = useSettingsTable({
     rows,
     columns: MODULE_COLUMNS,
@@ -390,7 +400,14 @@ export function WorkspaceModules({
                                   {row.kindLabel}
                                 </button>
                               </td>
-                              <td />
+                              <td data-field="emits">
+                                {emits ? (
+                                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                    <span className="font-mono text-muted-foreground">{MODULE_USE_ACTION[row.kind]}</span>
+                                    <ActionEmitsChips action={MODULE_USE_ACTION[row.kind]} index={emits} />
+                                  </span>
+                                ) : null}
+                              </td>
                               <td data-field="offer">
                                 <div className="flex items-center gap-2">
                                   <OfferBox
