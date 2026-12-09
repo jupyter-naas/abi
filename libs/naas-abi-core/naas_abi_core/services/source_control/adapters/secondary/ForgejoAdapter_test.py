@@ -1267,3 +1267,24 @@ def test_protection_rules_match_branches_as_forgejo_globs_do(
         ]
     )
     assert _adapter(session).required_approvals(repo_id="abi/proj", branch=branch) == required
+
+
+
+def test_a_collaborator_check_that_fails_counts_as_a_collaboration() -> None:
+    """One check the forge does not answer must not stop the mint: the
+    repository is kept, so IAM is asked and the removal still runs."""
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/user/repos",
+                FakeResponse(200, [{"full_name": "abi/flaky", "owner": {"login": "abi"}}]),
+            ),
+            (
+                "GET",
+                "/repos/abi/flaky/collaborators/alice",
+                FakeResponse(500, {"message": "boom"}, "boom"),
+            ),
+        ]
+    )
+    assert _adapter(session).list_user_repos(username="alice") == ["abi/flaky"]

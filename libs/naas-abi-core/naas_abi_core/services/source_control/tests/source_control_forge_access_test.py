@@ -296,10 +296,6 @@ def test_the_forge_refuses_a_proposal_of_a_user_who_is_no_collaborator():
 def test_approvals_of_others_count_each_reviewers_latest_review_once():
     """Two approvals by one reviewer are one; an approval its reviewer then
     replaced (changes requested) is none."""
-    from naas_abi_core.services.source_control.SourceControlPorts import (
-        REVIEW_CHANGES_REQUESTED,
-    )
-
     sc, h, adapter = _service()
     alice, _ = _writer(sc, h, "alice")
     _writer(sc, h, "bob")
@@ -313,9 +309,27 @@ def test_approvals_of_others_count_each_reviewers_latest_review_once():
         ("bob", REVIEW_APPROVED),
         ("bob", REVIEW_APPROVED),
         ("carol", REVIEW_APPROVED),
-        ("carol", REVIEW_CHANGES_REQUESTED),
+        ("carol", "request_changes"),
     ):
         adapter.submit_review(repo_id=REPO, number=number, event=event, actor=actor)
     # Three approvals as the forge counts them; one of others, latest each.
     with h.as_(actor="api", on_behalf_of=alice), pytest.raises(MergeBlockedError):
         sc.merge(repo_id=REPO, number=number)
+
+
+def test_a_comment_after_an_approval_keeps_the_approval():
+    """A comment (an inline one is a COMMENT review) changes no verdict: the
+    reviewer's approval still counts, as the forge shows it."""
+    sc, h, adapter = _service()
+    alice, _ = _writer(sc, h, "alice")
+    bob, _ = _writer(sc, h, "bob")
+    with as_service_account("engine"):
+        sc.set_branch_protection(
+            repo_id=REPO, branch="main", required_approvals=1, required_checks=[]
+        )
+    number = _proposal(sc, h, alice)
+    with h.as_(actor="api", on_behalf_of=bob):
+        sc.submit_review(repo_id=REPO, number=number, event="approve")
+        sc.submit_review(repo_id=REPO, number=number, event="comment", body="nit")
+    with h.as_(actor="api", on_behalf_of=alice):
+        assert sc.merge(repo_id=REPO, number=number).merged
