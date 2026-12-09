@@ -46,6 +46,10 @@ def _uris(*names: str) -> dict[str, str]:
         "at": "refusedAt",
         "key_id": "keyId",
         "expires_at": "expiresAt",
+        "by": "by",
+        "turn_cancelled": "turnCancelled",
+        "writer": "writer",
+        "previous_writer": "previousWriter",
         "file_name": "fileName",
         "size": "size",
     }
@@ -284,6 +288,59 @@ class AgentSessionMcpKeyRevoked(_AgentSessionEvent):
             ),
         ]
         | None
+    ) = None
+
+
+class AgentSessionTakenOver(_AgentSessionEvent):
+    """The owner took the agent over in its own terminal screen (TUI)."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionTakenOver"
+    _name: ClassVar[str] = "AgentSessionTakenOver"
+    _property_uris: ClassVar[dict] = _uris("turn_cancelled")
+    _object_properties: ClassVar[set[str]] = set()
+
+    turn_cancelled: (
+        Annotated[bool, Field(description="Whether a running turn was cancelled.")]
+        | None
+    ) = None
+
+
+class AgentSessionGivenBack(_AgentSessionEvent):
+    """A terminal lease ended: the agent goes back to the session."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionGivenBack"
+    _name: ClassVar[str] = "AgentSessionGivenBack"
+    _property_uris: ClassVar[dict] = _uris("reason", "by")
+    _object_properties: ClassVar[set[str]] = set()
+
+    reason: (
+        Annotated[
+            str,
+            Field(
+                description=(
+                    "button, tui_exit, no_browser, engine_stop, close or error."
+                )
+            ),
+        ]
+        | None
+    ) = None
+    by: Annotated[str, Field(description="Who ended it, or service.")] | None = None
+
+
+class AgentSessionTerminalWriterChanged(_AgentSessionEvent):
+    """The tab that has the keyboard of a taken-over session changed: tab ids
+    only, never a terminal byte."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionTerminalWriterChanged"
+    _name: ClassVar[str] = "AgentSessionTerminalWriterChanged"
+    _property_uris: ClassVar[dict] = _uris("writer", "previous_writer")
+    _object_properties: ClassVar[set[str]] = set()
+
+    writer: (
+        Annotated[str, Field(description="The tab that has the keyboard now.")] | None
+    ) = None
+    previous_writer: (
+        Annotated[str, Field(description="The tab that had it.")] | None
     ) = None
 
 

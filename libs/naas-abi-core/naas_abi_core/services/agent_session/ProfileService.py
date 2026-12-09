@@ -227,7 +227,12 @@ class ProfileService:
             profile=profile,
             usable=self.allowed("UseProfile", container, profile.id),
             model_offered=self._model_offered(container, profile.spec.model),
+            terminal=self._has_terminal(profile),
         )
+
+    def _has_terminal(self, profile: AgentProfile) -> bool:
+        program = self.catalog.programs.get(profile.spec.program)
+        return program is not None and bool(program.terminal)
 
     # -- operations ---------------------------------------------------------------
 

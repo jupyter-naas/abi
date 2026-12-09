@@ -12,12 +12,19 @@ caller is the module (or the user it acts for); a session is personal to it.
 ``start`` places the session in the call's container, which must be the
 workspace it names (``call_context``'s ``container``,
 ``abi:.../nexus:workspace/<id>``). A profile call reads that workspace too.
+
+Terminal takeover: ``take_over`` runs the agent's own TUI in its sandbox (the
+owner only), ``give_back`` gives it back, and ``attach_terminal`` opens one tab
+on it (``TerminalTab``): the TUI's output, its status, and input when the tab
+has the keyboard.
 """
 
 from __future__ import annotations
 
 import asyncio
 import builtins
+import contextlib
+import json
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -26,6 +33,8 @@ from typing import Any
 from google.protobuf.message import DecodeError
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 
+from naas_abi_sdk.app_frames import NORMAL, FrameReader, FrameSource, PeerGone
+from naas_abi_sdk.messages import is_stream_inbox
 from naas_abi_sdk.services._codec import decode, message
 from naas_abi_sdk.services._streams import open_stream
 from naas_abi_sdk.services.errors import (
@@ -63,6 +72,152 @@ _MAX_DELAY = 2.0
 _HEALTHY_SECONDS = 5.0
 
 Content = str | list[dict[str, Any]]
+
+
+# A terminal message, both ways, and a control message (agent_session.proto).
+TERMINAL_MESSAGE_BYTES = 1024 * 1024
+# How long ``take_over`` and ``give_back`` wait: more than the engine's own
+# bound (90 s, then ``TERMINAL_TIMEOUT``: the work goes on).
+TERMINAL_CALL_SECONDS = 120.0
+SUBJECT_PREFIX = "abi.svc.agent_session.v1"
+_CONTROL_BYTES = 4096
+
+
+@dataclass(frozen=True)
+class TerminalStatus:
+    """The session's state, whether this tab has the keyboard (``writer``),
+    and who holds the TUI."""
+
+    state: str
+    writer: bool
+    holder: str
+
+
+@dataclass(frozen=True)
+class TerminalEnded:
+    """The last message of a tab: why it ended (``button``, ``tui_exit``,
+    ``no_browser``, ``engine_stop``, ``close``, ``error``, ``detached``,
+    ``slow``)."""
+
+    reason: str
+
+
+def _control(kind: str, **fields: Any) -> bytes:
+    return json.dumps({"type": kind, **fields}, separators=(",", ":")).encode()
+
+
+def _read_control(data: bytes) -> dict[str, Any] | None:
+    if len(data) > _CONTROL_BYTES:
+        return None
+    try:
+        value = json.loads(data)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("type"), str):
+        return None
+    return value
+
+
+class TerminalTab:
+    """One tab of a taken-over session's TUI, over NATS (``attach_terminal``).
+
+    ``receive()`` gives the TUI's output (``bytes``), a ``TerminalStatus`` at
+    the attach and when the writer moves, and last a ``TerminalEnded`` (again
+    at each later call). ``send`` is input: False when this tab does not have
+    the keyboard (``take_keyboard`` takes it). ``resize`` sets this tab's size,
+    the TUI's when it is the writer. ``give_back`` gives the agent back.
+    ``close`` detaches this tab only. Use it in ``async with``."""
+
+    def __init__(
+        self,
+        tab_id: str,
+        source: FrameSource,
+        reader: FrameReader,
+        give_back: Callable[[], Any],
+    ) -> None:
+        self.id = tab_id
+        self.ended = False
+        self._source = source
+        self._reader = reader
+        self._give_back = give_back
+        self._writer: bool | None = None
+        self._end: TerminalEnded | None = None
+        self._closed = False
+
+    async def __aenter__(self) -> TerminalTab:  # noqa: PYI034 - Python 3.10 without typing_extensions
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.close()
+
+    def _ended(self, reason: str) -> TerminalEnded:
+        if self._end is None:
+            self._end = TerminalEnded(reason)
+        self.ended = True
+        return self._end
+
+    async def receive(self) -> bytes | TerminalStatus | TerminalEnded:
+        while True:
+            if self._end is not None:
+                return self._ended(self._end.reason)
+            received = await self._reader.receive()
+            if received.closed:
+                return self._ended("detached" if received.code == NORMAL else "error")
+            if not received.text:
+                return received.data
+            control = _read_control(received.data)
+            if control is None:
+                continue
+            if control["type"] == "status":
+                self._writer = bool(control.get("writer"))
+                return TerminalStatus(
+                    state=str(control.get("state") or ""),
+                    writer=self._writer,
+                    holder=str(control.get("holder") or ""),
+                )
+            if control["type"] == "ended":
+                return self._ended(str(control.get("reason") or "error"))
+
+    async def _send(self, data: bytes, *, text: bool = False) -> bool:
+        if self._closed or self._end is not None:
+            return False
+        try:
+            await self._source.send(data, text=text)
+        except PeerGone:
+            return False
+        return True
+
+    async def send(self, data: bytes) -> bool:
+        if len(data) > TERMINAL_MESSAGE_BYTES:
+            raise ValueError(
+                f"A terminal message is at most {TERMINAL_MESSAGE_BYTES} bytes"
+            )
+        if self._writer is False:
+            return False
+        return await self._send(bytes(data))
+
+    async def resize(self, cols: int, rows: int) -> None:
+        if not (1 <= cols <= 1000 and 1 <= rows <= 1000):
+            raise ValueError("A terminal size is 1 to 1000 columns and rows")
+        await self._send(_control("resize", cols=cols, rows=rows), text=True)
+
+    async def take_keyboard(self) -> None:
+        await self._send(_control("take_keyboard"), text=True)
+
+    async def give_back(self) -> None:
+        await self._give_back()
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._end is None:
+            self._end = TerminalEnded("detached")
+        await self._reader.stop()
+        self._source.send_close(NORMAL, "detached")
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._source.settled(), 2.0)
+        await self._source.stop()
 
 
 @dataclass
@@ -138,6 +293,18 @@ class AgentSessionService:
     async def _call(self, operation: str, request: Any) -> Any:
         try:
             return await getattr(self._client, operation)(request)
+        except RPCError as exc:
+            raise domain_error(exc) from exc
+
+    async def _long_call(self, operation: str, request: Any, response: Any) -> Any:
+        """A call with the ``TERMINAL_CALL_SECONDS`` deadline."""
+        try:
+            return await self._client._transport.call(
+                f"{SUBJECT_PREFIX}.{operation}",
+                request,
+                response,
+                timeout=TERMINAL_CALL_SECONDS,
+            )
         except RPCError as exc:
             raise domain_error(exc) from exc
 
@@ -306,6 +473,58 @@ class AgentSessionService:
             session_id=session_id, after_seq=after_seq, limit=limit
         )
         return [decode(e) for e in (await self._call("events", request)).events]
+
+    # -- terminal takeover --------------------------------------------------------
+
+    async def take_over(
+        self, session_id: str, *, cancel_turn: bool = False
+    ) -> AgentSession:
+        """Run the agent's own TUI on the same session, in its sandbox (the
+        owner only; state ``taken_over``). A running turn refuses
+        (``TURN_RUNNING``) unless ``cancel_turn``. ``TAKEOVER_UNSUPPORTED``:
+        the profile has no TUI, or the agent cannot load its session.
+        ``TERMINAL_TIMEOUT``: the engine did not end it in 90 s (it goes
+        on: read the session)."""
+        request = pb.TakeOverRequest(session_id=session_id, cancel_turn=cancel_turn)
+        response = await self._long_call("take_over", request, pb.TakeOverResponse)
+        return decode(response.session)
+
+    async def give_back(self, session_id: str) -> AgentSession:
+        """Give the agent back: the TUI stops, the turns made in it become
+        events (``source: terminal``), and the session is ``idle`` again;
+        ``starting`` when its agent is not up 90 s after the call (follow
+        the events)."""
+        request = pb.GiveBackRequest(session_id=session_id)
+        response = await self._long_call("give_back", request, pb.GiveBackResponse)
+        return decode(response.session)
+
+    async def attach_terminal(
+        self, session_id: str, *, cols: int, rows: int
+    ) -> TerminalTab:
+        """One tab on the TUI of a taken-over session (``TerminalTab``)."""
+        nc = await self._client._transport.connect()
+        source = FrameSource(nc)
+        await source.start()
+        try:
+            request = pb.AttachTerminalRequest(
+                session_id=session_id,
+                cols=cols,
+                rows=rows,
+                frames_inbox=source.inbox,
+            )
+            response = await self._call("attach_terminal", request)
+            if not is_stream_inbox(response.frames_inbox):
+                raise ServiceError("INTERNAL", "No stream inbox for the output")
+        except BaseException:
+            await source.stop()
+            raise
+        reader = FrameReader(
+            nc, response.frames_inbox, max_message_bytes=TERMINAL_MESSAGE_BYTES
+        )
+        reader.start()
+        return TerminalTab(
+            response.tab_id, source, reader, lambda: self.give_back(session_id)
+        )
 
     # -- profiles ---------------------------------------------------------------
 

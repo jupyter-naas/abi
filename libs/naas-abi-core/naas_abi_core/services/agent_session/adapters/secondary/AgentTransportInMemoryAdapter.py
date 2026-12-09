@@ -6,6 +6,10 @@ caller's event loop, joined to the connection by a byte pipe in each way.
 default agent is the fake ACP agent, with its history in
 ``<state_root>/<owner>/<session>``, so ``session/load`` works on the next open.
 
+Opened with a terminal size, the agent's end has ``terminal`` (the size) and
+calls ``on_resize`` at each ``resize``; the default agent is then the fake
+agent's TUI mode (``--tui <ACP session id>`` in the spec's arguments).
+
 A person's files go to ``<files_root>/<owner>/<session>/.pastes/<file id>/<name>``
 on this host's disk (``files_root``: a new temporary folder by default), where
 the fake agent reads them.
@@ -29,6 +33,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentTransport,
     FileTarget,
     LaunchSpec,
+    TerminalSize,
 )
 from naas_abi_core.services.agent_session.paste_files import PASTES_FOLDER
 
@@ -72,9 +77,19 @@ class _Pipe:
 class AgentEnd(AgentConnection):
     """The agent's end: reads the client's bytes, writes its own, and stderr."""
 
-    def __init__(self, inbound: _Pipe, outbound: _Pipe, cwd: str) -> None:
+    def __init__(
+        self,
+        inbound: _Pipe,
+        outbound: _Pipe,
+        cwd: str,
+        terminal: TerminalSize | None = None,
+    ) -> None:
         self._inbound, self._outbound, self._cwd = inbound, outbound, cwd
         self.stderr = bytearray()
+        # The terminal's size (a process opened with one), and what runs at
+        # each resize (the agent sets it).
+        self.terminal = terminal
+        self.on_resize: Callable[[], None] | None = None
 
     @property
     def cwd(self) -> str:
@@ -85,6 +100,10 @@ class AgentEnd(AgentConnection):
 
     async def write(self, data: bytes) -> None:
         self._outbound.put(data)
+
+    def write_nowait(self, data: bytes) -> None:
+        if not self._outbound.closed:
+            self._outbound.put(data)
 
     def write_stderr(self, text: str) -> None:
         self.stderr.extend(text.encode())
@@ -137,7 +156,19 @@ class _InMemoryConnection(AgentConnection):
         self._to_agent.put(data)
 
     def stderr_tail(self) -> str:
+        if self._agent_end.terminal is not None:
+            return ""  # a terminal's output is never kept
         return self._agent_end.stderr_tail()
+
+    async def resize(self, cols: int, rows: int) -> None:
+        end = self._agent_end
+        if end.terminal is None:
+            raise NotImplementedError("This agent process has no terminal")
+        size = TerminalSize(cols, rows)
+        if size != end.terminal:
+            end.terminal = size
+            if end.on_resize is not None and self._status is None:
+                end.on_resize()  # SIGWINCH: only when the size changes
 
     @property
     def exit_status(self) -> int | None:
@@ -164,9 +195,15 @@ def fake_agent(state_root: str) -> AgentFactory:
     async def run(spec: LaunchSpec, end: AgentEnd) -> None:
         from naas_abi_core.services.agent_session.testing.fake_acp_agent import (
             serve,
+            serve_tui,
         )
 
         state = Path(state_root) / (spec.owner or "-") / (spec.session_id or "-")
+        if end.terminal is not None:
+            # A TUI has a terminal type, as on the other transports.
+            env = {"TERM": "xterm-256color", **spec.env}
+            await serve_tui(end, state_dir=str(state), args=spec.args, env=env)
+            return
         await serve(end, state_dir=str(state), in_process=True, env=dict(spec.env))
 
     return run
@@ -189,11 +226,14 @@ class AgentTransportInMemoryAdapter(AgentTransport):
         self._files_lock = threading.Lock()
         self.opened: list[LaunchSpec] = []
         self.connections: list[AgentConnection] = []
+        self.terminals: list[TerminalSize | None] = []  # each open's size
 
-    async def open(self, spec: LaunchSpec) -> AgentConnection:
+    async def open(
+        self, spec: LaunchSpec, *, terminal: TerminalSize | None = None
+    ) -> AgentConnection:
         to_agent, from_agent = _Pipe(), _Pipe()
         cwd = spec.cwd or "/sandbox"
-        end = AgentEnd(to_agent, from_agent, cwd)
+        end = AgentEnd(to_agent, from_agent, cwd, terminal)
         connection = _InMemoryConnection(to_agent, from_agent, end, cwd)
 
         async def run() -> None:
@@ -212,6 +252,7 @@ class AgentTransportInMemoryAdapter(AgentTransport):
 
         connection.task = asyncio.ensure_future(run())
         self.opened.append(spec)
+        self.terminals.append(terminal)
         self.connections.append(connection)
         return connection
 

@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## Next release: terminal takeover of an agent session
+
+- **agent_session**: `TakeOverRequest`/`Response`, `GiveBackRequest`/`Response`
+  and `AttachTerminalRequest`/`Response` on `abi.svc.agent_session.v1.take_over`,
+  `give_back` and `attach_terminal`. A terminal tab's frames are app.v1
+  `WebSocketFrame` on stream inboxes, with JSON control messages in text frames.
+  `TerminalLease` and `AgentSession.lease` (field 24); `ProfileView.terminal`
+  (field 4). New messages and fields only: no field number changes, and
+  `contract_major` stays 1.
+
 ## Next release: WebSockets for module apps
 
 - **app**: `WebSocketOpen` and `WebSocketAccepted` open a WebSocket to a remote

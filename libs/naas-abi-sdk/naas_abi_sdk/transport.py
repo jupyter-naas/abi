@@ -326,7 +326,13 @@ class Transport:
         response_type: type[Response],
         *,
         transfer: TransferTrace | None = None,
+        timeout: float | None = None,
     ) -> Response:
+        """One request/reply. ``timeout``: this call's deadline in seconds (a
+        long operation), or the transport's."""
+        wait = self.timeout if timeout is None else timeout
+        if not math.isfinite(wait) or wait <= 0:
+            raise ValueError("timeout must be finite and positive")
         # Copy so concurrent calls never mutate a caller-owned request.
         outgoing = type(request)()
         outgoing.CopyFrom(request)
@@ -336,7 +342,7 @@ class Transport:
             context.trace_id = current.trace_id or str(uuid.uuid4())
         if not context.container and current.container:
             context.container = current.container
-        context.timeout_ms = int(self.timeout * 1000)
+        context.timeout_ms = int(wait * 1000)
         headers = await self.auth_headers(current, host=host_recipient(subject))
         payload = outgoing.SerializeToString()
         # The span covers the whole exchange; the trace travels in the headers.
@@ -349,7 +355,12 @@ class Transport:
                 )
             headers[overflow.ACCEPT_HEADER] = "1"
             return await self._overflowing(
-                subject, payload, headers, response_type, TransferTrace(span)
+                subject,
+                payload,
+                headers,
+                response_type,
+                TransferTrace(span),
+                timeout=wait,
             )
 
     async def _overflowing(
@@ -359,10 +370,13 @@ class Transport:
         headers: dict[str, str],
         response_type: type[Response],
         trace: TransferTrace,
+        *,
+        timeout: float | None = None,
     ) -> Response:
         """Upload a request above the broker limit first; download a parked reply.
 
-        The overflow's chunk exchanges count on this call's span (``trace``).
+        The overflow's chunk exchanges count on this call's span (``trace``);
+        each keeps the transport's timeout, ``timeout`` is the call's own.
         """
 
         async def chunk(subject: str, request: Message, response_type: type) -> Any:
@@ -386,7 +400,12 @@ class Transport:
             payload = b""
         try:
             return await self._exchange(
-                subject, payload, headers, response_type, download=chunk
+                subject,
+                payload,
+                headers,
+                response_type,
+                download=chunk,
+                timeout=timeout,
             )
         finally:
             if upload is not None:
@@ -402,7 +421,10 @@ class Transport:
         transfer: TransferTrace | None = None,
         *,
         download: overflow.Call | None = None,
+        timeout: float | None = None,
     ) -> Response:
+        wait = self.timeout if timeout is None else timeout
+
         async def send():
             nc = await self.connect()
             if message_size(payload, headers) > nc.max_payload:
@@ -417,7 +439,7 @@ class Transport:
                     subject,
                     payload,
                     headers=headers,
-                    timeout=self.timeout,
+                    timeout=wait,
                     retry_seconds=no_responders.RETRY_SECONDS if resend else 0,
                 )
             except MaxPayloadError as exc:
@@ -425,7 +447,7 @@ class Transport:
                     "PAYLOAD_TOO_LARGE", "Request exceeds broker limit"
                 ) from exc
 
-        reply = await asyncio.wait_for(send(), timeout=self.timeout)
+        reply = await asyncio.wait_for(send(), timeout=wait)
         record_reply(len(reply.data or b""), transfer=transfer)
         h = reply.headers or {}
         if "Nats-Service-Error" in h or "Nats-Service-Error-Code" in h:

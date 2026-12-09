@@ -49,6 +49,19 @@ With no known word, it answers ``echo: <the prompt>``.
 It declares ``loadSession`` and HTTP MCP servers (``mcpCapabilities.http``).
 Its environment can take them away: ``FAKE_ACP_NO_LOAD=1`` (no
 ``loadSession``), ``FAKE_ACP_NO_HTTP_MCP=1`` (no HTTP MCP).
+
+**TUI mode** (a terminal takeover's own TUI)::
+
+    python -m naas_abi_core.services.agent_session.testing.fake_acp_agent \
+        [--state-dir DIR] --tui SESSION_ID
+
+On a terminal, on the same ACP session (its history must exist). Each line
+it reads is a prompt, with the words above (only those that need no client
+question): it writes the turn to the history, so the next ``session/load``
+sends it again, and shows the answer. Commands: ``/size`` shows the terminal
+size as ``stty size`` does (``<rows> <cols>``), ``/echo <text>`` shows the
+text and keeps nothing, ``/term`` shows ``term=<TERM>``, ``/exit [status]`` stops (status 0 by default). After
+a resize it draws its screen again: ``[redraw <rows> <cols>]``.
 """
 
 from __future__ import annotations
@@ -72,6 +85,8 @@ from acp.schema import (
     AgentMessageChunk,
     AgentPlanUpdate,
     AgentThoughtChunk,
+    AvailableCommand,
+    AvailableCommandsUpdate,
     ClientCapabilities,
     ContentToolCallContent,
     Cost,
@@ -235,6 +250,15 @@ class FakeAcpAgent:
             if isinstance(update, CurrentModeUpdate):
                 self._modes[session_id] = update.current_mode_id
             await self._send(session_id, update, keep=False)
+        # As the real adapters do: state that is not history, after it.
+        await self._send(
+            session_id,
+            AvailableCommandsUpdate(
+                session_update="available_commands_update",
+                available_commands=[AvailableCommand(name="plan", description="Plan")],
+            ),
+            keep=False,
+        )
         return LoadSessionResponse(modes=self._mode_state(session_id))
 
     async def set_session_mode(
@@ -574,6 +598,177 @@ class FakeAcpAgent:
         os._exit(3)
 
 
+# -- TUI mode ---------------------------------------------------------------------
+
+TUI_PROMPT = "> "
+
+
+class _TerminalClient:
+    """The TUI's ACP client side: it shows each update on the terminal."""
+
+    def __init__(self, show: Any) -> None:
+        self._show = show
+
+    async def session_update(self, session_id: str, update: Any) -> None:
+        if isinstance(update, AgentMessageChunk):
+            self._show(getattr(update.content, "text", ""))  # chunks of one line
+        elif isinstance(update, AgentThoughtChunk):
+            self._show(f"(thought) {getattr(update.content, 'text', '')}\r\n")
+        elif isinstance(update, ToolCallStart):
+            self._show(f"[tool] {update.title}\r\n")
+
+    async def request_permission(self, **kwargs: Any) -> Any:
+        raise RequestError.method_not_found("session/request_permission")
+
+    async def create_elicitation(self, **kwargs: Any) -> Any:
+        raise RequestError.method_not_found("elicitation/create")
+
+
+class FakeTui:
+    """The fake agent's TUI on one session: ``line`` takes one line of input;
+    ``show`` writes to the terminal; ``size`` gives (cols, rows)."""
+
+    def __init__(
+        self,
+        *,
+        state_dir: str,
+        session_id: str,
+        show: Any,
+        size: Any,
+        env: Mapping[str, str] | None = None,
+        in_process: bool = True,
+    ) -> None:
+        self.session_id = session_id
+        self._show, self._size = show, size
+        self._env = os.environ if env is None else env
+        self.agent = FakeAcpAgent(state_dir, in_process=in_process, env=env)
+        self.agent.client = cast(Any, _TerminalClient(show))
+
+    def start(self) -> int | None:
+        """The first screen; an exit status when the session is unknown."""
+        try:
+            history = self.agent._history(self.session_id)
+        except RequestError:
+            history = None
+        if history is None or not history.exists():
+            self._show(f"Unknown session {self.session_id}\r\n")
+            return 2
+        self._show(f"fake-acp-agent TUI, session {self.session_id}\r\n{TUI_PROMPT}")
+        return None
+
+    def redraw(self) -> None:
+        cols, rows = self._size()
+        self._show(f"\r\n[redraw {rows} {cols}]\r\n{TUI_PROMPT}")
+
+    async def line(self, text: str) -> int | None:
+        """One line of input; an exit status to stop."""
+        text = text.strip()
+        if text == "/exit" or text.startswith("/exit "):
+            value = text[len("/exit") :].strip()
+            return int(value) if value.isdigit() else 0
+        if text == "/size":
+            cols, rows = self._size()
+            self._show(f"{rows} {cols}\r\n")
+        elif text.startswith("/echo "):
+            self._show(text[len("/echo ") :] + "\r\n")
+        elif text == "/term":
+            self._show(f"term={self._env.get('TERM', '')}\r\n")
+        elif text:
+            try:
+                await self.agent.prompt(self.session_id, [_text(text)])
+            except RequestError as exc:
+                self._show(f"error: {exc}")
+            self._show("\r\n")
+        self._show(TUI_PROMPT)
+        return None
+
+
+async def serve_tui(end: Any, *, state_dir: str, args: Any, env: Any = None) -> None:
+    """The TUI mode on an in-process terminal (the in-memory transport's agent
+    end, opened with a terminal size). It echoes its input, as a terminal
+    does, and reads a line at each CR or LF."""
+    from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
+        AgentExit,
+    )
+
+    parsed = _parser().parse_args(list(args))
+    if not parsed.tui:
+        raise AgentExit(64)
+
+    def show(text: str) -> None:
+        end.write_nowait(text.encode())
+
+    tui = FakeTui(
+        state_dir=state_dir,
+        session_id=parsed.tui,
+        show=show,
+        size=lambda: (end.terminal.cols, end.terminal.rows),
+        env=env,
+    )
+    end.on_resize = tui.redraw
+    status = tui.start()
+    pending = bytearray()
+    while status is None:
+        data = await end.read()
+        if not data:
+            break  # the terminal closed
+        show(data.replace(b"\r", b"\r\n").decode("utf-8", errors="replace"))
+        pending.extend(data)
+        while status is None:
+            cut = min(
+                (i for i in (pending.find(b"\r"), pending.find(b"\n")) if i >= 0),
+                default=-1,
+            )
+            if cut < 0:
+                break
+            line = bytes(pending[:cut]).decode("utf-8", errors="replace")
+            del pending[: cut + 1]
+            status = await tui.line(line)
+    end.close_all()
+    if status:
+        raise AgentExit(status)
+
+
+async def _tui_process(state_dir: str, session_id: str) -> int:
+    """The TUI mode on this process's terminal (stdin, stdout)."""
+    import signal
+
+    loop = asyncio.get_running_loop()
+
+    def show(text: str) -> None:
+        os.write(1, text.encode())
+
+    def size() -> tuple[int, int]:
+        current = os.get_terminal_size(0)
+        return current.columns, current.lines
+
+    tui = FakeTui(
+        state_dir=state_dir,
+        session_id=session_id,
+        show=show,
+        size=size,
+        in_process=False,
+    )
+    loop.add_signal_handler(signal.SIGWINCH, tui.redraw)
+    status = tui.start()
+    while status is None:
+        line = await asyncio.to_thread(sys.stdin.readline)
+        if not line:
+            return 0  # the terminal closed
+        status = await tui.line(line)
+    return status
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="fake_acp_agent", description=__doc__)
+    parser.add_argument(
+        "--state-dir",
+        default=os.environ.get("FAKE_ACP_STATE_DIR", ".fake_acp_agent"),
+    )
+    parser.add_argument("--tui", default=None, metavar="SESSION_ID")
+    return parser
+
+
 def _digest(path: Path | None) -> str:
     """``<size> <sha256>`` of the file at ``path``, or ``missing``."""
     if path is None or not path.is_file():
@@ -658,12 +853,11 @@ async def serve(
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="fake_acp_agent", description=__doc__)
-    parser.add_argument(
-        "--state-dir",
-        default=os.environ.get("FAKE_ACP_STATE_DIR", ".fake_acp_agent"),
-    )
-    args = parser.parse_args(argv)
+    args = _parser().parse_args(argv)
+    if args.tui:
+        status = asyncio.run(_tui_process(args.state_dir, args.tui))
+        sys.stdout.flush()
+        os._exit(status)
     agent = cast(Any, FakeAcpAgent(args.state_dir))
     asyncio.run(run_agent(agent, use_unstable_protocol=True))
 

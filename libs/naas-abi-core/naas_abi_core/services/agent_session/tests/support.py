@@ -40,6 +40,15 @@ T = TypeVar("T")
 
 FAKE = Profile(id="fake", command="fake-acp-agent", mode="default", name="Fake")
 FAKE_NO_MODE = Profile(id="fake-auto", command="fake-acp-agent", name="Fake (auto)")
+# The fake agent with its TUI: a terminal takeover runs ``--tui <ACP session id>``.
+FAKE_TUI = Profile(
+    id="fake-tui",
+    command="fake-acp-agent",
+    mode="default",
+    name="Fake TUI",
+    terminal=("fake-acp-agent", "--tui", "{session_id}"),
+    terminal_env={"FAKE_TUI_FIRST_RUN": "done"},
+)
 # Every test program runs one model, given in this environment variable.
 FAKE_MODEL = "fake-model"
 FAKE_MODEL_ENV = "FAKE_MODEL"
@@ -61,6 +70,8 @@ def program_of(profile: Profile, **changes: Any) -> Program:
             for i, (env, provider, _key) in enumerate(profile.secrets)
         ),
         "name": profile.name,
+        "terminal": profile.terminal,
+        "terminal_env": dict(profile.terminal_env),
     }
     fields.update(changes)
     return Program(**fields)

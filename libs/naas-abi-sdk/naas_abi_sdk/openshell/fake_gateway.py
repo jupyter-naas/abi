@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import functools
 import hashlib
 import itertools
 import os
@@ -641,6 +642,8 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
                 stdout=slave,
                 stderr=slave,
                 start_new_session=True,
+                # The PTY as its controlling terminal: a resize sends SIGWINCH.
+                preexec_fn=functools.partial(fcntl.ioctl, 0, termios.TIOCSCTTY, 0),
             )
             os.close(slave)
 

@@ -24,6 +24,10 @@ own profiles.
 owner, through ABI's MCP tool ``ask``: the MCP route calls it with the
 session's key.
 
+``TakeOver`` (write) is the terminal takeover: the owner takes the agent over in
+its own TUI, gives it back, and attaches a browser tab to the TUI's terminal.
+``ListAllSessions`` gives no terminal: an admin reads a session, never its TUI.
+
 A sandbox policy is placed, one for each container (an organisation, a
 workspace, a project): ``<container>/agent_session:sandbox_policy/-``.
 ``GetSandboxPolicy`` (read) reads it and its effective policy;
@@ -86,7 +90,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=6,
+    version=7,
     resource_types=(
         ResourceType(
             "session",
@@ -143,6 +147,18 @@ CATALOG = ActionCatalog(
         _action("Cancel", "write", ("session",), "cancel"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
+        _action(
+            "TakeOver",
+            "write",
+            ("session",),
+            "take_over",
+            "give_back",
+            "attach_terminal",
+            description=(
+                "Take the agent over in its own terminal screen, give it back, "
+                "and attach a tab to that terminal (the owner only)."
+            ),
+        ),
         _action(
             "AddFile",
             "write",
