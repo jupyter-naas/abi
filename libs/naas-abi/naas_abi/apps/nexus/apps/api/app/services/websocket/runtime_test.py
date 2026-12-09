@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.websocket import runtime
 
@@ -475,3 +477,54 @@ async def test_a_bearer_check_that_errors_keeps_the_socket(team: NexusIam, socke
 
     disconnect.assert_not_awaited()
     assert calls == [{"strict": True}]
+
+
+# -- the Origin check is never off (#904 review, from the #914 security note) ------
+#
+# engineio checks a browser's Origin only when ``cors_allowed_origins != []``: an
+# empty list turns the check off. A deployed Nexus whose ``api.cors_origins``
+# holds no https origin leaves ``trusted_cors_origins`` empty.
+
+
+def _deployed(monkeypatch, frontend_url: str, origins: list[str]) -> FastAPI:
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "frontend_url", frontend_url)
+    monkeypatch.setattr(
+        runtime.sio.eio, "cors_allowed_origins", runtime.sio.eio.cors_allowed_origins
+    )
+    app = FastAPI()
+    app.state.abi_cors_origins = origins
+    return runtime.init_websocket(app)
+
+
+async def _handshake(app: FastAPI, origin: str) -> int:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://nexus.example.com") as http:
+        r = await http.get("/ws/socket.io/?EIO=4&transport=polling", headers={"Origin": origin})
+    return r.status_code
+
+
+def test_the_server_starts_with_the_origin_check_on() -> None:
+    assert runtime.sio.eio.cors_allowed_origins != []
+
+
+@pytest.mark.asyncio
+async def test_no_trusted_origin_falls_back_to_the_https_web_app(monkeypatch) -> None:
+    app = _deployed(monkeypatch, "https://nexus.example.com", ["http://nexus.example.com"])
+
+    assert runtime.sio.eio.cors_allowed_origins == ["https://nexus.example.com"]
+    assert await _handshake(app, "https://evil.example") == 400
+    assert await _handshake(app, "https://nexus.example.com") == 200
+
+
+@pytest.mark.asyncio
+async def test_no_trusted_origin_and_no_https_web_app_refuses_every_origin(
+    monkeypatch,
+) -> None:
+    app = _deployed(monkeypatch, "http://nexus.example.com", ["http://nexus.example.com"])
+
+    assert runtime.sio.eio.cors_allowed_origins != []
+    assert await _handshake(app, "https://evil.example") == 400
+    assert await _handshake(app, "http://nexus.example.com") == 400

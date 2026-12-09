@@ -26,13 +26,34 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as import runtime as view_as
 
 logger = logging.getLogger(__name__)
 
-# Create Socket.IO server with proper CORS (align with API CORS settings).
+
+def _refuse_every_origin(origin: str | None, environ: Any = None) -> bool:
+    """A browser's Origin the socket server takes when no origin is trusted: none.
+    engineio checks the Origin only while ``cors_allowed_origins`` is not ``[]``
+    (an empty list turns the check off), so the list is never empty."""
+    return False
+
+
+def socket_origins(trusted: list[str], frontend_url: str | None) -> Any:
+    """The ``cors_allowed_origins`` of the socket server: the trusted origins;
+    none left (a deployed Nexus keeps https ones only), the web app's own https
+    origin; else ``_refuse_every_origin``. Never ``[]``."""
+    if trusted:
+        return trusted
+    web_app = (frontend_url or "").rstrip("/")
+    if web_app.lower().startswith("https://"):
+        return [web_app]
+    return _refuse_every_origin
+
+
+# Create Socket.IO server with proper CORS (align with API CORS settings), the
+# Origin check on until ``init_websocket`` sets the trusted origins.
 # No packet logging (#904, C9): at INFO, Socket.IO and Engine.IO log every
 # packet's content, the CONNECT ``auth`` (a bearer token) and the admin relay
 # included. Their loggers stay at ERROR.
 sio = socketio.AsyncServer(
     async_mode="asgi",
-    cors_allowed_origins=[],
+    cors_allowed_origins=_refuse_every_origin,
     logger=False,
     engineio_logger=False,
     allow_upgrades=True,
@@ -565,6 +586,7 @@ def init_websocket(app: FastAPI):
         settings.environment,
         settings.frontend_url,
     )
+    cors_origins = socket_origins(cors_origins, settings.frontend_url)
     sio.eio.cors_allowed_origins = cors_origins
     logger.info("[WS] Configured origins: %s", cors_origins)
     mount_prefix = ws_path.rsplit("/", 1)[0] if "/" in ws_path.strip("/") else "/ws"

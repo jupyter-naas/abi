@@ -59,6 +59,12 @@ Consequences:
 
 Consequences: both are `False`, so their loggers stay at ERROR. To debug the protocol, raise the `socketio` and `engineio` loggers' level on a development machine only. `runtime_test.py` checks the levels, and that a CONNECT packet carrying a token leaves no trace of it in the log.
 
+## Decision: the Origin check is never off (#904)
+
+engineio checks a browser's `Origin` only while `cors_allowed_origins` is not `[]`: an empty list turns the check off. `trusted_cors_origins` is empty on a deployed Nexus whose `api.cors_origins` holds no https origin.
+
+Consequences: `socket_origins` never gives `[]`. It gives the trusted origins; when none is left, the web app's own https `frontend_url`; else `_refuse_every_origin`, a callable that refuses every origin. The server starts with that callable, before `init_websocket` sets the origins. A client that sends no `Origin` (not a browser) is not concerned: it still signs in at connect. `runtime_test.py` opens a polling handshake from another origin in each case.
+
 ## Tests
 
-`runtime_test.py` (rooms, joins, the checks of connected sockets, logging), `service_test.py`, `adapters/primary/websocket__primary_adapter__FastAPI_test.py` (who may broadcast), `tests/test_websocket_security.py` (the broadcast allow-list over HTTP), `services/chat/chat_ingestion_worker_test.py` (ingestion events to the uploader alone), `auth/credential_boundaries_test.py` (which credential opens a socket).
+`runtime_test.py` (rooms, joins, the checks of connected sockets, logging, the Origin check), `service_test.py`, `adapters/primary/websocket__primary_adapter__FastAPI_test.py` (who may broadcast), `tests/test_websocket_security.py` (the broadcast allow-list over HTTP), `services/chat/chat_ingestion_worker_test.py` (ingestion events to the uploader alone), `auth/credential_boundaries_test.py` (which credential opens a socket).
