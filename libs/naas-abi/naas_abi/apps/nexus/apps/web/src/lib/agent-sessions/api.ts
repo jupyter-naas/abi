@@ -163,6 +163,11 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
     cancel: (sessionId: string) => post<{ cancelled: boolean }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/cancel`),
     resume: (sessionId: string) => post<{ state: SessionState }>(`${AGENT_SESSIONS_API}/${id(sessionId)}/resume`),
     close: (sessionId: string) => post<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}/close`),
+    /** Run the agent's own TUI in place of the agent. During a turn only with `cancelTurn` (else `turn_running`). */
+    takeOver: (sessionId: string, cancelTurn = false) =>
+      post<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}/takeover`, { cancel_turn: cancelTurn }),
+    /** Stop the TUI and start the agent again; the TUI's turns come as events (`source: "terminal"`). */
+    giveBack: (sessionId: string) => post<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}/give-back`),
     events: (sessionId: string, afterSeq = 0, limit = 100, signal?: AbortSignal) =>
       call<{ items: SessionEvent[] }>(
         `${AGENT_SESSIONS_API}/${id(sessionId)}/events${query({ after_seq: afterSeq, limit })}`,

@@ -3,13 +3,14 @@
  * The service, its events and its states: the core `agent_session` service's AGENTS.md.
  */
 
-export type SessionState = 'starting' | 'idle' | 'running' | 'waiting' | 'stopped' | 'closed' | 'failed';
+export type SessionState = 'starting' | 'idle' | 'running' | 'waiting' | 'taken_over' | 'stopped' | 'closed' | 'failed';
 
 export const SESSION_STATES: readonly SessionState[] = [
   'starting',
   'idle',
   'running',
   'waiting',
+  'taken_over',
   'stopped',
   'closed',
   'failed',
@@ -18,6 +19,12 @@ export const SESSION_STATES: readonly SessionState[] = [
 export interface OpenRequest {
   request_id: string;
   kind: 'permission' | 'question' | string;
+}
+
+/** Who holds a taken-over session's terminal (the IAM principal), and since when. */
+export interface TerminalLease {
+  holder: string;
+  since: string;
 }
 
 export interface AgentSession {
@@ -40,6 +47,8 @@ export interface AgentSession {
   environment_id: string | null;
   repository: string | null;
   branch: string | null;
+  /** Set while the session is `taken_over` (absent from an API with no terminal takeover). */
+  lease?: TerminalLease | null;
 }
 
 export interface SessionPage {
@@ -69,6 +78,8 @@ export interface AgentProfile {
   usable: boolean;
   /** The workspace offers its model. */
   model_offered: boolean;
+  /** Its program has a TUI: a session of it can be taken over in a terminal. */
+  terminal?: boolean;
 }
 
 export interface RepoItem {

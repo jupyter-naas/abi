@@ -24,6 +24,13 @@ from naas_abi.apps.nexus.apps.api.app.core.frame_headers import (
     is_embeddable,
 )
 from naas_abi.apps.nexus.apps.api.app.core.logging import configure_logging
+from naas_abi.apps.nexus.apps.api.app.core.origins import (
+    LOCAL_ORIGIN_REGEX,
+    local_origins_allowed,
+)
+from naas_abi.apps.nexus.apps.api.app.core.origins import (
+    cors_origins as configured_origins,
+)
 from naas_abi.apps.nexus.apps.api.app.core.user_content import harden_active_content
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_worker import (
     start_chat_ingestion_consumer,
@@ -1146,7 +1153,7 @@ def _register_startup_handlers(app: FastAPI) -> None:
 
 
 def _configure_middleware(app: FastAPI) -> None:
-    cors_origins = list(getattr(app.state, "abi_cors_origins", [settings.frontend_url]))
+    cors_origins = configured_origins(app)
     logger = logging.getLogger(__name__)
     cors_kwargs = {
         "allow_origins": cors_origins,
@@ -1166,8 +1173,9 @@ def _configure_middleware(app: FastAPI) -> None:
     # In local development the web dev server can bind any free port (the allocator bumps
     # to the next port when one is still in TIME_WAIT after a restart), so accept any
     # localhost origin to avoid CORS breakage on every restart. Never enabled outside local/dev.
-    if settings.nexus_env == "local" or settings.environment == "development":
-        cors_kwargs["allow_origin_regex"] = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
+    # The terminal WebSocket checks a handshake's Origin with the same rule (core/origins).
+    if local_origins_allowed():
+        cors_kwargs["allow_origin_regex"] = LOCAL_ORIGIN_REGEX
     logger.info(
         f"[CORS] Configured origins: {cors_origins} (regex: {cors_kwargs.get('allow_origin_regex')})"
     )
@@ -1225,6 +1233,12 @@ def _configure_middleware(app: FastAPI) -> None:
     app.add_middleware(RemoteAppPreflight)
     # A remote app's path holds its grant: never print it in the access log.
     redact_grants_in_access_log()
+    # No terminal byte in uvicorn's WebSocket lines, and a terminal socket's path only.
+    from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__terminal import (  # noqa: E501
+        install_websocket_log_filter,
+    )
+
+    install_websocket_log_filter()
 
     # OpenShell's OCSF records (POST <path>/v1/logs), when the engine's agent_session
     # has a receiver: outside the user API (its sign-in, its activity log, its CORS).

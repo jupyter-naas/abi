@@ -77,7 +77,8 @@ def test_a_model_not_offered_refuses_the_start_and_a_member_lists_the_profiles(w
     listed = _send(client, "alice", "GET", f"{PROFILES}{WS}")
     assert listed.status_code == 200, listed.text
     rows = {p["id"]: p for p in listed.json()["items"]}
-    assert set(rows) == {"fake", "mine"}
+    assert set(rows) == {"fake", "fake-tui", "mine"}
+    assert (rows["fake"]["terminal"], rows["fake-tui"]["terminal"]) == (False, True)
     assert (rows["fake"]["builtin"], rows["fake"]["usable"], rows["fake"]["model_offered"]) == (
         True,
         True,
@@ -289,10 +290,10 @@ def test_another_workspaces_profiles_are_not_seen(world):
     nexus, service, _offers = world
     client = TestClient(build_app(nexus, service))
     assert _send(client, "ada", "POST", f"{PROFILES}/mine{WS}", _mine()).status_code == 201
-    # carol is in ws-2: ws-1 is a 404, and ws-2 has only the built-in profile.
+    # carol is in ws-2: ws-1 is a 404, and ws-2 has only the built-in profiles.
     assert _send(client, "carol", "GET", f"{PROFILES}{WS}").status_code == 404
     listed = _send(client, "carol", "GET", f"{PROFILES}?workspace_id=ws-2")
-    assert [p["id"] for p in listed.json()["items"]] == ["fake"]
+    assert [p["id"] for p in listed.json()["items"]] == ["fake", "fake-tui"]
     assert _send(client, "carol", "GET", f"{PROFILES}/mine?workspace_id=ws-2").status_code == 404
 
 

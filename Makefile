@@ -83,6 +83,7 @@ help:
 	@echo "  test-event-core          Run event and activity log tests (set EVENT_TEST_POSTGRES_DSN, DOCUMENT_TEST_POSTGRES_DSN)"
 	@echo "  test-work-core           Run work service tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-work-nexus          Run the work routes and their live changes (needs nats-server; set DOCUMENT_TEST_POSTGRES_DSN)"
+	@echo "  test-agent-sessions-nexus Run the agent session routes and the terminal takeover (needs nats-server; set DOCUMENT_TEST_POSTGRES_DSN)"
 	@echo "  test-agent-memory-core   Run agent memory migration tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-api-init            Test API initialization with production secrets"
 	@echo "  test-api-init-container  Test API initialization in containerized environment"
@@ -421,6 +422,14 @@ test-work-nexus:
 	@ uv run python -m pytest --import-mode=importlib libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/work -q
 
 .PHONY: test-work-nexus
+
+# The agent session routes (/api/agent-sessions), the terminal's WebSocket and the terminal takeover
+# end to end, with the fake ACP agent, on SQLite documents and on PostgreSQL when the DSN is set; the tests
+# over NATS need nats-server on PATH
+test-agent-sessions-nexus:
+	@ uv run python -m pytest --import-mode=importlib libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/agent_sessions -q
+
+.PHONY: test-agent-sessions-nexus
 
 # Workspace Tasks' retirement at start: its tables archived then dropped (on SQLite, and on
 # PostgreSQL when NEXUS_TEST_POSTGRES_DSN is set), its IAM actions stripped from policies
