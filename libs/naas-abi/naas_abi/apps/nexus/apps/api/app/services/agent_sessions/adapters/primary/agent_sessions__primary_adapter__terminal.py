@@ -32,10 +32,17 @@ The query gives the tab's first size: ``cols`` and ``rows`` (1 to 1000;
 **While it is open**, the caller's rights are read again every
 ``RIGHTS_RECHECK_SECONDS``: the cookie session (ended, a suspended user, a
 view started), the session (still seen, still the caller's), the use of the
-feature in its workspace, and ``agent_session:TakeOver``. When one is gone, the
-tab is detached first (no input and no output pass after it), then the socket
+feature in its workspace, and ``agent_session:TakeOver``. Each check is made
+with the cookie session's current groups (an identity provider's refresh
+writes them), not those of the handshake. When one is gone, the tab is
+detached first (no input and no output pass after it), then the socket
 closes with 1008. A check that fails (IAM or the database not there) is tried
 again at the next tick: ``RIGHTS_CHECK_FAILURES`` in a row close it with 1011.
+
+**A lost stream.** A tab over NATS that ends with ``error`` (its frame stream
+closed: a short drop of the broker) while the session is still taken over
+sends no ``ended``: the socket closes with 1011, and the browser attaches
+again.
 
 **Wire format.** Binary messages carry terminal bytes, both ways. Text
 messages carry one JSON control message each:
@@ -95,9 +102,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TERMINAL_MESSAGE_BYTES,
     AgentSessionError,
     AgentSessions,
+    GiveBackReason,
     InvalidContentError,
+    NotOwnerError,
     Session,
     SessionNotFoundError,
+    SessionState,
     TerminalEnded,
     TerminalMessage,
     TerminalSize,
@@ -136,6 +146,8 @@ NO_ORIGIN = "This page may not open the terminal"
 SIGN_IN = "Sign in to open the terminal"
 NO_VIEW = "A view opens no terminal"
 NOT_THE_OWNER = "Only the owner of a session opens its terminal"
+NOT_ALLOWED = "You may not use this terminal"
+STREAM_LOST = "The terminal stream was lost"
 
 
 # -- who signs in --------------------------------------------------------------------
@@ -180,9 +192,10 @@ class TerminalSignIn(ABC):
         """The caller of a handshake, or ``SignInRefused``."""
 
     @abstractmethod
-    async def still_signed_in(self, caller: TerminalCaller) -> bool:
-        """Whether the caller's sign-in is still good. Raises when it cannot
-        say (the check is tried again)."""
+    async def still_signed_in(self, caller: TerminalCaller) -> TerminalCaller | None:
+        """The caller as its sign-in is now (its current groups), or None when
+        the sign-in is no longer good. Raises when it cannot say (the check
+        is tried again)."""
 
 
 class CookieSignIn(TerminalSignIn):
@@ -219,6 +232,10 @@ class CookieSignIn(TerminalSignIn):
             raise SignInRefused(401, SIGN_IN)
         if viewing:
             raise SignInRefused(403, NO_VIEW)
+        return self._caller(session, secret)
+
+    @staticmethod
+    def _caller(session: Any, secret: str) -> TerminalCaller:
         return TerminalCaller(
             user_id=session.user_id,
             groups=frozenset(session.group_ids or ()),
@@ -226,11 +243,14 @@ class CookieSignIn(TerminalSignIn):
             secret=secret,
         )
 
-    async def still_signed_in(self, caller: TerminalCaller) -> bool:
+    async def still_signed_in(self, caller: TerminalCaller) -> TerminalCaller | None:
+        # The groups too: a refresh at the identity provider writes the new ones.
         session = await self._session(caller.secret)
         if session is None or session.user_id != caller.user_id:
-            return False
-        return not await self._viewing(session.id)
+            return None
+        if await self._viewing(session.id):
+            return None
+        return self._caller(session, caller.secret)
 
 
 COOKIE_SIGN_IN = CookieSignIn()
@@ -300,23 +320,26 @@ async def rights_kept(
     caller: TerminalCaller,
     service: AgentSessions,
     session_id: str,
-) -> bool:
-    """Whether the caller still may hold the session's terminal: signed in
-    (no suspended user, no view), the session seen and the caller's own, the
-    feature used in its workspace, and ``TakeOver``. Raises when a check
-    cannot be made."""
-    if not await sign_in.still_signed_in(caller):
-        return False
-    with use_call_context(caller.context()):
+) -> TerminalCaller | None:
+    """The caller as it is now (its current groups) when it still may hold the
+    session's terminal: signed in (no suspended user, no view), the session
+    seen and the caller's own, the feature used in its workspace, and
+    ``TakeOver``; else None. Raises when a check cannot be made."""
+    current = await sign_in.still_signed_in(caller)
+    if current is None:
+        return None
+    with use_call_context(current.context()):
         try:
             session = await run_in_threadpool(service.get, session_id)
         except (SessionNotFoundError, MachineNotFoundError, PermissionDeniedError):
-            return False
-        if session.owner != caller.user_id:
-            return False
+            return None
+        if session.owner != current.user_id:
+            return None
         if not await authz.AUTHZ.allowed("UseFeature", workspace=session.workspace_id, id=FEATURE):
-            return False
-        return bool(await run_in_threadpool(_may_take_over, session))
+            return None
+        if not await run_in_threadpool(_may_take_over, session):
+            return None
+    return current
 
 
 # -- the handshake -------------------------------------------------------------------
@@ -342,8 +365,10 @@ def _refusal(exc: BaseException) -> tuple[int, Any] | None:
     """The HTTP status and detail of a refused attach; None for another error."""
     if isinstance(exc, (SessionNotFoundError, MachineNotFoundError)):
         return 404, NOT_FOUND
-    if isinstance(exc, PermissionDeniedError):
+    if isinstance(exc, NotOwnerError):
         return 403, NOT_THE_OWNER
+    if isinstance(exc, PermissionDeniedError):
+        return 403, NOT_ALLOWED
     if isinstance(exc, AgentSessionError):
         return exc.status, {"code": exc.code, "message": str(exc)}
     return None
@@ -391,6 +416,11 @@ async def _open(
     if not await authz.AUTHZ.allowed("UseFeature", workspace=session.workspace_id, id=FEATURE):
         await _deny(websocket, 404, NOT_FOUND)
         return
+    if session.owner != caller.user_id:
+        # A platform admin reads a session of another; only its owner opens the
+        # terminal (over NATS a refusal of the engine would not say which).
+        await _deny(websocket, 403, NOT_THE_OWNER)
+        return
     release = SLOTS.take(caller.user_id)
     if release is None:
         await _deny(
@@ -401,9 +431,7 @@ async def _open(
         return
     try:
         try:
-            tab = await run_in_threadpool(
-                service.attach_terminal, session_id, cols=size.cols, rows=size.rows
-            )
+            tab = await _attach(service, session_id, size)
         except Exception as exc:  # noqa: BLE001 - a refusal, or a failure: never its text
             refused = _refusal(exc)
             if refused is None:
@@ -419,6 +447,26 @@ async def _open(
         await _Relay(websocket, tab, service, sign_in, caller, session_id).run()
     finally:
         release()
+
+
+async def _attach(service: AgentSessions, session_id: str, size: TerminalSize) -> TerminalStream:
+    """``attach_terminal`` in a worker thread. A cancel of the handler (Nexus
+    stops) does not stop the thread: a tab that it attaches after the cancel
+    is closed, or it would keep the session from its no-browser give-back."""
+    attach = asyncio.ensure_future(
+        run_in_threadpool(service.attach_terminal, session_id, cols=size.cols, rows=size.rows)
+    )
+    try:
+        return await asyncio.shield(attach)
+    except asyncio.CancelledError:
+        attach.add_done_callback(_close_late_tab)
+        raise
+
+
+def _close_late_tab(attach: asyncio.Future[TerminalStream]) -> None:
+    if attach.cancelled() or attach.exception() is not None:
+        return  # no tab (the exception is read: it is not logged as lost)
+    _keep(asyncio.ensure_future(_close_tab(attach.result())))
 
 
 async def _close_tab(tab: TerminalStream) -> None:
@@ -476,7 +524,7 @@ class _Relay:
         self._reads = anyio.CapacityLimiter(1)
         self._sending = asyncio.Lock()
         self._giving_back: asyncio.Future[Any] | None = None
-        # The in-process tab waits on the loop; a remote one in a thread.
+        # The in-process tab waits on the loop; a remote one (over NATS) in a thread.
         self._native_read = type(tab).areceive is not TerminalStream.areceive
 
     async def run(self) -> None:
@@ -515,7 +563,8 @@ class _Relay:
     # -- to the tab -----------------------------------------------------------------
 
     async def _call(self, fn: Callable[..., Any], *args: Any) -> Any:
-        return await anyio.to_thread.run_sync(fn, *args, limiter=self._calls)
+        with use_call_context(self.caller.context()):
+            return await anyio.to_thread.run_sync(fn, *args, limiter=self._calls)
 
     async def _from_browser(self) -> _End:
         try:
@@ -543,7 +592,7 @@ class _Relay:
     async def _control(self, text: str) -> None:
         try:
             message = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):  # nested brackets: too deep to read
             message = None
         kind = message.get("type") if isinstance(message, dict) else None
         if kind == "resize":
@@ -572,11 +621,14 @@ class _Relay:
         """The owner's ``give_back`` (checked again by the service). The tab then
         gets ``ended``; a refusal goes to this socket as an ``error``."""
         try:
-            await run_in_threadpool(self.tab.give_back)
+            with use_call_context(self.caller.context()):
+                await run_in_threadpool(self.tab.give_back)
         except (SessionNotFoundError, MachineNotFoundError):
             await self._error("NOT_FOUND", NOT_FOUND)
-        except PermissionDeniedError:
+        except NotOwnerError:
             await self._error("FORBIDDEN", NOT_THE_OWNER)
+        except PermissionDeniedError:
+            await self._error("FORBIDDEN", NOT_ALLOWED)
         except AgentSessionError as exc:
             await self._error(exc.code, str(exc))
         except Exception as exc:  # noqa: BLE001 - the class only, never its text
@@ -621,10 +673,26 @@ class _Relay:
                         }
                     )
                 elif isinstance(message, TerminalEnded):
+                    if message.reason == GiveBackReason.ERROR and await self._stream_lost():
+                        return _End("nexus", ERROR, STREAM_LOST)
                     await self._send({"type": "ended", "reason": message.reason})
                     return _End("tab", NORMAL, message.reason)
         except (WebSocketDisconnect, OSError):
             return _End("browser", GOING_AWAY)
+
+    async def _stream_lost(self) -> bool:
+        """A remote tab's ``error`` end: its frame stream closed (a short drop
+        of the broker) when the session is still taken over. The TUI goes on:
+        the browser attaches again (1011), the agent did not come back."""
+        if self._native_read:
+            return False
+        try:
+            with use_call_context(self.caller.context()):
+                session = await run_in_threadpool(self.service.get, self.session_id)
+        except Exception as exc:  # noqa: BLE001 - the class only; the browser tries again
+            _log.warning("A terminal's session could not be read (%s)", type(exc).__name__)
+            return True
+        return session.state == SessionState.TAKEN_OVER
 
     # -- the rights -----------------------------------------------------------------
 
@@ -633,7 +701,9 @@ class _Relay:
         while True:
             await _sleep(RIGHTS_RECHECK_SECONDS)
             try:
-                kept = await rights_kept(self.sign_in, self.caller, self.service, self.session_id)
+                current = await rights_kept(
+                    self.sign_in, self.caller, self.service, self.session_id
+                )
             except Exception as exc:  # noqa: BLE001 - tried again at the next tick
                 failures += 1
                 _log.warning(
@@ -645,8 +715,10 @@ class _Relay:
                     return _End("nexus", ERROR, "The access could not be checked")
                 continue
             failures = 0
-            if not kept:
+            if current is None:
                 return _End("nexus", POLICY, ACCESS_ENDED)
+            # The next calls of this socket go with the groups of now.
+            self.caller = current
 
 
 # The terminal's WebSocket, mounted under ``/api/agent-sessions`` (no router-wide

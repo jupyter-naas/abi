@@ -10,12 +10,15 @@ bytes rule: a marker sent both ways is in no log line and no error text.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from collections.abc import Iterator
 
 import pytest
 from fastapi import FastAPI
 from naas_abi.apps.nexus.apps.api.app.core import origins
+from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__terminal as terminal,
@@ -36,7 +39,15 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     sessions_iam,
     wait_for,
 )
-from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    NotOwnerError,
+    TerminalEnded,
+    TerminalSize,
+    TerminalStream,
+)
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from websockets.exceptions import InvalidStatus
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
@@ -73,9 +84,9 @@ def _state(client, sid: str) -> str:
     return client.get(f"{PREFIX}/{sid}").json()["state"]
 
 
-def _idle_session(served: Served, profile: str = "fake-tui") -> str:
-    """A session of alice whose first turn ended."""
-    alice = served.client("alice")
+def _idle_session(served: Served, profile: str = "fake-tui", user: str = "alice") -> str:
+    """A session of ``user`` whose first turn ended."""
+    alice = served.client(user)
     started = alice.post(
         PREFIX, json={"workspace_id": "ws-1", "profile_id": profile, "prompt": "hello"}
     )
@@ -91,9 +102,9 @@ def _idle_session(served: Served, profile: str = "fake-tui") -> str:
     return sid
 
 
-def _taken_over(served: Served) -> str:
-    sid = _idle_session(served)
-    taken = served.client("alice").post(f"{PREFIX}/{sid}/takeover", json={})
+def _taken_over(served: Served, user: str = "alice") -> str:
+    sid = _idle_session(served, user=user)
+    taken = served.client(user).post(f"{PREFIX}/{sid}/takeover", json={})
     assert taken.status_code == 200, taken.text
     assert taken.json()["state"] == "taken_over"
     return sid
@@ -241,7 +252,7 @@ def test_the_handshake_needs_a_signed_in_owner_from_the_web_app(world, served):
     assert _refused(served, sid, user="dave") == (404, {"detail": "Not found"})
     assert _refused(served, "no-such-session") == (404, {"detail": "Not found"})
     # A platform admin reads the session, and opens no terminal.
-    assert _refused(served, sid, user="root")[0] == 403
+    assert _refused(served, sid, user="root") == (403, {"detail": terminal.NOT_THE_OWNER})
 
     # A size out of bounds is no handshake (FastAPI closes before the accept).
     with pytest.raises(InvalidStatus):
@@ -268,6 +279,16 @@ def test_the_service_off_is_a_404(world):
     nexus, _ = world
     with Served(build_app(nexus, None)) as server:
         assert _refused(server, "s-1") == (404, {"detail": "Not found"})
+
+
+def test_the_owner_text_is_only_for_another_user():
+    assert terminal._refusal(NotOwnerError("agent_session:TakeOver", "s")) == (
+        403,
+        terminal.NOT_THE_OWNER,
+    )
+    # The owner whose use of the feature is refused: not "only the owner".
+    refused = PermissionDeniedError("UseFeature", "agent_session", message="no")
+    assert terminal._refusal(refused) == (403, terminal.NOT_ALLOWED)
 
 
 def test_origins_are_those_of_cors(monkeypatch):
@@ -388,6 +409,42 @@ def test_a_takeover_denied_is_closed_with_1008(world, served, clock):
         _assert_closed_for_rights(tab, service, sid)
 
 
+def test_a_right_of_an_idp_group_left_since_is_closed_with_1008(world, served, clock):
+    """The re-check reads the cookie session's groups of now: a person removed
+    at the identity provider from the group that gave the workspace, the
+    feature and ``TakeOver`` loses the open terminal."""
+    nexus, service = world
+    workspace = nexus.workspace("org-1", "ws-1")
+    gus = nexus.principal("gus")
+    # gus starts and takes over the session with grants of their own...
+    nexus.features_with_roles = False
+    nexus.grant("gus", "member", workspace)
+    features = nexus.give_features(gus, list(KNOWN_FEATURE_KEYS), workspace)
+    nexus.features_with_roles = True
+    sid = _taken_over(served, user="gus")
+    # ...then holds the same only through a group of the identity provider.
+    sign_in = served.app.state.terminal_sign_in
+    with as_service_account("engine"):
+        group = nexus.iam.create_group("engineers").id
+        nexus.iam.attach_policy("builtin.member", group, workspace)
+        nexus.iam.attach_policy(features, group, workspace)
+        nexus.iam.detach_policy("builtin.member", gus, workspace)
+        nexus.iam.detach_policy(features, gus, workspace)
+    sign_in.groups["gus"] = frozenset({group})
+
+    with TerminalClient.open(served, sid, user="gus") as tab:
+        tab.until_status(writer=True)
+        wait_for(lambda: clock.sleeping == 1, what="the re-check's wait")
+        clock.tick()  # the group is still there: the socket stays
+        # The first check is done: its sleep ended, and the next one started.
+        wait_for(lambda: clock.woken == 1 and clock.sleeping == 1, what="the next wait")
+        assert tab.close_code is None
+
+        sign_in.groups["gus"] = frozenset()  # a refresh at the identity provider
+        clock.tick()
+        _assert_closed_for_rights(tab, service, sid)
+
+
 def test_checks_that_fail_three_times_close_with_1011(world, served, clock):
     _, service = world
     sid = _taken_over(served)
@@ -450,13 +507,16 @@ def test_bad_control_messages_get_an_error_and_the_socket_stays(served):
         assert tab.until_error(1)["code"] == "INVALID_REQUEST"
         tab.control({"type": "paste"})
         assert tab.until_error(2)["code"] == "INVALID_REQUEST"
+        # Brackets nested too deep for the JSON reader, under the size limit.
+        tab.control("[" * 2000 + "]" * 2000)
+        assert tab.until_error(3)["code"] == "INVALID_REQUEST"
         for size in (
             {"cols": 0, "rows": 10},
             {"cols": "80", "rows": 24},
             {"cols": True, "rows": 2},
         ):
             tab.control({"type": "resize", **size})
-        assert tab.until_error(5)["code"] == "INVALID_REQUEST"
+        assert tab.until_error(6)["code"] == "INVALID_REQUEST"
         tab.send_bytes(b"/size\r")
         tab.until("24 80")
 
@@ -491,6 +551,104 @@ def test_the_tui_exit_ends_the_socket_with_its_reason(served):
         tab.send_bytes(b"/exit\r")
         assert tab.until_closed() == 1000
         assert tab.ended == {"type": "ended", "reason": "tui_exit"}
+
+
+class _LosingTab(TerminalStream):
+    """A tab as a client engine's over NATS: read in a thread (no ``areceive``
+    of its own). ``lost`` ends it with ``error``, as a frame stream that a
+    short drop of the broker closed: the TUI goes on."""
+
+    def __init__(self, inner: TerminalStream) -> None:
+        self.inner = inner
+        self.lost = threading.Event()
+
+    def send(self, data: bytes) -> bool:
+        return self.inner.send(data)
+
+    def receive(self, timeout: float | None = None):
+        if self.lost.is_set():
+            return TerminalEnded("error")
+        return self.inner.receive(0.2 if timeout is None else min(timeout, 0.2))
+
+    def resize(self, cols: int, rows: int) -> None:
+        self.inner.resize(cols, rows)
+
+    def take_keyboard(self) -> None:
+        self.inner.take_keyboard()
+
+    def give_back(self) -> None:
+        self.inner.give_back()
+
+    def close(self) -> None:
+        self.inner.close()
+
+
+def test_a_lost_stream_closes_with_1011_and_the_browser_attaches_again(world, served, monkeypatch):
+    _, service = world
+    sid = _taken_over(served)
+    attached: list[_LosingTab] = []
+    attach = service.attach_terminal
+
+    def losing_attach(*args, **kwargs):
+        tab = _LosingTab(attach(*args, **kwargs))
+        attached.append(tab)
+        return tab
+
+    monkeypatch.setattr(service, "attach_terminal", losing_attach)
+    with TerminalClient.open(served, sid) as tab:
+        tab.until_status(writer=True)
+        tab.until("> ")
+        attached[0].lost.set()
+        # No `ended`: the terminal did not end, the stream did.
+        assert tab.until_closed() == 1011
+        assert tab.close_reason == terminal.STREAM_LOST
+        assert tab.ended is None
+    assert service.get(sid).state.value == "taken_over"
+    wait_for(lambda: _tabs(service, sid) == 0, what="the lost tab detached")
+
+    # The browser's retry: the same TUI, its screen sent again.
+    with TerminalClient.open(served, sid) as again:
+        again.until_status(writer=True)
+        again.send_bytes(b"/echo back again\r")
+        again.until("back again")
+
+
+def test_a_tab_attached_after_a_cancel_is_closed():
+    """Nexus stops during an attach: the thread ends the attach after the
+    handler's cancel, and the tab it gives is closed (no tab is left)."""
+
+    class Tab:
+        def __init__(self) -> None:
+            self.closed = threading.Event()
+
+        def close(self) -> None:
+            self.closed.set()
+
+    tab = Tab()
+    go = threading.Event()
+
+    class Service:
+        def attach_terminal(self, session_id: str, *, cols: int, rows: int):
+            go.wait(5)
+            return tab
+
+    async def run() -> None:
+        handler = asyncio.ensure_future(
+            terminal._attach(Service(), "s-1", TerminalSize(80, 24))  # type: ignore[arg-type]
+        )
+        await asyncio.sleep(0.05)
+        handler.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await handler
+        assert not tab.closed.is_set()
+        go.set()
+        for _ in range(250):
+            if tab.closed.is_set():
+                return
+            await asyncio.sleep(0.02)
+
+    asyncio.run(run())
+    assert tab.closed.is_set()
 
 
 def test_a_closed_browser_detaches_its_tab(world, served):

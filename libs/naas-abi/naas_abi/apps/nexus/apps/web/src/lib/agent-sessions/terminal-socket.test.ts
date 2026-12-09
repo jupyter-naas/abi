@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_RETRIES,
+  STABLE_MS,
   TERMINAL_MESSAGE_BYTES,
   TerminalConnection,
   clampSize,
@@ -65,6 +66,7 @@ function harness(overrides: Partial<TerminalConnectionOptions> = {}) {
   const statuses: unknown[] = [];
   const attaches = { count: 0 };
   const stillTakenOver = vi.fn(async () => true);
+  const clock = { ms: 0 };
   const connection = new TerminalConnection({
     url: ({ cols, rows }) => terminalSocketUrl('https://api.example.test', 's-1', cols, rows),
     size: () => ({ cols: 80, rows: 24 }),
@@ -86,6 +88,7 @@ function harness(overrides: Partial<TerminalConnectionOptions> = {}) {
       return timers.length;
     },
     clearTimer: () => undefined,
+    now: () => clock.ms,
     ...overrides,
   });
   /** Run the next retry timer and let its session read settle. */
@@ -97,7 +100,8 @@ function harness(overrides: Partial<TerminalConnectionOptions> = {}) {
     await Promise.resolve();
     return timer.ms;
   };
-  return { connection, sockets, timers, states, screen, ended, statuses, attaches, stillTakenOver, retry };
+  const status = (socket: FakeSocket) => socket.text({ type: 'status', state: 'taken_over', writer: true, holder: 'u' });
+  return { connection, sockets, timers, states, screen, ended, statuses, attaches, stillTakenOver, retry, clock, status };
 }
 
 describe('terminalSocketUrl', () => {
@@ -216,10 +220,48 @@ describe('TerminalConnection', () => {
     h.sockets[1].open();
     expect(h.attaches.count).toBe(2);
     expect(h.states.at(-1)).toBe('open');
-    // A new drop starts the delays from the first again.
+    // Attached, and open for a while: a new drop starts the delays from the first again.
+    h.status(h.sockets[1]);
+    h.clock.ms += STABLE_MS;
     h.sockets[1].drop(1012);
     expect(await h.retry()).toBe(1000);
     expect(h.ended).toEqual([]);
+  });
+
+  it('counts a socket that the service closes at once as a try', async () => {
+    const h = harness();
+    h.connection.start();
+    const delays: number[] = [];
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const socket = h.sockets.at(-1)!;
+      socket.open();
+      h.status(socket); // attached...
+      h.clock.ms += 100;
+      socket.drop(1011); // ...and closed at once
+      delays.push(await h.retry());
+    }
+    expect(delays).toEqual([1000, 2000, 4000, 8000, 10000, 10000]);
+    const last = h.sockets.at(-1)!;
+    last.open();
+    last.drop(1011);
+    expect(h.ended).toEqual(['lost']);
+    expect(h.sockets).toHaveLength(MAX_RETRIES + 1);
+  });
+
+  it('does not attach again for ever when each socket is detached as slow at once', async () => {
+    const h = harness();
+    h.connection.start();
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const socket = h.sockets.at(-1)!;
+      socket.open();
+      h.status(socket);
+      socket.text({ type: 'ended', reason: 'slow' });
+      await h.retry();
+    }
+    const last = h.sockets.at(-1)!;
+    last.open();
+    last.text({ type: 'ended', reason: 'slow' });
+    expect(h.ended).toEqual(['lost']);
   });
 
   it('stops when the session is not taken over any more', async () => {

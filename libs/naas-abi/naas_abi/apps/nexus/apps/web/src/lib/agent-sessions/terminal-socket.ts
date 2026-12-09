@@ -10,7 +10,9 @@
  * access ended, 1009 for a message over the limit, 1011 for a failure.
  *
  * After a drop (no `ended`: the network, a restart of the API) the tab connects again: 1 s,
- * then twice as long each time, up to 10 s, at most `MAX_RETRIES` times in a row. A browser
+ * then twice as long each time, up to 10 s, at most `MAX_RETRIES` times in a row. The count
+ * goes back to 0 only when a socket got its `status` and stayed open `STABLE_MS`: a socket
+ * that opens and closes at once (a 1011, an `ended: slow` each time) counts as a try. A browser
  * does not see why a handshake was refused, so before it tries again it asks the page
  * whether the session is still taken over (`stillTakenOver`). The service then sends the
  * current screen again.
@@ -24,6 +26,8 @@ export const TERMINAL_MESSAGE_BYTES = 1024 * 1024;
 export const FIRST_RETRY_MS = 1_000;
 export const MAX_RETRY_MS = 10_000;
 export const MAX_RETRIES = 6;
+/** How long a socket stays open after its `status` before the tries count from 0 again. */
+export const STABLE_MS = 5_000;
 
 export const CLOSE_NORMAL = 1000;
 export const CLOSE_POLICY = 1008;
@@ -177,6 +181,8 @@ export interface TerminalConnectionOptions {
   onEnded: (reason: string) => void;
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
+  /** The clock, in ms (a test gives its own). */
+  now?: () => number;
 }
 
 const OPEN = 1;
@@ -186,6 +192,8 @@ export class TerminalConnection {
   private socket: SocketLike | null = null;
   private timer: unknown = null;
   private attempts = 0;
+  /** When the current socket got its first `status` (null: not yet). */
+  private attachedAt: number | null = null;
   private ended = false;
   private disposed = false;
   private readonly options: TerminalConnectionOptions;
@@ -250,11 +258,13 @@ export class TerminalConnection {
       return;
     }
     this.socket = socket;
+    this.attachedAt = null;
     socket.binaryType = 'arraybuffer';
     let opened = false;
     socket.onopen = () => {
+      // Not a reset of the tries: a socket that the service closes at once must not be tried
+      // again for ever (`retryOrEnd`).
       opened = true;
-      this.attempts = 0;
       this.options.onAttach?.();
       this.options.onState('open');
     };
@@ -283,7 +293,10 @@ export class TerminalConnection {
     if (typeof data !== 'string') return;
     const message = parseControl(data);
     if (!message) return;
-    if (message.type === 'status') this.options.onStatus(message);
+    if (message.type === 'status') {
+      if (this.attachedAt === null) this.attachedAt = this.now();
+      this.options.onStatus(message);
+    }
     else if (message.type === 'error') this.options.onError?.(message);
     else if (ATTACH_AGAIN.has(message.reason)) this.retryOrEnd(true);
     else this.end(message.reason);
@@ -298,6 +311,9 @@ export class TerminalConnection {
       socket.onclose = null;
       socket.close(CLOSE_NORMAL);
     }
+    // A socket that was attached for a while: this is a new drop, its tries count from 0.
+    if (this.attachedAt !== null && this.now() - this.attachedAt >= STABLE_MS) this.attempts = 0;
+    this.attachedAt = null;
     this.attempts += 1;
     if (this.attempts > MAX_RETRIES) {
       this.end('lost');
@@ -314,6 +330,10 @@ export class TerminalConnection {
         () => this.connect(),
       );
     }, delay);
+  }
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
   }
 
   private end(reason: string): void {

@@ -111,8 +111,8 @@ async function serve(run: (socket: FakeSocket) => void) {
 
 const LEASE = { holder: 'user-1', since: '2026-12-09T10:05:00+00:00' };
 
-async function mountPanel(onEnded = vi.fn()) {
-  mounted = await mount(TerminalPanel, { sessionId: 's-1', lease: LEASE, stillTakenOver: async () => true, onEnded, openSocket });
+async function mountPanel(onEnded = vi.fn(), stillTakenOver: () => Promise<boolean> = async () => true) {
+  mounted = await mount(TerminalPanel, { sessionId: 's-1', lease: LEASE, stillTakenOver, onEnded, openSocket });
   await mounted.flush();
   return onEnded;
 }
@@ -216,6 +216,63 @@ describe('TerminalPanel', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('connects again from "Connect again" when the terminal failed and the session is still taken over', async () => {
+    const onEnded = await mountPanel();
+    await serve((socket) => {
+      socket.readyState = 1;
+      socket.onopen?.({});
+      socket.onmessage?.({ data: '{"type":"ended","reason":"error"}' });
+      socket.onclose?.({ code: 1000, reason: '' });
+    });
+    expect(onEnded).toHaveBeenCalledWith('error');
+    const again = mounted!.host.querySelector('[data-testid="agent-session-terminal-connect-again"]');
+    expect(again?.textContent).toContain('Connect again');
+
+    await mounted!.click(again);
+    await mounted!.flush();
+    // A new terminal on a new socket; the old ones are gone.
+    expect(terminals).toHaveLength(2);
+    expect(terminals[0].disposed).toBe(true);
+    expect(sockets).toHaveLength(2);
+    expect(mounted!.host.querySelector('[data-testid="agent-session-terminal-ended"]')).toBeNull();
+    expect(mounted!.host.textContent).toContain('Connecting…');
+    await serve((socket) => {
+      socket.readyState = 1;
+      socket.onopen?.({});
+      socket.onmessage?.({ data: '{"type":"status","state":"taken_over","writer":true,"holder":"user-1"}' });
+    });
+    expect(mounted!.host.textContent).toContain('You type here');
+    expect(terminals[1].options.disableStdin).toBe(false);
+  });
+
+  it('offers "Connect again" after the tries were used, and not after an end the person chose', async () => {
+    await mountPanel();
+    await serve((socket) => {
+      socket.readyState = 1;
+      socket.onopen?.({});
+      socket.onmessage?.({ data: '{"type":"ended","reason":"button"}' });
+      socket.onclose?.({ code: 1000, reason: '' });
+    });
+    expect(mounted!.host.querySelector('[data-testid="agent-session-terminal-connect-again"]')).toBeNull();
+  });
+
+  it('says that the session moved on when it is not taken over any more', async () => {
+    let taken = true;
+    const onEnded = await mountPanel(vi.fn(), async () => taken);
+    await serve((socket) => {
+      socket.readyState = 1;
+      socket.onopen?.({});
+      socket.onclose?.({ code: 1000, reason: '' }); // no `ended`: no reason
+    });
+    expect(mounted!.host.querySelector('[data-testid="agent-session-terminal-ended"]')?.getAttribute('data-reason')).toBe('');
+    taken = false;
+    await mounted!.click(mounted!.host.querySelector('[data-testid="agent-session-terminal-connect-again"]'));
+    await mounted!.flush();
+    expect(sockets).toHaveLength(1);
+    expect(onEnded).toHaveBeenLastCalledWith('not_taken_over');
+    expect(mounted!.host.textContent).toContain('The session is not taken over any more.');
   });
 
   it('closes its socket and its terminal when it goes', async () => {

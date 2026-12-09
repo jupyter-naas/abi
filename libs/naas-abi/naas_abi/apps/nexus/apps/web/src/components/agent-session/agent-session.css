@@ -885,6 +885,10 @@
   margin: 0 var(--space-6) var(--space-2);
 }
 
+.agent-session-terminal-ended > button {
+  margin: 0 var(--space-6) var(--space-2);
+}
+
 .agent-session-terminal-screen {
   flex: 1;
   min-height: 0;

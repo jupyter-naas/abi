@@ -128,8 +128,10 @@
 - **agent_sessions**: The WebSocket `/api/agent-sessions/{id}/terminal`, one browser tab
   on a taken-over session's TUI. It signs in with the session cookie, takes only the
   API's CORS origins, refuses a view (403) and a session the caller cannot see (404),
-  and reads the caller's rights again every 60 seconds (1008, and the tab detached, when
-  one is gone). Binary messages are terminal bytes; text messages are JSON control
+  and reads the caller's rights again every 60 seconds, with the identity provider's
+  groups of now (1008, and the tab detached, when one is gone). A tab over NATS whose
+  stream was lost while the session is still taken over closes with 1011, so that the
+  browser attaches again. Binary messages are terminal bytes; text messages are JSON control
   messages (`resize`, `take_keyboard`, `give_back`; `status`, `ended`). 1 MiB per
   message; 64 open terminals per API process, 8 per user. In process or over NATS.
   No terminal byte in a log line, an error or a trace: uvicorn's WebSocket lines show
@@ -138,7 +140,9 @@
   back, and an xterm.js terminal (`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0,
   loaded in the browser only). A second tab is read only, with "Take the keyboard
   here". The prompt box is off while the session is taken over. The panel connects
-  again after a short drop and says why the terminal ended. The timeline shows the
+  again after a short drop (a socket that closes at once counts as a try) and says why
+  the terminal ended; when it may still be there, "Connect again" opens it without a
+  reload. The timeline shows the
   takeover and the give-back, and marks the TUI's turns "From the terminal".
 - **ci**: `make test-agent-sessions-nexus` runs the Nexus agent session tests, with the
   terminal takeover end to end over a local `nats-server`.

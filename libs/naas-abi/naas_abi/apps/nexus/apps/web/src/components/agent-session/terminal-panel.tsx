@@ -4,12 +4,14 @@
  * The terminal of a taken-over session: xterm.js on the terminal's WebSocket
  * (`lib/agent-sessions/terminal-socket.ts`). One tab is the writer; another tab of the
  * same person is read only, with a banner and "Take the keyboard here". After a short
- * network drop the panel connects again; when the terminal ends, it says why.
+ * network drop the panel connects again; when the terminal ends, it says why. When it ended
+ * with no reason the person can act on (the tries were used, `error`, a close with no
+ * reason) and the session is still taken over, "Connect again" opens a new terminal here.
  *
  * xterm.js loads in the browser only (`xterm-loader.ts`). No terminal byte is kept here.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, SquareTerminal } from 'lucide-react';
+import { Keyboard, RotateCw, SquareTerminal } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -25,6 +27,9 @@ import {
 import type { TerminalLease } from '@/lib/agent-sessions/types';
 import { loadXterm, type FitLike, type TerminalLike } from './xterm-loader';
 import '@xterm/xterm/css/xterm.css';
+
+/** End reasons after which the terminal may still be there: the panel offers to connect again. */
+const CONNECT_AGAIN = new Set(['lost', 'error', '']);
 
 function sinceLabel(since: string): string | null {
   const at = Date.parse(since);
@@ -63,6 +68,9 @@ export function TerminalPanel({
   const [ended, setEnded] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Each "Connect again" makes a new terminal and a new connection.
+  const [round, setRound] = useState(0);
+  const [checking, setChecking] = useState(false);
   const checkRef = useRef(stillTakenOver);
   checkRef.current = stillTakenOver;
   const endedRef = useRef(onEnded);
@@ -140,9 +148,30 @@ export function TerminalPanel({
       connection.current = null;
       terminal.current = null;
     };
-  }, [openSocket, sessionId]);
+  }, [openSocket, sessionId, round]);
 
   const takeKeyboard = useCallback(() => connection.current?.takeKeyboard(), []);
+  const connectAgain = useCallback(async () => {
+    setChecking(true);
+    let taken: boolean;
+    try {
+      taken = await checkRef.current();
+    } catch {
+      taken = true; // the read failed: the socket says
+    } finally {
+      setChecking(false);
+    }
+    if (!taken) {
+      setEnded('not_taken_over');
+      endedRef.current?.('not_taken_over');
+      return;
+    }
+    setEnded(null);
+    setWriter(null);
+    setNotice(null);
+    setState('connecting');
+    setRound((value) => value + 1);
+  }, []);
   const since = lease ? sinceLabel(lease.since) : null;
   const readOnly = writer === false && ended === null;
 
@@ -181,10 +210,22 @@ export function TerminalPanel({
         </Notice>
       )}
       {ended !== null && (
-        <div data-testid="agent-session-terminal-ended" data-reason={ended}>
+        <div className="agent-session-terminal-ended" data-testid="agent-session-terminal-ended" data-reason={ended}>
           <Notice tone={ended === 'button' ? 'info' : 'warning'} className="agent-session-terminal-notice">
             {terminalEndLabel(ended)}
           </Notice>
+          {CONNECT_AGAIN.has(ended) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void connectAgain()}
+              disabled={checking}
+              data-testid="agent-session-terminal-connect-again"
+            >
+              <RotateCw size={12} aria-hidden="true" />
+              Connect again
+            </Button>
+          )}
         </div>
       )}
       {failed && <Notice tone="error">The terminal could not load in this browser.</Notice>}

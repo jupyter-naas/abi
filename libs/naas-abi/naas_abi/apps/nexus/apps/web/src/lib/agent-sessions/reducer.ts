@@ -6,8 +6,8 @@
  * event shows two times. An event kind the page does not know becomes a small generic row.
  *
  * Terminal takeover: `takeover` and `give_back` are small rows; the turns that the owner
- * did in the agent's TUI come after the give-back as events with `source: "terminal"` (and
- * no turn): their items have `fromTerminal`.
+ * did in the agent's TUI come between them as events with `source: "terminal"` (and no
+ * turn; the service writes them at the give-back): their items have `fromTerminal`.
  */
 import { placementOf, type SessionPlacement } from './run-on';
 import type { SessionEvent, SessionState } from './types';

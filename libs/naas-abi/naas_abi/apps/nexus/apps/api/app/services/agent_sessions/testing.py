@@ -281,10 +281,14 @@ def ask_access(service: AgentSessionService, session: Session, host: str, **opti
 class AsHeaderUser:
     """ASGI middleware: each request runs as ``api`` on behalf of the user its
     ``X-Test-User`` header names, in the workspace its query names (as Nexus's
-    identity middleware does)."""
+    identity middleware does). ``groups``: the identity provider's groups of a
+    user, by name (the token's ``grp``)."""
 
-    def __init__(self, app: Any, nexus: NexusIam) -> None:
+    def __init__(
+        self, app: Any, nexus: NexusIam, groups: dict[str, frozenset[str]] | None = None
+    ) -> None:
         self.app, self.nexus = app, nexus
+        self.groups = groups if groups is not None else {}
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -296,7 +300,10 @@ class AsHeaderUser:
         workspace = (query.get("workspace_id") or [None])[0]
         context = CallContext(
             principal=service_account("api"),
-            on_behalf_of=user(principal_of(self.nexus, name)),
+            on_behalf_of=replace(
+                user(principal_of(self.nexus, name)),
+                groups=self.groups.get(name, frozenset()),
+            ),
             container=self.nexus.iam.container(SERVICE, WORKSPACE, workspace)
             if workspace
             else None,
@@ -314,10 +321,13 @@ class CookieNameSignIn(terminal_routes.TerminalSignIn):
     """The terminal's sign-in in tests: the cookie ``test_session`` names the user.
     A name in ``views`` runs a view (403); one in ``signed_out`` has no live
     session (401 at the handshake, and the re-check fails); ``failing`` makes
-    the re-check raise (IAM or the database not there)."""
+    the re-check raise (IAM or the database not there). ``groups``: the
+    identity provider's groups of a user, by name, as the cookie session has
+    them now (a refresh writes new ones)."""
 
     def __init__(self, nexus: NexusIam) -> None:
         self.nexus = nexus
+        self.groups: dict[str, frozenset[str]] = {}
         self.views: set[str] = set()
         self.signed_out: set[str] = set()
         self.failing = False
@@ -333,14 +343,24 @@ class CookieNameSignIn(terminal_routes.TerminalSignIn):
             raise terminal_routes.SignInRefused(401, terminal_routes.SIGN_IN)
         if name in self.views:
             raise terminal_routes.SignInRefused(403, terminal_routes.NO_VIEW)
+        return self._caller(name)
+
+    def _caller(self, name: str) -> terminal_routes.TerminalCaller:
         return terminal_routes.TerminalCaller(
-            user_id=principal_of(self.nexus, name), session_id=name, secret=name
+            user_id=principal_of(self.nexus, name),
+            groups=self.groups.get(name, frozenset()),
+            session_id=name,
+            secret=name,
         )
 
-    async def still_signed_in(self, caller: terminal_routes.TerminalCaller) -> bool:
+    async def still_signed_in(
+        self, caller: terminal_routes.TerminalCaller
+    ) -> terminal_routes.TerminalCaller | None:
         if self.failing:
             raise RuntimeError("the session store is not there")
-        return caller.secret not in self.signed_out and caller.secret not in self.views
+        if caller.secret in self.signed_out or caller.secret in self.views:
+            return None
+        return self._caller(caller.secret)
 
 
 def build_app(
@@ -359,9 +379,11 @@ def build_app(
     app.include_router(sandbox_policy_routes.router, prefix="/api/agent-sessions")
     app.include_router(routes.router, prefix="/api/agent-sessions")
     app.include_router(terminal_routes.router, prefix="/api/agent-sessions")
-    app.add_middleware(AsHeaderUser, nexus=nexus)
+    terminal_sign_in = sign_in or CookieNameSignIn(nexus)
+    # One set of groups for both: the HTTP routes and the terminal see the same.
+    app.add_middleware(AsHeaderUser, nexus=nexus, groups=terminal_sign_in.groups)
     app.state.abi_cors_origins = [ORIGIN]
-    app.state.terminal_sign_in = sign_in or CookieNameSignIn(nexus)
+    app.state.terminal_sign_in = terminal_sign_in
     app.dependency_overrides[terminal_routes.get_terminal_sign_in] = lambda: (
         app.state.terminal_sign_in
     )
@@ -617,11 +639,13 @@ def refused_status(error: BaseException) -> tuple[int, Any]:
 
 
 class FakeClock:
-    """The terminal's re-check clock: each ``tick`` lets one sleep end."""
+    """The terminal's re-check clock: each ``tick`` lets one sleep end.
+    ``woken``: the sleeps that ended (a check started after each)."""
 
     def __init__(self) -> None:
         self._ticks = threading.Semaphore(0)
         self.sleeping = 0
+        self.woken = 0
 
     async def sleep(self, seconds: float) -> None:
         import asyncio
@@ -630,6 +654,7 @@ class FakeClock:
         try:
             while not self._ticks.acquire(blocking=False):
                 await asyncio.sleep(0.01)
+            self.woken += 1
         finally:
             self.sleeping -= 1
 
