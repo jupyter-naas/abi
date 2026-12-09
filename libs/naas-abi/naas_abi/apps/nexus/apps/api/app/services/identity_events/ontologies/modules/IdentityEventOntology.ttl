@@ -1,0 +1,110 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix nexus: <http://ontology.naas.ai/nexus/> .
+
+# Nexus's identity and access events (services/identity_events) as event types.
+# Their classes are NexusPlatformOntology's nexus:IdentityAndAccessProcess
+# subclasses (label, definition, restrictions there); EventService publishes them
+# from the ORM changes Nexus commits (capture.py). Here each is also an
+# abi:LogProcess, and names the nexus actions whose runs it records
+# (abi:realizesAction; the actions name it back in ActionSpec.events).
+#
+# Five are linked to no action (the coverage gate's registry says why): since the
+# memberships moved to IAM (#1583), no code writes a workspace membership row or
+# changes an organization membership's role (IAM's own iam/GroupMembershipChange
+# records the joins and leaves), the role features are IAM policies, and a
+# workspace's apps are written only by the boot configuration seed.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+
+abi:IdentityEventOntology a owl:Ontology ;
+  dc:title "Identity Event Ontology"@en ;
+  dc:description "Nexus's identity and access processes as event types: the users, organizations, workspaces, memberships and workspace agents Nexus changes, and the nexus actions they record."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi.apps.nexus.apps.api.app.services.identity_events" ;
+  abi:ontologyResource "ontologies/modules/IdentityEventOntology.ttl" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# CreateUser: a person created: invited to the platform, or to an organization or a workspace (create-or-link).
+nexus:CreateUser rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/InviteOrganizationMember>,
+        <http://ontology.naas.ai/abi/action/nexus/InviteUser>,
+        <http://ontology.naas.ai/abi/action/nexus/InviteWorkspaceMember> .
+
+# UpdateUser: an account renamed or made a platform admin or not.
+nexus:UpdateUser rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/UpdateUser> .
+
+# DeleteUser: an account deleted (retired: its row stays, deleted_at set).
+nexus:DeleteUser rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/DeleteUser> .
+
+# CreateOrganization: an organization created.
+nexus:CreateOrganization rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/CreateOrganization> .
+
+# UpdateOrganization: an organization's details or logos changed.
+nexus:UpdateOrganization rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> .
+
+# DeleteOrganization: an organization deleted by a platform administrator.
+nexus:DeleteOrganization rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/DeletePlatformOrganization> .
+
+# AddUserToOrganization: a person's profile row in an organization created (the grant itself is IAM's, recorded as iam/GroupMembershipChange): at an invitation with a profile, or the first edit of a member's profile or avatar.
+nexus:AddUserToOrganization rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/InviteOrganizationMember>,
+        <http://ontology.naas.ai/abi/action/nexus/InviteWorkspaceMember>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> .
+
+# RemoveUserFromOrganization: a profile row of an organization deleted with the organization, or with the account.
+nexus:RemoveUserFromOrganization rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/DeletePlatformOrganization>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteUser> .
+
+# CreateWorkspace: a workspace created.
+nexus:CreateWorkspace rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/CreateWorkspace> .
+
+# UpdateWorkspace: a workspace's settings, logo or background changed.
+nexus:UpdateWorkspace rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspace>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceTheme> .
+
+# DeleteWorkspace: a workspace deleted.
+nexus:DeleteWorkspace rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrganizationWorkspace>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace> .
+
+# RemoveUserFromWorkspace: a membership row of the former model deleted with its workspace, or with the account.
+nexus:RemoveUserFromWorkspace rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrganizationWorkspace>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteUser>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace> .
+
+# ConfigureWorkspaceAgent: a workspace's agent created, changed or deleted, the agents seeded with a new workspace included.
+nexus:ConfigureWorkspaceAgent rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/CreateAgent>,
+        <http://ontology.naas.ai/abi/action/nexus/CreateWorkspace>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAgent>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAgent> .
+
+# Published, linked to no action (action_coverage_exemptions.yaml).
+nexus:AddUserToWorkspace rdfs:subClassOf abi:LogProcess .
+nexus:ChangeOrganizationMemberRole rdfs:subClassOf abi:LogProcess .
+nexus:ChangeWorkspaceMemberRole rdfs:subClassOf abi:LogProcess .
+nexus:ConfigureOrganizationRoleFeatures rdfs:subClassOf abi:LogProcess .
+nexus:ConfigureWorkspaceApp rdfs:subClassOf abi:LogProcess .

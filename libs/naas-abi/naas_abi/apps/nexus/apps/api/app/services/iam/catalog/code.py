@@ -9,6 +9,7 @@ workspace.
 """
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import CONFIGURATION_CHANGE
 
 TYPES = (
     rtype("code", id="singleton"),
@@ -21,5 +22,5 @@ ACTIONS = (
     # Create repositories, branches and environments, comment, review, merge,
     # open an environment (it hands out a session).
     action("WriteCode", "write", "code", feature="code"),
-    action("SetDefaultRepo", "admin", "code_settings", feature="code"),
+    action("SetDefaultRepo", "admin", "code_settings", feature="code", events=CONFIGURATION_CHANGE),
 )

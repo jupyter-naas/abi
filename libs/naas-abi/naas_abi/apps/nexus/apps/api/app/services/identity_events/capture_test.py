@@ -390,3 +390,85 @@ async def test_commit_does_not_wait_for_the_publish(tmp_path) -> None:
         release.set()
         capture.uninstall()
         await engine.dispose()
+
+
+# -- the account's own writes go through the ORM (#1868) -----------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_account_renamed_promoted_and_deleted_is_logged_without_a_bypass(
+    env, tmp_path
+) -> None:
+    """``AccountStorePostgres`` writes its rows through the ORM: UpdateUser for a
+    rename or a platform role, and for a deletion (the row retired) DeleteUser and
+    the user's removal from each organization and workspace. No bulk statement."""
+    from naas_abi.apps.nexus.apps.api.app.models import AuthSessionModel
+    from naas_abi.apps.nexus.apps.api.app.services.accounts.adapters.secondary.postgres import (  # noqa: E501
+        AccountStorePostgres,
+    )
+
+    maker, events, _ = env
+    async with maker() as session:
+        await (await session.connection()).run_sync(
+            lambda conn: AuthSessionModel.__table__.create(conn)
+        )
+        await session.commit()
+    await _seed_user(maker)
+    async with maker() as session:
+        session.add(OrganizationModel(id="org-1", name="Acme", slug="acme", owner_id="usr-1"))
+        session.add(
+            OrganizationMemberModel(
+                id="om-1", organization_id="org-1", user_id="usr-1", role="member"
+            )
+        )
+        session.add(WorkspaceModel(id="ws-1", name="Acme", slug="acme", owner_id="usr-1"))
+        session.add(
+            WorkspaceMemberModel(id="m-1", workspace_id="ws-1", user_id="usr-1", role="member")
+        )
+        await session.commit()
+    seeded = len(_payloads(events))
+    bypassed: list[str] = []
+    watch = IdentityEventCapture(publish=lambda _e: None, on_bypass=bypassed.append)
+    watch.install()
+    try:
+        for change in (
+            lambda store: store.rename("usr-1", "Alice Martin", now=T0),
+            lambda store: store.set_superadmin_flag("usr-1", True, now=T0),
+            lambda store: store.retire("usr-1", now=T0),
+        ):
+            async with maker() as session:
+                await change(AccountStorePostgres(session))
+                await session.commit()
+    finally:
+        watch.uninstall()
+
+    assert bypassed == []
+    logged = _payloads(events)[seeded:]
+    assert [_kind(e) for e in logged] == [
+        "UpdateUser",
+        "UpdateUser",
+        "RemoveUserFromOrganization",
+        "RemoveUserFromWorkspace",
+        "DeleteUser",
+    ]
+    rename, promote, deleted = logged[0], logged[1], logged[-1]
+    assert rename["changed_fields"] == ["name"]
+    assert "Alice Martin" not in json.dumps(rename)
+    assert json.loads(promote["changes_json"]) == {"is_superadmin": {"from": False, "to": True}}
+    assert deleted["deletes"] == [str(user_account_iri("usr-1"))]
+    assert "deleted_at" in deleted["changed_fields"]
+    assert "usr-1@example.com" not in json.dumps(deleted)
+
+
+@pytest.mark.asyncio
+async def test_a_user_retired_by_hand_is_a_deleted_user(env) -> None:
+    maker, events, _ = env
+    await _seed_user(maker)
+    async with maker() as session:
+        (await session.get(UserModel, "usr-1")).deleted_at = T0
+        await session.commit()
+    async with maker() as session:
+        (await session.get(UserModel, "usr-1")).name = "Still retired"
+        await session.commit()
+
+    assert [_kind(e) for e in _payloads(events)] == ["CreateUser", "DeleteUser", "UpdateUser"]

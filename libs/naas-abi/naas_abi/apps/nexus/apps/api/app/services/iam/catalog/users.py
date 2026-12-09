@@ -10,9 +10,11 @@ asked as the caller.
 """
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import identity
 from naas_abi_core.services.iam.catalog import event_types
 
-# Each change is recorded as an ``abi:iam/AccountChange`` (``accounts/ontologies``, #1866).
+# Each change is recorded as an ``abi:iam/AccountChange`` (``accounts/ontologies``, #1866),
+# and the account's row as Nexus's identity event (#1868).
 _CHANGE = event_types("http://ontology.naas.ai/abi/iam/", "AccountChange")
 
 TYPES = (rtype("user", platform=True, description="An account of the platform."),)
@@ -20,14 +22,18 @@ TYPES = (rtype("user", platform=True, description="An account of the platform.")
 ACTIONS = (
     action("ListUsers", "list", "user", description="List every account of the platform."),
     action(
-        "InviteUser", "admin", "user", description="Invite someone to the platform.", events=_CHANGE
+        "InviteUser",
+        "admin",
+        "user",
+        description="Invite someone to the platform.",
+        events=(*_CHANGE, *identity("CreateUser")),
     ),
     action(
         "UpdateUser",
         "admin",
         "user",
         description="Rename an account, or make it a platform admin or not.",
-        events=_CHANGE,
+        events=(*_CHANGE, *identity("UpdateUser")),
     ),
     action(
         "SuspendUser",
@@ -51,6 +57,9 @@ ACTIONS = (
             "Delete an account: at the identity provider, in IAM, its sessions and keys; "
             "what the person wrote stays."
         ),
-        events=_CHANGE,
+        events=(
+            *_CHANGE,
+            *identity("DeleteUser", "RemoveUserFromOrganization", "RemoveUserFromWorkspace"),
+        ),
     ),
 )

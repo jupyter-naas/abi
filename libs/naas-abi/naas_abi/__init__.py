@@ -38,11 +38,18 @@ NEXUS_ACTION_TYPES_FILE = (
     Path(__file__).resolve().parent
     / "apps/nexus/apps/api/app/services/iam/ontologies/modules/NexusActionTypes.ttl"
 )
-# The event types of Nexus's own administration changes (#1866), which realize nexus actions.
+# The event types of Nexus's own administration changes (#1866) and its other events
+# (#1868: identity events, settings, organizations, app projects), which realize nexus
+# actions, and the links of the engine's event types to the nexus actions they record.
 NEXUS_EVENT_ONTOLOGY_FILES = tuple(
     Path(__file__).resolve().parent / f"apps/nexus/apps/api/app/services/{path}"
     for path in (
         "accounts/ontologies/modules/AccountEventOntology.ttl",
+        "apps/ontologies/modules/AppProjectEventOntology.ttl",
+        "iam/ontologies/modules/NexusActionEventOntology.ttl",
+        "identity_events/ontologies/modules/IdentityEventOntology.ttl",
+        "organizations/ontologies/modules/OrganizationEventOntology.ttl",
+        "settings/ontologies/modules/SettingsEventOntology.ttl",
         "sysadmin/ontologies/modules/SysadminEventOntology.ttl",
     )
 )

@@ -144,6 +144,11 @@ def build_identity_event(
     if kind == "user":
         user_id = values["id"]
         name = verb(("CreateUser", "UpdateUser", "DeleteUser"))
+        # An account is deleted by retiring its row (``deleted_at`` set): its
+        # deletion, not an update of it (#1868).
+        retired = changes.get("deleted_at")
+        if op == "update" and retired is not None and retired[0] is None and retired[1]:
+            name, record_key = "DeleteUser", "deletes"
         return EVENT_CLASSES[name](
             label=EVENT_CLASSES[name]._name,
             target_user_id=user_id,

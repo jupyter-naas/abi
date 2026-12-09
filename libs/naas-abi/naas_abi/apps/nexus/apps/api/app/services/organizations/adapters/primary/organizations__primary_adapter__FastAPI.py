@@ -13,6 +13,7 @@ from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
 from naas_abi.apps.nexus.apps.api.app.core.timezones import valid_timezone
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth import avatar_store, user_drive_profile
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     is_platform_admin,
@@ -107,6 +108,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
+# A domain added, verified, routed or removed is an administration change of the
+# organization, recorded first (``audited_change``, #1868); Access › Audit lists it.
+DOMAIN_AUDIT = "organization."
 public_router = APIRouter()
 
 
@@ -1784,17 +1788,32 @@ async def add_org_domain(
 ) -> OrganizationDomain:
 
     now = datetime.now(UTC).replace(tzinfo=None)
-    try:
+
+    async def add() -> OrganizationDomainRecord:
         row = await service.add_domain(org_id=org_id, domain=domain_data.domain, now=now)
+        # Its record already published: verified at once.
+        if not row.is_verified and await domain_proof.proven(row.domain, row.verification_token):
+            row = (
+                await service.verify_domain(org_id=org_id, domain_id=row.id, verified_at=now) or row
+            )
+        return row
+
+    try:
+        row = await audited_change(
+            DOMAIN_AUDIT,
+            "organizations",
+            "add_domain",
+            org_id,
+            add,
+            user=current_user,
+            detail=domain_data.domain,
+        )
     except OrganizationDomainNotAllowedError as exc:
         raise HTTPException(
             status_code=400, detail="A public mail domain belongs to no organization"
         ) from exc
     except OrganizationDomainAlreadyExistsError as exc:
         raise HTTPException(status_code=400, detail="Domain already registered") from exc
-    # Its record already published: verified at once.
-    if not row.is_verified and await domain_proof.proven(row.domain, row.verification_token):
-        row = await service.verify_domain(org_id=org_id, domain_id=row.id, verified_at=now) or row
     return _domain_view(row)
 
 
@@ -1834,10 +1853,18 @@ async def verify_org_domain(
             ),
         )
 
-    verified = await service.verify_domain(
-        org_id=org_id,
-        domain_id=domain_id,
-        verified_at=datetime.now(UTC).replace(tzinfo=None),
+    verified = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "verify_domain",
+        domain_id,
+        lambda: service.verify_domain(
+            org_id=org_id,
+            domain_id=domain_id,
+            verified_at=datetime.now(UTC).replace(tzinfo=None),
+        ),
+        user=current_user,
+        detail=f"{domain.domain} of {org_id}",
     )
     if verified is None:
         raise HTTPException(status_code=404, detail="Domain not found")
@@ -1891,8 +1918,16 @@ async def set_org_domain_provider(
         providers, _ = await oidc_runtime.RUNTIME.identity.providers()
         if update.provider not in {p.name for p in providers}:
             raise HTTPException(status_code=400, detail="Unknown identity provider")
-    row = await service.set_domain_provider(
-        org_id=org_id, domain_id=domain_id, provider=update.provider
+    row = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "update_domain",
+        domain_id,
+        lambda: service.set_domain_provider(
+            org_id=org_id, domain_id=domain_id, provider=update.provider
+        ),
+        user=current_user,
+        detail=f"of {org_id}: sign-ins to {update.provider or 'the default provider'}",
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Domain not found")
@@ -1917,7 +1952,15 @@ async def delete_org_domain(
     service: OrganizationService = Depends(get_organization_service),
 ) -> dict:
 
-    deleted = await service.delete_domain(org_id=org_id, domain_id=domain_id)
+    deleted = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "remove_domain",
+        domain_id,
+        lambda: service.delete_domain(org_id=org_id, domain_id=domain_id),
+        user=current_user,
+        detail=f"of {org_id}",
+    )
     if not deleted:
         raise HTTPException(status_code=404, detail="Domain not found")
     return {"message": "Domain removed successfully"}

@@ -12,6 +12,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 )
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.secrets.adapters.secondary.postgres import (
@@ -29,6 +30,11 @@ from naas_abi.apps.nexus.apps.api.app.services.secrets.service import SecretsSer
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
+
+# Each change is a configuration change of the workspace's settings, recorded first
+# (``audited_change``, #1868): its key and workspace, never its value.
+AUDIT_PREFIX = "settings."
+AUDIT_SERVICE = "secrets"
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
 
@@ -110,15 +116,23 @@ async def create_secret(
     )
 
     try:
-        row = await service.create_secret(
-            secret=SecretCreateInput(
-                workspace_id=secret.workspace_id,
-                key=secret.key,
-                value=secret.value,
-                description=secret.description,
-                category=secret.category,
+        row = await audited_change(
+            AUDIT_PREFIX,
+            AUDIT_SERVICE,
+            "create_secret",
+            secret.key,
+            lambda: service.create_secret(
+                secret=SecretCreateInput(
+                    workspace_id=secret.workspace_id,
+                    key=secret.key,
+                    value=secret.value,
+                    description=secret.description,
+                    category=secret.category,
+                ),
+                now=datetime.now(UTC).replace(tzinfo=None),
             ),
-            now=datetime.now(UTC).replace(tzinfo=None),
+            user=current_user,
+            detail=f"in {secret.workspace_id}",
         )
     except SecretAlreadyExistsError as exc:
         raise HTTPException(
@@ -130,8 +144,9 @@ async def create_secret(
 
 async def _authorize_on_secret(
     service: SecretsService, current_user: User, action: str, secret_id: str
-) -> None:
-    """Authorize ``action`` on a stored secret, in the workspace that holds it."""
+) -> str:
+    """Authorize ``action`` on a stored secret, in the workspace that holds it; what
+    the audit says of it (its key and workspace)."""
     row = await service.adapter.get_by_id(secret_id)
     if not row:
         raise HTTPException(status_code=404, detail="Secret not found")
@@ -142,6 +157,7 @@ async def _authorize_on_secret(
         id=secret_id,
         denied="Only admins and owners can manage secrets",
     )
+    return f"{row.key} in {row.workspace_id}"
 
 
 @router.put("/{secret_id}", dependencies=[declares("UpdateSecret")])
@@ -151,16 +167,25 @@ async def update_secret(
     current_user: User = Depends(get_current_user_required),
     service: SecretsService = Depends(get_secrets_service),
 ) -> SecretResponse:
-    await _authorize_on_secret(service, current_user, "UpdateSecret", secret_id)
+    detail = await _authorize_on_secret(service, current_user, "UpdateSecret", secret_id)
+    changed = [name for name in ("value", "description") if getattr(update, name) is not None]
 
     try:
-        updated = await service.update_secret(
-            secret_id=secret_id,
-            update=SecretUpdateInput(
-                value=update.value,
-                description=update.description,
+        updated = await audited_change(
+            AUDIT_PREFIX,
+            AUDIT_SERVICE,
+            "update_secret",
+            secret_id,
+            lambda: service.update_secret(
+                secret_id=secret_id,
+                update=SecretUpdateInput(
+                    value=update.value,
+                    description=update.description,
+                ),
+                now=datetime.now(UTC).replace(tzinfo=None),
             ),
-            now=datetime.now(UTC).replace(tzinfo=None),
+            user=current_user,
+            detail=f"{detail}: {', '.join(changed) or 'nothing'}",
         )
     except SecretNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Secret not found") from exc
@@ -173,10 +198,18 @@ async def delete_secret(
     current_user: User = Depends(get_current_user_required),
     service: SecretsService = Depends(get_secrets_service),
 ) -> dict:
-    await _authorize_on_secret(service, current_user, "DeleteSecret", secret_id)
+    detail = await _authorize_on_secret(service, current_user, "DeleteSecret", secret_id)
 
     try:
-        await service.delete_secret(secret_id=secret_id)
+        await audited_change(
+            AUDIT_PREFIX,
+            AUDIT_SERVICE,
+            "delete_secret",
+            secret_id,
+            lambda: service.delete_secret(secret_id=secret_id),
+            user=current_user,
+            detail=detail,
+        )
     except SecretNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Secret not found") from exc
     return {"status": "deleted"}
@@ -196,11 +229,19 @@ async def bulk_import_secrets(
         denied="Only admins and owners can manage secrets",
     )
 
-    result = await service.bulk_import(
-        data=SecretBulkImportInput(
-            workspace_id=data.workspace_id,
-            env_content=data.env_content,
+    result = await audited_change(
+        AUDIT_PREFIX,
+        AUDIT_SERVICE,
+        "import_secrets",
+        data.workspace_id,
+        lambda: service.bulk_import(
+            data=SecretBulkImportInput(
+                workspace_id=data.workspace_id,
+                env_content=data.env_content,
+            ),
+            now=datetime.now(UTC).replace(tzinfo=None),
         ),
-        now=datetime.now(UTC).replace(tzinfo=None),
+        user=current_user,
+        detail=f"in {data.workspace_id}",
     )
     return {"imported": result.imported, "updated": result.updated}

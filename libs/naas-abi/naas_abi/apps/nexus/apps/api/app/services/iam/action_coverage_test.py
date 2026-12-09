@@ -58,10 +58,35 @@ def test_the_gate_reads_the_engine_and_nexus_event_ontologies():
 
 def test_the_gate_checks_the_event_types_published_from_code(report: Coverage):
     published = set(published_event_types())
-    assert {f"{NEXUS}CreateWorkspace", f"{ABI}nexus/analytics/AnalyticsEventRecorded"} <= (
-        published
-    )
+    assert published == {f"{ABI}nexus/analytics/AnalyticsEventRecorded"}
     assert published <= set(report.events_checked)
+
+
+def test_the_identity_events_are_event_types_the_gate_checks(report: Coverage):
+    """Nexus's identity and access events have their abi:LogProcess classes (#1868):
+    every one published from code is checked from its ontology, none from code only."""
+    from naas_abi.apps.nexus.apps.api.app.services.identity_events.events import (
+        EVENT_CLASSES,
+    )
+
+    identity = {str(kind._class_uri) for kind in EVENT_CLASSES.values()}
+    assert len(identity) == 18
+    assert identity <= set(report.events_checked)
+    assert identity.isdisjoint(published_event_types())
+    assert f"{NEXUS}CreateWorkspace" in report.events_linked
+
+
+def test_no_nexus_entry_is_left_for_s6():
+    """#1868 closed the gaps of the nexus catalog and of Nexus's event types: what
+    stays exempt there has a lasting reason."""
+    data = yaml.safe_load(EXEMPTIONS_FILE.read_text(encoding="utf-8"))
+    tagged = [n for n, r in data["actions"]["nexus"].items() if r.startswith("S6 #1868")]
+    tagged += [
+        n
+        for n, r in data["events"].items()
+        if r.startswith("S6 #1868") and (n.startswith("nexus:") or n.startswith("abi:nexus/"))
+    ]
+    assert tagged == []
 
 
 def test_the_generic_records_cover_no_action(report: Coverage):
