@@ -1657,9 +1657,10 @@ class _StoppedCoderWorkspace(_FakeLocalCoding):
         return self._status()
 
 
+@pytest.mark.parametrize("forge_down", [False, True])
 @pytest.mark.parametrize("legacy_name", [False, True])
 def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
-    monkeypatch, tmp_path, legacy_name
+    monkeypatch, tmp_path, legacy_name, forge_down
 ) -> None:
     """``legacy_name``: a workspace of before named ``sections-<slug>``; the URL
     comes from the workspace's real name, not the name a new one gets."""
@@ -1699,9 +1700,8 @@ def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
         )
         await session.commit()
         coding = _StoppedCoderWorkspace(name)
-        client = _sqlite_sections_client(
-            monkeypatch, SourceControlService(InMemoryAdapter()), session
-        )
+        sc = SourceControlService(InMemoryAdapter())
+        client = _sqlite_sections_client(monkeypatch, sc, session)
         monkeypatch.setattr(documents_api, "_get_coding_environment", lambda _r: coding)
 
         def _call() -> None:
@@ -1709,6 +1709,15 @@ def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
                 "/documents/projects",
                 json={"workspace_id": "ws-test", "title": "Renamed", "slug": slug},
             )
+            if forge_down:
+                from naas_abi_core.services.source_control.SourceControlPorts import (
+                    SourceControlError,
+                )
+
+                def down():
+                    raise SourceControlError("Forgejo did not answer", status=503)
+
+                monkeypatch.setattr(sc, "list_repos", down)
             res = client.post(
                 f"/documents/projects/{slug}/runtime", params={"workspace_id": "ws-test"}
             )
@@ -1724,7 +1733,11 @@ def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
     base, started = anyio.run(_scenario)
     assert base == expected
     assert started and started[0]["sidecar_secret"] == "secret-of-the-sidecar"
-    # The build reads the clone URL again, with no credential in it.
-    assert "@" not in started[0]["repo_url"] and started[0]["repo_url"]
+    if forge_down:
+        # The start goes on without the forge, and sends no guessed URL.
+        assert "repo_url" not in started[0]
+    else:
+        # The build reads the clone URL again, with no credential in it.
+        assert "@" not in started[0]["repo_url"] and started[0]["repo_url"]
     found = anyio.run(credentials.bearer_credential, started[0]["abi_token"])
     assert found is not None and found.resource == expected

@@ -1268,7 +1268,7 @@ def test_a_start_from_the_error_phase_moves_the_agent_too(client: Client) -> Non
 # --- review round 5 ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["revoke", "drop_scope"])
+@pytest.mark.parametrize("path", ["revoke", "drop_scope", "drop_org"])
 def test_every_membership_path_that_ends_access_ends_forge_access(
     client: Client, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
@@ -1287,8 +1287,11 @@ def test_every_membership_path_that_ends_access_ends_forge_access(
     assert adapter.token_reaches(token, MONOREPO)
     if path == "revoke":
         assert asyncio.run(MEMBERSHIPS.revoke("member", WS_CONTAINER))
-    else:
+    elif path == "drop_scope":
         asyncio.run(MEMBERSHIPS.drop_scope("org-1", WS))
+    else:
+        # The organization goes with its workspaces: their people are followed.
+        asyncio.run(MEMBERSHIPS.drop_scope("org-1", None))
     assert not adapter.token_reaches(token, MONOREPO)
 
 
@@ -1309,3 +1312,33 @@ def test_a_restart_that_builds_sends_the_clone_url_with_no_credential(client: Cl
     (params,) = started
     assert params["repo_url"].endswith(f"/{MONOREPO}.git")
     assert "@" not in params["repo_url"]
+
+
+# --- review round 6 ------------------------------------------------------------------
+
+
+def test_a_restart_goes_on_when_the_forge_does_not_answer(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start does not need the forge: no clone URL is sent (never a guessed
+    one), and Coder starts the workspace."""
+    from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
+
+    env = client.provision()
+    client.post(f"/{env['id']}/stop", params=_query())
+
+    def forge_down():
+        raise SourceControlError("Forgejo did not answer", status=503)
+
+    monkeypatch.setattr(client.source_control, "list_repos", forge_down)
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    resp = client.post(f"/{env['id']}/start", params=_query())
+    assert resp.status_code == 200, resp.text
+    assert "repo_url" not in started[0]
