@@ -157,7 +157,7 @@ The one actor form across the stores is the IAM principal id:
 | `LogProcess` | `actor_user_id` | the user's principal id; a terminal's author label (`email-sha256:…`) when there is no user |
 | some event types | `user_id` | whom the event is about, read as the actor only on events with neither field above |
 | activity log | `actor_id` | the principal id; logs written before IAM: `user:<id>` (the user `<id>`) and `anonymous` (now `api` with `anonymous: true`) |
-| Nexus Access audit | `audit_logs.user_id` | the user's id as a session names it (its principal id), None for the system; S4 (#1866) moves these changes into the event log |
+| Nexus Access audit | `actor_id` of its `abi:AdminChange` events (#1866) | the administrator's id as a session names it (its principal id); rows copied from `audit_logs` without a user have an empty one |
 | Live traffic | `caller` | the `sub` of the NATS token: the user of a delegation, else the calling account (`call_subject` of the served call) |
 
 Readers take the first present of `actor_id`, `actor_user_id`, `user_id`

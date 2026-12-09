@@ -58,6 +58,10 @@ UNLINKED = {
 # ActionPerformed is typed with its action class, an ActionDenied names the
 # action it refused (``abi:actionClass``). Neither realizes one action type.
 ACTION_RECORDS = {f"{ABI}ActionPerformed", f"{ABI}ActionDenied"}
+# What every administration change record carries (#1866): its subclasses realize
+# the actions; it is recorded itself only for an earlier release's operation no
+# subclass names (the audit_logs copy), which realizes no action.
+GENERIC = {f"{ABI}AdminChange"}
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +86,10 @@ def _select(graph: Graph, query: str) -> set[str]:
 
 
 def _log_processes(graph: Graph) -> set[str]:
-    return {str(c) for c in graph.subjects(RDFS.subClassOf, LOG_PROCESS)}
+    """Every LogProcess class, its subclasses' subclasses included."""
+    return _select(
+        graph, "SELECT ?event WHERE { ?event rdfs:subClassOf+ abi:LogProcess }"
+    )
 
 
 # --- the IRI scheme and the ontology ----------------------------------------
@@ -243,9 +250,41 @@ def test_every_spec_event_is_a_log_process(graph: Graph):
 def test_every_log_process_realizes_an_action_but_the_known_gaps(graph: Graph):
     linked = {str(s) for s in graph.subjects(URIRef(REALIZES_ACTION), None)}
     log_processes = _log_processes(graph)
-    assert log_processes - linked == UNLINKED | ACTION_RECORDS
-    assert len(log_processes) == 50
-    assert len(linked) == 44
+    assert log_processes - linked == UNLINKED | ACTION_RECORDS | GENERIC
+    assert len(log_processes) == 59
+    assert len(linked) == 52
+
+
+def test_the_iam_changes_realize_the_iam_actions_they_record(graph: Graph):
+    """The records of an administrator's changes to IAM (#1866), one type per kind of
+    change, each a kind of abi:AdminChange."""
+    iam = f"{ABI}iam/"
+    assert _select(
+        graph, "SELECT ?event WHERE { ?event rdfs:subClassOf abi:AdminChange }"
+    ) >= {
+        f"{iam}{name}"
+        for name in (
+            "PolicyChange",
+            "PolicyAttachmentChange",
+            "GroupChange",
+            "GroupMembershipChange",
+            "ServiceAccountChange",
+            "PrincipalChange",
+            "ManifestApproval",
+            "ViewAsSession",
+        )
+    }
+    assert _select(
+        graph,
+        "SELECT ?name WHERE { "
+        f"<{iam}PolicyAttachmentChange> abi:realizesAction ?action . "
+        "?action abi:iamAction ?name }",
+    ) == {"iam:AttachPolicy", "iam:DetachPolicy"}
+    assert _select(
+        graph,
+        'SELECT ?event WHERE { ?action abi:iamAction "iam:ApproveManifest" . '
+        "?event abi:realizesAction ?action }",
+    ) == {f"{iam}ManifestApproval"}
 
 
 def test_every_event_ontology_imports_the_action_ontology():

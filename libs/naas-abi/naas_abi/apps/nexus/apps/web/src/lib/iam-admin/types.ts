@@ -372,14 +372,23 @@ export type AuditEntry = {
   at: string;
   actor_id: string;
   actor: string;
-  /** `create_policy`, `attach_policy`, `approve_manifest`, `create_key`, ... */
+  /** What was changed: `iam`, or the System app's `secret`, `jobs`, `agents`... (#1866). */
+  service?: string;
+  /** `create_policy`, `attach_policy`, `approve_manifest`, `create_key`, `reveal`, ... */
   operation: string;
   resource_id: string;
   /** What changed in words (a policy name, a scope), never a secret. */
   detail: string;
   phase: AuditPhase;
   error: string;
+  /** The event type the event log records it as (`…/abi/iam/PolicyAttachmentChange`,
+   *  `…/abi/sysadmin/ResourceReveal`, `…/abi/AdminChange` for an other change, #1866). */
+  type?: string;
 };
+
+/** A type of administration change the audit can be narrowed to (IAM's, the System app's,
+ *  or "Other change"). */
+export type AuditType = { uri: string; label: string };
 
 // -- what the caller may do ---------------------------------------------------------------
 

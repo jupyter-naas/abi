@@ -694,6 +694,28 @@ async def _offer_moves() -> None:
             logging.getLogger(__name__).exception(f"{move.MIGRATION_NAME} could not run")
 
 
+async def _copy_audit_history() -> None:
+    """The administration changes ``audit_logs`` holds, copied once into the event log as
+    their change types (``audit_events_v1``, #1866): every change is now written there
+    only. Retried at the next start when it cannot run (no event log, a failure)."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary import (
+        audit_logs_migration,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        engine_events,
+    )
+
+    log = logging.getLogger(__name__)
+    try:
+        report = await audit_logs_migration.migrate(lambda: async_engine, engine_events())
+    except Exception:  # noqa: BLE001 - retried at the next start
+        log.exception("The audit history was not copied into the event log: the next start retries")
+        return
+    if report is not None:
+        log.info(f"Audit history copied into the event log: {report.to_json()}")
+
+
 async def _place_workspace_resources() -> None:
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import placements
@@ -877,6 +899,11 @@ async def _after_boot(app: FastAPI) -> None:
         asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives))
         # After seeds and the moves: pending invitations become invited people.
         asyncio.create_task(_migrate_pending_invitations())
+        # The audit_logs history, copied once into the event log (#1866), by one of
+        # the API processes starting together.
+        asyncio.create_task(
+            run_claimed("audit_history.copy", BOOT_JOB_SECONDS, _copy_audit_history)
+        )
         # The access move's report: who gains and loses what, compared from IAM as
         # it was before the move, while the API serves.
         asyncio.create_task(_complete_access_report())

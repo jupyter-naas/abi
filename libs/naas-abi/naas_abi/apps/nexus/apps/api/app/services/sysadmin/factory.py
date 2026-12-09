@@ -236,6 +236,20 @@ def _adapter(module: str, name: str) -> Any:
     return getattr(importlib.import_module(f"{_ADAPTERS}.{module}"), name)
 
 
+def _audit_log(engine: Any, audit_engine: Callable[[], Any]) -> Any:
+    """The System app's changes (``sysadmin.``), in the engine's event log (#1866),
+    the administrators named from Nexus's database (``audit_engine``). Without an
+    event log, every change is refused."""
+
+    def events() -> Any:
+        services = engine.services
+        return services.events if services.events_available() else None
+
+    return _adapter("event_audit_log", "EventAdminAuditLog")(
+        events, names=_adapter("activity_log_resources", "sql_actor_names")(audit_engine)
+    )
+
+
 def build_resource_admin(engine: Any, audit_engine: Callable[[], Any]) -> ResourceAdminService:
     """Data browsers for every kernel service this API reaches through the engine.
 
@@ -278,7 +292,7 @@ def build_resource_admin(engine: Any, audit_engine: Callable[[], Any]) -> Resour
     }
     sources = {name: _resource_source(name, build) for name, build in builders.items()}
     sources.update(_nats_resource_sources(engine.configuration))
-    audit = _adapter("sql_audit_log", "SqlAdminAuditLog")(audit_engine)
+    audit = _audit_log(engine, audit_engine)
     return ResourceAdminService(sources, audit)
 
 
@@ -448,7 +462,7 @@ def build_jobs_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         runs=runs,
         control=control,
         queue=queue,
-        audit=_adapter("sql_audit_log", "SqlAdminAuditLog")(audit_engine),
+        audit=_audit_log(engine, audit_engine),
         project=project,
         trace_ui_url=telemetry_info(configuration).ui_url,
         steps=steps,
@@ -512,7 +526,7 @@ def build_agents_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         registry=registry,
         runs=runs,
         control=control,
-        audit=_adapter("sql_audit_log", "SqlAdminAuditLog")(audit_engine),
+        audit=_audit_log(engine, audit_engine),
         trace_ui_url=telemetry_info(configuration).ui_url,
     )
 

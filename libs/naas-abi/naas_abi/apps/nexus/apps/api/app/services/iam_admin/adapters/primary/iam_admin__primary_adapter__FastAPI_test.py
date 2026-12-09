@@ -25,6 +25,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engi
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.service import IamAdminService
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.testing import MemoryAudit
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    audit_labels,
+)
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
+    AdminAction,
+    AuditRecord,
+)
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import use_view
 from naas_abi.apps.nexus.apps.api.app.services.view_as.testing import a_view
 from naas_abi_core.engine.call_context import (
@@ -79,7 +86,9 @@ def world(team, audit):
         policy = team.iam.create_policy("list-policies", READ_POLICIES)
         listing = team.iam.ensure_user(LEGACY_NEXUS_ISSUER, "lister")
         team.iam.attach_policy(policy.id, listing.id)
-    previous = runtime.configure(lambda: IamAdminService(EngineIamGateway(), audit))
+    previous = runtime.configure(
+        lambda: IamAdminService(EngineIamGateway(), audit, audit_types=audit_labels())
+    )
     app = FastAPI()
     app.include_router(router, prefix="/api/iam/admin")
     app.dependency_overrides[get_current_user_required] = _signed_in_user
@@ -1103,6 +1112,43 @@ def test_the_history_is_for_platform_admins(world):
     assert get(world, "/audit?operation=nothing").json()["items"] == []
     for user in ("admin", "lister", "stranger"):
         assert get(world, "/audit", user).status_code == 403
+
+
+def test_the_history_says_and_filters_the_type_of_each_change(world, audit):
+    """Each change is read back with the event type that records it (#1866): IAM's,
+    the System app's and the other changes, as audit_logs held them all."""
+    abi = "http://ontology.naas.ai/abi/"
+    iam = f"{abi}iam/"
+    post(world, "/policies", name="graphs", document=GRAPH_POLICY)
+    reveal = AdminAction("root", "secret", "reveal", "OPENAI_API_KEY")
+    audit.records.append(AuditRecord(reveal, "succeeded"))
+    audit.records.append(AuditRecord(AdminAction("root", "iam", "put_set", "s1"), "succeeded"))
+
+    answer = get(world, "/audit").json()
+    assert [(e["type"], e["service"]) for e in answer["items"]] == [
+        (f"{abi}AdminChange", "iam"),
+        (f"{abi}sysadmin/ResourceReveal", "secret"),
+        (f"{iam}PolicyChange", "iam"),
+        (f"{iam}PolicyChange", "iam"),
+    ]
+    labels = {t["uri"]: t["label"] for t in answer["types"]}
+    assert labels[f"{iam}PolicyAttachmentChange"] == "PolicyAttachmentChange"
+    assert labels[f"{iam}AccountChange"] == "AccountChange"
+    assert labels[f"{abi}sysadmin/ResourceChange"] == "ResourceChange"
+    assert labels[f"{abi}sysadmin/ResourceReveal"] == "ResourceReveal"
+    assert labels[f"{abi}sysadmin/JobChange"] == "JobChange"
+    assert labels[f"{abi}sysadmin/AgentRunChange"] == "AgentRunChange"
+    assert labels[f"{abi}AdminChange"] == "Other change"
+    assert list(labels)[-1] == f"{abi}AdminChange"
+
+    assert get(world, f"/audit?type={iam}PolicyAttachmentChange").json()["items"] == []
+    assert len(get(world, f"/audit?type={iam}PolicyChange").json()["items"]) == 2
+    (shown,) = get(world, f"/audit?type={abi}sysadmin/ResourceReveal").json()["items"]
+    assert shown["resource_id"] == "OPENAI_API_KEY"
+    (other,) = get(world, f"/audit?type={abi}AdminChange").json()["items"]
+    assert other["operation"] == "put_set"
+    assert get(world, "/audit?type=urn:not-a-change").status_code == 422
+    assert get(world, f"/audit?type={abi}ActionPerformed").status_code == 422
 
 
 # -- policies and groups of an org or a workspace ---------------------------------------------

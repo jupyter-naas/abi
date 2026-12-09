@@ -10,6 +10,7 @@ import type {
   AttachmentCreate,
   AttachmentView,
   AuditEntry,
+  AuditType,
   CapabilitiesView,
   CapabilityView,
   CatalogsView,
@@ -366,8 +367,12 @@ export function createIamAdminApi(fetcher: Fetcher = authFetch) {
     // the simulator and the audit
     simulate: (input: SimulationRequest) =>
       send<Simulation>(fetcher, path('simulate'), 'POST', input, 'Could not run the simulation.'),
-    audit: (filter: { operation?: string; resource_id?: string; limit?: number } = {}) =>
-      read<{ items: AuditEntry[] }>(fetcher, path('audit') + query(filter), 'Could not load the audit log.'),
+    audit: (filter: { operation?: string; resource_id?: string; type?: string; limit?: number } = {}) =>
+      read<{ items: AuditEntry[]; types?: AuditType[] }>(
+        fetcher,
+        path('audit') + query(filter),
+        'Could not load the audit log.',
+      ),
   };
   if (fetcher === authFetch) sessionClients.add(api);
   return api;

@@ -1,6 +1,11 @@
 """
 Audit Logging Service
 Tracks sensitive operations for security and compliance.
+
+Sign-ins, sign-outs and token revocations are rows of the ``audit_logs`` table. The
+administration changes are in the event log (``sysadmin/adapters/secondary/
+event_audit_log.py``, #1866), the joins and leaves of groups included
+(``audit_group_change``).
 """
 
 import json
@@ -74,18 +79,29 @@ async def log_audit_event(
         print(f"Audit log failed: {e}")
 
 
-async def audit_group_change(change: Any) -> None:
+async def audit_group_change(change: Any, audit: Any | None = None) -> None:
     """A join or a leave of a group made for someone (``iam.memberships.GroupChange``,
-    #1589), in the audit log under who asked (None: the system)."""
-    await log_audit_event(
-        "group_member_added"
-        if change.action.endswith("AddGroupMember")
-        else "group_member_removed",
-        user_id=change.by,
-        resource_type="iam_group",
-        resource_id=change.group_id,
-        details={"member_id": change.member_id, "container": change.container},
+    #1589), in the event log as an ``abi:iam/GroupMembershipChange`` (#1866) under who
+    asked (None: the system). Recorded once made: a failure is the sink's, never the
+    change's (``MEMBERSHIPS`` logs it)."""
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        IAM_PREFIX,
+        default_audit_log,
     )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
+        AdminAction,
+        AuditRecord,
+    )
+
+    detail = f"member {change.member_id}" + (f" at {change.container}" if change.container else "")
+    action = AdminAction(
+        change.by or "",
+        "iam",
+        "add_group_member" if change.action.endswith("AddGroupMember") else "remove_group_member",
+        change.group_id,
+        detail=detail,
+    )
+    await (audit or default_audit_log(IAM_PREFIX)).record(AuditRecord(action, "succeeded"))
 
 
 async def log_login(

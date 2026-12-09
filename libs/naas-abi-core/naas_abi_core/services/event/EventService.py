@@ -44,8 +44,9 @@ from naas_abi_core.services.event.iam_catalog import CATALOG
 from naas_abi_core.services.event.ontologies.modules.EventOntology import LogProcess
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
-from naas_abi_core.services.iam.ontologies.modules import (  # noqa: F401  (registers IAM's action records, #1865)
+from naas_abi_core.services.iam.ontologies.modules import (  # noqa: F401  (registers IAM's action records, #1865, and its change records, #1866)
     ActionEventOntology,
+    IAMChangeEventOntology,
 )
 from naas_abi_core.services.ServiceBase import ServiceBase
 

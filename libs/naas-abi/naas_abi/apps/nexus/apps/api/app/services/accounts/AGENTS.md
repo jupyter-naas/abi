@@ -99,8 +99,8 @@ at the provider).
   against someone a policy lets manage accounts without being one.
 - **Never an organization's only owner.** Deleting them is refused (`blocked`) until someone else is an owner there:
   an organization is never left unadministered. A workspace is kept by its organization's owners and admins.
-- **Audited first, fail-closed.** Every change goes through `run_audited` into the IAM admin's log (`audit_logs`,
-  `iam.<operation>`, service `iam`): `invite_user`, `rename_user`, `grant_platform_admin`, `revoke_platform_admin`,
+- **Audited first, fail-closed.** Every change goes through `run_audited` into the IAM admin's log (the event log,
+  `abi:iam/AccountChange`, #1866; prefix `iam.`, service `iam`): `invite_user`, `rename_user`, `grant_platform_admin`, `revoke_platform_admin`,
   `suspend_user`, `resume_user`, `delete_user`, each `requested` then `succeeded` or `failed`, with the actor, the
   account's id and its email. Platform Settings › Access › Audit shows them.
 - **IAM first, then the provider.** Deactivating, reactivating and deleting an account change IAM first (its

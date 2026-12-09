@@ -38,6 +38,14 @@ NEXUS_ACTION_TYPES_FILE = (
     Path(__file__).resolve().parent
     / "apps/nexus/apps/api/app/services/iam/ontologies/modules/NexusActionTypes.ttl"
 )
+# The event types of Nexus's own administration changes (#1866), which realize nexus actions.
+NEXUS_EVENT_ONTOLOGY_FILES = tuple(
+    Path(__file__).resolve().parent / f"apps/nexus/apps/api/app/services/{path}"
+    for path in (
+        "accounts/ontologies/modules/AccountEventOntology.ttl",
+        "sysadmin/ontologies/modules/SysadminEventOntology.ttl",
+    )
+)
 
 
 def _initialize_nexus_service_registry() -> None:
@@ -885,9 +893,10 @@ class ABIModule(BaseModule):
         super().on_load()
         # The nexus catalog's actions as process types (NexusActionTypes, #1863):
         # loaded into the schema graph beside the engine's own (#1865).
-        nexus_action_types = str(NEXUS_ACTION_TYPES_FILE)
-        if nexus_action_types not in self.ontologies:
-            self.ontologies.append(nexus_action_types)
+        # Its own event types (#1866), named by those actions' events.
+        for path in (NEXUS_ACTION_TYPES_FILE, *NEXUS_EVENT_ONTOLOGY_FILES):
+            if str(path) not in self.ontologies:
+                self.ontologies.append(str(path))
         # from naas_abi_core.services.triple_store.TripleStorePorts import OntologyEvent
         # from rdflib import URIRef
 

@@ -216,6 +216,10 @@ def _registered_event_types() -> dict[str, str]:
     """Every LogProcess subclass loaded by the engine, by type IRI, with its label (the
     registry EventCodec deserializes with). Empty when the event ontology cannot load."""
     try:
+        # Nexus's own administration change types (#1866), registered by importing them.
+        from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary import (  # noqa: F401
+            event_audit_log,
+        )
         from naas_abi_core.services.event.EventService import _build_subclass_index
         from naas_abi_core.services.event.ontologies.modules.EventOntology import (
             LogProcess,
@@ -227,7 +231,8 @@ def _registered_event_types() -> dict[str, str]:
     out: dict[str, str] = {}
     for uri, cls in _build_subclass_index().items():
         if cls is LogProcess:
-            # The abstract base never appears as a stored event type.
+            # The abstract base never appears as a stored event type. (abi:AdminChange
+            # does: the copied records of an operation no change type names, #1866.)
             continue
         out[uri] = str(
             getattr(cls, "_name", None) or uri.rstrip("/").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
