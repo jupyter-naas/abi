@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.10.1 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+
 ## v0.10.0 (2026-12-08)
 
 ### Features
