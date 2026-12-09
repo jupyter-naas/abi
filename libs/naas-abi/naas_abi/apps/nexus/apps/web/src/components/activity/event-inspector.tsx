@@ -3,7 +3,8 @@
 /**
  * The open event, beside the table (as Orchestrations' run panel): what it is and when,
  * then Fields · Payload · Graph · Trace. Graph is the BFO 7-bucket graph of the events held,
- * centred on this one; Trace shows only when the event names its trace.
+ * centred on this one; Trace shows only when the event names its trace. Fields opens on what
+ * authorized it (#1869): IAM's record of its call, its policy and the Simulator.
  */
 import { useMemo, useState } from 'react';
 import { Activity, X } from 'lucide-react';
@@ -28,6 +29,8 @@ import {
   typeLabel,
   typeService,
 } from './activity-model';
+import type { ActivityApi } from './activity-api';
+import { AuthorizedBy } from './authorized-by';
 import { EventGraphCanvas, useGraphParams } from './graph-canvas';
 
 export type InspectorTab = 'fields' | 'payload' | 'graph' | 'trace';
@@ -82,6 +85,7 @@ function EventGraph({
 export function EventInspector({
   event,
   events,
+  api,
   timeZone,
   tracesApi,
   onClose,
@@ -91,6 +95,8 @@ export function EventInspector({
   event: PlatformEvent;
   /** The events held by the page: the graph draws them around this one. */
   events: PlatformEvent[];
+  /** Reads what authorized the event; without it, Fields says nothing of it. */
+  api?: Pick<ActivityApi, 'authorization'>;
   timeZone?: string;
   tracesApi: TracesApi;
   onClose: () => void;
@@ -184,18 +190,21 @@ export function EventInspector({
       </header>
       <div className="data-inspector-body">
         {tab === 'fields' ? (
-          fields.length ? (
-            <dl className="activity-fields" data-fields="">
-              {fields.map((field) => (
-                <div key={field.key} className="contents">
-                  <dt>{field.key}</dt>
-                  <dd>{field.value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="text-sm text-muted-foreground">This event carries no field of its own.</p>
-          )
+          <>
+            {api ? <AuthorizedBy event={event} api={api} onOpenEvent={onOpenEvent} /> : null}
+            {fields.length ? (
+              <dl className="activity-fields" data-fields="">
+                {fields.map((field) => (
+                  <div key={field.key} className="contents">
+                    <dt>{field.key}</dt>
+                    <dd>{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="text-sm text-muted-foreground">This event carries no field of its own.</p>
+            )}
+          </>
         ) : tab === 'payload' ? (
           <JsonTree value={event} />
         ) : tab === 'graph' ? (

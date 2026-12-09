@@ -141,4 +141,56 @@ describe('Settings › Access › Services', () => {
     expect(level(ro, 'secret', 'write')?.disabled).toBe(true);
     expect(ro.host.textContent).toContain('IAM does not let you change Alpha access.');
   });
+
+  it('shows, for each action unfolded, the event types it emits, read once, each a link to Activity', async () => {
+    const api = { read: vi.fn().mockResolvedValue(state()), save: vi.fn() };
+    const ABI = 'http://ontology.naas.ai/abi/';
+    const emitsApi = {
+      read: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          counted: true,
+          actions: [
+            { action: 'triple_store:Get', service: 'triple_store', name: 'Get', level: 'read', resource_types: ['graph'], events: [] },
+            { action: 'triple_store:Put', service: 'triple_store', name: 'Put', level: 'write', resource_types: ['graph'], events: [`${ABI}triple_store/TriplesInserted`, `${ABI}triple_store/TripleStoreError`] },
+            { action: 'triple_store:Drop', service: 'triple_store', name: 'Drop', level: 'admin', resource_types: ['graph'], events: [] },
+          ],
+          types: [
+            { event_type: `${ABI}triple_store/TriplesInserted`, label: 'TriplesInserted', service: 'triple_store', count: 1204, last_at: '2026-12-09T10:00:00+00:00' },
+            { event_type: `${ABI}triple_store/TripleStoreError`, label: 'TripleStoreError', service: 'triple_store', count: 0, last_at: null },
+          ],
+        },
+      }),
+    };
+    const m = (mounted = await mount(CoreServices, { workspaceId: 'ws1', api: api as unknown as AccessLevelsApi, emitsApi }));
+    await m.flush();
+    await m.flush();
+    // One read for the page, of its services.
+    expect(emitsApi.read).toHaveBeenCalledTimes(1);
+    expect(emitsApi.read).toHaveBeenCalledWith(['secret', 'triple_store']);
+
+    const put = m.host.querySelector('tr[data-service="triple_store"] [data-action-row="triple_store:Put"]')!;
+    const chips = [...put.querySelectorAll('a[data-emits-type]')];
+    expect(chips.map((a) => a.textContent)).toEqual(['TriplesInserted · 1,204', 'TripleStoreError · 0']);
+    expect(chips[0].getAttribute('href')).toBe(
+      `/settings/activity?view=events&type=${encodeURIComponent(`${ABI}triple_store/TriplesInserted`)}`,
+    );
+    expect(chips[0].getAttribute('title')).toContain('1,204 in the event log');
+    expect(chips[1].getAttribute('title')).toContain('none in the event log yet');
+    // An action without a type of its own says why; one the catalogs do not know shows nothing.
+    expect(m.host.querySelector('[data-action-row="triple_store:Get"] [data-emits-none]')?.textContent).toBe(
+      'No event: an allowed read is not recorded',
+    );
+    expect(m.host.querySelector('[data-action-row="triple_store:Drop"] [data-emits-none]')?.textContent).toContain('ActionPerformed');
+    expect(m.host.querySelector('[data-action-row="secret:Get"] [data-emits]')).toBeNull();
+    expect(m.host.querySelector('tr[data-service="triple_store"] [data-emits-note]')?.textContent).toContain('every event of the type in the log');
+  });
+
+  it('shows the actions as a plain list when nothing is read of what they emit', async () => {
+    const api = { read: vi.fn().mockResolvedValue(state()), save: vi.fn() };
+    const m = (mounted = await mount(CoreServices, { workspaceId: 'ws1', api: api as unknown as AccessLevelsApi, emitsApi: null }));
+    await m.flush();
+    expect(m.host.querySelector('[data-action-row]')).toBeNull();
+    expect(m.host.querySelector('tr[data-service="secret"] [data-level-actions]')?.textContent).toContain('Write: secret:Put');
+  });
 });
