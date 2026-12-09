@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, TypeVar
 from urllib.parse import urlsplit
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
@@ -20,6 +20,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -32,6 +33,72 @@ class SourceControlAdapterForgejoConfiguration(BaseModel):
     admin_token: str  # "{{ secret.FORGEJO_ADMIN_TOKEN }}"
     organization: str = ""
     timeout: int = 30
+
+
+class SourceControlAdapterGitHubConfiguration(BaseModel):
+    """GitHub (github.com, or GitHub Enterprise Server) as one bot.
+
+    source_control_adapter:
+      adapter: "github"
+      config:
+        api_url: "https://api.github.com"  # GHES: https://<host>/api/v3
+        auth: "app"                         # or "token"
+        app_id: "{{ secret.GITHUB_APP_ID }}"
+        private_key: "{{ secret.GITHUB_APP_PRIVATE_KEY }}"
+        installation_id: ""   # else found from the repository or organization
+        token: ""             # auth "token" only: "{{ secret.GITHUB_TOKEN }}"
+        organization: ""      # where repositories are made; list_repos' scope
+        timeout: 30
+
+    ``auth: app`` needs ``app_id`` and ``private_key``; ``auth: token`` needs
+    ``token``. Neither secret shows in a repr or in an error.
+    """
+
+    # An error never echoes the input: it holds the key or the token. The
+    # checks below are on fields, not on the model, because an error of the
+    # model would carry the whole config into the engine's error text; a
+    # field's error carries only that field, which is empty when it fails.
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    api_url: str = "https://api.github.com"
+    auth: Literal["app", "token"] = "app"
+    app_id: str = Field("", validate_default=True)
+    private_key: str = Field("", repr=False, validate_default=True)
+    token: str = Field("", repr=False, validate_default=True)
+    installation_id: str = ""
+    organization: str = ""
+    timeout: int = 30
+
+    @field_validator("api_url", mode="after")
+    @classmethod
+    def _api_url_is_https(cls, value: str) -> str:
+        from naas_abi_core.services.source_control.adapters.secondary.GitHubAdapter import (
+            api_url_problem,
+        )
+
+        problem = api_url_problem(value)
+        if problem:
+            raise ValueError(problem)
+        return value
+
+    @field_validator("app_id", "installation_id", mode="before")
+    @classmethod
+    def _id_as_text(cls, value: object) -> object:
+        return str(value) if isinstance(value, int) else value
+
+    @field_validator("app_id", "private_key", mode="after")
+    @classmethod
+    def _app_needs_its_id_and_key(cls, value: str, info: ValidationInfo) -> str:
+        if info.data.get("auth") == "app" and not value.strip():
+            raise ValueError(f"auth 'app' needs {info.field_name}")
+        return value
+
+    @field_validator("token", mode="after")
+    @classmethod
+    def _token_needs_a_token(cls, value: str, info: ValidationInfo) -> str:
+        if info.data.get("auth") == "token" and not value.strip():
+            raise ValueError("auth 'token' needs token")
+        return value
 
 
 class SourceControlAdapterGitLabConfiguration(BaseModel):
@@ -84,11 +151,14 @@ class SourceControlConfigurationError(Exception):
     then show the configuration given, a token included."""
 
 
-def _gitlab_configuration(
-    config: dict | None,
-) -> SourceControlAdapterGitLabConfiguration:
+_Model = TypeVar("_Model", bound=BaseModel)
+
+
+def _adapter_configuration(
+    adapter: str, model: type[_Model], config: dict | None
+) -> _Model:
     try:
-        return SourceControlAdapterGitLabConfiguration.model_validate(config or {})
+        return model.model_validate(config or {})
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(str(p) for p in error['loc']) or 'config'}: {error['msg']}"
@@ -96,8 +166,24 @@ def _gitlab_configuration(
         )
         raise SourceControlConfigurationError(
             "Invalid configuration for services.source_control."
-            f"source_control_adapter 'gitlab' adapter: {problems}"
+            f"source_control_adapter '{adapter}' adapter: {problems}"
         ) from None
+
+
+def _github_configuration(
+    config: dict | None,
+) -> SourceControlAdapterGitHubConfiguration:
+    return _adapter_configuration(
+        "github", SourceControlAdapterGitHubConfiguration, config
+    )
+
+
+def _gitlab_configuration(
+    config: dict | None,
+) -> SourceControlAdapterGitLabConfiguration:
+    return _adapter_configuration(
+        "gitlab", SourceControlAdapterGitLabConfiguration, config
+    )
 
 
 class SourceControlAdapterInMemoryConfiguration(BaseModel):
@@ -132,7 +218,7 @@ class SourceControlAdapterNATSConfiguration(BaseModel):
 
 class SourceControlAdapterConfiguration(GenericLoader):
     adapter: Literal[
-        "forgejo", "gitlab", "in_memory", "local_git", "nats_rpc", "custom"
+        "forgejo", "github", "gitlab", "in_memory", "local_git", "nats_rpc", "custom"
     ]
     # Never in a repr: it holds the adapter's token.
     config: dict | None = Field(default=None, repr=False)
@@ -151,6 +237,8 @@ class SourceControlAdapterConfiguration(GenericLoader):
                 "Invalid configuration for services.source_control."
                 "source_control_adapter 'forgejo' adapter",
             )
+        elif self.adapter == "github":
+            _github_configuration(self.config)
         elif self.adapter == "gitlab":
             _gitlab_configuration(self.config)
         elif self.adapter == "in_memory":
@@ -185,6 +273,12 @@ class SourceControlAdapterConfiguration(GenericLoader):
             )
 
             return ForgejoAdapter(**self.config)
+        elif self.adapter == "github":
+            from naas_abi_core.services.source_control.adapters.secondary.GitHubAdapter import (
+                GitHubAdapter,
+            )
+
+            return GitHubAdapter(**_github_configuration(self.config).model_dump())
         elif self.adapter == "gitlab":
             from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
                 GitLabAdapter,
@@ -227,7 +321,7 @@ class SourceControlAdapterConfiguration(GenericLoader):
             return f"repositories under {root}"
         if self.adapter == "custom":
             return self.custom_local_storage()
-        return None  # forgejo, gitlab; nats_rpc is another engine's
+        return None  # forgejo, github, gitlab; nats_rpc is another engine's
 
 
 class SourceControlServiceConfiguration(BaseModel):
