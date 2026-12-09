@@ -229,11 +229,13 @@ Decided on 2026-12-09 (#1866): migrate the history rather than dual-write, keep 
 fail-closed guarantee, and let Access › Audit read the event log.
 
 - **Types.** One `abi:LogProcess` type per kind of change, each a subclass of
-  `abi:AdminChange` (abstract, never recorded itself), which carries what a record holds:
+  `abi:AdminChange`, which carries what a record holds:
   `abi:operation` (the page's name for it: `attach_policy`, `workspace-offer.files`,
   `trigger`…), `abi:phase` (`requested`, then `succeeded` or `failed`), `abi:targetService`,
   `abi:resourceId`, `abi:detail`, `abi:errorType`, `abi:via` and, for a copied row,
-  `abi:auditLogId`. The administrator is the event's `actor_id` (S2).
+  `abi:auditLogId`. The administrator is the event's `actor_id` (S2). `abi:AdminChange`
+  itself realizes no action and types no new change: it is the "Other change" of a row
+  copied from `audit_logs` whose operation no type names (see the copy below).
 
   | Type | Defined in | Operations | Realizes |
   |---|---|---|---|
@@ -250,6 +252,7 @@ fail-closed guarantee, and let Access › Audit read the event log.
   | `abi:sysadmin/ResourceReveal` | Nexus | `reveal` | `nexus:ManageSystem` |
   | `abi:sysadmin/JobChange` | Nexus | `trigger`, `cancel`, `pause`, `resume` (service `jobs`) | `nexus:ManageSystem` |
   | `abi:sysadmin/AgentRunChange` | Nexus | `cancel` (service `agents`) | `nexus:ManageSystem` |
+  | `abi:AdminChange` ("Other change") | core | an earlier release's operation no type names, copied from `audit_logs` only | none |
 
   - A type that realizes a core action is core's (the core test proves both directions over
     the core files only); one that realizes a `nexus` action is Nexus's. The actions name
@@ -257,10 +260,10 @@ fail-closed guarantee, and let Access › Audit read the event log.
     and `platform.py`, through the DSL's new `events`). No catalog version moves (point 3).
   - The IRIs put the IAM changes under the `iam` service and the System app's under
     `sysadmin` in Activity's Service facet, by the existing rule (first segment), with no
-    `SERVICE_OF_TYPE` entry; `abi:AdminChange` is never stored and is left out of the
-    registered types.
+    `SERVICE_OF_TYPE` entry. `abi:AdminChange` has no service segment: its copied records
+    fall under `platform`; it is one of the registered types Activity lists.
   - The tests: core's `action_types_test` now counts every `LogProcess` transitively (59,
-    52 linked; `AdminChange` is the abstract one); Nexus's `action_types_test` proves both
+    52 linked; `AdminChange` is the one that realizes none); Nexus's `action_types_test` proves both
     directions for the `nexus` catalog and its own event ontologies
     (`nexus_event_ontology_files`), and that the module loads them into the schema
     (`naas_abi.NEXUS_EVENT_ONTOLOGY_FILES`). Both `--check` commands are unchanged: the
@@ -276,21 +279,27 @@ fail-closed guarantee, and let Access › Audit read the event log.
   logged, as before (the change has run and its request is on record). The joins and
   leaves made for someone (`audit_group_change`) are recorded the same way after the
   change, never failing it, as before.
-- **Reading.** `history` reads its prefix's types in one query (`$type` IN, plus the
-  service and resource filters), newest first by time (a copied row came in after newer
-  ones), and names the administrators from Nexus's users. The System app's histories
-  (Data, Jobs, Agents) read the `sysadmin` types; Access › Audit reads the IAM ones:
-  `GET /api/iam-admin/audit` keeps its gate (`require_superadmin`), gains `type` (one
-  type's changes) and answers each item's `type` and the `types` to choose from; the page
-  shows a Type column and a type filter. Making Audit a saved view of Activity is #1875.
+- **Reading.** `history` reads, in one query (`$type` IN, plus the service and resource
+  filters), its prefix's types and the other changes, or the `types` asked among every
+  administration change type (`audit_types`), newest first by time (a copied row came in
+  after newer ones), and names the administrators from Nexus's users. The System app's
+  histories (Data, Jobs, Agents) read the `sysadmin` types. Access › Audit reads both
+  families, as `audit_logs` held them both: the IAM types, the `sysadmin` types, then
+  `abi:AdminChange` named "Other change" (`audit_types`, `audit_labels`), of every service.
+  `GET /api/iam-admin/audit` keeps its gate (`require_superadmin`), gains `type` (one of
+  those types; any other is a 422) and answers each item's `type` and `service` and the
+  `types` to choose from, with their names; the page shows a Type and a Service column and
+  a type filter. Making Audit a saved view of Activity is #1875.
 - **The history: copied once** (`audit_logs_migration.py`, `audit_events_v1`). At start, one
   API process (`run_claimed("audit_history.copy")`) copies the rows `iam.*`, `sysadmin.*`
   and `group_member_added` / `group_member_removed` of `audit_logs` into the event log as
   their types, with their time, administrator, phase (from `details`, else `success`),
   error, detail and `via`. Each event's id is the row's (`abi:audit_logs/<row id>`) and the
   row id is kept: a copy interrupted half way skips what it already copied. An operation
-  no type names any more is filed by the words of its name, else as a `PolicyChange`, and
-  counted in the report. Once done it is recorded in `iam_migrations` with its report, like
+  no type names any more is not guessed: the row becomes an `abi:AdminChange` ("Other
+  change"), its operation (`put_set`), service and detail kept as data, and is counted in
+  the report (`other`, by `iam.<operation>` / `sysadmin.<operation>`); Access › Audit lists
+  it. Once done it is recorded in `iam_migrations` with its report, like
   the other one-time moves; without an event log it waits for a later start.
 - **`audit_logs`** stays, read only for the administration changes: nothing writes them
   there any more. Sign-ins, sign-outs and token revocations still go there

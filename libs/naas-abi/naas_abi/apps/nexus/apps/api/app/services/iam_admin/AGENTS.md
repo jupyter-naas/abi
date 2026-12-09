@@ -88,7 +88,7 @@ Nexus adds no role check of its own.
 - `GET|POST /service-accounts`, `DELETE /service-accounts/{id}`, `GET|POST /service-accounts/{id}/keys`,
   `DELETE …/keys/{key}`, `POST …/keys/{key}/rotate`
 - `GET /manifests?status=`, `POST /manifests/{principal}/{sha256}/approve` (optional narrowed `document`) and `/reject`
-- `POST /simulate` (`principal_id`, `action`, `resource`); `GET /audit` (`require_superadmin`)
+- `POST /simulate` (`principal_id`, `action`, `resource`); `GET /audit` (`require_superadmin`; IAM's and the System app's changes, `type`)
 - No set route: `/sets` and `/sets/{org}[/workspaces/{ws}]` are gone with the sets (what an org or a workspace
   uses is its access policy, edited as any policy here)
 
@@ -171,7 +171,11 @@ below a container, `<container>/*`. Nexus builds them with `services/iam/names.p
   show here too; invitations are audited by their own routes; the platform's accounts
   (`services/accounts`: inviting, renaming, superadmin, suspending, resuming, deleting a user) write theirs here,
   so the Audit section shows them beside IAM's. The start, stop and refused starts of a view as another person (`services/view_as`: `iam.view_as_start`,
-  `iam.view_as_stop`) are in the same log and show there too.
+  `iam.view_as_stop`) are in the same log and show there too. The Audit section also shows the System app's changes
+  (`abi:sysadmin/ResourceChange`, `ResourceReveal`, `JobChange`, `AgentRunChange`) and the "Other change"
+  (`abi:AdminChange`) of an earlier release's operation copied from `audit_logs`, as that table held them all:
+  `GET /audit` lists the types it answers (`audit_labels`), filters on one (`type`, a 422 for any other) and says
+  each change's `type` and `service`.
 - **Policies are edited visually or as text, and IAM validates both.** The editor autocompletes actions from the
   registered catalogs and resources from the name grammar; the text view takes YAML or JSON. `POST
   /policies/validate` returns every error IAM lists (and the normalized document), so the editor shows them as the
