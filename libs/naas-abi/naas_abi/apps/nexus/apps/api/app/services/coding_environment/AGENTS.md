@@ -122,26 +122,36 @@ Decision:
   branches are `<prefix>/<workspace segment>/<slug>`. The code and code-review routes
   answer 404 for one of another workspace (or one with no workspace in its name), by
   its short or its full name (`refs/heads/…`, `heads/…`, `refs/remotes/<r>/…`), for a
-  proposal from or into one, and list none (branches, proposals, workflow runs). On
-  the shared repository a ref is an allow-list (`repo_access.foreign_office_branch`):
-  a branch, a tag or a commit id. Any other ref is refused, wherever a route takes one
-  (a file, a listing, commits, a new branch's source, provisioning, the sandbox, code
-  review): a pull request's `refs/pull/<n>/head` (also `pull/<n>`, `refs/pull/<n>/merge`)
-  holds the commits of the branch it came from, is kept after the merge, and its
-  number is easy to guess; so are the other namespaces (`notes`, `for`,
-  `keep-around`, ...). A pull request's workflow run names its pull ref, not its
-  branch: on the shared repository, such runs are not listed.
+  proposal from or into one, and list none (branches, proposals, workflow runs).
+  - **A request's ref** on the shared repository is an allow-list
+    (`repo_access.served_ref`, `require_served_ref`), wherever a route takes one (a
+    file, a listing, commits, a new branch's source, a branch deleted, provisioning,
+    the sandbox, code review's new branch and proposal): a full commit id (40 or 64
+    hex digits), or a branch that exists by that exact name (`refs/heads/<x>`,
+    `heads/<x>` or `<x>`, checked against `list_branches`) and is not another
+    workspace's office branch, passed on to the forge by its name. Everything else is
+    a 404: a pull request's `refs/pull/<n>/head` (it holds the commits of the branch it
+    came from, is kept after the merge, and its number is easy to guess), any other
+    namespace, a pseudo-ref (`ORIG_HEAD`), a tag, a short commit id (a 7-digit prefix
+    is guessed), a name in another case or one that does not exist. The local git
+    adapter reads a branch by its exact name before any other ref of that name.
+  - **A name the forge gives** (a listed branch, a proposal's source and target, a
+    run's branch) gets the office check only (`foreign_office_branch`): a branch
+    named under a git namespace (`changes/…`, `notes/…`) is listed and served. A
+    proposal whose source is its own pull ref (AGit, a fork gone) is judged by its
+    target. A pull request's workflow run names its pull ref, not its branch: on the
+    shared repository, such runs are not listed.
 
 Consequences:
 
 - An environment made before this kept its token in `origin`: the token ends at the
   first mint of its user or the next sweep (it has no end in its name). Its next start
   moves `origin` to the URL with no credential and registers the helper.
-- A commit id reaches any commit of the shared repository through the code routes'
-  `ref`: the guard names branches and refs, not commits. A full commit id is not
-  guessed; the routes that would show another workspace's (its branches, proposals,
-  workflow runs, pull refs) answer none of them. A branch named under a ref
-  namespace (`notes/…`, `pull/…`) is refused on the shared repository.
+- A full commit id reaches any commit of the shared repository through the code
+  routes' `ref`: the guard names branches, not commits. It is not guessed, and the
+  routes that would show another workspace's (its branches, proposals, workflow
+  runs, pull refs) answer none of them. Tags are not served on the shared
+  repository: the port has no tag listing to check them against.
 - A person's laptop token lives a working day (`git_token_ttl_seconds`).
 - Known limit: `/git-credential` sends no `password_expiry_utc`. git's cache keeps a
   token an hour; with `git_token_ttl_seconds` under an hour, it may hold a token the

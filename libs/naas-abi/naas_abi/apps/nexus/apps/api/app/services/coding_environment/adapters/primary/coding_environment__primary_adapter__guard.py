@@ -11,8 +11,10 @@ The kernel decides on repositories and environments with the user's role
 * ``source_control_error``: a forge error as its status;
 * ``require_path`` / ``require_ref``: a file path or a ref from the request
   names something inside the repository, or the request is a 422;
-* ``require_own_branch``: an office branch of another workspace in the shared
-  repository is not found (404).
+* ``require_served_ref``: a request's ref on the shared repository is an
+  existing branch (not another workspace's office branch) or a full commit id,
+  or 404; ``require_own_branch``: a new branch's name is not another
+  workspace's office branch, or 404.
 """
 
 from __future__ import annotations
@@ -26,9 +28,11 @@ from fastapi.routing import APIRoute
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     AuthorizationUnavailable,
     EnvironmentNotInWorkspace,
+    RefNotServed,
     RepoAccessDenied,
     RepoNotInWorkspace,
     foreign_office_branch,
+    served_ref,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     authorize_environment as _authorize_environment,
@@ -65,11 +69,24 @@ def require_ref(ref: str | None, what: str = "ref") -> None:
         raise HTTPException(status_code=422, detail=f"Invalid {what}.")
 
 
-def require_own_branch(repo_id: str, ref: str | None, workspace_id: str) -> None:
-    """404 for an office branch of another workspace in the shared repository
-    (``repo_access.foreign_office_branch``): as if it did not exist."""
-    if foreign_office_branch(repo_id, ref, workspace_id):
+def require_own_branch(repo_id: str, name: str | None, workspace_id: str) -> None:
+    """404 for a new branch's name that is an office branch of another
+    workspace in the shared repository (``repo_access.foreign_office_branch``)."""
+    if foreign_office_branch(repo_id, name, workspace_id):
         raise HTTPException(status_code=404, detail="Branch not found.")
+
+
+async def require_served_ref(
+    sc: Any, repo_id: str, ref: str | None, workspace_id: str
+) -> str | None:
+    """``repo_access.served_ref`` as HTTP: the ref to pass on, or 404 for one
+    the code section does not serve on the shared repository."""
+    try:
+        return await run_in_threadpool(served_ref, sc, repo_id, ref, workspace_id)
+    except RefNotServed as exc:
+        raise HTTPException(status_code=404, detail="Branch not found.") from exc
+    except SourceControlError as exc:
+        raise source_control_error(exc) from exc
 
 
 def get_iam(request: Request) -> IIAMService | None:

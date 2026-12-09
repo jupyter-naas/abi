@@ -56,6 +56,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
     require_own_branch,
     require_path,
     require_ref,
+    require_served_ref,
     source_control_error,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
@@ -629,8 +630,8 @@ async def repo_contents(
     repo = _default_repo_id(repo_id)
     if not repo or source_control is None:
         return []
-    require_own_branch(repo, ref, workspace_id)
     await authorize_repo(iam, repo, workspace_id, write=False)
+    ref = await require_served_ref(source_control, repo, ref, workspace_id)
     try:
         entries = await run_in_threadpool(
             source_control.list_contents, repo_id=repo, path=path, ref=ref
@@ -659,8 +660,8 @@ async def repo_file(
     repo = _default_repo_id(repo_id)
     if not repo or source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
-    require_own_branch(repo, ref, workspace_id)
     await authorize_repo(iam, repo, workspace_id, write=False)
+    ref = await require_served_ref(source_control, repo, ref, workspace_id)
     try:
         f = await run_in_threadpool(source_control.get_file, repo_id=repo, path=path, ref=ref)
     except SourceControlError as exc:
@@ -686,8 +687,8 @@ async def repo_commits(
     repo = _default_repo_id(repo_id)
     if not repo or source_control is None:
         return []
-    require_own_branch(repo, ref, workspace_id)
     await authorize_repo(iam, repo, workspace_id, write=False)
+    ref = await require_served_ref(source_control, repo, ref, workspace_id)
     try:
         commits = await run_in_threadpool(
             source_control.list_commits, repo_id=repo, ref=ref, limit=limit
@@ -918,14 +919,16 @@ async def create_repo_branch(
     if not repo or source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
     require_own_branch(repo, body.name, body.workspace_id)
-    require_own_branch(repo, body.source_branch, body.workspace_id)
     await authorize_repo(iam, repo, body.workspace_id, write=True)
+    source_branch = await require_served_ref(
+        source_control, repo, body.source_branch, body.workspace_id
+    )
     try:
         branch = await run_in_threadpool(
             source_control.create_branch,
             repo_id=repo,
             name=body.name,
-            from_ref=body.source_branch,
+            from_ref=source_branch,
         )
     except BranchNameConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -950,8 +953,8 @@ async def delete_repo_branch(
     repo = _default_repo_id(repo_id)
     if not repo or source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
-    require_own_branch(repo, name, workspace_id)
     await authorize_repo(iam, repo, workspace_id, write=True)
+    name = await require_served_ref(source_control, repo, name, workspace_id) or name
     try:
         await run_in_threadpool(source_control.delete_branch, repo_id=repo, name=name)
     except SourceControlError as exc:
@@ -1030,14 +1033,18 @@ async def provision_environment(
     require_ref(body.source_branch, "source branch")
     require_ref(body.branch, "branch")
     params = client_template_params(body.params)
-    checkout_branch = body.branch or body.source_branch
+    source_branch = body.source_branch
     repo_id = _default_repo_id(body.repo_id)
     if repo_id:
-        require_own_branch(repo_id, body.source_branch, body.workspace_id)
         require_own_branch(repo_id, body.branch, body.workspace_id)
     if repo_id and source_control is not None:
         # Cloning grants the caller write on the repository: only when they may.
         await authorize_repo(iam, repo_id, body.workspace_id, write=True)
+        source_branch = (
+            await require_served_ref(source_control, repo_id, source_branch, body.workspace_id)
+            or source_branch
+        )
+    checkout_branch = body.branch or source_branch
 
     # Auto-clone the chosen repo on the chosen branch (when a repo + git backend
     # are configured; otherwise the workspace just opens an empty folder).
@@ -1049,7 +1056,7 @@ async def provision_environment(
                 repo_id=repo_id,
                 external_id=current_user.id,
                 email=str(current_user.email),
-                source_branch=body.source_branch,
+                source_branch=source_branch,
                 new_branch=body.branch,
                 with_token=service.clones_with_token,
             )
@@ -1261,9 +1268,11 @@ async def ensure_sandbox_runtime(
 ) -> SandboxRuntimeResponse:
     """Ensure a local sandbox + sidecar for the open repo (Slides-parity)."""
     require_ref(branch, "branch")
-    require_own_branch(repo_id, branch, workspace_id)
     if source_control is not None:
         await authorize_repo(iam, repo_id, workspace_id, write=True)
+        branch = await require_served_ref(source_control, repo_id, branch, workspace_id) or branch
+    else:
+        require_own_branch(repo_id, branch, workspace_id)
     label = _code_runtime_label(workspace_id=workspace_id, repo_id=repo_id, branch=branch)
     name = _sandbox_workspace_name(workspace_id=workspace_id, repo_id=repo_id, branch=branch)
 

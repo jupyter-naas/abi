@@ -29,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
     authorize_repo,
     get_iam,
     require_own_branch,
+    require_served_ref,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     foreign_office_branch,
@@ -382,8 +383,20 @@ async def _own_proposal(
         proposal = await run_in_threadpool(service.get_proposal, repo_id=repo_id, number=number)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
-    for branch in (proposal.source_branch, proposal.target_branch):
-        require_own_branch(repo_id, branch, workspace_id)
+    if _foreign_proposal(repo_id, proposal, workspace_id):
+        raise HTTPException(status_code=404, detail="Proposal not found.")
+
+
+def _foreign_proposal(repo_id: str, proposal: Proposal, workspace_id: str) -> bool:
+    """Whether a proposal of the shared repository is another workspace's: its
+    source or target is another workspace's office branch. A source that is
+    the proposal's own pull ref (an AGit proposal, one whose fork is gone:
+    Forgejo gives ``refs/pull/<n>/head``) names no branch: the target judges."""
+    own_pull = {f"refs/pull/{proposal.number}/head", f"pull/{proposal.number}/head"}
+    branches = [proposal.target_branch]
+    if proposal.source_branch not in own_pull:
+        branches.append(proposal.source_branch)
+    return any(foreign_office_branch(repo_id, b, workspace_id) for b in branches)
 
 
 async def _readable_proposal(
@@ -429,10 +442,13 @@ async def create_branch(
 ) -> BranchOut:
     await _write_repo(current_user, body, iam)
     require_own_branch(body.repo_id, body.name, body.workspace_id)
-    require_own_branch(body.repo_id, body.from_ref, body.workspace_id)
+    from_ref = await require_served_ref(service, body.repo_id, body.from_ref, body.workspace_id)
     try:
         branch = await run_in_threadpool(
-            service.create_branch, repo_id=body.repo_id, name=body.name, from_ref=body.from_ref
+            service.create_branch,
+            repo_id=body.repo_id,
+            name=body.name,
+            from_ref=from_ref or body.from_ref,
         )
     except SourceControlError as exc:
         raise _http_error(exc) from exc
@@ -457,12 +473,7 @@ async def list_proposals(
         proposals = await run_in_threadpool(service.list_proposals, repo_id=repo_id, state=state)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
-    return [
-        _to_proposal(p)
-        for p in proposals
-        if not foreign_office_branch(repo_id, p.source_branch, workspace_id)
-        and not foreign_office_branch(repo_id, p.target_branch, workspace_id)
-    ]
+    return [_to_proposal(p) for p in proposals if not _foreign_proposal(repo_id, p, workspace_id)]
 
 
 @router.post(
@@ -476,8 +487,12 @@ async def create_proposal(
     iam: IIAMService | None = Depends(get_iam),
 ) -> ProposalOut:
     await _write_repo(current_user, body, iam)
-    require_own_branch(body.repo_id, body.source_branch, body.workspace_id)
-    require_own_branch(body.repo_id, body.target_branch, body.workspace_id)
+    source_branch = await require_served_ref(
+        service, body.repo_id, body.source_branch, body.workspace_id
+    )
+    target_branch = await require_served_ref(
+        service, body.repo_id, body.target_branch, body.workspace_id
+    )
     await _as_forge_user(service, current_user, body, iam)
     try:
         proposal = await run_in_threadpool(
@@ -485,8 +500,8 @@ async def create_proposal(
             repo_id=body.repo_id,
             title=body.title,
             body=body.body,
-            source_branch=body.source_branch,
-            target_branch=body.target_branch,
+            source_branch=source_branch or body.source_branch,
+            target_branch=target_branch or body.target_branch,
         )
     except SourceControlError as exc:
         raise _forge_refusal(exc, body.repo_id) from exc

@@ -47,7 +47,6 @@ from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService
 from naas_abi_core.services.iam.names import NONE, PLATFORM, encode_id, encode_segment
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
-from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import Repo
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -159,66 +158,64 @@ def is_pull_ref(ref: str | None) -> bool:
     return bool(ref) and bool(_PULL_REF.match(ref or ""))
 
 
-# The ref namespaces git and Forgejo keep besides branches and tags. A short
-# name resolves into them too (``pull/3/head`` is ``refs/pull/3/head``).
-_REF_NAMESPACES = frozenset(
-    {
-        "pull",
-        "notes",
-        "stash",
-        "for",
-        "for-review",
-        "keep-around",
-        "replace",
-        "original",
-        "bisect",
-        "prefetch",
-        "merge-requests",
-        "changes",
-        "agit",
-    }
-)
+class RefNotServed(LookupError):
+    """A request's ref the code section does not serve on the shared repository."""
 
 
-def _branch_name(ref: str) -> str | None:
-    """The branch or tag a ref names, as git resolves a short or a full name
-    (``refs/heads/x``, ``heads/x``, ``refs/tags/x``, ``refs/remotes/<r>/x`` and
-    ``remotes/<r>/x`` are ``x``); None for a ref of another namespace (a pull
-    request's ``refs/pull/<n>/head``, ``pull/<n>``, notes, ...)."""
-    full = ref.startswith("refs/")
-    name = ref.removeprefix("refs/")
-    first, _, rest = name.partition("/")
-    if first in ("heads", "tags") and rest:
-        return rest
-    if first == "remotes" and "/" in rest:
-        return rest.split("/", 1)[1]
-    if full or first in _REF_NAMESPACES:
+# A commit id in full: a short one is guessed (one in a few thousand 7-digit
+# prefixes names a commit of a large repository).
+_FULL_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def foreign_office_branch(repo_id: str, name: str | None, workspace_id: str) -> bool:
+    """Whether the branch ``name`` (one the forge gave: a listed branch, a
+    proposal's source or target, a run's branch) is an office branch of the
+    shared repository that is not ``workspace_id``'s: another workspace's, or
+    one of before workspaces, with no workspace in its name."""
+    if not name or not is_shared_repo(repo_id):
+        return False
+    parts = name.split("/")
+    return parts[0] in OFFICE_BRANCH_PREFIXES and (
+        len(parts) < 3 or parts[1] != workspace_segment(workspace_id)
+    )
+
+
+def _requested_branch(ref: str) -> str | None:
+    """The branch a request's ref names: ``refs/heads/<x>``, ``heads/<x>`` or a
+    short name ``<x>``. None for any other ref (``refs/...``: tags, remotes,
+    pull requests, notes)."""
+    for prefix in ("refs/heads/", "heads/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix) :] or None
+    if ref.startswith("refs/"):
         return None
     return ref
 
 
-def foreign_office_branch(repo_id: str, ref: str | None, workspace_id: str) -> bool:
-    """Whether ``ref`` may not be served in ``workspace_id`` from the shared
-    repository: an office branch of another workspace (or one of before
-    workspaces, with no workspace in its name), by its short or its full name,
-    or any ref that is not a branch, a tag or a commit id (a pull request's
-    ``refs/pull/<n>/head`` holds the commits of the branch it came from, and
-    its number is easy to guess). An allow-list: the code section serves
-    nothing else of the shared repository."""
+def served_ref(
+    sc: SourceControlService, repo_id: str, ref: str | None, workspace_id: str
+) -> str | None:
+    """The ref to read ``repo_id`` at, for a request's ``ref`` in
+    ``workspace_id``; ``RefNotServed`` when the code section does not serve it.
+
+    On the shared repository it is an allow-list: a full commit id, or a branch
+    that exists by that exact name (``refs/heads/<x>``, ``heads/<x>`` or
+    ``<x>``) and is not another workspace's office branch, passed on by its
+    name. Everything else is refused: a pull request's ``refs/pull/<n>/head``
+    (it holds the commits of the branch it came from), any other namespace, a
+    pseudo-ref (``ORIG_HEAD``), a tag, a short commit id, a name in another
+    case or that does not exist. Another repository is the workspace's own:
+    its refs go on unchanged. ``None`` is the default branch."""
     if not ref or not is_shared_repo(repo_id):
-        return False
-    if commit_ok(ref):
-        return False
-    branch = _branch_name(ref)
-    if branch is None:
-        return True
-    for name in {ref, branch}:
-        parts = name.split("/")
-        if parts[0] in OFFICE_BRANCH_PREFIXES and (
-            len(parts) < 3 or parts[1] != workspace_segment(workspace_id)
-        ):
-            return True
-    return False
+        return ref
+    if _FULL_COMMIT.fullmatch(ref):
+        return ref
+    branch = _requested_branch(ref)
+    if branch is None or foreign_office_branch(repo_id, branch, workspace_id):
+        raise RefNotServed(ref)
+    if branch not in {b.name for b in sc.list_branches(repo_id=repo_id)}:
+        raise RefNotServed(ref)
+    return branch
 
 
 def clone_url(sc: SourceControlService, repo_id: str) -> str:
