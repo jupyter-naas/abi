@@ -12,7 +12,11 @@ gateway, its images by digest), the network to api.anthropic.com, and:
   (read from the environment only: never printed, never written to a file);
 - ``AGENT_LOGIN_SESSION_LIVE_PREFIX``: the name prefix of what it makes
   (default ``login-live-``); ``AGENT_LOGIN_SESSION_LIVE_MODEL``: the model
-  (default ``claude-haiku-4-5``).
+  (default ``claude-haiku-4-5``);
+- ``AGENT_LOGIN_SESSION_LIVE_USAGE``: ``vendor`` (default) checks the token
+  with the vendor's usage read when Alice adds it; ``static`` does not (the
+  usage read answers HTTP 429 when it was called often). The session, the
+  grant, Claude Code's answer and the token search are the same.
 
 It prints booleans, counts and short texts only. Its asserts compare
 booleans: pytest prints both sides of a failed comparison.
@@ -44,6 +48,7 @@ pytestmark = pytest.mark.skipif(
 
 PREFIX = os.environ.get("AGENT_LOGIN_SESSION_LIVE_PREFIX", "login-live-")
 MODEL = os.environ.get("AGENT_LOGIN_SESSION_LIVE_MODEL", "claude-haiku-4-5")
+USAGE = os.environ.get("AGENT_LOGIN_SESSION_LIVE_USAGE", "vendor")
 LOGIN_PROVIDER = "abi-claude-code-subscription"
 LOGIN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 PLACEHOLDER = "openshell:resolve:env:"
@@ -141,6 +146,7 @@ def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
     )
     from naas_abi_core.services.agent_session.adapters.secondary.LoginUsageReaderAdapters import (
         LoginUsageReaderAnthropicAdapter,
+        LoginUsageReaderStaticAdapter,
     )
     from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
         AgentTransportOpenShellAdapter,
@@ -234,8 +240,13 @@ def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
         ),
         login_store=LoginStoreInMemoryAdapter(),
         login_sealer=LoginSealerAesGcmAdapter(SealingKeyInMemory()),
-        login_usage=LoginUsageReaderAnthropicAdapter(),
+        login_usage=(
+            LoginUsageReaderStaticAdapter()
+            if USAGE == "static"
+            else LoginUsageReaderAnthropicAdapter()
+        ),
     )
+    _say(f"the token's usage read: {USAGE}")
     service.set_services(cast(Any, sandbox_live._Services(ce)))
     people = {}
     for name in ("alice", "bob"):
