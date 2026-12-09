@@ -147,6 +147,18 @@ def _docker(*args: str, check: bool = True) -> str:
     return result.stdout.strip()
 
 
+def _image_on_host(image: str) -> bool:
+    """By the exit code: ``docker image inspect`` prints ``[]`` for an image
+    that is not there."""
+    result = subprocess.run(  # nosec B603 B607 - docker, fixed arguments
+        ["docker", "image", "inspect", image],
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    return result.returncode == 0
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -222,7 +234,7 @@ class Gateway:
         keep its name: the end removes it. The images already there stay."""
         gateway, supervisor, runtime, _default = self.images()
         for image in (gateway, supervisor, runtime, agent_image):
-            if _docker("image", "inspect", image, check=False):
+            if _image_on_host(image):
                 continue
             free = shutil.disk_usage("/").free
             _say(f"pull {image.split('@')[0]} ({free // 2**30} GiB free on /)")
@@ -357,11 +369,7 @@ app_armor_profile = "Unconfined"
             + _docker(
                 "volume", "ls", "-q", "--filter", self.namespace_filter(), check=False
             ).split(),
-            "images": [
-                image
-                for image in self.pulled
-                if _docker("image", "inspect", image, check=False)
-            ],
+            "images": [image for image in self.pulled if _image_on_host(image)],
             "folder": [str(self.folder)] if self.folder.exists() else [],
         }
 
