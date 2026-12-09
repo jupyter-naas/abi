@@ -164,7 +164,7 @@ export const EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
 };
 
 const AUDIT_VISIBLE: Record<EventViewType, EventKey[]> = {
-  table: ['time', 'actor', 'service', 'operation', 'resource', 'outcome'],
+  table: ['time', 'actor', 'service', 'target', 'operation', 'resource', 'outcome'],
   list: ['time', 'actor', 'outcome'],
   graph: [],
 };

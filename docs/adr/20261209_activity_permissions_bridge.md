@@ -316,8 +316,8 @@ fail-closed guarantee, and let Access › Audit read the event log.
   bar, Table / List / Graph views, facets, inspector and Live, with no tabs and no header of
   its own (its Live goes to the Access header, beside Refresh). Its views are saved apart
   (`nexus.activity.events.views.v1.audit`) and start as an audit's table, newest first by
-  time (time, type, actor, service, operation, resource, outcome), with a list by service.
-  The former table page and its client (`IamAdminApi.audit`) are removed.
+  time (time, type, actor, service, changed service, operation, resource, outcome), with a
+  list by service. The former table page and its client (`IamAdminApi.audit`) are removed.
 - **Restricted on the server.** The page reads `/api/admin/audit/events/{types,summary,recent,stream}`,
   the Activity routes with a scope (`event_log/scope.py`, `EventScope`): every read is
   AND-ed with `$type IN audit_types()` (a type or filter the browser asks only narrows

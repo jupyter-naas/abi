@@ -128,7 +128,7 @@ describe('the Access › Audit database (#1875)', () => {
     expect([table.name, table.type, table.visible, table.sort]).toEqual([
       'Changes',
       'table',
-      ['time', 'actor', 'service', 'operation', 'resource', 'outcome'],
+      ['time', 'actor', 'service', 'target', 'operation', 'resource', 'outcome'],
       { property: 'time', direction: 'desc' },
     ]);
     expect(rest.map((v) => [v.name, v.type, v.groupBy])).toEqual([

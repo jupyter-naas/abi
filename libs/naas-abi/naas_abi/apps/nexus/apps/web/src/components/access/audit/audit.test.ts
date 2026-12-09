@@ -129,11 +129,11 @@ describe('Access › Audit', () => {
     expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ q: '' });
   });
 
-  it("starts on an audit's table, newest first: time, type, actor, service, operation, resource, outcome", async () => {
+  it("starts on an audit's table, newest first: time, type, actor, service, changed service, operation, resource, outcome", async () => {
     await open(activityApi());
 
     expect(document.querySelector('[data-events]')?.textContent).toContain('Changes');
-    expect(headers().filter(Boolean)).toEqual(['Type', 'Time', 'Actor', 'Service', 'Operation', 'Resource', 'Outcome']);
+    expect(headers().filter(Boolean)).toEqual(['Type', 'Time', 'Actor', 'Service', 'Changed service', 'Operation', 'Resource', 'Outcome']);
     const shown = rows();
     expect(shown[0]).toContain('Other change');
     expect(shown[0]).toContain('put_set');
