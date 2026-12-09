@@ -24,6 +24,7 @@ const READ: PolicyRead = {
     blocked: [{ host: '*.blocked.example', port: null }],
     may_allow: [],
     access_requests: true,
+    direct_on_machines: false,
     version: 2,
     updated_by: null,
     updated_at: null,
@@ -78,9 +79,43 @@ describe('Organization › Sandbox policy', () => {
       ],
       may_allow: [{ host: '*.example.com', port: null }],
       access_requests: true,
+      direct_on_machines: false,
       if_version: 2,
     });
     expect((field(mounted, 'sandbox-policy-save') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('turns direct mode on enrolled machines on and off, off by default', async () => {
+    const api = fakeApi();
+    mounted = await mount(OrgSandboxPolicy, { orgId: 'o1', api });
+    await mounted.flush();
+    const box = () => field(mounted!, 'sandbox-policy-direct-mode') as HTMLInputElement;
+    expect(box().checked).toBe(false);
+    expect(mounted.host.textContent).not.toContain('this policy does not apply');
+    await mounted.click(box());
+    expect(box().checked).toBe(true);
+    // What it gives the agent, before the save.
+    expect(mounted.host.textContent).toContain("the agent has the user's files and logins on that machine");
+    await mounted.click(field(mounted, 'sandbox-policy-save'));
+    await mounted.flush();
+    expect(api.saveOrganization).toHaveBeenLastCalledWith('o1', expect.objectContaining({ direct_on_machines: true, if_version: 2 }));
+    expect(box().checked).toBe(true);
+    // And off again.
+    await mounted.click(box());
+    await mounted.click(field(mounted, 'sandbox-policy-save'));
+    await mounted.flush();
+    expect(api.saveOrganization).toHaveBeenLastCalledWith('o1', expect.objectContaining({ direct_on_machines: false }));
+  });
+
+  it('shows the switch read only to someone who may not change it', async () => {
+    const api = fakeApi({
+      organization: vi.fn(async () => ({ policy: { ...READ.policy, direct_on_machines: true }, rights: { update: false, approve: false } })),
+    });
+    mounted = await mount(OrgSandboxPolicy, { orgId: 'o1', api });
+    await mounted.flush();
+    const box = field(mounted, 'sandbox-policy-direct-mode') as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(box.disabled).toBe(true);
   });
 
   it('shows the message of a refused save', async () => {

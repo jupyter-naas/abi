@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
 import re
 import secrets
@@ -44,7 +45,8 @@ SANDBOX_PROCESS_ENVIRONMENT: Mapping[str, str] = {
 _DIGEST_REF = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 #: A label value as OpenShell takes it.
 LABEL_VALUE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?")
-_HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
+# A host name, or ``*.`` and a domain (one label under it, as OpenShell matches it).
+_HOST = re.compile(r"(?:\*\.)?[A-Za-z0-9.-]{1,253}")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 
 # Every process runs under this wrapper, in the same exec: a process of one
@@ -215,6 +217,7 @@ def egress_rules(
                 protocol=str(item.get("protocol") or "rest"),
                 access=str(item.get("access") or "read-write"),
                 name=str(item.get("name") or ""),
+                allowed_ips=tuple(str(a) for a in item.get("allowed_ips") or ()),
             )
         )
         if not _HOST.fullmatch(rule.host) or not 0 < rule.port < 65536:
@@ -229,6 +232,13 @@ def egress_rules(
             "full",
         ):
             raise ValueError(f"Egress rule {rule.host}: bad protocol or access")
+        for address in rule.allowed_ips:
+            try:
+                ipaddress.ip_network(address)
+            except ValueError:
+                raise ValueError(
+                    f"Egress rule {rule.host}: bad address range {address[:64]!r}"
+                ) from None
         rules.append(rule)
     return rules
 

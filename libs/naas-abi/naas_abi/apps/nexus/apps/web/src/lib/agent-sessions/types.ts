@@ -107,6 +107,11 @@ export interface StartInput {
   prompt?: string;
   repository?: string;
   branch?: string;
+  /** Run on this enrolled machine of the caller (none: on ABI, in a sandbox there). */
+  machine_id?: string;
+  /** Ask to run directly as the caller on that machine (it runs in its sandbox unless the
+   *  organization and the machine's node allow it too). */
+  direct?: boolean;
 }
 
 /** A permission takes `option_id`; a question takes `action` (and `content` on accept). */

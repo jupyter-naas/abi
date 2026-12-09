@@ -899,6 +899,13 @@ class AgentSessions(ABC):
         ``usable`` and ``model_offered``."""
 
     @abstractmethod
+    def direct_mode(self, *, workspace_id: str) -> bool:
+        """Whether the organisation of the workspace allows direct mode on
+        its people's enrolled machines (its sandbox policy's
+        ``direct_on_machines``): what a start form shows. A start checks it
+        again, with the machine's node and the start's ``direct``."""
+
+    @abstractmethod
     def get_profile(
         self, profile_id: str, *, workspace_id: str, stored: bool = False
     ) -> ProfileView:

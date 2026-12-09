@@ -192,6 +192,15 @@
   color: var(--muted-foreground-hex);
 }
 
+/* Where a session on an enrolled machine runs (a direct or a refused run: amber, as a warning). */
+.agent-session-placement {
+  font-size: var(--font-size-xs);
+}
+
+.agent-session-placement:not([data-direct]):not([data-refused]) {
+  color: var(--muted-foreground-hex);
+}
+
 .agent-session-header-actions {
   display: flex;
   flex-wrap: wrap;

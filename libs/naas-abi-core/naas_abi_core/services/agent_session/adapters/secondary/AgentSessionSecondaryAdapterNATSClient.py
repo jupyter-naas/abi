@@ -480,6 +480,11 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         )
         return [pb_to_view(v) for v in response.items]
 
+    def direct_mode(self, *, workspace_id: str) -> bool:
+        request = pb.DirectModeRequest(workspace_id=workspace_id)
+        response = self._rpc.call("direct_mode", request, pb.DirectModeResponse, None)
+        return bool(response.organisation_allows)
+
     def get_profile(
         self, profile_id: str, *, workspace_id: str, stored: bool = False
     ) -> ProfileView:

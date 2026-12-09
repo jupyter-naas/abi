@@ -361,6 +361,32 @@ def test_sandbox_policy_calls_send_the_document_and_read_the_answers():
     assert effective.inactive[0].reason == "blocked"
 
 
+def test_the_direct_mode_switch_is_read_and_saved():
+    client = AsyncMock()
+    container = "abi:nexus:organization/org-1"
+    client.direct_mode.return_value = pb.DirectModeResponse(organisation_allows=True)
+    client.get_sandbox_policy.return_value = pb.GetSandboxPolicyResponse(
+        policy=pb.SandboxPolicyDocument(container=container, direct_on_machines=True)
+    )
+    client.update_sandbox_policy.return_value = pb.UpdateSandboxPolicyResponse(
+        policy=pb.SandboxPolicyDocument(container=container)
+    )
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        allows = await sessions.direct_mode(workspace_id="ws-1")
+        got = await sessions.get_sandbox_policy()
+        await sessions.update_sandbox_policy({"direct_on_machines": True})
+        return allows, got
+
+    allows, got = asyncio.run(drive())
+    assert allows is True
+    assert client.direct_mode.call_args.args[0].workspace_id == "ws-1"
+    assert got.direct_on_machines is True
+    sent = client.update_sandbox_policy.call_args.args[0]
+    assert sent.policy.direct_on_machines is True
+
+
 def test_access_request_calls_send_the_answer_and_read_the_records():
     client = AsyncMock()
     record = pb.AccessRequestRecord(

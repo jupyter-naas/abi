@@ -17,6 +17,7 @@ import type {
   StartInput,
 } from './types';
 import type { AccessAnswerInput, AccessRequestRecord, SessionAccessRights } from './sandbox-policy';
+import type { Machine, MachinePage } from '@/lib/machines';
 
 export const AGENT_SESSIONS_API = '/api/agent-sessions';
 
@@ -169,6 +170,23 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
       ),
     profiles: (workspaceId: string, signal?: AbortSignal) =>
       call<{ items: AgentProfile[] }>(`${AGENT_SESSIONS_API}/profiles${query({ workspace_id: workspaceId })}`, { signal }),
+    /** Whether the workspace's organization allows direct mode on enrolled machines. */
+    directMode: (workspaceId: string, signal?: AbortSignal) =>
+      call<{ organisation_allows: boolean }>(`${AGENT_SESSIONS_API}/direct-mode${query({ workspace_id: workspaceId })}`, { signal }),
+    /** The caller's enrolled machines (`GET /api/machines`, every page). */
+    machines: async (signal?: AbortSignal): Promise<Machine[]> => {
+      const items: Machine[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: MachinePage = await call<MachinePage>(`/api/machines${query({ limit: 200, cursor })}`, { signal });
+        items.push(...page.items);
+        cursor = page.cursor;
+      } while (cursor);
+      return items;
+    },
+    /** One of the caller's machines (`GET /api/machines/{id}`): its name, for the session page. */
+    machine: (machineId: string, signal?: AbortSignal) =>
+      call<Machine>(`/api/machines/${encodeURIComponent(machineId)}`, { signal }),
     repos: (workspaceId: string, signal?: AbortSignal) =>
       call<RepoItem[]>(`/api/coding-environments/repos${query({ workspace_id: workspaceId })}`, { signal }),
     branches: (workspaceId: string, repoId: string, signal?: AbortSignal) =>

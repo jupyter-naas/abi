@@ -48,6 +48,7 @@ def document_to_data(document: SandboxPolicyDocument) -> dict[str, Any]:
         "blocked": [_pattern_to_data(p) for p in document.blocked],
         "may_allow": [_pattern_to_data(p) for p in document.may_allow],
         "access_requests": document.access_requests,
+        "direct_on_machines": document.direct_on_machines,
         "updated_by": document.updated_by,
         "updated_at": _utc(document.updated_at),
     }
@@ -71,6 +72,8 @@ def document_from_data(data: dict[str, Any], version: int) -> SandboxPolicyDocum
         blocked=tuple(_pattern_from_data(p) for p in data.get("blocked") or ()),
         may_allow=tuple(_pattern_from_data(p) for p in data.get("may_allow") or ()),
         access_requests=bool(data.get("access_requests", True)),
+        # A document stored before the switch existed: off.
+        direct_on_machines=bool(data.get("direct_on_machines", False)),
         version=version,
         updated_by=str(data.get("updated_by") or ""),
         updated_at=_utc(data.get("updated_at")),

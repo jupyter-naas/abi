@@ -6,8 +6,10 @@ workspace and a project. Each of these containers holds at most one
 
 * the organisation's is the **floor**: ``blocked`` hosts, ``may_allow`` (the
   boundary: when it is not empty, every host allowed below the organisation
-  must be inside it), ``allowed`` hosts and ``access_requests`` (whether a
-  sandbox may ask for more; on by default);
+  must be inside it), ``allowed`` hosts, ``access_requests`` (whether a
+  sandbox may ask for more; on by default) and ``direct_on_machines``
+  (whether an agent may run directly as its user, with no sandbox, on the
+  user's own enrolled machine; off by default);
 * a workspace's and a project's hold ``allowed`` and ``blocked`` hosts.
 
 A block at any level wins. ABI composes the documents of a sandbox's
@@ -302,14 +304,18 @@ class HostPattern:
 @dataclass(frozen=True)
 class SandboxPolicyDocument:
     """The sandbox policy of one container. ``version``: the store's
-    compare-and-set version (0: never stored). ``may_allow`` and
-    ``access_requests`` are the organisation's only."""
+    compare-and-set version (0: never stored). ``may_allow``,
+    ``access_requests`` and ``direct_on_machines`` are the organisation's
+    only."""
 
     container: str
     allowed: tuple[AllowedHost, ...] = ()
     blocked: tuple[HostPattern, ...] = ()
     may_allow: tuple[HostPattern, ...] = ()
     access_requests: bool = True
+    # The organisation's switch "run directly as the user" on its people's
+    # enrolled machines (off: every agent on a machine runs in its sandbox).
+    direct_on_machines: bool = False
     version: int = 0
     updated_by: str = ""
     updated_at: datetime | None = None
@@ -510,9 +516,14 @@ def check_document(
     before is kept, inactive."""
     container = canonical_container(document.container)
     level = placement_of(container).level
-    if level != ORGANIZATION and (document.may_allow or not document.access_requests):
+    if level != ORGANIZATION and (
+        document.may_allow
+        or not document.access_requests
+        or document.direct_on_machines
+    ):
         raise InvalidContentError(
-            "Only the organization's sandbox policy sets may_allow and access_requests"
+            "Only the organization's sandbox policy sets may_allow, "
+            "access_requests and direct_on_machines"
         )
     for name in ("allowed", "blocked", "may_allow"):
         if len(getattr(document, name)) > MAX_ENTRIES:
@@ -565,6 +576,7 @@ def check_document(
         blocked=blocked,
         may_allow=may_allow,
         access_requests=bool(document.access_requests),
+        direct_on_machines=bool(document.direct_on_machines),
     )
 
 

@@ -24,6 +24,7 @@ OPERATIONS = {
         "create_profile",
         "update_profile",
         "delete_profile",
+        "direct_mode",
         "take_over",
         "give_back",
         "attach_terminal",

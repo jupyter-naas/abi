@@ -55,6 +55,8 @@ OPERATIONS = (
     "create_profile",
     "update_profile",
     "delete_profile",
+    # Direct mode on enrolled machines (the organisation's switch).
+    "direct_mode",
     # Terminal takeover.
     "take_over",
     "give_back",

@@ -1,24 +1,28 @@
 'use client';
 
 /**
- * Start an agent session: a profile (the ones the person may use here), an optional
- * repository and branch to clone into the session's sandbox, an optional title and the
- * first prompt. Start opens the session page at once: it shows `starting` until the agent
- * is ready.
+ * Start an agent session: a profile (the ones the person may use here), where it runs
+ * ("Run on": ABI, or one of the person's online enrolled machines, and there "directly as
+ * you" when the organization and the machine's node allow it), an optional repository and
+ * branch to clone into the session's sandbox on ABI, an optional title and the first prompt.
+ * Start opens the session page at once: it shows `starting` until the agent is ready.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import { ON_ABI, directOffered, directUnavailableReason, runOnChoices } from '@/lib/agent-sessions/run-on';
 import type { AgentProfile, AgentSession, BranchItem, RepoItem } from '@/lib/agent-sessions/types';
+import type { Machine } from '@/lib/machines';
 import './agent-session.css';
 
 /** The fields the form shows: a 422 for another field shows above the form. */
-const FORM_FIELDS = new Set(['profile_id', 'repository', 'branch', 'title', 'prompt']);
+const FORM_FIELDS = new Set(['profile_id', 'machine_id', 'direct', 'repository', 'branch', 'title', 'prompt']);
 
 export function StartSessionForm({
   workspaceId,
@@ -29,12 +33,17 @@ export function StartSessionForm({
   api: AgentSessionsApi;
   onStarted: (session: AgentSession) => void;
 }) {
-  const ids = { profile: useId(), repo: useId(), branch: useId(), title: useId(), prompt: useId() };
+  const ids = { profile: useId(), runOn: useId(), repo: useId(), branch: useId(), title: useId(), prompt: useId() };
   const [profiles, setProfiles] = useState<AgentProfile[] | null>(null);
   const [profilesError, setProfilesError] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepoItem[]>([]);
   const [branches, setBranches] = useState<BranchItem[] | null>(null);
   const [profileId, setProfileId] = useState('');
+  // The person's machines (none when the platform offers none), and the organization's switch.
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const [orgAllowsDirect, setOrgAllowsDirect] = useState(false);
+  const [machineId, setMachineId] = useState(ON_ABI);
+  const [direct, setDirect] = useState(false);
   const [repoId, setRepoId] = useState('');
   const [branch, setBranch] = useState('');
   const [title, setTitle] = useState('');
@@ -55,6 +64,20 @@ export function StartSessionForm({
       (err: unknown) => {
         if (!controller.signal.aborted) setProfilesError(err instanceof Error ? err.message : 'The profiles could not be read');
       },
+    );
+    // No machines offered (a 404), or none enrolled: "Run on" is not shown.
+    api.machines(controller.signal).then(
+      (items) => {
+        if (!controller.signal.aborted) setMachines(items);
+      },
+      () => undefined,
+    );
+    // Cannot be read: not offered (the start checks it again anyway).
+    api.directMode(workspaceId, controller.signal).then(
+      (answer) => {
+        if (!controller.signal.aborted) setOrgAllowsDirect(answer.organisation_allows === true);
+      },
+      () => undefined,
     );
     // No forge here, or none the person may read: no repository to pick.
     api.repos(workspaceId, controller.signal).then(
@@ -88,6 +111,16 @@ export function StartSessionForm({
 
   const usableProfiles = useMemo(() => (profiles ?? []).filter((p) => p.usable), [profiles]);
   const selected = usableProfiles.find((p) => p.id === profileId);
+  const runOn = useMemo(() => runOnChoices(machines), [machines]);
+  const machine = machines.find((m) => m.id === machineId);
+  const canDirect = directOffered(machine, orgAllowsDirect);
+  const directReason = directUnavailableReason(machine, orgAllowsDirect);
+  const pickRunOn = (value: string) => {
+    setMachineId(value);
+    setDirect(false);
+    // A repository is cloned into a sandbox of ABI only.
+    if (value !== ON_ABI) setRepoId('');
+  };
 
   const start = async () => {
     if (!profileId || starting) return;
@@ -102,6 +135,8 @@ export function StartSessionForm({
         prompt: prompt.trim() || undefined,
         repository: repoId || undefined,
         branch: repoId && branch ? branch : undefined,
+        machine_id: machineId || undefined,
+        direct: machineId && canDirect && direct ? true : undefined,
       });
       onStarted(session);
     } catch (err) {
@@ -144,7 +179,31 @@ export function StartSessionForm({
           ))}
         </Select>
       </Field>
-      {repos.length > 0 && (
+      {runOn.length > 1 && (
+        <Field
+          label="Run on"
+          htmlFor={ids.runOn}
+          error={errorOf('machine_id') ?? errorOf('direct')}
+          hint={machine ? directReason ?? 'In a sandbox on your machine, unless you choose to run directly as you.' : undefined}
+        >
+          <Select id={ids.runOn} value={machineId} onChange={(e) => pickRunOn(e.target.value)} data-testid="agent-session-run-on">
+            {runOn.map((choice) => (
+              <option key={choice.value || 'abi'} value={choice.value} disabled={choice.disabled}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      {canDirect && (
+        <Checkbox
+          checked={direct}
+          onCheckedChange={setDirect}
+          label="Run directly as you on this machine, with no sandbox: the agent has your files and logins there."
+          data-testid="agent-session-direct"
+        />
+      )}
+      {repos.length > 0 && machineId === ON_ABI && (
         <div className="agent-session-start-row">
           <Field label="Repository (optional)" htmlFor={ids.repo} error={errorOf('repository')} hint="Cloned into the session's sandbox">
             <Select id={ids.repo} value={repoId} onChange={(e) => setRepoId(e.target.value)}>

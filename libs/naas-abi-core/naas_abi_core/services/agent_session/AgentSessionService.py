@@ -573,11 +573,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
             new_id=lambda: self.ids.new("machine"),
         )
         if direct_switch is None:
-            from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-                DirectModeSwitchStaticAdapter,
+            # The organisation's switch, in its sandbox policy (off by default).
+            from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+                DirectModeSwitchSandboxPolicyAdapter,
             )
 
-            direct_switch = DirectModeSwitchStaticAdapter(allowed=False)
+            direct_switch = DirectModeSwitchSandboxPolicyAdapter(self.policy_ops)
         self.direct_switch = direct_switch
         self.machines.on_heartbeat = self._check_node_sessions
         on_machines = self.machine_transport
@@ -585,6 +586,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
             on_machines.bind_machines(
                 lambda machine_id: self.machines.store.get_machine(machine_id),
                 self.machines.heard_from,
+            )
+            # The composed sandbox policy of the session's organisation,
+            # workspace and project, unless the transport was given its own.
+            from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+                MachineNetworkPolicySandboxPolicyAdapter,
+            )
+
+            on_machines.bind_network_policy(
+                MachineNetworkPolicySandboxPolicyAdapter(self.policy_ops)
             )
         # machine id -> (the open sessions its node named, when they were checked)
         self._node_checks: dict[str, tuple[frozenset[str], float]] = {}
@@ -1467,6 +1477,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """The built-in and workspace profiles the caller may list (``ListProfiles``),
         each with ``usable`` (``UseProfile``) and ``model_offered``."""
         return self.profile_ops.list(workspace_id)
+
+    def direct_mode(self, *, workspace_id: str) -> bool:
+        """Whether the organisation of the workspace of the call's container
+        allows direct mode on enrolled machines (``DirectModeSwitch``). The
+        caller may use agent sessions there (as a start: ``UseFeature``); the
+        subject is ``ListMachines``'s, which every user holds."""
+        workspace, container = self.profile_ops.scope(workspace_id)
+        self._require_use(container)
+        return self.direct_switch.allows_direct(
+            workspace_id=workspace or "", container=container
+        )
 
     def get_profile(
         self, profile_id: str, *, workspace_id: str, stored: bool = False

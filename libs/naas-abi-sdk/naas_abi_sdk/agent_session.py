@@ -135,6 +135,11 @@ class AgentSessionClient:
             "abi.svc.agent_session.v1.delete_profile", request, pb.DeleteProfileResponse
         )
 
+    async def direct_mode(self, request: pb.DirectModeRequest) -> pb.DirectModeResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.direct_mode", request, pb.DirectModeResponse
+        )
+
     async def take_over(self, request: pb.TakeOverRequest) -> pb.TakeOverResponse:
         return await self._transport.call(
             "abi.svc.agent_session.v1.take_over", request, pb.TakeOverResponse

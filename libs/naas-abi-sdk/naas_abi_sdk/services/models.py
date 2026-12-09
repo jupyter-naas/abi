@@ -443,6 +443,7 @@ class SandboxPolicyDocument:
     version: int = 0
     updated_by: str | None = None
     updated_at: datetime | None = None
+    direct_on_machines: bool = False
 
 
 @dataclass

@@ -22,7 +22,12 @@ recorded in the activity log once for each sandbox and policy hash (a
 compose failure: once for each sandbox and error type), as
 ``sandbox_policy.write_failed`` by the engine. The reconcile run forgets the
 failures of the sandboxes that are gone. Each save is recorded as
-``sandbox_policy.updated``, by the person who saved it.
+``sandbox_policy.updated``, by the person who saved it; a save that turns the
+organisation's ``direct_on_machines`` on or off says so in its summary.
+
+For enrolled machines (no writer reaches their sandboxes): ``direct_on_machines``
+reads the organisation's switch, and ``machine_policy`` composes the policy
+of a sandbox on a machine, with the blocked patterns of every level.
 """
 
 from __future__ import annotations
@@ -102,7 +107,8 @@ def change_summary(
     before: SandboxPolicyDocument | None, after: SandboxPolicyDocument
 ) -> dict[str, Any]:
     """What a save changed: for each list, the entries added and removed (a
-    changed entry is removed and added); ``access_requests`` when it changed."""
+    changed entry is removed and added); ``access_requests`` and
+    ``direct_on_machines`` when they changed."""
     summary: dict[str, Any] = {}
     for name in ("allowed", "blocked", "may_allow"):
         old = list(getattr(before, name)) if before is not None else []
@@ -117,6 +123,9 @@ def change_summary(
     was = before.access_requests if before is not None else True
     if was != after.access_requests:
         summary["access_requests"] = {"from": was, "to": after.access_requests}
+    direct = before.direct_on_machines if before is not None else False
+    if direct != after.direct_on_machines:
+        summary["direct_on_machines"] = {"from": direct, "to": after.direct_on_machines}
     return summary
 
 
@@ -513,6 +522,33 @@ class SandboxPolicyService:
                 f"agent_session: {forgotten} policy write failures of gone "
                 "sandboxes forgotten"
             )
+
+    # -- enrolled machines ----------------------------------------------------------
+
+    def direct_on_machines(self, placement: Placement) -> bool:
+        """Whether the organisation of ``placement`` allows direct mode on its
+        people's enrolled machines: its stored document's switch. No
+        organisation, or no document: off."""
+        container = placement.organization_container()
+        if container is None:
+            return False
+        document = self.store.get(container)
+        return document is not None and document.direct_on_machines
+
+    def machine_policy(
+        self, placement: Placement
+    ) -> tuple[ComposedSandboxPolicy, tuple[HostPattern, ...]]:
+        """The composed policy of a sandbox at ``placement`` on an enrolled
+        machine (no grant: access requests do not reach a machine), and the
+        blocked patterns of the platform and of every level."""
+        documents = self._documents(placement)
+        blocked = [*self.writer.base().blocked]
+        for document in documents:
+            blocked.extend(document.blocked)
+        return (
+            compose(self.writer.base(), documents),
+            tuple(dict.fromkeys(blocked)),
+        )
 
     # -- the sandbox backend's questions (SandboxPolicySource) ---------------------
 

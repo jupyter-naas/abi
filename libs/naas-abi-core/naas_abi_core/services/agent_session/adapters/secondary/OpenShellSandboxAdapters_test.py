@@ -978,3 +978,58 @@ def test_a_stream_that_breaks_at_the_end_of_stdin_is_a_write_error_by_its_type(f
     message = str(refused.value)
     assert "ConnectionError" in message and "10.0.0.7" not in message
     assert service.calls[-1]["process"].killed
+
+
+# -- no secret to an enrolled machine ---------------------------------------------------
+
+
+class _GrantRecorder:
+    """``coding_environment`` that records every credential call."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        def record(*args: Any, **kwargs: Any) -> Any:
+            self.calls.append(name)
+            return []
+
+        return record
+
+
+def test_no_secret_grant_and_no_key_for_a_session_on_a_machine():
+    from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+        CredentialDeliveryInMemoryAdapter,
+        CredentialDeliveryLocalAdapter,
+    )
+    from naas_abi_core.services.agent_session.AgentSessionPorts import Profile
+    from naas_abi_core.services.agent_session.ProfilePorts import SecretToMachineError
+
+    service = _GrantRecorder()
+    credentials = CredentialDeliveryOpenShellAdapter()
+    credentials.wire_services(_Services(service))
+    profile = Profile(
+        id="p",
+        command="agent",
+        secrets=(("ANTHROPIC_API_KEY", "abi-claude-code", "ORGANISATION_KEY"),),
+    )
+    # A session on a machine, even one with a sandbox id recorded on it.
+    session = _session(machine_id="m-1", environment_id="w.e")
+    for call in (
+        lambda c: c.launch(session, profile),
+        lambda c: c.mcp_headers(session, "abi_sk_session-key"),
+        lambda c: c.rotate(session, "abi_sk_session-key"),
+    ):
+        with pytest.raises(SecretToMachineError, match="enrolled machine"):
+            call(credentials)
+        for other in (
+            CredentialDeliveryInMemoryAdapter(),
+            CredentialDeliveryLocalAdapter(single_user_development=True),
+        ):
+            with pytest.raises(SecretToMachineError):
+                call(other)
+    assert service.calls == []  # no grant_secret, no grant_credential, nothing
+    # A session on ABI gets its grant.
+    hosted = _session(environment_id="w.e")
+    assert credentials.launch(hosted, profile) == {}
+    assert service.calls == ["grant_secret"]

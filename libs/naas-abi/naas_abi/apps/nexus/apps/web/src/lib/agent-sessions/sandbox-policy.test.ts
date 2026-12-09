@@ -22,6 +22,7 @@ const POLICY: SandboxPolicy = {
   blocked: [],
   may_allow: [],
   access_requests: true,
+  direct_on_machines: false,
   version: 3,
   updated_by: null,
   updated_at: null,

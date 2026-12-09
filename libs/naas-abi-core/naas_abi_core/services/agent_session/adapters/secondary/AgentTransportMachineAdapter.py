@@ -477,13 +477,9 @@ class AgentTransportMachineAdapter(AgentTransport):
         check_seconds: float = CHECK_SECONDS,
         status_seconds: float = STATUS_SECONDS,
     ) -> None:
-        if network_policy is None:
-            from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-                MachineNetworkPolicyStaticAdapter,
-            )
-
-            network_policy = MachineNetworkPolicyStaticAdapter()
-        self.network_policy = network_policy
+        # None until the service binds the organisations' policies
+        # (``bind_network_policy``); an unbound transport sends no egress.
+        self.network_policy: MachineNetworkPolicy | None = network_policy
         self.open_timeout = open_timeout
         self.call_timeout = call_timeout
         self.check_seconds = check_seconds
@@ -503,6 +499,12 @@ class AgentTransportMachineAdapter(AgentTransport):
         in a thread) and whether it is online (``MachineService.heard_from``:
         memory only, it runs on the caller's loop)."""
         self._machine, self._online = machine, online
+
+    def bind_network_policy(self, network_policy: MachineNetworkPolicy) -> None:
+        """The sandbox policies' composer (``AgentSessionService``), unless the
+        transport was made with a network policy of its own."""
+        if self.network_policy is None:
+            self.network_policy = network_policy
 
     def attach(self, nc: Any, loop: asyncio.AbstractEventLoop) -> None:
         with self._lock:
@@ -555,7 +557,7 @@ class AgentTransportMachineAdapter(AgentTransport):
                 f"Machine {machine.name or machine.id} is offline: start abi-node up on it"
             )
         policy = b""
-        if not spec.direct:
+        if not spec.direct and self.network_policy is not None:
             policy = await asyncio.to_thread(self.network_policy.for_session, spec)
         request = pb.OpenRequest(
             session_id=spec.session_id,

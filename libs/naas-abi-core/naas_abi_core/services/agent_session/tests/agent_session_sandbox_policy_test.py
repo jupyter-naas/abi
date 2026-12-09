@@ -660,3 +660,230 @@ def test_a_save_is_in_the_activity_log_by_the_admin(world):
         last["sandboxes_failed"],
         last["sandboxes_pending"],
     ) == (2, 0, 0)
+
+
+# -- enrolled machines: the organisation's switch and a machine's policy --------------------
+
+
+def test_the_direct_mode_switch_is_the_organisations_off_by_default_and_audited(world):
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.org_scope)
+    member = world.h.user("cora")
+    world.h.attach(MEMBER, member.id, scope=world.ws_1)
+    switch = world.service.direct_switch
+    with world.call(world.ws_1, member):
+        assert world.service.direct_mode(workspace_id="ws-1") is False
+    assert switch.allows_direct(workspace_id="ws-1", container=world.ws_1) is False
+    with world.call(world.org, admin):
+        assert world.service.get_sandbox_policy().direct_on_machines is False
+        saved = world.service.update_sandbox_policy(
+            floor(direct_on_machines=True), if_version=0
+        )
+        assert saved.document.direct_on_machines is True
+        assert world.service.get_sandbox_policy().direct_on_machines is True
+    # Each workspace of the organisation, and its projects.
+    assert switch.allows_direct(workspace_id="ws-1", container=world.ws_1) is True
+    assert switch.allows_direct(workspace_id="ws-2", container=world.ws_2) is True
+    assert switch.allows_direct(workspace_id="ws-1", container=world.project) is True
+    with world.call(world.ws_1, member):
+        assert world.service.direct_mode(workspace_id="ws-1") is True
+    # Another save that leaves it out turns it off again.
+    with world.call(world.org, admin):
+        world.service.update_sandbox_policy(
+            floor(blocked=(HostPattern("x.example.com"),))
+        )
+    assert switch.allows_direct(workspace_id="ws-1", container=world.ws_1) is False
+    summaries = [
+        e.attributes["summary"] for e in world.entries(admin.id, UPDATED_EVENT)
+    ]
+    assert summaries[0] == {"direct_on_machines": {"from": False, "to": True}}
+    assert summaries[1]["direct_on_machines"] == {"from": True, "to": False}
+    # A save that does not change it says nothing of it.
+    with world.call(world.org, admin):
+        world.service.update_sandbox_policy(floor())
+    last = world.entries(admin.id, UPDATED_EVENT)[-1].attributes["summary"]
+    assert "direct_on_machines" not in last
+
+
+def test_only_the_organisation_sets_direct_mode(world):
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.org_scope)
+    for container in (world.ws_1, world.project):
+        with (
+            world.call(container, admin),
+            pytest.raises(InvalidContentError, match="direct_on_machines"),
+        ):
+            world.service.update_sandbox_policy(floor(direct_on_machines=True))
+        assert world.store.get(container) is None
+
+
+def test_a_switch_that_cannot_be_read_is_off(world, monkeypatch):
+    world.store.put(SandboxPolicyDocument(container=world.org, direct_on_machines=True))
+    switch = world.service.direct_switch
+    assert switch.allows_direct(workspace_id="ws-1", container=world.ws_1) is True
+
+    def broken(container: str) -> SandboxPolicyDocument | None:
+        raise OSError("the store is away")
+
+    monkeypatch.setattr(world.store, "get", broken)
+    assert switch.allows_direct(workspace_id="ws-1", container=world.ws_1) is False
+    # A session with no organisation (a workspace at the platform), or no container.
+    monkeypatch.undo()
+    assert switch.allows_direct(workspace_id="ws-1", container=None) is False
+
+
+def test_direct_mode_needs_the_use_of_agent_sessions_in_the_workspace(world):
+    # The workspace's offer says who may use agent sessions there (Nexus checks
+    # nexus:UseFeature): a caller it refuses learns nothing.
+    stranger = world.h.user("eve")
+    world.service.offers.usable = False
+    with (
+        world.call(world.ws_1, stranger),
+        pytest.raises(PermissionDeniedError),
+    ):
+        world.service.direct_mode(workspace_id="ws-1")
+    world.service.offers.usable = True
+    member = world.h.user("cora")
+    world.h.attach(MEMBER, member.id, scope=world.ws_1)
+    # The workspace of the call's container, never another one.
+    with (
+        world.call(world.ws_1, member),
+        pytest.raises(InvalidContentError, match="workspace"),
+    ):
+        world.service.direct_mode(workspace_id="ws-2")
+
+
+def test_a_machines_network_policy_is_the_composed_one_with_public_addresses_only(
+    world,
+):
+    import json
+
+    from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+        MachineNetworkPolicySandboxPolicyAdapter,
+    )
+    from naas_abi_core.services.agent_session.AgentSessionPorts import LaunchSpec
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        PUBLIC_ADDRESSES,
+    )
+
+    policy = MachineNetworkPolicySandboxPolicyAdapter(world.service.policy_ops)
+    spec = LaunchSpec(command="agent", workspace_id="ws-1", container=world.ws_1)
+    world.store.put(
+        SandboxPolicyDocument(
+            container=world.org,
+            blocked=(
+                HostPattern("*.bad.example"),
+                HostPattern("pypi.org", port=80),  # another port: not a provider's
+                HostPattern("api.vendor.example", port=443),
+            ),
+        )
+    )
+    world.store.put(
+        SandboxPolicyDocument(
+            container=world.ws_1,
+            allowed=(
+                AllowedHost("docs.example.com", binaries=("/usr/bin/curl",)),
+                AllowedHost("*.cdn.example.com", access="read-only"),
+                AllowedHost("x.bad.example"),  # stored, blocked by the floor
+            ),
+        )
+    )
+    data = json.loads(policy.for_session(spec))
+    assert set(data) == {"allowed", "blocked", "allowed_ips"}
+    hosts = {e["host"] for e in data["allowed"]}
+    # The platform's rule and the workspace's entries; not ABI's own (the
+    # forge, the MCP route), not the blocked one.
+    assert hosts == {"pypi.org", "docs.example.com", "*.cdn.example.com"}
+    docs = next(e for e in data["allowed"] if e["host"] == "docs.example.com")
+    assert docs["binaries"] == ["/usr/bin/curl"]
+    assert docs["port"] == 443 and docs["name"].startswith("abi_ws_")
+    assert data["blocked"] == ["*.bad.example", "api.vendor.example"]
+    assert data["allowed_ips"] == list(PUBLIC_ADDRESSES)
+    assert "10.0.0.0/8" not in data["allowed_ips"]
+    # The same inputs give the same bytes.
+    assert policy.for_session(spec) == policy.for_session(spec)
+
+    # The node reads it: every rule limited to the public addresses.
+    from naas_abi_sdk.node.policy import parse_policy
+
+    parsed = parse_policy(policy.for_session(spec))
+    assert {r.host for r in parsed.rules()} == hosts
+    assert all(r.allowed_ips == PUBLIC_ADDRESSES for r in parsed.rules())
+    assert parsed.blocks("api.vendor.example")
+
+    # A project's sandbox gets the project's entries too.
+    world.store.put(
+        SandboxPolicyDocument(
+            container=world.project, allowed=(AllowedHost("p.example.com"),)
+        )
+    )
+    in_project = json.loads(
+        policy.for_session(
+            LaunchSpec(command="agent", workspace_id="ws-1", container=world.project)
+        )
+    )
+    assert "p.example.com" in {e["host"] for e in in_project["allowed"]}
+    # Another organisation's workspace gets none of these.
+    other = json.loads(
+        policy.for_session(
+            LaunchSpec(
+                command="agent",
+                workspace_id="ws-9",
+                container=world.h.register("ws-9", org_id="org-2"),
+            )
+        )
+    )
+    assert {e["host"] for e in other["allowed"]} == {"pypi.org"}
+    assert other["blocked"] == []
+
+
+def test_a_machines_network_policy_has_the_size_limit_of_the_node():
+    from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+        NODE_MAX_POLICY_BYTES,
+        NetworkPolicyTooLargeError,
+        policy_json,
+    )
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        ComposedSandboxPolicy,
+        PolicyRule,
+    )
+
+    node_policy = pytest.importorskip("naas_abi_sdk.node.policy")
+    assert NODE_MAX_POLICY_BYTES == node_policy.MAX_POLICY_BYTES
+
+    def rules(count: int) -> ComposedSandboxPolicy:
+        path = "/opt/" + "tools/" * 60 + "bin"
+        return ComposedSandboxPolicy(
+            rules=tuple(
+                PolicyRule(
+                    name=f"r{i}",
+                    host=f"h{i}.example.com",
+                    port=443,
+                    binaries=tuple(f"{path}/b{j}" for j in range(4)),
+                )
+                for i in range(count)
+            )
+        )
+
+    small = policy_json(rules(10), ())
+    assert len(small) <= NODE_MAX_POLICY_BYTES
+    node_policy.parse_policy(small)  # the node reads it
+    with pytest.raises(NetworkPolicyTooLargeError) as raised:
+        policy_json(rules(250), ())
+    assert raised.value.size > NODE_MAX_POLICY_BYTES
+    assert "262144 bytes (256 KiB)" in str(raised.value)
+
+
+def test_a_machines_network_policy_with_nothing_allowed_is_empty(tmp_path):
+    from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+        MachineNetworkPolicySandboxPolicyAdapter,
+    )
+    from naas_abi_core.services.agent_session.AgentSessionPorts import LaunchSpec
+
+    service = build(tmp_path)  # no base rule, no document
+    policy = MachineNetworkPolicySandboxPolicyAdapter(service.policy_ops)
+    assert policy.for_session(LaunchSpec(command="agent", workspace_id="ws-1")) == b""
+    with pytest.raises(InvalidContentError):
+        policy.for_session(
+            LaunchSpec(command="agent", workspace_id="ws-1", container="not a name")
+        )

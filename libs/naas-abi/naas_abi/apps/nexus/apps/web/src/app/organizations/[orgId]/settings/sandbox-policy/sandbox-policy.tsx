@@ -4,8 +4,9 @@
  * Organization › Access › Sandbox policy: the floor of the hosts that the agents'
  * sandboxes of every workspace of the organization may reach. Blocked hosts (no level
  * allows them), the boundary (when it is not empty, a workspace allows only hosts inside
- * it), hosts allowed in every sandbox, and whether an agent may ask for another host.
- * Its owners and admins change it; the page is "not offered" when the organization does
+ * it), hosts allowed in every sandbox, whether an agent may ask for another host, and
+ * whether an agent may run directly as its user on the user's own enrolled machine (direct
+ * mode: off by default; each change is in the activity log). Its owners and admins change it; the page is "not offered" when the organization does
  * not offer agent sessions (`GET` is a 404).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -177,6 +178,24 @@ export function OrgSandboxPolicy({ orgId, api }: { orgId: string; api: SandboxPo
           label="An agent may ask for a host that its sandbox denies. An approver answers. Off: the sandbox refuses at once."
           data-testid="sandbox-policy-access-requests"
         />
+      </Card>
+
+      <Card
+        title="Enrolled machines"
+        description="A person can run an agent session on their own machine (Account › Machines). The agent runs in a sandbox on that machine, with this policy."
+      >
+        <Checkbox
+          checked={draft.direct_on_machines}
+          disabled={!editable}
+          onCheckedChange={(direct_on_machines) => edit({ direct_on_machines })}
+          label="Allow direct mode: an agent may run directly as its user, with no sandbox. The machine's node must allow it too (abi-node up --allow-direct), and the person asks for it when the session starts."
+          data-testid="sandbox-policy-direct-mode"
+        />
+        {draft.direct_on_machines && (
+          <Notice tone="warning">
+            In direct mode the agent has the user's files and logins on that machine, and this policy does not apply. Each direct start is in the activity log.
+          </Notice>
+        )}
       </Card>
     </div>
   );
