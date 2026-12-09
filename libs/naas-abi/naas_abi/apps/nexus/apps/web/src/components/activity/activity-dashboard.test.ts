@@ -513,6 +513,11 @@ describe('Activity › Events › Graph', () => {
     const graph = document.querySelector('[data-events] [data-activity-graph] [data-graph]');
     expect(graph?.getAttribute('data-toolbar')).toBe('false');
     expect(graph?.getAttribute('data-slicer')).toBe('top');
+    // What it drew is said below it, centred, before the older events (#1942).
+    const view = document.querySelector('[data-events] [data-activity-graph]')!;
+    const count = view.querySelector('[data-graph-count]');
+    expect(count?.textContent).toMatch(/processes drawn/);
+    expect(graph!.compareDocumentPosition(count!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Its filters are the view's, in the URL, as any view's.
     expect(replace).not.toHaveBeenCalled();
   });
