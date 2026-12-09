@@ -1,0 +1,165 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix iam: <http://ontology.naas.ai/abi/iam/> .
+
+# The changes an administrator makes to IAM: policies, attachments, groups and
+# their members, service accounts and keys, principals, module approvals and
+# views as someone. Each is recorded synchronously before it runs (phase
+# requested) and again once it ran (succeeded or failed): when the event log
+# cannot record the request, the change is refused.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, S4 (#1866).
+
+abi:IAMChangeEventOntology a owl:Ontology ;
+  dc:title "IAM Change Event Ontology"@en ;
+  dc:description "Events recorded for the administration changes made to IAM (policies, attachments, groups, memberships, service accounts and keys, principals, module approvals, views as someone), and abi:AdminChange, what every administration change record carries."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.iam" ;
+  abi:ontologyResource "ontologies/modules/IAMChangeEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/IAMChangeEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# AdminChange: what every administration change record carries. Not recorded
+# itself: each record is of one of its subclasses (here, and the sysadmin and
+# account changes of Nexus).
+abi:AdminChange a owl:Class ;
+    rdfs:label "AdminChange"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    skos:definition "A change made by an administrator, recorded in phases: requested before it runs (no record, no change), then succeeded or failed."@en ;
+    skos:scopeNote "Abstract: every record is typed with one of its subclasses."@en .
+
+# PolicyChange: a policy created, edited or deleted, the access sections of a
+# workspace's or organization's access policy included (features, offers,
+# access levels).
+iam:PolicyChange a owl:Class ;
+    rdfs:label "PolicyChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/CreatePolicy>,
+        <http://ontology.naas.ai/abi/action/iam/DeletePolicy>,
+        <http://ontology.naas.ai/abi/action/iam/UpdatePolicy> ;
+    skos:definition "An administration change that creates, edits or deletes an IAM policy, including the features, offers and access levels of an access policy."@en .
+
+# PolicyAttachmentChange: a policy attached to, or detached from, a principal
+# at a scope.
+iam:PolicyAttachmentChange a owl:Class ;
+    rdfs:label "PolicyAttachmentChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/AttachPolicy>,
+        <http://ontology.naas.ai/abi/action/iam/DetachPolicy> ;
+    skos:definition "An administration change that attaches a policy to a principal at a scope, or detaches it."@en .
+
+# GroupChange: a group created (a capability group included), renamed or
+# deleted.
+iam:GroupChange a owl:Class ;
+    rdfs:label "GroupChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/CreateGroup>,
+        <http://ontology.naas.ai/abi/action/iam/DeleteGroup>,
+        <http://ontology.naas.ai/abi/action/iam/UpdateGroup> ;
+    skos:definition "An administration change that creates, edits or deletes an IAM group."@en .
+
+# GroupMembershipChange: who belongs to a group: a member added or removed, an
+# identity provider group mapped to it or unmapped.
+iam:GroupMembershipChange a owl:Class ;
+    rdfs:label "GroupMembershipChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/AddGroupMember>,
+        <http://ontology.naas.ai/abi/action/iam/MapIdpGroup>,
+        <http://ontology.naas.ai/abi/action/iam/RemoveGroupMember>,
+        <http://ontology.naas.ai/abi/action/iam/UnmapIdpGroup> ;
+    skos:definition "An administration change to who belongs to an IAM group: a member added or removed, an identity provider group mapped to it or unmapped."@en .
+
+# ServiceAccountChange: a service account created, a key created, rotated (a
+# new key, the old one revoked) or revoked.
+iam:ServiceAccountChange a owl:Class ;
+    rdfs:label "ServiceAccountChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/CreateKey>,
+        <http://ontology.naas.ai/abi/action/iam/CreateServiceAccount>,
+        <http://ontology.naas.ai/abi/action/iam/RevokeKey> ;
+    skos:definition "An administration change that creates a service account, or creates, rotates or revokes one of its keys."@en .
+
+# PrincipalChange: a principal suspended, resumed or deleted.
+iam:PrincipalChange a owl:Class ;
+    rdfs:label "PrincipalChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/DeletePrincipal>,
+        <http://ontology.naas.ai/abi/action/iam/ResumePrincipal>,
+        <http://ontology.naas.ai/abi/action/iam/SuspendPrincipal> ;
+    skos:definition "An administration change that suspends, resumes or deletes an IAM principal."@en .
+
+# ManifestApproval: a module's manifest approved or rejected.
+iam:ManifestApproval a owl:Class ;
+    rdfs:label "ManifestApproval"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/ApproveManifest>,
+        <http://ontology.naas.ai/abi/action/iam/RejectManifest> ;
+    skos:definition "An administration decision on the manifest a module submitted: approved or rejected."@en .
+
+# ViewAsSession: a view as someone started, stopped, or an app opened in it.
+iam:ViewAsSession a owl:Class ;
+    rdfs:label "ViewAsSession"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/iam/ViewAs> ;
+    skos:definition "A view of the platform as another person: started, stopped, or an app opened while it lasts."@en .
+
+abi:operation a owl:DatatypeProperty ;
+    rdfs:label "operation"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "The administration operation, as the page that made it names it (attach_policy, create_key, workspace-offer.files, delete, trigger...)."@en .
+
+abi:phase a owl:DatatypeProperty ;
+    rdfs:label "phase"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "requested (recorded before the change runs: no record, no change), then succeeded or failed."@en .
+
+abi:targetService a owl:DatatypeProperty ;
+    rdfs:label "target service"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "The service whose data the change is about: iam for an IAM change; for a system administration change, the kernel service (secret, object_storage...), jobs or agents."@en .
+
+abi:resourceId a owl:DatatypeProperty ;
+    rdfs:label "resource id"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "The id of what the change is about, in its service (a policy id, a group id, a key path, a module/job pair...)."@en .
+
+abi:detail a owl:DatatypeProperty ;
+    rdfs:label "detail"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "What changed, in words (a name, a scope). Never a secret."@en .
+
+abi:errorType a owl:DatatypeProperty ;
+    rdfs:label "error type"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "For a failed change, the type of the error it raised (its message is not kept: it can echo values)."@en .
+
+abi:via a owl:DatatypeProperty ;
+    rdfs:label "via"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "How the administrator called: user (a session) or api_key (their personal API key)."@en .
+
+abi:auditLogId a owl:DatatypeProperty ;
+    rdfs:label "audit log id"@en ;
+    rdfs:domain abi:AdminChange ;
+    rdfs:range xsd:string ;
+    skos:definition "For a record copied from Nexus's former audit_logs table, the id of its row there."@en .
