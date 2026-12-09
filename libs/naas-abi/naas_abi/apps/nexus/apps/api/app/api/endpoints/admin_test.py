@@ -1041,3 +1041,221 @@ def test_the_audit_live_stream_sends_only_the_administration_changes(monkeypatch
 
     frames = _live_frames(monkeypatch, log, "after_seq=0", path="/api/admin/audit/events")
     assert [e["_seq"] for f in frames if f["type"] == "events" for e in f["events"]] == [2, 4]
+
+
+# -- Activity ↔ Permissions (#1869): what each action emits, what authorized an event ------
+
+ABI = "http://ontology.naas.ai/abi/"
+KV_SET = f"{ABI}keyvalue/KeyValueSet"
+
+
+class _ActionRecords:
+    """The engine's event service as the bridge routes read it: its stored types, and the
+    stored records its filter matches, within the times asked."""
+
+    def __init__(self, rows=(), stored_types=()):
+        self.rows = list(rows)
+        self.stored_types = list(stored_types)
+        self.asked: list[dict] = []
+
+    def event_types(self):
+        return self.stored_types
+
+    def query_stored(self, **kwargs):
+        import json
+
+        from naas_abi_core.services.event.EventFilter import matches
+
+        self.asked.append(kwargs)
+        since, until = kwargs.get("since_timestamp"), kwargs.get("until_timestamp")
+        kept = [
+            row
+            for row in self.rows
+            if matches(json.loads(row.payload), kwargs["filter"], event_type=row.event_type)
+            and (since is None or row.timestamp >= since)
+            and (until is None or row.timestamp <= until)
+        ]
+        kept.sort(key=lambda row: row.seq, reverse=True)
+        return kept[: kwargs.get("limit")]
+
+
+def _stored(seq: int, event_type: str, at: str, **fields):
+    import json
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=f"{ABI}event/{seq}",
+        event_type=event_type,
+        seq=seq,
+        timestamp=at,
+        payload=json.dumps({"created_at": at, **fields}).encode(),
+    )
+
+
+def test_the_bridge_routes_are_superadmin_only() -> None:
+    client = _client(superadmin=False, auth_service=AsyncMock())
+
+    assert client.get("/api/admin/events/emits").status_code == 403
+    assert (
+        client.get("/api/admin/events/authorization", params={"trace_id": "t"}).status_code == 403
+    )
+    assert (
+        client.get("/api/admin/audit/events/authorization", params={"trace_id": "t"}).status_code
+        == 403
+    )
+
+
+def test_emits_names_each_actions_events_with_their_count_and_last_one(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    stored = [
+        SimpleNamespace(
+            event_type=KV_SET, count=5, last_seq=9, last_timestamp="2026-12-09T10:00:00+00:00"
+        )
+    ]
+    events = _ActionRecords(stored_types=stored)
+    monkeypatch.setattr(admin, "_event_service", lambda: events)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    response = client.get("/api/admin/events/emits", params={"service": ["keyvalue", "module"]})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["counted"] is True
+    assert {a["action"].split(":")[0] for a in body["actions"]} == {"keyvalue", "module"}
+    by_action = {a["action"]: a for a in body["actions"]}
+    assert KV_SET in by_action["keyvalue:Set"]["events"]
+    assert by_action["keyvalue:Get"]["events"] == []
+    assert by_action["module:UseAgent"]["resource_types"] == ["agent"]
+    types = {t["event_type"]: t for t in body["types"]}
+    assert (types[KV_SET]["count"], types[KV_SET]["last_at"]) == (5, "2026-12-09T10:00:00+00:00")
+    assert types[f"{ABI}agent/AgentInvocationCompleted"]["count"] == 0
+
+
+def test_emits_without_a_log_lists_the_actions_uncounted(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    monkeypatch.setattr(admin, "_event_service", lambda: None)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    body = client.get("/api/admin/events/emits", params={"service": "keyvalue"}).json()
+
+    assert body["counted"] is False
+    assert all(t["count"] == 0 for t in body["types"])
+    assert body["actions"]
+
+
+def test_the_authorization_of_an_event_is_its_traces_record_of_an_action_it_realizes(
+    monkeypatch,
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    at = "2026-12-09T10:00:00+00:00"
+    events = _ActionRecords(
+        [
+            _stored(1, f"{ABI}ActionPerformed", at, trace_id="t1", action_name="nexus:PutFile"),
+            _stored(
+                2,
+                f"{ABI}ActionPerformed",
+                at,
+                trace_id="t1",
+                span_id="s1",
+                action_name="keyvalue:Set",
+                policy_id="p-kv",
+                principal_id="usr_a",
+                resource_name="abi:keyvalue:key/a",
+            ),
+            # Another trace, and a record two hours before: neither is read.
+            _stored(3, f"{ABI}ActionPerformed", at, trace_id="t2", action_name="keyvalue:Set"),
+            _stored(
+                4,
+                f"{ABI}ActionPerformed",
+                "2026-12-09T08:00:00+00:00",
+                trace_id="t1",
+                action_name="keyvalue:Delete",
+            ),
+            # The event itself, not one of IAM's records.
+            _stored(5, KV_SET, at, trace_id="t1"),
+        ]
+    )
+    monkeypatch.setattr(admin, "_event_service", lambda: events)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    response = client.get(
+        "/api/admin/events/authorization",
+        params={"trace_id": "t1", "span_id": "s1", "event_type": KV_SET, "at": at},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["available"] is True
+    assert "keyvalue:Set" in body["realizes"]
+    assert [(r["action"], r["match"]) for r in body["records"]] == [
+        ("keyvalue:Set", "action"),
+        ("nexus:PutFile", "trace"),
+    ]
+    first = body["records"][0]
+    assert (first["policy_id"], first["principal_id"], first["resource"]) == (
+        "p-kv",
+        "usr_a",
+        "abi:keyvalue:key/a",
+    )
+    # One read: the two record types of the trace, an hour around the event, newest first.
+    assert len(events.asked) == 1
+    asked = events.asked[0]
+    assert (asked["since_timestamp"], asked["until_timestamp"]) == (
+        "2026-12-09T09:00:00+00:00",
+        "2026-12-09T11:00:00+00:00",
+    )
+    assert asked["newest_first"] is True and asked["limit"] == 200
+
+
+def test_an_event_nothing_authorized_on_record_answers_no_record(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    events = _ActionRecords([])
+    monkeypatch.setattr(admin, "_event_service", lambda: events)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    body = client.get("/api/admin/events/authorization", params={"trace_id": "t9"}).json()
+    assert (body["records"], body["realizes"], body["available"]) == ([], [], True)
+    assert (
+        client.get(
+            "/api/admin/events/authorization", params={"trace_id": "t9", "at": "soon"}
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/admin/events/authorization").status_code == 422
+
+    monkeypatch.setattr(admin, "_event_service", lambda: None)
+    assert (
+        client.get("/api/admin/events/authorization", params={"trace_id": "t9"}).json()["available"]
+        is False
+    )
+
+
+def test_the_audits_authorization_answers_for_an_administration_change_only(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.scope import EventScope
+
+    change = f"{ABI}iam/PolicyChange"
+    at = "2026-12-09T10:00:00+00:00"
+    events = _ActionRecords(
+        [_stored(1, f"{ABI}ActionPerformed", at, trace_id="t1", action_name="iam:CreatePolicy")]
+    )
+    monkeypatch.setattr(admin, "_event_service", lambda: events)
+    monkeypatch.setattr(admin, "audit_scope", lambda: EventScope("audit", (change,)))
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    def records(**params) -> list[str]:
+        response = client.get("/api/admin/audit/events/authorization", params=params)
+        assert response.status_code == 200, response.text
+        return [r["action"] for r in response.json()["records"]]
+
+    assert records(trace_id="t1", event_type=change) == ["iam:CreatePolicy"]
+    # Outside the audit's types, or no type named: nothing is read.
+    assert records(trace_id="t1", event_type=KV_SET) == []
+    assert records(trace_id="t1") == []
+    assert len(events.asked) == 1

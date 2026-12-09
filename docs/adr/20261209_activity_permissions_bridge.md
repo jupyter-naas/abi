@@ -490,3 +490,36 @@ comment bodies, tokens or emails.
 - **Today**, with the core half (both halves of #1868): 252 actions checked, 152 covered,
   100 exempt; 110 event types checked, 98 linked, 12 exempt. No reason is tagged S6 any
   more: every exemption left is a lasting one. Gaps: 0.
+
+## Implementation (S7, #1869): the bridge in the pages
+
+- **Access › Core Services and Modules show what each action emits.** One read per page,
+  `GET /api/admin/events/emits?service=…` (`event_log/bridge.py`, `emits`): the actions of
+  the page's services with the event types their catalogs name (`ActionSpec.events`), and
+  those types with their count and last one, from `EventService.event_types` (one
+  `GROUP BY` over the log's `(event_type, seq)` index, the Types tab's read). The count is
+  every stored event of the type, whichever action emitted it (no time window: the read is
+  an index aggregate, and the chip's tip says so). Core Services lists each action, unfolded
+  under its level, with its types as chips (`ActionEmitsChips`, the kit's `Badge`); Modules
+  shows, in each kind's row, the action an offer grants (`module:UseAgent`, `RunWorkflow`…)
+  and its types. Each chip opens Activity narrowed to the type
+  (`/settings/activity?view=events&type=<IRI>`). An action with none says why: an allowed
+  read is not recorded; a write or admin action is recorded as `ActionPerformed` only.
+- **Activity's inspector shows what authorized an event.** `GET
+  /api/admin/events/authorization?trace_id=&span_id=&event_type=&at=` (and
+  `/api/admin/audit/events/authorization`, for an administration change only) reads IAM's
+  records of the event's trace in one query (`$type IN (ActionPerformed, ActionDenied)`, the
+  trace, an hour either side of the event, at most 200) and ranks them: an action the event's
+  type realizes first (`match: action`), then one of its span (`span`), then the rest of the
+  call (`trace`). The Fields tab opens on "Authorized by" (or "In the same call" when no record
+  names its action): the action, the decision, the policy and statement that matched, linked
+  to the policy's page (`/settings/access/policies/<id>`) and to the Simulator filled with the
+  principal, action and resource (`/settings/access/simulator?principal=&action=&resource=`,
+  which the Simulator now reads; the question is asked when submitted). An action record
+  answers from its own fields. Without a record (an allowed read, the engine's account, a
+  record sampled out, an event older than S3) or without a trace, it says so.
+- **Who sees it.** The routes keep Activity's gate (`require_superadmin`): the counts and the
+  records are the platform's log. The pages read them only for a platform administrator; for
+  anyone else Core Services and Modules show what they did before.
+- **Catalogs read.** The engine's and Nexus's, imported in process (`platform_catalogs`). A
+  module's own `iam_catalog.yaml` (none in this repository) is not walked on a request.
