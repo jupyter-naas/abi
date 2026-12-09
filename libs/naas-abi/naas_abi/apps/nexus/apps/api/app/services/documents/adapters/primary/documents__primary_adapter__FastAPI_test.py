@@ -1724,5 +1724,7 @@ def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
     base, started = anyio.run(_scenario)
     assert base == expected
     assert started and started[0]["sidecar_secret"] == "secret-of-the-sidecar"
+    # The build reads the clone URL again, with no credential in it.
+    assert "@" not in started[0]["repo_url"] and started[0]["repo_url"]
     found = anyio.run(credentials.bearer_credential, started[0]["abi_token"])
     assert found is not None and found.resource == expected

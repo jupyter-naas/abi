@@ -16,6 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.sidecar_bindin
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_PROVISIONING,
+    PHASE_RUNNING,
     PHASE_STOPPED,
     WorkspaceStatus,
 )
@@ -32,8 +33,10 @@ class _Coder:
     """A Coder workspace, stopped; ``fail`` makes its start raise, before
     Coder took the build (``queued`` False) or after (True)."""
 
-    def __init__(self, *, fail: bool = False, queued: bool = False) -> None:
-        self.fail, self.queued = fail, queued
+    def __init__(
+        self, *, fail: bool = False, queued: bool = False, after: str = PHASE_RUNNING
+    ) -> None:
+        self.fail, self.queued, self.after = fail, queued, after
         self.phase = PHASE_STOPPED
         self.given: list[dict[str, str]] = []
 
@@ -46,7 +49,7 @@ class _Coder:
     def start(self, *, workspace_id: str, params: dict[str, str] | None = None) -> WorkspaceStatus:
         self.given.append(dict(params or {}))
         if self.queued:
-            self.phase = PHASE_PROVISIONING
+            self.phase = self.after
         if self.fail:
             raise TimeoutError("Coder did not answer")
         self.phase = PHASE_PROVISIONING
@@ -161,6 +164,19 @@ def test_a_start_whose_outcome_is_unknown_revokes_no_key(tmp_path: Path) -> None
         raise TimeoutError("Coder did not answer")
 
     coding.get_status = unreadable  # type: ignore[method-assign]
+    old_key, recorded, error = _run(tmp_path, coding)
+    assert isinstance(error, TimeoutError)
+    assert recorded == OLD and _alive(old_key)
+    assert _alive(coding.given[0]["abi_token"])
+
+
+def test_a_start_that_raised_while_the_workspace_shows_provisioning_moves_nothing(
+    tmp_path: Path,
+) -> None:
+    """``provisioning`` is also a workspace still stopping, whose start Coder
+    refused (a build is active): not proof that the build took the new key.
+    Unknown: nothing is recorded, no key is revoked."""
+    coding = _Coder(fail=True, queued=True, after=PHASE_PROVISIONING)
     old_key, recorded, error = _run(tmp_path, coding)
     assert isinstance(error, TimeoutError)
     assert recorded == OLD and _alive(old_key)

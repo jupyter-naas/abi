@@ -1263,3 +1263,49 @@ def test_a_start_from_the_error_phase_moves_the_agent_too(client: Client) -> Non
     client.environments.start = start  # type: ignore[method-assign]
     assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
     assert row.sidecar_base != old and "abi_token" in started[0]
+
+
+# --- review round 5 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["revoke", "drop_scope"])
+def test_every_membership_path_that_ends_access_ends_forge_access(
+    client: Client, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A role detached in a workspace whose people are not groups, and a
+    workspace deleted, end the person's forge access at once, as a grouped
+    change does."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    monkeypatch.setattr(forge_access, "_engine_source_control", lambda: client.source_control)
+    token = client.post("/git-token", json={"workspace_id": WS, "repo_id": MONOREPO}).json()[
+        "token"
+    ]
+    adapter = client.source_control.adapter
+    assert adapter.token_reaches(token, MONOREPO)
+    if path == "revoke":
+        assert asyncio.run(MEMBERSHIPS.revoke("member", WS_CONTAINER))
+    else:
+        asyncio.run(MEMBERSHIPS.drop_scope("org-1", WS))
+    assert not adapter.token_reaches(token, MONOREPO)
+
+
+def test_a_restart_that_builds_sends_the_clone_url_with_no_credential(client: Client) -> None:
+    """Coder keeps a parameter's last value: a workspace provisioned before kept
+    a clone URL with a token in it, which the next build would use again."""
+    env = client.provision()
+    client.post(f"/{env['id']}/stop", params=_query())
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    (params,) = started
+    assert params["repo_url"].endswith(f"/{MONOREPO}.git")
+    assert "@" not in params["repo_url"]

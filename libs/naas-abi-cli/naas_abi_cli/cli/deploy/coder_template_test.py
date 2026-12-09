@@ -139,7 +139,7 @@ def test_the_workspace_clones_through_its_git_credential_helper(
     template_dir: Path,
 ) -> None:
     script = _startup_script(template_dir)
-    assert 'git config --global "credential.$FORGE_BASE.helper"' in script
+    assert 'git config --global --add "credential.$FORGE_BASE.helper"' in script
     assert "/api/coding-environments/git-credential" in script
     assert "Authorization: Bearer $ABI_TOKEN" in script
     text = (template_dir / "main.tf").read_text(encoding="utf-8")
@@ -216,16 +216,22 @@ def test_the_credential_helper_answers_the_forge_alone(
 
 
 @pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
+@pytest.mark.parametrize(
+    "repo_url",
+    [
+        "http://forgejo:3000/abi/monorepo.git",
+        # A workspace of before: Coder kept the clone URL with the token in it.
+        "http://u-old:tok-of-before@forgejo:3000/abi/monorepo.git",
+    ],
+)
 def test_the_helper_is_registered_for_the_url_the_workspace_clones(
-    template_dir: Path, tmp_path: Path
+    template_dir: Path, tmp_path: Path, repo_url: str
 ) -> None:
     """The rendered lines that register the helper, run with stub git."""
     import os
     import subprocess
 
-    body = _rendered_script(
-        template_dir, {"repo_url_b64": "http://forgejo:3000/abi/monorepo.git"}
-    )
+    body = _rendered_script(template_dir, {"repo_url_b64": repo_url})
     lines = body.splitlines()
     first = next(i for i, line in enumerate(lines) if line.startswith("REPO_URL="))
     register = next(
@@ -233,7 +239,7 @@ def test_the_helper_is_registered_for_the_url_the_workspace_clones(
             i
             for i, line in enumerate(lines)
             if line.strip().startswith(
-                'git config --global "credential.$FORGE_BASE.helper"'
+                'git config --global --add "credential.$FORGE_BASE.helper" "$HOME'
             )
         ),
         None,
@@ -250,10 +256,15 @@ def test_the_helper_is_registered_for_the_url_the_workspace_clones(
     (stub / "git").chmod(0o755)
     env = {"PATH": f"{stub}:{os.environ['PATH']}", "HOME": str(tmp_path)}
     subprocess.run(["sh", "-c", "\n".join(block)], env=env, check=True, timeout=10)
-    assert (
-        f"config|--global|credential.http://forgejo:3000.helper|{tmp_path}/.abi-git-credential forgejo:3000|"
-        in calls.read_text()
-    )
+    recorded = calls.read_text().splitlines()
+    added = [line for line in recorded if line.startswith("config|--global|--add|")]
+    # git's cache first (one token for many operations), then the helper.
+    assert added == [
+        "config|--global|--add|credential.http://forgejo:3000.helper|cache --timeout=3600|",
+        "config|--global|--add|credential.http://forgejo:3000.helper|"
+        f"{tmp_path}/.abi-git-credential forgejo:3000|",
+    ]
+    assert "tok-of-before" not in calls.read_text()
 
 
 @pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
@@ -294,7 +305,8 @@ def test_only_an_origin_with_a_credential_is_moved(
     import subprocess
 
     body = _rendered_script(
-        template_dir, {"repo_url_b64": "http://forgejo:3000/abi/monorepo.git"}
+        template_dir,
+        {"repo_url_b64": "http://u-old:tok-of-before@forgejo:3000/abi/monorepo.git"},
     )
     lines = body.splitlines()
     first = next(i for i, line in enumerate(lines) if line.startswith("REPO_URL="))
@@ -304,7 +316,13 @@ def test_only_an_origin_with_a_credential_is_moved(
         if line.startswith('if [ -n "$REPO_URL" ] && [ -d "$HOME/project/.git" ]')
     )
     end = next(i for i in range(start, len(lines)) if lines[i].startswith("elif"))
-    block = [*lines[first : first + 1], *lines[start:end], "fi"]
+    # The clone URL as the script reads and cleans it, then the moving of origin.
+    cleaned = next(
+        i
+        for i in range(first, start)
+        if "sed -E" in lines[i] and "REPO_URL" in lines[i]
+    )
+    block = [lines[first], lines[cleaned], *lines[start:end], "fi"]
     (tmp_path / "project" / ".git").mkdir(parents=True)
     stub = tmp_path / "bin"
     stub.mkdir()
@@ -319,3 +337,4 @@ def test_only_an_origin_with_a_credential_is_moved(
     subprocess.run(["sh", "-c", "\n".join(block)], env=env, check=True, timeout=10)
     set_url = [c for c in calls.read_text().splitlines() if "set-url" in c]
     assert bool(set_url) is moved
+    assert all(c.endswith("http://forgejo:3000/abi/monorepo.git") for c in set_url)
