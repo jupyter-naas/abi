@@ -86,12 +86,15 @@ from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     CallContext,
     as_service_account,
+    service_account,
     use_call_context,
+    user,
 )
 from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
     LIVE_STATES,
+    ORGANISATION_CREDENTIAL,
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
     SOURCE_TERMINAL,
@@ -140,9 +143,17 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TerminalSize,
     TerminalTimeoutError,
     TurnRunningError,
+    UsageWait,
     WaitNotifier,
 )
-from naas_abi_core.services.agent_session.LoginPorts import CredentialRefused
+from naas_abi_core.services.agent_session.LoginPorts import (
+    OUT_UNKNOWN_SECONDS,
+    USAGE_WATCH_SECONDS,
+    CredentialRefused,
+    LimitSignal,
+    Login,
+    limit_signal,
+)
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     MCP_SERVER_NAME,
     McpKey,
@@ -188,6 +199,17 @@ FILE_CALL_TIMEOUT = 900.0
 # A close removes the session's pasted files for at most this long: then a
 # warning, and the sandbox delete goes on.
 REMOVE_FILES_TIMEOUT = 10.0
+# The usage limit. The prompt that continues a turn that a limit stopped,
+# once the session runs again (on another login, or after the reset): a
+# user message of the service (``source: service``).
+CONTINUE_PROMPT = (
+    "Your last turn stopped because the subscription it ran on reached its "
+    "cap. Continue that work from where it stopped."
+)
+SERVICE_SOURCE = "service"
+# A wait is never shorter than this: a reset the vendor gave in the past (or
+# none) does not start the session again at once.
+MIN_WAIT_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -303,6 +325,21 @@ class _Live:
     # agent runs on, once chosen (``SessionCredentials``).
     credential_choice: str | None = None
     credential: Credential | None = None
+    # The runner moves the session itself (its login is out, or its wait is
+    # over): only its owner's own logins, never the organisation's key
+    # (``SessionCredentials.choose(moving=True)``).
+    moving: bool = False
+    # The login it moves from and until when that one is out: the ``status``
+    # event of the move names both, with the new login.
+    moved_from: tuple[str | None, datetime | None] | None = None
+    # A start of the agent with ``session/new`` that is not the session's
+    # first (a start that waited for a usage limit): the offer is read again.
+    recheck_offer: bool = False
+    # Who wrote the reserved turn's prompt: None (a person), or ``service``
+    # (the prompt that continues a turn a usage limit stopped).
+    turn_source: str | None = None
+    # The next 5-minute reading of its login's usage (a login only).
+    usage_watch_at: datetime | None = None
 
 
 def _core_version() -> str:
@@ -871,7 +908,8 @@ class AcpRunner:
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session.id} is {session.state.value}")
         if session.state == SessionState.STOPPED and not (
-            session.agent and session.agent.load_session and session.acp_session_id
+            (session.agent and session.agent.load_session and session.acp_session_id)
+            or _waited_first_start(session)
         ):
             raise ResumeUnsupportedError(
                 f"The agent of session {session.id} cannot load a session again"
@@ -895,8 +933,10 @@ class AcpRunner:
                 live = self._reserve(session, _current_context())
             turn_id = live.turn_id = self.ids.new("turn")
             live.turn_content = content
+            load = _loads(live.session)
+            live.recheck_offer = bring_up and not load
         if bring_up:
-            self._submit(live, lambda: self._run_bring_up(live, load=True))
+            self._submit(live, lambda: self._run_bring_up(live, load=load))
         self._submit(live, lambda: self._turn(live, turn_id))
         return turn_id
 
@@ -916,7 +956,9 @@ class AcpRunner:
             self.check_can_run(session)
             live = self._reserve(session, _current_context())
             live.credential_choice = credential
-        self._submit(live, lambda: self._run_bring_up(live, load=True))
+            load = _loads(session)
+            live.recheck_offer = not load
+        self._submit(live, lambda: self._run_bring_up(live, load=load))
         return SessionState.STARTING
 
     def answer(
@@ -988,6 +1030,20 @@ class AcpRunner:
         """Stop the idle agents now, and give back each TUI with no tab for
         ``no_browser_seconds`` (the periodic check does it too); their ids."""
         return self._call(self._stop_idle())
+
+    def check_usage(self) -> list[str]:
+        """Read the usage of each login that a live agent runs on, when its
+        5-minute reading is due (the periodic check does it too); the ids of
+        the logins read."""
+        with as_service_account("engine"):
+            return cast(list[str], self._call(self._watch_logins()))
+
+    def continue_waits(self) -> list[str]:
+        """Start again each session whose usage wait is over (the periodic
+        check does it too); the ids of the sessions started. Safe to run
+        twice: a wait is taken with a compare-and-set, once."""
+        with as_service_account("engine"):
+            return cast(list[str], self._call(self._continue_waits()))
 
     # -- terminal takeover (any thread) ---------------------------------------------
 
@@ -1305,6 +1361,10 @@ class AcpRunner:
         if state is not None and state not in LIVE_STATES:
             # No live agent: no key the MCP route takes (it is revoked too).
             changes.setdefault("mcp_key", None)
+        if state is not None and state != SessionState.STOPPED:
+            # A usage wait ends when the session is anything but stopped: its
+            # agent starts (on whatever credential), it closes or it fails.
+            changes.setdefault("usage_wait", None)
         session = live.session.but(**changes)
         try:
             live.session = self.store.put_session(session)
@@ -1634,7 +1694,7 @@ class AcpRunner:
         if session.state in FINAL_STATES:
             self._forget(live)  # closed meanwhile: nothing to start
             return False
-        if load:
+        if load or live.recheck_offer:
             # A resume, or a prompt on ``stopped``: the offer first. A refusal
             # starts no agent and no turn.
             refusal = await self._offer_refused(
@@ -1795,6 +1855,10 @@ class AcpRunner:
                     mode = profile.mode
             live.ready = True
             self._watch(live, connection)
+            if live.credential is not None and live.credential.is_login:
+                live.usage_watch_at = self.clock.now() + timedelta(
+                    seconds=USAGE_WATCH_SECONDS
+                )
             self._status(
                 live,
                 SessionState.IDLE,
@@ -1885,10 +1949,39 @@ class AcpRunner:
         if chooser is None or live.session.machine_id:
             return
         credential = await asyncio.to_thread(
-            chooser.choose, live.session, profile, live.credential_choice, live.context
+            lambda: chooser.choose(
+                live.session,
+                profile,
+                live.credential_choice,
+                live.context,
+                moving=live.moving,
+            )
         )
         live.credential = credential
-        if credential is not None and live.session.credential != credential.ref:
+        moved, live.moved_from = live.moved_from, None
+        if moved is not None and credential is not None and credential.login:
+            # ABI moved the session to a login of its owner: the ``status``
+            # event names the new login and the reset of the one it left.
+            out_login, out_until = moved
+            self._status(
+                live,
+                SessionState.STARTING,
+                "usage limit",
+                extra={
+                    "credential": credential.ref,
+                    "login_name": credential.login.name,
+                    "previous_credential": out_login,
+                    "previous_resets_at": None
+                    if out_until is None
+                    else out_until.isoformat(),
+                },
+                credential=credential.ref,
+            )
+            if out_login != credential.ref:
+                await asyncio.to_thread(
+                    chooser.moved, live.session, credential, out_login
+                )
+        elif credential is not None and live.session.credential != credential.ref:
             self._save(live, credential=credential.ref)
 
     async def _sandbox_for(self, live: _Live) -> dict[str, str]:
@@ -2445,12 +2538,17 @@ class AcpRunner:
         stderr = live.connection.stderr_tail() if live.connection else ""
         with self._lock:
             live.stopping = True
+        wait: UsageWait | None = None
         try:
             await self._stop_connection(live)
             if isinstance(exc, CredentialRefused):
                 # No credential can run it (a usage limit, no login usable):
-                # its own code, and no agent was started.
+                # its own code, and no agent was started. At a usage limit
+                # the session waits for the reset, then continues by itself.
                 data = exc.event_data()
+                if exc.event_code == "usage_limit":
+                    wait = self._usage_wait(live, exc.resets_at)
+                    data["continues_at"] = wait.until.isoformat()
             else:
                 data = {
                     "code": "resume_failed" if load else "start_failed",
@@ -2461,16 +2559,18 @@ class AcpRunner:
             self._end_unstarted_turn(live, StopReason.ERROR)
             # A session that never had an agent session is failed (read only):
             # its sandbox goes. One that had stays stopped and readable, and
-            # keeps its sandbox.
-            final = self._without_agent(live)
+            # keeps its sandbox. One that waits for a usage limit stays
+            # stopped, also before its first agent session.
+            final = SessionState.STOPPED if wait else self._without_agent(live)
             if final in FINAL_STATES:
                 await self._delete_sandbox(live.session)
             self._status(
                 live,
                 final,
-                "start failed",
+                "usage limit" if wait else "start failed",
                 runner=None,
                 current_turn_id=None,
+                usage_wait=wait,
             )
         finally:
             self._forget(live)
@@ -2664,7 +2764,9 @@ class AcpRunner:
         live.turn_task = asyncio.current_task()  # type: ignore[assignment]
         live.active_turn = turn_id
         self._emit(live, EventKind.TURN_START, {"turn_id": turn_id}, turn_id=turn_id)
-        self._emit(live, EventKind.USER_MESSAGE, {"content": content}, turn_id=turn_id)
+        self._emit(
+            live, EventKind.USER_MESSAGE, self._message_data(live), turn_id=turn_id
+        )
         self._status(live, SessionState.RUNNING, current_turn_id=turn_id)
         client = live.client
         acp_session_id = live.session.acp_session_id
@@ -2688,6 +2790,9 @@ class AcpRunner:
         except asyncio.CancelledError:
             raise
         except RequestError as exc:  # the agent answered with an error: it lives
+            signal = limit_signal(exc.data)
+            if signal is not None and await self._usage_limited(live, turn_id, signal):
+                return
             self._emit(
                 live,
                 EventKind.ERROR,
@@ -2765,7 +2870,9 @@ class AcpRunner:
             turn_id=turn_id,
             on_stored=started,
         )
-        self._emit(live, EventKind.USER_MESSAGE, {"content": content}, turn_id=turn_id)
+        data = self._message_data(live)
+        data["content"] = content
+        self._emit(live, EventKind.USER_MESSAGE, data, turn_id=turn_id)
         self._emit(
             live,
             EventKind.TURN_END,
@@ -3176,6 +3283,20 @@ class AcpRunner:
                 logger.warning(
                     f"agent_session: key renewal failed ({type(exc).__name__})"
                 )
+            try:
+                with as_service_account("engine"):
+                    await self._watch_logins()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"agent_session: the logins' usage check failed ({type(exc).__name__})"
+                )
+            try:
+                with as_service_account("engine"):
+                    await self._continue_waits()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"agent_session: the usage waits' check failed ({type(exc).__name__})"
+                )
 
     async def _stop_idle(self) -> list[str]:
         now = self.clock.now()
@@ -3416,6 +3537,352 @@ class AcpRunner:
             self._forget(live)  # ``fresh`` stays held
         self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
         return True
+
+    # -- the usage limit (loop thread) -------------------------------------------------
+
+    @staticmethod
+    def _message_data(live: _Live) -> dict[str, Any]:
+        """The ``user_message`` of the reserved turn: a prompt of the service
+        (the one that continues a turn) says so."""
+        data: dict[str, Any] = {"content": live.turn_content or []}
+        if live.turn_source is not None:
+            data["source"] = live.turn_source
+        return data
+
+    def _usage_wait(self, live: _Live, resets_at: datetime | None) -> UsageWait:
+        """The wait of a session whose start found no login with room: until
+        the earliest reset (``MIN_WAIT_SECONDS`` at least), then the prompt of
+        the turn it reserved, if any: the service's (continue) or the
+        person's (sent again)."""
+        now = self.clock.now()
+        until = resets_at or now + timedelta(seconds=OUT_UNKNOWN_SECONDS)
+        until = max(until, now + timedelta(seconds=MIN_WAIT_SECONDS))
+        turn = live.turn_id if live.active_turn != live.turn_id else None
+        service = live.turn_source == SERVICE_SOURCE
+        return UsageWait(
+            until=until,
+            continue_turn=turn is not None and service,
+            resend_turn=turn if turn is not None and not service else None,
+        )
+
+    async def _usage_limited(
+        self, live: _Live, turn_id: str, signal: LimitSignal
+    ) -> bool:
+        """A turn on a login ended at a rate limit. Its usage is read at once:
+        a login at its limit is ``out`` until its reset, and the session moves
+        to the next login of its owner's order that has room (then a short
+        prompt continues the turn), or waits for the earliest reset. Never to
+        the organisation's key. False: a short throttle (or a session that
+        cannot load its agent session again): the turn fails as any error."""
+        credential, chooser = live.credential, self.session_credentials
+        if chooser is None or credential is None or credential.login is None:
+            return False
+        login = await asyncio.to_thread(
+            chooser.limit_reached, credential, live.session, signal
+        )
+        if login is None or not chooser.is_out(login):
+            return False
+        session = live.session
+        if not (
+            session.agent and session.agent.load_session and session.acp_session_id
+        ):
+            return False  # no session/load: the agent stays, the turn fails
+        profile = session.profile or await asyncio.to_thread(
+            self.profiles.resolve, session.profile_id, session.workspace_id
+        )
+        if profile is None:
+            return False
+        if live.stopping:
+            return True  # closed or interrupted meanwhile: that ends the turn
+        try:
+            target = await asyncio.to_thread(
+                lambda: chooser.choose(
+                    session, profile, None, live.context, moving=True
+                )
+            )
+        except CredentialRefused as refused:
+            await self._wait_after_turn(live, turn_id, refused, login)
+            return True
+        if target is None or target.login is None:
+            return False
+        await self._switch(live, turn_id, target, login)
+        return True
+
+    async def _switch(
+        self, live: _Live, turn_id: str, target: Credential, out: Login
+    ) -> None:
+        """Move a live session whose login is out to ``target`` (another login
+        of its owner): the turn ends, the agent stops (its login's provider
+        goes), a new agent starts on ``target`` and loads the session, and a
+        short prompt continues the turn."""
+        with self._lock:
+            if live.stopping:
+                return
+            live.stopping = True  # from now on, a prompt uses the new agent
+            fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh.bring_up_detail = "usage limit"
+            fresh.prompt_pending = live.prompt_pending
+            fresh.credential_choice = target.ref
+            fresh.moving = True
+            fresh.moved_from = (out.id, out.out_until)
+            next_turn = fresh.turn_id = self.ids.new("turn")
+            fresh.turn_content = [{"type": "text", "text": CONTINUE_PROMPT}]
+            fresh.turn_source = SERVICE_SOURCE
+            self._lives[live.session.id] = fresh
+        try:
+            self._end_turn(live, turn_id, StopReason.ERROR)
+            await self._halt(live)  # revokes its login's provider
+        except BaseException:
+            self._forget(fresh)  # nothing starts: the session is fenced or failed
+            raise
+        finally:
+            self._forget(live)  # ``fresh`` stays held
+        self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
+        self._submit(fresh, lambda: self._turn(fresh, next_turn))
+
+    async def _wait_after_turn(
+        self, live: _Live, turn_id: str, refused: CredentialRefused, out: Login
+    ) -> None:
+        """No login of the owner has room (``usage_limit``): the agent stops,
+        the session is ``stopped`` and waits until the earliest reset; then
+        the runner starts it again and continues the turn. Any other refusal
+        (the offer ended): its error, and no wait."""
+        with self._lock:
+            live.stopping = True
+        wait: UsageWait | None = None
+        data = refused.event_data()
+        if refused.event_code == "usage_limit":
+            now = self.clock.now()
+            until = refused.resets_at or out.out_until
+            until = max(
+                until or now + timedelta(seconds=OUT_UNKNOWN_SECONDS),
+                now + timedelta(seconds=MIN_WAIT_SECONDS),
+            )
+            wait = UsageWait(until=until, continue_turn=True)
+            data["continues_at"] = until.isoformat()
+        try:
+            self._emit(live, EventKind.ERROR, data, turn_id=turn_id)
+            await self._stop_connection(live)
+            self._end_turn(
+                live,
+                turn_id,
+                StopReason.ERROR,
+                state=SessionState.STOPPED,
+                detail="usage limit" if wait else refused.event_code,
+                runner=None,
+                usage_wait=wait,
+            )
+        except _Fenced:
+            pass
+        finally:
+            self._forget(live)
+
+    async def _watch_logins(self) -> list[str]:
+        """The 5-minute reading of each login a live agent runs on (one
+        reading for a login, whatever its sessions). A reading at its limit
+        marks it ``out`` at once; each idle agent on it (no turn, no open
+        request) then moves to the next login with room. A login that no
+        live agent uses is not read."""
+        chooser = self.session_credentials
+        if chooser is None:
+            return []
+        now = self.clock.now()
+        due: dict[str, list[_Live]] = {}
+        with self._lock:
+            for live in self._lives.values():
+                credential = live.credential
+                if (
+                    live.stopping
+                    or not live.ready
+                    or live.terminal
+                    or credential is None
+                    or credential.login is None
+                    or live.usage_watch_at is None
+                    or now < live.usage_watch_at
+                ):
+                    continue
+                due.setdefault(credential.ref, []).append(live)
+        read: list[str] = []
+        for login_id, lives in due.items():
+            first = lives[0]
+            for live in lives:
+                live.usage_watch_at = now + timedelta(seconds=USAGE_WATCH_SECONDS)
+            try:
+                with use_call_context(_engine_for(first.session)):
+                    login = await asyncio.to_thread(
+                        chooser.watch, login_id, first.session.owner
+                    )
+            except Exception as exc:  # noqa: BLE001 - the other logins still read
+                logger.warning(
+                    f"agent_session: the usage of login {login_id} was not read "
+                    f"({type(exc).__name__})"
+                )
+                continue
+            read.append(login_id)
+            if login is None or not chooser.is_out(login):
+                continue
+            for live in lives:
+                try:
+                    await self._move_idle(live, login)
+                except _Fenced:
+                    await self._drop(live)
+                except Exception as exc:  # noqa: BLE001 - the others still move
+                    logger.warning(
+                        f"agent_session {live.session.id}: the move to another "
+                        f"login failed ({type(exc).__name__})"
+                    )
+        return read
+
+    async def _move_idle(self, live: _Live, out: Login) -> None:
+        """An idle agent whose login went out: the next login of its owner
+        with room, between turns only (a turn's own error moves it). None
+        with room: it stays, and its next turn waits."""
+        chooser = self.session_credentials
+        assert chooser is not None
+        with self._lock:
+            if live.stopping or live.turn_id is not None or live.requests:
+                return
+        session = live.session
+        if not (
+            session.agent and session.agent.load_session and session.acp_session_id
+        ):
+            return
+        profile = session.profile or await asyncio.to_thread(
+            self.profiles.resolve, session.profile_id, session.workspace_id
+        )
+        if profile is None:
+            return
+        try:
+            with use_call_context(live.context):
+                target = await asyncio.to_thread(
+                    lambda: chooser.choose(
+                        session, profile, None, live.context, moving=True
+                    )
+                )
+        except CredentialRefused:
+            return
+        if target is None or target.login is None:
+            return
+        with self._lock:
+            if live.stopping or live.turn_id is not None or live.requests:
+                return
+            live.stopping = True
+            fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh.bring_up_detail = "usage limit"
+            fresh.prompt_pending = live.prompt_pending
+            fresh.credential_choice = target.ref
+            fresh.moving = True
+            fresh.moved_from = (out.id, out.out_until)
+            self._lives[live.session.id] = fresh
+        try:
+            await self._halt(live)
+        finally:
+            self._forget(live)
+        self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
+
+    async def _continue_waits(self) -> list[str]:
+        """Each session whose usage wait is over starts again on the first
+        login of its owner's order with room (``moving``: never the
+        organisation's key; the offers are read again), with the prompt its
+        wait names. A wait is taken once, by a compare-and-set that clears it:
+        a second run, or a resume that came first, finds none."""
+        if self.session_credentials is None:
+            return []
+        now = self.clock.now()
+        waiting = await asyncio.to_thread(
+            lambda: list(self.store.sessions_waiting(now))
+        )
+        started: list[str] = []
+        for session in waiting:
+            try:
+                if await self._continue(session, now):
+                    started.append(session.id)
+            except Exception as exc:  # noqa: BLE001 - the others still continue
+                logger.warning(
+                    f"agent_session {session.id}: the end of its usage wait failed "
+                    f"({type(exc).__name__})"
+                )
+        return started
+
+    async def _continue(self, session: Session, now: datetime) -> bool:
+        wait = session.usage_wait
+        if wait is None or wait.until > now:
+            return False
+        with self._lock:
+            if session.id in self._lives:
+                return False  # its agent runs here: a resume or a prompt came first
+            full = len(self._lives) >= self.settings.max_live_agents
+        if full:
+            return False  # the next check tries again
+        if session.state != SessionState.STOPPED or not (
+            _loads(session) or _waited_first_start(session)
+        ):
+            # Not a session that can start again: its wait goes.
+            with contextlib.suppress(StoreConflict, StoredSessionNotFound):
+                await asyncio.to_thread(
+                    self.store.put_session, session.but(usage_wait=None)
+                )
+            return False
+        content: list[dict[str, Any]] | None = None
+        if wait.continue_turn:
+            content = [{"type": "text", "text": CONTINUE_PROMPT}]
+        elif wait.resend_turn is not None:
+            content = await asyncio.to_thread(
+                self._prompt_of, session, wait.resend_turn
+            )
+        try:
+            # Taken once: a second run, or a resume, finds the wait gone.
+            claimed = await asyncio.to_thread(
+                self.store.put_session, session.but(usage_wait=None)
+            )
+        except (StoreConflict, StoredSessionNotFound):
+            return False
+        with self._lock:
+            if claimed.id in self._lives:
+                return False
+            try:
+                live = self._reserve(claimed, _engine_for(claimed))
+            except CapacityError:
+                live = None
+            if live is not None:
+                live.moving = True
+                load = _loads(claimed)
+                live.recheck_offer = not load
+                live.bring_up_detail = "usage limit over"
+                credential = claimed.credential
+                if credential is not None and credential != ORGANISATION_CREDENTIAL:
+                    # Back on a login: the status names it, and the reset.
+                    live.moved_from = (credential, wait.until)
+                turn_id = None
+                if content:
+                    turn_id = live.turn_id = self.ids.new("turn")
+                    live.turn_content = content
+                    live.turn_source = SERVICE_SOURCE if wait.continue_turn else None
+        if live is None:
+            # No room after all: the wait goes back, for the next check.
+            with contextlib.suppress(StoreConflict, StoredSessionNotFound):
+                await asyncio.to_thread(
+                    self.store.put_session, claimed.but(usage_wait=wait)
+                )
+            return False
+        self._submit(live, lambda: self._run_bring_up(live, load=load))
+        if turn_id is not None:
+            started_turn = turn_id
+            self._submit(live, lambda: self._turn(live, started_turn))
+        return True
+
+    def _prompt_of(self, session: Session, turn_id: str) -> list[dict[str, Any]] | None:
+        """The person's prompt of ``turn_id``, from its ``user_message`` among
+        the session's newest events (a prompt that a usage limit kept from
+        the agent)."""
+        recent = self.store.read_events(
+            session.id, after_seq=max(0, session.last_seq - 50), limit=100
+        )
+        for event in reversed(recent):
+            if event.kind == EventKind.USER_MESSAGE and event.turn_id == turn_id:
+                content = event.data.get("content")
+                return list(content) if isinstance(content, list) else None
+        return None
 
     # -- terminal takeover (loop thread) ---------------------------------------------
 
@@ -3988,6 +4455,29 @@ def _message(exc: BaseException) -> str:
     if isinstance(data, dict) and data.get("details"):
         text = f"{text}: {data['details']}"
     return text[:2000]
+
+
+def _loads(session: Session) -> bool:
+    """Whether a start of the session's agent loads its ACP session again
+    (``session/load``); else it is a first ``session/new``."""
+    return session.acp_session_id is not None
+
+
+def _waited_first_start(session: Session) -> bool:
+    """A session whose first start waits for a usage limit: stopped, with no
+    ACP session yet. A resume or a prompt starts it with ``session/new``."""
+    return session.acp_session_id is None and session.usage_wait is not None
+
+
+def _engine_for(session: Session) -> CallContext:
+    """The engine, for the session's owner, in the container of its start:
+    the runner's own work on a session (its 5-minute reading, the end of its
+    usage wait). Its activity entries are the owner's."""
+    return CallContext(
+        principal=service_account("engine"),
+        on_behalf_of=user(session.owner),
+        container=session.container,
+    )
 
 
 def _current_context() -> CallContext:

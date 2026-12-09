@@ -17,7 +17,7 @@ from __future__ import annotations
 import secrets
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from naas_abi_core import logger
@@ -39,10 +39,12 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     MAX_LOGINS,
     MAX_TOKEN,
     ORGANISATION,
+    OUT_UNKNOWN_SECONDS,
     TOKEN_CHECKS_PER_MINUTE,
     USAGE_REFRESH_SECONDS,
     AcknowledgementRequiredError,
     InvalidLoginError,
+    LimitSignal,
     Login,
     LoginConflictError,
     LoginLimitError,
@@ -65,6 +67,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     TooManyTokenChecksError,
     UsageResult,
     UsageStatus,
+    full_until,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
@@ -78,6 +81,8 @@ LOGIN_ADDED = "agent_session.login.added"
 LOGIN_TOKEN_REPLACED = "agent_session.login.token_replaced"
 LOGIN_REMOVED = "agent_session.login.removed"
 LOGIN_USED = "agent_session.login.used"
+LOGIN_OUT = "agent_session.login.out"
+LOGIN_MOVED = "agent_session.login.moved"
 
 
 def checked_token(token: str | LoginToken) -> LoginToken:
@@ -113,6 +118,56 @@ def checked_kind(kind: str) -> str:
             f"Unknown login kind; one of: {', '.join(sorted(KINDS))}"
         )
     return kind
+
+
+def with_result(
+    login: Login,
+    result: UsageResult,
+    now: datetime,
+    signal: LimitSignal | None = None,
+) -> Login:
+    """``login`` after one usage reading at ``now``.
+
+    * HTTP 200 keeps the reading; a missing scope keeps none; 401 or 403 makes
+      it ``rejected``; no answer keeps the last reading. An answer that works
+      makes a ``rejected`` login ``ok`` again.
+    * **The limit.** A reading with a window at ``FULL_UTILIZATION`` or more
+      makes it ``out`` until that window's reset (``full_until``). A reading
+      with no full window makes an ``out`` login ``ok`` again: a short
+      throttle marks nothing.
+    * With no reading (a token with no ``user:profile`` scope, or no answer),
+      the agent's own word decides, when there is one (``signal``): the
+      vendor ``rejected`` the turn, so the login is ``out`` until the reset it
+      gave (``OUT_UNKNOWN_SECONDS`` when it gave none). Else nothing changes.
+    """
+    changed = login.but(usage_checked_at=now)
+    if result.status == UsageStatus.OK:
+        changed = changed.but(reading=result.reading, usage_available=True)
+    elif result.status == UsageStatus.NO_SCOPE:
+        changed = changed.but(reading=None, usage_available=False)
+    elif result.status == UsageStatus.REJECTED:
+        return changed.but(state=LoginState.REJECTED)
+    if changed.state == LoginState.REJECTED and result.status in (
+        UsageStatus.OK,
+        UsageStatus.NO_SCOPE,
+    ):
+        changed = changed.but(state=LoginState.OK)
+    if changed.state in (LoginState.REJECTED, LoginState.UNREADABLE):
+        return changed
+    until: datetime | None = None
+    if result.status == UsageStatus.OK:
+        until = full_until(result.reading)
+    elif signal is not None and signal.rejected:
+        until = signal.resets_at or now + timedelta(seconds=OUT_UNKNOWN_SECONDS)
+    if until is not None and until > now:
+        return changed.but(state=LoginState.OUT, out_until=until)
+    if changed.state == LoginState.OUT and (
+        result.status == UsageStatus.OK
+        or changed.out_until is None
+        or changed.out_until <= now
+    ):
+        return changed.but(state=LoginState.OK, out_until=None)
+    return changed
 
 
 class LoginService(Logins):
@@ -190,10 +245,11 @@ class LoginService(Logins):
     # -- what leaves the service -----------------------------------------------------
 
     def _view(self, login: Login, key_id: str | None) -> Login:
-        """Metadata only; ``unreadable`` when it was sealed under another key."""
+        """Metadata only; ``unreadable`` when it was sealed under another key;
+        ``ok`` again once the time it was out until has come."""
         if login.state in (LoginState.OK, LoginState.OUT) and login.key_id != key_id:
             login = login.but(state=LoginState.UNREADABLE)
-        return login.metadata()
+        return login.at(self.clock.now()).metadata()
 
     def _key_id(self) -> str | None:
         return self.sealer.key_id()
@@ -489,31 +545,141 @@ class LoginService(Logins):
             except StoredLoginNotFound:
                 raise LoginNotFoundError(login.id) from None
         result = self.usage.read(login.kind, token)
-
-        def change(current: Login) -> Login:
-            changed = current.but(usage_checked_at=now)
-            if result.status == UsageStatus.OK:
-                changed = changed.but(reading=result.reading, usage_available=True)
-            elif result.status == UsageStatus.NO_SCOPE:
-                changed = changed.but(reading=None, usage_available=False)
-            elif result.status == UsageStatus.REJECTED:
-                return changed.but(state=LoginState.REJECTED)
-            if changed.state == LoginState.REJECTED and result.status in (
-                UsageStatus.OK,
-                UsageStatus.NO_SCOPE,
-            ):
-                changed = changed.but(state=LoginState.OK)
-            return changed
-
+        del token
+        before = login
         try:
-            login = self.store.put_login(change(login))
+            login = self.store.put_login(with_result(login, result, now))
         except StoreConflict:
             # Another write came first (a rename, a new token): keep it.
             try:
                 login = self.store.get_login(login.id)
             except StoredLoginNotFound:
                 raise LoginNotFoundError(login.id) from None
+        self._out_entry(before, login, now)
         return self._view(login, key_id)
+
+    # -- the usage limit (in process only: the runner's) ---------------------------------
+
+    def limit_reached(
+        self, login_id: str, *, session_owner: str, signal: LimitSignal | None
+    ) -> Login | None:
+        """A turn of a session of ``session_owner`` on this login ended at a
+        rate limit: read its usage at once (one vendor call, whatever the
+        last one's age) and mark it ``out`` when it is at its limit
+        (``with_result``). The login as it is now (metadata), or None when it
+        is gone or not the owner's. A short throttle marks nothing."""
+        return self._read_for_session(
+            login_id, session_owner=session_owner, signal=signal, every=0
+        )
+
+    def watch_usage(self, login_id: str, *, session_owner: str) -> Login | None:
+        """The reading of a login while its owner has a live session on it
+        (the runner's, every ``USAGE_WATCH_SECONDS``): one at 100 % or more
+        marks it ``out`` before an error comes. No vendor call when one was
+        made in the last minute (the owner's page, a limit). The login as it
+        is now (metadata), or None when it is gone or not the owner's."""
+        return self._read_for_session(
+            login_id,
+            session_owner=session_owner,
+            signal=None,
+            every=USAGE_REFRESH_SECONDS,
+        )
+
+    def _read_for_session(
+        self,
+        login_id: str,
+        *,
+        session_owner: str,
+        signal: LimitSignal | None,
+        every: float,
+    ) -> Login | None:
+        try:
+            login = self.store.get_login(login_id)
+        except StoredLoginNotFound:
+            return None
+        if not session_owner or login.owner != session_owner:
+            return None
+        key_id = self._key_id()
+        now = self.clock.now()
+        if login.state == LoginState.UNREADABLE or login.key_id != key_id:
+            return self._view(login, key_id)
+        with self._lock:
+            last = self._usage_calls.get(login.id)
+            checked = max(
+                (x for x in (last, login.usage_checked_at) if x is not None),
+                default=None,
+            )
+            if checked is not None and (now - checked).total_seconds() < every:
+                return self._view(login, key_id)
+            self._usage_calls[login.id] = now
+        try:
+            token = self._open(login)
+        except LoginNotUsableError:
+            try:
+                return self._view(self.store.get_login(login.id), key_id)
+            except StoredLoginNotFound:
+                return None
+        result = self.usage.read(login.kind, token)
+        del token
+        before = login
+        try:
+            login = self._write(
+                login, lambda current: with_result(current, result, now, signal)
+            )
+        except (LoginNotFoundError, LoginConflictError):
+            return None
+        self._out_entry(before, login, now)
+        return self._view(login, key_id)
+
+    def _out_entry(self, before: Login, after: Login, now: datetime) -> None:
+        """The activity entry of a login that went out (or whose reset moved):
+        the login and until when (metadata only)."""
+        if not after.is_out(now):
+            return
+        if before.is_out(now) and before.out_until == after.out_until:
+            return
+        try:
+            self._record(
+                LOGIN_OUT,
+                {
+                    "login_id": after.id,
+                    "kind": after.kind,
+                    "out_until": None
+                    if after.out_until is None
+                    else after.out_until.isoformat(),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - the log never breaks the call
+            logger.warning(
+                f"agent_session: a login's activity entry failed ({type(exc).__name__})"
+            )
+
+    def record_moved(
+        self,
+        session_id: str,
+        workspace_id: str,
+        *,
+        kind: str,
+        from_login: str | None,
+        to_login: str,
+    ) -> None:
+        """The activity entry of a session that moved to another login of its
+        owner (its login was out): the session, both logins, the workspace."""
+        try:
+            self._record(
+                LOGIN_MOVED,
+                {
+                    "session_id": session_id,
+                    "workspace_id": workspace_id,
+                    "kind": kind,
+                    "from_login_id": from_login,
+                    "to_login_id": to_login,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - the log never breaks the move
+            logger.warning(
+                f"agent_session: a login's activity entry failed ({type(exc).__name__})"
+            )
 
     # -- the token, for the service's own use (in process only) -------------------------
 
@@ -548,8 +714,9 @@ class LoginService(Logins):
             raise LoginNotFoundError(login_id) from None
         if not session_owner or login.owner != session_owner:
             raise LoginNotFoundError(login_id)
-        if login.state != LoginState.OK:
-            raise LoginNotUsableError(f"Login {login_id} is {login.state.value}")
+        state = login.at(self.clock.now()).state
+        if state != LoginState.OK:
+            raise LoginNotUsableError(f"Login {login_id} is {state.value}")
         return self._open(login)
 
     def login_for_session(self, login_id: str, *, session_owner: str) -> Login:

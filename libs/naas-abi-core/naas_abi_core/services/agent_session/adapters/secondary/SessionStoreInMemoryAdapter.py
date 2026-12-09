@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import threading
 from collections.abc import Iterator
+from datetime import datetime
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
@@ -73,6 +74,15 @@ class SessionStoreInMemoryAdapter(SessionStore):
     def sessions_in_states(self, states: frozenset[SessionState]) -> Iterator[Session]:
         with self._lock:
             found = [s for s in self._sessions.values() if s.state in states]
+        yield from found
+
+    def sessions_waiting(self, until: datetime) -> Iterator[Session]:
+        with self._lock:
+            found = [
+                s
+                for s in self._sessions.values()
+                if s.usage_wait is not None and s.usage_wait.until <= until
+            ]
         yield from found
 
     def append_event(self, event: SessionEvent) -> None:

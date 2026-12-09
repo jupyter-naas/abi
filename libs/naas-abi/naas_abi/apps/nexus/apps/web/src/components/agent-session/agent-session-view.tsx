@@ -50,6 +50,9 @@ import {
 } from '@/lib/agent-sessions/attachments';
 import { openRequests } from '@/lib/agent-sessions/reducer';
 import { placementText } from '@/lib/agent-sessions/run-on';
+import { runsOnText, usageWaitText } from '@/lib/agent-sessions/credential';
+import { listLogins, ORGANISATION, type LoginList } from '@/lib/agent-logins';
+import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import { terminalEndLabel } from '@/lib/agent-sessions/terminal-socket';
@@ -152,6 +155,26 @@ export function AgentSessionView({
   const [newBelow, setNewBelow] = useState(false);
 
   const state: SessionState | null = view.state ?? session?.state ?? null;
+
+  // -- what its agent runs on: a login's name comes from the person's own list --------------
+  const loginsOffered = useLoginsOffered();
+  const [logins, setLogins] = useState<LoginList | null>(null);
+  const credential = session?.credential ?? null;
+  const onLogin = credential !== null && credential !== ORGANISATION;
+  useEffect(() => {
+    if (!loginsOffered || !onLogin || viewOnly) return;
+    let live = true;
+    // Cannot be read: the page says "one of your logins".
+    listLogins().then(
+      (list) => {
+        if (live) setLogins(list);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [loginsOffered, onLogin, credential, viewOnly]);
 
   // -- the timeline follows new events while the person is at the bottom ------------------
   const onScroll = useCallback(() => {
@@ -467,6 +490,8 @@ export function AgentSessionView({
   const subtitle = session
     ? `${profile}${session.repository ? ` · ${session.repository}${session.branch ? `@${session.branch}` : ''}` : ''}`
     : (events?.subtitle ?? '');
+  const runsOn = session ? runsOnText(session.credential, logins) : null;
+  const usageWait = session && state === 'stopped' ? usageWaitText(session.usage_wait_until) : null;
   // The agent waits for these. An access request is the sandbox's: it does not stop a turn, and
   // a workspace admin often answers it, so it is not counted here.
   const open = openRequests(view).filter((request) => request.kind !== 'access');
@@ -483,6 +508,19 @@ export function AgentSessionView({
         <div className="agent-session-header-text">
           <h1 className="agent-session-title">{title}</h1>
           {subtitle && <p className="agent-session-subtitle">{subtitle}</p>}
+          {runsOn && (
+            <p className="agent-session-credential" data-testid="agent-session-credential">
+              {runsOn}
+            </p>
+          )}
+          {usageWait && (
+            <p
+              className="agent-session-usage-wait text-amber-700 dark:text-amber-400"
+              data-testid="agent-session-usage-wait"
+            >
+              {usageWait}
+            </p>
+          )}
           {view.placement && (
             <p
               className={cn(

@@ -26,6 +26,14 @@ Words in the prompt choose what it does, in their order:
 ``hold``        waits until the file ``release`` is in its state folder, or
                 a cancel
 ``error``       answers the prompt with a JSON-RPC error
+``limit``       answers the prompt as ``claude-agent-acp`` does at a
+                subscription's usage limit: a JSON-RPC internal error with
+                ``data`` ``{"errorKind": "rate_limit", "rateLimit": {"status":
+                "rejected", "resetsAt": <epoch seconds>, "rateLimitType":
+                "five_hour"}}`` (the reset: ``$FAKE_ACP_LIMIT_RESETS_AT``, else
+                in one hour)
+``throttle``    a short rate limit: ``data`` ``{"errorKind": "rate_limit"}``
+                with no ``rateLimit``
 ``env``         says the names of its environment variables, and its folder
 ``system``      says the system prompt the client gave in ``_meta`` (``systemPrompt``)
 ``mcp``         says the MCP servers of the session's new or load (name, URL, headers)
@@ -72,6 +80,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -484,6 +493,31 @@ class FakeAcpAgent:
 
     async def _do_error(self, session_id: str, cancelled: asyncio.Event) -> None:
         raise RequestError.internal_error({"details": "fake failure"})
+
+    async def _do_limit(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """A usage limit, in the form of ``claude-agent-acp``: the message is
+        Claude Code's own text, ``data`` says the kind and the reset."""
+        resets_at = int(
+            os.environ.get("FAKE_ACP_LIMIT_RESETS_AT") or time.time() + 3600
+        )
+        raise RequestError(
+            -32603,
+            "You've hit your limit · resets soon",
+            {
+                "errorKind": "rate_limit",
+                "rateLimit": {
+                    "status": "rejected",
+                    "resetsAt": resets_at,
+                    "rateLimitType": "five_hour",
+                },
+            },
+        )
+
+    async def _do_throttle(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """A short rate limit: no ``rateLimit`` info."""
+        raise RequestError(
+            -32603, "API Error: Rate limit reached", {"errorKind": "rate_limit"}
+        )
 
     async def _do_env(self, session_id: str, cancelled: asyncio.Event) -> None:
         names = sorted(os.environ) if not self.in_process else []

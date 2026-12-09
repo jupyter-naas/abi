@@ -51,6 +51,8 @@ export interface AgentSession {
   lease?: TerminalLease | null;
   /** What its agent runs on: `organisation` or the id of one of its owner's logins; never a value. */
   credential?: string | null;
+  /** A usage limit: no login of its owner had room; it continues by itself at this time. */
+  usage_wait_until?: string | null;
 }
 
 export interface SessionPage {

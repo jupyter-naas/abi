@@ -92,6 +92,13 @@ describe('LoginsTable', () => {
     expect(table([login({ state: 'out' })])).toContain('Out of usage');
   });
 
+  it('shows a login at its usage limit as out until its reset, and ready once it has come', () => {
+    const out = table([login({ state: 'out', out_until: '2026-12-07T15:05:00Z' })]);
+    expect(out).toContain('Out until ');
+    expect(out).toContain('(in 3 h 5 min)');
+    expect(table([login({ state: 'out', out_until: '2026-12-07T11:00:00Z' })])).toContain('Ready');
+  });
+
   it('asks before a removal', () => {
     const html = table([login()], { confirmingId: 'l-1' });
     expect(html).toContain('Remove this login? Its token is deleted.');

@@ -7,7 +7,12 @@ owner's own logins. See ``AGENTS.md``, "The credential of a session".
 * ``choose``: at each start of the agent (on the runner's thread, with the
   call context of the start, resume or prompt): the explicit choice, else the
   session's own credential, else the first entry of the owner's order that
-  has room. A refusal is ``CredentialRefused``: the session's ``error`` event.
+  has room. A recorded login that is out moves the session to the next login
+  of the order that has room, never to the organisation's key. A refusal is
+  ``CredentialRefused``: the session's ``error`` event.
+* ``choose(..., moving=True)``: ABI moves the session itself (its login is
+  out, or its wait is over): only its owner's own logins, never the
+  organisation's key (see ``AGENTS.md``, "The usage limit").
 
 **The rules of a login.** A session's agent runs on a login only when all of
 these hold: the session's owner is the login's owner; the call is the owner's
@@ -35,6 +40,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     ORGANISATION,
     CredentialNotAvailableError,
     CredentialRefused,
+    LimitSignal,
     Login,
     LoginNotFoundError,
     LoginNotInPersonError,
@@ -119,10 +125,9 @@ ORGANISATION_KEY = Credential(ORGANISATION)
 
 
 def has_room(login: Login, now: datetime) -> bool:
-    """A login a session may start on: ``ok``, and not out until later."""
-    if login.state != LoginState.OK:
-        return False
-    return login.out_until is None or login.out_until <= now
+    """A login a session may start on: ``ok``, or ``out`` until a time that
+    has come."""
+    return login.at(now).state == LoginState.OK
 
 
 class SessionCredentials:
@@ -213,17 +218,33 @@ class SessionCredentials:
         profile: Profile,
         choice: str | None,
         context: CallContext,
+        *,
+        moving: bool = False,
     ) -> Credential | None:
         """The credential of this start of the agent; None for a session on an
         enrolled machine. ``choice``: the start's or the resume's explicit
-        one. Refused (``CredentialRefused``) when none can run."""
+        one. Refused (``CredentialRefused``) when none can run.
+
+        ``moving``: the runner moves the session itself, to another login of
+        its owner (its login is out) or back to one (its wait is over). Only
+        the owner's own logins, in their order, never the organisation's key;
+        the offer and the engine's delivery are checked again. The call is
+        not asked to be in person: the runner moves only a session that ran
+        on its owner's login, which its owner started or resumed in person,
+        and nothing outside the runner sets ``moving``."""
         if session.machine_id:
             return None
         kinds = login_kinds(profile)
         if not kinds:
             return ORGANISATION_KEY  # its program takes no login
         org = organisation_key(profile)
-        refusal = self._login_refusal(session, context)
+        refusal = self._login_refusal(session, context, moving=moving)
+        if moving:
+            if refusal is not None:
+                raise refusal
+            if choice is not None and choice != ORGANISATION:
+                return self._named(session, choice, kinds, None)
+            return self._next_login(session, kinds)
         if choice == ORGANISATION:
             return self._organisation(org)
         if choice is not None:
@@ -243,7 +264,9 @@ class SessionCredentials:
                 if has_room(login, self.clock.now()):
                     return Credential(login.id, login)
                 if login.state == LoginState.OUT:
-                    raise self._usage_limit([login])
+                    # Out: the next login of the order with room, never the
+                    # organisation's key by itself.
+                    return self._next_login(session, kinds)
         if refusal is not None:
             # A coordinator, a schedule, Master, a workspace that does not
             # offer logins: the organisation's key, as for a person with none.
@@ -253,10 +276,10 @@ class SessionCredentials:
         return self._first_with_room(session, kinds, org)
 
     def _login_refusal(
-        self, session: Session, context: CallContext
+        self, session: Session, context: CallContext, *, moving: bool = False
     ) -> CredentialRefused | None:
         """Why this start of the agent cannot use a login, or None."""
-        if not in_person(context, session.owner):
+        if not moving and not in_person(context, session.owner):
             return CredentialRefused(
                 "login_not_in_person",
                 "This profile runs on its owner's own login, and a login is used "
@@ -335,6 +358,32 @@ class SessionCredentials:
             "Account › Logins, or put the organisation key in your order",
         )
 
+    def _next_login(self, session: Session, kinds: tuple[str, ...]) -> Credential:
+        """The first login of the owner's order (of each kind the profile
+        takes) that has room; ``organisation`` is passed over. None with room:
+        ``usage_limit`` with the earliest reset of the logins that are out,
+        else ``no_credential``."""
+        now = self.clock.now()
+        out: list[Login] = []
+        for kind in kinds:
+            for entry in self.logins.order_for_session(
+                kind, session_owner=session.owner
+            ):
+                if entry == ORGANISATION:
+                    continue
+                assert isinstance(entry, Login)
+                if has_room(entry, now):
+                    return Credential(entry.id, entry)
+                if entry.state == LoginState.OUT:
+                    out.append(entry)
+        if out:
+            raise self._usage_limit(out)
+        raise CredentialRefused(
+            "no_credential",
+            "None of your logins can run this session: paste a token again in "
+            "Account › Logins, or resume it on another credential",
+        )
+
     @staticmethod
     def _usage_limit(out: list[Login]) -> CredentialRefused:
         resets = [x.out_until for x in out if x.out_until is not None]
@@ -377,6 +426,40 @@ class SessionCredentials:
             provider=provider,
             replaces=replaces,
             token=token,
+        )
+
+    # -- the usage limit ----------------------------------------------------------------
+
+    def limit_reached(
+        self, credential: Credential, session: Session, signal: LimitSignal | None
+    ) -> Login | None:
+        """A turn on ``credential``'s login ended at a rate limit: the login
+        now (``out`` when it is at its limit), read at once."""
+        if credential.login is None:
+            return None
+        return self.logins.limit_reached(
+            credential.login.id, session_owner=session.owner, signal=signal
+        )
+
+    def watch(self, login_id: str, owner: str) -> Login | None:
+        """The 5-minute reading of a login in use by a live session of its
+        owner: the login now."""
+        return self.logins.watch_usage(login_id, session_owner=owner)
+
+    def is_out(self, login: Login | None) -> bool:
+        return login is not None and login.is_out(self.clock.now())
+
+    def moved(
+        self, session: Session, credential: Credential, from_login: str | None
+    ) -> None:
+        if credential.login is None:
+            return
+        self.logins.record_moved(
+            session.id,
+            session.workspace_id,
+            kind=credential.login.kind,
+            from_login=from_login,
+            to_login=credential.login.id,
         )
 
     def used(self, credential: Credential, session: Session) -> None:

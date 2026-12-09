@@ -275,6 +275,11 @@ def session_json(session: Session) -> dict[str, Any]:
         "branch": session.branch,
         # What its agent runs on: "organisation" or a login id, never a value.
         "credential": session.credential,
+        # A usage limit: no login of its owner had room; it continues by
+        # itself at this time (None: it does not wait).
+        "usage_wait_until": None
+        if session.usage_wait is None
+        else session.usage_wait.until.isoformat(),
         # While taken over: who holds the agent in its TUI, and since when.
         "lease": None
         if session.lease is None

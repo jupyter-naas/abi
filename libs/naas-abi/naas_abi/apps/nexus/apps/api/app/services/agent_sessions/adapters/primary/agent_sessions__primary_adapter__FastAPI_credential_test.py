@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -38,6 +39,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LoginUsageReaderAda
 from naas_abi_core.services.agent_session.LoginPorts import (
     ACKNOWLEDGEMENT_VERSION,
     CLAUDE_CODE_TOKEN,
+    LoginState,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import LoginSource, SecretSlot
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
@@ -165,6 +167,29 @@ def test_a_resume_names_another_credential(world):
     assert _idle(client, "alice", sid)["credential"] == "organisation"
     # No body: the session's own.
     assert _post(client, "alice", f"{PREFIX}/{sid}/resume").status_code == 200
+
+
+def test_a_session_that_waits_for_a_usage_limit_shows_until_when(world):
+    nexus, service, delivery = world
+    client = TestClient(build_app(nexus, service))
+    login = _add(nexus, service, "alice", _token("w"))
+    resets = (datetime.now(UTC) + timedelta(hours=1)).replace(microsecond=0)
+    store = service.logins.store
+    store.put_login(store.get_login(login.id).but(state=LoginState.OUT, out_until=resets))
+    sid = _start(client, "alice", credential=login.id).json()["id"]
+    shown = wait_for(
+        lambda: (
+            got
+            if (got := client.get(f"{PREFIX}/{sid}", headers={"X-Test-User": "alice"}).json())[
+                "usage_wait_until"
+            ]
+            else None
+        ),
+        what="the wait",
+    )
+    assert shown["state"] == "stopped"
+    assert shown["usage_wait_until"] == resets.isoformat()
+    assert delivery.launched_logins == []
 
 
 def test_a_credential_of_the_wrong_shape_is_refused_and_never_repeated(world):

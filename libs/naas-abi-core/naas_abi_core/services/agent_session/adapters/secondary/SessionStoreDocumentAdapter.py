@@ -14,6 +14,7 @@ storage.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 from naas_abi_core.services.agent_session.adapters.secondary.session_codec import (
@@ -74,6 +75,9 @@ class SessionStoreDocumentAdapter(SessionStore):
                         FieldSpec(name="workspace_id", type="string", indexed=True),
                         FieldSpec(name="state", type="string", indexed=True),
                         FieldSpec(name="created_at", type="datetime", indexed=True),
+                        # Set only while a session waits for a usage limit:
+                        # the wait check's one key.
+                        FieldSpec(name="wait_until", type="datetime", indexed=True),
                     ),
                 )
             )
@@ -153,6 +157,14 @@ class SessionStoreDocumentAdapter(SessionStore):
         where: list[Predicate] = [("state", "in", sorted(s.value for s in states))]  # type: ignore[list-item]
         for document in self._store().iterate(SESSIONS, where=where):
             yield session_from_data(document.data, document.version)
+
+    def sessions_waiting(self, until: datetime) -> Iterator[Session]:
+        # ``wait_until`` alone: the few waiting sessions, by their own index.
+        where: list[Predicate] = [("wait_until", "lte", until)]
+        for document in self._store().iterate(SESSIONS, where=where):
+            session = session_from_data(document.data, document.version)
+            if session.usage_wait is not None:
+                yield session
 
     # -- events -------------------------------------------------------------------
 

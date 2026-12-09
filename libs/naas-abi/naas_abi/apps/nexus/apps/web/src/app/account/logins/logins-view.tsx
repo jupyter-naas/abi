@@ -10,7 +10,7 @@ import {
   formatReadAt,
   formatReset,
   formatUtilization,
-  stateLabel,
+  loginStateText,
   windowLabel,
 } from '@/lib/agent-logins';
 
@@ -148,7 +148,7 @@ export function LoginsTable({
               </td>
               <td className="account-api-keys-table-cell">
                 <span className={`account-logins-state account-logins-state-${login.state}`}>
-                  {stateLabel(login.state)}
+                  {loginStateText(login, now)}
                 </span>
               </td>
               <td className="account-api-keys-table-cell account-api-keys-table-cell-meta">

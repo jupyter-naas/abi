@@ -26,6 +26,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionState,
     TerminalLease,
+    UsageWait,
 )
 
 T0 = datetime(2026, 12, 1, 12, 30, tzinfo=UTC)
@@ -76,6 +77,25 @@ def test_a_taken_over_session_carries_its_lease_and_never_its_import_mark():
     assert wire.import_mark is None  # the engine's own record
     quiet = lease.__class__(holder="usr_1", since=T0)
     assert pb_to_session(session_to_pb(session.but(lease=quiet))).lease == quiet
+
+
+def test_a_waiting_session_carries_the_time_it_continues_only():
+    session = Session(
+        id="s-1",
+        owner="usr_1",
+        workspace_id="ws-1",
+        profile_id="fake",
+        state=SessionState.STOPPED,
+        created_at=T0,
+        updated_at=T0,
+        last_activity_at=T0,
+        credential="login-1",
+        usage_wait=UsageWait(until=T0, continue_turn=True, resend_turn="t-1"),
+    )
+    wire = pb_to_session(session_to_pb(session))
+    assert wire.usage_wait == UsageWait(until=T0)  # what it sends is the engine's
+    assert wire.credential == "login-1"
+    assert pb_to_session(session_to_pb(session.but(usage_wait=None))).usage_wait is None
 
 
 def test_an_event_keeps_its_integers_and_nested_values():

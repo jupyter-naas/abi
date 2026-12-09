@@ -201,6 +201,16 @@
   color: var(--muted-foreground-hex);
 }
 
+/* What its agent runs on, and a wait for a usage limit (amber). */
+.agent-session-credential {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.agent-session-usage-wait {
+  font-size: var(--font-size-xs);
+}
+
 .agent-session-header-actions {
   display: flex;
   flex-wrap: wrap;
