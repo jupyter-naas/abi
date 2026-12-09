@@ -405,7 +405,7 @@ export function ViewBar<R, K extends string, T extends string>({
   defaultFilterProperty: K;
   /** Layouts that always need a grouping axis (a board's columns). */
   groupedTypes?: T[];
-  /** Layouts that draw the rows rather than list them (a graph): no Sort, Group or Properties. */
+  /** Layouts that draw the rows rather than list them (a graph): Sort, Group and Properties disabled. */
   drawnTypes?: T[];
   /** Axis a grouped layout falls back to when the view has none. */
   defaultGroupBy?: K;
@@ -553,8 +553,30 @@ export function ViewBar<R, K extends string, T extends string>({
           </div>
         </Popover>
 
-        {/* Sort, Group and Properties order and show rows: a layout that draws them has none. */}
-        {!drawn && (
+        {/* Sort, Group and Properties order and show rows: a layout that draws them shows them
+            disabled, so the bar keeps its shape from one view to the next. */}
+        {drawn ? (
+          <>
+            {(
+              [
+                ['Sort', ArrowUpDown],
+                ['Group', Group],
+                ['Properties', Settings2],
+              ] as const
+            ).map(([name, Icon]) => (
+              <ToolbarButton
+                key={name}
+                disabled
+                title={`${name}: not for a view that draws the rows`}
+                aria-label={name}
+                className="cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground"
+              >
+                <Icon size={13} />
+                {!iconOnly && name}
+              </ToolbarButton>
+            ))}
+          </>
+        ) : (
           <>
             {/* Sort */}
             <Popover

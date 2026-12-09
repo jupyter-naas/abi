@@ -121,6 +121,24 @@
 
 <!-- version list -->
 
+## v7.23.0 (2026-12-09)
+
+### Features
+
+- **nexus**: Viewers use apps only, members use tasks
+  ([#1926](https://github.com/jupyter-naas/abi/pull/1926),
+  [`f10346f`](https://github.com/jupyter-naas/abi/commit/f10346f904157afce8addb89d3e252f3e1fedca0))
+
+
+## v7.22.0 (2026-12-09)
+
+### Features
+
+- **nexus**: Group the default sidebar order by feature type
+  ([#1924](https://github.com/jupyter-naas/abi/pull/1924),
+  [`e825ad8`](https://github.com/jupyter-naas/abi/commit/e825ad81d80f823d39463baae96838c621f689c2))
+
+
 ## v7.21.0 (2026-12-08)
 
 

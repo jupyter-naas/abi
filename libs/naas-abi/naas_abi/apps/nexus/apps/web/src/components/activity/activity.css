@@ -381,6 +381,8 @@
 }
 
 .activity-graph-count {
+  /* Below the graph, centred, above Load older (#1942). */
+  align-self: center;
   font-size: 12px;
   color: var(--muted-foreground-hex);
   font-variant-numeric: tabular-nums;

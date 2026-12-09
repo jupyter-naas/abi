@@ -27,13 +27,17 @@ vi.mock('@/app/settings/system/events/event-graph-canvas', () => ({
   EventGraphCanvas: ({
     model,
     onPickProcess,
+    toolbar = true,
+    slicer = 'bottom',
   }: {
     model: { nodes: { id: string; isProcess: boolean }[] };
     onPickProcess: (uri: string) => void;
+    toolbar?: boolean;
+    slicer?: 'top' | 'bottom';
   }) =>
     createElement(
       'div',
-      { 'data-graph': '' },
+      { 'data-graph': '', 'data-toolbar': String(toolbar), 'data-slicer': slicer },
       `${model.nodes.length} nodes`,
       ...model.nodes
         .filter((node) => node.isProcess)
@@ -496,11 +500,24 @@ describe('Activity › Events › Graph', () => {
     await mounted!.flush();
     expect(document.querySelector('[data-events] [data-activity-graph] [data-graph]')).not.toBeNull();
     expect(nodes()).toEqual(expect.arrayContaining([event(2)._uri, event(1)._uri]));
-    // It draws the events, it does not list them: no Sort, Group or Properties; Filter and search stay.
-    expect(document.querySelector('[data-events] [aria-label="Filter"]')).not.toBeNull();
+    // It draws the events, it does not list them: Sort, Group and Properties are shown, disabled;
+    // Filter and search stay, and narrow what it draws (#1937).
+    const filter = document.querySelector<HTMLButtonElement>('[data-events] [aria-label="Filter"]');
+    expect(filter?.disabled).toBe(false);
     for (const tool of ['Sort', 'Group', 'Properties']) {
-      expect(document.querySelector(`[data-events] [aria-label="${tool}"]`), tool).toBeNull();
+      const button = document.querySelector<HTMLButtonElement>(`[data-events] [aria-label="${tool}"]`);
+      expect(button, tool).not.toBeNull();
+      expect(button?.disabled, tool).toBe(true);
     }
+    // The bar's filter is the graph's: no search or filters of its own; its time range on top.
+    const graph = document.querySelector('[data-events] [data-activity-graph] [data-graph]');
+    expect(graph?.getAttribute('data-toolbar')).toBe('false');
+    expect(graph?.getAttribute('data-slicer')).toBe('top');
+    // What it drew is said below it, centred, before the older events (#1942).
+    const view = document.querySelector('[data-events] [data-activity-graph]')!;
+    const count = view.querySelector('[data-graph-count]');
+    expect(count?.textContent).toMatch(/processes drawn/);
+    expect(graph!.compareDocumentPosition(count!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Its filters are the view's, in the URL, as any view's.
     expect(replace).not.toHaveBeenCalled();
   });
