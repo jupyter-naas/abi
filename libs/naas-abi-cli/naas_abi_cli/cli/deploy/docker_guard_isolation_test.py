@@ -182,10 +182,10 @@ class NetDaemon(FakeDaemon):
                     )
             return 200, found
         if parts[0] == "containers" and method == "DELETE":
-            found = self.containers.get(parts[1])
-            if found is not None:
-                for network in list(found["NetworkSettings"]["Networks"]):
-                    self.leave(found["Id"], network)
+            doomed = self.containers.get(parts[1])
+            if doomed is not None:
+                for network in list(doomed["NetworkSettings"]["Networks"]):
+                    self.leave(doomed["Id"], network)
             return super().call(method, path, body)
         if parts == ["networks"] and method == "GET":
             wanted = json.loads(params.get("filters", "{}")).get("label", {})
@@ -218,42 +218,42 @@ class NetDaemon(FakeDaemon):
             self.nets[body["Name"]]["Internal"] = body.get("Internal", False)
             return 201, {"Id": ident, "Warning": ""}
         if parts[0] == "networks" and len(parts) == 2 and method == "GET":
-            data = self._net(parts[1])
-            return (200, data) if data else (404, {"message": "no such network"})
+            net = self._net(parts[1])
+            return (200, net) if net else (404, {"message": "no such network"})
         if parts[0] == "networks" and len(parts) == 2 and method == "DELETE":
-            data = self._net(parts[1])
-            if data is None:
+            net = self._net(parts[1])
+            if net is None:
                 return 404, {"message": "no such network"}
-            if data["Containers"]:
+            if net["Containers"]:
                 return 403, {
                     "message": "error while removing network: network has active endpoints"
                 }
-            del self.nets[data["Name"]]
-            self.networks.pop(data["Name"], None)
-            self.removed_networks.append(data["Name"])
+            del self.nets[net["Name"]]
+            self.networks.pop(net["Name"], None)
+            self.removed_networks.append(net["Name"])
             return 204, None
         if parts[0] == "networks" and parts[2:] == ["connect"]:
-            data = self._net(parts[1])
+            net = self._net(parts[1])
             target = self.containers.get(body["Container"])
-            if data is None or target is None:
+            if net is None or target is None:
                 return 404, {"message": "not found"}
-            if data["Name"] in target["NetworkSettings"]["Networks"]:
+            if net["Name"] in target["NetworkSettings"]["Networks"]:
                 return 403, {
                     "message": "endpoint with name x already exists in network"
                 }
             self.connects.append(
-                (data["Name"], target["Id"], body.get("EndpointConfig") or {})
+                (net["Name"], target["Id"], body.get("EndpointConfig") or {})
             )
-            self.join(target["Id"], data["Name"], body.get("EndpointConfig") or {})
+            self.join(target["Id"], net["Name"], body.get("EndpointConfig") or {})
             return 200, None
         if parts[0] == "networks" and parts[2:] == ["disconnect"]:
-            data = self._net(parts[1])
+            net = self._net(parts[1])
             target = self.containers.get(body["Container"])
-            if data is None or target is None:
+            if net is None or target is None:
                 return 404, {"message": "not found"}
-            if data["Name"] not in target["NetworkSettings"]["Networks"]:
+            if net["Name"] not in target["NetworkSettings"]["Networks"]:
                 return 403, {"message": "container is not connected to the network"}
-            self.leave(target["Id"], data["Name"])
+            self.leave(target["Id"], net["Name"])
             return 200, None
         return super().call(method, path, body)
 
@@ -330,8 +330,8 @@ def test_a_workspace_runs_on_a_network_of_its_own_with_the_hubs_only() -> None:
     assert "coder-alice-ws1" not in daemon.members(CODING)
     network = daemon.nets[own]
     assert network["Labels"] == {LABEL: "acme-coder", OWNER: full}
-    subnet = ipaddress.ip_network(network["IPAM"]["Config"][0]["Subnet"])
-    assert subnet.subnet_of(ipaddress.ip_network(POOL)) and subnet.prefixlen == 28
+    subnet = ipaddress.IPv4Network(network["IPAM"]["Config"][0]["Subnet"])
+    assert subnet.subnet_of(ipaddress.IPv4Network(POOL)) and subnet.prefixlen == 28
     # Egress, like the coding network: a bridge with a gateway.
     assert network["Internal"] is False
     # The hubs answer by their names on it, and never route through it.

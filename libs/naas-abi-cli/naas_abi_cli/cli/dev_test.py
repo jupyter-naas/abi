@@ -1645,7 +1645,7 @@ def test_a_wide_bind_keeps_self_registration_off_and_says_so(
     monkeypatch, tmp_path, capsys
 ) -> None:
     spawned: dict = {}
-    monkeypatch.setattr(dev, "BIND_HOST", "0.0.0.0")
+    monkeypatch.setattr(dev, "BIND_HOST", "0.0.0.0")  # nosec B104 - test wide bind, not a bind
     monkeypatch.delenv("ABI_DEV_IDP_SIGNUP", raising=False)
     monkeypatch.delenv("ABI_IDP_SIGNUP", raising=False)
     monkeypatch.setattr(dev, "_dev_dir", lambda: tmp_path)

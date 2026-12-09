@@ -219,10 +219,10 @@ def test_the_idp_module_gets_its_configuration_and_other_modules_do_not(tmp_path
         ("127.0.0.1", {}, True),
         ("localhost", {}, True),
         ("::1", {}, True),
-        ("0.0.0.0", {}, False),
+        ("0.0.0.0", {}, False),  # nosec B104 - a bind value under test, not a bind
         ("::", {}, False),
         ("192.168.1.20", {}, False),
-        ("0.0.0.0", {"ABI_DEV_IDP_SIGNUP": "1"}, True),
+        ("0.0.0.0", {"ABI_DEV_IDP_SIGNUP": "1"}, True),  # nosec B104 - a bind value under test, not a bind
         ("127.0.0.1", {"ABI_DEV_IDP_SIGNUP": "0"}, False),
     ],
 )
