@@ -1210,6 +1210,14 @@ def _configure_middleware(app: FastAPI) -> None:
     app.add_middleware(CORSMiddleware, **cors_kwargs)
     app.add_middleware(SecurityHeadersMiddleware)
 
+    # Each request is the boundary of IAM's action log (#1865): the actions it was
+    # allowed are recorded once it succeeded.
+    from naas_abi.apps.nexus.apps.api.app.services.iam.action_scope import (
+        ActionScopeMiddleware,
+    )
+
+    app.add_middleware(ActionScopeMiddleware)
+
     # Per-actor HTTP activity log. Reads ActivityLogService from
     # app.state.activity_log_service (wired by the engine); if absent,
     # the middleware is a no-op.

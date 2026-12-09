@@ -1,7 +1,8 @@
 # Activity ↔ Permissions: every IAM action an ontology process type
 
 - **Status:** Accepted (modelling, IRI scheme, levels and emission point agreed on
-  2026-12-09; the volume is an estimate, measured in S3)
+  2026-12-09; implemented in S3, whose in-process cost is below; the volume and the deployed
+  path's cost are measured with the #1794 load)
 - **Date:** 2026-12-09
 - **Relates to:** epic #1862, S1 #1863. S2 #1864 (one correlation key, one actor naming), S3
   #1865 (logging at enforcement), S5 #1867 (coverage gate), S6 #1868 (its gaps), S7 #1869 (the
@@ -174,11 +175,50 @@ type to be the action Permissions grants, checked in CI so the taxonomy and the 
     its catalog; the core test fails until both agree.
 - **Compatibility:** the proto field is new (9); an older reader ignores it. A catalog registered
   by an older client has no events until it is registered again.
-- **Not in the triple store yet:** the core services' ontologies (`EventOntology`, the
-  `*EventOntology` files, `ActionOntology`, `EngineActionTypes`) and Nexus's action types are
-  not loaded into the live schema graph today; only modules' ontologies are. The acceptance is
-  proven over the same files in an in-memory graph. Loading them at boot is needed before the UI
-  (S7) queries the store, and is left to S3 or S7.
+- **In the triple store (S3):** the core services' ontologies (every
+  `services/*/ontologies/modules/*.ttl`: `EventOntology`, the `*EventOntology` files,
+  `ActionOntology`, `EngineActionTypes`, `ActionEventOntology`) are loaded into the live schema
+  graph at start, before the modules' own (`EngineOntologyLoader.core_ontologies`); Nexus's
+  `NexusActionTypes` is one of the `naas_abi` module's ontologies. Loading is idempotent: the
+  store's `load_schema` skips a file whose content it already holds, and a path listed twice is
+  loaded once.
 - **Event ontologies:** each linked one imports `abi:ActionOntology` directly. The coding
   environment and source control ones gained the `owl:Ontology` header they lacked. Their
   generated Python is unchanged (onto2py ignores class annotations).
+
+## Implementation (S3, #1865)
+
+- **Records.** `ActionEventOntology` (`services/iam/ontologies/modules/`) declares
+  `abi:ActionPerformed` and `abi:ActionDenied` (`abi:LogProcess`), with the action as data
+  (`actionName`, `actionClass`, `accessLevel`), the resource, the outcome (`performed`, `denied`,
+  `not_found`), IAM's reason, the deciding statement (`policyId`, `statementIndex`,
+  `statementSid`, `decidedBy`, `policyScope`), the principal and the actor (S2's naming), the
+  trace, and `durationMs` (the call's, or the refusal's decision). IAM's `Decision` now carries
+  its deciding statement (proto `iam.v1.Decision.statement`, field 4, new), so a refusal names
+  the policy that refused it in every process.
+- **Emission** (`services/iam/action_log.py`). `IIAMService.require` and `require_declared`,
+  the guards' own refusals (`guard.py`, `enforcement.py`: an unknown or mismatched container, a
+  lost placement race) and Nexus's `authz.require`/`require_scope` call `action_log.allowed` or
+  `action_log.denied`. An allowed action is noted in the call's `action_scope` (a context
+  variable), recorded once per action and resource when the scope closes without error, merged
+  into an enclosing scope when nested, and recorded at once when no boundary is open (an
+  in-process call, a streamed transfer). Boundaries: the NATS dispatch
+  (`DomainRPCDispatcher.call`) and Nexus's `ActionScopeMiddleware` (one per HTTP request; a
+  status of 400 or more drops what it noted). The engine's own service account is skipped by
+  default (its bookkeeping: cache fills, schema loads), which answers the volume unknown above.
+- **Batching.** A `Batcher` (`utils/Batcher.py`, the activity log's, moved to core) per process
+  takes the records off the call; its flusher builds the events and sends a batch with
+  `EventService.publish_many`: one `append_many` (one transaction, one NATS request from a client
+  process: `abi.svc.event.v1.append_many`). The flusher runs as the engine's service account;
+  `event:Append` covers both subjects.
+- **Configuration** (`services.iam.action_log`): `enabled`, `levels` (default `[write, admin]`),
+  `denials` (default true), `read_sample_rate` (0 to 1, default 0), `skip_service_accounts`
+  (default `[engine]`), `max_batch`, `interval_seconds`, `max_queue`. A full queue drops the
+  oldest records with a warning, never blocks the call.
+- **Cost** (in process, `python -m naas_abi_core.services.iam.action_log_benchmark`): a few
+  microseconds added on the call for a recorded write or a refusal (a `require` costs some 13 to
+  35 µs), and about 40 µs of the flusher's CPU per record, off the call, in batches. The
+  deployed path (HTTPS → API → NATS → engine) is measured with the #1794 load before the epic
+  merges.
+- **The Events inspector** heads an action record with its action, outcome and policy, and
+  shows a refusal as an error.

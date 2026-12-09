@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI
@@ -30,6 +31,13 @@ from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
+
+# Generated from the nexus catalog (``...services/iam/action_types.py``); named here,
+# not imported, so loading the module does not load the Nexus API.
+NEXUS_ACTION_TYPES_FILE = (
+    Path(__file__).resolve().parent
+    / "apps/nexus/apps/api/app/services/iam/ontologies/modules/NexusActionTypes.ttl"
+)
 
 
 def _initialize_nexus_service_registry() -> None:
@@ -875,6 +883,11 @@ class ABIModule(BaseModule):
 
     def on_load(self):
         super().on_load()
+        # The nexus catalog's actions as process types (NexusActionTypes, #1863):
+        # loaded into the schema graph beside the engine's own (#1865).
+        nexus_action_types = str(NEXUS_ACTION_TYPES_FILE)
+        if nexus_action_types not in self.ontologies:
+            self.ontologies.append(nexus_action_types)
         # from naas_abi_core.services.triple_store.TripleStorePorts import OntologyEvent
         # from rdflib import URIRef
 

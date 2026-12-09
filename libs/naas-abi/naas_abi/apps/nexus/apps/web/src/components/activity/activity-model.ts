@@ -122,6 +122,38 @@ export function isErrorType(uri: string): boolean {
   return typeLabel(uri).endsWith('Error');
 }
 
+/** IAM's record of a call it refused (#1865): not an error of a service, but shown as one. */
+export function isDenialType(uri: string): boolean {
+  return uri === `${ABI}ActionDenied`;
+}
+
+/** What IAM's action records say (#1865), as the inspector heads them. */
+export interface ActionFacts {
+  /** The qualified action, `nexus:PutFile`. */
+  action: string;
+  /** `performed`, `denied`, or `not_found` (refused and hidden). */
+  outcome: string | null;
+  /** IAM's reason: `allow`, `explicit_deny`, `implicit_deny`, `container_mismatch`… */
+  reason: string | null;
+  /** The policy whose statement decided, and that statement (its sid, else its index). */
+  policy: string | null;
+  statement: string | null;
+}
+
+/** The facts of an `ActionPerformed` or `ActionDenied`; null for any other event. */
+export function actionFacts(event: PlatformEvent): ActionFacts | null {
+  const action = text(event.action_name);
+  if (!action || !(isDenialType(event._class_uri) || event._class_uri === `${ABI}ActionPerformed`)) return null;
+  const index = text(event.statement_index);
+  return {
+    action,
+    outcome: text(event.outcome),
+    reason: text(event.decision_reason),
+    policy: text(event.policy_id),
+    statement: text(event.statement_sid) ?? (index === null ? null : `#${index}`),
+  };
+}
+
 function text(value: unknown): string | null {
   if (typeof value === 'string') return value.trim() || null;
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
