@@ -1066,7 +1066,9 @@ class PasswordForge:
     def _page(self, items: list, path: str) -> list:
         import re
 
-        page = int(re.search(r"page=(\d+)", path).group(1))
+        found = re.search(r"page=(\d+)", path)
+        assert found is not None
+        page = int(found.group(1))
         if self.page_size is None:
             return list(items) if page == 1 else []
         start = (page - 1) * self.page_size
