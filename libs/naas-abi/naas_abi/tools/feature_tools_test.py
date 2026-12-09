@@ -128,7 +128,8 @@ def test_maps_real_catalog_has_the_builtin_layers() -> None:
         layer["id"]
         for layer in maps_tools.parse_maps_catalog(maps_tools.CATALOG_PATH.read_text())
     }
-    assert {"earthquakes", "wildfires", "presence"} <= ids
+    # The "presence" layer left the catalog (532c8f754).
+    assert {"earthquakes", "wildfires"} <= ids
 
 
 # ── Settings: secret values never reach the model ───────────────────────────
