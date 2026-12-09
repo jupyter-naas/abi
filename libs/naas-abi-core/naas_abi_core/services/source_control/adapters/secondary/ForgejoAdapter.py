@@ -449,6 +449,9 @@ class ForgejoAdapter(ISourceControlAdapter):
             page += 1
 
     def _is_collaborator(self, repo_id: str, username: str) -> bool:
+        """Whether ``username`` is a collaborator of ``repo_id``. A check the
+        forge does not answer counts as one: IAM is then asked, and the
+        removal still runs, rather than the whole mint failing."""
         try:
             self._request(
                 "GET", self._repo(repo_id, f"/collaborators/{_seg(username)}")
@@ -456,7 +459,10 @@ class ForgejoAdapter(ISourceControlAdapter):
         except SourceControlError as exc:
             if exc.status == 404:
                 return False
-            raise
+            logger.warning(
+                f"Whether {username} is a collaborator of {repo_id} could not be "
+                f"read ({exc.status}): taken as one"
+            )
         return True
 
     def list_contents(

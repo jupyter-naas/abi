@@ -30,6 +30,7 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
     REVIEW_APPROVED,
+    REVIEW_CHANGES_REQUESTED,
     AccessDeniedError,
     Branch,
     BranchNotFoundError,
@@ -90,6 +91,11 @@ def _branch_missing(repo_id: str, name: str):
 
 def _proposal_missing(repo_id: str, number: int | str):
     return lambda: ProposalNotFoundError(f"Proposal {number} not found in {repo_id}")
+
+
+# The review states that change a reviewer's verdict on a proposal; a dismissed
+# review never reaches the service (the adapters drop it).
+_VERDICTS = frozenset({REVIEW_APPROVED, REVIEW_CHANGES_REQUESTED})
 
 
 def _approves(event: str) -> bool:
@@ -732,11 +738,14 @@ class SourceControlService(ServiceBase):
         )
         if required <= 0:
             return
-        # Each reviewer's latest review counts, once: a second approval adds
+        # Each reviewer's latest verdict counts, once: a second approval adds
         # nothing, and one its reviewer replaced (changes requested) is none.
+        # A comment or a pending review changes no verdict (an inline comment
+        # is a COMMENT review): the forge still shows the approval.
         latest: dict[str, str] = {}
         for review in self._adapter.list_reviews(repo_id=repo_id, number=number):
-            latest[review.author] = review.state
+            if review.state in _VERDICTS:
+                latest[review.author] = review.state
         approvals = sum(
             1
             for author, state in latest.items()
