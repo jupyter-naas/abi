@@ -27,5 +27,15 @@ class ABIModule(BaseModule):
         enabled: true
         config:
             datastore_path: "qwen"
+            # OpenAI-compatible endpoint serving the Qwen models of models/
+            # (vLLM, LiteLLM, ...). Defaults to a local vLLM server.
+            api_base_url: "http://localhost:8000/v1"
+            api_key: "{{ secret.QWEN_API_KEY }}"
+            # The name the endpoint serves Qwen4 35B A3B under.
+            qwen_4_model_id: "Qwen/Qwen4-35B-A3B-FP8"
         """
+
         datastore_path: str = "qwen"
+        api_base_url: str = "http://localhost:8000/v1"
+        api_key: str = "EMPTY"
+        qwen_4_model_id: str = "Qwen/Qwen4-35B-A3B-FP8"
