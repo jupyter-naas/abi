@@ -8,6 +8,13 @@ import { WS, fakeApi, publishedType, resourcePage } from '@/components/access/ac
 import { WorkspaceModules } from './modules';
 
 vi.mock('@/hooks/use-workspace-resources', () => ({ reloadWorkspaceResources: vi.fn() }));
+vi.mock('next/link', async () => {
+  const { createElement } = await import('react');
+  return {
+    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
+      createElement('a', { href, ...rest }, children as never),
+  };
+});
 
 const OFFER = {
   workspace_id: 'ws-1',
@@ -239,5 +246,39 @@ describe('Settings › Access › Modules', () => {
       'pol_grants',
     );
     expect(mounted.host.querySelector('[data-modules-notice]')?.textContent).toBe('acme.people added to Analysts grants.');
+  });
+
+  it("shows each kind's action and the events it emits, read once for the page, linking to Activity", async () => {
+    const parts = setup();
+    const ABI = 'http://ontology.naas.ai/abi/';
+    const emitsApi = {
+      read: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          counted: true,
+          actions: [
+            { action: 'module:RunWorkflow', service: 'module', name: 'RunWorkflow', level: 'write', resource_types: ['workflow'], events: [`${ABI}discovery/RunStarted`] },
+            { action: 'module:UseAgent', service: 'module', name: 'UseAgent', level: 'write', resource_types: ['agent'], events: [] },
+          ],
+          types: [{ event_type: `${ABI}discovery/RunStarted`, label: 'RunStarted', service: 'discovery', count: 3, last_at: '2026-12-09T09:00:00+00:00' }],
+        },
+      }),
+    };
+    mounted = await mount(WorkspaceModules, {
+      workspaceId: 'ws-1',
+      api: parts.api,
+      offerApi: parts.offerApi as unknown as OfferApi,
+      emitsApi,
+    });
+    const m = mounted;
+    await m.flush();
+    await m.click(m.host.querySelector('tr[data-module="acme.sales"] [data-action="contents"]'));
+    expect(emitsApi.read).toHaveBeenCalledTimes(1);
+    expect(emitsApi.read).toHaveBeenCalledWith(['module']);
+    const cell = m.host.querySelector('tr[data-module-kind="workflows|acme.sales"] td[data-field="emits"]')!;
+    expect(cell.textContent).toContain('module:RunWorkflow');
+    const chip = cell.querySelector('a[data-emits-type]')!;
+    expect(chip.textContent).toBe('RunStarted · 3');
+    expect(chip.getAttribute('href')).toBe(`/settings/activity?view=events&type=${encodeURIComponent(`${ABI}discovery/RunStarted`)}`);
   });
 });

@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { ownerHref } from '@/components/access/policies/policy-owners';
+import { ActionEmitsChips, EMITS_NOTE, useActionEmits } from '@/components/activity/action-emits-ui';
+import type { ActionEmitsApi } from '@/components/activity/action-emits';
 import { AccessLevelChoice } from '@/components/settings/access-level-choice';
 import { BulkAccessBar, SelectAllCell, SelectRowCell, useRowSelection } from '@/components/settings/bulk-access';
 import { PolicyPicker } from '@/components/settings/policy-picker';
@@ -48,7 +50,8 @@ const message = (e: unknown, fallback: string) => (e instanceof Error && e.messa
  * workspace, apart from the Nexus features (Access › Features). A policy picked in the header:
  * "<W> access" caps it for everyone in the workspace, admins included (Denies above the level);
  * another policy grants it to its holders (Allows up to the level). Each change is saved at once,
- * as the caller.
+ * as the caller. For a platform administrator, each action unfolded shows the event types it
+ * emits, counted in the event log, each a link to Activity (#1869).
  */
 export function CoreServices({
   workspaceId,
@@ -57,9 +60,13 @@ export function CoreServices({
   onPolicyChange,
   pickerPrefix,
   policyPicker = true,
+  emitsApi,
 }: {
   workspaceId: string;
   api?: AccessLevelsApi;
+  /** What each action emits (`GET /api/admin/events/emits`); null reads nothing. Left out:
+   *  read for a platform administrator. */
+  emitsApi?: ActionEmitsApi | null;
   initialPolicy?: string | null;
   onPolicyChange?: (policyId: string | null) => void;
   /** Before the Policy dropdown, in its row: Platform settings' Organization picker. */
@@ -95,6 +102,8 @@ export function CoreServices({
     () => (isOrgTarget(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
     [state, workspaceId],
   );
+  // One read for the page: the services' actions and what they emit.
+  const emits = useActionEmits(useMemo(() => rows.map((row) => row.name), [rows]), emitsApi);
   const table = useSettingsTable({
     rows,
     columns: SERVICE_COLUMNS,
@@ -250,6 +259,8 @@ export function CoreServices({
                         value={row.level}
                         mode={state.mode}
                         disabled={!state.editable || saving}
+                        emits={emits ? (action) => <ActionEmitsChips action={action} index={emits} /> : undefined}
+                        emitsNote={EMITS_NOTE}
                         onChange={(level) => void change(row, level)}
                       />
                     </td>
