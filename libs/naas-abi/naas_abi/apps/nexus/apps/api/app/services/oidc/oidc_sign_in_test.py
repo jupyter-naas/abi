@@ -35,7 +35,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
 from naas_abi.apps.nexus.apps.api.app.services.identity_events.middleware import (
     RequestIdentityMiddleware,
 )
-from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime
+from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime, sign_in_log
 from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.primary.oidc__primary_adapter__FastAPI import (  # noqa: E501
     BINDING_COOKIE,
 )
@@ -52,6 +52,10 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.port import UserConflictErro
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.identity.IdentityPorts import ProviderUnavailableError, SignInError
+from naas_abi_core.services.identity.ontologies.modules.IdentityEventOntology import (
+    SignIn,
+    SignOut,
+)
 from naas_abi_core.services.identity.tests.fake_idp import FakeIdP
 from naas_abi_core.services.identity.tests.identity_contract import (
     bootstrapped_iam,
@@ -98,14 +102,42 @@ def _app() -> FastAPI:
     return app
 
 
+class Recorded:
+    """What is recorded of the sign-ins (#1941): the engine identity service's events
+    (``emit``) and Nexus's sign-in log (``publish_many``, its batches sent at once)."""
+
+    def __init__(self) -> None:
+        self.by_identity: list = []
+        self.by_nexus: list = []
+        self.log = sign_in_log.SignInLog(lambda: self)
+
+    def emit(self, event) -> None:
+        self.by_identity.append(event)
+
+    def publish_many(self, batch) -> None:
+        self.by_nexus.extend(batch)
+
+    def nexus(self) -> list:
+        self.log.flush()
+        return self.by_nexus
+
+
 class NexusHarness:
     """The fixtures of a sign-in against ``harness``, whose redirect URI is ``CALLBACK``."""
 
     # The ``provisioning`` setting the provider is configured with.
     provisioning = "none"
 
+    @pytest.fixture
+    def recorded(self):
+        found = Recorded()
+        previous = sign_in_log.configure(found.log)
+        yield found
+        found.log.close(timeout=0)
+        sign_in_log.configure(previous)
+
     @pytest_asyncio.fixture
-    async def nexus(self, harness, tmp_path, monkeypatch):
+    async def nexus(self, harness, tmp_path, monkeypatch, recorded):
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}")
         monkeypatch.setattr(database, "async_engine", engine)
         monkeypatch.setattr(database, "_is_sqlite", True)
@@ -120,6 +152,7 @@ class NexusHarness:
         iam = bootstrapped_iam()
         provider = replace(provider_of(harness), provisioning=self.provisioning)
         identity = identity_service(harness, iam, providers=[provider])
+        identity.events = recorded
         test_runtime = runtime.OidcRuntime(lambda: identity, lambda: iam)
         test_runtime.principals._cache_seconds = 0
         previous = runtime.configure(test_runtime)
@@ -185,12 +218,15 @@ class NexusSignInContract(NexusHarness):
         assert attached == []
 
     @pytest.mark.asyncio
-    async def test_sign_ins_and_outs_are_audited(self, nexus, harness):
+    async def test_sign_ins_and_outs_are_in_the_event_log_once(self, nexus, harness, recorded):
+        """#1941: the identity service records the sign-in, Nexus the sign-out and the
+        refusals the identity service never saw; nothing writes ``audit_logs``."""
         from sqlalchemy import text
 
-        client, _, sessions = nexus
+        client, iam, sessions = nexus
         user = harness.create_user(f"aud-{os.urandom(3).hex()}@example.com")
         await self._sign_in(client, harness, user)
+        principal = iam.store.find_user(harness.issuer, user.subject).id
         csrf = (await client.get("/api/auth/oidc/session")).json()["csrf_token"]
         await client.post("/api/auth/oidc/logout", headers={"X-CSRF-Token": csrf})
         started = await client.get(
@@ -199,15 +235,84 @@ class NexusSignInContract(NexusHarness):
         client.cookies.clear()
         await client.get(harness.sign_in(started.headers["location"], user))  # another browser
 
+        # The sign-in, once: by the identity service's code exchange.
+        (signed_in,) = [e for e in recorded.by_identity if isinstance(e, SignIn)]
+        assert (signed_in.outcome, signed_in.user_id, signed_in.method) == (
+            "signed_in",
+            principal,
+            "code",
+        )
+        signed_out, refused = recorded.nexus()
+        assert isinstance(signed_out, SignOut)
+        assert (signed_out.provider, signed_out.user_id, signed_out.method) == (
+            harness.provider_name,
+            principal,
+            "session",
+        )
+        assert isinstance(refused, SignIn)
+        assert (refused.provider, refused.outcome, refused.reason, refused.method) == (
+            harness.provider_name,
+            "failed",
+            "browser_mismatch",
+            "code",
+        )
+        # Stamped in their request: the sign-out names its person as the actor.
+        assert signed_out.actor_user_id == principal
+        assert signed_out.created_at is not None
         async with sessions() as db:
-            rows = (
-                await db.execute(
-                    text("SELECT action, success, details FROM audit_logs ORDER BY id")
-                )
-            ).all()
-        actions = sorted((r.action, bool(r.success)) for r in rows)
-        assert actions == [("login", False), ("login", True), ("logout", True)]
-        assert any("browser_mismatch" in (r.details or "") for r in rows)
+            (count,) = (await db.execute(text("SELECT COUNT(*) FROM audit_logs"))).one()
+        assert count == 0
+
+    @pytest.mark.asyncio
+    async def test_a_refused_exchange_is_recorded_once_by_the_identity_service(
+        self, nexus, harness, recorded
+    ):
+        client, _, _ = nexus
+        user = harness.create_user(f"bad-{os.urandom(3).hex()}@example.com")
+        started = await client.get(
+            "/api/auth/oidc/login", params={"provider": harness.provider_name}
+        )
+        callback = harness.sign_in(started.headers["location"], user)
+        query = parse_qs(urlsplit(callback).query)
+        landed = await client.get(
+            "/api/auth/oidc/callback", params={"code": "not-a-code", "state": query["state"][0]}
+        )
+        assert landed.headers["location"] == f"{WEB}/auth/login?sso_error=sign_in_failed"
+        (failed,) = [e for e in recorded.by_identity if isinstance(e, SignIn)]
+        assert failed.outcome == "failed" and failed.reason
+        assert recorded.nexus() == []
+
+    @pytest.mark.asyncio
+    async def test_an_unavailable_event_log_never_blocks_a_sign_in_or_out(
+        self, nexus, harness, recorded
+    ):
+        """Best effort (#1941): the sign-in log's sink and the identity service's
+        both fail; the person signs in and out all the same."""
+
+        class Broken:
+            def emit(self, event):
+                raise RuntimeError("event log down")
+
+            def publish_many(self, batch):
+                raise RuntimeError("event log down")
+
+        warnings: list[str] = []
+        failing = sign_in_log.SignInLog(lambda: Broken(), warn=warnings.append)
+        sign_in_log.configure(failing)
+        runtime.RUNTIME.identity._identity().events = Broken()
+        client, _, _ = nexus
+        user = harness.create_user(f"down-{os.urandom(3).hex()}@example.com")
+        landed = await self._sign_in(client, harness, user)
+        assert landed.headers["location"].startswith(f"{WEB}/auth/callback")
+        assert (await client.get("/api/auth/me")).status_code == 200
+        csrf = (await client.get("/api/auth/oidc/session")).json()["csrf_token"]
+        out = await client.post("/api/auth/oidc/logout", headers={"X-CSRF-Token": csrf})
+        assert out.status_code == 200
+        assert (await client.get("/api/auth/me")).status_code == 401
+        # The record was queued, then dropped with a warning when its batch failed.
+        failing.flush()
+        assert warnings and "not recorded" in warnings[0]
+        failing.close(timeout=0)
 
     @pytest.mark.asyncio
     async def test_the_same_identity_signs_in_to_the_same_account(self, nexus, harness):
@@ -370,14 +475,27 @@ class NexusSignInContract(NexusHarness):
         assert replayed.headers["location"] == f"{WEB}/auth/login?sso_error=expired_request"
 
     @pytest.mark.asyncio
-    async def test_an_email_another_account_holds_is_never_linked(self, nexus, harness):
-        client, _, sessions = nexus
+    async def test_an_email_another_account_holds_is_never_linked(self, nexus, harness, recorded):
+        client, iam, sessions = nexus
         email = f"ivy-{os.urandom(3).hex()}@example.com"
         async with sessions() as db:
             db.add(UserModel(id="legacy-ivy", email=email, name="Ivy"))
             await db.commit()
-        landed = await self._sign_in(client, harness, harness.create_user(email))
+        ivy = harness.create_user(email)
+        landed = await self._sign_in(client, harness, ivy)
         assert landed.headers["location"] == f"{WEB}/auth/login?sso_error=email_in_use"
+        # The provider and IAM signed Ivy in (the identity service's record); Nexus
+        # refused the account, and records that refusal (#1941).
+        principal = iam.store.find_user(harness.issuer, ivy.subject).id
+        (signed_in,) = [e for e in recorded.by_identity if isinstance(e, SignIn)]
+        assert signed_in.outcome == "signed_in"
+        (refused,) = recorded.nexus()
+        assert (refused.outcome, refused.reason, refused.user_id, refused.provider) == (
+            "failed",
+            "email_in_use",
+            principal,
+            harness.provider_name,
+        )
 
     @pytest.mark.asyncio
     async def test_an_email_domain_routes_to_its_provider(self, nexus, harness):
