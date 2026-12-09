@@ -21,6 +21,7 @@ export default function AgentSessionRoute() {
   const profiles = shared?.profiles;
   const noteSession = shared?.noteSession;
   const profileName = useCallback((id: string) => profiles?.[id]?.name, [profiles]);
+  const hasTerminal = useCallback((id: string) => profiles?.[id]?.terminal, [profiles]);
   useRegisterShellTitle('Agent session');
   // The param can still hold an escape (`%2F`); a malformed one stays as it is.
   const id = decodeSegment(sessionId);
@@ -31,6 +32,7 @@ export default function AgentSessionRoute() {
         sessionId={id}
         api={shared?.api ?? fallbackApi}
         profileName={profileName}
+        hasTerminal={hasTerminal}
         listHref={agentSessionsPath(workspaceId)}
         onSessionChange={noteSession}
       />

@@ -4,8 +4,9 @@ The profiles of the core ``agent_session`` service: the built-in ones (the
 engine configuration's, read-only) and the workspace's own.
 
 * ``GET /profiles?workspace_id=``: the profiles the caller may list, each with
-  ``usable`` (the caller may start a session with it) and ``model_offered``
-  (the workspace offers its model);
+  ``usable`` (the caller may start a session with it), ``model_offered``
+  (the workspace offers its model) and ``terminal`` (its program has a TUI: a
+  session of it may be taken over);
 * ``GET /profiles/{id}?workspace_id=``: one of them;
 * ``POST /profiles/{id}?workspace_id=``: a workspace profile (a workspace
   admin): its fields as the body;
@@ -107,6 +108,8 @@ def view_json(view: ProfileView) -> dict[str, Any]:
         **profile_json(view.profile),
         "usable": view.usable,
         "model_offered": view.model_offered,
+        # Its program has a TUI: a session of it may be taken over.
+        "terminal": view.terminal,
     }
 
 

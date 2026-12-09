@@ -24,6 +24,7 @@ import { Badge } from '@/components/ui/badge';
 import { Notice } from '@/components/ui/notice';
 import { FileChip } from './file-chip';
 import {
+  giveBackReasonLabel,
   stopReasonLabel,
   type PlanEntry,
   type SessionView,
@@ -206,6 +207,27 @@ function ErrorView({ item }: { item: Extract<TimelineItem, { type: 'error' }> })
   );
 }
 
+/** The mark of an item that the owner did in the agent's TUI (`source: "terminal"`). */
+function FromTerminal() {
+  return (
+    <span className="agent-session-from-terminal" data-testid="agent-session-from-terminal">
+      <SquareTerminal size={11} aria-hidden="true" />
+      From the terminal
+    </span>
+  );
+}
+
+function giveBackLine(item: Extract<TimelineItem, { type: 'give_back' }>): string {
+  const why = item.reason === 'button' ? 'Given back to the agent' : `Given back to the agent: ${giveBackReasonLabel(item.reason)}`;
+  if (item.import === 'done') {
+    return item.count > 0
+      ? `${why} (${item.count} ${item.count === 1 ? 'event' : 'events'} from the terminal)`
+      : `${why} (nothing new from the terminal)`;
+  }
+  if (item.import === 'skipped') return `${why} (the terminal's turns could not be added here)`;
+  return why;
+}
+
 const STATUS_LINES: Record<string, string> = {
   stopped: 'The agent stopped',
   closed: 'The session is closed',
@@ -235,7 +257,8 @@ function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = nu
   switch (item.type) {
     case 'user':
       return (
-        <div className="agent-session-user" data-seq={item.seq}>
+        <div className="agent-session-user" data-seq={item.seq} data-source={item.fromTerminal ? 'terminal' : undefined}>
+          {item.fromTerminal && <FromTerminal />}
           {item.text && <p>{item.text}</p>}
           {item.files.length > 0 && (
             <div className="agent-session-files" aria-label="Files">
@@ -250,16 +273,32 @@ function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = nu
       );
     case 'text':
       return item.role === 'thought' ? (
-        <ThoughtView text={item.text} truncated={item.truncated} />
+        item.fromTerminal ? (
+          <div data-source="terminal">
+            <FromTerminal />
+            <ThoughtView text={item.text} truncated={item.truncated} />
+          </div>
+        ) : (
+          <ThoughtView text={item.text} truncated={item.truncated} />
+        )
       ) : (
-        <div className="agent-session-agent" data-seq={item.seq}>
+        <div className="agent-session-agent" data-seq={item.seq} data-source={item.fromTerminal ? 'terminal' : undefined}>
+          {item.fromTerminal && <FromTerminal />}
           <Markdown text={item.text} />
           {item.truncated && <CutNote />}
         </div>
       );
     case 'tool': {
       const step = view.tools[item.toolCallId];
-      return step ? <ToolStepView step={step} /> : null;
+      if (!step) return null;
+      return item.fromTerminal ? (
+        <div data-source="terminal">
+          <FromTerminal />
+          <ToolStepView step={step} />
+        </div>
+      ) : (
+        <ToolStepView step={step} />
+      );
     }
     case 'request': {
       const request = view.requests[item.requestId];
@@ -282,7 +321,28 @@ function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = nu
       );
     }
     case 'plan':
-      return <PlanView entries={item.entries} truncated={item.truncated} />;
+      return item.fromTerminal ? (
+        <div data-source="terminal">
+          <FromTerminal />
+          <PlanView entries={item.entries} truncated={item.truncated} />
+        </div>
+      ) : (
+        <PlanView entries={item.entries} truncated={item.truncated} />
+      );
+    case 'takeover':
+      return (
+        <p className="agent-session-status-line agent-session-terminal-row" data-kind="takeover">
+          <SquareTerminal size={12} aria-hidden="true" />
+          Taken over in the terminal{item.turnCancelled ? ' (the running turn was cancelled)' : ''}
+        </p>
+      );
+    case 'give_back':
+      return (
+        <p className="agent-session-status-line agent-session-terminal-row" data-kind="give_back" data-reason={item.reason}>
+          <SquareTerminal size={12} aria-hidden="true" />
+          {giveBackLine(item)}
+        </p>
+      );
     case 'mode':
       return (
         <div className="agent-session-chip-row">

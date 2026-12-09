@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { emptyView, openRequests, reduceEvents, reduceSession, stopReasonLabel, type SessionView } from './reducer';
+import {
+  emptyView,
+  giveBackReasonLabel,
+  openRequests,
+  reduceEvents,
+  reduceSession,
+  stopReasonLabel,
+  type SessionView,
+} from './reducer';
 import type { SessionEvent } from './types';
 
 let seq = 0;
@@ -277,5 +285,61 @@ describe('stopReasonLabel', () => {
     // The stream gives the stored events again after a reconnect: nothing doubles.
     const replayed = reduceEvents(view, events);
     expect(replayed).toBe(view);
+  });
+});
+
+describe('terminal takeover', () => {
+  it('shows the takeover and the give-back as rows, and the TUI\'s turns marked "from the terminal"', () => {
+    fresh();
+    const view = reduceEvents(emptyView(), [
+      ev('user_message', { content: [{ type: 'text', text: 'wait' }] }),
+      ev('turn_start', { turn_id: 't1' }),
+      ev('turn_end', { turn_id: 't1', stop_reason: 'cancelled' }),
+      ev('status', { state: 'taken_over', detail: 'taken over by user-1' }, null),
+      ev('takeover', { by: 'user-1', turn_cancelled: true }, null),
+      ev('user_message', { content: [{ type: 'text', text: 'text' }], source: 'terminal' }, null),
+      ev('text', { role: 'agent', text: 'Hello from ', source: 'terminal' }, null),
+      ev('text', { role: 'agent', text: 'the TUI.', source: 'terminal' }, null),
+      ev('tool_call', { tool_call_id: 'c9', title: 'Run ls', kind: 'execute', status: 'completed', source: 'terminal' }, null),
+      ev('plan', { entries: [{ content: 'Read', status: 'completed' }], source: 'terminal' }, null),
+      ev('status', { state: 'starting', detail: 'give back' }, null),
+      ev('give_back', { reason: 'button', by: 'user-1', import: 'done', count: 5 }, null),
+      ev('status', { state: 'idle', detail: null }, null),
+    ]);
+    expect(view.state).toBe('idle');
+    expect(view.turns[0].end).toMatchObject({ stopReason: 'cancelled' });
+    const between = view.turns[1];
+    expect(between.id).toBeNull();
+    expect(between.items.map((i) => i.type)).toEqual(['takeover', 'user', 'text', 'tool', 'plan', 'give_back']);
+    expect(between.items[0]).toEqual({ type: 'takeover', seq: 5, by: 'user-1', turnCancelled: true });
+    expect(between.items[1]).toMatchObject({ type: 'user', text: 'text', fromTerminal: true });
+    expect(between.items[2]).toMatchObject({ type: 'text', text: 'Hello from the TUI.', fromTerminal: true });
+    expect(between.items[3]).toMatchObject({ type: 'tool', fromTerminal: true });
+    expect(between.items[4]).toMatchObject({ type: 'plan', fromTerminal: true });
+    expect(between.items[5]).toEqual({ type: 'give_back', seq: 12, reason: 'button', by: 'user-1', import: 'done', count: 5 });
+    // The agent's own items are not marked.
+    expect(view.turns[0].items[0]).toMatchObject({ type: 'user', fromTerminal: false });
+  });
+
+  it('keeps the state taken_over, and does not join a terminal text to an agent text', () => {
+    fresh();
+    let view = reduceEvents(emptyView(), [ev('status', { state: 'taken_over', detail: null }, null)]);
+    expect(view.state).toBe('taken_over');
+    view = reduceEvents(view, [
+      ev('text', { role: 'agent', text: 'agent ' }, null),
+      ev('text', { role: 'agent', text: 'terminal', source: 'terminal' }, null),
+    ]);
+    const texts = view.turns[0].items.filter((i) => i.type === 'text');
+    expect(texts).toHaveLength(2);
+    expect(texts.map((t) => t.type === 'text' && t.fromTerminal)).toEqual([false, true]);
+  });
+
+  it('reads a give-back with no import, and the reasons in words', () => {
+    fresh();
+    const view = reduceSession(emptyView(), ev('give_back', { reason: 'close', import: 'none' }, null));
+    expect(view.turns[0].items[0]).toEqual({ type: 'give_back', seq: 1, reason: 'close', by: null, import: 'none', count: 0 });
+    expect(giveBackReasonLabel('tui_exit')).toBe('the terminal program exited');
+    expect(giveBackReasonLabel('no_browser')).toBe('no browser tab was open for a long time');
+    expect(giveBackReasonLabel('other')).toBe('other');
   });
 });
