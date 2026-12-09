@@ -9,10 +9,30 @@ actor when the call is on behalf of no one.
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 
 SERVICE = "discovery"
 SUBJECT_PREFIX = "abi.discovery.*.v1"
+
+# The event types an agent's run records (``services/agent``, the Agent class),
+# whoever started it: through a module scope (module:UseAgent) or discovery
+# (discovery:InvokeAgent). ``ActionSpec.events`` of both; each names them
+# (``abi:realizesAction``) in ``AgentEventOntology.ttl``.
+AGENT_EVENTS = event_types(
+    "http://ontology.naas.ai/abi/agent/",
+    "AgentUserMessageReceived",
+    "AgentModelCalled",
+    "AgentAIMessageEmitted",
+    "AgentToolCalled",
+    "AgentToolResponded",
+    "AgentRouted",
+    "AgentInvocationCompleted",
+)
 
 
 def _action(
@@ -22,6 +42,7 @@ def _action(
     *subjects: str,
     creates: bool = False,
     description: str = "",
+    events: tuple[str, ...] = (),
 ) -> ActionSpec:
     return ActionSpec(
         name=name,
@@ -32,6 +53,7 @@ def _action(
             s if s.startswith("abi.") else f"{SUBJECT_PREFIX}.{s}" for s in subjects
         ),
         description=description,
+        events=events,
     )
 
 
@@ -79,6 +101,7 @@ CATALOG = ActionCatalog(
             ("agent", "run"),
             "abi.agent.*.*.*.*.v1.submit",
             creates=True,
+            events=AGENT_EVENTS,
         ),
         _action(
             "GetAgentRun",

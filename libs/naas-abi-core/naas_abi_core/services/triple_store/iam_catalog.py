@@ -12,12 +12,16 @@ from __future__ import annotations
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ResourceType,
+    event_types,
     service_action,
     stream_subjects,
 )
 
 SERVICE = "triple_store"
 SUBJECT_PREFIX = "abi.svc.triple_store.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/*EventOntology.ttl``.
+EVENTS = "http://ontology.naas.ai/abi/triple_store/"
 STREAM = stream_subjects(f"{SUBJECT_PREFIX}.transfer")
 GRAPH = "graph"
 VIEW = "view"
@@ -55,10 +59,35 @@ CATALOG = ActionCatalog(
         service_action(
             "GetSubjectGraph", "read", (GRAPH,), _subject("get_subject_graph")
         ),
-        service_action("Query", "read", (GRAPH,), _subject("query")),
-        service_action("QueryStream", "read", (GRAPH,), *STREAM),
-        service_action("QueryView", "read", (VIEW,), _subject("query_view")),
-        service_action("Export", "read", (GRAPH,), *STREAM),
+        # A failed query is recorded (TripleStoreError), a successful one is not.
+        service_action(
+            "Query",
+            "read",
+            (GRAPH,),
+            _subject("query"),
+            events=event_types(EVENTS, "TripleStoreError"),
+        ),
+        service_action(
+            "QueryStream",
+            "read",
+            (GRAPH,),
+            *STREAM,
+            events=event_types(EVENTS, "TripleStoreError"),
+        ),
+        service_action(
+            "QueryView",
+            "read",
+            (VIEW,),
+            _subject("query_view"),
+            events=event_types(EVENTS, "TripleStoreError"),
+        ),
+        service_action(
+            "Export",
+            "read",
+            (GRAPH,),
+            *STREAM,
+            events=event_types(EVENTS, "TripleStoreError"),
+        ),
         # In process only: it wires a bus callback, there is no NATS subject.
         service_action(
             "Subscribe",
@@ -66,13 +95,42 @@ CATALOG = ActionCatalog(
             (GRAPH,),
             description="Receive the triples inserted into or removed from a graph.",
         ),
-        service_action("Insert", "write", (GRAPH,), _subject("insert")),
-        service_action("Remove", "write", (GRAPH,), _subject("remove")),
         service_action(
-            "CreateGraph", "write", (GRAPH,), _subject("create_graph"), creates=True
+            "Insert",
+            "write",
+            (GRAPH,),
+            _subject("insert"),
+            events=event_types(EVENTS, "TriplesInserted", "TripleStoreError"),
         ),
-        service_action("ClearGraph", "admin", (GRAPH,), _subject("clear_graph")),
-        service_action("DropGraph", "admin", (GRAPH,), _subject("drop_graph")),
+        service_action(
+            "Remove",
+            "write",
+            (GRAPH,),
+            _subject("remove"),
+            events=event_types(EVENTS, "TriplesRemoved", "TripleStoreError"),
+        ),
+        service_action(
+            "CreateGraph",
+            "write",
+            (GRAPH,),
+            _subject("create_graph"),
+            creates=True,
+            events=event_types(EVENTS, "GraphCreated", "TripleStoreError"),
+        ),
+        service_action(
+            "ClearGraph",
+            "admin",
+            (GRAPH,),
+            _subject("clear_graph"),
+            events=event_types(EVENTS, "GraphCleared", "TripleStoreError"),
+        ),
+        service_action(
+            "DropGraph",
+            "admin",
+            (GRAPH,),
+            _subject("drop_graph"),
+            events=event_types(EVENTS, "GraphDropped", "TripleStoreError"),
+        ),
         service_action(
             "HandleViewEvent", "admin", (VIEW,), _subject("handle_view_event")
         ),
@@ -83,6 +141,7 @@ CATALOG = ActionCatalog(
             (SCHEMA,),
             _subject("load_schema"),
             description="Load an ontology into the schema graph under its source.",
+            events=event_types(EVENTS, "SchemaLoaded", "TripleStoreError"),
         ),
     ),
 )

@@ -6,10 +6,11 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 ds:DatasetEventOntology a owl:Ontology ;
-    owl:imports <http://ontology.naas.ai/abi/EventService> .
+    owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> .
 
 ds:DatasetCatalogPressure a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/dataset/InlinedRowCount> ;
     rdfs:label "Dataset catalog pressure" ;
     rdfs:comment "Unflushed insertion records reached a warning threshold; this does not indicate data loss." .
 

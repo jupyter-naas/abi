@@ -12,7 +12,7 @@ cache:CacheEventOntology a owl:Ontology ;
   dc:title "Cache Event Ontology"@en ;
   dc:description "Events emitted by the CacheService when entries are written, removed, or fail to mutate."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
-  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.cache" ;
   abi:ontologyResource "ontologies/modules/CacheEventOntology.ttl" ;
   abi:pythonResource   "ontologies/modules/CacheEventOntology.py" ;
@@ -23,18 +23,26 @@ cache:CacheEventOntology a owl:Ontology ;
 cache:CacheSet a owl:Class ;
     rdfs:label "CacheSet"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/cache/Set>,
+        <http://ontology.naas.ai/abi/action/cache/SetIfAbsent> ;
     skos:definition "An event recorded when a cache entry is successfully written."@en .
 
 # CacheDeleted: published after a successful delete from a tier.
 cache:CacheDeleted a owl:Class ;
     rdfs:label "CacheDeleted"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/cache/Delete> ;
     skos:definition "An event recorded when a cache entry is successfully removed."@en .
 
 # CacheError: published when a mutation operation against a tier raises.
 cache:CacheError a owl:Class ;
     rdfs:label "CacheError"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/cache/Delete>,
+        <http://ontology.naas.ai/abi/action/cache/Set>,
+        <http://ontology.naas.ai/abi/action/cache/SetIfAbsent> ;
     skos:definition "An event recorded when a cache mutation (set/delete) raises an exception."@en .
 
 cache:key a owl:DatatypeProperty ;

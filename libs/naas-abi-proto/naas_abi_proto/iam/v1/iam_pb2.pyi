@@ -183,7 +183,7 @@ class ResourceType(_message.Message):
     def __init__(self, name: _Optional[str] = ..., id: _Optional[str] = ..., placement: _Optional[str] = ..., id_prefix: bool = ..., personal: bool = ..., description: _Optional[str] = ..., module_scope: bool = ..., policy_only: bool = ..., container: bool = ..., platform_companions: bool = ..., parents: _Optional[_Iterable[str]] = ..., no_membership_roles: bool = ...) -> None: ...
 
 class ActionSpec(_message.Message):
-    __slots__ = ("name", "level", "resource_types", "creates", "subjects", "description", "owner_only", "deletes")
+    __slots__ = ("name", "level", "resource_types", "creates", "subjects", "description", "owner_only", "deletes", "events")
     NAME_FIELD_NUMBER: _ClassVar[int]
     LEVEL_FIELD_NUMBER: _ClassVar[int]
     RESOURCE_TYPES_FIELD_NUMBER: _ClassVar[int]
@@ -192,6 +192,7 @@ class ActionSpec(_message.Message):
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
     OWNER_ONLY_FIELD_NUMBER: _ClassVar[int]
     DELETES_FIELD_NUMBER: _ClassVar[int]
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
     name: str
     level: str
     resource_types: _containers.RepeatedScalarFieldContainer[str]
@@ -200,7 +201,8 @@ class ActionSpec(_message.Message):
     description: str
     owner_only: bool
     deletes: bool
-    def __init__(self, name: _Optional[str] = ..., level: _Optional[str] = ..., resource_types: _Optional[_Iterable[str]] = ..., creates: bool = ..., subjects: _Optional[_Iterable[str]] = ..., description: _Optional[str] = ..., owner_only: bool = ..., deletes: bool = ...) -> None: ...
+    events: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, name: _Optional[str] = ..., level: _Optional[str] = ..., resource_types: _Optional[_Iterable[str]] = ..., creates: bool = ..., subjects: _Optional[_Iterable[str]] = ..., description: _Optional[str] = ..., owner_only: bool = ..., deletes: bool = ..., events: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PlatformAccess(_message.Message):
     __slots__ = ("resources", "viewer", "member", "self")

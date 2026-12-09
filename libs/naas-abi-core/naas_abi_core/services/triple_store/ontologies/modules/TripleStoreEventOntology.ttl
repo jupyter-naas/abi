@@ -12,7 +12,7 @@ ts:TripleStoreEventOntology a owl:Ontology ;
   dc:title "Triple Store Event Ontology"@en ;
   dc:description "Events emitted by the TripleStoreService when triples are inserted/removed, graphs are mutated, or schemas are loaded/removed."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
-  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.triple_store" ;
   abi:ontologyResource "ontologies/modules/TripleStoreEventOntology.ttl" ;
   abi:pythonResource   "ontologies/modules/TripleStoreEventOntology.py" ;
@@ -21,31 +21,37 @@ ts:TripleStoreEventOntology a owl:Ontology ;
 ts:TriplesInserted a owl:Class ;
     rdfs:label "TriplesInserted"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/triple_store/Insert> ;
     skos:definition "An event recorded when triples are successfully inserted into a named graph."@en .
 
 ts:TriplesRemoved a owl:Class ;
     rdfs:label "TriplesRemoved"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/triple_store/Remove> ;
     skos:definition "An event recorded when triples are successfully removed from a named graph."@en .
 
 ts:GraphCreated a owl:Class ;
     rdfs:label "GraphCreated"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/triple_store/CreateGraph> ;
     skos:definition "An event recorded when a named graph is successfully created."@en .
 
 ts:GraphCleared a owl:Class ;
     rdfs:label "GraphCleared"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/triple_store/ClearGraph> ;
     skos:definition "An event recorded when a named graph is successfully cleared."@en .
 
 ts:GraphDropped a owl:Class ;
     rdfs:label "GraphDropped"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/triple_store/DropGraph> ;
     skos:definition "An event recorded when a named graph is successfully dropped."@en .
 
 ts:SchemaLoaded a owl:Class ;
     rdfs:label "SchemaLoaded"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/triple_store/LoadSchema> ;
     skos:definition "An event recorded when a schema file is successfully loaded into the triple store."@en .
 
 ts:SchemaRemoved a owl:Class ;
@@ -56,6 +62,17 @@ ts:SchemaRemoved a owl:Class ;
 ts:TripleStoreError a owl:Class ;
     rdfs:label "TripleStoreError"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/triple_store/ClearGraph>,
+        <http://ontology.naas.ai/abi/action/triple_store/CreateGraph>,
+        <http://ontology.naas.ai/abi/action/triple_store/DropGraph>,
+        <http://ontology.naas.ai/abi/action/triple_store/Export>,
+        <http://ontology.naas.ai/abi/action/triple_store/Insert>,
+        <http://ontology.naas.ai/abi/action/triple_store/LoadSchema>,
+        <http://ontology.naas.ai/abi/action/triple_store/Query>,
+        <http://ontology.naas.ai/abi/action/triple_store/QueryStream>,
+        <http://ontology.naas.ai/abi/action/triple_store/QueryView>,
+        <http://ontology.naas.ai/abi/action/triple_store/Remove> ;
     skos:definition "An event recorded when a triple-store mutation operation raises an exception."@en .
 
 ts:graphName a owl:DatatypeProperty ;

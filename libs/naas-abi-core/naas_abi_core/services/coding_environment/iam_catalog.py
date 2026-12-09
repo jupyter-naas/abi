@@ -7,10 +7,18 @@ come from the call and the service's own records, never ``request.user_id``.
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 
 SERVICE = "coding_environment"
 SUBJECT_PREFIX = "abi.svc.coding_environment.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/*EventOntology.ttl``.
+EVENTS = "http://ontology.naas.ai/abi/coding_environment/"
 
 
 def _action(
@@ -20,6 +28,7 @@ def _action(
     *subjects: str,
     creates: bool = False,
     description: str = "",
+    events: tuple[str, ...] = (),
 ) -> ActionSpec:
     return ActionSpec(
         name=name,
@@ -30,6 +39,7 @@ def _action(
             s if s.startswith("abi.") else f"{SUBJECT_PREFIX}.{s}" for s in subjects
         ),
         description=description,
+        events=events,
     )
 
 
@@ -61,11 +71,44 @@ CATALOG = ActionCatalog(
         ),
         _action("GetStatus", "read", ("environment",), "get_status"),
         _action("GetLogs", "read", ("environment",), "get_logs"),
-        _action("GetAccess", "write", ("environment",), "get_access"),
-        _action("Provision", "write", ("environment",), "provision", creates=True),
-        _action("Start", "write", ("environment",), "start"),
-        _action("Stop", "write", ("environment",), "stop"),
-        _action("Delete", "write", ("environment",), "delete"),
+        _action(
+            "GetAccess",
+            "write",
+            ("environment",),
+            "get_access",
+            events=event_types(EVENTS, "WorkspaceAccessGranted"),
+        ),
+        _action(
+            "Provision",
+            "write",
+            ("environment",),
+            "provision",
+            creates=True,
+            events=event_types(
+                EVENTS, "WorkspaceProvisioned", "WorkspaceProvisionFailed"
+            ),
+        ),
+        _action(
+            "Start",
+            "write",
+            ("environment",),
+            "start",
+            events=event_types(EVENTS, "WorkspaceStarted"),
+        ),
+        _action(
+            "Stop",
+            "write",
+            ("environment",),
+            "stop",
+            events=event_types(EVENTS, "WorkspaceStopped"),
+        ),
+        _action(
+            "Delete",
+            "write",
+            ("environment",),
+            "delete",
+            events=event_types(EVENTS, "WorkspaceDeleted"),
+        ),
         _action("EnsureUser", "admin", ("coder_user",), "ensure_user"),
     ),
 )

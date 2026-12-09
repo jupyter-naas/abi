@@ -1,0 +1,184 @@
+# Activity ↔ Permissions: every IAM action an ontology process type
+
+- **Status:** Accepted (modelling, IRI scheme, levels and emission point agreed on
+  2026-12-09; the volume is an estimate, measured in S3)
+- **Date:** 2026-12-09
+- **Relates to:** epic #1862, S1 #1863. S2 #1864 (one correlation key, one actor naming), S3
+  #1865 (logging at enforcement), S5 #1867 (coverage gate), S6 #1868 (its gaps), S7 #1869 (the
+  UI). Performance budget: epic #1794, [20261207_activity_log_batches.md](20261207_activity_log_batches.md),
+  [20261207_document_put_batch.md](20261207_document_put_batch.md).
+
+## Context
+
+Permissions and Activity describe the same operations with two vocabularies that share no key:
+
+- **Permissions** grant IAM actions (`<service>:<Action>`): 227 actions in the engine's 18
+  catalogs (IAM's own, 16 kernel services, `module`) and 219 in Nexus's `nexus` catalog.
+- **Activity** records `abi:LogProcess` subclasses through the `EventService`: 48 classes in 12
+  core services, each published by hand, plus `http.request` in the activity log.
+- Nothing links them. `keyvalue:Set` ↔ `KeyValueSet` holds by naming only; reads are never
+  events; `document`, `discovery`, `identity`, `iam`, `model_registry` and the Nexus domain
+  publish no events; IAM enforcement sees every call and its decision and records none.
+
+The epic wants every process on the platform recorded under a type the ontology knows, and that
+type to be the action Permissions grants, checked in CI so the taxonomy and the code cannot drift.
+
+## Decision
+
+1. **An IAM action is a class, a BFO process type.**
+   - `abi:ActionType` (`naas_abi_core/services/iam/ontologies/modules/ActionOntology.ttl`) is a
+     subclass of BFO `process` (`BFO_0000015`). It is a class family of its own, in its own
+     `modules/` file, beside IAM, which owns the actions; ABIOntology is untouched.
+   - Every registered action is a subclass of it, named
+     `abi:action/<service>/<Action>`, i.e. `<http://ontology.naas.ai/abi/action/keyvalue/Set>`.
+     The service and action names are the catalog's, so the IRI is the policy name with `/` for
+     `:`. Each class carries `rdfs:label` and `abi:iamAction` (the qualified name,
+     `keyvalue:Set`), `abi:actionLevel` (`list`, `read`, `write`, `admin`), a generated
+     `skos:definition` and the action's description as `rdfs:comment`.
+   - Each time the action runs, that run is an instance of its class. The logged
+     `abi:ActionPerformed` of S3 is typed with it (`rdf:type abi:ActionPerformed,
+     <…/action/keyvalue/Set>`), so the logged process *is* the action's run.
+   - An action is not an individual: a class lets each run be an instance, lets SPARQL group runs
+     by action with `rdf:type`, and keeps the action classes in the T-box beside the event types.
+   - No `abi:` term collided: `ActionType`, `realizesAction`, `iamAction`, `actionLevel`,
+     `ActionOntology`, `EngineActionTypes`, `NexusActionTypes` and the `abi:action/` namespace
+     were unused.
+
+2. **`abi:realizesAction` is an `owl:AnnotationProperty`, from an event type to an action type.**
+   - `kv:KeyValueSet abi:realizesAction <…/action/keyvalue/Set>, <…/action/keyvalue/SetIfNotExists> .`
+     Meaning (its `skos:definition`): every instance of the event type is a run of one of the
+     action types it names, a part of one, or the record of its failure. Several values are a
+     disjunction.
+   - `*Error` event types name every action whose failure they record (`KeyValueError`: the four
+     key-value mutations; `TripleStoreError`: the ten triple-store operations that publish it,
+     the failed reads `Query`, `QueryStream`, `QueryView` and `Export` included).
+   - Why an annotation:
+     - **An object property between classes** would need OWL 2 punning: the classes become
+       unrelated individuals for a reasoner, and the T-box and A-box mix. Rejected.
+     - **An `owl:someValuesFrom` restriction** (`E ⊑ ∃realizesAction.A`) needs an
+       instance-level relation to a *second* individual, while the logged process is the run
+       itself (decision 1). And an event type that realizes one of several actions would need
+       `owl:unionOf` lists (separate restrictions would say it realizes all of them at once),
+       which SPARQL reaches only through `rdf:rest*/rdf:first`. Subclassing (`E ⊑ A1 ⊔ A2`) is
+       false for the `*Error` types and the parts of a run (agent steps), which are not runs of
+       the action. Rejected.
+     - **An annotation** is legal OWL 2 DL on a class with an IRI value, asserts nothing a
+       reasoner could get wrong, is one triple per link, and is queried in both directions with
+       one triple pattern. The event ontologies need not import the 446 action classes: an
+       annotation value is just an IRI. Its cost: a reasoner draws nothing from it, so the
+       links are kept true by tests (point 4) and the S5 gate, not by inference.
+   - A precise axiom (`E ⊑ A1 ⊔ A2`) can be added later for the event types that are whole
+     runs, without changing the annotation.
+
+3. **The reverse link is in code: `ActionSpec.events`.**
+   - An optional tuple of `LogProcess` class IRIs, written in each catalog
+     (`event_types(EVENTS, "KeyValueSet", "KeyValueError")`). In the catalog format as `events`
+     (left out when empty, so what a module manifest hashes does not change), in the stored
+     form, and on the wire (`ActionSpec.events`, field 9 of `iam.v1`). Validation refuses an
+     event that is not an IRI.
+   - IAM keeps the highest version and replaces a same version, so no catalog version is bumped:
+     the stored catalogs get their events at the next registration.
+
+4. **The action types are generated from the catalogs and committed; tests keep them true.**
+   - `naas_abi_core.services.iam.action_types` renders the catalogs into Turtle, sorted, so the
+     file is stable. `python -m naas_abi_core.services.iam.action_types` writes
+     `ontologies/modules/EngineActionTypes.ttl` (IAM's own and the kernel catalogs: 227
+     classes); `python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_types` writes
+     Nexus's `services/iam/ontologies/modules/NexusActionTypes.ttl` (219 classes). Both take
+     `--check`.
+   - `action_types_test.py` (core and Nexus) fails when a committed file differs from its
+     catalogs, so CI catches a new or renamed action that was not regenerated.
+   - The core test also loads `ActionOntology.ttl`, the engine file and every
+     `*EventOntology.ttl` into one graph, and proves both directions in SPARQL: for every
+     registered action, the event types that name it are exactly its `ActionSpec.events`; for
+     every `LogProcess` class, the actions it names are exactly those whose `events` list it. It
+     lists the event types that realize no action yet (point 6).
+   - Rejected: generating the classes at start-up. A committed file is reviewed in the pull
+     request that changes a catalog, diffs readably, and is what CI can check.
+   - A module's `iam_catalog.yaml`: none is in this repository. The renderer takes any catalog,
+     so a module can commit its own file beside its ontologies; the module tooling may do it
+     (follow-up).
+   - No Python is generated from the action-type files: they are a taxonomy, and S3 instantiates
+     `abi:ActionPerformed` typed by IRI. `ActionOntology.py` is generated by onto2py as usual.
+
+5. **The links of the 48 kernel event types** (44 linked, 4 not yet):
+
+   | Event types | Realize |
+   |---|---|
+   | `CacheSet` / `CacheDeleted` / `CacheError` | `cache:Set`, `SetIfAbsent` / `Delete` / all three |
+   | `KeyValueSet` / `KeyValueDeleted` / `KeyValueError` | `keyvalue:Set`, `SetIfNotExists` / `Delete`, `DeleteIfValueMatches` / all four |
+   | `SecretSet` / `SecretRemoved` / `SecretError` | `secret:Set` / `Remove` / both |
+   | `ObjectPut` / `ObjectDeleted` | `object_storage:PutObject`, `PutObjectStream` / `DeleteObject` |
+   | `EmailSent`, `EmailError` | `email:Send` |
+   | `WorkspaceProvisioned`, `WorkspaceProvisionFailed` / `Started` / `Stopped` / `Deleted` / `AccessGranted` | `coding_environment:Provision` / `Start` / `Stop` / `Delete` / `GetAccess` |
+   | `ProposalOpened` / `ReviewSubmitted` / `ProposalMerged`, `ProposalMergeBlocked` | `source_control:CreateProposal` / `SubmitReview` / `Merge` |
+   | `TriplesInserted`, `TriplesRemoved`, `GraphCreated`, `GraphCleared`, `GraphDropped`, `SchemaLoaded` | `triple_store:Insert`, `Remove`, `CreateGraph`, `ClearGraph`, `DropGraph`, `LoadSchema` |
+   | `TripleStoreError` | those six, and the failed reads `Query`, `QueryStream`, `QueryView`, `Export` |
+   | `CollectionEnsured`, `CollectionDeleted`, `DocumentsAdded`, `DocumentUpdated`, `DocumentsDeleted` | `vector_store:CreateCollection`, `DeleteCollection`, `StoreVectors`, `UpdateVector`, `DeleteVectors` |
+   | `VectorStoreError` | those five |
+   | `DatasetCatalogPressure` | `dataset:InlinedRowCount` (the check counts with it, then records the pressure) |
+   | The 7 agent event types | `module:UseAgent` and `discovery:InvokeAgent` (they are parts of an agent's run, started either way) |
+   | `BusMessagePublished`, `BusMessageEnqueued`, `BusError` | none: the bus has no catalog (an internal transport, not enforced) |
+   | `SchemaRemoved` | none: no action guards `TripleStoreService.remove_schema` |
+
+   The four unlinked ones, and the Nexus actions and identity events, are for the gate (S5) and
+   its gaps (S6).
+
+6. **What is logged at enforcement (S3 implements it).**
+   - **`abi:ActionPerformed`**: every successful `write` and `admin` action, typed with its action
+     class (decision 1).
+   - **`abi:ActionDenied`**: every denial, reads included. A denial is an enforcement that
+     refuses the call (the guard raises `PermissionDeniedError`, or answers not found to hide
+     the resource). A permission probe (`allowed`, `decide`, `explain`) and the items a listing
+     filters out are not denials. A denied action did not run, so an `ActionDenied` is IAM's
+     refusal, a process of its own: it is **not** typed with the action class, and names the
+     action it refused (its qualified name and class IRI as data).
+   - **Allowed reads and lists are not logged as actions.** They stay in Requests
+     (`http.request` in the activity log).
+   - **Not logged**: the log's own writes, `event:Append` and `activity_log:Record`, which would
+     log themselves without end.
+   - Each record carries the S2 correlation key (`trace_id`) and actor naming, so an
+     `ActionPerformed` joins its request in Requests and the service's own event (`KeyValueSet`)
+     of the same run.
+
+7. **Where it is emitted: at IAM enforcement (S3 implements it).**
+   - The enforcement points: `ResourceGuard` (`enforcement.py`, data services), `ServiceGuard`
+     (`guard.py`, runtime services), `IAMService.require_declared` (a module's own actions,
+     `Module.require_action`) and Nexus's `authz`. They know the action, the resource, the
+     principal and the decision.
+   - A denial is recorded where the guard refuses. A performed action is recorded once the call
+     it authorized has returned without error: the guard notes the allowed `write` and `admin`
+     actions in the call's context, and the call's boundary (the NATS dispatch, the HTTP
+     middleware, an in-process call's guard scope) records them on success.
+   - **Batched** like the activity log: a per-process queue sent by a flusher in one call and one
+     transaction per batch (`record_many`, `put_batch`), never on the request's path, within the
+     #1794 budget.
+
+## Consequences
+
+- **Volume** (estimate, to measure in S3 with a counter at the emission point before enabling it):
+  - Reads are most of the traffic and are not logged. Writes and admin actions are about a tenth
+    of the requests, and a write request enforces a few write actions (Nexus's, then the kernel
+    services it calls), say three.
+  - At the 150-user load of #1794 (about 100 requests/s with four API workers), that is about
+    30 `ActionPerformed`/s at peak and under 1 `ActionDenied`/s in normal use: about a third of
+    the `http.request` volume the activity log already carries, and far below what a batch store
+    takes (about 2,000 events/s over NATS since `put_batch`).
+  - In a day, about 1,000 actions per active user (a few hundred writes, three actions each):
+    about 150,000 records for 150 users, some 100 MB at under 1 KB each. Retention is S3's to set.
+  - The largest unknown is the engine's own writes (cache fills, schema loads at boot): S3 measures
+    them first and may leave the engine's cache fills out if they dominate (to confirm then).
+- **Maintenance:**
+  - A new or renamed action needs its file regenerated; the failing test says how.
+  - A new event type needs `abi:realizesAction` in its ontology and the action's `events` in
+    its catalog; the core test fails until both agree.
+- **Compatibility:** the proto field is new (9); an older reader ignores it. A catalog registered
+  by an older client has no events until it is registered again.
+- **Not in the triple store yet:** the core services' ontologies (`EventOntology`, the
+  `*EventOntology` files, `ActionOntology`, `EngineActionTypes`) and Nexus's action types are
+  not loaded into the live schema graph today; only modules' ontologies are. The acceptance is
+  proven over the same files in an in-memory graph. Loading them at boot is needed before the UI
+  (S7) queries the store, and is left to S3 or S7.
+- **Event ontologies:** each linked one imports `abi:ActionOntology` directly. The coding
+  environment and source control ones gained the `owl:Ontology` header they lacked. Their
+  generated Python is unchanged (onto2py ignores class annotations).
