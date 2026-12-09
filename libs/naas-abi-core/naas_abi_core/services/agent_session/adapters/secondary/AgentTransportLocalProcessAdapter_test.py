@@ -97,3 +97,76 @@ def test_the_folder_names_are_checked(tmp_path):
         transport.folder("../alice", "s1")
     with pytest.raises(ValueError):
         asyncio.run(transport.open(fake_spec(cwd="../../elsewhere")))
+
+
+# -- a person's files: no symlink below the session's folder is followed ---------------
+
+
+async def _one(data: bytes):
+    yield data
+
+
+def _put(transport, name: str = "notes.txt", data: bytes = b"secret"):
+    from naas_abi_core.services.agent_session.AgentSessionPorts import FileTarget
+
+    target = FileTarget(owner="alice", session_id="s1")
+    return asyncio.run(transport.put_file(target, name=name, chunks=_one(data)))
+
+
+@pytest.mark.parametrize("where", ["pastes", "file_folder", "file_name"])
+def test_a_planted_symlink_is_never_followed(tmp_path, monkeypatch, where):
+    from naas_abi_core.services.agent_session.adapters.secondary import (
+        local_paste_files,
+    )
+    from naas_abi_core.services.agent_session.AgentSessionPorts import FileWriteError
+
+    transport = AgentTransportLocalProcessAdapter(
+        root=str(tmp_path / "agents"), single_user_development=True
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    folder = transport.folder("alice", "s1")
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(local_paste_files, "new_file_id", lambda: "0123456789ab")
+    if where == "pastes":
+        (folder / ".pastes").symlink_to(outside)
+    elif where == "file_folder":
+        (folder / ".pastes").mkdir()
+        (folder / ".pastes" / "0123456789ab").symlink_to(outside)
+    else:
+        (folder / ".pastes" / "0123456789ab").mkdir(parents=True)
+        (folder / ".pastes" / "0123456789ab" / "notes.txt").symlink_to(
+            outside / "target.txt"
+        )
+    with pytest.raises(FileWriteError) as refused:
+        _put(transport)
+    assert "secret" not in str(refused.value) and str(folder) not in str(refused.value)
+    assert list(outside.iterdir()) == []  # nothing written outside
+
+
+def test_files_are_0600_in_0700_folders_and_remove_never_follows_a_link(tmp_path):
+    transport = AgentTransportLocalProcessAdapter(
+        root=str(tmp_path / "agents"), single_user_development=True
+    )
+    path = Path(_put(transport))
+    assert path.read_bytes() == b"secret"
+    assert oct(path.stat().st_mode & 0o777) == oct(0o600)
+    assert oct(path.parent.stat().st_mode & 0o777) == oct(0o700)
+    assert oct(path.parent.parent.stat().st_mode & 0o777) == oct(0o700)
+
+    from naas_abi_core.services.agent_session.AgentSessionPorts import FileTarget
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    (path.parent / "link").symlink_to(outside)
+    target = FileTarget(owner="alice", session_id="s1")
+    asyncio.run(transport.remove_files(target))
+    assert not path.parent.parent.exists()
+    assert (outside / "keep.txt").read_text() == "keep"
+    # A symlink at .pastes itself: the link goes, not what it points at.
+    folder = transport.folder("alice", "s1")
+    (folder / ".pastes").symlink_to(outside)
+    asyncio.run(transport.remove_files(target))
+    assert not (folder / ".pastes").is_symlink()
+    assert (outside / "keep.txt").read_text() == "keep"

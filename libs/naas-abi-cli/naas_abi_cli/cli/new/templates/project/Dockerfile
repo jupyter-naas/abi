@@ -9,9 +9,6 @@ RUN apt-get update && apt-get install -y ca-certificates && update-ca-certificat
 
 RUN pip install uv
 
-# Install OpenCode CLI (required by OpencodeAgent)
-RUN curl -fsSL https://opencode.ai/install | bash
-
 RUN uv sync --no-dev
 
 CMD ["uv", "run", "python", "-m", "naas_abi_core.apps.api.api"]

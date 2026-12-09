@@ -42,7 +42,9 @@ class By(StrEnum):
 
 @dataclass(frozen=True)
 class Recipe:
-    """What an agent runs: checked as the runs domain checks a column's recipe."""
+    """What an agent runs. `provider`: the `agent_session` profile its agent sessions start, by id; an agent
+    provider's id (`claude`) names the profile the engine maps it to (`ProfileNames`). `model`: the profile's model
+    when chosen (the profile's own otherwise); `effort`: when the profile's program takes one."""
 
     provider: str
     model: str | None = None
@@ -153,12 +155,14 @@ class PlacedSchedule:
 
 @dataclass(frozen=True)
 class SeedData:
-    """What the Standard workflows are seeded from: the saved global recipes by column, the saved send-back limit, and
-    the columns each project turned the agent off in."""
+    """What the Standard workflows are seeded from: the saved global recipes by column, the saved send-back limit, the
+    columns each project turned the agent off in, and the agent profile Standard's agents start (`agent`: the
+    engine's profile for Claude Code; a column's saved recipe names its own)."""
 
     recipes: dict[str, Recipe] = field(default_factory=dict)
     send_back_limit: int = DEFAULT_SEND_BACK_LIMIT
     turned_off: dict[int, frozenset[str]] = field(default_factory=dict)
+    agent: str = "claude"
 
 
 @dataclass(frozen=True)
@@ -169,12 +173,47 @@ class Limits:
     agents_per_column: int = MAX_AGENTS_PER_COLUMN
 
 
+@dataclass(frozen=True)
+class ProfileChoice:
+    """An agent profile as a recipe can name it in one workspace: its id and name, its program, the one model it
+    runs, whether the caller may use it (start an agent session with it), and whether the workspace offers its model."""
+
+    id: str
+    name: str
+    model: str
+    usable: bool
+    model_offered: bool
+    program: str = ""
+
+
 class WorkflowError(Exception):
     pass
 
 
 class InvalidWorkflow(WorkflowError, ValueError):
-    """A refusal that says what to change."""
+    """A refusal that says what to change. `element`: the part of the workflow it names, when it names one: a column
+    (`column_element`), an agent (`agent_element`), an edge (`edge_element`) or the workflow's own fields (`WORKFLOW_ELEMENT`).
+    An editor marks that part."""
+
+    def __init__(self, message: str = "", *, element: str | None = None) -> None:
+        super().__init__(message)
+        self.element = element
+
+
+# What a refusal names (`InvalidWorkflow.element`). Ids are slugs (`[a-z][a-z0-9_]*`): `:` never occurs in one.
+WORKFLOW_ELEMENT = "workflow"
+
+
+def column_element(column_id: str) -> str:
+    return f"column:{column_id}"
+
+
+def agent_element(agent_id: str) -> str:
+    return f"agent:{agent_id}"
+
+
+def edge_element(source: str, target: str) -> str:
+    return f"edge:{source}:{target}"
 
 
 class WorkflowNotFound(WorkflowError, LookupError):
@@ -192,6 +231,10 @@ class DefaultNotYours(WorkflowError):
         super().__init__(
             "Only admins choose the default workflow: every new project gets it."
         )
+
+
+class ProfilesUnavailable(WorkflowError):
+    """The agent profiles could not be read: nothing can be told of a recipe now. Retry."""
 
 
 class WorkflowChanged(WorkflowError):

@@ -50,6 +50,18 @@ def test_its_lease_and_its_sweep_are_checked():
         WorkServiceConfiguration(leases=3)  # type: ignore[call-arg]
 
 
+def test_claude_names_its_built_in_profile_unless_configured():
+    # Standard's agents name the provider `claude`: with no map, its built-in profile `claude-code`.
+    assert WorkServiceConfiguration().profiles == {"claude": "claude-code"}
+    assert WorkServiceConfiguration(profiles={"codex": "codex"}).profiles == {
+        "claude": "claude-code",
+        "codex": "codex",
+    }
+    assert WorkServiceConfiguration(profiles={"claude": "mine"}).profiles == {
+        "claude": "mine"
+    }
+
+
 def _bare_engine(nats: object) -> Engine:
     engine = Engine.__new__(Engine)
     engine._Engine__configuration = MagicMock(nats=nats)  # type: ignore[attr-defined]

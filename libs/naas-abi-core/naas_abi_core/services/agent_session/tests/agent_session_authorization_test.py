@@ -5,6 +5,7 @@ verified token's: a delegated token acts for its user only."""
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import ClassVar
@@ -14,6 +15,7 @@ import pytest
 from naas_abi_core.engine.call_context import (
     CallContext,
     as_service_account,
+    current_call_context,
     service_account,
     use_call_context,
 )
@@ -26,9 +28,17 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSeconda
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
+    InvalidContentError,
+    SandboxPolicyConflictError,
     Session,
     SessionNotFoundError,
     SessionState,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    AllowedHost,
+    HostPattern,
+    Placement,
+    SandboxPolicyDocument,
 )
 from naas_abi_core.services.agent_session.tests.nats_support import (
     RemoteService,
@@ -186,6 +196,24 @@ class TestCancel(AgentSessionContract):
 
     def call(self, service):
         return service.cancel(self.session)
+
+
+class TestAddFile(AgentSessionContract):
+    """A write of the caller's own session; over NATS, refused at the
+    upload's open."""
+
+    ACTION = "agent_session:AddFile"
+
+    def prepare(self, owner):
+        self.session = self.stored(owner, self.who)
+
+    def resource(self, owner):
+        return f"abi:agent_session:session/{self.who}/{self.session}"
+
+    def call(self, service):
+        return service.add_file(
+            self.session, name="a.txt", content_type="text/plain", data=b"a"
+        )
 
 
 # -- ownership, placement, the admin view -----------------------------------------------
@@ -396,3 +424,174 @@ def test_over_nats_a_delegated_token_acts_for_its_user_only(remote_world):
         with pytest.raises(SessionNotFoundError):
             module.get(mine.id)
         assert module.list().items == []
+
+
+# -- sandbox policies -------------------------------------------------------------------
+
+
+class SandboxPolicyContract(AgentSessionContract):
+    """The policy of the call's container: the workspace ``ws-1``, which IAM
+    knows. A refused call names no session: IAM's not-found."""
+
+    NOT_FOUND = (ResourceNotFoundError,)
+
+    def prepare(self, owner):
+        owner.services.iam._register_catalog(NEXUS)
+        IAMHarness(owner.services.iam).register("ws-1")
+
+    def resource(self, owner):
+        return f"{workspace_container('ws-1')}/agent_session:sandbox_policy/-"
+
+    def call(self, service):
+        context = replace(current_call_context(), container=workspace_container("ws-1"))
+        with use_call_context(context):
+            return self.operation(service)
+
+    def operation(self, service):
+        raise NotImplementedError
+
+
+class TestGetSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:GetSandboxPolicy"
+
+    def operation(self, service):
+        document = service.get_sandbox_policy()
+        assert document.container == workspace_container("ws-1")
+        return document
+
+
+class TestEffectiveSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:GetSandboxPolicy"
+
+    def operation(self, service):
+        return service.effective_sandbox_policy()
+
+
+class TestUpdateSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:UpdateSandboxPolicy"
+
+    def operation(self, service):
+        saved = service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="",
+                allowed=(AllowedHost("pypi.org", binaries=("/usr/bin/python3",)),),
+                blocked=(HostPattern("*.bad.example", 443),),
+            ),
+            if_version=0,
+        )
+        assert saved.document.version == 1
+        assert saved.document.allowed[0].binaries == ("/usr/bin/python3",)
+        assert saved.document.blocked == (HostPattern("*.bad.example", 443),)
+        return saved
+
+
+class AccessRequestContract(SandboxPolicyContract):
+    """An access request of a session of ``engine`` in ``ws-1``: its sandbox
+    denied a host. ``ApproveAccess`` on the sandbox policy of ``ws-1``."""
+
+    def prepare(self, owner):
+        super().prepare(owner)
+        placement = Placement("org-1", "ws-1")
+        owner.policy_ops.writer.add("w1.a", placement, owner="engine")
+        session = owner.store.create_session(
+            Session(
+                id="s-engine",
+                owner="engine",
+                workspace_id="ws-1",
+                profile_id="fake",
+                state=SessionState.IDLE,
+                created_at=T0,
+                updated_at=T0,
+                last_activity_at=T0,
+                container=workspace_container("ws-1"),
+                environment_id="w1.a",
+            )
+        )
+        chunk = owner.policy_ops.writer.propose("w1.a", "api.example.com")
+        owner.access_watchers.drain("w1.a", session.id)
+        self.session = session.id
+        (self.request,) = owner.access_ops.store.list(placement=placement).items
+        assert self.request.chunk_id == chunk.id
+
+
+class TestAnswerAccess(AccessRequestContract):
+    ACTION = "agent_session:ApproveAccess"
+
+    def operation(self, service):
+        answered = service.answer_access(self.session, self.request.id, approve=True)
+        assert (answered.state, answered.scope) == ("approved", "sandbox")
+        return answered
+
+
+class TestListAccessRequests(AccessRequestContract):
+    ACTION = "agent_session:ApproveAccess"
+
+    def operation(self, service):
+        page = service.list_access_requests(state="pending")
+        assert [r.id for r in page.items] == [self.request.id]
+        return page
+
+
+def test_a_sandbox_policy_call_names_its_own_container_over_nats(tmp_path):
+    """Over NATS the container is the call's (the request's context): a
+    ``container`` that names another one is refused."""
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    iam._register_catalog(NEXUS)
+    ws_1, ws_2 = h.register("ws-1"), h.register("ws-2")
+    service = wire(build(tmp_path), iam)
+    admin = h.user("ada")
+    from naas_abi_core.services.iam.roles import ADMIN
+
+    h.attach(ADMIN, admin.id, scope=ws_1)
+    with nats_server() as url:
+        served = Served(service, url)
+        try:
+            client = served.client("api")
+            inside_1 = CallContext(
+                principal=service_account("api"),
+                on_behalf_of=h.context(admin).principal,
+                container=ws_1,
+            )
+            with use_call_context(inside_1):
+                with pytest.raises(InvalidContentError, match="container"):
+                    client.get_sandbox_policy(container=ws_2)
+                saved = client.update_sandbox_policy(
+                    SandboxPolicyDocument(
+                        container="", allowed=(AllowedHost("a.example.com"),)
+                    )
+                )
+                assert saved.document.container == ws_1
+                assert (saved.updated, saved.failed, saved.pending) == (0, 0, 0)
+                # A write still going on when the answer goes is pending.
+                release = threading.Event()
+                writer = service.policy_ops.writer
+                write = writer.write
+                writer.write = lambda *a: (release.wait(10), write(*a))[1]
+                writer.add("w1.a", Placement("org-1", "ws-1"))
+                service.policy_ops.apply_seconds = 0.2
+                try:
+                    saved = client.update_sandbox_policy(
+                        SandboxPolicyDocument(
+                            container="",
+                            allowed=(AllowedHost("a.example.com"),),
+                            blocked=(HostPattern("b.example.com"),),
+                        )
+                    )
+                finally:
+                    release.set()
+                assert (saved.updated, saved.failed, saved.pending) == (0, 0, 1)
+                with pytest.raises(SandboxPolicyConflictError):
+                    client.update_sandbox_policy(
+                        SandboxPolicyDocument(container=""), if_version=0
+                    )
+                effective = client.effective_sandbox_policy()
+                assert [r.host for r in effective.policy.rules] == ["a.example.com"]
+                assert effective.policy.hash
+            with (
+                use_call_context(replace(inside_1, container=ws_2)),
+                pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+            ):
+                client.get_sandbox_policy()
+        finally:
+            served.stop()

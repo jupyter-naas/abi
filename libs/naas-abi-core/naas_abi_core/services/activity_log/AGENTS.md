@@ -47,6 +47,7 @@ class IActivityLogDomain:    # same surface
 
 ```python
 record(event)                            # swallows exceptions, logs warning
+record_checked(event) -> bool            # the same, and whether it was written
 query(actor_id, query=None) -> list[ActivityEvent]
 query_stream(actor_id, query=None)       # with ... as events: same filters, lazily
 list_actors() -> list[str]

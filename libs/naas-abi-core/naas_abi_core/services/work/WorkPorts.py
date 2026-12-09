@@ -18,6 +18,7 @@ refused action raises IAM's `PermissionDeniedError`, or `WorkNotFound` when the 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -52,7 +53,13 @@ class WorkNotFound(WorkError, LookupError):
 
 
 class WorkInvalid(WorkError, ValueError):
-    """The work rules refuse the request: the message says what to change."""
+    """The work rules refuse the request: the message says what to change. `element`: the part of a workflow it names,
+    when a workflow's change is refused for one: `column:<id>`, `agent:<id>`, `edge:<from>:<to>`, or `workflow` (its
+    own fields)."""
+
+    def __init__(self, message: str = "", *, element: str | None = None) -> None:
+        super().__init__(message)
+        self.element = element
 
 
 class WorkConflict(WorkError):
@@ -249,10 +256,33 @@ class TaskDetail:
 
 
 @dataclass(frozen=True)
+class TaskState:
+    """What a board card shows of a task beyond the task itself: read with the board only.
+
+    `held`: why the work service no longer starts agents on it by itself (a limit, agents that disagree, landings
+    refused), until a person moves it or starts one of its agents; None when it is not held. `after`: the tasks it comes
+    after that have not landed, sorted; `after_hold`: what they hold back where it is now, its build (`starts`) or its
+    landing (`lands`), or None. `runs`: the newest run of each agent of the column it is in, newest first; no time
+    tells a run of this stay in the column from a run of an earlier stay there."""
+
+    task_id: int
+    held: str | None = None
+    after: tuple[int, ...] = ()
+    after_hold: str | None = None
+    runs: tuple[Run, ...] = ()
+
+
+@dataclass(frozen=True)
 class Board:
-    """The tasks the caller may see, in column then in-column order (archived ones newest first)."""
+    """The tasks the caller may see, in column then in-column order (archived ones newest first), and the state of
+    each (`states`, in the same order)."""
 
     tasks: tuple[Task, ...] = ()
+    states: tuple[TaskState, ...] = ()
+
+
+# A board read that names tasks (`Work.board(task_ids=...)`) names this many at most.
+MAX_BOARD_TASK_IDS = 100
 
 
 # Workflows
@@ -290,7 +320,14 @@ class Work(Protocol):
         project_id: int | None = None,
         stage: str | None = None,
         archived: bool = False,
-    ) -> Board: ...
+        task_ids: Sequence[int] = (),
+    ) -> Board:
+        """The tasks of the board the caller may list, with their card states. `task_ids`: only these tasks (at most
+        `MAX_BOARD_TASK_IDS`), read with their families and not with the rest of their projects, within the other
+        filters; a task that does not exist, of another workspace (whoever reads), or that the caller may not list, is
+        left out."""
+        ...
+
     def get_task(self, task_id: int) -> TaskDetail: ...
     def create_task(self, project_id: int, new: NewTask) -> Task: ...
     def update_task(self, task_id: int, changes: TaskChanges) -> Task: ...
@@ -307,6 +344,10 @@ class Work(Protocol):
         self, task_id: int, name: str, content_type: str, data: bytes
     ) -> File: ...
     def read_file(self, task_id: int, file_id: int) -> FileContent: ...
+    def remove_file(self, task_id: int, file_id: int) -> File:
+        """Removes the file from the task (`AddFile`); returns the file removed."""
+        ...
+
     def link_tasks(self, task_id: int, other_id: int, kind: str = "starts") -> Link:
         """The task comes after `other_id` (`kind`: "starts" or "lands")."""
         ...

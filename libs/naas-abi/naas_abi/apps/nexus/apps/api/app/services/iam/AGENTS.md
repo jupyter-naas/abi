@@ -21,7 +21,7 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | `names.py` | Every name Nexus builds, through core's `names`: `org_container`, `workspace_container`, `org_below`, `nexus_resource(type, container=, id=)`, and their readers `org_of`, `workspace_of` |
 | `legacy_names.py` | The old grammar's `NO_ORG`, `org_scope`, `workspace_scope`: only for the start-up moves that predate container paths |
 | `placements.py` | Which workspace (or organization: `Placement.organization`) owns the kernel resources Nexus keeps (`placement_source`, `place`, `place_existing`) |
-| `bootstrap.py` | Startup: register the catalog, move the old membership rows into IAM once (`iam_migrations`) |
+| `bootstrap.py` | Startup: register the catalog (after `retired_actions.py` removes what it drops from the policies), move the old membership rows into IAM once (`iam_migrations`) |
 | `listers.py` | What naas_abi lists for the policy builder, registered with IAM at startup (`register`): organizations and workspaces (labels; IAM keeps only what its registry holds), members, the features in `enabled_features`, and every module's agents, apps, workflows and pipelines (`modules/scopes.gather`, named in the container asked). Each query runs on the API's loop (`OnLoop`) |
 | `role_features.py` | Startup, once: what each role brought in each workspace becomes that workspace's policy "Features of <role>" (`migrate_role_features`, `iam_migrations` `role_features_v1`); then warns while a configuration still sets `role_baseline`, `organization_overrides` or `workspace_overrides` |
 | `user_features.py` | A user's feature flags from IAM (`user_feature_flags`: `UseFeature` per workspace, in one `filter`), what `/api/workspaces` shows |
@@ -176,6 +176,19 @@ module per router family:
 | `code.py`, `settings.py`, `platform.py`, `realtime.py` | `code`, `code_settings`; `secret`, `provider_model`, `abi_server`; `analytics` (deprecated, see below), `analytics_conversation` (`policy_only`), `system`; `presence`, `speech`. Analytics are read in a scope: `ReadOrganizationAnalytics` on the organization, `ReadWorkspaceAnalytics` on the workspace (both `admin`), a conversation's messages `ReadAnalyticsConversation` in its workspace, which no role holds (`docs/adr/20261119_analytics_scoped_rollups.md`) |
 | `users.py` | `user` (platform: the platform's accounts, Platform Settings › Users, `services/accounts`): `ListUsers`, `InviteUser`, `UpdateUser`, `SuspendUser`, `ResumeUser`, `DeleteUser`; no role reaches it, the platform admin holds it |
 | `drives.py` | `drive` (platform: the storage backends, Platform Settings › Drives, `services/drives`): `ListDrives`; no role reaches it, the platform admin holds it |
+
+**An action the catalog drops** must leave the customer policies first: IAM refuses a catalog version that
+drops an action a policy still names, and a policy that names an action no catalog declares no longer saves.
+Catalog 25 dropped Workspace Tasks (the `task` type, `ListTasks`, `UpdateTasks`, `ManageTasks`):
+`retired_actions.py` removes them, any pattern that matched only them, and the `nexus:feature/tasks` and
+`nexus:task/...` resources from every customer policy, as the engine, just before `bootstrap.register_catalog`
+registers the catalog. It runs while the registered catalog still declares one of them: once. A statement left
+empty goes. A policy left empty is not deleted (IAM refuses to delete a policy that is attached, invited or a
+parent, and a container's record names its access policy): it gets a statement that grants nothing, an Allow on
+`%00`. An access policy (`workspace_offer.in_offer_form`) becomes the empty offer, `nothing_document()`; another
+policy gets the same Allow under the sid `WorkspaceTasksRemoved`, from `${scope}` or, when it is attached
+unscoped, on `abi:module:agent/%00`. Otherwise an action stays declared, deprecated, as `ReadAnalytics` does
+(catalog 15).
 
 The kernel services have catalogs of their own (core's `iam_catalog.py` of each service); a route that
 only forwards to the kernel declares the kernel action. Choices that differ from "viewers read, members
@@ -812,8 +825,7 @@ chain from an old-grammar world (`testing.LegacyNexusIam`) through their move an
   new-workspace form's feature choice (`WorkspaceCreate.features`, `GET /organizations/{org}/workspace-features`)
   are gone. *Consequences:* a new member has no feature until a policy grants one (an invitation can carry
   "Features of member"); a workspace's creator holds none in it either, unless a policy above it grants them;
-  `enabled_features` alone decides which features exist. The tasks routes declare `ListTasks`, `UpdateTasks`
-  and `ManageTasks` (feature `tasks`) instead of checking roles.
+  `enabled_features` alone decides which features exist.
 - **Policies are the one place access is decided.** *Decision:* the sets (core IAM's, and the Modules & features
   pages, `/api/iam/admin/sets`), the workspace on/off toggles (`services/visibility`) and the catalog seed's
   narrowing go; what a user lists and uses is IAM's decision alone. *Consequences:* an org's access is its

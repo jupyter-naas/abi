@@ -202,7 +202,6 @@ export const FEATURE_DESCRIPTIONS: Record<string, string> = {
   sheets: 'Spreadsheets.',
   skills: 'Saved prompts run as commands.',
   slides: 'Slide decks.',
-  tasks: 'Tasks and their runs.',
   vectors: 'The vector collections inspected and searched here.',
 };
 

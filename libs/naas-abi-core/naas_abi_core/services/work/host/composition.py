@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -82,12 +82,16 @@ from naas_abi_core.services.work.runs.adapters.secondary.document_landing_reposi
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     DocumentRunRepository,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.profile_offered_models import (
+    ProfileOfferedModels,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.sources import (
     BoardTasks,
     CatalogProjects,
 )
+from naas_abi_core.services.work.runs.domain.providers import PROVIDERS as AGENTS
 from naas_abi_core.services.work.runs.domain.service import RunService
-from naas_abi_core.services.work.runs.ports import Runs
+from naas_abi_core.services.work.runs.ports import OfferedModels, Runs
 from naas_abi_core.services.work.store.documents import WorkStore
 from naas_abi_core.services.work.workflows.adapters.secondary.board_task_places import (
     BoardTaskPlaces,
@@ -99,14 +103,59 @@ from naas_abi_core.services.work.workflows.adapters.secondary.document_workflow_
     DocumentWorkflowRepository,
 )
 from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_recipe_check import (
+    PROVIDERS,
     InMemoryRecipeCheck,
 )
 from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_seed_source import (
     InMemorySeedSource,
 )
 from naas_abi_core.services.work.workflows.domain.catalog import WorkflowCatalog
+from naas_abi_core.services.work.workflows.domain.models import SeedData
+from naas_abi_core.services.work.workflows.domain.recipes import (
+    ProfileNames,
+    ProfileRecipeCheck,
+)
+from naas_abi_core.services.work.workflows.domain.standard import CLAUDE
+from naas_abi_core.services.work.workflows.ports import AgentProfiles, RecipeCheck
 
 log = logging.getLogger(__name__)
+
+
+def profile_names(profiles: Mapping[str, str] | None = None) -> ProfileNames:
+    """The engine's map from agent providers to `agent_session` profiles (`services.work.profiles`), with the efforts
+    each provider takes."""
+    return ProfileNames(
+        dict(profiles or {}),
+        {provider.id: provider.efforts for provider in AGENTS.values()},
+    )
+
+
+@dataclass(frozen=True)
+class RecipeBinding:
+    """How the workspaces' recipes are checked. `names`: the profile a recipe's provider names. `profiles`: the agent
+    profiles of a workspace, as the caller reads them (`AgentSessionProfiles`); without them (no `agent_session`
+    service), a recipe names an agent provider or a profile the map gives, and no model is offered."""
+
+    names: ProfileNames = field(default_factory=profile_names)
+    profiles: Callable[[str], AgentProfiles] | None = None
+
+    def check(self, workspace: str) -> RecipeCheck:
+        if self.profiles is None:
+            return InMemoryRecipeCheck(
+                providers=(*PROVIDERS, *self.names.profiles.values())
+            )
+        return ProfileRecipeCheck(self.profiles(workspace), self.names)
+
+    def offered_models(self) -> OfferedModels | None:
+        """`runs.OfferedModels` on the same profiles; None without them."""
+        if self.profiles is None:
+            return None
+        return ProfileOfferedModels(self.profiles, self.names)
+
+    @property
+    def seed_agent(self) -> str:
+        """The profile Standard's agents start: the one the engine maps Claude Code to."""
+        return self.names.profile_of(CLAUDE)
 
 
 @dataclass
@@ -122,6 +171,7 @@ class WorkspaceWork:
     runs: RunService
     tasks: DocumentTaskRepository
     files: DocumentTaskFileRepository
+    seed_agent: str = CLAUDE
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
 
     def project_lock(self, project_id: int) -> asyncio.Lock:
@@ -132,7 +182,7 @@ class WorkspaceWork:
     async def adopt(self) -> None:
         """Before the workspace serves: its Standard workflows are seeded once, then the stage engine adopts what a
         stopped process left (`RunService.adopt`) and the links let go of the tasks that landed meanwhile."""
-        await self.workflows.seed(InMemorySeedSource())
+        await self.workflows.seed(InMemorySeedSource(SeedData(agent=self.seed_agent)))
         await self.runs.adopt()
         await self.order.adopt()
 
@@ -178,10 +228,13 @@ def compose(
     sessions: Runs,
     labels: ProjectLabels,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    recipes: RecipeBinding | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
-    `labels`: the names of the projects the board's links reach, in every workspace."""
+    `labels`: the names of the projects the board's links reach, in every workspace.
+    `recipes`: how its workflows' recipes are checked (the agent providers alone by default)."""
+    recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
     ] = []  # built after the board, which it reads
@@ -217,7 +270,7 @@ def compose(
         WorkflowCatalog(
             DocumentWorkflowRepository(store, workspace),
             CatalogProjectWorkflows(projects),
-            InMemoryRecipeCheck(),
+            recipes.check(workspace),
             tasks=BoardTaskPlaces(board),
         )
     )
@@ -235,6 +288,7 @@ def compose(
         sessions,
         run_repository,
         clock=clock,
+        profiles=recipes.names.profiles,
     )
     _follow(board, order, engine)
     return WorkspaceWork(
@@ -247,6 +301,7 @@ def compose(
         engine,
         tasks,
         files,
+        recipes.seed_agent,
     )
 
 

@@ -3,7 +3,7 @@
 import { createPortal } from 'react-dom';
 import {
   Search, BrainCircuit, Database, Map, Presentation, Store, Settings, X, Home,
-  GraphStar,
+  GraphStar, Bot, Kanban,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -20,11 +20,13 @@ type MoreItem = {
   icon: React.ReactNode;
   href: string;
   section?: SidebarSection | null;
-  feature?: 'maps' | 'search' | 'ontology' | 'graph' | 'datasets' | 'vectors' | 'slides' | 'marketplace';
+  feature?: 'maps' | 'search' | 'ontology' | 'graph' | 'datasets' | 'vectors' | 'slides' | 'marketplace' | 'agent_session' | 'work';
 };
 
 const MORE_ITEMS: MoreItem[] = [
   { id: 'home', label: 'Home', icon: <Home size={18} />, href: '/home', section: 'home' },
+  { id: 'agent-sessions', label: 'Agent sessions', icon: <Bot size={18} />, href: '/agent-sessions', section: 'agent-sessions', feature: 'agent_session' },
+  { id: 'work', label: 'Work', icon: <Kanban size={18} />, href: '/work', section: 'work', feature: 'work' },
   { id: 'maps', label: 'Maps', icon: <Map size={18} />, href: '/maps', section: 'maps', feature: 'maps' },
   { id: 'search', label: 'Search', icon: <Search size={18} />, href: '/search', section: 'search', feature: 'search' },
   { id: 'ontology', label: 'Ontology', icon: <BrainCircuit size={18} />, href: '/ontology', section: 'ontology', feature: 'ontology' },
@@ -56,6 +58,8 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const canVectors = useFeature('vectors');
   const canSlides = useFeature('slides');
   const canMarketplace = useFeature('marketplace');
+  const canAgentSessions = useFeature('agent_session');
+  const canWork = useFeature('work');
 
   useEffect(() => setMounted(true), []);
 
@@ -80,6 +84,8 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
     if (item.feature === 'vectors') return !!canVectors;
     if (item.feature === 'slides') return !!canSlides;
     if (item.feature === 'marketplace') return !!canMarketplace;
+    if (item.feature === 'agent_session') return !!canAgentSessions;
+    if (item.feature === 'work') return !!canWork;
     return true;
   };
 

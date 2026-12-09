@@ -3,7 +3,7 @@ model and effort. Projects and tasks key theirs by agent id. A project turns an 
 without it."""
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from naas_abi_core.services.work.runs.domain.model_catalog import ModelCatalog
 from naas_abi_core.services.work.runs.domain.models import (
@@ -15,8 +15,11 @@ from naas_abi_core.services.work.runs.domain.models import (
     Workflow,
 )
 from naas_abi_core.services.work.runs.domain.providers import (
+    NO_PROFILES,
     AgentPreset,
     InvalidPreset,
+    profile_of,
+    same_agent,
     validate_preset,
 )
 from naas_abi_core.services.work.runs.ports import (
@@ -29,17 +32,29 @@ MAX_PROMPT = 10_000
 TURN_OFF = "Turn an agent off by giving the project a workflow without it."
 
 
-def check_recipe(recipe: StageRecipe) -> StageRecipe:
-    """The recipe as it is saved: a provider, model and effort its agent takes, and a prompt of at most MAX_PROMPT
-    characters, trimmed. Raises InvalidRecipe. Whether the workspace's offer lists the model is checked on its own."""
+def check_recipe(
+    recipe: StageRecipe, profiles: Mapping[str, str] = NO_PROFILES
+) -> StageRecipe:
+    """The recipe as it is saved: a provider (or the profile that `profiles` maps one to), model and effort its agent
+    takes, and a prompt of at most MAX_PROMPT characters, trimmed. Raises InvalidRecipe. Whether the workspace's offer
+    lists the model is checked on its own."""
     try:
-        preset = validate_preset(recipe.provider.strip(), recipe.model, recipe.effort)
+        preset = validate_preset(
+            recipe.provider.strip(), recipe.model, recipe.effort, profiles
+        )
     except InvalidPreset as invalid:
         raise InvalidRecipe(str(invalid)) from invalid
-    prompt = recipe.prompt.strip()
+    return StageRecipe(
+        preset.provider, preset.model, preset.effort, checked_prompt(recipe.prompt)
+    )
+
+
+def checked_prompt(prompt: str) -> str:
+    """A recipe's prompt, trimmed: at most MAX_PROMPT characters. Raises InvalidRecipe."""
+    prompt = prompt.strip()
     if len(prompt) > MAX_PROMPT:
         raise InvalidRecipe(f"A recipe's prompt is limited to {MAX_PROMPT} characters.")
-    return StageRecipe(preset.provider, preset.model, preset.effort, prompt)
+    return prompt
 
 
 def with_choice(recipe: StageRecipe, choice: AgentPreset | None) -> StageRecipe:
@@ -59,9 +74,12 @@ def agent_named(workflow: Workflow, name: str) -> StageAgent:
     raise InvalidRecipe(f"Only agent columns have a recipe, not {name!r}.")
 
 
-def _same_model(preset: AgentPreset, others: list[AgentPreset]) -> bool:
+def _same_model(
+    preset: AgentPreset, others: list[AgentPreset], profiles: Mapping[str, str]
+) -> bool:
     return any(
-        (preset.provider, preset.model) == (other.provider, other.model)
+        (profile_of(preset.provider, profiles), preset.model)
+        == (profile_of(other.provider, profiles), other.model)
         for other in others
     )
 
@@ -72,7 +90,9 @@ class StageRecipes:
     an offer that changed never undoes what was chosen before.
 
     The agents' own recipes are part of their workflow: the workflow editor sets them, and the workflows domain checks
-    them."""
+    them. `profiles`: the engine's map from agent providers to `agent_session` profiles; a recipe or a choice may name
+    either. A preset that is what the agent runs already (the agent's own recipe, a task's current choice) is accepted
+    as it is: the workflows domain checked it."""
 
     def __init__(
         self,
@@ -80,11 +100,13 @@ class StageRecipes:
         projects: ProjectSource,
         workflows: WorkflowSource,
         models: ModelCatalog | None = None,
+        profiles: Mapping[str, str] | None = None,
     ) -> None:
         self._repository = repository
         self._projects = projects
         self._workflows = workflows
         self._models = models
+        self._profiles: Mapping[str, str] = dict(profiles or {})
         self._listeners: list[Callable[[], None]] = []
 
     def on_change(self, listener: Callable[[], None]) -> None:
@@ -112,23 +134,19 @@ class StageRecipes:
                 raise InvalidRecipe(
                     f"A project's own recipe for {agent.label} needs a recipe."
                 )
-            override = StageOverride(OverrideMode.CUSTOM, check_recipe(override.recipe))
-        else:
-            override = dataclasses.replace(override, recipe=None)
-        if override.recipe is not None:
             saved = (await self._repository.overrides(project_id)).get(agent.id)
             kept = [agent.recipe.preset] + (
                 [saved.recipe.preset] if saved and saved.recipe else []
             )
-            if self._models is not None and self._new_model(
-                override.recipe.preset, kept
-            ):
-                assert override.recipe.model is not None
+            recipe = self._checked(override.recipe, kept)
+            if self._models is not None and self._new_model(recipe.preset, kept):
+                assert recipe.model is not None
                 await self._models.check(
-                    override.recipe.provider,
-                    override.recipe.model,
-                    project.workspace_id,
+                    recipe.provider, recipe.model, project.workspace_id
                 )
+            override = StageOverride(OverrideMode.CUSTOM, recipe)
+        else:
+            override = dataclasses.replace(override, recipe=None)
         await self._repository.save_override(project_id, agent.id, override)
         self._changed()
         return agent.id, override
@@ -158,22 +176,17 @@ class StageRecipes:
         workspace's offer lists. The task's current choice, and what the agent runs for the project without one, stay
         allowed."""
         try:
-            preset = validate_preset(
-                choice.provider.strip(), choice.model, choice.effort
-            )
-        except InvalidPreset as invalid:
-            raise InvalidRecipe(str(invalid)) from invalid
+            agent = (await self._workflows.workflow(workflow_id)).agent(agent_id)
+        except LookupError:
+            agent = None
+        in_effect = await self.recipe_for(project_id, agent) if agent else None
+        kept = [
+            kept
+            for kept in (current, in_effect.preset if in_effect else None)
+            if kept is not None
+        ]
+        preset = self._checked_preset(choice, kept)
         if preset.model is not None and self._models is not None:
-            try:
-                agent = (await self._workflows.workflow(workflow_id)).agent(agent_id)
-            except LookupError:
-                agent = None
-            in_effect = await self.recipe_for(project_id, agent) if agent else None
-            kept = [
-                kept
-                for kept in (current, in_effect.preset if in_effect else None)
-                if kept is not None
-            ]
             if self._new_model(preset, kept):
                 workspace_id = (await self._projects.project(project_id)).workspace_id
                 await self._models.check(preset.provider, preset.model, workspace_id)
@@ -196,7 +209,33 @@ class StageRecipes:
         return (
             preset.model is not None
             and self._models is not None
-            and not _same_model(preset, kept)
+            and not _same_model(preset, kept, self._profiles)
+        )
+
+    def _checked_preset(
+        self, preset: AgentPreset, kept: list[AgentPreset]
+    ) -> AgentPreset:
+        """`preset` trimmed. One that starts the same agent as one of `kept` is accepted as it is; another one is
+        checked (`validate_preset`, on the engine's map). Raises InvalidRecipe."""
+        trimmed = AgentPreset(
+            preset.provider.strip(),
+            (preset.model or "").strip() or None,
+            (preset.effort or "").strip() or None,
+        )
+        if any(same_agent(trimmed, other, self._profiles) for other in kept):
+            return trimmed
+        try:
+            return validate_preset(
+                trimmed.provider, trimmed.model, trimmed.effort, self._profiles
+            )
+        except InvalidPreset as invalid:
+            raise InvalidRecipe(str(invalid)) from invalid
+
+    def _checked(self, recipe: StageRecipe, kept: list[AgentPreset]) -> StageRecipe:
+        """A project's own recipe: its preset as `_checked_preset` takes it, its prompt as `check_recipe` does."""
+        preset = self._checked_preset(recipe.preset, kept)
+        return StageRecipe(
+            preset.provider, preset.model, preset.effort, checked_prompt(recipe.prompt)
         )
 
     def _changed(self) -> None:

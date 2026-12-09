@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import builtins
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, NoReturn, Self, TypeVar
 
 from google.protobuf.message import DecodeError, Message
@@ -62,6 +62,7 @@ from naas_abi_core.services.work.adapters.work_codec import (
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
     AUTH_HEADER,
+    ELEMENT,
     EVENTS_PREFIX,
     READ_FILE,
     RUN_EVENTS,
@@ -114,6 +115,14 @@ def _final(exc: BaseException) -> bool:
     )
 
 
+def _element(response: Message) -> str | None:
+    """The part of a workflow a refusal names, in a response that carries one."""
+    descriptor: Any = response.DESCRIPTOR
+    if ELEMENT not in descriptor.fields_by_name or not response.HasField(ELEMENT):
+        return None
+    return str(getattr(response, ELEMENT))
+
+
 class _Stream:
     """Where a transfer is: after an upload's start, the work service may have added the file. A read changes
     nothing: its refusals always keep their class."""
@@ -159,6 +168,7 @@ class _WorkRPC(NatsRPCClient):
                 error.code,
                 error.message,
                 detail.stored_version if detail.HasField("stored_version") else None,
+                _element(response),
             )
         return response
 
@@ -354,15 +364,20 @@ class WorkSecondaryAdapterNATSClient(Work):
         project_id: int | None = None,
         stage: str | None = None,
         archived: bool = False,
+        task_ids: Sequence[int] = (),
     ) -> Board:
         request = pb.BoardRequest(
             workspace_id=workspace_id,
             project_id=project_id,
             stage=stage,
             archived=archived,
+            task_ids=list(task_ids),
         )
         response = self._call("board", request, pb.BoardResponse)
-        return Board(tuple(from_pb(t) for t in response.tasks))
+        return Board(
+            tuple(from_pb(t) for t in response.tasks),
+            tuple(from_pb(s) for s in response.states),
+        )
 
     def get_task(self, task_id: int) -> TaskDetail:
         response = self._call(
@@ -469,6 +484,14 @@ class WorkSecondaryAdapterNATSClient(Work):
             pb.UnlinkTasksRequest(task_id=task_id, other_id=other_id),
             pb.UnlinkTasksResponse,
         )
+
+    def remove_file(self, task_id: int, file_id: int) -> File:
+        response = self._call(
+            "remove_file",
+            pb.RemoveFileRequest(task_id=task_id, file_id=file_id),
+            pb.RemoveFileResponse,
+        )
+        return file_from_pb(response.file)
 
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
         request = pb.ApproveStageRequest(task_id=task_id, stage=stage)

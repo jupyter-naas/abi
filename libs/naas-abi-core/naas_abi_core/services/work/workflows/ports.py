@@ -10,6 +10,7 @@ from typing import Protocol
 from naas_abi_core.services.work.workflows.domain.models import (
     PlacedSchedule,
     PlacedTask,
+    ProfileChoice,
     Recipe,
     SeedData,
     Workflow,
@@ -49,10 +50,25 @@ class WorkflowRepository(Protocol):
 
 
 class RecipeCheck(Protocol):
-    def check(self, recipe: Recipe, saved: Recipe | None = None) -> Recipe:
-        """The recipe as it is saved, checked as a column's recipe is: its provider, model, effort and prompt, and a
-        newly chosen model against the models offered. A model `saved` already chose is not checked again. Raises
-        InvalidWorkflow with the reason."""
+    async def check(self, recipe: Recipe, saved: Recipe | None = None) -> Recipe:
+        """The recipe as it is saved, checked as a column's recipe is: its provider (an agent profile), model, effort
+        and prompt, and a newly chosen model against the models offered. A model `saved` already chose is not checked
+        again. Raises InvalidWorkflow with the reason, ProfilesUnavailable when the profiles cannot be read."""
+        ...
+
+
+class AgentProfiles(Protocol):
+    """The `agent_session` profiles of the workspace, as the call's caller reads them: whether the caller may use
+    each, and whether the workspace offers its model. The `agent_session` service binds it (`AgentSessionProfiles`);
+    `InMemoryAgentProfiles` is for tests. Shared tests in `adapters/contracts/agent_profiles_contract.py`."""
+
+    async def profile(self, profile_id: str) -> ProfileChoice | None:
+        """None for a profile that does not exist, or that the caller may not read. Raises ProfilesUnavailable when
+        it cannot tell."""
+        ...
+
+    async def profiles(self) -> list[ProfileChoice]:
+        """Every profile the caller may list, in the service's order. Raises ProfilesUnavailable."""
         ...
 
 

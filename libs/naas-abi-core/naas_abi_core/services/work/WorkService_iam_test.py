@@ -233,3 +233,25 @@ def test_a_link_to_a_task_the_caller_may_not_read_has_no_title(h, work, people):
 async def _link(host: WorkHost, task_id: int, other_id: int) -> None:
     work = await host.workspace(WS)
     await work.order.link(task_id, other_id)
+
+
+def test_a_board_read_of_named_tasks_gives_none_of_another_workspace(h, work, people):
+    """A caller of both workspaces names a task of ws-1 in ws-2's board: no task and no state."""
+    both = h.user("both")
+    h.attach("builtin.admin", both.id, h.register(WS))
+    h.attach("builtin.admin", both.id, h.register("ws-2"))
+    with h.as_(both):
+        ours = work.create_task(
+            work.create_project(WS, NewProject("web")).id, NewTask("Fix the login")
+        )
+        theirs = work.create_task(
+            work.create_project("ws-2", NewProject("api")).id, NewTask("Write the spec")
+        )
+
+        elsewhere = work.board("ws-2", task_ids=[ours.id])
+        assert (elsewhere.tasks, elsewhere.states) == ((), ())
+        mixed = work.board("ws-2", task_ids=[ours.id, theirs.id])
+        assert [t.id for t in mixed.tasks] == [theirs.id]
+        assert [s.task_id for s in mixed.states] == [theirs.id]
+        # In its own workspace, the same read gives it.
+        assert [t.id for t in work.board(WS, task_ids=[ours.id]).tasks] == [ours.id]

@@ -89,7 +89,7 @@ def print_tool_usage(message):
         console.print(print_message)
         return
 
-    # Generic event payload used by OpencodeAgent streaming integration.
+    # A generic event payload: a dict with its text in "content".
     if isinstance(message, dict) and "content" in message:
         console.print(f"\n[bold blue]Event:[/bold blue] {message['content']}")
         return
