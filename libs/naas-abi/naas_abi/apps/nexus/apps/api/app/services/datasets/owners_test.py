@@ -54,3 +54,62 @@ def test_the_setting_is_checked_at_start():
         Settings(dataset_namespaces=["a_{workspace}_{user}"])
     with pytest.raises(ValueError, match="dataset_namespaces"):
         Settings(dataset_namespaces=["not a name"])
+
+
+# -- by slug (#1935): readable per-workspace namespaces ------------------------------------
+
+SLUGS = {"ws-1": "acme-eu", "ws-2": "beta", "ws-3": "Gamma.Co", "ws-4": "gamma-co"}
+
+
+def test_a_slug_is_spelled_as_a_namespace_holds_it():
+    assert token("workspace_slug", "acme-eu") == "acme_eu"
+    assert token("workspace_slug", "ws-acme") == "ws_acme"  # no prefix dropped
+
+
+def test_a_template_names_a_workspaces_namespace_by_its_slug():
+    templates = parse_templates(["people_{workspace_slug}", "crm__{workspace}"])
+    assert templates[0].kind == "workspace" and templates[0].key == "workspace_slug"
+
+    def owner(namespace: str) -> Owner | None:
+        return declared_owner(namespace, templates, workspaces=list(SLUGS), slugs=SLUGS)
+
+    assert owner("people_acme_eu") == Owner("workspace", "ws-1")
+    assert owner("PEOPLE_BETA") == Owner("workspace", "ws-2")
+    # By id still.
+    assert owner("crm__1") == Owner("workspace", "ws-1")
+    # Two slugs spelled alike: neither is placed.
+    assert owner("people_gamma_co") is None
+    assert owner("people_unknown") is None
+
+
+def test_two_slugs_spelled_alike_are_said(caplog):
+    templates = parse_templates(["people_{workspace_slug}"])
+    with caplog.at_level("WARNING"):
+        declared_owner("people_gamma_co", templates, slugs=SLUGS)
+    assert "gamma_co" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_deployment_names_a_workspaces_namespace_by_its_slug(monkeypatch):
+    """IAM's placements first, then the templates over the workspaces Nexus records."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+    from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import IamNamespaceOwners
+
+    class Owners(IamNamespaceOwners):
+        async def placements(self, namespaces):
+            return dict.fromkeys(namespaces)
+
+        async def _known_ids(self):
+            return list(SLUGS), [], dict(SLUGS)
+
+    monkeypatch.setattr(
+        settings,
+        "dataset_namespaces",
+        Settings(dataset_namespaces=["people_{workspace_slug}"]).dataset_namespaces,
+    )
+    found = await Owners().owners(["people_acme_eu", "people_gamma_co", "sales"])
+    assert found == {
+        "people_acme_eu": Owner("workspace", "ws-1"),
+        "people_gamma_co": None,
+        "sales": None,
+    }

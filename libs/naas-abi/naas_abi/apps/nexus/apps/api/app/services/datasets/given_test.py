@@ -270,3 +270,61 @@ async def test_the_listing_says_what_the_deployment_declares_of_its_namespaces(w
         "sales": {"namespace": "sales", "label": "Sales", "description": "Orders, by day."},
         "ref": {"namespace": "ref", "label": None, "description": "Reference tables."},
     }
+
+
+@pytest.mark.asyncio
+async def test_a_registry_a_module_writes_describes_what_the_workspace_sees_and_no_more(
+    world, monkeypatch
+):
+    """The registry is read as Nexus (``api``), not as the caller: ann reads no registry,
+    yet sees what it says of her namespaces; the registry itself stays unlisted."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings, settings
+    from naas_abi.apps.nexus.apps.api.app.services.datasets import namespaces
+
+    spec = tuple(
+        ColumnSpec(name=n, type="string") for n in ("graph", "namespace", "label", "description")
+    )
+    rows = [
+        {"graph": "g1", "namespace": "sales", "label": "Sales", "description": "Orders, by day."},
+        {"graph": "g2", "namespace": "hr", "label": "HR", "description": "Pay."},
+    ]
+    with as_service_account("engine"):
+        world.datasets.create(
+            DatasetSpec(name="graph_namespaces", namespace="people_registry", columns=spec)
+        )
+        world.datasets.write("graph_namespaces", rows, namespace="people_registry")
+    monkeypatch.setattr(
+        settings,
+        "dataset_namespaces",
+        Settings(
+            dataset_namespaces=[{"name": "sales", "label": "Sales (config)"}]
+        ).dataset_namespaces,
+    )
+    monkeypatch.setattr(
+        settings,
+        "dataset_namespace_registries",
+        Settings(
+            dataset_namespace_registries=[
+                {"namespace": "people_registry", "table": "graph_namespaces"}
+            ]
+        ).dataset_namespace_registries,
+    )
+    previous = namespaces.configure_registry_reader(
+        namespaces.registry_reader(lambda: world.datasets)
+    )
+    try:
+        ann = _http(world, "ann")
+        answer = ann.get("/datasets/", params={"workspace_id": "ws-1"})
+        assert answer.status_code == 200, answer.text
+        said = {row["namespace"]: row for row in answer.json()["namespaces"]}
+        # The config's exact entry says the label first; the registry the description.
+        assert said == {
+            "sales": {
+                "namespace": "sales",
+                "label": "Sales (config)",
+                "description": "Orders, by day.",
+            }
+        }
+        assert not any(d["namespace"] == "people_registry" for d in answer.json()["datasets"])
+    finally:
+        namespaces.configure_registry_reader(previous)

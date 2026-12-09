@@ -144,7 +144,8 @@ async def list_datasets(
     items = await asyncio.to_thread(datasets_service.with_stats, items)
     # No row counts here: a count reads every table, so ``/rows`` gives them per
     # namespace and the listing answers at once.
-    said = namespace_about.about_all(item.namespace for item in items)
+    # Off the loop: it may read the registries (cached).
+    said = await asyncio.to_thread(namespace_about.about_all, [item.namespace for item in items])
     return DatasetListResponse(
         datasets=[_to_info(item) for item in items],
         total=len(items),

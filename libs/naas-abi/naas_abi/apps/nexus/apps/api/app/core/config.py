@@ -519,6 +519,16 @@ class DatasetNamespaceConfig(BaseModel):
             raise ValueError(f"dataset_namespaces: {exc}") from exc
 
 
+class DatasetNamespaceRegistryConfig(BaseModel):
+    """One entry of ``dataset_namespace_registries``: a table a module records the
+    namespaces it writes in (columns ``namespace``, ``label``, ``description``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    namespace: str = Field(..., pattern=r"^[A-Za-z][A-Za-z0-9_]*$", max_length=128)
+    table: str = Field(..., pattern=r"^[A-Za-z][A-Za-z0-9_]*$", max_length=128)
+
+
 class Settings(BaseSettings):
     """Application settings."""
 
@@ -611,6 +621,12 @@ class Settings(BaseSettings):
     # pages. A plain string is an entry with its name alone. None by default: a namespace is
     # a workspace's own when placed in it, else given by its offer.
     dataset_namespaces: list[DatasetNamespaceConfig] = Field(default_factory=list)
+
+    # The tables modules record the namespaces they write in, with a label and a
+    # description (``services/datasets/namespaces.py``): read by Nexus as itself, cached.
+    # Each of label and description: an exact entry of ``dataset_namespaces`` first, then a
+    # registry's row, then a pattern or a template. None by default.
+    dataset_namespace_registries: list[DatasetNamespaceRegistryConfig] = Field(default_factory=list)
 
     @field_validator("dataset_namespaces", mode="before")
     @classmethod

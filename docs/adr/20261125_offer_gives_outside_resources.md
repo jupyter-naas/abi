@@ -140,6 +140,21 @@ workspace showed in every workspace whose people the kernel let read it. Now:
   no other) and in Settings › Datasets. It is the deployment's declaration, kept by Nexus, so it holds whatever
   store the dataset service runs on: nothing is written to the store, and the kernel's `DatasetPort` is
   unchanged. A module documents the entries for its namespaces; a deployment copies them into its config.
+- **Readable names by slug.** A template may name a workspace by its slug, `{workspace_slug}` (Nexus never changes a
+  slug), spelled as a namespace holds it: lower case, any other character than a letter or a digit as `_`
+  (`acme-eu` gives `people_acme_eu`). Two slugs spelled alike name no namespace: neither workspace owns it, and it
+  is logged. `{workspace}` (the id) still works.
+- **What a module writes of its namespaces.** A module that chooses its namespaces as it writes them records them
+  in a table of its own; the deployment names it (`dataset_namespace_registries: [{namespace, table}]`). Nexus
+  reads its columns `namespace`, `label` and `description` (any other ignored) through the dataset service as
+  itself (`api`), not as the caller, at most every 30 seconds per process; a registry it cannot read says
+  nothing until the next read, and the config still says its part. Each of label and description comes from the
+  first that says it: an exact entry of the config, then a registry's row, then a pattern or a template. Reading
+  a registry opens nothing: its own namespace, and every namespace it names, are still seen only where they are
+  own, shared or given.
+- **Where a deployment says it.** `shared_dataset_namespaces`, `dataset_namespaces` and
+  `dataset_namespace_registries` are keys of the `naas_abi` module's `nexus_config` in `config.yaml`; when the yaml
+  leaves one out, the environment still sets it (`SHARED_DATASET_NAMESPACES`, and the others as JSON).
 - **Writes.** A table created in a new namespace runs in W's container, so the kernel places the namespace in W:
   its own. A name W's offer or its organization's closes is not created (403).
 - **Migration `given_data_v1`** (`iam/given_data_offer.py`), once, so that nothing anyone sees changes: each
