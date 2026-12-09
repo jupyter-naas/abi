@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## Next release: terminal takeover of an agent session
+
+- **agent_session**: `take_over`, `give_back` and `attach_terminal` (a
+  `TerminalTab`: the TUI's output, `TerminalStatus`, `TerminalEnded`, input from
+  the tab that has the keyboard, `resize`, `take_keyboard`, `give_back`). An
+  `AgentSession` has its `lease`; a `ProfileView` says whether its program has a
+  TUI (`terminal`). `take_over` and `give_back` wait 120 s
+  (`TERMINAL_CALL_SECONDS`), more than the client's deadline.
+- **transport**: `Transport.call(..., timeout=)` sets the deadline of one call
+  (a long operation); the transport's own stays the default.
+
 ## Next release: WebSockets for module apps
 
 - **apps**: An app's ASGI application can have WebSocket routes. The app host
@@ -10,6 +21,10 @@
   reconnect of the NATS connection. Limits: 256 sockets per process
   (`AppHost(max_sockets=)`), 1 MiB per message (`AppHost(max_message_bytes=)`,
   1009 past it). A drain closes the sockets with 1012, a close with 1001.
+- **agent_session**: `add_file(session_id, name=, data=, content_type=)` writes a
+  file into the session's sandbox and returns its ACP `resource_link` block. A
+  prompt's content takes that block next to its text blocks: the agent reads the
+  file with its own tools.
 
 <!-- version list -->
 

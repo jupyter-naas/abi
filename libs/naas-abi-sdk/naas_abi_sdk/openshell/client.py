@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
 import re
 import secrets
@@ -19,7 +20,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -44,7 +45,8 @@ SANDBOX_PROCESS_ENVIRONMENT: Mapping[str, str] = {
 _DIGEST_REF = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 #: A label value as OpenShell takes it.
 LABEL_VALUE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?")
-_HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
+# A host name, or ``*.`` and a domain (one label under it, as OpenShell matches it).
+_HOST = re.compile(r"(?:\*\.)?[A-Za-z0-9.-]{1,253}")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 
 # Every process runs under this wrapper, in the same exec: a process of one
@@ -193,6 +195,9 @@ class EgressRule:
     protocol: str = "rest"  # rest (inspected HTTP) or tcp
     access: str = "read-write"  # read-only, read-write or full (rest only)
     name: str = ""
+    # The addresses (CIDRs) that the host may resolve to; none: any address
+    # that OpenShell itself allows.
+    allowed_ips: tuple[str, ...] = ()
 
 
 def egress_rules(
@@ -212,6 +217,7 @@ def egress_rules(
                 protocol=str(item.get("protocol") or "rest"),
                 access=str(item.get("access") or "read-write"),
                 name=str(item.get("name") or ""),
+                allowed_ips=tuple(str(a) for a in item.get("allowed_ips") or ()),
             )
         )
         if not _HOST.fullmatch(rule.host) or not 0 < rule.port < 65536:
@@ -226,8 +232,65 @@ def egress_rules(
             "full",
         ):
             raise ValueError(f"Egress rule {rule.host}: bad protocol or access")
+        for address in rule.allowed_ips:
+            try:
+                ipaddress.ip_network(address)
+            except ValueError:
+                raise ValueError(
+                    f"Egress rule {rule.host}: bad address range {address[:64]!r}"
+                ) from None
         rules.append(rule)
     return rules
+
+
+#: The name of the forge's rule (``sandbox_policy(git=...)``).
+GIT_RULE = "abi_git"
+GIT_BINARY = "/usr/bin/git"
+
+
+def named_rules(
+    egress: Sequence[EgressRule], *, git: tuple[str, int] | None = None
+) -> list[EgressRule]:
+    """``egress`` with their names (``abi_egress_<index>`` for a rule with
+    none), and with ``git`` (host, port) the forge's rule for
+    ``/usr/bin/git``."""
+    rules = [
+        rule if rule.name else replace(rule, name=f"abi_egress_{index}")
+        for index, rule in enumerate(egress)
+    ]
+    if git is not None:
+        rules.append(
+            EgressRule(host=git[0], port=git[1], binaries=(GIT_BINARY,), name=GIT_RULE)
+        )
+    return rules
+
+
+def network_rules(rules: Sequence[EgressRule]) -> dict[str, Any]:
+    """The network rules of a policy, one for each of ``rules`` (by its name;
+    a rule with none is ``abi_egress_<index>``)."""
+    spb = stubs()[4]
+    found: dict[str, Any] = {}
+    for index, rule in enumerate(rules):
+        name = rule.name or f"abi_egress_{index}"
+        endpoint = spb.NetworkEndpoint(
+            host=rule.host,
+            port=rule.port,
+            protocol=rule.protocol,
+            allowed_ips=list(rule.allowed_ips),
+        )
+        if rule.protocol == "rest":
+            endpoint.access = spb.NetworkAccessPreset.Value(
+                "NETWORK_ACCESS_PRESET_" + rule.access.upper().replace("-", "_")
+            )
+            endpoint.enforcement = spb.NetworkEnforcementMode.Value(
+                "NETWORK_ENFORCEMENT_MODE_ENFORCE"
+            )
+        found[name] = spb.NetworkPolicyRule(
+            name=name,
+            endpoints=[endpoint],
+            binaries=[spb.NetworkBinary(path=b) for b in rule.binaries],
+        )
+    return found
 
 
 def sandbox_policy(
@@ -237,44 +300,15 @@ def sandbox_policy(
     /tmp, no network but ``egress`` and, with ``git`` (host, port), the forge
     for ``/usr/bin/git``. The attached providers add their own endpoints for
     their binaries."""
+    return policy_of(named_rules(egress, git=git))
+
+
+def policy_of(rules: Sequence[EgressRule]) -> Any:
+    """The whole policy of a sandbox with the network rules ``rules`` (each
+    by its name) and the fixed files and process settings of
+    ``sandbox_policy``. ``UpdateConfig`` takes it whole: the gateway refuses
+    a change of the fixed part."""
     spb = stubs()[4]
-    rules: dict[str, Any] = {}
-    for index, rule in enumerate(egress):
-        name = rule.name or f"abi_egress_{index}"
-        endpoint = spb.NetworkEndpoint(
-            host=rule.host, port=rule.port, protocol=rule.protocol
-        )
-        if rule.protocol == "rest":
-            endpoint.access = spb.NetworkAccessPreset.Value(
-                "NETWORK_ACCESS_PRESET_" + rule.access.upper().replace("-", "_")
-            )
-            endpoint.enforcement = spb.NetworkEnforcementMode.Value(
-                "NETWORK_ENFORCEMENT_MODE_ENFORCE"
-            )
-        rules[name] = spb.NetworkPolicyRule(
-            name=name,
-            endpoints=[endpoint],
-            binaries=[spb.NetworkBinary(path=b) for b in rule.binaries],
-        )
-    if git is not None:
-        host, port = git
-        rules["abi_git"] = spb.NetworkPolicyRule(
-            name="abi_git",
-            endpoints=[
-                spb.NetworkEndpoint(
-                    host=host,
-                    port=port,
-                    protocol="rest",
-                    access=spb.NetworkAccessPreset.Value(
-                        "NETWORK_ACCESS_PRESET_READ_WRITE"
-                    ),
-                    enforcement=spb.NetworkEnforcementMode.Value(
-                        "NETWORK_ENFORCEMENT_MODE_ENFORCE"
-                    ),
-                )
-            ],
-            binaries=[spb.NetworkBinary(path="/usr/bin/git")],
-        )
     return spb.SandboxPolicy(
         version=1,
         filesystem=spb.FilesystemPolicy(
@@ -292,7 +326,7 @@ def sandbox_policy(
             read_write=[SANDBOX_HOME, "/tmp", "/dev/null"],  # nosec B108
         ),
         landlock=spb.LandlockPolicy(compatibility="best_effort"),
-        network_policies=rules,
+        network_policies=network_rules(rules),
     )
 
 
@@ -729,6 +763,32 @@ class OpenShellClient:
                 )
             self._sleep(0.5)
 
+    def update_policy(
+        self,
+        workspace: str,
+        name: str,
+        policy: Any,
+        *,
+        expected_resource_version: int,
+        annotations: Mapping[str, str] | None = None,
+    ) -> Any:
+        """Replace the sandbox's whole policy (``UpdateConfig``), only while its
+        ``metadata.resource_version`` is ``expected_resource_version`` (0: no
+        check); ``annotations`` go onto the sandbox's annotations. A sandbox
+        changed meanwhile is ``ABORTED``. The answer has the gateway's
+        ``version`` and ``policy_hash``."""
+        pb = stubs()[1]
+        return self.rpc(
+            "UpdateConfig",
+            pb.UpdateConfigRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                policy=policy,
+                expected_resource_version=expected_resource_version,
+                annotations=dict(annotations or {}),
+            ),
+        )
+
     def start_sandbox(self, workspace: str, name: str) -> None:
         pb = stubs()[1]
         self.rpc(
@@ -753,6 +813,116 @@ class OpenShellClient:
                 ),
             ).logs
         )
+
+    # -- drafts: the rules a sandbox asks for -----------------------------------------
+
+    def draft_chunks(
+        self, workspace: str, name: str, status: str = "pending"
+    ) -> list[Any]:
+        """The ``PolicyChunk``s of the sandbox's draft policy (``GetDraftPolicy``):
+        a denied connection becomes a chunk that proposes a rule. ``status``:
+        ``pending``, ``approved``, ``rejected``, or empty for all of them."""
+        pb = stubs()[1]
+        return list(
+            self.rpc(
+                "GetDraftPolicy",
+                pb.GetDraftPolicyRequest(
+                    workspace_scope=self.selector(workspace),
+                    sandbox=name,
+                    status_filter=status,
+                ),
+            ).chunks
+        )
+
+    def approve_draft(
+        self,
+        workspace: str,
+        name: str,
+        chunk_id: str,
+        review_token: str,
+        *,
+        request_id: str = "",
+    ) -> Any:
+        """Approve one chunk (``ApproveDraftChunk``) with the ``review_token`` the
+        gateway gave with it: the sandbox's policy gets its rule. The answer has
+        the gateway's ``policy_version`` and ``policy_hash``. The token is never
+        in an error's text."""
+        pb = stubs()[1]
+        return self.rpc(
+            "ApproveDraftChunk",
+            pb.ApproveDraftChunkRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                chunk_id=chunk_id,
+                review_token=review_token,
+                request_id=request_id,
+            ),
+            scrub=review_token or None,
+        )
+
+    def edit_draft(
+        self,
+        workspace: str,
+        name: str,
+        chunk_id: str,
+        proposed_rule: Any,
+        *,
+        request_id: str = "",
+    ) -> None:
+        """Replace the proposed rule of a pending chunk (``EditDraftChunk``),
+        for instance to narrow its ``allowed_ips``. Its ``review_token``
+        changes: read the chunk again before an approval."""
+        pb = stubs()[1]
+        self.rpc(
+            "EditDraftChunk",
+            pb.EditDraftChunkRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                chunk_id=chunk_id,
+                proposed_rule=proposed_rule,
+                request_id=request_id,
+            ),
+        )
+
+    def reject_draft(
+        self,
+        workspace: str,
+        name: str,
+        chunk_id: str,
+        reason: str,
+        *,
+        request_id: str = "",
+    ) -> None:
+        """Reject one chunk (``RejectDraftChunk``): the connection stays denied."""
+        pb = stubs()[1]
+        self.rpc(
+            "RejectDraftChunk",
+            pb.RejectDraftChunkRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                chunk_id=chunk_id,
+                reason=reason,
+                request_id=request_id,
+            ),
+        )
+
+    def watch_drafts(
+        self, workspace: str, name: str, *, after_cursor: str = ""
+    ) -> DraftWatch:
+        """Follow the sandbox's events (``WatchSandbox`` with ``follow_events``)
+        from ``after_cursor`` (empty: from now): a ``DraftWatch``, whose
+        iteration gives the cursor of each draft update. A stream has no
+        deadline: ``close`` ends it."""
+        pb = stubs()[1]
+        call = self.stub().WatchSandbox(
+            pb.WatchSandboxRequest(
+                workspace_scope=self.selector(workspace),
+                sandbox=name,
+                follow_events=True,
+                resume_after_cursor=after_cursor,
+            )
+        )
+        return DraftWatch(call, after_cursor)
 
     # -- providers --------------------------------------------------------------------
 
@@ -1018,6 +1188,38 @@ class OpenShellClient:
         return OpenShellProcess(
             pb_grpc.OpenShellStub(channel), channel, pb, start, stop, self.timeout
         )
+
+
+class DraftWatch:
+    """The draft updates of one sandbox: a ``WatchSandbox`` stream with
+    ``follow_events``. Iterating it gives the stream's cursor at each
+    ``draft_policy_update`` (new chunks to read with ``draft_chunks``);
+    ``cursor`` is the last cursor of any event, to resume from
+    (``resume_after_cursor``). The iteration ends when the stream ends, and
+    raises ``OpenShellError`` when it fails. ``close`` (from any thread) ends
+    it with no error."""
+
+    def __init__(self, call: Any, cursor: str = "") -> None:
+        self._call = call
+        self._closed = False
+        self.cursor = cursor
+
+    def __iter__(self) -> Iterator[str]:
+        grpc = stubs()[0]
+        try:
+            for event in self._call:
+                if event.cursor:
+                    self.cursor = event.cursor
+                if event.WhichOneof("payload") == "draft_policy_update":
+                    yield self.cursor
+        except grpc.RpcError as exc:
+            if self._closed:
+                return
+            raise call_error("WatchSandbox", exc) from None
+
+    def close(self) -> None:
+        self._closed = True
+        self._call.cancel()
 
 
 @dataclass(frozen=True)

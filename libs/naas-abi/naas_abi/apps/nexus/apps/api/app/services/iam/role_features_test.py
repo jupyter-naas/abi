@@ -44,14 +44,14 @@ from naas_abi_core.services.iam.policy import PolicyDocument, Statement
 from sqlalchemy import inspect, text
 
 NOW = datetime(2026, 1, 1)
-EVERY = [key for key in KNOWN_FEATURE_KEYS if key not in ("code", "tasks")]
+EVERY = [key for key in KNOWN_FEATURE_KEYS if key != "code"]
 # What the previous version was configured with: its stored policies come from it.
 FLAGS = FeatureFlagsConfig(
     enabled_features=EVERY,
     role_baseline={
         "owner": EVERY,
         "admin": [k for k in EVERY if k != "settings"],
-        "member": ["chat", "files", "maps", "tasks"],  # tasks is not enabled: dropped
+        "member": ["chat", "files", "maps", "code"],  # code is not enabled: dropped
         "viewer": ["chat"],
     },
     organization_overrides={"org-2": {"viewer": ["chat", "files"], "member": []}},
@@ -542,13 +542,13 @@ async def test_a_disabled_feature_is_usable_by_nobody_the_platform_admin_include
     scope = nexus.workspace("org-1", "ws-1")
     nexus.grant("bob", "member", scope)
     nexus.platform_admin("root")
-    nexus.give_features(nexus.principal("bob"), ["chat", "tasks"], scope)
+    nexus.give_features(nexus.principal("bob"), ["chat", "code"], scope)
     with nexus.installed():
         assert await AUTHZ.allowed("UseFeature", user="root", workspace="ws-1", id="chat")
         for user in ("root", "bob"):
-            decision = await AUTHZ.decide("UseFeature", user=user, workspace="ws-1", id="tasks")
+            decision = await AUTHZ.decide("UseFeature", user=user, workspace="ws-1", id="code")
             assert (decision.allowed, decision.reason) == (False, "feature_disabled")
-            assert not await AUTHZ.allowed("ListTasks", user=user, workspace="ws-1", id="-")
+            assert not await AUTHZ.allowed("ReadCode", user=user, workspace="ws-1", id="-")
 
 
 def test_a_configuration_that_still_sets_the_role_features_is_warned(caplog):

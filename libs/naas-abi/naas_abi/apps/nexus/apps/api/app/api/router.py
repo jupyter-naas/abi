@@ -31,6 +31,9 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
     router as agent_sessions_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
+    sandbox_policy_router as agent_sandbox_policy_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
 from naas_abi.apps.nexus.apps.api.app.services.api_keys.handlers import router as api_keys_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.handlers import router as apps_router
@@ -108,7 +111,6 @@ from naas_abi.apps.nexus.apps.api.app.services.sheets.handlers import router as 
 from naas_abi.apps.nexus.apps.api.app.services.skills.handlers import router as skills_router
 from naas_abi.apps.nexus.apps.api.app.services.slides.handlers import router as slides_router
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.handlers import router as sysadmin_router
-from naas_abi.apps.nexus.apps.api.app.services.tasks.handlers import router as tasks_router
 from naas_abi.apps.nexus.apps.api.app.services.vectors.handlers import (
     router as vectors_router,
 )
@@ -163,12 +165,16 @@ api_router.include_router(
     coding_environment_router, prefix="/coding-environments", tags=["coding-environments"]
 )
 # Agent sessions (the core agent_session service): behind the feature agent_session.
-# The MCP route and the profiles first: /agent-sessions/mcp and
-# /agent-sessions/profiles are never read as a session id.
+# The MCP route, the profiles and the sandbox policies first: /agent-sessions/mcp,
+# /agent-sessions/profiles and /agent-sessions/access-requests are never read as a
+# session id.
 api_router.include_router(
     agent_sessions_mcp_router, prefix="/agent-sessions", tags=["agent-sessions"]
 )
 api_router.include_router(agent_profiles_router, prefix="/agent-sessions", tags=["agent-sessions"])
+api_router.include_router(
+    agent_sandbox_policy_router, prefix="/agent-sessions", tags=["agent-sessions"]
+)
 api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(machines_router, prefix="/machines", tags=["machines"])
 # A person's own logins (Account › Logins): behind the feature agent_session_logins.
@@ -176,7 +182,6 @@ api_router.include_router(agent_logins_router, prefix="/agent-logins", tags=["ag
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])
-api_router.include_router(tasks_router, prefix="/tasks", tags=["tasks"])
 # Work (the core work service): projects, the board, tasks and workflows, behind the feature work.
 api_router.include_router(work_router, prefix="/work", tags=["work"])
 api_router.include_router(openai_gateway_router, prefix="/v1", tags=["openai"])

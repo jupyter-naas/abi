@@ -337,6 +337,14 @@ class RequestRef:
 
 
 @dataclass
+class TerminalLease:
+    holder: str = ""
+    since: datetime | None = None
+    writer: str | None = None
+    browser_at: datetime | None = None
+
+
+@dataclass
 class AgentSession:
     id: str = ""
     owner: str = ""
@@ -361,6 +369,7 @@ class AgentSession:
     environment_id: str | None = None
     repository: str | None = None
     branch: str | None = None
+    lease: TerminalLease | None = None
 
 
 @dataclass
@@ -405,6 +414,88 @@ class ProfileView:
     profile: AgentProfile | None = None
     usable: bool = False
     model_offered: bool = False
+    terminal: bool = False
+
+
+@dataclass
+class AllowedHost:
+    host: str = ""
+    port: int = 0
+    binaries: list[str] = field(default_factory=list)
+    protocol: str = ""
+    access: str = ""
+    note: str = ""
+
+
+@dataclass
+class HostPattern:
+    host: str = ""
+    port: int | None = None
+
+
+@dataclass
+class SandboxPolicyDocument:
+    container: str = ""
+    allowed: list[AllowedHost] = field(default_factory=list)
+    blocked: list[HostPattern] = field(default_factory=list)
+    may_allow: list[HostPattern] = field(default_factory=list)
+    access_requests: bool | None = None
+    version: int = 0
+    updated_by: str | None = None
+    updated_at: datetime | None = None
+    direct_on_machines: bool = False
+
+
+@dataclass
+class SandboxPolicyRule:
+    name: str = ""
+    host: str = ""
+    port: int = 0
+    binaries: list[str] = field(default_factory=list)
+    protocol: str = ""
+    access: str = ""
+    source: str = ""
+    note: str = ""
+
+
+@dataclass
+class InactiveSandboxPolicyRule:
+    rule: SandboxPolicyRule | None = None
+    reason: str = ""
+    detail: str = ""
+
+
+@dataclass
+class EffectiveSandboxPolicy:
+    container: str = ""
+    rules: list[SandboxPolicyRule] = field(default_factory=list)
+    inactive: list[InactiveSandboxPolicyRule] = field(default_factory=list)
+    hash: str = ""
+
+
+@dataclass
+class AccessRequestRecord:
+    id: str = ""
+    session_id: str = ""
+    sandbox_id: str = ""
+    container: str = ""
+    organization: str = ""
+    workspace: str = ""
+    project: str = ""
+    host: str = ""
+    port: int = 0
+    binary: str = ""
+    protocol: str = ""
+    access: str = ""
+    rule: SandboxPolicyRule | None = None
+    state: str = ""
+    reason: str = ""
+    decided_by: str | None = None
+    scope: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    decided_at: datetime | None = None
+    owner: str = ""
 
 
 @dataclass
@@ -652,6 +743,12 @@ class AgentSessionPage:
 
 
 @dataclass
+class AccessRequestPage:
+    items: list[AccessRequestRecord]
+    cursor: str | None = None
+
+
+@dataclass
 class TaskFileContent:
     # A file of a task with its bytes (services.work.read_file).
     file: TaskFile
@@ -696,6 +793,7 @@ DTO_TYPES = {
     "abi.event.v1.StoredEvent": StoredEvent,
     "abi.agent_session.v1.AgentInfo": AgentInfo,
     "abi.agent_session.v1.RequestRef": RequestRef,
+    "abi.agent_session.v1.TerminalLease": TerminalLease,
     "abi.agent_session.v1.AgentSession": AgentSession,
     "abi.agent_session.v1.AgentSessionEvent": AgentSessionEvent,
     "abi.agent_session.v1.ProfileSpec": ProfileSpec,
@@ -705,6 +803,13 @@ DTO_TYPES = {
     "abi.agent_session.v1.UsageReading": UsageReading,
     "abi.agent_session.v1.Login": AgentLogin,
     "abi.agent_session.v1.LoginOrder": AgentLoginOrder,
+    "abi.agent_session.v1.AllowedHost": AllowedHost,
+    "abi.agent_session.v1.HostPattern": HostPattern,
+    "abi.agent_session.v1.SandboxPolicyDocument": SandboxPolicyDocument,
+    "abi.agent_session.v1.SandboxPolicyRule": SandboxPolicyRule,
+    "abi.agent_session.v1.InactiveSandboxPolicyRule": InactiveSandboxPolicyRule,
+    "abi.agent_session.v1.EffectiveSandboxPolicy": EffectiveSandboxPolicy,
+    "abi.agent_session.v1.AccessRequestRecord": AccessRequestRecord,
     "abi.work.v1.Project": Project,
     "abi.work.v1.Task": Task,
     "abi.work.v1.TaskNote": TaskNote,

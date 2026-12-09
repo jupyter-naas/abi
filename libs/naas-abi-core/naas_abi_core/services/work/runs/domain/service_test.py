@@ -335,8 +335,10 @@ async def setup(
     secrets=None,
     pulls=None,
     waiting=False,
+    profiles=None,
 ):
-    """`waiting`: started and resumed sessions stop at a request before they take their prompt."""
+    """`waiting`: started and resumed sessions stop at a request before they take their prompt. `profiles`: the
+    engine's map from agent providers to profiles."""
     sessions = InMemoryRuns()
     sessions.waiting = waiting
     tasks = tasks or (task(),)
@@ -361,6 +363,7 @@ async def setup(
         landings=landings,
         secrets=secrets if secrets is not None else InMemorySecretSource(),
         pulls=pulls,
+        profiles=profiles,
     )
     # Wired as the API's composition does with the board.
     source.on_link = service.agent_linked
@@ -1392,6 +1395,51 @@ async def test_sessions_that_cannot_resume_say_why(change, reason):
 
     with pytest.raises(RunRefused, match=reason):
         await w.service.resume(run.id)
+
+
+CLAUDE_CODE = {"claude": "claude-code"}
+
+
+async def test_a_session_on_the_profile_of_a_provider_resumes_as_that_provider_s():
+    # Recipes name profiles: `claude-code` is Claude's on the engine's map, and Claude resumes.
+    w = await setup(
+        profiles=CLAUDE_CODE, recipes=Recipes(scoping=StageRecipe("claude-code"))
+    )
+    run = await started(w, "scoping")
+    assert run.preset.provider == "claude-code"
+    await w.service.stop(run.id)
+
+    assert await w.service.resume_blocker(await session(w, run.id)) is None
+    await w.service.resume(run.id)
+    await w.service.settled()
+    assert [sid for sid, _ in w.sessions.resumed] == [run.session_id]
+
+
+async def test_a_profile_that_the_map_does_not_give_says_why_it_cannot_resume():
+    w = await setup(recipes=Recipes(scoping=StageRecipe("claude-code")))
+    run = await started(w, "scoping")
+    await w.service.stop(run.id)
+
+    with pytest.raises(RunRefused, match="can't resume claude-code agents"):
+        await w.service.resume(run.id)
+
+
+async def test_a_session_started_on_a_provider_resumes_once_its_recipe_names_the_provider_s_profile():
+    # A workflow saved again stores `claude-code` where it said `claude`: the same agent, so its session resumes.
+    recipes = Recipes()
+    w = await setup(profiles=CLAUDE_CODE, recipes=recipes)
+    first = await started(w, "scoping")
+    assert first.preset.provider == "claude"
+    at_rest(w, first)
+    await moved(w, "ready")
+    recipes.by_column["scoping"] = dataclasses.replace(
+        STANDARD.agent("scoping").recipe, provider="claude-code"
+    )
+
+    await moved(w, "scoping", since=T0)
+
+    assert [sid for sid, _ in w.sessions.resumed] == [first.session_id]
+    assert [s.preset.provider for s in w.sessions.started] == ["claude"]
 
 
 async def test_resuming_is_refused_while_another_session_of_its_agent_is_live():

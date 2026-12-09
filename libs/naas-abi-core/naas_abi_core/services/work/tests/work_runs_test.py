@@ -38,8 +38,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     NotOwnerError,
     ServiceNotRunningError,
+    Session,
     SessionNotFoundError,
     TurnRunningError,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    SessionState as AgentState,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import (
@@ -59,6 +63,7 @@ from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    _STATES,
     NOT_THE_OWNER,
     AgentSessionRunEvents,
     AgentSessionRuns,
@@ -69,6 +74,9 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionUnavailable,
     StopDue,
     StopKind,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    SessionState as RunSessionState,
 )
 from naas_abi_core.services.work.runs.domain.service import RunService
 from naas_abi_core.services.work.WorkPorts import (
@@ -971,3 +979,46 @@ def test_a_refused_read_of_a_session_s_state_is_no_telling_and_not_gone():
         asyncio.run(runs.stop("s1"))
     assert not isinstance(failed.value, SessionUnavailable)
     assert refused.cancels == not_seen.cancels == []
+
+
+def test_each_agent_session_state_has_a_run_state():
+    assert set(_STATES) == set(AgentState)
+
+
+def test_a_taken_over_session_is_busy_and_a_stop_cancels_no_turn():
+    """The owner of a task's agent session may take it over: the run reads it
+    as running (not ended), and a stop cancels nothing (no turn runs)."""
+
+    class Sessions:
+        def __init__(self) -> None:
+            self.cancels: list[str] = []
+
+        def get(self, session_id: str) -> Any:
+            return dataclasses.replace(
+                _session_of(session_id), state=AgentState.TAKEN_OVER
+            )
+
+        def cancel(self, session_id: str) -> bool:
+            self.cancels.append(session_id)
+            return False
+
+    sessions = Sessions()
+    runs = AgentSessionRuns(sessions, lambda workspace, project: "c")
+    state = asyncio.run(runs.state("s1"))
+    assert state == RunSessionState.RUNNING and not state.ended
+    asyncio.run(runs.stop("s1"))
+    assert sessions.cancels == ["s1"]
+
+
+def _session_of(session_id: str) -> Session:
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    return Session(
+        id=session_id,
+        owner="u",
+        workspace_id="ws-1",
+        profile_id="fake",
+        state=AgentState.IDLE,
+        created_at=at,
+        updated_at=at,
+        last_activity_at=at,
+    )

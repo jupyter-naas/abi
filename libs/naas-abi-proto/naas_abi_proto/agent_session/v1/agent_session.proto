@@ -29,6 +29,33 @@
 //   abi.svc.agent_session.v1.remove_login
 //   abi.svc.agent_session.v1.set_login_order
 //   abi.svc.agent_session.v1.refresh_login_usage
+//   abi.svc.agent_session.v1.direct_mode
+//   abi.svc.agent_session.v1.take_over
+//   abi.svc.agent_session.v1.give_back
+//   abi.svc.agent_session.v1.attach_terminal
+//   abi.svc.agent_session.v1.get_sandbox_policy
+//   abi.svc.agent_session.v1.update_sandbox_policy
+//   abi.svc.agent_session.v1.effective_sandbox_policy
+//   abi.svc.agent_session.v1.answer_access
+//   abi.svc.agent_session.v1.list_access_requests
+//
+// Terminal takeover: the owner runs the agent's own TUI on a PTY in the same
+// sandbox and on the same ACP session (take_over), then gives it back
+// (give_back). attach_terminal opens one browser tab on that PTY: frames as
+// app.v1 WebSocketFrame, held by each side on a stream inbox of its own and
+// pulled by the other (the SDK's app_frames). The caller holds the tab's input
+// at AttachTerminalRequest.frames_inbox; the engine holds the TUI's output at
+// AttachTerminalResponse.frames_inbox. A binary frame is terminal bytes; a text
+// frame is one JSON object:
+//   to the engine: {"type": "resize", "cols": C, "rows": R},
+//                  {"type": "take_keyboard"}, {"type": "give_back"};
+//   to the tab:    {"type": "status", "state": STATE, "writer": true|false,
+//                   "holder": PRINCIPAL} at the attach and when the writer
+//                  moves ("writer": this tab has the keyboard),
+//                  {"type": "ended", "reason": REASON} before the close.
+// Input of a tab that is not the writer is dropped. A message is at most
+// 1 MiB, and input past 1 MiB queued for the TUI is dropped. No terminal byte
+// is ever stored, logged or traced.
 //
 // Follow (stored events after a seq, then live ones): a transfer/v1 stream on
 // abi.svc.agent_session.v1.transfer, operation "follow". Its metadata is a
@@ -36,11 +63,20 @@
 // frame with `end` set was drained by its engine: open it again from the last
 // seq received.
 //
+// Add a file (a person's file, written into the session's sandbox): a
+// transfer/v1 upload on the same subject, operation "add_file". Its metadata
+// is an AddFile message; the upload is the file's bytes, `size` bytes in all.
+// One frame back: the ContentBlock (type "resource_link") that a next prompt
+// gives to link to the file. The session, the caller and `size` are checked
+// at the open, before any byte is sent.
+//
 // The caller is never a field: the server reads it from the Nats-Auth-Token
 // header. A session is placed in the container of the start call
 // (context.container), which must be the workspace `workspace_id` names.
 // A profile call reads the workspace of context.container too: a
-// `workspace_id` that names another workspace is refused.
+// `workspace_id` that names another workspace is refused. A sandbox policy
+// call reads and changes the policy of context.container (an organisation, a
+// workspace or a project): a `container` that names another one is refused.
 syntax = "proto3";
 
 package abi.agent_session.v1;
@@ -97,6 +133,19 @@ message AgentSession {
   // The repository (<owner>/<name>) cloned into its sandbox, and its branch.
   optional string repository = 22;
   optional string branch = 23;
+  // While taken over (state taken_over): who holds the TUI.
+  optional TerminalLease lease = 24;
+}
+
+// The lease of a terminal takeover: tab ids and times, never a terminal byte.
+message TerminalLease {
+  // The principal that took the session over (its owner).
+  string holder = 1;
+  google.protobuf.Timestamp since = 2;
+  // The tab whose input goes to the TUI; none: no tab.
+  optional string writer = 3;
+  // The last time a tab came or left.
+  optional google.protobuf.Timestamp browser_at = 4;
 }
 
 message AgentSessionEvent {
@@ -106,17 +155,23 @@ message AgentSessionEvent {
   google.protobuf.Timestamp at = 3;
   // status, user_message, text, tool_call, diff, plan, permission,
   // permission_answer, question, question_answer, usage, mode, turn_start,
-  // turn_end, error.
+  // turn_end, error, access_request, access_answer.
   string kind = 4;
   // One JSON object (UTF-8): the event's data. JSON keeps integers exact.
   bytes data = 5;
   optional string turn_id = 6;
 }
 
-// One block of a prompt. Text only in this version.
+// One block of a prompt: "text" (text), or "resource_link" (uri, name,
+// mime_type, size), a link to a file that add_file wrote in the session's
+// paste folder.
 message ContentBlock {
   string type = 1;
   optional string text = 2;
+  optional string uri = 3;
+  optional string name = 4;
+  optional string mime_type = 5;
+  optional int64 size = 6;
 }
 
 message StartRequest {
@@ -262,6 +317,15 @@ message EventsResponse {
 message Follow {
   string session_id = 1;
   int64 after_seq = 2;
+}
+
+// The metadata of an "add_file" transfer. `name` is the person's file name
+// (the service cleans it); `size` is the upload's size in bytes.
+message AddFile {
+  string session_id = 1;
+  string name = 2;
+  string content_type = 3;
+  int64 size = 4;
 }
 
 // One frame of a "follow" stream: events in seq order, with no gap.
@@ -428,6 +492,8 @@ message ProfileView {
   bool usable = 2;
   // The workspace offers its model.
   bool model_offered = 3;
+  // Its program has a TUI: its session may be taken over.
+  bool terminal = 4;
 }
 
 message ListProfilesRequest {
@@ -604,4 +670,252 @@ message RefreshLoginUsageRequest {
 message RefreshLoginUsageResponse {
   abi.common.v1.CallError error = 1;
   Login login = 2;
+}
+
+// Whether the organisation of a workspace allows direct mode on its people's
+// enrolled machines (its sandbox policy's `direct_on_machines`): what a start
+// form shows. The caller may use agent sessions in the workspace. A start
+// checks it again, with the machine's node and the start's `direct`.
+message DirectModeRequest {
+  abi.common.v1.CallContext context = 1;
+  // The workspace of context.container (empty: read from it).
+  string workspace_id = 2;
+}
+
+message DirectModeResponse {
+  abi.common.v1.CallError error = 1;
+  bool organisation_allows = 2;
+}
+
+// -- Terminal takeover ------------------------------------------------------------
+
+message TakeOverRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  // Cancel the running turn first; else a running turn refuses (TURN_RUNNING).
+  bool cancel_turn = 3;
+}
+
+message TakeOverResponse {
+  abi.common.v1.CallError error = 1;
+  AgentSession session = 2;
+}
+
+message GiveBackRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message GiveBackResponse {
+  abi.common.v1.CallError error = 1;
+  AgentSession session = 2;
+}
+
+message AttachTerminalRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  // The tab's size: 1 to 1000 each.
+  uint32 cols = 3;
+  uint32 rows = 4;
+  // Where the engine pulls the tab's input: a stream inbox of the caller.
+  string frames_inbox = 5;
+}
+
+message AttachTerminalResponse {
+  abi.common.v1.CallError error = 1;
+  // Where the caller pulls the TUI's output: a stream inbox of the engine.
+  string frames_inbox = 2;
+  // The tab's id.
+  string tab_id = 3;
+}
+
+// -- sandbox policies ------------------------------------------------------------
+//
+// The hosts the agents' sandboxes may reach. One document per container: an
+// organisation's (the floor: `blocked`, `may_allow`, `access_requests`), a
+// workspace's or a project's (`allowed`, `blocked`). The composed policy of a
+// sandbox is the platform's base, plus the `allowed` entries of its
+// organisation, workspace and project, minus what any level blocks.
+
+// A host the sandboxes may reach, for the binaries named.
+message AllowedHost {
+  // A host name, or "*." and a domain (one label under it).
+  string host = 1;
+  // 0: 443.
+  int32 port = 2;
+  // Absolute paths; none: any binary.
+  repeated string binaries = 3;
+  // rest (inspected HTTP; empty: rest) or tcp.
+  string protocol = 4;
+  // read-only, read-write or full (empty: read-write; tcp: full).
+  string access = 5;
+  string note = 6;
+}
+
+// A host (or "*." and a domain: any depth under it) and a port (none: every port).
+message HostPattern {
+  string host = 1;
+  optional int32 port = 2;
+}
+
+message SandboxPolicyDocument {
+  // The IAM container it belongs to (the call's).
+  string container = 1;
+  repeated AllowedHost allowed = 2;
+  repeated HostPattern blocked = 3;
+  // The organisation's boundary (an organisation's document only): empty, none.
+  repeated HostPattern may_allow = 4;
+  // Whether a sandbox may ask for a host (an organisation's only; none: true).
+  optional bool access_requests = 5;
+  // The store's compare-and-set version (0: none stored).
+  int64 version = 6;
+  optional string updated_by = 7;
+  optional google.protobuf.Timestamp updated_at = 8;
+  // Whether an agent may run directly as its user, with no sandbox, on the
+  // user's own enrolled machine (an organisation's only; false: never). The
+  // node's --allow-direct and the start's `direct` are needed too.
+  bool direct_on_machines = 9;
+}
+
+// One rule of a composed policy.
+message SandboxPolicyRule {
+  string name = 1;
+  string host = 2;
+  int32 port = 3;
+  repeated string binaries = 4;
+  string protocol = 5;
+  string access = 6;
+  // platform, abi, organization, workspace, project or grant.
+  string source = 7;
+  string note = 8;
+}
+
+// A rule the composed policy leaves out, and why.
+message InactiveSandboxPolicyRule {
+  SandboxPolicyRule rule = 1;
+  // blocked or outside_boundary.
+  string reason = 2;
+  string detail = 3;
+}
+
+message EffectiveSandboxPolicy {
+  string container = 1;
+  repeated SandboxPolicyRule rules = 2;
+  repeated InactiveSandboxPolicyRule inactive = 3;
+  string hash = 4;
+}
+
+message GetSandboxPolicyRequest {
+  abi.common.v1.CallContext context = 1;
+  // context.container (empty: read from it).
+  string container = 2;
+}
+
+message GetSandboxPolicyResponse {
+  abi.common.v1.CallError error = 1;
+  SandboxPolicyDocument policy = 2;
+}
+
+message UpdateSandboxPolicyRequest {
+  abi.common.v1.CallContext context = 1;
+  string container = 2;
+  SandboxPolicyDocument policy = 3;
+  // Compare-and-set: the version read (0: none stored; none: the current one).
+  optional int64 if_version = 4;
+}
+
+message UpdateSandboxPolicyResponse {
+  abi.common.v1.CallError error = 1;
+  SandboxPolicyDocument policy = 2;
+  // The live sandboxes whose policy was written, and those whose write failed
+  // (the reconcile job writes them later).
+  int32 sandboxes_updated = 3;
+  int32 sandboxes_failed = 4;
+  // The writes still going on when the answer went (the call answers within
+  // its time budget; the reconcile job repairs one that fails).
+  int32 sandboxes_pending = 5;
+}
+
+message EffectiveSandboxPolicyRequest {
+  abi.common.v1.CallContext context = 1;
+  string container = 2;
+}
+
+message EffectiveSandboxPolicyResponse {
+  abi.common.v1.CallError error = 1;
+  EffectiveSandboxPolicy effective = 2;
+}
+
+// -- Access requests ----------------------------------------------------------
+//
+// A connection that an agent's sandbox denies becomes an access request: one
+// for each pending chunk of the sandbox's draft policy. The floor refuses at
+// once what it refuses (state refused); else the session shows an
+// access_request event, and an approver allows the host for the sandbox, its
+// workspace or its project, or rejects it.
+
+message AccessRequestRecord {
+  string id = 1;
+  string session_id = 2;
+  string sandbox_id = 3;
+  // The session's IAM container (where ApproveAccess is checked).
+  string container = 4;
+  // The sandbox's organisation, workspace and project (ABI ids; empty: none).
+  string organization = 5;
+  string workspace = 6;
+  string project = 7;
+  string host = 8;
+  int32 port = 9;
+  // The process that tried (absolute path; empty: unknown).
+  string binary = 10;
+  // rest or tcp.
+  string protocol = 11;
+  // read-only, read-write or full.
+  string access = 12;
+  // The rule the sandbox proposed (source: empty).
+  SandboxPolicyRule rule = 13;
+  // pending, approved, rejected, refused or closed.
+  string state = 14;
+  // Why the floor refused it, or why it closed.
+  string reason = 15;
+  // The principal who answered (the engine for a refusal).
+  optional string decided_by = 16;
+  // An approval's: sandbox, workspace or project.
+  optional string scope = 17;
+  optional google.protobuf.Timestamp created_at = 18;
+  optional google.protobuf.Timestamp updated_at = 19;
+  optional google.protobuf.Timestamp decided_at = 20;
+  // The session's owner.
+  string owner = 21;
+}
+
+message AnswerAccessRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  string request_id = 3;
+  bool approve = 4;
+  // sandbox (empty: sandbox), workspace or project.
+  string scope = 5;
+}
+
+message AnswerAccessResponse {
+  abi.common.v1.CallError error = 1;
+  AccessRequestRecord request = 2;
+}
+
+// The access requests of the sandboxes of context.container, newest first.
+message ListAccessRequestsRequest {
+  abi.common.v1.CallContext context = 1;
+  string container = 2;
+  // pending, approved, rejected, refused or closed (none: every state).
+  optional string state = 3;
+  optional string cursor = 4;
+  // 0: 50.
+  int32 limit = 5;
+}
+
+message ListAccessRequestsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated AccessRequestRecord items = 2;
+  optional string cursor = 3;
 }

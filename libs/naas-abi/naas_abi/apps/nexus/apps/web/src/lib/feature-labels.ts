@@ -16,7 +16,6 @@ export const FEATURE_LABELS: Record<string, string> = {
   slides: 'Slides',
   documents: 'Documents',
   sheets: 'Sheets',
-  tasks: 'Tasks',
   orchestrations: 'Orchestrations',
   notifications: 'Notifications',
   agent_session: 'Agent sessions',

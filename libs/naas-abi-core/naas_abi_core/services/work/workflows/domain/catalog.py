@@ -15,6 +15,7 @@ from naas_abi_core.services.work.workflows.domain.models import (
     WorkflowError,
     WorkflowInUse,
     WorkflowNotFound,
+    agent_element,
 )
 from naas_abi_core.services.work.workflows.domain.standard import seed_plan
 from naas_abi_core.services.work.workflows.domain.validation import (
@@ -241,7 +242,7 @@ class WorkflowCatalog:
         )
         check_fixed_ids(saved, workflow)
         workflow = validate(workflow, others)
-        workflow = self._checked_recipes(workflow, saved)
+        workflow = await self._checked_recipes(workflow, saved)
         undefaulted = [
             dataclasses.replace(other, default=False)
             for other in others
@@ -377,24 +378,29 @@ class WorkflowCatalog:
             except LookupError as missing:
                 raise ProjectNotFound(project_id) from missing
 
-    def _checked_recipes(self, workflow: Workflow, saved: Workflow) -> Workflow:
-        """Every agent's recipe checked; a model the same agent chose before is not checked again."""
+    async def _checked_recipes(self, workflow: Workflow, saved: Workflow) -> Workflow:
+        """Every agent's recipe checked; a model the same agent chose before is not checked again. A refusal names
+        the agent."""
         before = {agent.id: agent.recipe for agent in saved.agents}
 
-        def checked(column: Column) -> Column:
+        async def checked(column: Column) -> Column:
             agents = []
             for agent in column.agents:
                 try:
-                    recipe = self._recipes.check(agent.recipe, before.get(agent.id))
+                    recipe = await self._recipes.check(
+                        agent.recipe, before.get(agent.id)
+                    )
                 except InvalidWorkflow as invalid:
                     raise InvalidWorkflow(
-                        f"{agent.label}'s recipe: {invalid}"
+                        f"{agent.label}'s recipe: {invalid}",
+                        element=agent_element(agent.id),
                     ) from invalid
                 agents.append(dataclasses.replace(agent, recipe=recipe))
             return dataclasses.replace(column, agents=tuple(agents))
 
         return dataclasses.replace(
-            workflow, columns=tuple(checked(column) for column in workflow.columns)
+            workflow,
+            columns=tuple([await checked(column) for column in workflow.columns]),
         )
 
     async def _check_removed(self, saved: Workflow, workflow: Workflow) -> None:

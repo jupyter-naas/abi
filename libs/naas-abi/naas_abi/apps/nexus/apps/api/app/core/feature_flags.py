@@ -38,8 +38,6 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     "documents",
     # Business sheets (Forgejo HTML workbook + XLSX export).
     "sheets",
-    # Workspace tasks (weekly iterations, board view).
-    "tasks",
     # The workspace's jobs and workflows: schedules, runs and failures (by module scope).
     "orchestrations",
     # The inbox, the bell and web push (the core ``notification`` service). Off unless the
@@ -60,7 +58,7 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     "vectors",
     # Work: projects, tasks and workflows (the core work service). Ships off: not in the
     # default enabled_features; the platform admin offers it in Platform settings › Access ›
-    # Features. "tasks" (/api/tasks) stays until Workspace Tasks retires.
+    # Features.
     "work",
 )
 

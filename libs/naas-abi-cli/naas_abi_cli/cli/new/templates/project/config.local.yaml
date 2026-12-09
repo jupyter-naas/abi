@@ -63,14 +63,6 @@ identity:
       scopes: [openid, email, profile, groups, offline_access]
       provisioning: builtin
 {% endif %}{% raw %}
-opencode:
-  auth_file_path: "~/.local/share/opencode/auth.json"
-  # The coding agent reuses the same gateway key as the rest of the stack.
-  providers:
-    - id: "openrouter"
-      key: "{{ secret.OPENROUTER_API_KEY }}"
-      type: "api"
-
 modules:
   - module: naas_abi
     enabled: true

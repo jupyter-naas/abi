@@ -3,7 +3,7 @@
 The gRPC-level code that the engine's sandbox adapter
 (``naas_abi_core``'s ``coding_environment`` adapter ``openshell``) and the node
 of an enrolled machine (``naas_abi_sdk.node``) share: the mTLS client, OpenShell
-workspaces, sandboxes, their policy, providers and provider profiles, commands
+workspaces, sandboxes, their policy and its drafts, providers and provider profiles, commands
 run to their end, and processes as byte streams under a wrapper that stops
 every process they leave behind.
 
@@ -18,6 +18,7 @@ from naas_abi_sdk.openshell.client import (
     PROFILES_DIR,
     SANDBOX_HOME,
     SANDBOX_PROCESS_ENVIRONMENT,
+    DraftWatch,
     EgressRule,
     OpenShellClient,
     OpenShellError,
@@ -29,6 +30,8 @@ from naas_abi_sdk.openshell.client import (
     image_reference_ok,
     label_value,
     load_profiles,
+    named_rules,
+    policy_of,
     profile_message,
     random_name,
     sandbox_policy,
@@ -42,6 +45,7 @@ __all__ = [
     "PROFILES_DIR",
     "SANDBOX_HOME",
     "SANDBOX_PROCESS_ENVIRONMENT",
+    "DraftWatch",
     "EgressRule",
     "OpenShellClient",
     "OpenShellError",
@@ -53,6 +57,8 @@ __all__ = [
     "image_reference_ok",
     "label_value",
     "load_profiles",
+    "named_rules",
+    "policy_of",
     "profile_message",
     "random_name",
     "sandbox_policy",

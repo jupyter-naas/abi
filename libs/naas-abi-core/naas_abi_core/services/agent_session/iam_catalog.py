@@ -31,6 +31,24 @@ only (no subject carries a token).
 ``AskUser`` (write, in process only) is a question of a session's agent to its
 owner, through ABI's MCP tool ``ask``: the MCP route calls it with the
 session's key.
+
+``TakeOver`` (write) is the terminal takeover: the owner takes the agent over in
+its own TUI, gives it back, and attaches a browser tab to the TUI's terminal.
+``ListAllSessions`` gives no terminal: an admin reads a session, never its TUI.
+
+A sandbox policy is placed, one for each container (an organisation, a
+workspace, a project): ``<container>/agent_session:sandbox_policy/-``.
+``GetSandboxPolicy`` (read) reads it and its effective policy;
+``UpdateSandboxPolicy`` (admin) changes it, so a workspace's admin changes the
+workspace's and not the organisation's (the floor). ``ApproveAccess`` (admin)
+answers and lists the access requests of the sandboxes of its container
+(``answer_access``, ``list_access_requests``): checked on the sandbox policy of
+the session's container. The session's owner rejects one of their session's
+requests with ``Answer`` alone (so ``answer_access`` is a subject of both); an
+approval for a workspace or a project needs ``UpdateSandboxPolicy`` there too.
+
+``AddFile`` (write) puts a person's file into the session's sandbox (an upload
+on the transfer stream, ``add_file``); only the owner does it, as ``Prompt``.
 """
 
 from __future__ import annotations
@@ -43,6 +61,7 @@ SUBJECT_PREFIX = "abi.svc.agent_session.v1"
 MACHINE = "machine"
 PROFILE = "profile"
 LOGIN = "login"
+SANDBOX_POLICY = "sandbox_policy"
 # What every user may do on their own machines (``roles.PLATFORM_TYPES``).
 MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMachine")
 # What every user may do on their own logins (``roles.PLATFORM_TYPES``).
@@ -58,6 +77,11 @@ LOGIN_SELF_ACTIONS = (
 FOLLOW = tuple(
     f"{SUBJECT_PREFIX}.transfer.{operation}"
     for operation in ("open", "*.start", "*.read", "*.close")
+)
+# The subjects of an ``add_file`` upload: its bytes, then the link to the file.
+ADD_FILE = tuple(
+    f"{SUBJECT_PREFIX}.transfer.{operation}"
+    for operation in ("open", "*.write", "*.start", "*.read", "*.close")
 )
 
 
@@ -83,7 +107,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=5,
+    version=9,
     resource_types=(
         ResourceType(
             "session",
@@ -113,6 +137,15 @@ CATALOG = ActionCatalog(
             ),
         ),
         ResourceType(
+            SANDBOX_POLICY,
+            id="singleton",
+            placement="placed",
+            description=(
+                "sandbox_policy/-: the hosts the agents' sandboxes of a container "
+                "(an organisation, a workspace, a project) may reach."
+            ),
+        ),
+        ResourceType(
             LOGIN,
             id="path",
             placement="platform",
@@ -137,10 +170,29 @@ CATALOG = ActionCatalog(
         ),
         _action("StartSession", "write", ("session",), "start", creates=True),
         _action("Prompt", "write", ("session",), "prompt"),
-        _action("Answer", "write", ("session",), "answer"),
+        _action("Answer", "write", ("session",), "answer", "answer_access"),
         _action("Cancel", "write", ("session",), "cancel"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
+        _action(
+            "TakeOver",
+            "write",
+            ("session",),
+            "take_over",
+            "give_back",
+            "attach_terminal",
+            description=(
+                "Take the agent over in its own terminal screen, give it back, "
+                "and attach a tab to that terminal (the owner only)."
+            ),
+        ),
+        _action(
+            "AddFile",
+            "write",
+            ("session",),
+            *ADD_FILE,
+            description="Put a file into a session's sandbox, for its next prompt.",
+        ),
         _action(
             "AskUser",
             "write",
@@ -162,6 +214,9 @@ CATALOG = ActionCatalog(
             "list",
             (MACHINE,),
             "list_machines",
+            # Whether the organisation of a workspace allows direct mode on
+            # one's machines; the service checks the workspace's offer too.
+            "direct_mode",
             description="List one's enrolled machines.",
         ),
         _action(
@@ -228,6 +283,31 @@ CATALOG = ActionCatalog(
             (PROFILE,),
             "delete_profile",
             description="Delete a workspace profile.",
+        ),
+        _action(
+            "GetSandboxPolicy",
+            "read",
+            (SANDBOX_POLICY,),
+            "get_sandbox_policy",
+            "effective_sandbox_policy",
+            description="Read a container's sandbox policy and its effective policy.",
+        ),
+        _action(
+            "UpdateSandboxPolicy",
+            "admin",
+            (SANDBOX_POLICY,),
+            "update_sandbox_policy",
+            description="Change a container's sandbox policy.",
+        ),
+        _action(
+            "ApproveAccess",
+            "admin",
+            (SANDBOX_POLICY,),
+            "answer_access",
+            "list_access_requests",
+            description=(
+                "Approve or reject the access requests of the sandboxes of a container."
+            ),
         ),
         _action(
             "ListLogins",

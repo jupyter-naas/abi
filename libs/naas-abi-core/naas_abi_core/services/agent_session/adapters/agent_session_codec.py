@@ -14,6 +14,9 @@ from typing import Any
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 from naas_abi_proto.vector_store.values import decode_object, encode_object
 
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    AccessRequest,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentInfo,
     Answer,
@@ -21,6 +24,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionEvent,
     SessionState,
+    TerminalLease,
 )
 from naas_abi_core.services.agent_session.LoginPorts import (
     Login,
@@ -34,6 +38,19 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     AgentProfile,
     ProfileSpec,
     ProfileView,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    DEFAULT_ACCESS,
+    DEFAULT_PORT,
+    DEFAULT_PROTOCOL,
+    AllowedHost,
+    ComposedSandboxPolicy,
+    EffectiveSandboxPolicy,
+    HostPattern,
+    InactiveRule,
+    Placement,
+    PolicyRule,
+    SandboxPolicyDocument,
 )
 
 # A follow frame closes once its events reach this size, or this count.
@@ -77,6 +94,14 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         value = getattr(session, name)
         if value is not None:
             setattr(message, name, value)
+    lease = session.lease
+    if lease is not None:
+        message.lease.holder = lease.holder
+        message.lease.since.FromDatetime(lease.since)
+        if lease.writer is not None:
+            message.lease.writer = lease.writer
+        if lease.browser_at is not None:
+            message.lease.browser_at.FromDatetime(lease.browser_at)
     if session.agent is not None:
         message.agent.CopyFrom(
             pb.AgentInfo(
@@ -102,6 +127,16 @@ def pb_to_session(message: pb.AgentSession) -> Session:
             protocol_version=message.agent.protocol_version,
             load_session=message.agent.load_session,
         )
+    lease = None
+    if message.HasField("lease"):
+        lease = TerminalLease(
+            holder=message.lease.holder,
+            since=message.lease.since.ToDatetime(tzinfo=UTC),
+            writer=_optional(message.lease, "writer"),
+            browser_at=message.lease.browser_at.ToDatetime(tzinfo=UTC)
+            if message.lease.HasField("browser_at")
+            else None,
+        )
     return Session(
         id=message.id,
         owner=message.owner,
@@ -126,6 +161,7 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         environment_id=_optional(message, "environment_id"),
         repository=_optional(message, "repository"),
         branch=_optional(message, "branch"),
+        lease=lease,
     )
 
 
@@ -165,15 +201,20 @@ def decode_frame(frame: bytes) -> tuple[list[SessionEvent], bool]:
 
 
 def content_to_pb(content: str | list[dict[str, Any]]) -> list[pb.ContentBlock]:
-    """A prompt's blocks. The service checks them: only text blocks pass."""
+    """A prompt's blocks. The service checks them: text blocks, and links to
+    the session's own files."""
     if isinstance(content, str):
         return [pb.ContentBlock(type="text", text=content)]
     blocks = []
     for block in content:
         message = pb.ContentBlock(type=str(block.get("type", "text")))
-        text = block.get("text")
-        if isinstance(text, str):
-            message.text = text
+        for field, key in _BLOCK_STRINGS:
+            value = block.get(key)
+            if isinstance(value, str):
+                setattr(message, field, value)
+        size = block.get("size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            message.size = size
         blocks.append(message)
     return blocks
 
@@ -181,11 +222,27 @@ def content_to_pb(content: str | list[dict[str, Any]]) -> list[pb.ContentBlock]:
 def pb_to_content(blocks: Iterable[pb.ContentBlock]) -> list[dict[str, Any]]:
     content: list[dict[str, Any]] = []
     for block in blocks:
-        value: dict[str, Any] = {"type": block.type}
-        if block.HasField("text"):
-            value["text"] = block.text
-        content.append(value)
+        content.append(block_to_content(block))
     return content
+
+
+def block_to_content(block: pb.ContentBlock) -> dict[str, Any]:
+    value: dict[str, Any] = {"type": block.type}
+    for field, key in _BLOCK_STRINGS:
+        if block.HasField(field):
+            value[key] = getattr(block, field)
+    if block.HasField("size"):
+        value["size"] = block.size
+    return value
+
+
+# A block's string fields, and their keys in an ACP block.
+_BLOCK_STRINGS = (
+    ("text", "text"),
+    ("uri", "uri"),
+    ("name", "name"),
+    ("mime_type", "mimeType"),
+)
 
 
 def answer_to_pb(answer: Answer, request: pb.AnswerRequest) -> pb.AnswerRequest:
@@ -351,6 +408,7 @@ def view_to_pb(view: ProfileView) -> pb.ProfileView:
         profile=profile_to_pb(view.profile),
         usable=view.usable,
         model_offered=view.model_offered,
+        terminal=view.terminal,
     )
 
 
@@ -359,6 +417,219 @@ def pb_to_view(message: pb.ProfileView) -> ProfileView:
         profile=pb_to_profile(message.profile),
         usable=message.usable,
         model_offered=message.model_offered,
+        terminal=message.terminal,
+    )
+
+
+# -- sandbox policies ---------------------------------------------------------------------
+
+
+def allowed_to_pb(entry: AllowedHost) -> pb.AllowedHost:
+    return pb.AllowedHost(
+        host=entry.host,
+        port=entry.port,
+        binaries=list(entry.binaries),
+        protocol=entry.protocol,
+        access=entry.access,
+        note=entry.note,
+    )
+
+
+def pb_to_allowed(message: pb.AllowedHost) -> AllowedHost:
+    protocol = message.protocol or DEFAULT_PROTOCOL
+    access = message.access or ("full" if protocol == "tcp" else DEFAULT_ACCESS)
+    return AllowedHost(
+        host=message.host,
+        port=message.port or DEFAULT_PORT,
+        binaries=tuple(message.binaries),
+        protocol=protocol,
+        access=access,
+        note=message.note,
+    )
+
+
+def pattern_to_pb(entry: HostPattern) -> pb.HostPattern:
+    message = pb.HostPattern(host=entry.host)
+    if entry.port is not None:
+        message.port = entry.port
+    return message
+
+
+def pb_to_pattern(message: pb.HostPattern) -> HostPattern:
+    return HostPattern(
+        host=message.host, port=message.port if message.HasField("port") else None
+    )
+
+
+def sandbox_policy_to_pb(document: SandboxPolicyDocument) -> pb.SandboxPolicyDocument:
+    message = pb.SandboxPolicyDocument(
+        container=document.container,
+        allowed=[allowed_to_pb(e) for e in document.allowed],
+        blocked=[pattern_to_pb(e) for e in document.blocked],
+        may_allow=[pattern_to_pb(e) for e in document.may_allow],
+        access_requests=document.access_requests,
+        direct_on_machines=document.direct_on_machines,
+        version=document.version,
+    )
+    if document.updated_by:
+        message.updated_by = document.updated_by
+    if document.updated_at is not None:
+        message.updated_at.FromDatetime(document.updated_at)
+    return message
+
+
+def pb_to_sandbox_policy(message: pb.SandboxPolicyDocument) -> SandboxPolicyDocument:
+    return SandboxPolicyDocument(
+        container=message.container,
+        allowed=tuple(pb_to_allowed(e) for e in message.allowed),
+        blocked=tuple(pb_to_pattern(e) for e in message.blocked),
+        may_allow=tuple(pb_to_pattern(e) for e in message.may_allow),
+        access_requests=message.access_requests
+        if message.HasField("access_requests")
+        else True,
+        direct_on_machines=message.direct_on_machines,
+        version=message.version,
+        updated_by=_optional(message, "updated_by") or "",
+        updated_at=message.updated_at.ToDatetime(tzinfo=UTC)
+        if message.HasField("updated_at")
+        else None,
+    )
+
+
+def rule_to_pb(rule: PolicyRule) -> pb.SandboxPolicyRule:
+    return pb.SandboxPolicyRule(
+        name=rule.name,
+        host=rule.host,
+        port=rule.port,
+        binaries=list(rule.binaries),
+        protocol=rule.protocol,
+        access=rule.access,
+        source=rule.source,
+        note=rule.note,
+    )
+
+
+def pb_to_rule(message: pb.SandboxPolicyRule) -> PolicyRule:
+    return PolicyRule(
+        name=message.name,
+        host=message.host,
+        port=message.port,
+        binaries=tuple(message.binaries),
+        protocol=message.protocol,
+        access=message.access,
+        source=message.source,
+        note=message.note,
+    )
+
+
+def effective_to_pb(effective: EffectiveSandboxPolicy) -> pb.EffectiveSandboxPolicy:
+    return pb.EffectiveSandboxPolicy(
+        container=effective.container,
+        rules=[rule_to_pb(r) for r in effective.policy.rules],
+        inactive=[
+            pb.InactiveSandboxPolicyRule(
+                rule=rule_to_pb(i.rule), reason=i.reason, detail=i.detail
+            )
+            for i in effective.policy.inactive
+        ],
+        hash=effective.policy.hash,
+    )
+
+
+def pb_to_effective(message: pb.EffectiveSandboxPolicy) -> EffectiveSandboxPolicy:
+    return EffectiveSandboxPolicy(
+        container=message.container,
+        policy=ComposedSandboxPolicy(
+            rules=tuple(pb_to_rule(r) for r in message.rules),
+            inactive=tuple(
+                InactiveRule(rule=pb_to_rule(i.rule), reason=i.reason, detail=i.detail)
+                for i in message.inactive
+            ),
+            hash=message.hash,
+        ),
+    )
+
+
+# -- access requests --------------------------------------------------------------------
+
+
+def access_request_to_pb(request: AccessRequest) -> pb.AccessRequestRecord:
+    rule = request.rule
+    message = pb.AccessRequestRecord(
+        id=request.id,
+        session_id=request.session_id,
+        sandbox_id=request.sandbox_id,
+        container=request.container,
+        organization=request.placement.organization,
+        workspace=request.placement.workspace,
+        project=request.placement.project,
+        host=request.host,
+        port=request.port,
+        binary=request.binary,
+        protocol=request.protocol,
+        access=request.access,
+        rule=pb.SandboxPolicyRule(
+            name=str(rule.get("name") or ""),
+            host=str(rule.get("host") or ""),
+            port=int(rule.get("port") or 0),
+            binaries=[str(b) for b in rule.get("binaries") or ()],
+            protocol=str(rule.get("protocol") or ""),
+            access=str(rule.get("access") or ""),
+        ),
+        state=request.state,
+        reason=request.reason,
+        owner=request.owner,
+    )
+    if request.decided_by:
+        message.decided_by = request.decided_by
+    if request.scope:
+        message.scope = request.scope
+    for name in ("created_at", "updated_at", "decided_at"):
+        value = getattr(request, name)
+        if value is not None:
+            getattr(message, name).FromDatetime(value)
+    return message
+
+
+def pb_to_access_request(message: pb.AccessRequestRecord) -> AccessRequest:
+    def at(name: str) -> Any:
+        if not message.HasField(name):
+            return None
+        return getattr(message, name).ToDatetime(tzinfo=UTC)
+
+    rule = message.rule
+    return AccessRequest(
+        id=message.id,
+        chunk_id="",
+        sandbox_id=message.sandbox_id,
+        session_id=message.session_id,
+        owner=message.owner,
+        container=message.container,
+        placement=Placement(
+            organization=message.organization,
+            workspace=message.workspace,
+            project=message.project,
+        ),
+        host=message.host,
+        port=message.port,
+        binary=message.binary,
+        protocol=message.protocol,
+        access=message.access,
+        rule={
+            "name": rule.name,
+            "host": rule.host,
+            "port": rule.port,
+            "protocol": rule.protocol,
+            "access": rule.access,
+            "binaries": list(rule.binaries),
+        },
+        state=message.state,
+        reason=message.reason,
+        decided_by=_optional(message, "decided_by") or "",
+        scope=_optional(message, "scope") or "",
+        created_at=at("created_at"),
+        updated_at=at("updated_at"),
+        decided_at=at("decided_at"),
     )
 
 

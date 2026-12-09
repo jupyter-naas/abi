@@ -88,6 +88,20 @@ Two non-negotiables:
 1. **Idempotent**: use `IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, and similar guards. Migrations re-run on every boot.
 2. **Sequential numbering**: never reuse a prefix. There is a known collision (`0016_link_workspaces_to_orgs.sql` and `0016_add_workspace_theming.sql`). Do not introduce more.
 
+### Workspace Tasks' tables: archived, then dropped at start
+
+Workspace Tasks (`/api/tasks`, the feature `tasks`, the Tasks agent) was removed; its successor is the board of the `work` service. Its migrations (`0059_add_tasks.sql` to `0062_task_github_issue.sql`) are gone, so nothing makes its five tables again. Right after `init_db()`, a start step (`apps/api/app/core/workspace_tasks_archive.py`, as Nexus's `api` service account) retires what is left of them:
+
+- **No table:** nothing to do. **Only empty tables:** they are dropped, no archive.
+- **Rows:** each table that exists (`task_comments`, `task_activity`, `tasks`, `task_iterations`, `task_settings`) is written as JSON Lines (`<table>.jsonl`: one object per row, column names as keys, dates and times in ISO 8601), then `manifest.json` (each table's file, columns with their types and row count; the time; the ABI version), to the engine's object storage under `.nexus/archive/workspace_tasks/<UTC time, 20261203T101500Z>/`. A "." segment is read-only over HTTP; the platform admin reads the archive in System Files. Each file is read back and its lines counted against its rows, then the tables are dropped, in an order the foreign keys allow.
+- **No row is lost:** the read, the archive, the check and the drop are one transaction that holds the tables (PostgreSQL: an advisory lock, then `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE`; SQLite: `BEGIN IMMEDIATE`). A second start waits, then finds no table; a write of an older process waits, then finds no table.
+- **A failure keeps everything:** when object storage refuses a write or a file does not read back as written (or there is no object storage), the transaction rolls back, what was written of the archive is deleted (`manifest.json` first: a folder with a manifest is a whole archive), a warning names the error, and the API starts. The next start tries again.
+- **A failed COMMIT keeps the archive unless the tables are still there:** the database may have dropped them all the same (a connection lost after the server committed). A new connection looks: every table still there, the archive is deleted as above; none, the archive stays and the step is done; it cannot tell, the archive stays and the warning names it. On SQLite a failed `COMMIT` is followed by `ROLLBACK`, so no write lock is kept.
+- One INFO line says what was dropped, and with rows, the archive's path and each table's count. It goes through `naas_abi_core.logger`, as the other start steps' lines (the API's standard logging keeps WARNING and above); so does the IAM strip's line (policies changed, those that now grant nothing).
+- Tests: `make test-nexus-tasks-retirement` runs `workspace_tasks_archive_test.py` and `retired_actions_test.py`, on SQLite and on PostgreSQL with `NEXUS_TEST_POSTGRES_DSN` (CI: the `document-tests` job, where `NEXUS_TEST_REQUIRE_POSTGRES=1` fails a PostgreSQL case that would skip).
+
+The rows are not moved to the work service's board. The `nexus` catalog's `task` type and `ListTasks`, `UpdateTasks`, `ManageTasks` are gone too (catalog 25): before it registers, the start removes them, and the grants of the `tasks` feature, from the customer policies (`services/iam/retired_actions.py`). A policy left with nothing is kept, granting nothing: an access policy as the empty offer (`nothing_document()`), so Settings › Features still reads it. A configuration that still names `tasks` in `feature_flags` starts, with one warning for each setting (`naas_abi/apps/nexus/retired_features.py`).
+
 ## SSE and streaming
 
 Chat streaming receives three wire formats (OpenAI JSON-per-line, Anthropic typed W3C SSE, ABI/Naas strict multi-line W3C SSE). Each provider encodes tokens, tool calls, and errors differently.
@@ -112,7 +126,8 @@ A list and a start name the workspace; the other routes read the session's own `
 | `POST /api/agent-sessions` (`workspace_id`, `profile_id`, `title?`, `prompt?`, `machine_id?`, `direct?`) | start | 201, the session (`starting`); the agent starts in the background. With `machine_id`, on that enrolled machine of the caller; `direct` asks for direct mode |
 | `GET /api/agent-sessions?workspace_id=&state=&cursor=&limit=` | list | the caller's own sessions in the workspace, newest first: `{items, cursor}` |
 | `GET /api/agent-sessions/{id}` | get | the session |
-| `POST /api/agent-sessions/{id}/prompt` (`content`: text, or text blocks) | prompt | 202, `{turn_id}`; the turn runs in the background; a `stopped` session resumes first |
+| `POST /api/agent-sessions/{id}/prompt` (`content`: text, or text blocks and `resource_link` blocks) | prompt | 202, `{turn_id}`; the turn runs in the background; a `stopped` session resumes first. A link must be one that `files` gave for this session (else 422 `INVALID_REQUEST`); links only are a prompt too |
+| `POST /api/agent-sessions/{id}/files` (multipart, field `file`) | add a file (the owner only, `agent_session:AddFile`) | 201, the file's `resource_link` block (`uri` `file://...`, `name`, `mimeType`, `size`); the file is in the session's sandbox, outside its clone. The body is read only after the session check and the size check of its `Content-Length` (the limit and 64 KiB for the multipart parts). 413 `FILE_TOO_BIG`, 422 `INVALID_REQUEST` (not one part `file`), 409 `SESSION_CLOSED`, 502 `FILE_WRITE_FAILED`, 503 `UNAVAILABLE`; another user's session, or the feature off, 404 |
 | `POST /api/agent-sessions/{id}/answers/{request_id}` (`option_id`, or `action` and `content`) | answer | 204 |
 | `POST /api/agent-sessions/{id}/cancel` | cancel | `{cancelled}` (false when no turn runs) |
 | `POST /api/agent-sessions/{id}/resume` | resume | `{state}` |
@@ -138,6 +153,7 @@ A list and a start name the workspace; the other routes read the session's own `
 - **Errors.** A service error keeps its code: `{"detail": {"code", "message"}}`. 409 `TURN_RUNNING`, `REQUEST_NOT_OPEN`, `RESUME_UNSUPPORTED`, `SESSION_CLOSED`; 422 `INVALID_ANSWER`, `INVALID_REQUEST` (and FastAPI's own 422 for a body or a query that is not valid, such as an empty prompt); 404 `PROFILE_NOT_FOUND`; 403 `MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`; 409 `PROFILE_EXISTS`, `PROFILE_READ_ONLY`, `PROFILE_CONFLICT`; 422 `INVALID_PROFILE`; 503 `CAPACITY` (too many live agents, or too many open streams) and `UNAVAILABLE` (a call that needs the runner, a cancel included, in a process that does not run it).
 - **Threads.** The service is synchronous: each call runs in `run_in_threadpool`. The stream reads in a thread of its own (one at a time, for at most 1 s), never in the event loop and never in the shared pool.
 - **Activity log.** No route keeps its body: a prompt is not recorded.
+- **OpenShell's records** (`..._OTLP.py`, `OcsfReceiverMiddleware`, installed in `main._configure_middleware` just inside the tracing middleware). When the engine's `agent_session` has a receiver (`services.agent_session.ocsf_receiver`), Nexus serves `POST <path>/v1/logs` (OTLP/HTTP, binary protobuf) for the OpenShell gateway and its supervisors, outside `/api`: no sign-in, no CORS, no `http.request` event (the receiver answers before those middlewares). The receiver is looked up at each request (the engine loads after the app is built); with none, or for any other path, the request goes on unchanged (a 404 for the receiver's path). Only `POST` (405 else). The bearer token is checked before the body is read (401); the body is read up to `max_body_bytes` (413 past it, from `Content-Length` or while it streams); the core receiver does the rest in a worker thread (`agent_session/AGENTS.md`, "OpenShell's records"). A client that goes away before the end of its body gets no answer, and nothing of the body is used. Any error of the receiver is a 503 with a `google.rpc.Status` (the exporter sends the batch again); the log names only the error's type. A Nexus API that is a NATS client of another engine has no receiver. `..._OTLP_test.py`: not served unless configured, other paths, 405, 401, 413 (declared and streamed), 400, a record received, an error as a 503, a client that goes away.
 
 **SSE.** Each event is one message:
 
@@ -154,7 +170,32 @@ data: {"session_id":"...","seq":42,"at":"2026-12-01T10:00:00+00:00","kind":"tool
 - A client that goes away closes its stream only. The turn goes on; the client comes back with `Last-Event-ID` and gets every later event.
 - At most 256 open streams in each API process (`MAX_OPEN_STREAMS`); over it, 503 `CAPACITY`.
 
-**The session page** is `/workspace/<workspace id>/agent-sessions/<session id>`. Waits (a permission, a question) link to it.
+**The session page** is `/workspace/<workspace id>/agent-sessions/<session id>`. Waits (a permission, a question) link to it. For a session on a machine, the header says where it runs, from the session's first `starting` status (`placementOf`, `placementText` in `lib/agent-sessions/run-on.ts`), with the machine's name (`GET /api/machines/{id}`, `api.machine`; a viewer who cannot read the machine, another user, sees "an enrolled machine"): in a sandbox, directly as the user (amber), or in a sandbox because direct mode was asked and refused (amber, with each reason: the organization, the node).
+
+**Run on** (the start form, `components/agent-session/start-session-form.tsx`; the rules in `lib/agent-sessions/run-on.ts`). The form reads the caller's machines (`GET /api/machines`, each page) and the organization's switch (`GET /api/agent-sessions/direct-mode?workspace_id=`, `ListMachines`: `{organisation_allows}`); an error of either means ABI only. With at least one active machine, a "Run on" select shows ABI first, then the machines (an offline one is disabled, "(offline)"; a removed one is not listed). "Run directly as me" shows only when the organization **and** the machine's node (`direct_allowed`) allow it; else the form says which one does not. A change of machine clears it. A repository is for ABI only. The start sends `machine_id` and `direct` (only when asked and offered); the service checks both again.
+
+### Sandbox policies and access requests
+
+The hosts an agent's sandbox may reach, and the access requests of the sandboxes (a connection a sandbox denied, which an approver answers). The core service holds them: "Sandbox policies" and "Access requests" in its `AGENTS.md`. The routes: `..._FastAPI_sandbox_policy.py`, mounted under `/api/agent-sessions` before the sessions' router (so `sandbox-policy` and `access-requests` are never read as a session id). In NATS mode they call the service's NATS client, as the other routes do.
+
+| Route | Action | Answer |
+|---|---|---|
+| `GET /api/agent-sessions/sandbox-policy/organizations/{org_id}` | `GetSandboxPolicy` | `{policy, rights: {update, approve}}`: `blocked`, `may_allow` (the boundary; empty: no boundary), `allowed`, `access_requests` (on or off), `direct_on_machines` (direct mode on enrolled machines; off by default), `version` (0: none stored yet) |
+| `PUT /api/agent-sessions/sandbox-policy/organizations/{org_id}` (`blocked`, `may_allow`, `allowed`, `access_requests`, `direct_on_machines`, `if_version`; a body without `direct_on_machines` turns it off) | `UpdateSandboxPolicy` | `{policy, sandboxes: {updated, failed, pending}}`: the live sandboxes that got the new policy |
+| `GET`/`PUT /api/agent-sessions/sandbox-policy/workspaces/{workspace_id}` (`allowed`, `blocked`, `if_version`) | `GetSandboxPolicy` / `UpdateSandboxPolicy` | as the organization's, with `allowed` and `blocked` only |
+| `GET /api/agent-sessions/sandbox-policy/workspaces/{workspace_id}/effective` | `GetSandboxPolicy` | `{container, hash, rules, inactive}`: the composed rules (each with its `source`), and the entries left out with their `reason` (`blocked`, `outside_boundary`) and `detail` |
+| `GET /api/agent-sessions/access-requests?workspace_id=&state=&cursor=&limit=` | `ApproveAccess` | `{items, cursor}`: the requests of the workspace's sandboxes, newest first |
+| `POST /api/agent-sessions/access-requests/{request_id}/answer?workspace_id=` (`session_id`, `decision`: `approve` or `reject`, `scope`: `sandbox` or `workspace`) | `ApproveAccess` (an owner's rejection: `Answer`) | the request as answered |
+| `GET /api/agent-sessions/{session_id}/access-rights` | — | `{approve, allow_in_workspace, reject}`: what the caller may answer in the session (its access request card); `reject` is the session's owner or an approver |
+
+- **The container** of each call is the one the route names (`abi:nexus:organization/O`, `.../nexus:workspace/W`), never a body field: a body has no `container` (a body with an unknown field is 422). An answer runs in the workspace's container: the service answers only a request of a sandbox of that workspace (its projects included); a request of another workspace is a 404.
+- **Saves.** A `PUT` sends back the `version` it read as `if_version`: a document changed since is 409 `SANDBOX_POLICY_CONFLICT`. An entry the service refuses is 422 `INVALID_REQUEST` with a message that names the entry and the reason: outside the organization's boundary, or blocked by the organization. A second answer to a request is 409 `ACCESS_REQUEST_NOT_OPEN`; so is an answer to a request whose chunk the sandbox does not hold any more (the service closes it, and the session gets an `access_answer` event with `outcome: closed`).
+- **Who.** The service checks IAM on `<container>/agent_session:sandbox_policy/-`. A refusal is a 403 `{"code": "FORBIDDEN"}`. A person who sees nothing of the organization (a workspace admin, a member) gets a 404 for the organization's routes, not a 403: the kernel's rule. An organization that IAM does not know is a 404 too, as a hidden one.
+- **Off unless** the engine has the service, and the feature `agent_session` is offered: in the workspace, for the caller (`nexus:UseFeature`); at the organization, by the deployment (`feature_exists`) and the organization's offer ("<O> access"). Else every route is a 404.
+
+Tests: `..._FastAPI_sandbox_policy_test.py` (an org floor, a boundary, a workspace host, the 422 messages, the effective policy and its inactive entries, the 409 of a conflict, a body that names a container, a member who reads and does not write, answers in the workspace and in another workspace, the session's rights, the feature off at each level, the service off, an unknown workspace or organization) and `..._FastAPI_nats_test.py` (the same calls through the NATS client).
+
+**Files in the composer** (`components/agent-session/agent-session-view.tsx`, `file-chip.tsx`; the logic in `lib/agent-sessions/attachments.ts`). A person pastes a file (only the files of a paste: pasted text stays text), drops it on the composer, or picks it with the paperclip (several at once). Each file uploads at once (`api.addFile`) and shows as a chip: uploading (a spinner), ready, or failed (its message); a ready or failed chip has Remove. Send is off while a file uploads; it sends the text and the link of each ready file, then the chips it sent go. No file is taken while a message is sent or the agent works (a toast says so; the paperclip is off). A file over 25 MB (the service's default `max_file_bytes`), or past 10 uploading or ready files (a failed chip takes no room; two adds before a render count each other), is refused with a toast before any upload. The timeline shows a chip (type icon, name, size) for each link of a person's message, in a read-only view too. There is no preview and no download: the file is in the sandbox only.
 
 **Try it on a development stack.** Configure the service in the engine configuration, with the local-process transport (development only) and the fake ACP agent:
 
@@ -268,20 +309,21 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 
 | Route | Action (`work:`) | Gives |
 | --- | --- | --- |
-| `GET /api/work/workspaces/{workspace_id}/projects` | `ListProjects` | `{items}`: the projects the caller may list |
+| `GET /api/work/workspaces/{workspace_id}/projects` | `ListProjects` | `{items, allowed}`: the projects the caller may list, each with its `allowed`; the list's `allowed` is `["CreateProject"]` or `[]` |
 | `POST /api/work/workspaces/{workspace_id}/projects` (`name`, `instructions?`, `setup?`, ...) | `CreateProject` | 201, the project |
-| `GET /api/work/projects/{project_id}` | `GetProject` | the project |
+| `GET /api/work/projects/{project_id}` | `GetProject` | the project, with its `allowed` |
 | `PATCH /api/work/projects/{project_id}` (the fields that change, `workflow_id?`) | `UpdateProject` | the project |
 | `DELETE /api/work/projects/{project_id}` | `DeleteProject` | 204; 422 while it has tasks |
 | `POST /api/work/projects/{project_id}/tasks` (`title`, `description?`, `stage?`, `links?`, `workflow_id?`, `idempotency_key?`) | `CreateTask` (and `ApproveStage` for a `stage` past a gate of you, from the workflow's first column: Done, on Standard) | 201, the task (a repeat of the key in the project: the same task) |
-| `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=` | `ListTasks` | `{tasks}`: the tasks the caller may see, in board order |
-| `GET /api/work/tasks/{task_id}` | `GetTask` | the task panel: `{task, notes, files, links, history, runs}` |
+| `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=&task_id=` | `ListTasks` | `{tasks, allowed, states, you}`: the tasks the caller may see, in board order (each with `allowed: null`); `allowed` by project id; `states`, one per task in the same order: `{task_id, held, after, after_hold, runs}` (why it is held, the tasks it comes after that have not landed, the newest run of each agent of its column). `task_id` (repeated, at most 100): only those tasks, in id order, read with their families and not with the rest of their projects; a task that does not exist, of another workspace (whoever reads) or that the caller may not list is left out. `you`: the caller's id as a task's `owner_id` gives it (their IAM principal, which is not always their Nexus user id): the board's `mine=1` compares on it |
+| `GET /api/work/tasks/{task_id}` | `GetTask` | the task panel: `{task, notes, files, links, history, runs, you}`; `task.allowed` is the caller's actions on it; `you` as on the board (a run's agent session names its owner the same way: the panel links the session for its owner only); each note and history line names its person (see below the table) |
 | `PATCH /api/work/tasks/{task_id}` (`title?`, `description?`, `links?`, `summary?`, `versions?`) | `UpdateTask` | the task |
 | `DELETE /api/work/tasks/{task_id}` | `DeleteTask` | 204 |
 | `GET /api/work/tasks/{task_id}/notes`, `/files`, `/links`, `/history`, `/runs` | `GetTask` | `{items}` of the panel's part |
 | `POST /api/work/tasks/{task_id}/notes` (`body`) | `AddNote` | 201, the note |
 | `POST /api/work/tasks/{task_id}/files?name=` (the bytes; the type in `Content-Type`) | `AddFile` | 201, the file; 413 over 25 MB |
 | `GET /api/work/tasks/{task_id}/files/{file_id}` | `GetTask` | the bytes, in pieces, in a sandbox (`user_content_headers`) |
+| `DELETE /api/work/tasks/{task_id}/files/{file_id}` | `AddFile` | the file removed; 404 for a file of another task |
 | `POST /api/work/tasks/{task_id}/links` (`other_id`, `kind`: `starts` or `lands`) | `LinkTasks` | 201, the link |
 | `DELETE /api/work/tasks/{task_id}/links/{other_id}` | `LinkTasks` | 204 |
 | `POST /api/work/tasks/{task_id}/move` (`stage`, `before?`) | `MoveTask` (and `ApproveStage` for a move that approves a stage) | the task |
@@ -290,18 +332,24 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 | `POST /api/work/tasks/{task_id}/runs` (`agent`) | `StartRun` | 201, the run |
 | `POST /api/work/tasks/{task_id}/runs/{run_id}/stop` | `StopRun` | the run |
 | `GET /api/work/tasks/{task_id}/runs/{run_id}/events?after_seq=` (`Last-Event-ID`) | `GetTask` | the events of the run's agent session, as SSE (`text/event-stream`); 404 for a run with no session |
-| `GET /api/work/workspaces/{workspace_id}/workflows` | `ListWorkflows` | `{items}` |
+| `GET /api/work/workspaces/{workspace_id}/workflows` | `ListWorkflows` | `{items, allowed}`: each workflow with its `allowed`; the list's `allowed` is `["CreateWorkflow"]` or `[]` |
 | `POST /api/work/workspaces/{workspace_id}/workflows` (`name?`, `copy_of?`) | `CreateWorkflow` | 201, the workflow |
-| `GET /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `GetWorkflow` | the workflow (`definition`, `version`) |
+| `GET /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `GetWorkflow` | the workflow (`definition`, `version`, `allowed`) |
 | `PUT /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` (`definition`, `version`) | `UpdateWorkflow` | the workflow at its next version |
 | `POST /api/work/workspaces/{workspace_id}/workflows/{workflow_id}/default` | `UpdateWorkflow` | the workflow, now the default |
 | `DELETE /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `DeleteWorkflow` | 204 |
+| `GET /api/work/workspaces/{workspace_id}/workflow-options` | `agent_session:ListProfiles`, `UseProfile` (as the caller, by the `agent_session` service) | `{limits: {columns, agents_per_column}, profiles, providers}`: what the workflow editor offers; each profile the caller may use with `models` (its model when the workspace offers it, else none) and `efforts`; `providers`, the profile each agent provider id names (`services.work.profiles`) |
 | `GET /api/work/workspaces/{workspace_id}/changes` | `ListTasks` on each task (and `ListProjects`, `ListWorkflows`), on each change | the board's changes, live, as Server-Sent Events (below) |
 
+**Who did it, by name.** A note and a history line give `by_id` (the call's subject: a person's IAM principal id, or a service account's), `by_name` and `by_you`. The work service keeps no person's name (a user's principal has none: its `by_name` is the id again). The reads of the notes and the history (`GET /tasks/{id}`, `/notes`, `/history`, and the answer of `POST /notes`) name each person as Nexus names them now, in one read of `users` for the ids of the answer (by `id` or by `principal_id`; IAM is asked only for the ids it does not find, whose subject is a built-in login's user id), so a renamed person shows their new name (`work__primary_adapter__people`). A deleted account is not named. Only a person who holds a role in the task's workspace (theirs, their organization's, or a platform admin's, read by both their user id and their principal) is named, for a caller who may `ListWorkspaceMembers` there; anyone else (a person who left, one of another workspace) has `by_name: null`. A name that is only the id becomes null. `by_you` marks the caller's own lines (the page knows its user's Nexus id, which is not always their principal). A failure to read the names never fails the read: its people show unnamed.
+
 - **Why these paths.** A workflow's id counts per workspace (the service names a workflow by its workspace and its id), so the workflow paths name the workspace. A task is made in a project, so its create path is the project's. Restoring an archived task is its own route (`/unarchive`), as `GET` and each write declare one action.
+- **Recipes on agent profiles.** A workflow agent's recipe names an `agent_session` profile (`recipe.provider`, the profile's id) and, when chosen, a model of it that the workspace offers. `PUT .../workflows/{id}` checks each recipe as the caller (the core work `AGENTS.md`, "Recipes on agent profiles"): a profile that is not there, a profile the caller may not use (`UseProfile`) when newly chosen, a newly chosen model that the workspace does not offer ("ask the workspace's administrators"), or an effort the profile's program does not take is a 422 whose `element` is the agent. The offer is read through the `OfferCheck` that Nexus registers on the `agent_session` service at its start (`agent_sessions/offer_check.py`): no second registration. `GET .../workflow-options` gives the editor the same profiles (`list_profiles` as the caller, in the workspace's container), with the work service's limits (`Limits`: 15 columns, 4 agents in a column): the web app keeps no copy of them. Why a route of its own: `/api/agent-sessions/profiles` gives no efforts (a work rule, from the engine's map of agent providers to profiles, `services.work.profiles`) and no limits. Without the `agent_session` service, or for a caller who may not use agent sessions in the workspace, its `profiles` is empty. Its `providers` is the engine's map: a recipe saved before recipes named profiles names the provider `claude`, which the map always gives a profile (`claude-code` unless configured), and the editor shows that recipe on it. Tests: `work__primary_adapter__FastAPI_recipes_test.py` (the seed on the engine's profile, the options, a copy of Standard with a new agent, a model not offered, a profile the caller may not use, a 16th column, a conflict, a member's refused save, and with no map configured: Standard on `claude-code`, a copy saved, a recipe on `claude`).
 - **Which processes serve.** Without NATS, only the API process that holds the work lease serves the work service; every other process answers 503 `UNAVAILABLE` (for example, about 3 calls of 4 with `gunicorn --workers 4`). So without NATS, run one API process. With more than one, use NATS: one serving engine, and client engines whose routes call the work service's NATS client.
 - **Who.** The service checks each action itself, as `api` for the signed-in user, on the stored resource: a task on its stored project, a project on its stored workspace. A body never names a workspace, a project or an owner: a request model refuses a field it does not name (422). An id the caller may not see (another workspace's task, file, project or workflow) is a 404; a refused action is a 403. A workspace that caps `service:work` at `read` (Access › Services) refuses every write route, its admins' too; the reads still work.
-- **Errors.** 404 `Not found` (an unknown id, one the caller may not see, the feature off, the service off). 403. 409 `{"detail": {"code": "CONFLICT", "message", "version", "edits"?}}`: the resource changed since it was read; `version` is the stored one (the service gives it with the conflict, else the route reads it again), and a task's edit gives its stored `edits` too. 422 `INVALID` (the work rules refuse the request; the message says what to change) and FastAPI's own 422 (`detail` is then a list of faults; OpenAPI's `ErrorResponse` gives both forms). 413 `TOO_LARGE`. 503 `UNAVAILABLE` with `Retry-After`: this process cannot reach the service now and did nothing; retry. 504 `UNKNOWN`: the call began and its result is not known; read the resource before a retry (a create can repeat its `idempotency_key`).
+- **What the caller may do (`allowed`).** A read of a project, a task or a workflow gives the caller's `work:*` actions on it, so a page shows only the buttons that work (`work__primary_adapter__allowed.py`). Each list of actions is IAM's answer, as the write routes would get it: one `iam.filter` for each action over all the names of the answer, as the caller, with the workspace's cap (a `service:work` capped at `read` leaves only the reads). The actions: a project's `GetProject`, `UpdateProject`, `DeleteProject` and `CreateTask`; a task's `GetTask`, `UpdateTask`, `MoveTask`, `ArchiveTask`, `AddNote`, `AddFile`, `LinkTasks`, `StartRun`, `StopRun`, `DeleteTask` and `ApproveStage`; a workflow's `GetWorkflow`, `UpdateWorkflow` and `DeleteWorkflow`. `StartRun` is given only when the caller may also start an agent session under the task's project (`agent_session:StartSession`), as `WorkService.start_run` checks both. A write's answer gives `allowed` too, except a task's (`null`): read the task for it. When IAM fails after a write committed, the answer is still the write's (2xx) with `allowed: []`, and a warning is logged: a 5xx would make the client write again. Each read also looks up the container of each project it names (`iam.container`), once per read: a list of 300 projects makes 300 lookups.
+  - **The board gives `allowed` by project**, not by task: `allowed["<project id>"]` is the caller's actions on a task of that project as its roles give them (IAM decides them on the project's new-task name, `<project>/work:task/-`). Its tasks carry `allowed: null`. Why: the exact answer for each task costs about 0.5 ms per task (11 actions; about 0.5 s for a board of 1,000 tasks), on each read of the board. The limit: a grant or a refusal on one task alone does not show on the board; `GET /tasks/{id}` gives the exact one, and the write route still decides.
+- **Errors.** 404 `Not found` (an unknown id, one the caller may not see, the feature off, the service off). 403. 409 `{"detail": {"code": "CONFLICT", "message", "version", "edits"?}}`: the resource changed since it was read; `version` is the stored one (the service gives it with the conflict, else the route reads it again), and a task's edit gives its stored `edits` too. 422 `INVALID` (the work rules refuse the request; the message says what to change; a workflow's refusal gives `element`, the part it names: `column:<id>`, `agent:<id>`, `edge:<from>:<to>` or `workflow`) and FastAPI's own 422 (`detail` is then a list of faults; OpenAPI's `ErrorResponse` gives both forms). 413 `TOO_LARGE`. 503 `UNAVAILABLE` with `Retry-After`: this process cannot reach the service now and did nothing; retry. 504 `UNKNOWN`: the call began and its result is not known; read the resource before a retry (a create can repeat its `idempotency_key`).
 - **Files.** An upload checks `AddFile` first (`check_add_file`: the service and its NATS client both have it; over NATS it opens the upload and closes it at once, and adds nothing), so a caller who may only read the task gets a 403 before a byte is read. Then the request's body (`application/octet-stream` or its own type) is read as it arrives and refused (413) past 25 MB before it is all read, also with no `Content-Length`. The service takes the bytes; a download goes back in 64 KB pieces. A type a browser could run (markup, SVG, script) is a download. Over NATS (a client engine), an upload whose bytes were all sent can get 504 `UNKNOWN` when no file comes back: the file may be added, so read the task's files before you send it again.
 - **A run's events.** A run's agent session belongs to the person the run acts for, under the task's project. `/runs/{run_id}/events` gives its events to whoever may read the task: the route checks `GetTask` and that the stored run has a session, then calls `Work.run_events`, which checks `GetTask` again as the caller and opens the session's stream as the work service's account (`work`, `builtin.work`: `agent_session:GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`). Only the events of the run's current stay are given (core `services/work/host/run_events.py`): from its last start or resume (`asked_at`) to its end, and the end of the turn that ran then (a stop cancels it). A stop ends the run, not the session: what its owner does with it after is theirs, and not given. The stream reads the run again (as the caller) at most once in 2 s: an event newer than its last read waits for the next read, so a live run's events can come up to 2 s late. A run being resumed (live, still with the old stay's `ended_at`) is read as ended at `ended_at` until a read shows its new stay; a new stay moves the stream on to it, and the events in between (the owner's) are not given. Once the run is not live and the turn that ran at its end ended (or after 10 s), when the run is gone, or when the caller may no longer read the task, the stream sends `event: end` (data `{"run_id"}`, no `id:`) and ends: a client stops there (an `EventSource` would connect again), and opens the stream again when the run is live again. Another failure of that read (a late or fenced call on the serving engine, or a live run on another session) breaks the body with no `end` (the stream does not end): the browser connects again with `Last-Event-ID`. A stream that the client leaves gets no `end`. A stream that starts after `Last-Event-ID` reads the 64 events before it again for the turn in progress, and gives none of them: a client that connects again during the last turn gets its end, and a start point in what the owner did later gives nothing. The `id`s can skip. The format and the start point are those of `/api/agent-sessions/{session_id}/stream` (`agent_sessions__primary_adapter__streaming.py`, the same bound on open streams: 256 in each process, past it a 503 `CAPACITY`). Only the session's owner prompts it or answers its requests, through `/api/agent-sessions`: anyone else gets a 404 there. A stop cancels the turn as `work`. **Every API process serves it.** A service account acts in process only, so the serving engine reads the session: in its own API process the route calls the work service itself; a client engine (process B in NATS mode) calls the work service's NATS client, which reads the `run_events` stream of the serving engine (`abi.svc.work.v1.events`, the core work `AGENTS.md`, "NATS"). The serving engine keeps the events of the stay: nothing else of the session crosses NATS. Its limits: 256 streams on the serving engine, 32 for one caller (B is one caller for each of its users). When the serving engine drains (a deploy), B's stream goes on from the next one, after the last `seq` it got: the browser's stream does not break. A 503 `UNAVAILABLE` with `Retry-After` when no engine serves the work service now.
 - **Workspace activity.** Each write route records one change (`record_activity`), after the write: `work_project` (its id), `work_task` (`<project id>/<task id>`, the task's stored project) and `work_workflow` (its id), with the resource's name as its label. The `Work` port does not say whether a create made a new task: a create with an `idempotency_key` records "created" only for a task with no change in the activity yet (`record_activity(..., once=True)`), so a retry records nothing again. Two such creates at the same time can both record theirs. The Activity panel shows a change to a reader who may use the feature `work` and may `GetProject` the project, `ListTasks` the task in its recorded project, or `GetWorkflow` the workflow (`apps/api/app/services/work/adapters/secondary/work_activity_access.py`). The web panel gives these types no link yet: the board pages bind them.
@@ -933,6 +981,272 @@ The optional catch-all `[[...slug]]/page.tsx` re-exports the thread module so al
 
 - Migrate `chat-interface.tsx` to semantic CSS
 
+## Agent sessions UI module
+
+The page of one agent session, and the sidebar section of the person's sessions. The API is "Agent sessions (`/api/agent-sessions`)" above. The feature key is `agent_session`: it is opt-in (`OPT_IN_FEATURES` in `lib/feature-access.ts`), so the rail item shows only when the workspace offers it and the person holds it. The rail item comes after Chat (`DEFAULT_NAV_ORDER` in `lib/sidebar-nav.ts`).
+
+### Structure
+
+```
+src/app/workspace/[workspaceId]/agent-sessions/
+├── page.tsx, agent-sessions.tsx      # /agent-sessions: an empty state (desktop); the list (phone, from the shell)
+├── agent-sessions.css                # The page frames
+├── new/new.tsx                       # /agent-sessions/new: StartSessionForm, then the session page
+├── [sessionId]/session.tsx           # /agent-sessions/<id>: AgentSessionView
+└── lib/agent-sessions-route.ts       # parseAgentSessionsRoute, agentSessionPath, newAgentSessionPath (mobile list-detail)
+
+src/lib/agent-sessions/               # No React: the data layer, with vitest tests
+├── types.ts                          # The session, its events, profiles, the start and answer inputs
+├── api.ts                            # createAgentSessionsApi(fetch); AgentSessionApiError (kind, status, code, field)
+├── stream.ts                         # parseSseFrames, followSession (SSE with Last-Event-ID, retries)
+├── reducer.ts                        # reduceSession: the events → the turns and their timeline items
+├── diff.ts                           # fileDiff (jsdiff structuredPatch, 3 lines of context), diffCounts
+├── list-model.ts                     # The Waiting / Running / Recent groups, the state labels, the badge
+└── question-form.ts                  # A question's schema → form fields, and the values → its content
+
+src/components/agent-session/
+├── workspace-agent-sessions.tsx      # The provider (shell): the waiting count, the list, the profiles
+├── use-agent-session.ts              # One session: read it, then follow its stream into the reducer
+├── agent-session-view.tsx            # The page: header, timeline, cards, composer (`readOnly`)
+├── session-timeline.tsx              # Text (Markdown), thoughts, tool steps, plans, mode, status, errors
+├── request-cards.tsx                 # PermissionCard, QuestionCard, AccessRequestCard
+├── diff-view.tsx, cut-note.tsx       # A file's diff (closed until a click); the note of a cut field
+├── start-session-form.tsx            # Profile, repository and branch (optional), title, first prompt
+└── agent-session.css                 # agent-session-* semantic classes
+
+src/components/shell/sidebar/agent-sessions-section.tsx   # New session, then the three groups (more pages on scroll)
+
+src/lib/agent-sessions/sandbox-policy.ts                  # The sandbox policy routes (createSandboxPolicyApi), and the pages' helpers
+src/components/sandbox-policy/host-lists.tsx              # PatternListEditor (blocked hosts, boundary), AllowedListEditor
+src/app/organizations/[orgId]/settings/sandbox-policy/    # Organization settings › Access › Sandbox policy (OrgSandboxPolicy)
+src/app/workspace/[workspaceId]/settings/sandbox-policy/  # Workspace settings › Access › Sandbox policy (WorkspaceSandboxPolicy)
+src/hooks/use-sandbox-policy-offered.ts                   # Whether an organization offers agent sessions (its policy route: 404 = no)
+```
+
+### Shared state
+
+`CurrentWorkspaceAgentSessions` (in `app/workspace/layout.tsx`) gives one state to the rail badge, the sidebar section and the pages. It reads nothing when the feature is off.
+
+- The waiting count (`state=waiting`) is read every minute while the tab is visible (`usePoll`). The rail badge shows it ("50+" past one page).
+- The first page of the list is read every minute only while something shows it (`useAgentSessionsList`). Its new read keeps each session of the list that it does not have. Later pages come with `loadMore` (the cursor): one read at a time, aborted when the workspace changes. The section reads the next page when "Show more" comes into view; after a failed read, only a click reads it again.
+- The profiles are read once for each workspace: a session with no title shows its profile's name.
+- A page that sees a session change calls `noteSession`: its row changes at once, then the count and the list are read again.
+
+### Stream and resume
+
+`useAgentSession` reads the session (again after a 5xx or a network error, with the stream's waits: `readWithRetry`), then calls `followSession` from seq 0. The stream sends the stored events after `after_seq`, then the live ones.
+
+- The client keeps the last `seq` it got and sends it as `Last-Event-ID` when it connects again. The reducer drops an event with a `seq` at or below the last one, so an event shows one time only.
+- A dropped connection retries after 1 s, 2 s, 4 s … up to 30 s; the delay goes back to 1 s after a connection that got an event. The header shows "Reconnecting…" meanwhile. A 403, 404 or 422 stops the retries.
+- The stream ends after the `status` event of `closed` or `failed`.
+- A `status` event makes the page read the session again (the state, the header).
+- A new message to a `stopped` session resumes it (the API does it). The composer says so.
+- Stop cancels the turn. Resume and Close are in the header menu; Close asks first.
+
+### Sandbox policy pages and the access request card
+
+The agent runs in a **sandbox**: the copy never calls it a workspace or a Code workspace. The routes are "Sandbox policies and access requests" above.
+
+- **Organization settings › Access › Sandbox policy** (`/organizations/<id>/settings/sandbox-policy`, owners and admins): blocked hosts, the boundary (`may_allow`: empty means no boundary), allowed hosts, the "access requests" switch, and "Enrolled machines": whether an agent may run directly as its user, with no sandbox, on the user's own machine (`direct_on_machines`, off by default; a warning shows when it is on; each change is in the activity log through `sandbox_policy.updated`). One save for the whole page (Discard, Save); a conflict asks for a reload. The entry shows only when the organization offers agent sessions: `useSandboxPolicyOffered` reads the policy route for an admin only (200 or 403: offered, kept for the page load; 404: not offered; any other answer: not known). "Not offered" and "not known" are not kept: the layout asks again at the next settings page (its path), so an offer made meanwhile shows the entry with no reload. The page itself says so when it is not offered.
+- **Workspace settings › Access › Sandbox policy** (`/workspace/<id>/settings/sandbox-policy`; the "Needs you" item of an access request links here). With the feature (`feature: 'agent_session'` in `SETTINGS_GROUPS`): the pending requests (for an approver; 50 at a time, then "Show more") with "Allow in this sandbox", "Allow in this workspace" (with `UpdateSandboxPolicy`) and "Reject"; the workspace's own allowed and blocked hosts (read only without `UpdateSandboxPolicy`); the inactive entries with their reason; the organization's rules, read only (its document when the caller reads it, else the organization's rules of the effective policy, with a note); the recent decisions (20, from one read for each answered state, so many pending requests never hide them). A 422 of a save shows the service's message (for example, an entry outside the boundary). "Allow in this workspace" while the page has unsaved edits keeps them: the approved entry joins the draft, and the next save sends the new version (`draftWithNewEntries`). An entry is new when no entry has all its fields (`sameAllowedEntry`): one host and port can have an entry for each process that asked. After a sent answer, a failed read of the policy says so ("The host is allowed, but the policy was not read again": reload before a save), never "The answer was not sent".
+- **The card** (`AccessRequestCard`): an `access_request` event of the session gives it (host and port, the process, the proposed rule); its `access_answer` closes it, with the decision and by whom, or "Closed with no answer" and the reason (`outcome: closed`). The reducer keeps it open over a turn's end and a `stopped` session; `closed` and `failed` close it. The buttons follow `GET /{session_id}/access-rights`: the approve buttons with `approve`, Reject with `reject` (the owner, or an approver); no button while it is not read (a failed read is tried again at the next access request). Without `approve` the card says "A workspace admin must approve it." (and "You can reject it." to the owner). After a send the card has no button and no spinner: "Your answer was sent.", or on a 409 "This request is not open any more." until its event comes. The composer's "The agent waits for your answer" counts no access request: the agent does not wait for one.
+
+Tests: `lib/agent-sessions/sandbox-policy.test.ts`, `reducer.test.ts` (the card's events), `components/agent-session/access-request-card.test.ts`, `agent-session-view-access.test.ts` (the rights read again, a 409, the composer's count), the two pages' `sandbox-policy.test.ts`, `hooks/use-sandbox-policy-offered.test.ts`, `settings-nav.test.ts` and the organization's `nav.test.ts`.
+
+### `readOnly`
+
+`AgentSessionView readOnly` shows a session and hides what changes it: the composer, Stop, the menu and the card buttons. An open card then says "Waits for an answer". This is for a view of a session by a person who does not own it.
+
+### Limits
+
+- Paging back in a long session is not in P1: the page reads all the events from seq 0 when it opens.
+- A cut field (`truncated: true`) shows "Cut: the full text is too long to show". The page cannot get the full value.
+- A diff with more than 200 lines shows the first 200 lines and "Show all".
+- The list shows only the person's own sessions.
+
+## Work UI module
+
+The pages of the work service: the board, a task, the projects and the workflows. The API is "Work (`/api/work`)" above. The feature key is `work`: it is opt-in (`OPT_IN_FEATURES` in `lib/feature-access.ts`), off by default as the API's key is, so the rail item "Work" shows only when the workspace offers it and the person may use it. With it off, every `/work` URL goes to the "not available" page (the workspace layout), and the API answers 404. The rail item comes after Agent sessions (`DEFAULT_NAV_ORDER` in `lib/sidebar-nav.ts`).
+
+**Who sees Work.** The platform admin offers `work` in Platform settings › Access › Features, then the organization and the workspace offer it, as any feature. A workspace admin then uses it. A Member or a Viewer uses it only when the deployment's `level_features` names it for their level (or a policy grants `nexus:UseFeature` on `${scope}/nexus:feature/work`): `work` is not in the default level features (`MEMBER_FEATURES`, `VIEWER_FEATURES` in `services/iam/levels.py`). Each start writes the level policies again from `level_features`, so an edit of "Member access" or "Viewer access" by hand does not last past a restart. A run's agent session needs the feature `agent_session` too (its owner's), the same way.
+
+### Paths
+
+| Path | Desktop | Phone |
+|---|---|---|
+| `/work` | The board. Query: `view=columns\|list`, `project=<n>`, `mine=1`, `needs=1`, `done=0`, `archived=1` (List only), `q=`, `task=<n>` (the side panel), `new=1` (New task) | With no board query: the Work section list (New task, the views, the projects). With a query: the board |
+| `/work/tasks/<task>` | The task at full size | The task, with back to the board's List view |
+| `/work/projects` | Projects: the list; New and Rename for who may; the workflow of each | The same, with back |
+| `/work/workflows` | The workflows, the default first, the projects of each; New, Duplicate, Delete, Make default for who may | The same, with back |
+| `/work/workflows/<workflow>` | The workflow editor | The editor, read only, with a notice: open the workflow on a larger screen to change it |
+
+### Structure
+
+```
+src/app/workspace/[workspaceId]/work/
+├── layout.tsx                        # WorkShortcutsProvider: the keys of the page open, "?" lists them
+├── page.tsx, work.tsx, work.css      # /work: the board (its query: view, project, filters); the frame of every Work page
+├── tasks/[taskId]/task.tsx           # /work/tasks/<task>: the task panel at full size (shared link, the phone's task screen)
+├── projects/projects.tsx             # /work/projects: the projects, New project, Rename, the workflow of each
+├── workflows/workflows.tsx           # /work/workflows: the workflows, the default first, the projects of each; New, Duplicate, Delete, Make default
+├── workflows/[workflowId]/workflow.tsx  # /work/workflows/<workflow>: the workflow editor (reads the workflow and workflow-options)
+└── lib/
+    ├── work-route.ts                 # parseWorkRoute, workPath, workTaskPath, ..., workBack (mobile list-detail)
+    └── work-views.ts                 # WORK_VIEWS: Board, List, Projects, Workflows (the one place to add a view)
+
+src/lib/work/                         # No React: the data layer, with vitest tests
+├── types.ts                          # Project, Task, Board (tasks, allowed, states), TaskState, Workflow (definition), BoardChange; may(allowed, action)
+├── api.ts                            # createWorkApi(fetch): every route; WorkApiError (kind, status, code, version, edits, field, element, retryAfter)
+├── changes.ts                        # followChanges (SSE with fetch + withAuth), readChange, readsOf, retryDelay
+├── board-model.ts                    # The board query, the merge by version, the merged columns, drops, ranks, needsYou, filters, List rows
+├── moves.ts                          # A move shown at once: planMove, applyPending, settleMove, runMove, moveRefusal
+├── shortcuts.ts                      # The key registry: parseKey, keyMatches, createShortcutRegistry, keyLabel
+├── task-panel.ts                     # The task panel's model: file limits, approving edges, runs by column, history and notes order
+├── text-edit.ts                      # A title or description save from its edit count; the stale-edit flow (keep mine, take theirs)
+├── board-order.ts                    # The board's visible order in session storage, for [ and ] at full size
+├── workflow-graph.ts                 # The editor's model: the draft (WorkflowGraph), its edits, the selection, a refusal's element, the arrows
+├── workflow-layout.ts                # Where the canvas draws the columns and the edges' arcs
+├── workflow-draft.ts                 # The draft and the read it started from: whether it has changes, the version that a save sends
+├── workflow-save.ts                  # saveWorkflow: saved, conflict (409), invalid (422, with the element), failed
+├── workflow-keys.ts                  # workflowEditorShortcuts: the editor's keys
+├── workflow-list.ts                  # The workflows page: order, projects of each workflow, the workflow New copies
+└── testing.ts                        # Test fixtures (a task, a workflow like Standard, runs, notes)
+
+src/components/work/
+├── workspace-work.tsx                # The provider (shell): projects, workflows, one changes stream; useWorkspaceWork, useWorkEvents
+├── use-board.ts                      # The board's tasks and card states: one read, then a read of each project that changed
+├── board/
+│   ├── columns-view.tsx              # Columns: one column per merged column, cards sortable (@dnd-kit)
+│   ├── list-view.tsx                 # List: rows grouped by column, subtasks under their parent; only the rows in sight
+│   ├── task-card.tsx                 # TaskCardBody, TaskRowBody: number, title, project, marks, the "Needs you" line
+│   ├── drag.ts                       # Drop ids, collisions, sensors (mouse, touch, keyboard), the drag's words for a screen reader
+│   ├── move-dialog.tsx               # "Move to…" (m): each column, the refused ones with their reason
+│   ├── new-task-dialog.tsx           # New task (n): project, title, description (Markdown)
+│   ├── board-keys.ts                 # The board's keys (boardShortcuts), stepIn, stepColumn
+│   └── board.css                     # work-board-*, work-column-*, work-card-*, work-list-*, work-move-*
+├── work-shortcuts.tsx                # WorkShortcutsProvider, useShortcuts, ShortcutsDialog (the kit's Dialog)
+├── row-focus.ts                      # j / k between the rows of a list ([data-work-row])
+├── workflow-editor.tsx               # The editor: one draft, the bar (Add column, Discard, Save), the canvas and the panel
+├── workflow-canvas.tsx               # The graph (@xyflow/react): columns left to right, forward edges above, backward below
+├── workflow-panel.tsx                # The side panel: the workflow's settings, a column, an agent (RecipeFields), an edge
+├── workflow-editor.css               # work-flow-* classes (canvas, panel, bar)
+├── work.css                          # work-section-* and work-shortcuts-* classes
+└── task-panel/                       # TaskPanel (size side | full), BoardSidePanel (?task=<n>), its parts, task-panel.css (work-panel-*)
+
+src/components/shell/sidebar/work-section.tsx   # New task (who may), the views, then the projects (a click filters the board)
+```
+
+### Shared state
+
+`CurrentWorkspaceWork` (in `app/workspace/layout.tsx`) gives one state to the sidebar section and the pages. It reads nothing when the feature is off, and nothing while no Work part is mounted (`useWorkspaceWork` watches while mounted).
+
+- The projects and the workflows are read once, with what the caller may do (`allowed`; the lists' `CreateProject`, `CreateWorkflow`). Each list has its own error (`projectsError`, `workflowsError`), cleared by its own good read; each page shows the error of its list.
+- One stream of the workspace's changes, whatever the number of pages. After each connect (the first one too) and each `reset`, the projects and the workflows are read again and each listener gets a `sync`: the board reads itself again. A change of a project or a workflow reads that list again; each change goes to the listeners (`useWorkEvents`).
+- A page that writes a project calls `noteProject`: it shows at once, then the list is read again.
+
+### The board
+
+`/work` shows the tasks of every project, or of one (`project=`). Its query: `view` (`columns`, the default, or `list`), `project`, `mine=1` (the tasks whose `owner_id` is the board read's `you`), `needs=1`, `done=0` (hide the final columns), `archived=1` (List only), `q`, `task=<n>` (the side panel) and `new=1`. The filters and the view are kept in local storage for each workspace (`nexus.work.board.<workspace>`, `queryToRemember`); a board opened with no filter in its URL gets them back once (`withRemembered`), never on a phone. The search field keeps what is typed and filters at once; `q` follows 250 ms after the last key (`useSearchText`): the field never reads its value back from the URL while a person types, and a change of `q` from somewhere else (Back, a link) replaces the text. Each navigation of the board builds on the newest query that the page sent and the URL has not given back yet (`lib/work/sent-queries.ts`): the search's write and a filter key pressed just after it both hold.
+
+- **Columns.** The columns are merged by label across the workflows shown (`mergedColumns`): those of the default workflow first, each other column after the column before it in its own workflow. With one project, only its workflow's columns show. A task goes in the column of its stage's label (`boardColumns`); a final column shows the newest first, the others by rank. A column shows 100 cards, then "Show N more".
+- **List.** One header per column, then its tasks; a subtask sits under its parent with a fold key (`o`, or the arrow), by its number (`listRows`). All rows are 40 px, and only the rows in sight (and 8 more) are in the page (`listWindow`). With `archived=1`, the archived tasks, and "No archived task" when there is none.
+- **A card or a row** shows its number, title and project; its runs in the column it is in now (`runsHere`: starting, running, waits for an answer, failed, stopped); "Held" with the reason in its title; "After #n" (the tasks it comes after that have not landed); its subtask count; and the "Needs you" reason in one line.
+- **Moves.** A drag (mouse, touch, or Space then the arrows), "Move to…" (`m`) or Alt+↑ / Alt+↓ (up or down among the tasks of its project in its column). `before` is the next task of the same project in the column (`beforeIn`): the route takes no other. A drop on a column that the task's workflow does not have is refused before any call, with the reason (`columnDrop`); while a card is lifted, those columns are dim. A move shows at once (`applyPending`) and goes back when the route refuses it, with the reason in a toast. A 409 reads the task again and says which change was kept (`moveRefusal`). A move that approves a stage needs `ApproveStage` (`crossesGate`, as the work service decides).
+- **New task** (`n` or the button, who may `CreateTask` in a project): project, title, description (Markdown). The task starts where its workflow puts it; one idempotency key per dialog, so a retry makes one task.
+- **Archive** (`a`, with a confirmation) for a task in a final column, who may `ArchiveTask`.
+- **Open.** A click or Enter opens the task in the side panel (`task=<n>`, `BoardSidePanel`); Shift+Enter opens it at full size. On a phone the panel covers the board. The board saves its visible order (`rememberBoardOrder`: the columns left to right, or the List rows) for the panel's `[` and `]`.
+
+### Live board
+
+`followChanges` reads `/changes` with `fetch` (an `EventSource` cannot send the auth header). The stream has no replay and no `id:`, so after each connect the board is read again: never use a gap to decide it. A dropped stream connects again after 1 s, then twice as long after each failed try, up to 30 s. A try is good (the wait starts again at 1 s) only when the stream gave a message or stayed open 5 s (`STEADY_MS`): a 200 that closes at once counts as a failure, so it never makes a connect and full reads each second. A 404 or a 403 stops it (the feature is off, or the workspace is gone). One stream serves the workspace (`useWorkEvents`); the board frees its listener when it is left.
+
+`useBoard` reads the whole board at each `sync`. A change that deletes a task removes it at once. A change that names tasks reads those tasks again, with their card states (`GET /board?task_id=`, one read for the tasks named within 250 ms, 100 tasks at most per read), and not the rest of their projects: the other tasks stay as they are (`replaceNamedTasks`, `mergeNamedStates`). A change of this page's own write is read too: the write's answer gives the task but not its card state (a hold that the move lifted, the runs of its new column). Of reads of the same task that end out of order, only the newest changes its card. A change of a whole project (`all`) reads that project again (`GET /board?project_id=`, one read for its changes within 250 ms), and its card states; the other projects stay as they are (`replaceTasks(..., project)`, `mergeStates`). Each read merges by version: an older copy never replaces a newer one, and a task that changed while a read ran keeps its newer copy. With each read, the caller's agent sessions that wait for the caller's answer are read again. The task page reads its task again when a change names it or its whole project (`all`).
+
+The limit: a run with its own id is not on the stream. A run's state shows at the next read of its project (a move, an edit, a hold), or after a reconnect.
+
+### What the caller may do
+
+The pages show only the buttons that work, from `allowed` (`may(allowed, action)`):
+
+- the section's "New task" shows when a project gives `CreateTask`; it links to `/work?new=1` (with `project=` when the project open gives it). The board opens the New task dialog from `query.newTask` and removes `new` once it is open;
+- a task's actions on the board: `taskActions(task, board.allowed)`, the task's own `allowed` (from its read), else its project's. A grant or a refusal on one task alone shows only in the task's own read;
+- the projects page: New project with `CreateProject` on the list; Rename and the workflow select with `UpdateProject` on the project. A Viewer sees neither;
+- the workflows page: New (a copy of Standard, else of the default; or an empty workflow) and Duplicate with `CreateWorkflow` on the list; Make default with `UpdateWorkflow` on the workflow (the workspace's administrators); Delete with `DeleteWorkflow`. A delete that the API refuses (a workflow that projects, another workflow or tasks use) shows the API's words in the dialog;
+- the workflow editor: read only without `UpdateWorkflow` on the workflow, on a phone (with a notice), and when `workflow-options` cannot be read.
+
+The routes still decide each write: a 403 shows a toast or a notice, never a broken page. A 409 reads again and says so; a 422 shows the server's words at the field it names (`field`, else `element`).
+
+### Task panel
+
+`TaskPanel` (`components/work/task-panel/`) is one component in two sizes: `side`, the board's side panel (`BoardSidePanel`, from the board's `task=<n>`; closing it removes `task`), and `full`, at `/work/tasks/<task>`. Opening, closing and `[` / `]` replace the URL (no new history entry), so Back leaves the board. On a phone the side panel covers the board, and the full size is the task screen with the shell's back link. The full size's "Board" link, its Esc and the phone's back link all go to the board's List view (`workTaskBackPath`): `/work` with no query is the phone's section list.
+
+- **The read.** `GET /tasks/{id}` gives the task with the caller's exact `allowed`, its notes, files, links, history and runs (`useTaskDetail`). A change that names the task (or its whole project) reads it again (one read for the changes within 150 ms), and so does each `sync`. An older read never replaces a newer one. The drafts (description, title, note) are the parts' own state: a read never drops them.
+- **Header.** Number, title (edited in place), project, column, the state of its runs, Move to…, Approve, Archive or Unarchive, and Delete (the ⋯ menu, with a typed confirmation). Approve shows when the column has an approving edge and the caller holds `ApproveStage`. An approving edge is an edge out of the column that waits for a person (`by: you`), as `POST /tasks/{id}/approve` reads it; an agents' edge marked `approves` records the agent's approval and is not a person's to take. With two gates, Approve is a menu of their targets.
+- **Text edits.** A save sends the edit count it started from (`versions: {field: edits[field]}`). A 409 keeps the draft, reads the task, and shows the stored text with two choices: keep mine (save again from the stored count) or take theirs (drop the draft). The notice names who saved it from that read's history, not from the panel's last read. Esc in an editor leaves it only when the draft is unchanged; with a changed draft, Cancel does.
+- **Who did it.** Notes, history lines and the stale-edit notice name their author with `authorLabel`: "You" (`by_you`), the person's name, "A person" for one the reader may not see, "Work", or the agent of the workflow. A `by_name` equal to `by_id` is not a name (`personName`): a principal id never shows. A refused move's toast names the author of the newest change only ("by you", the name, Work or the agent), and no one when that person has no name.
+- **Files.** 25 MB a file and 100 MB a task, checked before a byte is sent (`fileRefusal`), and again by the API. A download goes through `authFetch` (never a bare link: it needs the sign-in). Remove needs `AddFile` (`DELETE /tasks/{id}/files/{file_id}`).
+- **Comes after.** At most 10 (`MAX_COMES_AFTER`); the picker searches the workspace's tasks (top-level, not archived): the board's tasks when the board read has no filter (`workspaceTasks`: no project, not the archived ones), else a read of `GET /board` on demand, read again on each `sync` and 1 s after changes of tasks. One link write at a time: a second Enter before the answer sends nothing. Subtasks show read only, each with its column; a click opens it.
+- **Runs.** By column, newest first (`groupRuns`): agent, state, start time. A run opens its agent session in place with `AgentSessionView` (`readOnly`, and `events`: its stream is `GET /tasks/{id}/runs/{run}/events`, which anyone who may read the task reads; the session itself is not read). The stream's `event: end` stops it; the run, live again, opens it again. "Open the session" (`/workspace/<id>/agent-sessions/<session>`) shows only to the session's owner: each session is read once as the caller (`GET /api/agent-sessions/{id}`, which only its owner or a platform admin may read) and its `owner` compared with the signed-in person. Stop (`StopRun`, with a confirmation) says the true result: a refusal (a process that does not run the agent answers 503) shows as it is, and a run that is still live after the stop is never called stopped. Start lists the agents of the task's column that start by hand (`StartRun`).
+- **What the caller may do.** Each write action shows only with its `allowed` action (`UpdateTask`, `MoveTask`, `ApproveStage`, `ArchiveTask`, `DeleteTask`, `AddNote`, `AddFile`, `LinkTasks`, `StartRun`, `StopRun`): a Viewer sees the whole panel and no write action. `allowed` comes from IAM, which does not know the archived state, and the work service refuses most writes on an archived task ("unarchive it first"): on one, the panel keeps only Unarchive, Delete and Stop (`panelActions`), and their keys follow. A 403 shows a notice in the panel; other refusals a toast. After Delete the panel closes and does not read the task again.
+
+### "Needs you"
+
+`needsYou(task, definition, facts)`, from what the board reads: the task, its workflow, its card's state (`states`), the caller's actions (`allowed`) and the caller's agent sessions that wait. The first reason that applies wins:
+
+- `answer`: an agent session of the caller on the task waits for the caller's answer;
+- `held`: the work service holds the task (a limit, agents that disagree, refused landings), when the caller may lift it (`MoveTask` or `StartRun`); the card shows the first sentence of its reason;
+- none for an archived task, in a final column, while an agent of its column works (a run starting, running or waiting), or while the tasks it comes after hold its build (it starts by itself when they land);
+- `by_hand`: each agent of its column starts only by hand, and none works, when the caller may `StartRun`;
+- none in an incoming column (the backlog waits for whoever takes it next);
+- `approve`: an edge of you out of its column approves a stage (QA → Done on Standard), when the caller may `ApproveStage`;
+- `gate`: the next move is a person's: an edge of you out of its column that approves nothing (Ready → In progress on Standard), or a column with no agent, when the caller may `MoveTask`.
+
+A reason the caller cannot act on is not one. The "Needs you" filter (`needs=1`, `f`) uses the same rules.
+
+### Keys
+
+`useShortcuts` registers a page's keys while it is mounted; "?" opens `ShortcutsDialog`, which lists the keys of the page open, from the registry. No key acts while the focus is in an input, a textarea, a select or a contenteditable (only a ⌘/Ctrl key that says `inFields` may), or while a dialog or a menu is open. ⌘P / Ctrl+P is Quick open's: `register` refuses it. A combination that no shortcut names stays the browser's. A shortcut's `when` can leave a key to the browser for an event (the editor's Enter on a focused button). A key with nothing to do in a view, or that the caller may not use (n without `CreateTask`, e without `UpdateTask`, m without `MoveTask`), is not registered, so "?" does not list it.
+
+| Page | Keys |
+|---|---|
+| Every Work page | `?` the keys of the page |
+| Board (`boardShortcuts`) | `j` / `k` or ↓ / ↑ next and previous task; `h` / `l` or ← / → column before and after (Columns only); Enter open in the side panel; Shift+Enter open at full size; `n` New task; `m` "Move to…" (then ↑ / ↓ and Enter, or the column's digit); Alt+↑ / Alt+↓ up and down in its column; `a` archive (a task in a final column, with a confirmation); `o` fold or unfold subtasks (List only); `/` search; `f` Needs you; `d` hide or show Done; `v` next view; Esc drop the selection, then clear the search |
+| Drag (a card lifted) | Space lifts the focused card, the arrows move it, Space drops it, Esc puts it back. While a card is lifted, the board's keys are off |
+| Task panel (side and full size) | `e` edit the description; `m` "Move to…"; `[` / `]` previous and next task of the board's order; Esc close the side panel, or back to the board (full size) |
+| Workflow editor (`workflowEditorShortcuts`) | ← / → column before and after; ↓ / ↑ the edges that leave the column, then the column again; Enter edit the selection in the panel; Alt+← / Alt+→ move the column; `c` connect from the column (the panel's Connect to); Delete or Backspace remove the selection; ⌘S / Ctrl+S save (also in a field); Esc close the panel. Read only: the arrows, Enter and Esc |
+| Projects, Workflows | `j` / `k` next and previous row; `n` New project (Projects, who may) |
+
+A layer on top of a page registers its keys with `useShortcuts(list, { over: true })`: while it is mounted, each of its keys acts in place of the page's same key, and "?" lists only the one that acts (two layers may not share a key). The task panel is one: in the side panel, its `m` and Esc act in place of the board's. The order of `[` and `]` is the board's visible one; at full size, the one the board saved in this tab (`rememberBoardOrder`), else the task's project in column, then rank order. Each action that has no key (a button of the panel, a field of the editor) is reached with Tab and Enter.
+
+### Workflow editor
+
+`/work/workflows/<workflow>` edits one draft (`WorkflowGraph`: the definition, snake_case, as a save sends it) with a canvas and a side panel.
+
+- The canvas (`@xyflow/react`) draws the columns from left to right and the edges: forward ones arc above, backward ones (amber) below; an edge's label says "by you", "approves", "note", "limit N"; an edge taken by you is dashed. A drag moves a column; a drag from a column's handle to another connects them (only when the editor may change the workflow).
+- The panel edits the selection: the workflow (name, send-back limit, subtask workflow, go, final review, start), a column (label, id fixed once saved, incoming, lands, landing refusal limit, pull request, final, split, its agents, its edges, Move left / right, Connect to, Remove), an agent (label, id, role, start, the recipe), an edge (who moves a task on it, note, approves, limit, Remove). Each action of the graph is also in the panel.
+- The recipe (`RecipeFields`): the agent profile, a model of it that the workspace offers, the effort when the profile's program takes one, the prompt. The choices come from `GET .../workflow-options` (the profiles the caller may use, and the limits: columns, agents in a column). A profile or a model that the caller may not choose stays as saved, marked; a save refuses it only when it is chosen again. A recipe that names an agent provider (`claude`, as Standard was seeded before) shows the profile that `providers` gives it.
+- Save (the bar, or ⌘S / Ctrl+S) sends the draft with the version that the draft started from (`workflow-draft.ts`), never that of a newer read: a newer save by someone else is a 409, not a silent overwrite. A 409 says that someone else saved, and reads the workflow again (the draft is lost: the notice says so). A 422 selects the element that `element` names (`workflow`, `column:<id>`, `agent:<id>`, `edge:<from>:<to>`), flags it in red on the canvas and shows the words in the panel. The draft follows a new read only while it has no change of its own (the read then also gives the version that a save sends); Discard starts again from the newest read; leaving with changes asks first. While a save runs, the draft takes no change (the canvas, the panel and the keys are read only): what is saved is what was sent. A number field that is not a whole number from 1 to 20 (a field cleared while typing) shows its error, and Save waits (`numberProblem`): a save would send it as `null`, which is "no limit" on an edge. ⌘S then selects the field and says which.
+- Keys: the table in "Keys" above (`workflowEditorShortcuts`). The keys of the graph act only when the focus is on the canvas or on nothing.
+
+### Recipes on agent profiles
+
+A workflow agent's recipe names an `agent_session` profile (`recipe.provider`) and, when chosen, a model of it that the workspace offers, an effort and a prompt. The editor reads its choices from `GET .../workflow-options`: the profiles the caller may use (`agent_session:UseProfile`), each with the models the workspace offers and the efforts its program takes, the limits, and `providers`, the engine's map of agent providers to profiles (`services.work.profiles`; `claude` is `claude-code` unless configured). A recipe that names a provider (Standard as it was seeded before recipes named profiles) shows the profile the map gives it. The save is checked by the API as the caller (the core work `AGENTS.md`, "Recipes on agent profiles": the profile must exist, and a newly chosen profile, model or effort must be one the caller may use and the workspace offers); a refusal is a 422 whose `element` is the agent, flagged in the editor. A run of the agent starts a session on that profile, as the person the run acts for.
+
+### Mobile
+
+`/work` with no board query is the Work list (`WorkSection`, from the shell); each other Work URL is a detail with a back link (`workBack`): a task goes back to the board's List view, a workflow to the workflows, the others to `/work`. The board's side panel (`task=<n>`) covers the board on a phone; its close button and Esc go back to the board. The section's Board link names `?view=columns`, so it opens the board, not the list.
+
+### Limits
+
+- **What the caller may do on the board** is decided by project (`allowed` by project id): a grant or a refusal on one task alone shows only in the task's own read (the panel), and the route still decides each write.
+- **Runs on the live path.** A run with its own id is not on the changes stream: a run's state shows at the next read of its task (a change that names the task, such as the move that started the run, or the panel's open). A run's events can come up to 2 s late (the events route reads the run once in 2 s).
+- **Back in a column, the same run.** When a task goes back to a column whose agent ran on it, the work service resumes that run (a new stay, from its `asked_at`) and does not make a second one: the panel shows the same run row, and its events from the new stay.
+- **Size.** A column shows 100 cards, then "Show N more"; the List view puts only the rows in sight (and 8 more) in the page. A board of 1,000 tasks on the local dev stack (Next dev server, headless Chromium): one project of 1,000 tasks opens in 6.3 s, all projects (1,001 tasks) in 8.8 s; a keyboard move shows in 219 ms, with one long task of 106 ms. On a task's full page with no board before it in the tab, `[` and `]` act when the workspace's tasks are read (3.6 s there).
+- **The offer and the API.** A workspace that offers `work` to nobody hides the rail item and the pages, but the API still answers a person whom another policy grants `nexus:UseFeature` on the feature (the organization's, or one attached to the person): the offer narrows what shows, and IAM decides each call.
+- **Live streams.** One changes stream for each browser tab. The API allows 16 open streams of one person in one API process (past it, 429 `CAPACITY`), and 256 in all.
+- **Workflow editor.** Read only on a phone. Add column waits at the limit that `workflow-options` gives (15 columns); a save past a limit is refused by the API with the element it names. After a conflict (409) the draft is lost: the editor reads the workflow again and says so.
+- **Not in these pages:** labels (a task has no labels field, so cards show none); a split into subtasks from the panel (subtasks show read only); a Lanes view; an Archived page (the List view with `archived=1` shows them); a command palette; filters saved for each person on the server (filters stay in the URL and in local storage); an agent that moves its own task (the work service gives agents no tools yet: a person moves the task); links from the navbar Activity panel to the Work pages.
+
 ## Settings
 
 One place, one door, four tabs: **Platform**, **Organization**, **Workspace**, **Account**, from the widest level to the narrowest, as what a change there touches (the instance, all of an organization's workspaces, this workspace, you).
@@ -1125,6 +1439,8 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 |---|---|---|---|---|
 | Maps | `/workspace/{id}/maps` | `/workspace/{id}/maps/{datasetId}` | `MapsSection` (Public / Private; Custom when populated) | Dataset canvas (Public SA layers, presence) |
 | Chat | `/workspace/{id}/chat` | `/workspace/{id}/chat/{id\|new}` | `ChatSection` (conversations) | Chat thread page |
+| Agent sessions | `/workspace/{id}/agent-sessions` | `/workspace/{id}/agent-sessions/{id\|new}` | `AgentSessionsSection` (New session, then Waiting, Running, Recent) | Session page, or the start form |
+| Work | `/workspace/{id}/work` (no board query) | `/workspace/{id}/work?{query}`, `/work/tasks/{task}`, `/work/projects`, `/work/workflows[/{workflow}]` | `WorkSection` (New task, the views, the projects) | The board, a task, the projects, the workflows; back through `workBack` |
 | Settings (any level) | `/settings`, `/organizations/{orgId}/settings`, `/workspace/{id}/settings`, `/account` | The level's page | Header (back, Settings, Help and Log out icons), the tabs of the levels the caller opens (scrolling sideways), then `SettingsLevelsNav`: the active level's pages | Section page under the header (back, its title, Help and Log out icons), no tabs; back to the level's list URL |
 | Account | `/account` | `/account/{section}` | Settings nav (`lib/nav.ts`) | Section page; the top bar's avatar opens the account menu (Account → `/account/profile`) |
 | Files | `/workspace/{id}/files` | `/workspace/{id}/files/browse` | `FilesSection` (Drive and View pickers, search, Starred, then the views' tree) | File browser page |
@@ -1135,13 +1451,15 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 - `src/app/workspace/[workspaceId]/maps/lib/maps-route.ts` → `parseMapsRoute`
 - `src/app/workspace/[workspaceId]/chat/lib/chat-route.ts` → `parseChatRoute`
+- `src/app/workspace/[workspaceId]/agent-sessions/lib/agent-sessions-route.ts` → `parseAgentSessionsRoute`
+- `src/app/workspace/[workspaceId]/work/lib/work-route.ts` → `parseWorkRoute` (reads the query too: `/work` with a board query is a detail)
 - `src/app/account/lib/account-route.ts` → `parseAccountRoute`
 - `src/app/workspace/[workspaceId]/files/lib/files-route.ts` → `parseFilesRoute`
 - `src/app/organizations/[orgId]/settings/lib/org-settings-route.ts` → `parseOrgSettingsRoute`
 
 **Shell ownership:** On mobile, `workspace-layout.tsx` (workspace sections), `account/layout.tsx` (account), or `organizations/[orgId]/settings/layout.tsx` (org admin settings) decides list vs detail from the URL + `useIsMobile()`. List screens render the sidebar section component with `detailOnly` (workspace) or the module nav (account / org settings); detail screens render `{children}` and use back to the list URL.
 
-**Immersive detail:** Bottom nav hides on detail views (chat thread, files browse). List screens show `MobileBottomNav`.
+**Immersive detail:** Bottom nav hides on detail views (chat thread, files browse, agent session). List screens show `MobileBottomNav`.
 
 ### Adding the pattern to a new sidebar section
 

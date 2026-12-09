@@ -44,7 +44,11 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.service import
 )
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
-from naas_abi_core.services.work.WorkPorts import WorkUnavailable, WorkUnknown
+from naas_abi_core.services.work.WorkPorts import (
+    MAX_BOARD_TASK_IDS,
+    WorkUnavailable,
+    WorkUnknown,
+)
 from naas_abi_core.services.work.WorkService import WorkService
 
 
@@ -170,6 +174,26 @@ def test_the_board_and_the_task_panel_through_the_routes(world):
     staged = max_.get("/workspaces/ws-1/board", params={"project_id": pid, "stage": "qa"})
     assert [t["id"] for t in staged.json()["tasks"]] == [tid]
     assert max_.get("/workspaces/ws-1/board", params={"archived": True}).json()["tasks"] == []
+    # Each card's state, one per task in the same order.
+    board = max_.get("/workspaces/ws-1/board").json()
+    assert [s["task_id"] for s in board["states"]] == [t["id"] for t in board["tasks"]]
+    state = next(s for s in board["states"] if s["task_id"] == tid)
+    assert (state["held"], state["after"], state["after_hold"]) == (None, [], None)
+    assert all(run["column"] == "qa" for run in state["runs"])
+    # Only the tasks named (``task_id``, repeated), with their states: a task that does
+    # not exist is left out; more than the limit, or an id that is not one, is refused.
+    named = max_.get("/workspaces/ws-1/board", params={"task_id": [oid, tid, 999_999]})
+    assert named.status_code == 200, named.text
+    assert sorted(t["id"] for t in named.json()["tasks"]) == sorted([tid, oid])
+    assert [s["task_id"] for s in named.json()["states"]] == [
+        t["id"] for t in named.json()["tasks"]
+    ]
+    assert str(pid) in named.json()["allowed"]
+    in_qa = max_.get("/workspaces/ws-1/board", params={"task_id": [oid, tid], "stage": "qa"})
+    assert [t["id"] for t in in_qa.json()["tasks"]] == [tid]
+    too_many = {"task_id": list(range(1, MAX_BOARD_TASK_IDS + 2))}
+    assert max_.get("/workspaces/ws-1/board", params=too_many).status_code == 422
+    assert max_.get("/workspaces/ws-1/board", params={"task_id": 0}).status_code == 422
 
     # The panel: edit, notes, files, links, history.
     detail = max_.get(f"/tasks/{tid}").json()
@@ -223,6 +247,8 @@ def test_the_board_and_the_task_panel_through_the_routes(world):
     assert (linked.json()["other_id"], linked.json()["kind"]) == (oid, "starts")
     links = max_.get(f"/tasks/{tid}/links").json()["items"]
     assert [(lk["other_id"], lk["title"]) for lk in links] == [(oid, "Write the spec")]
+    states = max_.get("/workspaces/ws-1/board").json()["states"]
+    assert next(s for s in states if s["task_id"] == tid)["after"] == [oid]
     bad_kind = max_.post(f"/tasks/{tid}/links", json={"other_id": oid, "kind": "blocks"})
     assert bad_kind.status_code == 422
     assert max_.delete(f"/tasks/{tid}/links/{oid}").status_code == 204
@@ -329,6 +355,7 @@ WRITES: list[tuple[str, str, dict[str, Any]]] = [
     ),
     ("POST", "/workspaces/{workspace_id}/workflows/{workflow_id}/default", {}),
     ("DELETE", "/workspaces/{workspace_id}/workflows/{workflow_id}", {}),
+    ("DELETE", "/tasks/{task_id}/files/{file_id}", {}),
 ]
 READS: list[str] = [
     "/workspaces/{workspace_id}/projects",
@@ -343,6 +370,7 @@ READS: list[str] = [
     "/tasks/{task_id}/runs",
     "/workspaces/{workspace_id}/workflows",
     "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    "/workspaces/{workspace_id}/workflow-options",
 ]
 # Reads that stream until the client goes away (``..._changes_test.py`` reads them
 # with a real client; ``..._runs_test.py`` a run's events): here, their refusals only.
@@ -489,6 +517,24 @@ def test_an_id_of_another_workspace_is_not_found_or_refused(world):
     assert (task["title"], task["archived_at"]) == ("Fix the login", None)
 
 
+def test_a_board_read_of_named_tasks_gives_none_of_another_workspace(world):
+    """Carol is in both workspaces: a task of ws-1 named in ws-2's board is not there."""
+    ours = seed(world.as_)
+    theirs = seed(world.as_, "ws-2", "carol")
+    world.nexus.grant("carol", "member", world.nexus.workspace("org-1", "ws-1"))
+    carol = world.as_("carol")
+
+    elsewhere = carol.get("/workspaces/ws-2/board", params={"task_id": [ours.task]})
+    assert elsewhere.status_code == 200, elsewhere.text
+    assert (elsewhere.json()["tasks"], elsewhere.json()["states"]) == ([], [])
+    assert str(ours.project) not in elsewhere.json()["allowed"]
+    mixed = carol.get("/workspaces/ws-2/board", params={"task_id": [ours.task, theirs.task]})
+    assert [t["id"] for t in mixed.json()["tasks"]] == [theirs.task]
+    # In its own workspace, Carol reads it.
+    own = carol.get("/workspaces/ws-1/board", params={"task_id": [ours.task]})
+    assert [t["id"] for t in own.json()["tasks"]] == [ours.task]
+
+
 def test_a_body_names_no_workspace_project_or_owner(world):
     seeded = seed(world.as_)
     max_, ada = world.as_("max"), world.as_("ada")
@@ -578,6 +624,34 @@ def test_a_caller_who_may_not_add_a_file_is_refused_before_the_upload_is_read(wo
         content=b"x" * (MAX_FILE_SIZE + 1),
     )
     assert answer.status_code == 403, answer.text
+
+
+def test_a_member_removes_a_file_and_a_viewer_may_not(world):
+    seeded = seed(world.as_)
+    max_, vera = world.as_("max"), world.as_("vera")
+    path = f"/tasks/{seeded.task}/files/{seeded.file}"
+
+    # A Viewer reads the file and may not remove it.
+    assert vera.get(path).status_code == 200
+    assert vera.delete(path).status_code == 403
+
+    removed = max_.delete(path)
+    assert removed.status_code == 200, removed.text
+    assert (removed.json()["id"], removed.json()["name"]) == (seeded.file, "spec.md")
+    assert max_.get(f"/tasks/{seeded.task}/files").json()["items"] == []
+    assert max_.get(path).status_code == 404
+    # Removed already, or never there: not found.
+    assert max_.delete(path).status_code == 404
+    assert max_.delete(f"/tasks/{seeded.task}/files/999999").status_code == 404
+    # A file of another task, named through this task, is not found and stays.
+    kept = max_.post(
+        f"/tasks/{seeded.other}/files",
+        params={"name": "notes.txt"},
+        content=b"kept",
+        headers={"Content-Type": "text/plain"},
+    ).json()
+    assert max_.delete(f"/tasks/{seeded.task}/files/{kept['id']}").status_code == 404
+    assert max_.get(f"/tasks/{seeded.other}/files/{kept['id']}").content == b"kept"
 
 
 def test_a_member_s_create_past_a_gate_of_you_is_refused(world):
@@ -682,6 +756,7 @@ def test_each_write_route_records_one_change(world, monkeypatch):
         ),
         (WRITES[1], ("updated", WORK_PROJECT, str(seeded.project))),
         (WRITES[18], ("updated", WORK_WORKFLOW, str(seeded.workflow))),
+        (WRITES[-1], ("updated", WORK_TASK, task)),  # removes the seeded file
         (WRITES[5], ("deleted", WORK_TASK, task)),
     ]
     ids = _ids(seeded)
@@ -788,6 +863,8 @@ def test_the_routes_have_typed_request_and_response_models(world):
     assert "application/octet-stream" in upload["requestBody"]["content"]
     assert ref(upload["responses"]["201"]) == "FileResponse"
     assert ref(upload["responses"]["413"]) == "ErrorResponse"
+    removal = paths[f"{work}/tasks/{{task_id}}/files/{{file_id}}"]["delete"]
+    assert ref(removal["responses"]["200"]) == "FileResponse"
     workflow = paths[f"{work}/workspaces/{{workspace_id}}/workflows/{{workflow_id}}"]
     assert ref(workflow["put"]["requestBody"]) == "WorkflowChangesRequest"
     assert ref(workflow["put"]["responses"]["409"]) == "ErrorResponse"

@@ -8,6 +8,9 @@ Workspaces ``ws-1`` and ``ws-2`` of ``org-1``. In ``ws-1``: ``vera`` a viewer,
 does not use the feature ``work``. ``carol`` is an admin of ``ws-2``. The header
 ``X-Test-User`` names who signs in.
 
+Nexus's users are ``directory``: each person is named as their id, title-cased
+("Ada"), and keeps their email; a test renames one there.
+
 ``grouped`` builds the world as Nexus builds it: the workspace's "<W> access"
 policy (where Access › Services writes its levels) and its people in groups.
 """
@@ -38,6 +41,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__FastAPI as routes,
 )
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__people import (  # noqa: E501
+    PeopleNames,
+    Person,
+    get_people_names,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.adapters.secondary.iam_read_access import (  # noqa: E501
     IamReadAccess,
 )
@@ -50,6 +58,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.service import (
     WorkspaceActivityService,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import WorkspaceService
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (  # noqa: E501
     DocumentSecondaryAdapterSQLite,
@@ -204,8 +213,38 @@ def activity() -> Iterator[WorkspaceActivityService]:
         yield service
 
 
-def build_app(nexus: NexusIam, service: Any, hub: Any = None) -> FastAPI:
-    """The work routes for ``service``; ``hub``: the process's ``ChangeHub``."""
+@dataclass
+class Directory:
+    """Nexus's users (the routes' ``People``), each of the built-in login: IAM keeps
+    their id as the subject of their principal. ``fail``: each read raises."""
+
+    users: dict[str, Person] = field(default_factory=dict)
+    fail: bool = False
+
+    def add(self, user_id: str, name: str | None = None) -> None:
+        self.users[user_id] = Person(
+            user_id, None, name if name is not None else user_id.title(), f"{user_id}@example.com"
+        )
+
+    async def __call__(self, ids: Any) -> list[Person]:
+        if self.fail:
+            raise RuntimeError("the users cannot be read")
+        return [p for p in self.users.values() if p.id in ids or p.principal_id in ids]
+
+
+def directory() -> Directory:
+    """The people of the module's docstring."""
+    found = Directory()
+    for name in [*PEOPLE, WITHOUT_FEATURE, "carol"]:
+        found.add(name)
+    return found
+
+
+def build_app(
+    nexus: NexusIam, service: Any, hub: Any = None, users: Directory | None = None
+) -> FastAPI:
+    """The work routes for ``service``; ``hub``: the process's ``ChangeHub``; ``users``:
+    Nexus's users (``directory()`` when not given)."""
     app = FastAPI()
     if hub is not None:
         app.state.work_changes = hub
@@ -218,6 +257,10 @@ def build_app(nexus: NexusIam, service: Any, hub: Any = None) -> FastAPI:
 
     app.dependency_overrides[get_current_user_required] = signed_in
     app.dependency_overrides[routes.get_work_service] = lambda: service
+    people = users if users is not None else directory()
+    # The names read only IAM's roles of the workspace's service: it reads no store.
+    workspaces = WorkspaceService(adapter=None)  # type: ignore[arg-type]
+    app.dependency_overrides[get_people_names] = lambda: PeopleNames(people, workspaces)
     return app
 
 

@@ -12,6 +12,7 @@ import queue
 import threading
 import time
 from collections import deque
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from naas_abi_core import logger
@@ -20,6 +21,20 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
     call_subject,
     current_call_context,
+    use_call_context,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    SCOPE_SANDBOX,
+    AccessRequest,
+    AccessRequestInbox,
+    AccessRequestPage,
+    AccessRequestStore,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestService import (
+    AccessRequestService,
+)
+from naas_abi_core.services.agent_session.access_requests.AccessRequestWatchers import (
+    AccessRequestWatchers,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
@@ -32,6 +47,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     EventKind,
     FeatureNotOfferedError,
+    FileTooBigError,
     Ids,
     InvalidContentError,
     LivePublisher,
@@ -50,6 +66,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionStore,
     StoredSessionNotFound,
     SystemClock,
+    TerminalSize,
+    TerminalStream,
     WaitNotifier,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import (
@@ -85,10 +103,17 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionAnswered,
     AgentSessionCancelled,
     AgentSessionClosed,
+    AgentSessionFileAdded,
     AgentSessionOfferRefused,
     AgentSessionPrompted,
     AgentSessionStarted,
     AgentSessionStartedDirectly,
+)
+from naas_abi_core.services.agent_session.paste_files import (
+    clean_name,
+    content_type_ok,
+    link_in_folder,
+    resource_link,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import (
     AgentProfile,
@@ -101,6 +126,20 @@ from naas_abi_core.services.agent_session.ProfileService import (
     ProfileCatalog,
     ProfileService,
     workspace_of,
+)
+from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+    SandboxAuditReceiver,
+    SandboxAuditSettings,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    EffectiveSandboxPolicy,
+    SandboxPolicyDocument,
+    SandboxPolicyStore,
+    SandboxPolicyUpdate,
+    SandboxPolicyWriter,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+    SandboxPolicyService,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     branch_name_ok,
@@ -117,6 +156,10 @@ if TYPE_CHECKING:
 # A node's list of open sessions is checked again when it changes, or after
 # this long: a session closed while its node was offline is closed there then.
 NODE_CHECK_SECONDS = 60.0
+# How long an access request's event write waits for the runner's loop (a
+# watcher's, an answer's) before it starts; one that started gets as long
+# again (20 s in all). Never as long as a call (CALL_TIMEOUT).
+ACCESS_NOTE_SECONDS = 10.0
 # At most this many sessions of one heartbeat are checked.
 NODE_CHECK_SESSIONS = 256
 # Why a session that asked for direct mode runs jailed: the missing parts.
@@ -153,20 +196,65 @@ def question_schema(choices: builtins.list[str] | None) -> dict[str, Any]:
 
 
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A prompt's content blocks: text only in this version."""
+    """A first prompt's content blocks (``start``): text only, as a session
+    has no file before it starts."""
+    return prompt_content(content, folder=None, max_files=0, max_bytes=0)
+
+
+def prompt_content(
+    content: str | list[dict[str, Any]],
+    *,
+    folder: str | None,
+    max_files: int,
+    max_bytes: int,
+) -> list[dict[str, Any]]:
+    """A prompt's content blocks: text blocks, and at most ``max_files``
+    ``resource_link`` blocks to files of the session's paste folder
+    (``folder``; see ``paste_files.link_in_folder``), each file once. A
+    prompt of links only is valid. Any other block, or a link anywhere else, is ``INVALID_REQUEST``."""
     if isinstance(content, str):
-        blocks: list[dict[str, Any]] = [{"type": "text", "text": content}]
+        raw: list[dict[str, Any]] = [{"type": "text", "text": content}]
     else:
-        blocks = [dict(block) for block in content]
-    if not blocks:
+        raw = [dict(block) for block in content]
+    if not raw:
         raise InvalidContentError("A prompt has at least one content block")
-    for block in blocks:
-        if block.get("type", "text") != "text" or not isinstance(
-            block.get("text"), str
-        ):
-            raise InvalidContentError("A prompt's content blocks are text blocks")
-        block["type"] = "text"
+    blocks: list[dict[str, Any]] = []
+    links = 0
+    seen: set[str] = set()
+    for block in raw:
+        kind = block.get("type", "text")
+        if kind == "resource_link":
+            kept = link_in_folder(block, folder, max_bytes)
+            if kept is None:
+                raise InvalidContentError(
+                    "A prompt links only to the files added to its own session"
+                )
+            if kept["uri"] in seen:
+                continue  # the same file once: the agent reads it once
+            seen.add(kept["uri"])
+            links += 1
+            if links > max_files:
+                raise InvalidContentError(
+                    f"A prompt links to at most {max_files} files"
+                )
+            blocks.append(kept)
+            continue
+        if kind != "text" or not isinstance(block.get("text"), str):
+            raise InvalidContentError(
+                "A prompt's content blocks are text blocks and links to the "
+                "session's files"
+            )
+        blocks.append({**block, "type": "text"})
     return blocks
+
+
+def _has_links(content: str | list[dict[str, Any]]) -> bool:
+    """Whether a prompt has a ``resource_link`` block: only then does it need
+    the session's paste folder."""
+    return not isinstance(content, str) and any(
+        isinstance(block, dict) and block.get("type") == "resource_link"
+        for block in content
+    )
 
 
 class EventStream(SessionEventStream):
@@ -327,6 +415,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
         login_store: LoginStore | None = None,
         login_sealer: LoginSealer | None = None,
         login_usage: LoginUsageReader | None = None,
+        sandbox_policies: SandboxPolicyStore | None = None,
+        sandbox_policy_writer: SandboxPolicyWriter | None = None,
+        sandbox_policy_write_attempts: int = 3,
+        sandbox_policy_reconcile_seconds: int | None = None,
+        sandbox_policy_write_workers: int = 8,
+        sandbox_policy_apply_seconds: float = 5.0,
+        access_requests: AccessRequestStore | None = None,
+        access_request_inbox: AccessRequestInbox | None = None,
+        access_request_scan_seconds: float = 30.0,
+        access_request_poll_seconds: float = 5.0,
+        access_request_watchers: bool = True,
+        sandbox_audit: SandboxAuditSettings | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
@@ -337,7 +437,24 @@ class AgentSessionService(ServiceBase, AgentSessions):
         sandbox for each session that runs on ABI (``SessionSandboxes``).
         ``mcp_keys``: the session keys of the agents' ABI tools
         (``McpSessionKey``); with no ``mcp_url``, ``mcp_keys`` or
-        ``credentials``, an agent gets no ABI tools. ``login_store``,
+        ``credentials``, an agent gets no ABI tools. ``sandbox_policies``: the
+        sandbox policy documents (in memory by default);
+        ``sandbox_policy_writer``: where the composed policies go (none by
+        default: a save updates no sandbox).
+        ``sandbox_policy_reconcile_seconds``: the interval of the reconcile
+        job (``AgentSessionJobs``; None: no job).
+        ``sandbox_policy_write_workers``: the sandboxes a save writes at a
+        time; ``sandbox_policy_apply_seconds``: how long a save waits for its
+        writes before it answers (below the NATS deadline of the call).
+        ``access_requests``: the access requests (in memory by default);
+        ``access_request_inbox``: the approvers' "Needs you" items (none by
+        default); ``access_request_scan_seconds``: the interval of the
+        watchers' scan; ``access_request_poll_seconds``: how often they read
+        the pending drafts of each followed sandbox;
+        ``access_request_watchers=False``: the serving engine
+        follows no sandbox (tests drive ``access_watchers`` themselves).
+        ``sandbox_audit``: the receiver of OpenShell's OCSF records
+        (``sandbox_audit``; None: no receiver). ``login_store``,
         ``login_sealer``, ``login_usage``: the people's own logins
         (``LoginService``): in memory, a key in memory and a fake reader
         unless given."""
@@ -377,6 +494,76 @@ class AgentSessionService(ServiceBase, AgentSessions):
             clock=self.clock,
             model_offered=self._model_offered,
         )
+        if sandbox_policies is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+                SandboxPolicyStoreInMemoryAdapter,
+            )
+
+            sandbox_policies = SandboxPolicyStoreInMemoryAdapter()
+        if sandbox_policy_writer is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+                SandboxPolicyWriterInMemoryAdapter,
+            )
+
+            sandbox_policy_writer = SandboxPolicyWriterInMemoryAdapter()
+        self.policy_ops = SandboxPolicyService(
+            store=sandbox_policies,
+            writer=sandbox_policy_writer,
+            guard=self._guard,
+            clock=self.clock,
+            record=self._record_activity,
+            grants=lambda sandbox: self.access_ops.grants(sandbox),
+            max_write_attempts=sandbox_policy_write_attempts,
+            write_workers=sandbox_policy_write_workers,
+            apply_seconds=sandbox_policy_apply_seconds,
+        )
+        sandbox_policy_writer.bind_source(self.policy_ops)
+        if access_requests is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+                AccessRequestStoreInMemoryAdapter,
+            )
+
+            access_requests = AccessRequestStoreInMemoryAdapter()
+        if access_request_inbox is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+                AccessRequestInboxNoopAdapter,
+            )
+
+            access_request_inbox = AccessRequestInboxNoopAdapter()
+        self.access_ops = AccessRequestService(
+            store=access_requests,
+            policy=self.policy_ops,
+            sessions=store,
+            inbox=access_request_inbox,
+            guard=self._guard,
+            note=lambda session_id, kind, data: self.runner.note_event(
+                session_id, kind, data, timeout=ACCESS_NOTE_SECONDS
+            ),
+            record=self._record_activity,
+        )
+        self.access_watchers = AccessRequestWatchers(
+            ops=self.access_ops,
+            sessions=store,
+            scan_seconds=access_request_scan_seconds,
+            poll_seconds=access_request_poll_seconds,
+        )
+        self.access_request_watchers = access_request_watchers
+        self.sandbox_policy_reconcile_seconds = sandbox_policy_reconcile_seconds
+        # The reconcile of an engine without NATS (``start_runner``).
+        self.in_process_reconcile: Any = None
+        # The receiver of the sandbox backend's records (OCSF over OTLP/HTTP),
+        # which a host (Nexus) serves; None when it is not configured.
+        self.sandbox_audit: SandboxAuditReceiver | None = (
+            SandboxAuditReceiver(
+                sandbox_audit,
+                writer=sandbox_policy_writer,
+                store=sandbox_policies,
+                clock=self.clock,
+                activity_log=self._activity_log,
+            )
+            if sandbox_audit is not None
+            else None
+        )
         if machine_store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
                 MachineStoreInMemoryAdapter,
@@ -401,11 +588,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
             login_store, login_sealer, login_usage
         )
         if direct_switch is None:
-            from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-                DirectModeSwitchStaticAdapter,
+            # The organisation's switch, in its sandbox policy (off by default).
+            from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+                DirectModeSwitchSandboxPolicyAdapter,
             )
 
-            direct_switch = DirectModeSwitchStaticAdapter(allowed=False)
+            direct_switch = DirectModeSwitchSandboxPolicyAdapter(self.policy_ops)
         self.direct_switch = direct_switch
         self.machines.on_heartbeat = self._check_node_sessions
         on_machines = self.machine_transport
@@ -413,6 +601,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
             on_machines.bind_machines(
                 lambda machine_id: self.machines.store.get_machine(machine_id),
                 self.machines.heard_from,
+            )
+            # The composed sandbox policy of the session's organisation,
+            # workspace and project, unless the transport was given its own.
+            from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+                MachineNetworkPolicySandboxPolicyAdapter,
+            )
+
+            on_machines.bind_network_policy(
+                MachineNetworkPolicySandboxPolicyAdapter(self.policy_ops)
             )
         # machine id -> (the open sessions its node named, when they were checked)
         self._node_checks: dict[str, tuple[frozenset[str], float]] = {}
@@ -436,10 +633,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.credentials,
             self.sandboxes,
             self.mcp_keys,
+            self.policy_ops.store,
+            self.policy_ops.writer,
+            self.access_ops.store,
+            self.access_ops.inbox,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)
+        if self.sandbox_audit is not None and services.secret_available():
+            # The receiver's bearer token: a secret, read by its name as the engine.
+            self.sandbox_audit.use_secrets(self._engine_secret)
         if (
             self.sandboxes is not None
             and self.mcp_url
@@ -596,12 +800,44 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     # -- the runner (the serving engine) ------------------------------------------------
 
-    def start_runner(self, instance_id: str) -> None:
-        """This engine serves: run agents, and clean a crashed runner's sessions."""
+    def start_runner(self, instance_id: str, *, reconcile: bool = False) -> None:
+        """This engine serves: run agents, and clean a crashed runner's
+        sessions; follow the drafts of the sandboxes (access requests) when a
+        backend writes the policies. ``reconcile``: the engine has no job
+        host (no NATS), so the runner runs the sandbox policy reconcile on a
+        thread of its own (``InProcessReconcile``), when one is configured
+        and a backend writes the policies."""
         self.runner.start(instance_id)
+        if self.access_request_watchers and getattr(
+            self.policy_ops.writer, "wired", True
+        ):
+            self.access_watchers.start()
+        interval = self.sandbox_policy_reconcile_interval()
+        if reconcile and interval:
+            from naas_abi_core.services.agent_session.AgentSessionJobs import (
+                InProcessReconcile,
+            )
+
+            if self.in_process_reconcile is None:
+                self.in_process_reconcile = InProcessReconcile(self, interval)
+            self.in_process_reconcile.start()
 
     def stop_runner(self) -> None:
-        """Before the lease goes: end running turns with ``interrupted``."""
+        """Before the lease goes: end running turns with ``interrupted``.
+        First the watchers: the stop signal, then one wait for all of them
+        (``stop_seconds``, 5 s) while the loop still runs; then the runner.
+        So the turns are interrupted up to ``stop_seconds`` later. A watcher
+        still in an event write after the wait (it can wait
+        ``2 * ACCESS_NOTE_SECONDS``) ends it on its own: the runner's stop
+        does not wait for it."""
+        if self.in_process_reconcile is not None:
+            self.in_process_reconcile.stop()
+        self.access_watchers.signal()
+        if not self.access_watchers.join():
+            logger.warning(
+                "agent_session: a draft watcher did not end in time; it ends "
+                "after its current read"
+            )
         self.runner.stop()
 
     # -- enrolled machines: the transport to their nodes -------------------------
@@ -633,6 +869,33 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
             self.services.events.emit(event)
+
+    def _engine_secret(self, name: str) -> str | None:
+        with as_service_account("engine"):
+            value = self.services.secret.get(name)
+        return value if isinstance(value, str) else None
+
+    def _activity_log(self) -> Any | None:
+        if self.services_wired and self.services.activity_log_available():
+            return self.services.activity_log
+        return None
+
+    def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
+        """One entry of the activity log, by the call's actor (fail-open)."""
+        if not (self.services_wired and self.services.activity_log_available()):
+            return
+        from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
+
+        try:
+            self.services.activity_log.record(
+                ActivityEvent(
+                    actor_id=self._principal(),
+                    event_type=event_type,
+                    attributes=attributes,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - the log is fail-open
+            logger.warning(f"agent_session: {event_type} not recorded ({exc})")
 
     def _check(self, action: str, session_id: str) -> Session:
         try:
@@ -963,19 +1226,104 @@ class AgentSessionService(ServiceBase, AgentSessions):
                     transport.release(machine, session_id)
 
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str:
-        """Start a turn; its id at once. On ``stopped``, the agent resumes first."""
+        """Start a turn; its id at once. On ``stopped``, the agent resumes first.
+        ``content``: text blocks, and links to the session's own files
+        (``add_file``)."""
         session, principal = self._act("Prompt", session_id)
         self._require_use(session.container)
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        blocks = prompt_content(
+            content,
+            folder=self._paste_folder(session) if _has_links(content) else None,
+            max_files=self.max_prompt_files,
+            max_bytes=self.max_file_bytes,
+        )
         direct_on = self._machine_ready(session)
-        turn_id = self.runner.prompt(session, text_content(content))
+        turn_id = self.runner.prompt(session, blocks)
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         self._emit(
             AgentSessionPrompted(user=principal, session_id=session_id, turn_id=turn_id)
         )
         return turn_id
+
+    # -- a person's files -------------------------------------------------------------
+
+    def _paste_folder(self, session: Session) -> str | None:
+        """The session's paste folder, for the links of a prompt. A session
+        whose transport cannot name one has no file to link to."""
+        try:
+            return self.transport.paste_folder(self.runner.file_target(session))
+        except ValueError:
+            raise InvalidContentError(
+                "This session has no folder for files: a prompt cannot link to one"
+            ) from None
+
+    @property
+    def max_file_bytes(self) -> int:
+        """The size of one file, at most (``max_file_bytes``)."""
+        return self.runner.settings.max_file_bytes
+
+    @property
+    def max_prompt_files(self) -> int:
+        """The links of one prompt, at most (``max_prompt_files``)."""
+        return self.runner.settings.max_prompt_files
+
+    def _check_add_file(self, session_id: str, size: int | None) -> tuple[Session, str]:
+        session, principal = self._act("AddFile", session_id)
+        self._require_use(session.container)
+        if session.state in FINAL_STATES:
+            raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        if session.machine_id:
+            raise InvalidContentError(
+                "A session on an enrolled machine takes no file yet"
+            )
+        if size is not None and size < 0:
+            raise InvalidContentError("A file's size is 0 or more bytes")
+        if size is not None and size > self.max_file_bytes:
+            raise FileTooBigError(
+                f"A file has at most {self.max_file_bytes} bytes in this session"
+            )
+        return session, principal
+
+    def authorize_add_file(self, session_id: str, size: int | None) -> None:
+        """Refuse as ``add_file`` does, before any byte is read: the session
+        (404, ``AddFile``, the owner only), its state, its machine, and the
+        declared ``size``. The NATS primary asks it at an upload's open."""
+        self._check_add_file(session_id, size)
+
+    def add_file(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        content_type: str | None,
+        data: bytes | Iterable[bytes],
+        size: int | None = None,
+    ) -> dict[str, Any]:
+        """Write a person's file into the session's sandbox, in its paste
+        folder, with a clean name (``paste_files.clean_name``); the ACP
+        ``resource_link`` block of it, for a next prompt. Every state but
+        ``closed`` and ``failed`` (on ``stopped``, the sandbox is made ready;
+        no agent starts). Over ``max_file_bytes``: ``FILE_TOO_BIG``; a write
+        that fails: ``FILE_WRITE_FAILED``; no runner here: ``UNAVAILABLE``.
+        Audited by name and size, never content."""
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            if size is None:
+                size = len(data)
+            chunks: Iterable[bytes] = [bytes(data)]
+        else:
+            chunks = data
+        session, principal = self._check_add_file(session_id, size)
+        clean = clean_name(name, content_type, self.clock.now())
+        path, written = self.runner.put_file(session, clean, chunks)
+        self._emit(
+            AgentSessionFileAdded(
+                user=principal, session_id=session_id, file_name=clean, size=written
+            )
+        )
+        return resource_link(path, clean, content_type_ok(content_type), written)
 
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None:
         """Answer an open permission (an option id) or question (accept with
@@ -1022,9 +1370,50 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if session.state in FINAL_STATES:
             return session
         closed = self.runner.close(session, principal)
+        self._close_access_requests(session_id)
         self._release_on_machine(closed)
         self._emit(AgentSessionClosed(user=principal, session_id=session_id))
         return closed
+
+    # -- terminal takeover ------------------------------------------------------------
+
+    def take_over(self, session_id: str, *, cancel_turn: bool = False) -> Session:
+        """The owner takes the agent over in its own TUI, on a PTY in the same
+        sandbox and on the same ACP session (state ``taken_over``). During a
+        turn only with ``cancel_turn`` (else ``TURN_RUNNING``). A profile with
+        no ``terminal``, an agent that cannot load its session, or a session
+        on a machine: ``TAKEOVER_UNSUPPORTED``."""
+        session, principal = self._act("TakeOver", session_id)
+        self._require_use(session.container)
+        return self.runner.take_over(session, principal, cancel_turn=cancel_turn)
+
+    def give_back(self, session_id: str) -> Session:
+        """End the TUI and start the agent again with ``session/load``; the
+        TUI's turns become events (``source: terminal``). Not taken over:
+        ``NOT_TAKEN_OVER``."""
+        session, principal = self._act("TakeOver", session_id)
+        return self.runner.give_back(session, principal)
+
+    def attach_terminal(
+        self, session_id: str, *, cols: int, rows: int
+    ) -> TerminalStream:
+        """A terminal stream of the session's TUI for one browser tab (in
+        process; over NATS, the same through the primary). Its ``give_back``
+        is the caller's ``give_back``, checked again. Never call a stream's
+        methods from the runner's own loop."""
+        size = TerminalSize(cols, rows)
+        session, _principal = self._act("TakeOver", session_id)
+        # Each line in the TUI is a model turn: the caller's use is checked.
+        self._require_use(session.container)
+        tab = self.runner.attach_terminal(session.id, size)
+        context = current_call_context()
+
+        def give_back() -> None:
+            with use_call_context(context):
+                self.give_back(session_id)
+
+        tab.on_give_back = give_back
+        return tab
 
     def list(
         self,
@@ -1179,6 +1568,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
         each with ``usable`` (``UseProfile``) and ``model_offered``."""
         return self.profile_ops.list(workspace_id)
 
+    def direct_mode(self, *, workspace_id: str) -> bool:
+        """Whether the organisation of the workspace of the call's container
+        allows direct mode on enrolled machines (``DirectModeSwitch``). The
+        caller may use agent sessions there (as a start: ``UseFeature``); the
+        subject is ``ListMachines``'s, which every user holds."""
+        workspace, container = self.profile_ops.scope(workspace_id)
+        self._require_use(container)
+        return self.direct_switch.allows_direct(
+            workspace_id=workspace or "", container=container
+        )
+
     def get_profile(
         self, profile_id: str, *, workspace_id: str, stored: bool = False
     ) -> ProfileView:
@@ -1211,3 +1611,88 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """Delete a workspace profile (``DeleteProfile``). Its sessions keep
         their copies."""
         self.profile_ops.delete(profile_id, workspace_id, version)
+
+    # -- sandbox policies -------------------------------------------------------------
+
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        """The sandbox policy of the call's container (``GetSandboxPolicy``):
+        an organisation's (the floor), a workspace's or a project's. Version 0
+        with the defaults when none is stored."""
+        return self.policy_ops.get(container)
+
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        """Replace the sandbox policy of the call's container
+        (``UpdateSandboxPolicy``) at ``if_version`` (the version read), then
+        write the composed policy of each of its live sandboxes."""
+        return self.policy_ops.update(document, container, if_version)
+
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        """What the sandboxes of the call's container get, with the entries
+        left out and why (``GetSandboxPolicy``)."""
+        return self.policy_ops.effective(container)
+
+    # -- access requests --------------------------------------------------------------
+
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = SCOPE_SANDBOX,
+    ) -> AccessRequest:
+        """Approve or reject one access request of a session
+        (``ApproveAccess`` on the session's container; its owner rejects with
+        ``Answer``). ``scope``: ``sandbox`` (a grant of this sandbox),
+        ``workspace`` or ``project`` (that level's ``allowed`` list; needs
+        ``UpdateSandboxPolicy`` there too). Not pending: 409."""
+        self.runner._require_loop()  # UNAVAILABLE: the events need the runner
+        return self.access_ops.answer(session_id, request_id, approve, scope)
+
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        """The access requests of the sandboxes of the call's container,
+        newest first (``ApproveAccess``)."""
+        return self.access_ops.list(container, state, cursor, limit)
+
+    def _close_access_requests(self, session_id: str) -> None:
+        try:
+            with as_service_account("engine"):
+                self.access_ops.close_session(session_id)
+        except Exception as exc:  # noqa: BLE001 - the scan closes them later
+            logger.warning(
+                f"agent_session {session_id}: access requests not closed "
+                f"({type(exc).__name__})"
+            )
+
+    def sandbox_policy_reconcile_interval(self) -> int | None:
+        """The interval of the reconcile job, or None for no job: none is
+        configured, or no backend writes the policies (the writer's
+        ``wired`` is False once the engine wired it)."""
+        if not self.sandbox_policy_reconcile_seconds:
+            return None
+        if not getattr(self.policy_ops.writer, "wired", True):
+            return None
+        return self.sandbox_policy_reconcile_seconds
+
+    def reconcile_sandbox_policies(self) -> dict[str, int]:
+        """Write the composed policy of each live sandbox whose policy hash is
+        not the composed one (the reconcile job in NATS mode, the runner's
+        thread without NATS; on the engine that owns the service)."""
+        return self.policy_ops.reconcile()

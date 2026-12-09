@@ -3,7 +3,11 @@
 import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
 import { accountSettingsNavFor } from '@/app/account/lib/nav';
-import { orgSettingsNavForRole, type OrgSettingsNavItem } from '@/app/organizations/[orgId]/settings/lib/nav';
+import {
+  isOrgAdminRole,
+  orgSettingsNavForRole,
+  type OrgSettingsNavItem,
+} from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
 import { organizationContainer, workspaceContainer } from '@/components/access/access-scope';
 import {
@@ -23,6 +27,7 @@ import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
 import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { useMachinesOffered } from '@/hooks/use-machines-offered';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
+import { useSandboxPolicyOffered } from '@/hooks/use-sandbox-policy-offered';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
 import { useWorkspaceResourcesStore } from '@/hooks/use-workspace-resources';
 import { useWorkspaceSettingsAccess } from '@/hooks/use-workspace-settings-access';
@@ -95,6 +100,11 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
   const orgAnalyticsScope = askOrgIam && activeId ? { kind: 'organization' as const, orgId: activeId } : null;
   const orgAnalyticsEntry = useAnalyticsAccess(orgAnalyticsScope);
   const orgAnalytics = orgAnalyticsEntry.access?.can_read === true;
+  // Access › Sandbox policy, for its owners and admins when it offers agent sessions.
+  const sandboxPolicyOffered = useSandboxPolicyOffered(
+    activeId,
+    pagesReady && !organization && isOrgAdminRole(listed?.role)
+  );
   const orgAnalyticsKnown = !!orgAnalyticsScope && orgAnalyticsEntry.status !== 'checking';
 
   const levels = useMemo(() => {
@@ -124,6 +134,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
             readsAnalytics: orgAnalytics,
             accessKnown: askOrgIam && !orgIamLoading,
             analyticsKnown: orgAnalyticsKnown,
+            offered: { agent_session: sandboxPolicyOffered },
           })
         : []);
     return settingsLevels({
@@ -155,6 +166,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
     orgIamLoading,
     orgAnalytics,
     orgAnalyticsKnown,
+    sandboxPolicyOffered,
     activeId,
     workspaceOrgId,
     orgs,

@@ -105,6 +105,9 @@ def launch_profile_to_data(profile: Profile) -> dict[str, Any]:
         ],
         "builtin": profile.builtin,
         "version": profile.version,
+        # The program's TUI command, for a takeover (no secret: checked at load).
+        "terminal": list(profile.terminal),
+        "terminal_env": dict(profile.terminal_env),
     }
 
 
@@ -132,4 +135,9 @@ def launch_profile_from_data(data: dict[str, Any] | None) -> Profile | None:
         ),
         builtin=bool(data.get("builtin", True)),
         version=int(data.get("version") or 0),
+        # Absent in a copy stored before takeovers: no takeover.
+        terminal=tuple(str(arg) for arg in data.get("terminal") or ()),
+        terminal_env={
+            str(k): str(v) for k, v in (data.get("terminal_env") or {}).items()
+        },
     )

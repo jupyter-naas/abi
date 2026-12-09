@@ -87,18 +87,17 @@
       "id": "adapters/coding_environment",
       "label": "Coding Environment Adapters",
       "layer": "adapters",
-      "files": 7,
-      "lines": 1545,
-      "classes": 8,
-      "functions": 109,
-      "tests": 5,
-      "symbols": 140,
+      "files": 6,
+      "lines": 1384,
+      "classes": 5,
+      "functions": 100,
+      "tests": 4,
+      "symbols": 123,
       "sourcePaths": [
         "naas_abi_core/services/coding_environment/adapters/secondary/CodeServerComposeAdapter.py",
         "naas_abi_core/services/coding_environment/adapters/secondary/CoderAdapter.py",
         "naas_abi_core/services/coding_environment/adapters/secondary/InMemoryAdapter.py",
         "naas_abi_core/services/coding_environment/adapters/secondary/LocalDirectoryAdapter.py",
-        "naas_abi_core/services/coding_environment/adapters/secondary/OpencodeHarnessClient.py",
         "naas_abi_core/services/coding_environment/adapters/secondary/__init__.py",
         "naas_abi_core/services/coding_environment/adapters/secondary/abi_sidecar.py"
       ]
@@ -229,20 +228,6 @@
       "symbols": 11,
       "sourcePaths": [
         "naas_abi/agents/AbiAgent.py"
-      ]
-    },
-    {
-      "id": "abi/agents/CodingAgent",
-      "label": "CodingAgent",
-      "layer": "applications",
-      "files": 1,
-      "lines": 48,
-      "classes": 1,
-      "functions": 1,
-      "tests": 0,
-      "symbols": 3,
-      "sourcePaths": [
-        "naas_abi/agents/CodingAgent.py"
       ]
     },
     {
@@ -1124,18 +1109,16 @@
       "id": "services/agent",
       "label": "Agent",
       "layer": "runtime",
-      "files": 24,
-      "lines": 7149,
-      "classes": 47,
-      "functions": 240,
-      "tests": 16,
-      "symbols": 395,
+      "files": 22,
+      "lines": 6078,
+      "classes": 37,
+      "functions": 180,
+      "tests": 13,
+      "symbols": 325,
       "sourcePaths": [
         "naas_abi_core/services/agent/Agent.py",
         "naas_abi_core/services/agent/CoordinatorAgent.py",
         "naas_abi_core/services/agent/IntentAgent.py",
-        "naas_abi_core/services/agent/OpencodeAgent.py",
-        "naas_abi_core/services/agent/OpencodeSessionService.py",
         "naas_abi_core/services/agent/SqliteCheckpointSaver.py",
         "naas_abi_core/services/agent/beta/IntentMapper.py",
         "naas_abi_core/services/agent/beta/LocalModel.py",
@@ -1292,19 +1275,14 @@
       "id": "core/models",
       "label": "Models",
       "layer": "runtime",
-      "files": 6,
-      "lines": 537,
-      "classes": 11,
+      "files": 1,
+      "lines": 439,
+      "classes": 7,
       "functions": 3,
       "tests": 0,
-      "symbols": 24,
+      "symbols": 15,
       "sourcePaths": [
-        "naas_abi_core/models/Model.py",
-        "naas_abi_core/models/opencode/Base.py",
-        "naas_abi_core/models/opencode/OpencodeFileEvent.py",
-        "naas_abi_core/models/opencode/OpencodeMessage.py",
-        "naas_abi_core/models/opencode/OpencodeSession.py",
-        "naas_abi_core/models/opencode/__init__.py"
+        "naas_abi_core/models/Model.py"
       ]
     },
     {
@@ -1493,18 +1471,6 @@
       }
     },
     {
-      "source": "abi/agents/CodingAgent",
-      "target": "services/agent",
-      "count": 8,
-      "relations": {
-        "imports_from": 2,
-        "inherits": 1,
-        "references": 1,
-        "imports": 3,
-        "calls": 1
-      }
-    },
-    {
       "source": "abi/agents/OntologyEngineerAgent",
       "target": "abi/module/module",
       "count": 1,
@@ -1638,16 +1604,6 @@
     },
     {
       "source": "abi/tools",
-      "target": "adapters/coding_environment",
-      "count": 3,
-      "relations": {
-        "imports_from": 1,
-        "imports": 1,
-        "calls": 1
-      }
-    },
-    {
-      "source": "abi/tools",
       "target": "core/engine",
       "count": 2,
       "relations": {
@@ -1724,11 +1680,11 @@
     {
       "source": "abi/apps/nexus",
       "target": "adapters/coding_environment",
-      "count": 8,
+      "count": 6,
       "relations": {
         "imports_from": 2,
-        "imports": 3,
-        "calls": 3
+        "imports": 2,
+        "calls": 2
       }
     },
     {
@@ -2266,15 +2222,6 @@
         "imports_from": 2,
         "references": 1,
         "imports": 2
-      }
-    },
-    {
-      "source": "adapters/coding_environment",
-      "target": "services/agent",
-      "count": 2,
-      "relations": {
-        "imports": 1,
-        "calls": 1
       }
     },
     {
@@ -2913,32 +2860,31 @@
     {
       "source": "services/agent",
       "target": "core/engine",
-      "count": 9,
+      "count": 7,
       "relations": {
         "imports_from": 2,
-        "imports": 3,
-        "calls": 4
+        "imports": 2,
+        "calls": 3
       }
     },
     {
       "source": "services/agent",
       "target": "core/models",
-      "count": 22,
+      "count": 9,
       "relations": {
-        "imports_from": 6,
-        "references": 7,
-        "calls": 3,
-        "imports": 6
+        "imports_from": 3,
+        "references": 3,
+        "imports": 3
       }
     },
     {
       "source": "services/agent",
       "target": "core/utils",
-      "count": 11,
+      "count": 6,
       "relations": {
-        "imports_from": 7,
-        "inherits": 2,
-        "imports": 2
+        "imports_from": 4,
+        "inherits": 1,
+        "imports": 1
       }
     },
     {
@@ -3393,8 +3339,8 @@
     }
   ],
   "extraction": {
-    "nodes": 8897,
-    "edges": 25761,
+    "nodes": 8783,
+    "edges": 25443,
     "skippedFiles": []
   }
 }

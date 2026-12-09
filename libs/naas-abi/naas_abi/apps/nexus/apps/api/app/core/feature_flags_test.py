@@ -91,5 +91,6 @@ class TestEngineConfiguration:
         assert "work" in KNOWN_FEATURE_KEYS
         assert "work" not in EngineFeatureFlags().enabled_features
         assert not feature_enabled(FeatureFlagsConfig(), "work")
-        # Workspace Tasks stays until it retires.
-        assert "tasks" in EngineFeatureFlags().enabled_features
+        # Workspace Tasks was removed: its key is gone.
+        assert "tasks" not in KNOWN_FEATURE_KEYS
+        assert "tasks" not in EngineFeatureFlags().enabled_features

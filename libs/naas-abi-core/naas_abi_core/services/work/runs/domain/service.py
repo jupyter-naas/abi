@@ -106,8 +106,9 @@ from naas_abi_core.services.work.runs.domain.models import (
 )
 from naas_abi_core.services.work.runs.domain.moves import Stay, lower_first
 from naas_abi_core.services.work.runs.domain.providers import (
-    PROVIDERS,
     AgentPreset,
+    provider_of,
+    same_agent,
 )
 from naas_abi_core.services.work.runs.domain.recipes import with_choice
 from naas_abi_core.services.work.runs.ports import (
@@ -198,12 +199,14 @@ class RunService:
         landings: LandingRepository | None = None,
         pulls: PullRequestRepository | None = None,
         secrets: SecretSource | None = None,
+        profiles: Mapping[str, str] | None = None,
     ) -> None:
         """Each task follows its own workflow: its columns' agents start, stop and resume as it moves. A session
         leaving its column is stopped once its agent's turn ends, `stop_wait` seconds at most. `recipes` say what each
         agent runs on each project (its own recipe without them). `landings` say why each task's landing failed: its
         landing agent works on that (none start without them). `secrets` are what the project's agents may use, named
-        in their briefs: every agent's but the landing agent's."""
+        in their briefs: every agent's but the landing agent's. `profiles`: the engine's map from agent providers to
+        `agent_session` profiles, which tells the provider of a recipe's profile (`claude-code` is Claude's)."""
         self._tasks = tasks
         self._projects = projects
         self._sessions = sessions
@@ -214,6 +217,7 @@ class RunService:
         self._poll = poll
         self._wake_wait = wake_wait
         self._recipes = recipes
+        self._profiles: Mapping[str, str] = dict(profiles or {})
         self._landings = landings
         self._pulls = pulls
         self._secrets = secrets
@@ -1340,7 +1344,7 @@ class RunService:
         """Why an ended session can't be resumed right now, or None."""
         if run.status is RunStatus.FAILED:
             return "This session failed to start."
-        provider = PROVIDERS.get(run.preset.provider)
+        provider = provider_of(run.preset.provider, self._profiles)
         if provider is None:
             return f"The work service can't resume {run.preset.provider} agents."
         if not provider.resumes:
@@ -2009,7 +2013,7 @@ class RunService:
         )
         if (
             latest is not None
-            and latest.preset == recipe.preset
+            and same_agent(latest.preset, recipe.preset, self._profiles)
             and (agent.helps or _reads_the_latest_build(latest, sessions, task))
         ):
             try:

@@ -107,8 +107,12 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   has not. Its one caller is `coding_environment`'s `grant_secret`, which gives
   the value to one sandbox as a credential that the sandbox's processes never
   read. No NATS subject sends the value to a remote caller; `use` reads the
-  local adapters (a NATS secret adapter's owner checks `Get`). Tests:
-  `Secret_use_test.py`.
+  local adapters (a NATS secret adapter's owner checks `Get`). In NATS mode the
+  engine's dependency container reads secrets through a NATS client of the
+  engine's own endpoint, but its `use` asks the engine's own service
+  (`Secret(routes, use_in=owner)`, `EngineNATSDependencies.build`): `Use` is
+  checked in process, and the person never needs `Get`. Tests:
+  `Secret_use_test.py`, `agent_session/tests/agent_session_nats_wiring_test.py`.
 
 * **Keys are validated before the check.** IAM percent-encodes an id, so any
   string matches a prefix pattern whatever follows the prefix; a store that

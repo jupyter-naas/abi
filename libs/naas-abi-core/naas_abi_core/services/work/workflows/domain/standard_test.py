@@ -312,3 +312,23 @@ def test_copies_of_standard_keep_its_incoming_column_and_subtask_copies_have_non
         "Standard, no Security agent": True,
         "Standard subtasks, no Security agent": False,
     }
+
+
+def test_the_seed_s_recipes_name_the_profile_it_is_given():
+    """The engine's profile for Claude Code (`SeedData.agent`); a saved recipe keeps its own."""
+    workflows, _ = seed_plan(
+        SeedData({"review": REVIEW}, agent="claude-code"), first_id=1
+    )
+
+    for workflow in workflows:
+        for column in workflow.columns:
+            for agent in column.agents:
+                expected = REVIEW if column.id == "review" else None
+                assert (
+                    agent.recipe == expected or agent.recipe.provider == "claude-code"
+                )
+    security = workflows[0].column("security")
+    assert security is not None
+    assert security.agents[0].recipe == Recipe(
+        "claude-code", None, "high", "Use the security-review skill."
+    )

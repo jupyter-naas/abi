@@ -7,6 +7,9 @@ the other. The messages are ``naas_abi_proto/agent_session/v1/agent_session.prot
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ERRORS_BY_CODE,
     SessionNotFoundError,
@@ -25,9 +28,11 @@ from naas_abi_core.services.iam.guard import raise_authorization_error
 SERVICE_NAME = "agent_session"
 SERVICE_VERSION = "1.0.0"
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
-# Follow: a transfer/v1 stream, operation ``follow`` (``FOLLOW``).
+# Follow: a transfer/v1 stream, operation ``follow`` (``FOLLOW``). Add a file:
+# an upload on the same subject, operation ``add_file`` (``ADD_FILE``).
 TRANSFER_PREFIX = f"{SUBJECT_PREFIX}.transfer"
 FOLLOW = "follow"
+ADD_FILE = "add_file"
 
 # The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``.
 OPERATIONS = (
@@ -54,6 +59,19 @@ OPERATIONS = (
     "create_profile",
     "update_profile",
     "delete_profile",
+    # Direct mode on enrolled machines (the organisation's switch).
+    "direct_mode",
+    # Terminal takeover.
+    "take_over",
+    "give_back",
+    "attach_terminal",
+    # Sandbox policies.
+    "get_sandbox_policy",
+    "update_sandbox_policy",
+    "effective_sandbox_policy",
+    # Access requests.
+    "answer_access",
+    "list_access_requests",
     # Own logins: never a token (adding one and replacing its token are in
     # process only).
     "list_logins",
@@ -66,6 +84,36 @@ OPERATIONS = (
 
 # The header that carries the caller's engine token (``engine.nats_auth``).
 AUTH_HEADER = "Nats-Auth-Token"
+
+# A terminal tab's control messages: one JSON object in a text frame
+# (``agent_session.proto``, "Terminal takeover").
+TERMINAL_RESIZE = "resize"
+TERMINAL_TAKE_KEYBOARD = "take_keyboard"
+TERMINAL_GIVE_BACK = "give_back"
+TERMINAL_STATUS = "status"
+TERMINAL_ENDED = "ended"
+# The most a control message may hold: they are small.
+TERMINAL_CONTROL_BYTES = 4096
+
+
+def terminal_control(kind: str, **fields: Any) -> bytes:
+    """One control message of a terminal tab, as a text frame's data."""
+    return json.dumps({"type": kind, **fields}, separators=(",", ":")).encode()
+
+
+def read_terminal_control(data: bytes) -> dict[str, Any] | None:
+    """A text frame's control message; None when it is not one (too large,
+    not a JSON object, no ``type``)."""
+    if len(data) > TERMINAL_CONTROL_BYTES:
+        return None
+    try:
+        value = json.loads(data)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("type"), str):
+        return None
+    return value
+
 
 # Refusals a caller can try again later: no runner here, or no room for an agent.
 RETRYABLE = frozenset({"CAPACITY", "UNAVAILABLE"})
