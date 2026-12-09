@@ -70,6 +70,8 @@ export function EventGraphCanvas({
   onFiltersChange,
   onSearchChange,
   onPickProcess,
+  toolbar = true,
+  slicer = 'bottom',
 }: {
   model: EventGraphModel;
   params: GraphParams;
@@ -81,6 +83,10 @@ export function EventGraphCanvas({
   onFiltersChange: (next: GraphFilters) => void;
   onSearchChange: (value: string) => void;
   onPickProcess: (uri: string) => void;
+  /** Its own search and filters (processes, classes): off where a database bar filters the events. */
+  toolbar?: boolean;
+  /** Where the time range sits: on top where there is no toolbar of its own. */
+  slicer?: 'top' | 'bottom';
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -423,15 +429,17 @@ export function EventGraphCanvas({
     <div ref={containerRef} className="relative h-full w-full overflow-hidden">
       <canvas ref={canvasRef} className="block h-full w-full cursor-grab active:cursor-grabbing" />
 
-      <EventGraphToolbar
-        model={model}
-        filters={filters}
-        onFiltersChange={onFiltersChange}
-        searchValue={searchValue}
-        onSearchChange={onSearchChange}
-        onPickProcess={onPickProcess}
-        layout={String(params.toolbarLayout)}
-      />
+      {toolbar && (
+        <EventGraphToolbar
+          model={model}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+          searchValue={searchValue}
+          onSearchChange={onSearchChange}
+          onPickProcess={onPickProcess}
+          layout={String(params.toolbarLayout)}
+        />
+      )}
 
       {params.legend && (
         <div className="pointer-events-none absolute right-3 bottom-24 flex flex-col gap-1 rounded-lg border bg-background/90 p-2 text-[10px]">
@@ -495,10 +503,11 @@ export function EventGraphCanvas({
         start={filters.dateStart}
         end={filters.dateEnd}
         onChange={(dateStart, dateEnd) => onFiltersChange({ ...filters, dateStart, dateEnd })}
+        placement={slicer}
       />
 
       {selectedNode && (
-        <aside className="absolute right-3 top-3 max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm">
+        <aside className={`absolute right-3 ${slicer === 'top' ? 'top-16' : 'top-3'} max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm`}>
           <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Inspect</p>
           <p className="mt-1 flex items-center gap-1.5 font-medium">
             <span
