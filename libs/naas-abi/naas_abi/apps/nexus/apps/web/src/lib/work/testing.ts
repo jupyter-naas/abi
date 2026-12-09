@@ -1,7 +1,8 @@
-/** Fixtures for the Work tests: a task, a workflow like Standard, runs, notes. */
+/** Fixtures for the Work tests: a task, a workflow like Standard, runs, notes, a schedule. */
 import type {
   Note,
   Run,
+  Schedule,
   Task,
   TaskDetail,
   TaskEvent,
@@ -144,4 +145,41 @@ export function fakeEvent(id: string, extra: Partial<TaskEvent> = {}): TaskEvent
 
 export function fakeDetail(task: Task, extra: Partial<Omit<TaskDetail, 'task'>> = {}): TaskDetail {
   return { task, notes: [], files: [], links: [], history: [], runs: [], ...extra };
+}
+
+/** The schedule actions of a Workspace Admin. */
+export const ADMIN_SCHEDULE = ['GetSchedule', 'UpdateSchedule', 'DeleteSchedule'];
+
+export function fakeSchedule(id: number, extra: Partial<Schedule> = {}): Schedule {
+  return {
+    id,
+    project_id: 1,
+    workspace_id: 'ws',
+    title: `Schedule ${id}`,
+    cron: '0 9 * * 1-5',
+    timezone: 'UTC',
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+    description: '',
+    workflow_id: null,
+    stage: null,
+    links: [],
+    target: null,
+    lands: true,
+    new_branch: false,
+    new_from: null,
+    choice: null,
+    paused: false,
+    paused_reason: null,
+    owner_id: 'principal-ada',
+    owner_name: 'Ada',
+    owner_is_you: false,
+    next_run: '2026-12-08T09:00:00Z',
+    last_run: null,
+    latest_task: null,
+    files: [],
+    version: 1,
+    allowed: ['GetSchedule'],
+    ...extra,
+  };
 }

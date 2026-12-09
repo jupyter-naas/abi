@@ -102,6 +102,8 @@ export const TASK_COLLECTIONS: ReadonlySet<string> = new Set([
 ]);
 export const PROJECTS_COLLECTION = 'projects';
 export const WORKFLOW_COLLECTIONS: ReadonlySet<string> = new Set(['workflows', 'workspace_workflows']);
+/** A schedule's document: its id is `<project>:<schedule>`. */
+export const SCHEDULES_COLLECTION = 'schedules';
 
 /** What a change asks the page to read again. */
 export interface ChangeReads {
@@ -113,17 +115,27 @@ export interface ChangeReads {
   project: number | null;
   /** The tasks it names, each with its newest version heard (null: deleted, or not given). */
   tasks: Map<number, { version: number | null; deleted: boolean }>;
+  /** The schedules it names, each with its newest version heard, or deleted. */
+  schedules: Map<number, { version: number | null; deleted: boolean }>;
 }
 
 /** What `change` names: the reads that bring the board up to date. */
 export function readsOf(change: BoardChange): ChangeReads {
-  const reads: ChangeReads = { projects: false, workflows: false, project: null, tasks: new Map() };
+  const reads: ChangeReads = { projects: false, workflows: false, project: null, tasks: new Map(), schedules: new Map() };
   if (change.all && change.project !== null) reads.project = change.project;
   for (const document of change.documents) {
     if (document.collection === PROJECTS_COLLECTION) {
       reads.projects = true;
     } else if (WORKFLOW_COLLECTIONS.has(document.collection)) {
       reads.workflows = true;
+    } else if (document.collection === SCHEDULES_COLLECTION) {
+      const id = document.id.split(':').pop() ?? '';
+      if (!/^[1-9][0-9]{0,18}$/.test(id)) continue;
+      const kept = reads.schedules.get(Number(id));
+      reads.schedules.set(Number(id), {
+        version: typeof document.version === 'number' ? document.version : (kept?.version ?? null),
+        deleted: document.deleted === true || (kept?.deleted ?? false),
+      });
     } else if (TASK_COLLECTIONS.has(document.collection) && change.project !== null) {
       const [head, ...tail] = document.id.split(':');
       // A run with its own id names no task.

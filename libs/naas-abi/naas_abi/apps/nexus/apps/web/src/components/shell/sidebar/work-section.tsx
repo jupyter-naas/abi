@@ -2,13 +2,13 @@
 
 /**
  * The Work panel: "New task" for those who may make one, the views (`WORK_VIEWS`: Board,
- * List, Projects, Workflows), then the workspace's projects. A project's row opens the board
+ * List, Projects, Workflows, Schedules), then the workspace's projects. A project's row opens the board
  * of that project (in the view open, else the Board). On a phone, it is the Work list
  * (`workspace-layout.tsx`).
  */
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Columns3, Folder, List, Plus, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react';
+import { CalendarClock, Columns3, Folder, List, Plus, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
@@ -23,6 +23,7 @@ const ICONS: Record<WorkView['icon'], LucideIcon> = {
   list: List,
   folder: Folder,
   workflow: WorkflowIcon,
+  schedule: CalendarClock,
 };
 
 export function WorkSection() {

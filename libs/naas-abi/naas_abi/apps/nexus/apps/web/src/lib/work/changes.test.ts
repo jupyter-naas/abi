@@ -135,6 +135,19 @@ describe('readsOf', () => {
     expect(of([{ collection: 'task_cards', id: '7' }], null).tasks.size).toBe(0);
   });
 
+  it('names the schedules by the id after the project, with their version or deletion', () => {
+    const reads = of([
+      { collection: 'schedules', id: '4:12', version: 3 },
+      { collection: 'schedules', id: '4:15', deleted: true },
+      { collection: 'schedules', id: '4:x' },
+    ]);
+    expect([...reads.schedules]).toEqual([
+      [12, { version: 3, deleted: false }],
+      [15, { version: null, deleted: true }],
+    ]);
+    expect(reads.tasks.size).toBe(0);
+  });
+
   it('asks for the projects, the workflows, or the whole project', () => {
     expect(of([{ collection: 'projects', id: '4' }], null).projects).toBe(true);
     expect(of([{ collection: 'workspace_workflows', id: 'ws' }], null).workflows).toBe(true);
