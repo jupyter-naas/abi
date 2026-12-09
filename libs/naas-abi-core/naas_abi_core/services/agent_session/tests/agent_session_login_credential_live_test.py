@@ -33,6 +33,9 @@ import subprocess
 import tarfile
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -125,8 +128,10 @@ def _wait_state(service: Any, session_id: str, *states: str) -> Any:
         time.sleep(2)
 
 
-def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
-    from naas_abi_core.engine.call_context import use_call_context
+@contextmanager
+def _world(gateway: Any, clock: Any = None) -> Iterator[SimpleNamespace]:
+    """The service on the live gateway, with Alice and Bob; its runner stops
+    at the end."""
     from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
         CLAUDE_CODE,
         AgentProgramConfiguration,
@@ -163,11 +168,6 @@ def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
     from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
     from naas_abi_core.services.agent_session.AgentSessionService import (
         AgentSessionService,
-    )
-    from naas_abi_core.services.agent_session.LoginPorts import (
-        ACKNOWLEDGEMENT_VERSION,
-        CLAUDE_CODE_TOKEN,
-        LoginNotFoundError,
     )
     from naas_abi_core.services.agent_session.ProfilePorts import ProfileSpec
     from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
@@ -228,6 +228,7 @@ def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
     )
     service = AgentSessionService(
         store=SessionStoreInMemoryAdapter(),
+        clock=clock,
         transport=AgentTransportOpenShellAdapter(),
         publisher=LivePublisherInMemoryAdapter(),
         waits=WaitNotifierRecordingAdapter(),
@@ -264,8 +265,40 @@ def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
     as_bob = h.context(actor="api", on_behalf_of=people["bob"])
     as_engine = h.context(actor="engine", on_behalf_of=people["alice"])
     service.start_runner(f"{PREFIX}engine")
-    alices = None
     try:
+        yield SimpleNamespace(
+            service=service,
+            ce=ce,
+            token=token,
+            needle=needle,
+            as_alice=as_alice,
+            as_bob=as_bob,
+            as_engine=as_engine,
+        )
+    finally:
+        service.stop_runner()
+
+
+def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.agent_session.adapters.secondary import (
+        OpenShellSandboxAdapters_live_test as sandbox_live,
+    )
+    from naas_abi_core.services.agent_session.LoginPorts import (
+        ACKNOWLEDGEMENT_VERSION,
+        CLAUDE_CODE_TOKEN,
+        LoginNotFoundError,
+    )
+
+    alices = None
+    with _world(gateway) as world:
+        service, ce, token, needle = (
+            world.service,
+            world.ce,
+            world.token,
+            world.needle,
+        )
+        as_alice, as_bob, as_engine = world.as_alice, world.as_bob, world.as_engine
         # Alice adds her login (checked with the vendor, sealed).
         with use_call_context(as_alice):
             login = service.logins.add_login(
@@ -405,5 +438,70 @@ def test_live_a_session_runs_on_its_owners_login_and_nobody_elses(gateway):
         assert not token_in_records
         with use_call_context(as_alice):
             service.logins.remove_login(login.id)
-    finally:
-        service.stop_runner()
+
+
+def test_live_the_reading_while_in_use_reads_the_sessions_login(gateway):
+    """The 5-minute reading of a login that a live agent runs on (the
+    runner's clock moved past it): the vendor's usage read for that login,
+    its check time written, and the agent still answers on it."""
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.agent_session.adapters.secondary import (
+        OpenShellSandboxAdapters_live_test as sandbox_live,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+        FakeClock,
+    )
+    from naas_abi_core.services.agent_session.LoginPorts import (
+        ACKNOWLEDGEMENT_VERSION,
+        CLAUDE_CODE_TOKEN,
+        USAGE_WATCH_SECONDS,
+    )
+
+    clock = FakeClock(datetime.now(UTC))
+    with _world(gateway, clock=clock) as world:
+        service = world.service
+        with use_call_context(world.as_alice):
+            login = service.logins.add_login(
+                CLAUDE_CODE_TOKEN,
+                "Live",
+                world.token,
+                acknowledged=ACKNOWLEDGEMENT_VERSION,
+            )
+            session = service.start(
+                workspace_id="ws-1", profile_id="claude-code", credential=login.id
+            )
+        stored = _wait_state(service, session.id, "idle", "failed")
+        _say(
+            f"the session: {stored.state.value}; on the login: {stored.credential == login.id}"
+        )
+        assert stored.state.value == "idle", sandbox_live._errors(service, session.id)
+        before = service.logins.store.get_login(login.id)
+        early = service.runner.check_usage()
+        clock.advance(USAGE_WATCH_SECONDS + 1)
+        read = service.runner.check_usage()
+        after = service.logins.store.get_login(login.id)
+        checked = after.usage_checked_at == clock.now()
+        moved = after.usage_checked_at != before.usage_checked_at
+        _say(
+            f"read before it is due: {len(early)}; read when due: {read == [login.id]}; "
+            f"check time written: {checked and moved}; state: {after.state.value}; "
+            f"usage available: {after.usage_available}; a reading: {after.reading is not None}"
+        )
+        assert early == [] and read == [login.id] and checked and moved
+        assert after.state.value == "ok"
+        assert service.runner.check_usage() == []  # not due again yet
+        with use_call_context(world.as_alice):
+            turn = service.prompt(session.id, "Reply with the single word: PONG")
+        end = sandbox_live._wait_turn(service, session.id, turn)
+        pong = "PONG" in sandbox_live._text(service, session.id).upper()
+        _say(f"turn ended {end.data.get('stop_reason')}; PONG: {pong}")
+        assert pong, sandbox_live._errors(service, session.id)
+        texts = repr([e.data for e in service.store.read_events(session.id)]) + repr(
+            service.store.get_session(session.id)
+        )
+        token_in_records = world.token in texts
+        _say(f"token in the events and the session: {token_in_records}")
+        assert not token_in_records
+        with use_call_context(world.as_alice):
+            service.close(session.id)
+            service.logins.remove_login(login.id)

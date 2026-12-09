@@ -25,6 +25,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionState,
     TerminalLease,
+    UsageWait,
 )
 from naas_abi_core.services.agent_session.LoginPorts import (
     Login,
@@ -103,6 +104,9 @@ def session_to_pb(session: Session) -> pb.AgentSession:
             message.lease.writer = lease.writer
         if lease.browser_at is not None:
             message.lease.browser_at.FromDatetime(lease.browser_at)
+    if session.usage_wait is not None:
+        # Only its time goes over the wire: what it sends then stays in the store.
+        message.usage_wait_until.FromDatetime(session.usage_wait.until)
     if session.agent is not None:
         message.agent.CopyFrom(
             pb.AgentInfo(
@@ -164,6 +168,9 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         branch=_optional(message, "branch"),
         lease=lease,
         credential=_optional(message, "credential"),
+        usage_wait=UsageWait(until=message.usage_wait_until.ToDatetime(tzinfo=UTC))
+        if message.HasField("usage_wait_until")
+        else None,
     )
 
 

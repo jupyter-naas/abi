@@ -6,7 +6,7 @@
  * machine (its node's credentials), have no choice. The start checks the choice
  * again; the session's `credential` says what it runs on (an id, never a value).
  */
-import { ORGANISATION, orderOf, stateLabel, type LoginList } from '@/lib/agent-logins';
+import { ORGANISATION, formatClock, formatIn, orderOf, stateLabel, type LoginList } from '@/lib/agent-logins';
 import type { AgentProfile } from './types';
 
 /** The value of "Runs on" for the person's order (nothing sent). */
@@ -50,4 +50,27 @@ export function credentialChoices(
 export function credentialToSend(value: string, choices: readonly CredentialChoice[]): string | undefined {
   if (value === BY_ORDER) return undefined;
   return choices.some((choice) => choice.value === value && !choice.disabled) ? value : undefined;
+}
+
+/**
+ * What the session page says of a session's credential: "Runs on Work" (one of the person's own
+ * logins, by its name when the page could read them), "Runs on the organisation key", or null
+ * before its agent first starts (and on an enrolled machine).
+ */
+export function runsOnText(credential: string | null | undefined, logins: LoginList | null): string | null {
+  if (!credential) return null;
+  if (credential === ORGANISATION) return 'Runs on the organisation key';
+  const login = logins?.logins.find((each) => each.id === credential);
+  return `Runs on ${login ? login.name : 'one of your logins'}`;
+}
+
+/**
+ * A session that waits for a usage limit: "Usage limit until Tue 15:05: it continues by itself
+ * in 2 h 5 min". Null when it does not wait. Once the time has come, the runner starts it again
+ * (within a minute).
+ */
+export function usageWaitText(until: string | null | undefined, now: number = Date.now()): string | null {
+  if (!until) return null;
+  if (Date.parse(until) <= now) return `Usage limit until ${formatClock(until)}: it continues now`;
+  return `Usage limit until ${formatClock(until)}: it continues by itself ${formatIn(until, now)}`;
 }

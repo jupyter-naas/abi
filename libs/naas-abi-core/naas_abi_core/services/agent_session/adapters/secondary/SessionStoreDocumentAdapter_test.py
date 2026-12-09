@@ -84,7 +84,7 @@ def test_the_store_lives_in_its_namespace_with_its_indexes(root):
         for name in (SESSIONS, EVENTS)
     }
     assert indexed == {
-        SESSIONS: {"owner", "workspace_id", "state", "created_at"},
+        SESSIONS: {"owner", "workspace_id", "state", "created_at", "wait_until"},
         EVENTS: {"session_id", "seq"},
     }
 

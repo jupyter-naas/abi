@@ -343,7 +343,9 @@ def test_a_profile_with_no_key_cannot_be_asked_for_the_organisations(rig):
         rig.start(profile_id=LOGIN_ONLY.id, credential=ORGANISATION)
 
 
-def test_a_login_at_its_limit_gives_a_usage_limit_error_with_its_reset(rig):
+def test_a_login_at_its_limit_gives_a_usage_limit_error_and_a_wait(rig):
+    """A start with no credential that has room waits (it does not fail):
+    ``stopped``, with the reset as the time it continues."""
     login = rig.world.add(rig.world.alice)
     resets = rig.world.clock.now() + timedelta(hours=2)
     store = rig.service.logins.store
@@ -351,10 +353,12 @@ def test_a_login_at_its_limit_gives_a_usage_limit_error_with_its_reset(rig):
         store.get_login(login.id).but(state=LoginState.OUT, out_until=resets)
     )
     session = rig.start(profile_id=LOGIN_ONLY.id)
-    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    stored = rig.wait(session.id, SessionState.STOPPED)
     [error] = rig.errors(session.id)
     assert error["code"] == "usage_limit"
     assert error["resets_at"] == resets.isoformat()
+    assert error["continues_at"] == resets.isoformat()
+    assert stored.usage_wait is not None and stored.usage_wait.until == resets
     assert rig.delivery.launched == []
     assert rig.delivery.launched_logins == []
 
@@ -379,9 +383,10 @@ def test_a_recorded_login_runs_the_session_again_at_a_resume(rig):
     assert rig.held(session.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
 
 
-def test_a_recorded_login_that_is_out_gives_a_usage_limit_at_a_resume(rig):
-    """The session does not move by itself: not to the next login of the
-    order that has room, and never to the organisation's key."""
+def test_a_recorded_login_that_is_out_moves_to_the_next_login_at_a_resume(rig):
+    """A resume with no credential on a recorded login that is out: the next
+    login of the owner's order that has room, never the organisation's key,
+    also when it comes first in the order."""
     first = rig.world.add(rig.world.alice, "First")
     second = rig.world.add(rig.world.alice, "Second")
     logins = rig.service.logins
@@ -395,16 +400,30 @@ def test_a_recorded_login_that_is_out_gives_a_usage_limit_at_a_resume(rig):
         logins.store.get_login(first.id).but(state=LoginState.OUT, out_until=resets)
     )
     with rig.as_(rig.world.alice):
+        logins.set_order(CLAUDE_CODE_TOKEN, [ORGANISATION, first.id, second.id])
         rig.service.resume(session.id)
-    wait_for(lambda: rig.errors(session.id), what="the resume's error")
-    [error] = rig.errors(session.id)
-    assert error["code"] == "usage_limit"
-    assert error["resets_at"] == resets.isoformat()
-    stored = rig.service.store.get_session(session.id)
-    assert stored.state == SessionState.STOPPED
-    assert stored.credential == first.id
-    assert [x[1] for x in rig.delivery.launched_logins] == [first.id]
+    resumed = rig.wait(session.id, SessionState.IDLE)
+    assert resumed.credential == second.id
+    assert [x[1] for x in rig.delivery.launched_logins] == [first.id, second.id]
     assert rig.delivery.launched == []
+
+
+def test_a_login_whose_out_time_has_come_has_room_again(rig):
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    _stop(rig, session.id)
+    logins = rig.service.logins
+    logins.store.put_login(
+        logins.store.get_login(login.id).but(
+            state=LoginState.OUT,
+            out_until=rig.world.clock.now() + timedelta(minutes=5),
+        )
+    )
+    rig.world.clock.advance(301)
+    with rig.as_(rig.world.alice):
+        assert rig.service.logins.get_login(login.id).state == LoginState.OK
+        rig.service.resume(session.id)
+    assert rig.wait(session.id, SessionState.IDLE).credential == login.id
 
 
 def test_a_recorded_login_that_was_removed_gives_the_orders_first_with_room(rig):

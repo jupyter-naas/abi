@@ -19,7 +19,7 @@ import builtins
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -38,6 +38,13 @@ MAX_LOGIN_NAME = 100
 MAX_LOGINS = 20
 # At most one vendor call a minute for each login (``refresh_usage``).
 USAGE_REFRESH_SECONDS = 60
+# While its owner has a live session on a login: one reading of its usage
+# every 5 minutes (the runner's check), and none when no session uses it.
+USAGE_WATCH_SECONDS = 300
+# A window at this use (percent) or more is at its limit: the login is out.
+FULL_UTILIZATION = 100.0
+# A window at its limit whose reset the vendor does not give: out this long.
+OUT_UNKNOWN_SECONDS = 3600
 # Token checks (an add or a token replaced: one vendor call each) of one owner
 # in one minute, in one process.
 TOKEN_CHECKS_PER_MINUTE = 5
@@ -132,6 +139,61 @@ class UsageResult:
     reading: UsageReading | None = None
 
 
+def full_until(reading: UsageReading | None) -> datetime | None:
+    """When a login at its limit has room again: the latest reset of the
+    windows at ``FULL_UTILIZATION`` or more (each one must reset). A full
+    window with no reset counts ``OUT_UNKNOWN_SECONDS`` from the reading.
+    None: no window is full."""
+    if reading is None:
+        return None
+    resets: list[datetime] = []
+    for window in reading.windows:
+        if window.utilization < FULL_UTILIZATION:
+            continue
+        resets.append(
+            window.resets_at or reading.read_at + timedelta(seconds=OUT_UNKNOWN_SECONDS)
+        )
+    return max(resets) if resets else None
+
+
+@dataclass(frozen=True)
+class LimitSignal:
+    """What the agent said when a turn ended at a rate limit: the vendor's
+    word (``rejected``: the account's limit, not a short throttle) and the
+    reset it gave, when it gave them."""
+
+    rejected: bool = False
+    resets_at: datetime | None = None
+
+
+# The error of a prompt that ``claude-agent-acp`` fails at a rate limit: a
+# JSON-RPC internal error whose ``data`` has ``errorKind`` and, when Claude
+# Code had one, the turn's last ``rate_limit_event`` (``rateLimit``).
+RATE_LIMIT_ERROR_KIND = "rate_limit"
+
+
+def limit_signal(data: Any) -> LimitSignal | None:
+    """The rate limit that a prompt's JSON-RPC error ``data`` reports, or
+    None for any other error. ``claude-agent-acp`` sends ``{"errorKind":
+    "rate_limit", "rateLimit": {"status": "rejected", "resetsAt": <epoch
+    seconds>, "rateLimitType": "five_hour", ...}}``; ``rateLimit`` is absent
+    when Claude Code had no rate limit event in the turn. Only the known
+    fields are read; a value of another type is ignored."""
+    if not isinstance(data, dict) or data.get("errorKind") != RATE_LIMIT_ERROR_KIND:
+        return None
+    info = data.get("rateLimit")
+    if not isinstance(info, dict):
+        return LimitSignal()
+    resets_at: datetime | None = None
+    raw = info.get("resetsAt")
+    if isinstance(raw, int | float) and not isinstance(raw, bool):
+        try:
+            resets_at = datetime.fromtimestamp(float(raw), tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            resets_at = None
+    return LimitSignal(rejected=info.get("status") == "rejected", resets_at=resets_at)
+
+
 @dataclass(frozen=True)
 class Sealed:
     """A sealed token: AES-256-GCM, base64 (URL-safe, no padding)."""
@@ -168,6 +230,21 @@ class Login:
     def metadata(self) -> Login:
         """The login as it leaves the service: never its sealed token."""
         return replace(self, sealed=None)
+
+    def at(self, now: datetime) -> Login:
+        """The login as it is at ``now``: one ``out`` until a time that has
+        come is ``ok`` again (the store keeps ``out`` until its next write)."""
+        if (
+            self.state == LoginState.OUT
+            and self.out_until is not None
+            and self.out_until <= now
+        ):
+            return replace(self, state=LoginState.OK, out_until=None)
+        return self
+
+    def is_out(self, now: datetime) -> bool:
+        """At its usage limit until a time to come."""
+        return self.at(now).state == LoginState.OUT
 
     @property
     def kind_label(self) -> str:

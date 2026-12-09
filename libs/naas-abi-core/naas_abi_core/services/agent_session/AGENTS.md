@@ -141,6 +141,7 @@ agent_session/
     ├── agent_session_logins_authorization_test.py  # owner only, in process and over NATS
     ├── agent_session_logins_token_search_test.py   # the token in no log, event, document, entry or answer
     ├── agent_session_login_credential_test.py      # a session on its owner's login: the choice, the owner rules, the stop
+    ├── agent_session_usage_limit_test.py           # out, throttle, switch, wait and continue, the 5-minute reading, never organisation
     ├── login_support.py                      # a real IAM, an activity log, a fake usage reader
     ├── nats_support.py                       # the service on a local nats-server
     └── support.py
@@ -163,7 +164,11 @@ or the id of one of its owner's logins, never a value (none until its agent
 first starts, and on a machine; see
 [The credential of a session](#the-credential-of-a-session)). A document of
 `_schema` 1 reads as 2: a session on ABI that had started ran on the
-organisation's key (`organisation`), any other has none. It also keeps a **copy of its resolved
+organisation's key (`organisation`), any other has none. A session that
+waits for a usage limit has a `usage_wait` (the time it continues, whether
+it then sends the continue prompt, and the turn whose prompt it sends again,
+if any) and, in its document, `wait_until` (indexed; none when it does not
+wait). On the wire only its time goes (`usage_wait_until`). It also keeps a **copy of its resolved
 profile** (`profile`: the program's command, environment, model, prompt and
 the names of its secrets, never a value): a change or a delete of the profile
 does not change a session that runs, and a resume starts the same agent.
@@ -258,8 +263,8 @@ effort; the store is the truth.
 
 | Kind | Data | From ACP |
 |---|---|---|
-| `status` | `state`, `detail` | the service |
-| `user_message` | `content` blocks: text, and the `resource_link` blocks as the prompt gave them | the prompt |
+| `status` | `state`, `detail`; a move for a usage limit (detail `usage limit`) adds `credential`, `login_name` (the new login), `previous_credential` and `previous_resets_at` (when the old login has room again) | the service |
+| `user_message` | `content` blocks: text, and the `resource_link` blocks as the prompt gave them; `source: service` for the service's own prompt (the continue prompt after a usage limit) | the prompt |
 | `text` | `role` (`agent`, `thought`), `text` | `agent_message_chunk`, `agent_thought_chunk`, merged for up to `text_merge_ms` (250) or `text_merge_bytes` (4096) |
 | `tool_call` | `tool_call_id`, `title`, `kind`, `status`, `input`, `output`, `content` (text, terminal, diff paths), `locations`; `update: true` with the changed fields only | `tool_call`, `tool_call_update` |
 | `diff` | `tool_call_id`, `path`, `old_text` (none for a new file), `new_text` | tool call content of type `diff` |
@@ -272,7 +277,7 @@ effort; the store is the truth.
 | `takeover` | `by`, `turn_cancelled` | the service |
 | `give_back` | `reason` (`button`, `tui_exit`, `no_browser`, `engine_stop`, `close`, `error`), `by`, `import` (`done`, `skipped`, `none`), `count` (the events imported) | the service |
 | `access_request` / `access_answer` | `request_id`, `host`, `port`, `binary`, `rule` (the rule the sandbox proposed: `name`, `host`, `port`, `protocol`, `access`, `binaries`), `container`, `sandbox` / `request_id`, `outcome` (`approved`, `rejected`, `closed`), `scope` (an approval's), `by` (null for `closed`), `reason` (`closed` only) | the service: a connection the sandbox denied ([Access requests](#access-requests)) |
-| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`, and the credential's: `usage_limit`, `no_credential`, `login_not_usable`, `login_not_in_person`, `login_not_offered`, `login_removed`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused; for `usage_limit`, `resets_at` (the earliest reset, when known); for `login_removed`, `reason` (`removed`, `replaced`) | the service |
+| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`, and the credential's: `usage_limit`, `no_credential`, `login_not_usable`, `login_not_in_person`, `login_not_offered`, `login_removed`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused; for `usage_limit`, `resets_at` (the earliest reset, when known) and `continues_at` (the time the session continues by itself, see [The usage limit](#the-usage-limit)); for `login_removed`, `reason` (`removed`, `replaced`) | the service |
 
 - `by` is the principal that answered, or `service` for what the service
   closed itself (a turn's end, a restart).
@@ -2205,7 +2210,9 @@ a compare-and-set on `version`.
 and `agent_session.login.removed`, with the login id, its kind and its name
 (no token), when the engine has `services.activity_log`; and
 `agent_session.login.used` at each start of an agent on a login, with the
-login id, its kind, the session id and the workspace id.
+login id, its kind, the session id and the workspace id;
+`agent_session.login.out` and `agent_session.login.moved` (see
+[The usage limit](#the-usage-limit)).
 
 **Feature key.** `agent_session_logins` (Nexus `KNOWN_FEATURE_KEYS`), shipped
 off: a platform admin offers it in Settings. Nexus serves the logins under
@@ -2251,9 +2258,9 @@ one of the caller's logins.
   is `LoginNotInPersonError` (`LOGIN_NOT_IN_PERSON`, 403); a workspace that
   does not offer `agent_session_logins` is `LoginsNotOfferedError` (403).
 * None: the session's own credential. A recorded login that has room runs
-  it again. A recorded login that is `out` gives `usage_limit`: the session
-  does not move to another credential by itself (not to the next login, and
-  never to the organisation's key). A recorded login that was removed, or
+  it again. A recorded login that is `out` moves the session to the next
+  login of the owner's order that has room, never to the organisation's key
+  (none: `usage_limit`, and the session waits). A recorded login that was removed, or
   that is not usable for another reason, gives the same choice as a session
   with no credential: the first entry of the owner's order (Account ›
   Logins) that has room, a login `ok` and not out, or `organisation`. A
@@ -2263,8 +2270,9 @@ The runner chooses at each start of the agent, **before its sandbox**: a
 refusal makes no sandbox and grants nothing. The choice is saved on the
 session (`credential`). No credential with room: an `error` event
 `usage_limit` with `resets_at` (the earliest reset of the logins that are
-out), else `no_credential`; the session is `failed` (a first start) or stays
-`stopped`.
+out) and `continues_at`, and the session waits, `stopped`, a first start
+too ([The usage limit](#the-usage-limit)); else `no_credential`, and the
+session is `failed` (a first start) or stays `stopped`.
 
 **The owner rules.** A login is used only when all of these are true; else
 the session runs on the organisation's key (when the profile has one; else
@@ -2310,9 +2318,91 @@ the runner in the same process stop: with `offer_check` on, that is the
 serving engine, where the logins are offered. A standby engine during a
 rollout does not see the event.
 
-**Not yet.** A session waits for a login to have room again (it fails with
-`usage_limit` now). Sessions of a small profile that share one sandbox are
-not built: each session has its own sandbox.
+**Not yet.** Sessions of a small profile that share one sandbox are not
+built: each session has its own sandbox.
+
+## The usage limit
+
+A subscription has usage windows (five hours, seven days). When a login
+reaches one, its session moves to the owner's next login, or waits.
+
+**The signal** (`claude-agent-acp`, checked on 0.113.0). `session/prompt`
+fails with JSON-RPC `-32603`, `data`
+`{"errorKind": "rate_limit", "rateLimit": {...}}`. `rateLimit` is the CLI's
+`SDKRateLimitInfo`: `status` (`allowed`, `allowed_warning`, `rejected`),
+`resetsAt` (epoch seconds), `rateLimitType` (`five_hour`, `seven_day`, ...),
+`utilization`. It is absent when the turn had no rate-limit event. The
+message is the CLI's text ("You've hit your limit · resets ..."): no value
+reads it. `LoginPorts.limit_signal(data)` gives a `LimitSignal` (`rejected`,
+`resets_at`), or None for any other error.
+
+**Out.** After a rate-limit error the runner reads the login's usage at
+once (`LoginService.limit_reached`, no one-minute guard). A window at 100 %
+or more makes the login `out` until that window's `resets_at` (the latest of
+the full windows; a full window with no reset: one hour). The signal's
+`rejected` with a `resetsAt` still to come also makes it `out` until then,
+whatever the reading: the vendor refused the turn for a limit, also one of a
+window that the reading does not show (a model's own window). Else it is a
+**throttle** (no `rateLimit`, not `rejected`, or a reset that has passed):
+nothing is marked, and the turn fails as before (`acp_error`). A token with
+no reading (a setup token has no `user:profile` scope) uses the signal:
+`rejected` makes the login `out` until `resetsAt`, else one hour. An `out`
+login stays `out` until its `out_until`: a later reading below 100 % does not
+end it early, for the same reason. A login whose `out_until` has come has
+room again (`Login.at(now)`: it reads as `ok` at once, and the next reading
+writes it). A reading made with a token that the owner replaced meanwhile is
+dropped: it never marks the new token. Activity log: `agent_session.login.out` (login id, kind,
+`out_until`) when a login goes out or its reset changes.
+
+**Readings while in use.** Every `USAGE_WATCH_SECONDS` (300) the runner
+reads the usage of each login that a live agent of its owner runs on
+(`watch_usage`, as the engine on behalf of the owner; the one-minute guard
+applies). A reading at 100 % or more marks the login `out` at once; an agent
+on it between turns moves to the next login with no prompt. No login with
+room: it stays where it is, and its next turn gets the signal. No session on
+a login: no reading.
+
+**Switch.** On the signal, with a login that is `out`, the runner picks the
+next login of the owner's order that has room (`SessionCredentials.choose`
+with `moving`): never `organisation`, and with no in-person check (the
+person started the session; the offer and the engine's delivery are still
+checked). The turn ends with `error`, the old agent stops (its provider is
+revoked), and the agent starts again on the new login with `session/load`.
+A `status` event names the new login and the old login's reset time. Then
+the runner sends the continue prompt (`CONTINUE_PROMPT`, a `user_message`
+with `source: service`). Activity log: `agent_session.login.moved`
+(session id, workspace id, kind, `from_login_id`, `to_login_id`). An agent
+with no `session/load` does not move: its turn fails as before.
+
+**Wait.** No login with room: an `error` event `usage_limit` with
+`continues_at`, and the session is `stopped` with a `usage_wait`. A start or
+a resume with no credential that has room waits the same way (a first start
+too: it is `stopped`, not `failed`). At `continues_at` the runner starts it
+again and sends the continue prompt (or, for a first start, the person's
+own prompt again):
+
+* The check runs in the runner's idle loop (each `idle_check_seconds`), on
+  the serving engine (`sessions_waiting(now)`, the index `wait_until` only).
+  A NATS job could run on an engine with no runner.
+* It runs as the engine on behalf of the owner, with `moving`: never on the
+  organisation's key. A later restart of that agent (a key renewal, the end
+  of a terminal takeover) keeps `moving` and the login it runs on.
+* It is safe to run twice: each run claims the wait with a compare-and-set
+  write that clears it; the run that loses does nothing. An engine at its
+  capacity puts the wait back.
+* The feature checks apply again: a workspace that no longer offers the
+  model or `agent_session_logins` refuses the continuation with its `error`
+  event.
+* Still no room: it waits again, until the next reset.
+* A first start that the offer refuses at the continuation is `failed` (no
+  ACP session and no wait: it cannot start again).
+* The person's prompt to send again is read back from the events (newest
+  first, any age). Not found: an `error` event (`internal_error`, "send it
+  again"), and the agent starts with no prompt.
+* The owner can resume earlier, on any credential (`resume(credential=...)`);
+  any start, prompt or close clears the wait. A resume that finds no login
+  with room waits again, and keeps the prompt of the wait it came from (the
+  continue prompt, or the person's prompt).
 
 ## Waits
 
@@ -2468,7 +2558,10 @@ servers; its environment can take them away: `FAKE_ACP_NO_LOAD=1`,
 `_meta.systemPrompt`), `mcp` (the MCP servers of the session's new or load:
 name, URL, headers), `stderr`, `spawn` (a child `sleep 300`), `exit`
 (status 3), `servers` (the MCP servers it got: names, URLs, header names),
-`agents` (calls `list_agents` on the server `abi`), `ask` (calls `ask`; a
+`agents` (calls `list_agents` on the server `abi`), `limit` (the turn fails
+with the rate-limit error of a usage limit: `rejected`, `resetsAt` from
+`$FAKE_ACP_LIMIT_RESETS_AT` or in one hour), `throttle` (the same error with
+no `rateLimit`), `ask` (calls `ask`; a
 cancel of the turn stops the call), `files` (one line for each
 `resource_link` of the prompt: its name, then the file's size and sha256, or
 `missing`; a blank line between them). Modes: `auto` (first) and `default`. The in-memory transport runs
@@ -2800,6 +2893,18 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `open_login`, another key); `agent_session_logins_authorization_test.py`
   (the owner with no policy, another user, the admin and a granted account get
   404, in process and over NATS); `agent_session_logins_token_search_test.py`.
+- The usage limit: `agent_session_usage_limit_test.py` (the signal, the out
+  rule, a full login moves and its turn continues, a throttle marks nothing,
+  a token with no reading, the wait and the continuation at the reset on a
+  fake clock, run twice at once, never `organisation`, the feature off during
+  the wait, an early resume, a first start that waits, the 5-minute reading,
+  the token search; the vendor's `rejected` over a reading, the person's next
+  prompt after a switch, a restart after a continuation stays on the login, a
+  reading of a replaced token, a continued first start that the offer
+  refuses, an early resume still out keeps the continue prompt, the prompt to
+  send again among old events or not found). Live:
+  `agent_session_login_credential_live_test.py` (`AGENT_LOGIN_SESSION_LIVE_TEST=1`;
+  its second case is the 5-minute reading on a real token).
 - Store and transport contracts: see "Ports".
 
 ## Adding an adapter

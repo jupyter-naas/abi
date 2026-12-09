@@ -22,6 +22,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionStore,
     StoreConflict,
     StoredSessionNotFound,
+    UsageWait,
 )
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -217,6 +218,31 @@ class GenericSessionStoreTest:
             store.append_event(an_event("s1", 3))
         store.append_event(an_event("s1", 2))
         assert [e.seq for e in store.read_events("s1")] == [1, 2]
+
+    def test_a_usage_wait_round_trips_and_lists_once_due(self, store: SessionStore):
+        later = T0 + timedelta(hours=2)
+        waiting = store.create_session(
+            a_session("s1", state=SessionState.STOPPED).but(
+                usage_wait=UsageWait(until=later, continue_turn=True)
+            )
+        )
+        store.create_session(
+            a_session("s2", state=SessionState.STOPPED).but(
+                usage_wait=UsageWait(until=T0 + timedelta(hours=1), resend_turn="t-9")
+            )
+        )
+        store.create_session(a_session("s3", state=SessionState.STOPPED))
+        assert store.get_session("s1").usage_wait == UsageWait(
+            until=later, continue_turn=True
+        )
+        assert store.get_session("s3").usage_wait is None
+        assert list(store.sessions_waiting(T0)) == []
+        due = store.sessions_waiting(T0 + timedelta(hours=1))
+        assert [s.id for s in due] == ["s2"]
+        assert sorted(s.id for s in store.sessions_waiting(later)) == ["s1", "s2"]
+        # A cleared wait leaves the list.
+        store.put_session(waiting.but(usage_wait=None))
+        assert [s.id for s in store.sessions_waiting(later)] == ["s2"]
 
     def test_newest_seq_reads_past_a_lagging_session(self, store: SessionStore):
         session = store.create_session(a_session("s1").but(last_seq=1))

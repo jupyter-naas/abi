@@ -237,6 +237,19 @@ export function stateLabel(state: LoginState): string {
   return STATES[state] ?? state;
 }
 
+/**
+ * The state of `login` as Account › Logins shows it: "Out until Tue 15:05 (in 2 h 5 min)" for
+ * a login at its usage limit, else its state's label. A login whose time has come shows "Ready"
+ * (the server says `ok` again from then on).
+ */
+export function loginStateText(login: Pick<Login, 'state' | 'out_until'>, now: number = Date.now()): string {
+  if (login.state === 'out' && login.out_until) {
+    if (Date.parse(login.out_until) <= now) return STATES.ok;
+    return `Out until ${formatClock(login.out_until)} (${formatIn(login.out_until, now)})`;
+  }
+  return stateLabel(login.state);
+}
+
 const WINDOWS: Record<string, string> = {
   five_hour: 'Five-hour',
   seven_day: 'Weekly',
@@ -255,11 +268,21 @@ export function formatUtilization(utilization: number): string {
 /** "resets in 2 h 5 min", "resets in 3 d 4 h", or "" with no time. */
 export function formatReset(resetsAt: string | null, now: number = Date.now()): string {
   if (!resetsAt) return '';
-  const minutes = Math.max(0, Math.round((Date.parse(resetsAt) - now) / 60000));
-  if (minutes < 60) return `resets in ${minutes} min`;
+  return `resets ${formatIn(resetsAt, now)}`;
+}
+
+/** "in 5 min", "in 2 h 5 min", "in 3 d 4 h". */
+export function formatIn(at: string, now: number = Date.now()): string {
+  const minutes = Math.max(0, Math.round((Date.parse(at) - now) / 60000));
+  if (minutes < 60) return `in ${minutes} min`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `resets in ${hours} h ${minutes % 60} min`;
-  return `resets in ${Math.floor(hours / 24)} d ${hours % 24} h`;
+  if (hours < 24) return `in ${hours} h ${minutes % 60} min`;
+  return `in ${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
+/** The day and the time of `at`, in the person's own time zone: "Tue 15:05". */
+export function formatClock(at: string): string {
+  return new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 /** "read just now", "read 5 min ago", "read 3 h ago". */

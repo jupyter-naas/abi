@@ -139,6 +139,9 @@ message AgentSession {
   // of one of its owner's own logins; never a value. None: not chosen yet, or
   // a session on an enrolled machine.
   optional string credential = 25;
+  // A usage limit: no login of its owner had room, so the session waits and
+  // continues by itself at this time. None: it does not wait.
+  optional google.protobuf.Timestamp usage_wait_until = 26;
 }
 
 // The lease of a terminal takeover: tab ids and times, never a terminal byte.

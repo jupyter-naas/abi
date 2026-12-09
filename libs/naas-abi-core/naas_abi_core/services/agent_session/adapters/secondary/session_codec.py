@@ -22,6 +22,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionState,
     TerminalLease,
+    UsageWait,
 )
 
 
@@ -82,7 +83,34 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "import_mark": _mark_to_data(session.import_mark),
         # What its agent runs on: ``organisation`` or a login id, never a value.
         "credential": session.credential,
+        # A usage limit: when it continues, and with what prompt. Its time is
+        # also a field of its own, the key of the wait check's index (absent
+        # when the session does not wait).
+        "usage_wait": _wait_to_data(session.usage_wait),
+        "wait_until": None
+        if session.usage_wait is None
+        else _utc(session.usage_wait.until),
     }
+
+
+def _wait_to_data(wait: UsageWait | None) -> dict[str, Any] | None:
+    if wait is None:
+        return None
+    return {
+        "until": _utc(wait.until),
+        "continue_turn": wait.continue_turn,
+        "resend_turn": wait.resend_turn,
+    }
+
+
+def _wait_from_data(data: Any) -> UsageWait | None:
+    if not data:
+        return None
+    return UsageWait(
+        until=_utc(data["until"]),
+        continue_turn=bool(data.get("continue_turn")),
+        resend_turn=data.get("resend_turn"),
+    )
 
 
 def _lease_to_data(lease: TerminalLease | None) -> dict[str, Any] | None:
@@ -177,6 +205,8 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         lease=_lease_from_data(data.get("lease")),
         import_mark=_mark_from_data(data.get("import_mark")),
         credential=data.get("credential"),
+        # Absent in a session stored before usage waits: none.
+        usage_wait=_wait_from_data(data.get("usage_wait")),
         version=version,
     )
 

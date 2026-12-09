@@ -371,6 +371,7 @@ class AgentSession:
     branch: str | None = None
     lease: TerminalLease | None = None
     credential: str | None = None
+    usage_wait_until: datetime | None = None
 
 
 @dataclass

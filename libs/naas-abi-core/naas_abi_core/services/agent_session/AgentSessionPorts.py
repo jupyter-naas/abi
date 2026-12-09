@@ -213,6 +213,20 @@ class ImportMark:
 
 
 @dataclass(frozen=True)
+class UsageWait:
+    """A session that waits for a usage limit to reset: no login of its owner
+    had room. At ``until`` the runner starts it again on the first login of
+    the owner's order with room, and sends ``continue_turn`` (the short prompt
+    that continues the turn the limit stopped) or the user's own prompt of
+    turn ``resend_turn`` (a prompt that never reached the agent); neither:
+    no prompt. Never a value."""
+
+    until: datetime
+    continue_turn: bool = False
+    resend_turn: str | None = None
+
+
+@dataclass(frozen=True)
 class Session:
     id: str
     owner: str  # principal id
@@ -263,6 +277,9 @@ class Session:
     # (its id). Never a value. None: not chosen yet, or a session on an
     # enrolled machine (its node gives its credentials).
     credential: str | None = None
+    # A usage limit: the session waits, then continues by itself (None: it
+    # does not wait). See ``UsageWait``.
+    usage_wait: UsageWait | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -1050,6 +1067,12 @@ class SessionStore(ABC):
     @abstractmethod
     def sessions_in_states(self, states: frozenset[SessionState]) -> Iterator[Session]:
         """Every session in one of ``states`` (the runner's cleanup)."""
+
+    @abstractmethod
+    def sessions_waiting(self, until: datetime) -> Iterator[Session]:
+        """Every session whose usage wait ends at ``until`` or before (the
+        runner's wait check). A session leaves the list when its wait is
+        cleared (it continues, closes or fails)."""
 
     @abstractmethod
     def append_event(self, event: SessionEvent) -> None: ...
