@@ -711,8 +711,11 @@ Decision:
 - `coding-init` (`bootstrap-coding.sh`) mints the Forgejo admin token with the scopes
   abi uses: `write:admin` (users), `write:organization`, `write:repository`,
   `write:issue` (pull request comments) and `read:user`. It records them as
-  `FORGEJO_ADMIN_TOKEN_SCOPES`; a token without that record (one of scope `all`) is
-  replaced at the next start.
+  `FORGEJO_ADMIN_TOKEN_SCOPES`. A token without that record is replaced only when
+  Forgejo lists it with scope `all` (an older bootstrap's, found by its last eight
+  characters among the admin's tokens, `fj_token_scopes`); an operator's own token is
+  kept and recorded as `own`, and one Forgejo does not describe is kept and read again
+  at the next start.
 - Coder admin tokens live 30 days (`CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"`).
   `coding-init` mints a new one at each start when the stored one ends within ten
   days, Coder refuses it, or it has the one-year lifetime of before

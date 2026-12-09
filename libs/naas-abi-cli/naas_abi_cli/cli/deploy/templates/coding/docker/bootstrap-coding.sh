@@ -76,6 +76,20 @@ curl_auth_body() {
   return "$_status"
 }
 
+# The scopes Forgejo lists for the admin token $1, found by its last eight
+# characters among the admin's tokens (the token API takes basic auth only:
+# the header in curl's config, never an argument). Empty when Forgejo does not
+# answer, or does not list it.
+fj_token_scopes() {
+  _last8="$(printf '%s' "$1" | tail -c 8)"
+  _basic="$(printf '%s:%s' "$FORGEJO_ADMIN_USERNAME" "$FORGEJO_ADMIN_PASSWORD" | base64 | tr -d '\n')"
+  curl_auth "Authorization: Basic $_basic" -fsS \
+    "$FORGEJO_URL/api/v1/users/$FORGEJO_ADMIN_USERNAME/tokens?limit=50" 2>/dev/null \
+    | jq -r '.[] | "\(.token_last_eight) \(.scopes | join(","))"' 2>/dev/null \
+    | while read -r _l8 _scopes; do [ "$_l8" = "$_last8" ] && echo "$_scopes"; done \
+    | head -1
+}
+
 # Token names carry the time: a name already taken (a token minted before the
 # secrets file was lost) would make the mint fail.
 TOKEN_SUFFIX="$(date -u +%Y%m%d%H%M%S)"
@@ -195,10 +209,26 @@ else
     log "  (Forgejo admin already exists)"
   fi
   # The scopes abi uses: users (admin), organizations, repositories, pull
-  # request comments, user lookups. Never `all`. A token minted before with
-  # `all` (no FORGEJO_ADMIN_TOKEN_SCOPES beside it) is replaced.
+  # request comments, user lookups. Never `all`. A token with no
+  # FORGEJO_ADMIN_TOKEN_SCOPES beside it is replaced only when Forgejo lists it
+  # with scope `all` (an older bootstrap's): an operator's own token stays.
   FJ_SCOPES="write:admin,write:organization,write:repository,write:issue,read:user"
-  if env_has FORGEJO_ADMIN_TOKEN && [ "$(env_value FORGEJO_ADMIN_TOKEN_SCOPES)" = "$FJ_SCOPES" ]; then
+  STORED_SCOPES="$(env_value FORGEJO_ADMIN_TOKEN_SCOPES)"
+  if env_has FORGEJO_ADMIN_TOKEN && [ -z "$STORED_SCOPES" ]; then
+    case ",$(fj_token_scopes "$(env_value FORGEJO_ADMIN_TOKEN)")," in
+      *,all,*)
+        STORED_SCOPES=all
+        log "FORGEJO_ADMIN_TOKEN has scope all (an older bootstrap's) : replacing it" ;;
+      ,,)
+        STORED_SCOPES=unknown
+        log "FORGEJO_ADMIN_TOKEN scopes not readable : kept, read again at the next start" ;;
+      *)
+        STORED_SCOPES=own
+        replace_env FORGEJO_ADMIN_TOKEN_SCOPES own
+        log "FORGEJO_ADMIN_TOKEN is not this script's : keeping it" ;;
+    esac
+  fi
+  if env_has FORGEJO_ADMIN_TOKEN && [ "$STORED_SCOPES" != all ]; then
     log "FORGEJO_ADMIN_TOKEN present : skipping token mint"
   else
     FJ_REPLACED="$(env_value FORGEJO_ADMIN_TOKEN)"

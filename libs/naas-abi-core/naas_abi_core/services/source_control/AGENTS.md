@@ -27,7 +27,7 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 
 Forge access (see "Decision: forge access follows IAM" below):
 `remove_collaborator`, `list_user_repos` (what a forge user reaches as a
-collaborator), `revoke_git_tokens(user_id, label=None)`, `sweep_git_tokens()` (the
+collaborator, never through a team: Forgejo checks each repository's collaborators), `revoke_git_tokens(user_id, label=None)`, `sweep_git_tokens()` (the
 expired tokens of every forge user), `required_approvals(repo_id, branch)`; `mint_git_token(..., label="")` makes a short-lived token; `create_proposal`,
 `add_comment`, `submit_review` and `merge` take `actor`, the forge username the
 operation is made as (None: the backend's own account).
@@ -142,8 +142,10 @@ Decision:
   the forge's own account.
 - **No self-approval.** `submit_review` refuses (`AccessDeniedError`) an approval by the
   proposal's author. `merge` by the author needs, when the target branch requires
-  approvals (`required_approvals`), that many approvals by others: the author's own
-  never count (`MergeBlockedError`). Forgejo enforces the same once it acts as the user.
+  approvals (`required_approvals`, its protection rules matched as Forgejo's globs:
+  `*` stops at `/`, `**` does not), that many approvals by others: each other
+  reviewer's latest review counts once, and the author's own never count
+  (`MergeBlockedError`). Forgejo enforces the same once it acts as the user.
 
 Consequences:
 

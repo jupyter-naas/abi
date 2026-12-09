@@ -46,9 +46,14 @@ Decision:
   it is registered for the forge's URL alone (`credential.<forge URL>.helper`; a
   global `credential.helper` an earlier start set for it is unset, the person's own
   helpers stay) and answers only the host it was given, so a clone of any other host
-  (a URL of the person's, a submodule) never gets the token. A checkout of before
-  whose `origin` carries a credential gets it moved to the URL with no credential; an
-  `origin` the person set stays. The helper
+  (a URL of the person's, a submodule) never gets the token. git's own credential
+  cache answers before it, for an hour (less than a token's life): one token for many
+  fetches and pushes; a token refused is erased from it. Each start that builds
+  sends the clone URL again (`repo_url`, with no credential): Coder keeps a
+  parameter's last value, and a workspace of before kept one with a token in it. The
+  templates also take any credential out of the URL they are given. A checkout of
+  before whose `origin` carries a credential (`http(s)://…@…`) gets it moved to the URL
+  with no credential; an `origin` the person set stays. The helper
   asks `POST /api/coding-environments/git-credential` with the environment's own key
   (`$ABI_TOKEN`). That path takes a `coding` key and nothing else
   (`auth/credentials.py`, `GIT_CREDENTIAL_PATH`). The route finds the environment by
@@ -66,8 +71,11 @@ Decision:
   deleting an account runs the accounts service's `ACCESS_ENDED_FOLLOWERS`:
   `forge_access.end_access` ends every collaboration and token of the person. The API
   runs `forge_access.sweep_forever`, which revokes expired tokens of every forge user
-  each hour. After each membership or role change,
-  `Memberships` runs its `principal_followers` with the person's principal:
+  each hour. After each membership or role change that removes a group or a policy
+  (a grouped plan, a role detached by `revoke` or a demotion by `grant` or `seed`,
+  `leave_seat`, `set_level`, `clear_level`, and `drop_scope` for each person who held
+  a role in the deleted workspace or organization), `Memberships` runs its
+  `principal_followers` with the person's principal:
   `forge_access.follow_after_change` drops their collaborations IAM no longer allows
   and, when one is dropped, every git token of theirs. Each mint drops them too, and
   tokens are short-lived (source_control `AGENTS.md`).
@@ -93,9 +101,10 @@ Decision:
   `sidecar_binding.start_rebinding`). Only once the start succeeded is the URL recorded
   and the old key revoked. A start that raised is told apart by the status read
   again: still stopped or failed (Coder did not take the build), the new key is
-  revoked and nothing changes; building (it raised after Coder took the build, which
-  holds the new key), the move is recorded; the status unreadable, the new key stays
-  unrecorded. A URL that could not be recorded keeps its old key until the next start,
+  revoked and nothing changes; running (it raised after Coder took the build, which
+  holds the new key), the move is recorded; anything else (`provisioning` is also a
+  workspace still stopping, whose start Coder refused) or a status unreadable is
+  unknown: the new key stays, unrecorded. A URL that could not be recorded keeps its old key until the next start,
   whose mint revokes the unrecorded key (one key per sidecar URL). The code
   section's start route does it, and the office runtimes when they start a stopped
   workspace or bounce a dark one. A running workspace keeps its container, and so its
