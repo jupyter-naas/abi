@@ -1342,3 +1342,39 @@ def test_a_restart_goes_on_when_the_forge_does_not_answer(
     resp = client.post(f"/{env['id']}/start", params=_query())
     assert resp.status_code == 200, resp.text
     assert "repo_url" not in started[0]
+
+
+
+# --- security review: pull refs on the shared repository --------------------------
+
+_PULL_REFS = ["refs/pull/1/head", "pull/1/head", "pull/1", "refs/pull/1/merge"]
+
+
+@pytest.mark.parametrize("ref", _PULL_REFS)
+def test_no_code_route_reads_or_copies_a_pull_request_ref_of_the_shared_repository(
+    client: Client, monkeypatch, ref: str
+) -> None:
+    """A viewer of one workspace must not read another workspace's office
+    proposal by its pull number, nor copy it into a branch."""
+    calls = _spy(client, monkeypatch)
+    client.as_user("viewer")
+    responses = [
+        client.get("/repo-file", params=_query(path="README.md", ref=ref)),
+        client.get("/repo-contents", params=_query(ref=ref)),
+        client.get("/repo-commits", params=_query(ref=ref)),
+    ]
+    client.as_user("member")
+    responses.append(
+        client.post("/branches", json={"workspace_id": WS, "name": "copy", "source_branch": ref})
+    )
+    responses.append(
+        client.post(
+            "",
+            json={"workspace_id": WS, "name": "dev", "template_id": "tmpl-default", "source_branch": ref},
+        )
+    )
+    responses.append(client.post("/sandbox/runtime", params=_query(repo_id=MONOREPO, branch=ref)))
+    assert [r.status_code for r in responses] == [404] * len(responses), [
+        (r.status_code, r.text) for r in responses
+    ]
+    assert calls == []

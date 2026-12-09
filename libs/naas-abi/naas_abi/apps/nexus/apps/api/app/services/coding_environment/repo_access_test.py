@@ -151,3 +151,54 @@ async def test_an_environment_placed_elsewhere_stays_there(nexus: NexusIam) -> N
         )
     db = _Db(environments=[("env-1", "ws-1", "member", None)])
     assert await repo_access.workspace_environments(db) == []
+
+
+# -- B9: refs that name another workspace's work without naming its branch ------------
+
+_PULL_AND_OTHER_NAMESPACES = [
+    "refs/pull/3/head",
+    "pull/3/head",
+    "pull/3",
+    "refs/pull/3/merge",
+    "refs/notes/commits",
+    "notes/commits",
+    "refs/for/main",
+    "refs/keep-around/0123456789abcdef0123456789abcdef01234567",
+]
+
+
+@pytest.mark.parametrize("ref", _PULL_AND_OTHER_NAMESPACES)
+def test_on_the_shared_repository_a_ref_outside_branches_and_tags_is_refused(
+    monkeypatch: pytest.MonkeyPatch, ref: str
+) -> None:
+    """A pull request's ref (sequential, kept after the merge) holds another
+    workspace's office commits: only branches, tags and commit ids are served."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "coding_repo_id", "abi/monorepo")
+    assert repo_access.foreign_office_branch("abi/monorepo", ref, "ws-1")
+    # Another repository is the workspace's own: every ref of it is.
+    assert not repo_access.foreign_office_branch("abi/theirs", ref, "ws-1")
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "main",
+        "feature/x",
+        "refs/heads/main",
+        "heads/feature/x",
+        "refs/tags/v1",
+        "tags/v1",
+        "documents/ws-1/ours",
+        "0123456789abcdef0123456789abcdef01234567",
+        "0123456",
+    ],
+)
+def test_on_the_shared_repository_branches_tags_and_commit_ids_are_served(
+    monkeypatch: pytest.MonkeyPatch, ref: str
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "coding_repo_id", "abi/monorepo")
+    assert not repo_access.foreign_office_branch("abi/monorepo", ref, "ws-1")

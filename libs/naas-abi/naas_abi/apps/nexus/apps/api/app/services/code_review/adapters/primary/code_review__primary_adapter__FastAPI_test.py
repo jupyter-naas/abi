@@ -548,3 +548,24 @@ def test_workflow_runs_of_pull_requests_are_not_listed_on_the_shared_repository(
     )
     runs = shared.get("/actions/runs", params=_params()).json()
     assert [r["head_branch"] for r in runs] == ["main"]
+
+
+
+# --- security review: pull refs on the shared repository --------------------------
+
+
+@pytest.mark.parametrize("ref", ["refs/pull/1/head", "pull/1/head", "pull/1", "refs/pull/1/merge"])
+def test_code_review_copies_no_pull_request_ref_of_the_shared_repository(
+    shared: Client, monkeypatch: pytest.MonkeyPatch, ref: str
+) -> None:
+    created: list[dict] = []
+    real = shared.service.adapter.create_branch
+
+    def create_branch(**kwargs):
+        created.append(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(shared.service.adapter, "create_branch", create_branch)
+    resp = shared.post("/branches", json=_body(name="copy", from_ref=ref))
+    assert resp.status_code == 404, resp.text
+    assert created == []
