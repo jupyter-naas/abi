@@ -714,21 +714,6 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
             return False
 
-    def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
-        """One entry of the caller's activity log (the core ``activity_log``),
-        when the engine has one: metadata only."""
-        if not self.services_wired or not self.services.activity_log_available():
-            return
-        from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
-
-        self.services.activity_log.record(
-            ActivityEvent(
-                actor_id=call_subject() or "anonymous",
-                event_type=event_type,
-                attributes=attributes,
-            )
-        )
-
     # -- the offer --------------------------------------------------------------------
 
     def register_offer_check(self, offers: OfferCheck) -> None:

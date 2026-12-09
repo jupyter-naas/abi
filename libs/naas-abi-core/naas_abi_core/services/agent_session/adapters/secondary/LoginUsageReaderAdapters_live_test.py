@@ -62,7 +62,7 @@ def _add_read_remove(tmp_path, token_name: str, *, with_usage: bool) -> None:
         assert (login.reading is not None) is with_usage, (
             "the reading is not as expected"
         )
-        if with_usage:
+        if with_usage and login.reading is not None:
             names = {w.name for w in login.reading.windows}
             assert {"five_hour", "seven_day"} <= names, "a usage window is missing"
         world.clock.advance(61)
