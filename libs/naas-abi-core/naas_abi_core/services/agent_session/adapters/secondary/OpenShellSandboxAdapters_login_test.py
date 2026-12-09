@@ -135,10 +135,10 @@ def running(world: World, tmp_path: Path) -> Iterator[Running]:
     service.stop_runner()
 
 
-def _add(world: World, running: Running, user, token: str):
+def _add(world: World, running: Running, user, token: str, name: str = "Mine"):
     with world.h.as_(actor="api", on_behalf_of=user):
         return running.service.logins.add_login(
-            CLAUDE_CODE_TOKEN, "Mine", token, acknowledged=ACKNOWLEDGEMENT_VERSION
+            CLAUDE_CODE_TOKEN, name, token, acknowledged=ACKNOWLEDGEMENT_VERSION
         )
 
 
@@ -196,6 +196,65 @@ def test_a_resume_on_a_login_takes_the_key_away_first(world, running):
     wait_state(running.service, session.id, "idle")
     assert _providers(world, environment, KEY_PROVIDER) == []
     assert len(_providers(world, environment, LOGIN_PROVIDER)) == 1
+
+
+@pytest.mark.parametrize(
+    ("then", "grant_fails"),
+    [
+        ("another login", False),
+        ("the same login, replaced", False),
+        ("the same login, replaced", True),
+    ],
+)
+def test_a_login_grant_a_failed_revoke_left_goes_before_the_next_login(
+    world, running, monkeypatch, then, grant_fails
+):
+    """A stopped sandbox that still holds a login's grant (its revoke failed)
+    gets only the new login's grant at the resume: never two providers for
+    one variable. The old grant goes first, so the old token is not in the
+    sandbox even when the new grant fails."""
+    alice = _owner(world)
+    first = fake_token("a")
+    login = _add(world, running, alice, first)
+    session = _start(world, running, alice, credential=login.id)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    monkeypatch.setattr(running.service.credentials, "revoke", lambda session: None)
+    if then == "another login":
+        running.clock.advance(1)
+        running.service.runner.check_idle()
+        wait_state(running.service, session.id, "stopped")
+        new = fake_token("b")
+        chosen = _add(world, running, alice, new, name="Second").id
+    else:
+        new = fake_token("c")
+        with world.h.as_(actor="api", on_behalf_of=alice):
+            running.service.logins.replace_token(login.id, new)
+        wait_state(running.service, session.id, "stopped")
+        chosen = login.id
+    # The failed revoke left the first token in the sandbox.
+    assert _providers(world, environment, LOGIN_PROVIDER) == [{LOGIN_ENV: first}]
+    if grant_fails:
+
+        def failing(**kwargs: Any):
+            raise RuntimeError("the gateway said no")
+
+        monkeypatch.setattr(world.ce._adapter, "grant_credential", failing)
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.resume(session.id, credential=chosen)
+    if grant_fails:
+        wait_for(
+            lambda: any(
+                e.data.get("code") == "resume_failed"
+                for e in running.service.store.read_events(session.id)
+            ),
+            what="the resume's error",
+        )
+        assert _providers(world, environment, LOGIN_PROVIDER) == []
+    else:
+        wait_state(running.service, session.id, "idle")
+        assert _providers(world, environment, LOGIN_PROVIDER) == [{LOGIN_ENV: new}]
+    assert _providers(world, environment, KEY_PROVIDER) == []
 
 
 def test_a_removed_login_deletes_its_provider_and_stops_the_session(world, running):

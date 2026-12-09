@@ -379,6 +379,50 @@ def test_a_recorded_login_runs_the_session_again_at_a_resume(rig):
     assert rig.held(session.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
 
 
+def test_a_recorded_login_that_is_out_gives_a_usage_limit_at_a_resume(rig):
+    """The session does not move by itself: not to the next login of the
+    order that has room, and never to the organisation's key."""
+    first = rig.world.add(rig.world.alice, "First")
+    second = rig.world.add(rig.world.alice, "Second")
+    logins = rig.service.logins
+    with rig.as_(rig.world.alice):
+        logins.set_order(CLAUDE_CODE_TOKEN, [first.id, second.id])
+    session = rig.started()
+    assert session.credential == first.id
+    _stop(rig, session.id)
+    resets = rig.world.clock.now() + timedelta(hours=2)
+    logins.store.put_login(
+        logins.store.get_login(first.id).but(state=LoginState.OUT, out_until=resets)
+    )
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id)
+    wait_for(lambda: rig.errors(session.id), what="the resume's error")
+    [error] = rig.errors(session.id)
+    assert error["code"] == "usage_limit"
+    assert error["resets_at"] == resets.isoformat()
+    stored = rig.service.store.get_session(session.id)
+    assert stored.state == SessionState.STOPPED
+    assert stored.credential == first.id
+    assert [x[1] for x in rig.delivery.launched_logins] == [first.id]
+    assert rig.delivery.launched == []
+
+
+def test_a_recorded_login_that_was_removed_gives_the_orders_first_with_room(rig):
+    first = rig.world.add(rig.world.alice, "First")
+    second = rig.world.add(rig.world.alice, "Second")
+    logins = rig.service.logins
+    with rig.as_(rig.world.alice):
+        logins.set_order(CLAUDE_CODE_TOKEN, [first.id, second.id])
+    session = rig.started()
+    assert session.credential == first.id
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        logins.remove_login(first.id)
+        rig.service.resume(session.id)
+    resumed = rig.wait(session.id, SessionState.IDLE)
+    assert resumed.credential == second.id
+
+
 def _stop(rig: Rig, session_id: str) -> None:
     """The idle agents stop; the session is ``stopped``."""
     rig.world.clock.advance(61)

@@ -307,9 +307,11 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         environment = self._environment(session)
         service = self.service
         with use_call_context(acting_for(session)):
-            # The organisation's key it replaces goes first, if the sandbox
-            # still holds it: never both for one agent.
-            self._take_away(service, environment, {login.replaces})
+            # What the sandbox may still hold from an earlier start goes
+            # first: the organisation's key it replaces (never both for one
+            # agent), and a login's grant that a failed revoke left (an
+            # older login, or this one before its token was replaced).
+            self._take_away(service, environment, {login.replaces, login.env})
             for env, provider, key in profile.secrets:
                 if env == login.replaces:
                     continue

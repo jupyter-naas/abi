@@ -2250,10 +2250,14 @@ one of the caller's logins.
   (`CREDENTIAL_NOT_AVAILABLE`, 409); a call that is not the owner's in person
   is `LoginNotInPersonError` (`LOGIN_NOT_IN_PERSON`, 403); a workspace that
   does not offer `agent_session_logins` is `LoginsNotOfferedError` (403).
-* None: the session's own (a resume keeps it while it can run), else the
-  first entry of the owner's order (Account › Logins) that has room: a login
-  `ok` and not out, or `organisation`. A person with no login of the kind
-  runs on the organisation's key.
+* None: the session's own credential. A recorded login that has room runs
+  it again. A recorded login that is `out` gives `usage_limit`: the session
+  does not move to another credential by itself (not to the next login, and
+  never to the organisation's key). A recorded login that was removed, or
+  that is not usable for another reason, gives the same choice as a session
+  with no credential: the first entry of the owner's order (Account ›
+  Logins) that has room, a login `ok` and not out, or `organisation`. A
+  person with no login of the kind runs on the organisation's key.
 
 The runner chooses at each start of the agent, **before its sandbox**: a
 refusal makes no sandbox and grants nothing. The choice is saved on the
@@ -2273,7 +2277,13 @@ an `error` event with the rule's code):
   or over NATS (`api`'s delegation, `abi:delegated:agent`). A coordinator, a
   schedule, Master, the work service, the engine, a module's delegation, a
   personal API key, a coding agent's key and a token narrowed to a scope (an
-  agent's session key) are not (`login_not_in_person`);
+  agent's session key) are not (`login_not_in_person`). Limit: Nexus puts a
+  key's audience on the request's `CallContext`, but `api`'s delegation over
+  NATS does not carry it. On an engine that Nexus calls over NATS, a request
+  made with a personal API key or a coding key thus counts as in person. With
+  `offer_check` on, this cannot occur: logins are offered only on the engine
+  where Nexus's offer check is registered, which serves Nexus in process. It
+  can occur only with `offer_check: false` (single-user development);
 * the session's workspace offers `agent_session_logins`
   (`login_not_offered`; checked at each prompt too: a prompt after the offer
   ended is refused with that `error` event, and the agent stops);
@@ -2284,7 +2294,9 @@ login with `coding_environment.grant_login` as the provider type of the
 login source, and does not grant the slot's secret: the sandbox holds the
 login's provider and **no `ANTHROPIC_API_KEY`**. The key a sandbox still
 holds from an earlier start goes first; a start on the key takes a login the
-sandbox still holds away the same way. The agent sees a placeholder only;
+sandbox still holds away the same way, and so does a start on a login with
+a login's grant that a failed revoke left: the old grant goes before the new
+one, so the old token is not in the sandbox even when the new grant fails. The agent sees a placeholder only;
 the token is opened in the engine, for the session's owner, and is never in
 a document, an event or a log. The local and in-process deliveries give no
 login (`takes_logins` False; the in-memory one records it for tests).
@@ -2293,7 +2305,10 @@ login (`takes_logins` False; the in-memory one records it for tests).
 (`LoginService.on_token_end` -> `AcpRunner.stop_on_login`): its credentials
 are revoked (the login's provider is deleted), an `error` event
 `login_removed` (`reason` `removed` or `replaced`), state `stopped`. The owner
-resumes it on another credential, or on the new token.
+resumes it on another credential, or on the new token. Only the agents of
+the runner in the same process stop: with `offer_check` on, that is the
+serving engine, where the logins are offered. A standby engine during a
+rollout does not see the event.
 
 **Not yet.** A session waits for a login to have room again (it fails with
 `usage_limit` now). Sessions of a small profile that share one sandbox are
