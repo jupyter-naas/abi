@@ -30,6 +30,37 @@ class SourceControlFactory:
         )
 
     @staticmethod
+    def SourceControlServiceGitHub(
+        *,
+        api_url: str = "https://api.github.com",
+        auth: str = "app",
+        app_id: str = "",
+        private_key: str = "",
+        installation_id: str = "",
+        token: str = "",
+        organization: str = "",
+        timeout: int = 30,
+    ) -> SourceControlService:
+        """GitHub as one bot: ``auth="app"`` (``app_id``, ``private_key``) or
+        ``auth="token"`` (``token``)."""
+        from naas_abi_core.services.source_control.adapters.secondary.GitHubAdapter import (
+            GitHubAdapter,
+        )
+
+        return SourceControlService(
+            GitHubAdapter(
+                api_url=api_url,
+                auth=auth,
+                app_id=app_id,
+                private_key=private_key,
+                installation_id=installation_id,
+                token=token,
+                organization=organization,
+                timeout=timeout,
+            )
+        )
+
+    @staticmethod
     def SourceControlServiceInMemory() -> SourceControlService:
         return SourceControlService(InMemoryAdapter())
 
