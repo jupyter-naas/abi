@@ -14,8 +14,8 @@ read of each actor's log):
   (``redact_recorded``).
 
 An **error** is a response of 500 or more; a **client error** one from 400 to 499. ``trace_id``
-is read from the request's attributes: none carries it until the correlation of the
-Permissions bridge (#1864).
+is read from the request's attributes (``HttpActivityLogMiddleware``, #1864): the key its
+spans and its ``LogProcess`` events share; requests recorded before carry none.
 """
 
 from __future__ import annotations

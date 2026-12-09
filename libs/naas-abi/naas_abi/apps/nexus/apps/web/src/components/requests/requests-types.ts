@@ -17,7 +17,7 @@ export interface RequestRow {
   duration_ms: number | null;
   /** The request's `x-request-id`. */
   correlation_id: string | null;
-  /** The trace it ran in, once requests carry one (#1864); null before. */
+  /** The trace it ran in (#1864): the key its spans and its events share; null on requests recorded before. */
   trace_id: string | null;
   /** Everything recorded with it, credentials left out. */
   attributes: Record<string, unknown>;

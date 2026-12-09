@@ -22,6 +22,7 @@ side.
 | File | Role |
 |---|---|
 | `call_context.py` | The caller identity of the call being served: re-exports the SDK types, `as_service_account`, `call_subject`, `vouched_by_first_party` |
+| `correlation.py` | The correlation key of a call: its W3C trace id (`current_trace`: the call's `trace_id`, else the current span's), stamped on events and on Nexus's request rows (#1864) |
 | `call_context_types.py` | A verbatim copy of `naas_abi_sdk/call_context.py`, for a core installed without the SDK (a test keeps the two equal) |
 | `nats_identity.py` | `caller_context`: the `CallContext` of a NATS request from its verified token; the only place a NATS primary builds one |
 | `nats_auth.py` | ES256 engine tokens: `TokenVerifier`/`JWKSVerifier`, `TokenClaims`, audiences, `TokenSource`/`RenewingTokenSource`, service keys |

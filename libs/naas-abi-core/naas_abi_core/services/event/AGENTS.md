@@ -127,6 +127,42 @@ Consequences:
   events published by remote modules or bus handlers on behalf of a terminal
   call do not name the git author.
 
+### Actor and trace (#1864)
+
+`publish` also stamps, unless the event sets its own:
+
+- `actor_id` (`abi:actorId`): the call's IAM principal id, `call_subject()`:
+  its user, else the service account that made the call (`api`, `engine`, a
+  module); unset for an anonymous call. It is the activity log's `actor_id`,
+  same name and same value, so an event and a request join on their actor.
+  `actor_user_id` stays: the user, or the terminal's author label.
+- `trace_id` (`abi:traceId`) and `span_id` (`abi:spanId`): the call's W3C trace
+  (`engine/correlation.py`, `current_trace`): `CallContext.trace_id` when it
+  is a trace id (Nexus sets it per HTTP request; a NATS request carries it in
+  its `context` envelope), else the current OpenTelemetry span's (over NATS it
+  continues the caller's `traceparent`). The span id only when the span is in
+  that trace. A request's spans, its events and its activity-log row (its
+  `trace_id` attribute) share the trace id.
+
+Stamping happens where `publish` runs: in the caller's process for a remote
+`EventService` (the payload travels stamped). Events appended by other means
+(`append_stored`, the SDK) are not stamped. Events recorded before carry none of
+the three fields and read as before (`None`).
+
+The one actor form across the stores is the IAM principal id:
+
+| Store | Field | Holds |
+|---|---|---|
+| `LogProcess` | `actor_id` | the principal id (#1864 on) |
+| `LogProcess` | `actor_user_id` | the user's principal id; a terminal's author label (`email-sha256:…`) when there is no user |
+| some event types | `user_id` | whom the event is about, read as the actor only on events with neither field above |
+| activity log | `actor_id` | the principal id; logs written before IAM: `user:<id>` (the user `<id>`) and `anonymous` (now `api` with `anonymous: true`) |
+| Nexus Access audit | `audit_logs.user_id` | the user's id as a session names it (its principal id), None for the system; S4 (#1866) moves these changes into the event log |
+| Live traffic | `caller` | the `sub` of the NATS token: the user of a delegation, else the calling account (`call_subject` of the served call) |
+
+Readers take the first present of `actor_id`, `actor_user_id`, `user_id`
+(Nexus `event_log.summary.ACTOR_KEYS`, the web's `eventActor`).
+
 The Nexus System app (Data tab) browses the log read-only through these: event
 types as folders, events newest first. The log is append-only by design.
 

@@ -125,6 +125,8 @@ describe('types and events', () => {
     const e = event({ user_id: 'usr_2', actor_user_id: 'usr_1', key: 'k', attrs: { a: 1 }, created_at: '', _identity: {} });
     expect(eventActor(e)).toBe('usr_1');
     expect(eventActor(event({ user_id: 'usr_2' }))).toBe('usr_2');
+    expect(eventActor(event({ actor_id: 'engine', actor_user_id: 'email-sha256:x' }))).toBe('engine');
+    expect(eventActor(event({ actor_id: '', actor_user_id: 'usr_3' }))).toBe('usr_3');
     expect(eventTraceId(e)).toBeNull();
     expect(eventTraceId(event({ trace_id: 'abc' }))).toBe('abc');
     expect(eventFields(e)).toEqual([
