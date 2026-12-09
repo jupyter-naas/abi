@@ -56,6 +56,8 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
     require_own_branch,
     require_path,
     require_ref,
+    require_requested_branch,
+    require_served_branch,
     require_served_ref,
     source_control_error,
 )
@@ -274,6 +276,7 @@ def _prepare_clone(
     email: str,
     source_branch: str,
     new_branch: str | None,
+    source_ref: str | None = None,
     with_token: bool = False,
 ) -> tuple[str, str, str | None]:
     """Ensure the caller can push to ``repo_id`` on the right branch, and return
@@ -298,7 +301,8 @@ def _prepare_clone(
     if new_branch:
         existing = {b.name for b in sc.list_branches(repo_id=repo_id)}
         if new_branch not in existing:
-            sc.create_branch(repo_id=repo_id, name=new_branch, from_ref=source_branch)
+            # ``source_ref``: the source's commit, when the caller looked it up.
+            sc.create_branch(repo_id=repo_id, name=new_branch, from_ref=source_ref or source_branch)
         checkout = new_branch
     else:
         checkout = source_branch
@@ -954,7 +958,8 @@ async def delete_repo_branch(
     if not repo or source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
     await authorize_repo(iam, repo, workspace_id, write=True)
-    name = await require_served_ref(source_control, repo, name, workspace_id) or name
+    # By its name, with no lookup: the forge answers its own "not found".
+    name = require_requested_branch(repo, name, workspace_id) or name
     try:
         await run_in_threadpool(source_control.delete_branch, repo_id=repo, name=name)
     except SourceControlError as exc:
@@ -1034,15 +1039,30 @@ async def provision_environment(
     require_ref(body.branch, "branch")
     params = client_template_params(body.params)
     source_branch = body.source_branch
+    source_ref: str | None = None
     repo_id = _default_repo_id(body.repo_id)
     if repo_id:
         require_own_branch(repo_id, body.branch, body.workspace_id)
     if repo_id and source_control is not None:
         # Cloning grants the caller write on the repository: only when they may.
         await authorize_repo(iam, repo_id, body.workspace_id, write=True)
+        if body.branch:
+            # A new branch is made from the source's commit, never its name.
+            source_ref = await require_served_ref(
+                source_control, repo_id, source_branch, body.workspace_id
+            )
+        else:
+            # The checkout itself: a branch, by its name.
+            source_branch = (
+                await require_served_branch(
+                    source_control, repo_id, source_branch, body.workspace_id
+                )
+                or source_branch
+            )
+    elif repo_id:
+        # Nothing is cloned with no forge: the name is checked, not looked up.
         source_branch = (
-            await require_served_ref(source_control, repo_id, source_branch, body.workspace_id)
-            or source_branch
+            require_requested_branch(repo_id, source_branch, body.workspace_id) or source_branch
         )
     checkout_branch = body.branch or source_branch
 
@@ -1058,6 +1078,7 @@ async def provision_environment(
                 email=str(current_user.email),
                 source_branch=source_branch,
                 new_branch=body.branch,
+                source_ref=source_ref,
                 with_token=service.clones_with_token,
             )
             params["repo_url"] = repo_url
@@ -1270,9 +1291,12 @@ async def ensure_sandbox_runtime(
     require_ref(branch, "branch")
     if source_control is not None:
         await authorize_repo(iam, repo_id, workspace_id, write=True)
-        branch = await require_served_ref(source_control, repo_id, branch, workspace_id) or branch
+        branch = (
+            await require_served_branch(source_control, repo_id, branch, workspace_id) or branch
+        )
     else:
-        require_own_branch(repo_id, branch, workspace_id)
+        # Nothing is cloned with no forge: the name is checked, not looked up.
+        branch = require_requested_branch(repo_id, branch, workspace_id) or branch
     label = _code_runtime_label(workspace_id=workspace_id, repo_id=repo_id, branch=branch)
     name = _sandbox_workspace_name(workspace_id=workspace_id, repo_id=repo_id, branch=branch)
 

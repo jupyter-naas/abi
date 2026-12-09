@@ -25,6 +25,14 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 `upsert_files([FileWrite(path, b"", delete=True)], ...)`: one commit, and the
 `delete` flag crosses NATS (`FileWrite.delete`, field 4).
 
+`get_branch(repo_id, name)` reads one branch by its exact name
+(`refs/heads/<name>`: never a tag or another ref of that name), or
+BranchNotFoundError: Forgejo `GET /repos/{o}/{r}/branches/{name}`, local git
+`rev-parse refs/heads/<name>`. `list_branches` gives every branch (Forgejo reads
+every page; local git names each by its full name, never `heads/<x>`). The local
+git adapter reads a short ref as a branch, then a tag, before any other place git
+looks (`refs/<x>`, `$GIT_DIR/<x>`), for reads and for a new branch's source.
+
 Forge access (see "Decision: forge access follows IAM" below):
 `remove_collaborator`, `list_user_repos` (what a forge user reaches as a
 collaborator, never through a team: Forgejo checks each repository's collaborators), `revoke_git_tokens(user_id, label=None)`, `sweep_git_tokens()` (the
@@ -51,7 +59,7 @@ Actions by resource (the NATS subject is the operation under
 | Level | Action: resource |
 |---|---|
 | list | `ListRepos`: each `repo`; `ListContents`, `ListCommits`, `ListWorkflowRuns`: `repo`; `ListBranches`: each `branch`; `ListProposals`: each `proposal`; `ListProposalCommits`, `ListComments`, `ListReviews`, `ListChecks`: `proposal` |
-| read | `GetFile`, `GetDiff`: `repo`; `GetProposal`, `GetProposalDiff`: `proposal` |
+| read | `GetFile`, `GetDiff`: `repo`; `GetBranch`: `branch`; `GetProposal`, `GetProposalDiff`: `proposal` |
 | write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`: `proposal`; `MintGitToken` (also `revoke_git_tokens` and `reconcile_forge_user`): `forge_user/<principal>` |
 | admin | `DeleteRepo`, `AddCollaborator`: `repo`; `SetBranchProtection`: `branch`; `EnsureUser`: `forge_user/<principal>` |
 
@@ -179,6 +187,11 @@ repository (`names.py`), whoever calls (Nexus, a module over NATS, in process):
   accepted);
 - a **branch or ref** follows `git check-ref-format` (no `..`, `~`, `^`, `:`,
   space, `@{`, leading `-` or `.`), and has no `#` or `?`;
+- a **new branch** (`create_branch`) also takes no name git reads elsewhere
+  first (`new_branch_name_ok`): no first segment that is a ref namespace (`refs`,
+  `heads`, `tags`, `remotes`, `pull`, `notes`, `for`, ..., in any case) or a
+  pseudo-ref (`HEAD`, `ORIG_HEAD`, `FETCH_HEAD`, `AUTO_MERGE`, ...): a branch
+  `pull/1/head` would be read as the pull request's `refs/pull/1/head`;
 - `get_diff` takes two **commit ids** (7 to 64 hexadecimal digits);
 - a **username** is one segment of letters, digits, `.`, `_` and `-`.
 

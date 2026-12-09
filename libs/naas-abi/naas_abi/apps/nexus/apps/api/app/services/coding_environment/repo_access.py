@@ -47,7 +47,11 @@ from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService
 from naas_abi_core.services.iam.names import NONE, PLATFORM, encode_id, encode_segment
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
-from naas_abi_core.services.source_control.SourceControlPorts import Repo
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    Branch,
+    BranchNotFoundError,
+    Repo,
+)
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
     repo_key,
@@ -164,7 +168,7 @@ class RefNotServed(LookupError):
 
 # A commit id in full: a short one is guessed (one in a few thousand 7-digit
 # prefixes names a commit of a large repository).
-_FULL_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_FULL_COMMIT = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 
 
 def foreign_office_branch(repo_id: str, name: str | None, workspace_id: str) -> bool:
@@ -192,30 +196,70 @@ def _requested_branch(ref: str) -> str | None:
     return ref
 
 
+def requested_branch(repo_id: str, name: str | None, workspace_id: str) -> str | None:
+    """The branch name a request gives (``refs/heads/<x>``, ``heads/<x>`` or
+    ``<x>``), by name only, with no lookup: for a branch to delete (the forge
+    answers its own "not found") and for a checkout when no forge is wired.
+    ``RefNotServed`` on the shared repository for another ref
+    (``refs/pull/...``) or another workspace's office branch. Another
+    repository is the workspace's own: the name goes on unchanged."""
+    if not name or not is_shared_repo(repo_id):
+        return name
+    branch = _requested_branch(name)
+    if branch is None or foreign_office_branch(repo_id, branch, workspace_id):
+        raise RefNotServed(name)
+    return branch
+
+
+def _lookup(sc: SourceControlService, repo_id: str, ref: str, workspace_id: str) -> Branch:
+    """The branch a request's ref names on the shared repository, read by its
+    exact name, or ``RefNotServed``. Read as ``api``: the route's own guard
+    decided the read, and a caller with ``GetFile`` needs no ``ListBranches``."""
+    branch = requested_branch(repo_id, ref, workspace_id)
+    if branch is None:
+        raise RefNotServed(ref)
+    try:
+        with as_service_account("api"):
+            return sc.get_branch(repo_id=repo_id, name=branch)
+    except BranchNotFoundError as exc:
+        raise RefNotServed(ref) from exc
+
+
 def served_ref(
     sc: SourceControlService, repo_id: str, ref: str | None, workspace_id: str
 ) -> str | None:
-    """The ref to read ``repo_id`` at, for a request's ``ref`` in
-    ``workspace_id``; ``RefNotServed`` when the code section does not serve it.
+    """The commit to read ``repo_id`` at, for a request's ``ref`` in
+    ``workspace_id`` (a file, a listing, commits, a new branch's source);
+    ``RefNotServed`` when the code section does not serve it.
 
-    On the shared repository it is an allow-list: a full commit id, or a branch
-    that exists by that exact name (``refs/heads/<x>``, ``heads/<x>`` or
-    ``<x>``) and is not another workspace's office branch, passed on by its
-    name. Everything else is refused: a pull request's ``refs/pull/<n>/head``
-    (it holds the commits of the branch it came from), any other namespace, a
-    pseudo-ref (``ORIG_HEAD``), a tag, a short commit id, a name in another
-    case or that does not exist. Another repository is the workspace's own:
-    its refs go on unchanged. ``None`` is the default branch."""
+    On the shared repository it is an allow-list: a full commit id (40 or 64
+    hex digits), or a branch that exists by that exact name (``refs/heads/<x>``,
+    ``heads/<x>`` or ``<x>``) and is not another workspace's office branch,
+    passed on as its commit id: never a short name the forge or git could read
+    as another ref (``refs/<x>`` comes before ``refs/heads/<x>``). Everything
+    else is refused: a pull request's ``refs/pull/<n>/head`` (it holds the
+    commits of the branch it came from), any other namespace, a pseudo-ref
+    (``ORIG_HEAD``), a tag, a short commit id, a name in another case or that
+    does not exist. Another repository is the workspace's own: its refs go on
+    unchanged. ``None`` is the default branch."""
     if not ref or not is_shared_repo(repo_id):
         return ref
     if _FULL_COMMIT.fullmatch(ref):
+        return ref.lower()
+    return _lookup(sc, repo_id, ref, workspace_id).commit_sha
+
+
+def served_branch(
+    sc: SourceControlService, repo_id: str, ref: str | None, workspace_id: str
+) -> str | None:
+    """The branch name to pass on, where the forge takes a branch (a
+    proposal's source and target, a checkout): on the shared repository, a
+    branch that exists by that exact name and is not another workspace's
+    office branch, or ``RefNotServed`` (a commit id too). Another repository's
+    ref goes on unchanged."""
+    if not ref or not is_shared_repo(repo_id):
         return ref
-    branch = _requested_branch(ref)
-    if branch is None or foreign_office_branch(repo_id, branch, workspace_id):
-        raise RefNotServed(ref)
-    if branch not in {b.name for b in sc.list_branches(repo_id=repo_id)}:
-        raise RefNotServed(ref)
-    return branch
+    return _lookup(sc, repo_id, ref, workspace_id).name
 
 
 def clone_url(sc: SourceControlService, repo_id: str) -> str:

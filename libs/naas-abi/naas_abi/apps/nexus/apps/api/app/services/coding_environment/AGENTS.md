@@ -124,23 +124,39 @@ Decision:
   its short or its full name (`refs/heads/…`, `heads/…`, `refs/remotes/<r>/…`), for a
   proposal from or into one, and list none (branches, proposals, workflow runs).
   - **A request's ref** on the shared repository is an allow-list
-    (`repo_access.served_ref`, `require_served_ref`), wherever a route takes one (a
-    file, a listing, commits, a new branch's source, a branch deleted, provisioning,
-    the sandbox, code review's new branch and proposal): a full commit id (40 or 64
-    hex digits), or a branch that exists by that exact name (`refs/heads/<x>`,
-    `heads/<x>` or `<x>`, checked against `list_branches`) and is not another
-    workspace's office branch, passed on to the forge by its name. Everything else is
-    a 404: a pull request's `refs/pull/<n>/head` (it holds the commits of the branch it
-    came from, is kept after the merge, and its number is easy to guess), any other
+    (`repo_access.served_ref` / `served_branch`, `require_served_ref` /
+    `require_served_branch`), wherever a route takes one: a full commit id (40 or 64
+    hex digits, any case), or a branch that exists by that exact name
+    (`refs/heads/<x>`, `heads/<x>` or `<x>`) and is not another workspace's office
+    branch. The branch is read with `get_branch`, one lookup by name, as `api`: the
+    route's guard already decided the read, so a caller with `GetFile` needs no
+    `ListBranches`, and the forge's pages do not limit it. Everything else is a 404:
+    a pull request's `refs/pull/<n>/head` (it holds the commits of the branch it came
+    from, is kept after the merge, and its number is easy to guess), any other
     namespace, a pseudo-ref (`ORIG_HEAD`), a tag, a short commit id (a 7-digit prefix
-    is guessed), a name in another case or one that does not exist. The local git
-    adapter reads a branch by its exact name before any other ref of that name.
+    is guessed), a name in another case or one that does not exist.
+  - **What goes on to the forge:** where it only needs a commit (a file, a listing,
+    commits, a new branch's source in the code routes, code review and provisioning)
+    the branch's commit id from the lookup, never a short name the forge or git
+    could read as another ref (`refs/<x>` comes before `refs/heads/<x>`). Where it
+    takes a branch (a proposal's source and target, a checkout in provisioning and
+    the sandbox) the branch's name, and a commit id is refused. A branch to delete
+    is named by its name with no lookup (`requested_branch`: the office check on the
+    normalized name), and the forge answers its own "not found". With no forge
+    wired, provisioning and the sandbox check the name the same way: nothing is
+    cloned.
+  - **A new branch** takes no name under a git ref namespace or a pseudo-ref
+    (`pull/1/head`, `notes/x`, `heads/x`, `ORIG_HEAD`, ...), on every repository:
+    the core service refuses it (`new_branch_name_ok`, 422), so no branch shadows a
+    pull request's ref. A branch `heads/<x>` made before stays, read as
+    `refs/heads/heads/<x>` (its full name), not by `heads/<x>`.
   - **A name the forge gives** (a listed branch, a proposal's source and target, a
     run's branch) gets the office check only (`foreign_office_branch`): a branch
     named under a git namespace (`changes/…`, `notes/…`) is listed and served. A
     proposal whose source is its own pull ref (AGit, a fork gone) is judged by its
-    target. A pull request's workflow run names its pull ref, not its branch: on the
-    shared repository, such runs are not listed.
+    target: an AGit push is published by a person who has those commits, as a
+    branch proposal into `main` is. A pull request's workflow run names its pull
+    ref, not its branch: on the shared repository, such runs are not listed.
 
 Consequences:
 

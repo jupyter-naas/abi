@@ -29,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
     authorize_repo,
     get_iam,
     require_own_branch,
+    require_served_branch,
     require_served_ref,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
@@ -487,10 +488,11 @@ async def create_proposal(
     iam: IIAMService | None = Depends(get_iam),
 ) -> ProposalOut:
     await _write_repo(current_user, body, iam)
-    source_branch = await require_served_ref(
+    # A proposal's two ends are branches, named by their names: never a commit.
+    source_branch = await require_served_branch(
         service, body.repo_id, body.source_branch, body.workspace_id
     )
-    target_branch = await require_served_ref(
+    target_branch = await require_served_branch(
         service, body.repo_id, body.target_branch, body.workspace_id
     )
     await _as_forge_user(service, current_user, body, iam)
