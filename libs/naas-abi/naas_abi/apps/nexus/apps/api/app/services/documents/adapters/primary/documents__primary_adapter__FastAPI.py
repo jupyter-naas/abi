@@ -2522,7 +2522,10 @@ async def _ensure_runtime_impl(
                 status: WorkspaceStatus = await run_in_threadpool(
                     coding.get_status, workspace_id=existing.id
                 )
-                start_params = _sidecar_start_params(existing.sidecar_secret)
+                start_params = _sidecar_start_params(existing.sidecar_secret) or {}
+                # A build reads the clone URL again: a workspace of before kept
+                # one with a token in it (Coder keeps a parameter's last value).
+                start_params["repo_url"] = await run_in_threadpool(_git_clone_url, sc, repo_id)
                 if status.phase in ("stopped", "stopping"):
                     # The build names the container after the owner's account and
                     # the workspace's real name (one of before may be

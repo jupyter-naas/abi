@@ -25,6 +25,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_c
 from naas_abi_core import logger
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_ERROR,
+    PHASE_RUNNING,
     PHASE_STOPPED,
 )
 
@@ -103,15 +104,21 @@ async def _prepare(
 
 
 async def _build_taken(coding: Any, environment_id: str) -> bool | None:
-    """Whether a start that raised had its build taken: the workspace is no
-    longer stopped or in error (a start builds from either). None when the
-    status cannot be read either: the new key then stays, unrecorded, and the
-    next move revokes it."""
+    """Whether a start that raised had its build taken, from the workspace's
+    status read again: running, it was (the build holds the new key); stopped
+    or in error, it was not. Anything else (``provisioning`` is also a
+    workspace still stopping, whose start Coder refused), or a status that
+    cannot be read, is unknown (None): the new key then stays, unrecorded,
+    and the next move revokes it."""
     try:
         status = await run_in_threadpool(coding.get_status, workspace_id=environment_id)
     except Exception:  # noqa: BLE001 - unknown: neither recorded nor revoked
         return None
-    return status.phase not in (PHASE_STOPPED, PHASE_ERROR)
+    if status.phase == PHASE_RUNNING:
+        return True
+    if status.phase in (PHASE_STOPPED, PHASE_ERROR):
+        return False
+    return None
 
 
 async def start_rebinding(

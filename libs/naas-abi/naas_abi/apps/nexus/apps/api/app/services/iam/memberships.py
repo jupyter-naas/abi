@@ -1054,11 +1054,7 @@ class Memberships:
                 iam.detach_policy(policy, plan.principal_id, where)
             self._sync_admin_models(iam, plan.principal_id)
             self._follow_platform_files(iam, plan.principal_id)
-        for follower in list(self.principal_followers):
-            try:
-                follower(plan.principal_id)
-            except Exception:  # noqa: BLE001 - the membership change stands
-                logger.exception(f"Follower {follower!r} failed for {plan.principal_id}")
+        self._follow(plan.principal_id)
         if plan.level_join or plan.level_leave:
             logger.info(
                 f"Level of {plan.principal_id}: joined {plan.level_join}, left "
@@ -1072,6 +1068,18 @@ class Memberships:
             or plan.detach
             or plan.mirrored
         )
+
+    def _follow(self, *principal_ids: str) -> None:
+        """Run the ``principal_followers`` for each person whose groups or
+        policies a change touched: every path that removes one runs them (a
+        plan, a role detached, a seat left, a level changed, a container
+        deleted). In the worker thread of the change; a failure is logged."""
+        for principal_id in dict.fromkeys(principal_ids):
+            for follower in list(self.principal_followers):
+                try:
+                    follower(principal_id)
+                except Exception:  # noqa: BLE001 - the membership change stands
+                    logger.exception(f"Follower {follower!r} failed for {principal_id}")
 
     @staticmethod
     def _sync_admin_models(iam: Any, principal_id: str) -> None:
@@ -1469,6 +1477,7 @@ class Memberships:
             with as_service_account("api"):
                 iam.remove_group_member(found, principal_id)
                 self._sync_admin_models(iam, principal_id)
+            self._follow(principal_id)
             changes.append(
                 GroupChange(REMOVE_MEMBER, found, principal_id, seat.container, _asker(by), _now())
             )
@@ -1567,6 +1576,7 @@ class Memberships:
                             GroupChange(REMOVE_MEMBER, other, principal_id, top, asked, _now())
                         )
                 self._sync_admin_models(iam, principal_id)
+                self._follow(principal_id)
             return before
 
         before = await self._run(work, as_api=by is None, user=by)
@@ -1592,6 +1602,7 @@ class Memberships:
                         GroupChange(REMOVE_MEMBER, group, principal_id, top, None, _now())
                     )
             self._sync_admin_models(iam, principal_id)
+            self._follow(principal_id)
 
         await self._run(work)
         await self._audit(changes)
@@ -1751,6 +1762,8 @@ class Memberships:
                 if other != role:
                     iam.detach_policy(_POLICY_OF[other], principal_id, scope)
             self.mirror_org_wide(iam, principal_id, scope, role)
+            if any(other != role for other in held):
+                self._follow(principal_id)  # a role taken away (a demotion)
 
         await self._run(work, as_api=by is None, user=by)
         await self._audit(changes)
@@ -1835,6 +1848,8 @@ class Memberships:
                     if other != role:
                         iam.detach_policy(_POLICY_OF[other], principal_id, scope)
                 self.mirror_org_wide(iam, principal_id, scope, role)
+                if any(other != role for other in held):
+                    self._follow(principal_id)
                 granted += 1
             return granted, kept
 
@@ -1869,6 +1884,8 @@ class Memberships:
             for role in held:
                 iam.detach_policy(_POLICY_OF[role], principal_id, scope)
             self.mirror_org_wide(iam, principal_id, scope, None)
+            if held:
+                self._follow(principal_id)
             return bool(held)
 
         revoked = await self._run(work, as_api=by is None, user=by)
@@ -1925,14 +1942,24 @@ class Memberships:
         below it, and every container below it."""
         if workspace_id:
             scope = workspace_container(org_id, workspace_id)
+            # Who held a role there loses what it reached: followed once it is gone.
+            held = [member.principal_id for member in await self.members(scope)]
             await self._run(lambda iam: iam.delete_container(SERVICE, WORKSPACE, workspace_id))
+            await self._run(lambda iam: self._follow(*held))
             await self._run(lambda iam: self._forget_platform_files(iam, workspace_id))
             self._authz.forget_workspace(workspace_id)
             LEVELS.forget_top(scope)
             await self._notify(scope, dropped=True)
             return
         if org_id:
+            scopes = [org_container(org_id), *await self.containers_in(org_id)]
+            held_in_org = [
+                member.principal_id
+                for members in (await self.members_of(scopes)).values()
+                for member in members
+            ]
             await self._run(lambda iam: iam.delete_container(SERVICE, ORGANIZATION, org_id))
+            await self._run(lambda iam: self._follow(*held_in_org))
             self._authz.forget_workspaces()  # its workspaces went with it
             LEVELS.forget_top(org_container(org_id))
 

@@ -207,6 +207,9 @@ resource "coder_agent" "main" {
     #     a submodule) never gets the token.
     REPO_URL="$(echo '${local.repo_url_b64}' | base64 -d)"
     BRANCH="$(echo '${local.branch_b64}' | base64 -d)"
+    # A workspace of before may still get a clone URL with a token in it
+    # (Coder keeps a parameter's last value): never used as it is.
+    REPO_URL="$(printf '%s' "$REPO_URL" | sed -E 's#^(https?://)[^/@]*@#\1#')"
     # Only the helper an earlier start registered for every host: the person's
     # own helpers (a store for GitHub, ...) stay.
     git config --global --unset-all credential.helper '\.abi-git-credential' 2>/dev/null || true
@@ -224,7 +227,12 @@ resource "coder_agent" "main" {
       "$ABI_API_BASE/api/coding-environments/git-credential"
     HELPER
       chmod 0700 "$HOME/.abi-git-credential"
-      git config --global "credential.$FORGE_BASE.helper" "$HOME/.abi-git-credential $FORGE_HOST"
+      # git's own cache answers first, for an hour (less than a token's life):
+      # one token for many fetches and pushes, not one each. A token refused
+      # (access ended) is erased from it, and git asks Nexus again.
+      git config --global --unset-all "credential.$FORGE_BASE.helper" 2>/dev/null || true
+      git config --global --add "credential.$FORGE_BASE.helper" "cache --timeout=3600"
+      git config --global --add "credential.$FORGE_BASE.helper" "$HOME/.abi-git-credential $FORGE_HOST"
     fi
     # 5) Clone the monorepo on this workspace's branch (branch-per-workspace).
     #    Always ensure the folder exists so code-server has something to open

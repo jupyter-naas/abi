@@ -1480,6 +1480,7 @@ async def start_environment(
     workspace_id: str,
     current_user: User = Depends(get_current_user_required),
     service: CodingEnvironmentService = Depends(_get_coding_environment_service),
+    source_control: SourceControlService | None = Depends(_get_source_control_service),
     db: AsyncSession = Depends(get_db),
     iam: IIAMService | None = Depends(get_iam),
 ) -> EnvironmentResponse:
@@ -1488,7 +1489,15 @@ async def start_environment(
         await _orchestrator_user(service, current_user)
         row = await db.get(CodingEnvironmentModel, environment_id)
         current = await run_in_threadpool(service.get_status, workspace_id=environment_id)
-        if row is not None and row.sidecar_base and current.phase in (PHASE_STOPPED, PHASE_ERROR):
+        builds = current.phase in (PHASE_STOPPED, PHASE_ERROR)
+        params: dict[str, str] = {}
+        if builds and row is not None and row.repo_id and source_control is not None:
+            # A build reads the clone URL again: a workspace of before kept one
+            # with a token in it (Coder keeps a parameter's last value).
+            params["repo_url"] = await run_in_threadpool(
+                clone_url, source_control, str(row.repo_id)
+            )
+        if builds and row is not None and row.sidecar_base:
             # The build names the container after the owner's account now: its
             # agent moves to that sidecar once the start succeeded.
             status = await start_rebinding(
@@ -1502,9 +1511,12 @@ async def start_environment(
                     f"{current.name.lower()}:{_SIDECAR_PORT}"
                 ),
                 label=current.name,
+                params=params,
             )
         else:
-            status = await run_in_threadpool(service.start, workspace_id=environment_id)
+            status = await run_in_threadpool(
+                service.start, workspace_id=environment_id, params=params or None
+            )
     except CodingEnvironmentError as exc:
         raise _http_error(exc) from exc
     return _to_env(status)
