@@ -5,7 +5,7 @@ export const DEFAULT_NAV_ORDER = [
   'files',
   'chat',
   'agent-sessions',
-  'tasks',
+  'work',
   'maps',
   'ontology',
   'graph',
@@ -42,7 +42,7 @@ export function shiftForReorder(index: number, from: number, to: number): number
 
 /**
  * Earlier defaults: a saved order still equal to one of them was never customised.
- * `board` is the id Tasks had before its rename.
+ * `tasks` (earlier `board`) is the retired Workspace Tasks section.
  */
 const PREVIOUS_DEFAULT_NAV_ORDERS: readonly (readonly string[])[] = [
   ['home', 'apps', 'files', 'chat', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'],
@@ -51,6 +51,7 @@ const PREVIOUS_DEFAULT_NAV_ORDERS: readonly (readonly string[])[] = [
   ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'],
   ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'],
   ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'],
+  ['home', 'search', 'apps', 'files', 'chat', 'agent-sessions', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'],
 ];
 
 /**

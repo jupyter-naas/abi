@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { WorkspaceLayout } from '@/components/shell/workspace-layout';
 import { CurrentWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
 import { CurrentWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
+import { CurrentWorkspaceWork } from '@/components/work/workspace-work';
 import { ShellTitleProvider } from '@/components/shell/shell-title';
 import { TopNavProvider } from '@/components/shell/topnav-content';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -221,7 +222,10 @@ export default function WorkspaceShellLayout({
             <CurrentWorkspaceOrchestrations>
               {/* The person's agent sessions, read once: the rail's badge, the section, the page. */}
               <CurrentWorkspaceAgentSessions>
-                <WorkspaceLayout>{children}</WorkspaceLayout>
+                {/* The workspace's Work state (projects, workflows, live changes), read while shown. */}
+                <CurrentWorkspaceWork>
+                  <WorkspaceLayout>{children}</WorkspaceLayout>
+                </CurrentWorkspaceWork>
               </CurrentWorkspaceAgentSessions>
             </CurrentWorkspaceOrchestrations>
           </TopNavProvider>

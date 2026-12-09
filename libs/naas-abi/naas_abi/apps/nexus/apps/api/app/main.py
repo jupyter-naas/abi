@@ -759,6 +759,28 @@ async def _place_workspace_resources() -> None:
         logging.getLogger(__name__).exception("Nexus could not place its workspaces' resources")
 
 
+async def _retire_workspace_tasks() -> None:
+    """Archive Workspace Tasks' rows to the engine's object storage and drop its tables
+    (``core/workspace_tasks_archive.py``), as Nexus's own service account. Never stops the
+    start: what fails is logged, and the next start tries again."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_tasks_archive import (
+        retire_workspace_tasks,
+    )
+    from naas_abi_core.engine.call_context import as_service_account
+
+    def storage():  # noqa: ANN202 - the engine's ObjectStorageService, None without an engine
+        try:
+            from naas_abi import ABIModule
+
+            return ABIModule.get_instance().engine.services.object_storage
+        except Exception:  # noqa: BLE001 - standalone Nexus: no object storage
+            return None
+
+    with as_service_account("api"):
+        await retire_workspace_tasks(async_engine, storage)
+
+
 async def _startup(app: FastAPI) -> None:
     """Application startup handler."""
     configure_logging()
@@ -779,6 +801,9 @@ async def _startup(app: FastAPI) -> None:
         print(f"✗ Database initialization failed: {e}")
         print("  API will not start without database connection.")
         raise
+
+    # Workspace Tasks was removed: its tables are archived to object storage, then dropped.
+    await _retire_workspace_tasks()
 
     await _move_secrets_to_the_secrets_key(app)
 
@@ -1200,6 +1225,14 @@ def _configure_middleware(app: FastAPI) -> None:
     app.add_middleware(RemoteAppPreflight)
     # A remote app's path holds its grant: never print it in the access log.
     redact_grants_in_access_log()
+
+    # OpenShell's OCSF records (POST <path>/v1/logs), when the engine's agent_session
+    # has a receiver: outside the user API (its sign-in, its activity log, its CORS).
+    from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__OTLP import (  # noqa: E501
+        OcsfReceiverMiddleware,
+    )
+
+    app.add_middleware(OcsfReceiverMiddleware)
 
     # Outermost: one span per request, around everything else (no-op unless the
     # engine config enables telemetry).

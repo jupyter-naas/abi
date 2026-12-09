@@ -3,6 +3,9 @@ from dataclasses import replace
 
 import pytest
 
+from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_agent_profiles import (
+    InMemoryAgentProfiles,
+)
 from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_project_workflows import (
     InMemoryProjectWorkflows,
 )
@@ -29,6 +32,7 @@ from naas_abi_core.services.work.workflows.domain.models import (
     InvalidWorkflow,
     PlacedSchedule,
     PlacedTask,
+    ProfileChoice,
     ProjectNotFound,
     Recipe,
     Role,
@@ -37,6 +41,10 @@ from naas_abi_core.services.work.workflows.domain.models import (
     WorkflowError,
     WorkflowInUse,
     WorkflowNotFound,
+)
+from naas_abi_core.services.work.workflows.domain.recipes import (
+    ProfileNames,
+    ProfileRecipeCheck,
 )
 
 pytestmark = pytest.mark.anyio
@@ -390,8 +398,9 @@ async def test_recipes_are_checked_and_a_new_model_must_be_listed():
         await setup.catalog.update(with_review_recipe(Recipe("claude", "gpt-x")))
     with pytest.raises(
         InvalidWorkflow, match="Review's recipe: Unknown provider 'gemini'"
-    ):
+    ) as refused:
         await setup.catalog.update(with_review_recipe(Recipe("gemini")))
+    assert refused.value.element == "agent:review"
     saved = await setup.catalog.update(
         with_review_recipe(Recipe("claude", "claude-opus-5-5", None, " Be terse. "))
     )
@@ -849,3 +858,37 @@ async def test_workflows_no_one_owns_go_to_one_user_and_a_user_s_go_on_one_by_on
     assert setup.changes == changes + 2
     with pytest.raises(WorkflowNotFound):
         await setup.catalog.hand_over(404, "user:1")
+
+
+async def test_recipes_on_agent_profiles_name_the_agent_refused():
+    """The catalog with `ProfileRecipeCheck`: a seed on the engine's profile, a model the workspace does not offer."""
+    profiles = InMemoryAgentProfiles(
+        [ProfileChoice("claude-code", "Claude Code", "claude-sonnet-5", True, False)]
+    )
+    catalog = WorkflowCatalog(
+        InMemoryWorkflowRepository(),
+        InMemoryProjectWorkflows({}),
+        ProfileRecipeCheck(profiles, ProfileNames({"claude": "claude-code"})),
+    )
+    await catalog.seed(InMemorySeedSource(SeedData(agent="claude-code")))
+    standard = await catalog.workflow(1)
+    assert {a.recipe.provider for a in standard.agents} == {"claude-code"}
+    # Saved as seeded: the profile is there, and no model is chosen.
+    assert await catalog.update(replace(standard, send_back_limit=4)) is not None
+    standard = await catalog.workflow(1)
+    qa = standard.column("qa")
+    assert qa is not None
+    chosen = replace(qa.agents[0], recipe=Recipe("claude-code", "claude-sonnet-5"))
+    with pytest.raises(
+        InvalidWorkflow, match="does not offer claude-sonnet-5"
+    ) as refused:
+        await catalog.update(
+            replace(
+                standard,
+                columns=tuple(
+                    replace(c, agents=(chosen,)) if c.id == "qa" else c
+                    for c in standard.columns
+                ),
+            )
+        )
+    assert refused.value.element == "agent:qa"

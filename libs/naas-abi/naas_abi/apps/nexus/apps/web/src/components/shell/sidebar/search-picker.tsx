@@ -10,7 +10,7 @@ export type SearchPickerOption = { value: string; label: string; detail?: string
 
 /**
  * A keyboard-accessible picker with a search box, shared across the app: cumulative (ontology
- * files, systems and types; tasks; maps) or, ``single``, one choice (the Files Drive and View
+ * files, systems and types; maps) or, ``single``, one choice (the Files Drive and View
  * pickers, the Settings column's Organization and Workspace): picking closes it and the choice
  * is checked, not ticked. Without ``allLabel`` there is no All row.
  */

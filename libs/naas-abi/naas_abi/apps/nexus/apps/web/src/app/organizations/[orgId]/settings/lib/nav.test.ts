@@ -21,6 +21,20 @@ describe('org settings nav', () => {
     expect(slugs('member', iam('iam:Explain', 'nexus:ReadSystem'))).toEqual([]);
   });
 
+  it('shows Access › Sandbox policy to its owners and admins only when it offers agent sessions', () => {
+    for (const role of ['owner', 'admin']) {
+      expect(slugs(role)).not.toContain('sandbox-policy');
+      const offered = orgSettingsNavForRole(role, { offered: { agent_session: true } });
+      const entry = offered.find((item) => item.slug === 'sandbox-policy');
+      expect(entry?.label).toBe('Sandbox policy');
+      expect(entry?.group).toBe('Access');
+      expect(orgSettingsNavForRole(role, { offered: { agent_session: false } }).map((i) => i.slug)).not.toContain(
+        'sandbox-policy'
+      );
+    }
+    expect(orgSettingsNavForRole('member', { offered: { agent_session: true } })).toEqual([]);
+  });
+
   it('shows users to owners', () => {
     expect(slugs('owner')).toContain('users');
   });

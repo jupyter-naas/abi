@@ -9,22 +9,36 @@ default agent is the fake ACP agent, with its history in
 Opened with a terminal size, the agent's end has ``terminal`` (the size) and
 calls ``on_resize`` at each ``resize``; the default agent is then the fake
 agent's TUI mode (``--tui <ACP session id>`` in the spec's arguments).
+
+A person's files go to ``<files_root>/<owner>/<session>/.pastes/<file id>/<name>``
+on this host's disk (``files_root``: a new temporary folder by default), where
+the fake agent reads them.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import re
+import tempfile
+import threading
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
+from naas_abi_core.services.agent_session.adapters.secondary.local_paste_files import (
+    put_local_file,
+    remove_local_files,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentConnection,
     AgentTransport,
+    FileTarget,
     LaunchSpec,
     TerminalSize,
 )
+from naas_abi_core.services.agent_session.paste_files import PASTES_FOLDER
 
 STDERR_TAIL_BYTES = 4096
+_SAFE_SEGMENT = re.compile(r"[A-Za-z0-9._@:-]{1,128}")
 
 
 class AgentExit(Exception):
@@ -201,12 +215,15 @@ class AgentTransportInMemoryAdapter(AgentTransport):
         agent: AgentFactory | None = None,
         *,
         state_root: str | None = None,
+        files_root: str | None = None,
     ) -> None:
         if agent is None:
             if state_root is None:
                 raise ValueError("Give an agent, or a state_root for the fake agent")
             agent = fake_agent(state_root)
         self._agent = agent
+        self._files_root = Path(files_root) if files_root is not None else None
+        self._files_lock = threading.Lock()
         self.opened: list[LaunchSpec] = []
         self.connections: list[AgentConnection] = []
         self.terminals: list[TerminalSize | None] = []  # each open's size
@@ -238,3 +255,26 @@ class AgentTransportInMemoryAdapter(AgentTransport):
         self.terminals.append(terminal)
         self.connections.append(connection)
         return connection
+
+    # -- a person's files -------------------------------------------------------------
+
+    def _folder(self, target: FileTarget) -> Path:
+        with self._files_lock:
+            if self._files_root is None:
+                self._files_root = Path(tempfile.mkdtemp(prefix="agent-session-files-"))
+        parts = (target.owner or "-", target.session_id or "-")
+        for part in parts:
+            if not _SAFE_SEGMENT.fullmatch(part) or part in (".", ".."):
+                raise ValueError(f"Invalid id for a folder name: {part!r}")
+        return self._files_root.resolve().joinpath(*parts)
+
+    def paste_folder(self, target: FileTarget) -> str | None:
+        return str(self._folder(target) / PASTES_FOLDER)
+
+    async def put_file(
+        self, target: FileTarget, *, name: str, chunks: AsyncIterator[bytes]
+    ) -> str:
+        return str(await put_local_file(self._folder(target), name, chunks))
+
+    async def remove_files(self, target: FileTarget) -> None:
+        await asyncio.to_thread(remove_local_files, self._folder(target))

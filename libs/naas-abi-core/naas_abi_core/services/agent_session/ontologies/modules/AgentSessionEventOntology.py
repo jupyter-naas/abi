@@ -1,8 +1,9 @@
 """The audit events of ``agent_session`` (``EventService.emit``): start, prompt,
 answer, cancel and close of a session, a start directly as the user on an
 enrolled machine, the enrolment and removal of a machine, the create, update
-and delete of a workspace profile, an offer refusal, and the mint and
-revocation of a session's MCP key (its id, never its value). The session's own
+and delete of a workspace profile, an offer refusal, the mint and revocation
+of a session's MCP key (its id, never its value), and a file added to a
+session's sandbox (its name and size, never its content). The session's own
 events are in its store. No event holds a secret value."""
 
 from __future__ import annotations
@@ -49,6 +50,8 @@ def _uris(*names: str) -> dict[str, str]:
         "turn_cancelled": "turnCancelled",
         "writer": "writer",
         "previous_writer": "previousWriter",
+        "file_name": "fileName",
+        "size": "size",
     }
     base.update({name: f"{_NS}{camel[name]}" for name in names})
     return base
@@ -339,3 +342,18 @@ class AgentSessionTerminalWriterChanged(_AgentSessionEvent):
     previous_writer: (
         Annotated[str, Field(description="The tab that had it.")] | None
     ) = None
+
+
+class AgentSessionFileAdded(_AgentSessionEvent):
+    """A person added a file to the sandbox of an agent session (pasted,
+    dropped or picked): its clean name and its size, never its content."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionFileAdded"
+    _name: ClassVar[str] = "AgentSessionFileAdded"
+    _property_uris: ClassVar[dict] = _uris("file_name", "size")
+    _object_properties: ClassVar[set[str]] = set()
+
+    file_name: (
+        Annotated[str, Field(description="The file's name in the sandbox.")] | None
+    ) = None
+    size: Annotated[int, Field(description="The file's size in bytes.")] | None = None

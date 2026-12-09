@@ -134,6 +134,7 @@ def rig(tmp_path):
 class TestMachineTransport(GenericAgentTransportTest):
     HAS_PROCESSES = True
     HAS_PTY = False  # a node runs ACP processes only: no takeover on a machine
+    TAKES_FILES = False  # node/v1 writes no file yet: refused, no paste folder
 
     @pytest.fixture
     def transport(self, rig):

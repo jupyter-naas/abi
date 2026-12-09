@@ -81,6 +81,18 @@ describe('dropRetiredPanelSections', () => {
     expect(stored).toEqual({ expandedSections: [], activePanelSection: null, lastActivePanelSection: null });
   });
 
+  it('forgets a stored Tasks column: Workspace Tasks is retired', () => {
+    const stored = {
+      expandedSections: ['tasks', 'chat'],
+      activePanelSection: 'tasks' as SidebarSection,
+      lastActivePanelSection: 'tasks' as SidebarSection,
+    };
+
+    dropRetiredPanelSections(stored);
+
+    expect(stored).toEqual({ expandedSections: ['chat'], activePanelSection: null, lastActivePanelSection: null });
+  });
+
   it('keeps a column the dock has, and never restores a transient one', () => {
     const stored = {
       expandedSections: ['maps'],

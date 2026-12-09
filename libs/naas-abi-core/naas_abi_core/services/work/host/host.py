@@ -46,7 +46,11 @@ from naas_abi_core.services.work.board.adapters.secondary.document_task_reposito
     DocumentTaskRepository,
 )
 from naas_abi_core.services.work.board.domain.models import Task
-from naas_abi_core.services.work.host.composition import WorkspaceWork, compose
+from naas_abi_core.services.work.host.composition import (
+    RecipeBinding,
+    WorkspaceWork,
+    compose,
+)
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS, WorkLease
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     PROJECTS,
@@ -94,10 +98,12 @@ class WorkHost:
         sweep_seconds: float = SWEEP_SECONDS,
         call_seconds: float = CALL_SECONDS,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        recipes: RecipeBinding | None = None,
     ) -> None:
         """`sessions`: the agent sessions of runs (`RefusingRuns` by default). `organisation_of`: a workspace's
         organisation, read in a worker thread (IAM's container of the workspace). `owner`: this process's id in the
-        lease."""
+        lease. `recipes`: how workflows' recipes are checked (`RecipeBinding`: on agent profiles when given them)."""
+        self.recipes = recipes or RecipeBinding()
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -244,6 +250,7 @@ class WorkHost:
                     _Followed(self._sessions, self._following, workspace),
                     _HostLabels(self),
                     self._clock,
+                    self.recipes,
                 )
                 await work.adopt()
                 self._workspaces[workspace] = work

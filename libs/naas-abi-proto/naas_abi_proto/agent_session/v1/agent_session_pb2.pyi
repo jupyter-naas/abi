@@ -111,12 +111,20 @@ class AgentSessionEvent(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., seq: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[str] = ..., data: _Optional[bytes] = ..., turn_id: _Optional[str] = ...) -> None: ...
 
 class ContentBlock(_message.Message):
-    __slots__ = ("type", "text")
+    __slots__ = ("type", "text", "uri", "name", "mime_type", "size")
     TYPE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
+    URI_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    MIME_TYPE_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
     type: str
     text: str
-    def __init__(self, type: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+    uri: str
+    name: str
+    mime_type: str
+    size: int
+    def __init__(self, type: _Optional[str] = ..., text: _Optional[str] = ..., uri: _Optional[str] = ..., name: _Optional[str] = ..., mime_type: _Optional[str] = ..., size: _Optional[int] = ...) -> None: ...
 
 class StartRequest(_message.Message):
     __slots__ = ("context", "workspace_id", "profile_id", "title", "prompt", "machine_id", "direct", "repository", "branch")
@@ -327,6 +335,18 @@ class Follow(_message.Message):
     session_id: str
     after_seq: int
     def __init__(self, session_id: _Optional[str] = ..., after_seq: _Optional[int] = ...) -> None: ...
+
+class AddFile(_message.Message):
+    __slots__ = ("session_id", "name", "content_type", "size")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    name: str
+    content_type: str
+    size: int
+    def __init__(self, session_id: _Optional[str] = ..., name: _Optional[str] = ..., content_type: _Optional[str] = ..., size: _Optional[int] = ...) -> None: ...
 
 class FollowFrame(_message.Message):
     __slots__ = ("events", "end")
@@ -715,3 +735,239 @@ class AttachTerminalResponse(_message.Message):
     frames_inbox: str
     tab_id: str
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., frames_inbox: _Optional[str] = ..., tab_id: _Optional[str] = ...) -> None: ...
+
+class AllowedHost(_message.Message):
+    __slots__ = ("host", "port", "binaries", "protocol", "access", "note")
+    HOST_FIELD_NUMBER: _ClassVar[int]
+    PORT_FIELD_NUMBER: _ClassVar[int]
+    BINARIES_FIELD_NUMBER: _ClassVar[int]
+    PROTOCOL_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
+    host: str
+    port: int
+    binaries: _containers.RepeatedScalarFieldContainer[str]
+    protocol: str
+    access: str
+    note: str
+    def __init__(self, host: _Optional[str] = ..., port: _Optional[int] = ..., binaries: _Optional[_Iterable[str]] = ..., protocol: _Optional[str] = ..., access: _Optional[str] = ..., note: _Optional[str] = ...) -> None: ...
+
+class HostPattern(_message.Message):
+    __slots__ = ("host", "port")
+    HOST_FIELD_NUMBER: _ClassVar[int]
+    PORT_FIELD_NUMBER: _ClassVar[int]
+    host: str
+    port: int
+    def __init__(self, host: _Optional[str] = ..., port: _Optional[int] = ...) -> None: ...
+
+class SandboxPolicyDocument(_message.Message):
+    __slots__ = ("container", "allowed", "blocked", "may_allow", "access_requests", "version", "updated_by", "updated_at")
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    ALLOWED_FIELD_NUMBER: _ClassVar[int]
+    BLOCKED_FIELD_NUMBER: _ClassVar[int]
+    MAY_ALLOW_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_BY_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    container: str
+    allowed: _containers.RepeatedCompositeFieldContainer[AllowedHost]
+    blocked: _containers.RepeatedCompositeFieldContainer[HostPattern]
+    may_allow: _containers.RepeatedCompositeFieldContainer[HostPattern]
+    access_requests: bool
+    version: int
+    updated_by: str
+    updated_at: _timestamp_pb2.Timestamp
+    def __init__(self, container: _Optional[str] = ..., allowed: _Optional[_Iterable[_Union[AllowedHost, _Mapping]]] = ..., blocked: _Optional[_Iterable[_Union[HostPattern, _Mapping]]] = ..., may_allow: _Optional[_Iterable[_Union[HostPattern, _Mapping]]] = ..., access_requests: bool = ..., version: _Optional[int] = ..., updated_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class SandboxPolicyRule(_message.Message):
+    __slots__ = ("name", "host", "port", "binaries", "protocol", "access", "source", "note")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    HOST_FIELD_NUMBER: _ClassVar[int]
+    PORT_FIELD_NUMBER: _ClassVar[int]
+    BINARIES_FIELD_NUMBER: _ClassVar[int]
+    PROTOCOL_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    host: str
+    port: int
+    binaries: _containers.RepeatedScalarFieldContainer[str]
+    protocol: str
+    access: str
+    source: str
+    note: str
+    def __init__(self, name: _Optional[str] = ..., host: _Optional[str] = ..., port: _Optional[int] = ..., binaries: _Optional[_Iterable[str]] = ..., protocol: _Optional[str] = ..., access: _Optional[str] = ..., source: _Optional[str] = ..., note: _Optional[str] = ...) -> None: ...
+
+class InactiveSandboxPolicyRule(_message.Message):
+    __slots__ = ("rule", "reason", "detail")
+    RULE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    rule: SandboxPolicyRule
+    reason: str
+    detail: str
+    def __init__(self, rule: _Optional[_Union[SandboxPolicyRule, _Mapping]] = ..., reason: _Optional[str] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class EffectiveSandboxPolicy(_message.Message):
+    __slots__ = ("container", "rules", "inactive", "hash")
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    RULES_FIELD_NUMBER: _ClassVar[int]
+    INACTIVE_FIELD_NUMBER: _ClassVar[int]
+    HASH_FIELD_NUMBER: _ClassVar[int]
+    container: str
+    rules: _containers.RepeatedCompositeFieldContainer[SandboxPolicyRule]
+    inactive: _containers.RepeatedCompositeFieldContainer[InactiveSandboxPolicyRule]
+    hash: str
+    def __init__(self, container: _Optional[str] = ..., rules: _Optional[_Iterable[_Union[SandboxPolicyRule, _Mapping]]] = ..., inactive: _Optional[_Iterable[_Union[InactiveSandboxPolicyRule, _Mapping]]] = ..., hash: _Optional[str] = ...) -> None: ...
+
+class GetSandboxPolicyRequest(_message.Message):
+    __slots__ = ("context", "container")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    container: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., container: _Optional[str] = ...) -> None: ...
+
+class GetSandboxPolicyResponse(_message.Message):
+    __slots__ = ("error", "policy")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    POLICY_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    policy: SandboxPolicyDocument
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., policy: _Optional[_Union[SandboxPolicyDocument, _Mapping]] = ...) -> None: ...
+
+class UpdateSandboxPolicyRequest(_message.Message):
+    __slots__ = ("context", "container", "policy", "if_version")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    POLICY_FIELD_NUMBER: _ClassVar[int]
+    IF_VERSION_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    container: str
+    policy: SandboxPolicyDocument
+    if_version: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., container: _Optional[str] = ..., policy: _Optional[_Union[SandboxPolicyDocument, _Mapping]] = ..., if_version: _Optional[int] = ...) -> None: ...
+
+class UpdateSandboxPolicyResponse(_message.Message):
+    __slots__ = ("error", "policy", "sandboxes_updated", "sandboxes_failed", "sandboxes_pending")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    POLICY_FIELD_NUMBER: _ClassVar[int]
+    SANDBOXES_UPDATED_FIELD_NUMBER: _ClassVar[int]
+    SANDBOXES_FAILED_FIELD_NUMBER: _ClassVar[int]
+    SANDBOXES_PENDING_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    policy: SandboxPolicyDocument
+    sandboxes_updated: int
+    sandboxes_failed: int
+    sandboxes_pending: int
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., policy: _Optional[_Union[SandboxPolicyDocument, _Mapping]] = ..., sandboxes_updated: _Optional[int] = ..., sandboxes_failed: _Optional[int] = ..., sandboxes_pending: _Optional[int] = ...) -> None: ...
+
+class EffectiveSandboxPolicyRequest(_message.Message):
+    __slots__ = ("context", "container")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    container: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., container: _Optional[str] = ...) -> None: ...
+
+class EffectiveSandboxPolicyResponse(_message.Message):
+    __slots__ = ("error", "effective")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    EFFECTIVE_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    effective: EffectiveSandboxPolicy
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., effective: _Optional[_Union[EffectiveSandboxPolicy, _Mapping]] = ...) -> None: ...
+
+class AccessRequestRecord(_message.Message):
+    __slots__ = ("id", "session_id", "sandbox_id", "container", "organization", "workspace", "project", "host", "port", "binary", "protocol", "access", "rule", "state", "reason", "decided_by", "scope", "created_at", "updated_at", "decided_at", "owner")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    SANDBOX_ID_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    ORGANIZATION_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    HOST_FIELD_NUMBER: _ClassVar[int]
+    PORT_FIELD_NUMBER: _ClassVar[int]
+    BINARY_FIELD_NUMBER: _ClassVar[int]
+    PROTOCOL_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_FIELD_NUMBER: _ClassVar[int]
+    RULE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    DECIDED_BY_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    DECIDED_AT_FIELD_NUMBER: _ClassVar[int]
+    OWNER_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    session_id: str
+    sandbox_id: str
+    container: str
+    organization: str
+    workspace: str
+    project: str
+    host: str
+    port: int
+    binary: str
+    protocol: str
+    access: str
+    rule: SandboxPolicyRule
+    state: str
+    reason: str
+    decided_by: str
+    scope: str
+    created_at: _timestamp_pb2.Timestamp
+    updated_at: _timestamp_pb2.Timestamp
+    decided_at: _timestamp_pb2.Timestamp
+    owner: str
+    def __init__(self, id: _Optional[str] = ..., session_id: _Optional[str] = ..., sandbox_id: _Optional[str] = ..., container: _Optional[str] = ..., organization: _Optional[str] = ..., workspace: _Optional[str] = ..., project: _Optional[str] = ..., host: _Optional[str] = ..., port: _Optional[int] = ..., binary: _Optional[str] = ..., protocol: _Optional[str] = ..., access: _Optional[str] = ..., rule: _Optional[_Union[SandboxPolicyRule, _Mapping]] = ..., state: _Optional[str] = ..., reason: _Optional[str] = ..., decided_by: _Optional[str] = ..., scope: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., decided_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., owner: _Optional[str] = ...) -> None: ...
+
+class AnswerAccessRequest(_message.Message):
+    __slots__ = ("context", "session_id", "request_id", "approve", "scope")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    APPROVE_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    session_id: str
+    request_id: str
+    approve: bool
+    scope: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., session_id: _Optional[str] = ..., request_id: _Optional[str] = ..., approve: bool = ..., scope: _Optional[str] = ...) -> None: ...
+
+class AnswerAccessResponse(_message.Message):
+    __slots__ = ("error", "request")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    request: AccessRequestRecord
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., request: _Optional[_Union[AccessRequestRecord, _Mapping]] = ...) -> None: ...
+
+class ListAccessRequestsRequest(_message.Message):
+    __slots__ = ("context", "container", "state", "cursor", "limit")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    container: str
+    state: str
+    cursor: str
+    limit: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., container: _Optional[str] = ..., state: _Optional[str] = ..., cursor: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
+
+class ListAccessRequestsResponse(_message.Message):
+    __slots__ = ("error", "items", "cursor")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    items: _containers.RepeatedCompositeFieldContainer[AccessRequestRecord]
+    cursor: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[AccessRequestRecord, _Mapping]]] = ..., cursor: _Optional[str] = ...) -> None: ...

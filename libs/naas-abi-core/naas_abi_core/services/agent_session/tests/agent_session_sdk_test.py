@@ -1,10 +1,12 @@
 """A remote module drives a session through the SDK (``services.agent_session``),
-over NATS, with the fake ACP agent: start, prompt, answer a permission, and
-follow the events, from the start and from a ``seq``."""
+over NATS, with the fake ACP agent: start, prompt, answer a permission, follow
+the events, from the start and from a ``seq``, and add a file that a prompt
+links to."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from contextlib import aclosing
 
 from naas_abi_sdk.call_context import inside
@@ -68,6 +70,25 @@ async def _drive(url: str) -> None:
         assert [e.seq for e in again] == [e.seq for e in seen if e.seq > middle]
         stored = await sessions.events(session.id, limit=1000)
         assert [e.seq for e in stored][: len(seen)] == [e.seq for e in seen]
+
+        # A file in the sandbox; a prompt links to it and the agent reads it.
+        data = bytes(range(256)) * 4096
+        link = await sessions.add_file(
+            session.id,
+            name="notes 1.bin",
+            data=data,
+            content_type="application/octet-stream",
+        )
+        assert link["type"] == "resource_link" and link["name"] == "notes-1.bin"
+        assert link["size"] == len(data) and link["uri"].startswith("file:///")
+        turn = await sessions.prompt(
+            session.id, [{"type": "text", "text": "files"}, link]
+        )
+        seen = await _until_turn_end(sessions, session.id, turn, seen[-1].seq)
+        said = "".join(e.data["text"] for e in seen if e.kind == "text")
+        assert said == f"notes-1.bin {len(data)} {hashlib.sha256(data).hexdigest()}"
+        message = next(e for e in seen if e.kind == "user_message")
+        assert message.data["content"][1] == link
 
         page = await sessions.list(workspace_id="ws-1")
         assert [s.id for s in page.items] == [session.id]

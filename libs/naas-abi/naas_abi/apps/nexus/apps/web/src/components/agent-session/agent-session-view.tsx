@@ -5,10 +5,17 @@
  * turns, live, and a composer. `readOnly` shows the same session with no write control (no
  * composer, no buttons on the cards, no Stop, no menu): a page that shows another person's
  * run uses it.
+ *
+ * `events` follows another stream of the session's events (a work run's), with no read of the
+ * session: the view is then read only, with the source's title.
+ *
+ * The composer takes files too: pasted, dropped or picked. Each one uploads at once into the
+ * session's sandbox and shows as a chip; Send gives the text and the links of the ready files
+ * (off while a file uploads).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowDown, MoreHorizontal, Send, Square } from 'lucide-react';
+import { ArrowDown, MoreHorizontal, Paperclip, Send, Square } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -21,11 +28,28 @@ import { Loading, Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { useAuthStore } from '@/stores/auth';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import {
+  admit,
+  attachmentsReducer,
+  canSend,
+  filesOfPaste,
+  formatBytes,
+  MAX_FILE_BYTES,
+  MAX_PROMPT_FILES,
+  newAttachment,
+  promptContent,
+  readyIds,
+  type Attachment,
+  type AttachmentAction,
+} from '@/lib/agent-sessions/attachments';
 import { openRequests } from '@/lib/agent-sessions/reducer';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
-import { useAgentSession } from './use-agent-session';
+import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
+import type { SendAccessAnswer } from './request-cards';
+import { FileChip } from './file-chip';
+import { useAgentSession, type SessionEventSource } from './use-agent-session';
 import { SessionTimeline } from './session-timeline';
 import './agent-session.css';
 
@@ -67,6 +91,7 @@ export function AgentSessionView({
   profileName,
   listHref,
   onSessionChange,
+  events,
 }: {
   sessionId: string;
   api: AgentSessionsApi;
@@ -78,12 +103,28 @@ export function AgentSessionView({
   listHref?: string;
   /** The session as read, after each change of its state. */
   onSessionChange?: (session: AgentSession) => void;
+  /** Another stream of its events (a work run's): read only, and the session is not read. */
+  events?: SessionEventSource;
 }) {
-  const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange);
+  const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange, events);
+  const viewOnly = readOnly || events !== undefined;
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [promptError, setPromptError] = useState<string | null>(null);
+  const [files, dispatchToFiles] = useReducer(attachmentsReducer, []);
+  // The chips as they are after every action, also those not rendered yet: two
+  // adds before a render (a paste, then a drop) both count the first one.
+  const filesNow = useRef<Attachment[]>([]);
+  const dispatchFiles = useCallback((action: AttachmentAction) => {
+    filesNow.current = attachmentsReducer(filesNow.current, action);
+    dispatchToFiles(action);
+  }, []);
+  // No file while a message is sent or the composer is off (set after each render,
+  // and at once when a send starts).
+  const filesBlocked = useRef(false);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const [stopping, setStopping] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -152,14 +193,96 @@ export function AgentSessionView({
     [api, report, sessionId],
   );
 
+  // -- access requests: what the caller may answer, read once the session has one ----------
+  // A read that fails leaves it unknown (no button): the next access request reads it again.
+  const accessRequestCount = useMemo(
+    () => Object.values(view.requests).filter((request) => request.kind === 'access').length,
+    [view.requests],
+  );
+  const [accessRights, setAccessRights] = useState<SessionAccessRights | null>(null);
+  useEffect(() => {
+    // A read-only view (or another source's events) reads no rights: the caller may not own the session.
+    if (accessRequestCount === 0 || viewOnly || accessRights !== null) return;
+    let live = true;
+    api
+      .accessRights(sessionId)
+      .then((rights) => live && setAccessRights(rights))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api, sessionId, accessRequestCount, viewOnly, accessRights]);
+
+  const workspaceId = session?.workspace_id ?? null;
+  const sendAccessAnswer: SendAccessAnswer = useCallback(
+    async (requestId, decision, scope) => {
+      if (!workspaceId) return 'failed';
+      try {
+        await api.answerAccess(workspaceId, requestId, { session_id: sessionId, decision, scope: scope ?? 'sandbox' });
+        return 'sent';
+      } catch (err) {
+        if (isApiError(err, 'conflict')) {
+          // Answered by someone else, or closed (the sandbox does not hold the connection any
+          // more): its answer event says which, when the session gets one.
+          toast({ tone: 'info', title: 'This request is not open any more' });
+          return 'not_open';
+        }
+        report(err, 'The answer was not sent');
+        return 'failed';
+      }
+    },
+    [api, report, sessionId, workspaceId],
+  );
+
+  // -- files: each one uploads at once and shows as a chip ----------------------------------
+  const addFiles = useCallback(
+    (list: File[]) => {
+      if (list.length === 0) return;
+      if (filesBlocked.current) {
+        toast({ tone: 'error', title: 'Add files when the agent waits for your message' });
+        return;
+      }
+      const { accepted, tooBig, tooMany } = admit(list, filesNow.current);
+      if (tooBig.length > 0) {
+        toast({
+          tone: 'error',
+          title: tooBig.length === 1 ? 'This file is too big' : 'These files are too big',
+          detail: `A file has at most ${formatBytes(MAX_FILE_BYTES)}: ${tooBig.join(', ')}`,
+        });
+      }
+      if (tooMany.length > 0) {
+        toast({ tone: 'error', title: `A message has at most ${MAX_PROMPT_FILES} files`, detail: tooMany.join(', ') });
+      }
+      const added = accepted.map((file) => ({ file, attachment: newAttachment(file) }));
+      if (added.length === 0) return;
+      dispatchFiles({ type: 'add', attachments: added.map((a) => a.attachment) });
+      for (const { file, attachment } of added) {
+        api.addFile(sessionId, file).then(
+          (link) => dispatchFiles({ type: 'ready', id: attachment.id, link }),
+          (err: unknown) =>
+            dispatchFiles({
+              type: 'failed',
+              id: attachment.id,
+              error: isApiError(err) ? err.message : 'The file was not added',
+            }),
+        );
+      }
+    },
+    [api, dispatchFiles, sessionId],
+  );
+
   const sendPrompt = async () => {
-    const content = text.trim();
-    if (!content || sending) return;
+    const current = filesNow.current;
+    if (sending || !canSend(text, current)) return;
+    const content = promptContent(text, current);
+    const sent = readyIds(current);
+    filesBlocked.current = true;
     setSending(true);
     setPromptError(null);
     try {
       await api.prompt(sessionId, content);
       setText('');
+      dispatchFiles({ type: 'sent', ids: sent });
       setFollowing(true);
     } catch (err) {
       if (isApiError(err, 'invalid')) setPromptError(err.message);
@@ -206,6 +329,12 @@ export function AgentSessionView({
     if (state && !CAN_STOP.includes(state)) setStopping(false);
   }, [state]);
 
+  // No file while the agent works or a message is sent (a send sets it at once too).
+  const filesOff = state !== null && COMPOSER_OFF.includes(state);
+  useEffect(() => {
+    filesBlocked.current = filesOff || sending;
+  }, [filesOff, sending]);
+
   const menu = useMemo<MenuEntry[]>(
     () => [
       { id: 'resume', label: 'Resume', disabled: state !== 'stopped', onSelect: () => void resume() },
@@ -247,24 +376,27 @@ export function AgentSessionView({
       </div>
     );
   }
-  if (!session)
+  if (!session && !events)
     return <Loading label={follow === 'reconnecting' ? 'The session could not be read. Trying again…' : 'Loading the session…'} />;
 
-  const profile = profileName?.(session.profile_id) || session.profile_id;
-  const open = openRequests(view);
-  const composerOff = state !== null && COMPOSER_OFF.includes(state);
-  const canStop = !readOnly && state !== null && CAN_STOP.includes(state);
+  const profile = session ? profileName?.(session.profile_id) || session.profile_id : '';
+  const title = session ? session.title || profile : (events?.title ?? '');
+  const subtitle = session
+    ? `${profile}${session.repository ? ` · ${session.repository}${session.branch ? `@${session.branch}` : ''}` : ''}`
+    : (events?.subtitle ?? '');
+  // The agent waits for these. An access request is the sandbox's: it does not stop a turn, and
+  // a workspace admin often answers it, so it is not counted here.
+  const open = openRequests(view).filter((request) => request.kind !== 'access');
+  const composerOff = filesOff;
+  const canStop = !viewOnly && state !== null && CAN_STOP.includes(state);
   const ended = state !== null && ENDED.includes(state);
 
   return (
-    <div className="agent-session-view" data-state={state ?? undefined} data-read-only={readOnly ? '' : undefined}>
+    <div className="agent-session-view" data-state={state ?? undefined} data-read-only={viewOnly ? '' : undefined}>
       <header className="agent-session-header">
         <div className="agent-session-header-text">
-          <h1 className="agent-session-title">{session.title || profile}</h1>
-          <p className="agent-session-subtitle">
-            {profile}
-            {session.repository ? ` · ${session.repository}${session.branch ? `@${session.branch}` : ''}` : ''}
-          </p>
+          <h1 className="agent-session-title">{title}</h1>
+          {subtitle && <p className="agent-session-subtitle">{subtitle}</p>}
         </div>
         <div className="agent-session-header-actions">
           {view.usage.context && <UsageMeter used={view.usage.context.used} size={view.usage.context.size} cost={view.usage.cost} />}
@@ -285,7 +417,7 @@ export function AgentSessionView({
               Stop
             </Button>
           )}
-          {!readOnly && (
+          {!viewOnly && (
             <Menu
               align="end"
               items={menu}
@@ -305,7 +437,14 @@ export function AgentSessionView({
           {view.turns.length === 0 && state === 'starting' && (
             <p className="agent-session-status-line">The agent starts…</p>
           )}
-          <SessionTimeline view={view} readOnly={readOnly} currentUserId={currentUserId} onAnswer={sendAnswer} />
+          <SessionTimeline
+            view={view}
+            readOnly={viewOnly}
+            currentUserId={currentUserId}
+            onAnswer={sendAnswer}
+            accessRights={viewOnly ? null : accessRights}
+            onAccessAnswer={viewOnly ? undefined : sendAccessAnswer}
+          />
         </div>
       </div>
       {newBelow && (
@@ -316,7 +455,7 @@ export function AgentSessionView({
         </div>
       )}
 
-      {!readOnly && (
+      {!viewOnly && (
         <footer className="agent-session-footer">
           {ended ? (
             <Notice tone={state === 'failed' ? 'error' : 'info'}>
@@ -336,11 +475,42 @@ export function AgentSessionView({
               )}
               <form
                 className="agent-session-composer"
+                data-dragging={dragging ? '' : undefined}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendPrompt();
                 }}
+                onDragOver={(e) => {
+                  if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  setDragging(true);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+                }}
+                onDrop={(e) => {
+                  setDragging(false);
+                  if (e.dataTransfer.files.length === 0) return;
+                  e.preventDefault();
+                  addFiles(Array.from(e.dataTransfer.files));
+                }}
               >
+                {files.length > 0 && (
+                  <div className="agent-session-files agent-session-composer-files" aria-label="Files to send" data-testid="agent-session-composer-files">
+                    {files.map((file) => (
+                      <FileChip
+                        key={file.id}
+                        name={file.name}
+                        size={file.size}
+                        mimeType={file.mimeType}
+                        status={file.status}
+                        error={file.error}
+                        onRemove={() => dispatchFiles({ type: 'remove', id: file.id })}
+                      />
+                    ))}
+                  </div>
+                )}
                 <Field label={<span className="sr-only">Message</span>} error={promptError ?? undefined} className="agent-session-composer-field">
                   <Textarea
                     aria-label="Message to the agent"
@@ -349,6 +519,13 @@ export function AgentSessionView({
                     rows={3}
                     disabled={composerOff || sending}
                     onChange={(e) => setText(e.target.value)}
+                    onPaste={(e) => {
+                      // A pasted file becomes a chip; pasted text stays text.
+                      const pasted = filesOfPaste(e.clipboardData);
+                      if (pasted.length === 0) return;
+                      e.preventDefault();
+                      addFiles(pasted);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                         e.preventDefault();
@@ -358,17 +535,41 @@ export function AgentSessionView({
                     data-testid="agent-session-composer"
                   />
                 </Field>
-                {canStop ? (
-                  <Button variant="secondary" onClick={() => void stop()} disabled={stopping}>
-                    {stopping ? <Spinner size={14} /> : <Square size={14} aria-hidden="true" />}
-                    Stop
+                <div className="agent-session-composer-actions">
+                  <input
+                    ref={picker}
+                    type="file"
+                    multiple
+                    hidden
+                    data-testid="agent-session-file-input"
+                    onChange={(e) => {
+                      addFiles(Array.from(e.target.files ?? []));
+                      e.target.value = '';
+                    }}
+                  />
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Add files"
+                    title="Add files (or paste, or drop them here)"
+                    disabled={composerOff || sending}
+                    onClick={() => picker.current?.click()}
+                    data-testid="agent-session-attach"
+                  >
+                    <Paperclip size={16} aria-hidden="true" />
                   </Button>
-                ) : (
-                  <Button type="submit" disabled={composerOff || sending || !text.trim()} data-testid="agent-session-send">
-                    {sending ? <Spinner size={14} /> : <Send size={14} aria-hidden="true" />}
-                    Send
-                  </Button>
-                )}
+                  {canStop ? (
+                    <Button variant="secondary" onClick={() => void stop()} disabled={stopping}>
+                      {stopping ? <Spinner size={14} /> : <Square size={14} aria-hidden="true" />}
+                      Stop
+                    </Button>
+                  ) : (
+                    <Button type="submit" disabled={composerOff || sending || !canSend(text, files)} data-testid="agent-session-send">
+                      {sending ? <Spinner size={14} /> : <Send size={14} aria-hidden="true" />}
+                      Send
+                    </Button>
+                  )}
+                </div>
               </form>
             </>
           )}

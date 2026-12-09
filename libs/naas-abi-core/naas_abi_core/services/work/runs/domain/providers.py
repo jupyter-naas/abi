@@ -1,10 +1,16 @@
 """The coding agents a stage can start, how each takes a model and an effort, and which can resume a session.
 
-The agent itself runs as an agent session; this module only checks what a stage asks for.
+The agent itself runs as an agent session; this module only checks what a stage asks for. A recipe names an
+`agent_session` profile: by its id (`claude-code`), or by an agent provider's id (`claude`, as Standard was seeded
+before recipes named profiles). `profiles` is the engine's map from agent providers to profiles
+(`services.work.profiles`): the provider of a profile is the one the map sends to it.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+
+NO_PROFILES: Mapping[str, str] = {}
 
 
 class InvalidPreset(ValueError):
@@ -40,9 +46,39 @@ PROVIDERS: dict[str, Provider] = {
 }
 
 
-def provider_label(provider: str) -> str:
+def provider_of(
+    name: str, profiles: Mapping[str, str] = NO_PROFILES
+) -> Provider | None:
+    """The agent provider that a recipe's `name` runs: the provider with that id, or the one that `profiles` maps to
+    that profile. None for a profile that the map does not give."""
+    name = name.strip()
+    if name in PROVIDERS:
+        return PROVIDERS[name]
+    return next((p for p in PROVIDERS.values() if profiles.get(p.id) == name), None)
+
+
+def profile_of(name: str, profiles: Mapping[str, str] = NO_PROFILES) -> str:
+    """The profile that a recipe's `name` starts: the one `profiles` gives a provider, else `name` itself."""
+    name = name.strip()
+    return profiles.get(name, name)
+
+
+def same_agent(
+    a: "AgentPreset", b: "AgentPreset", profiles: Mapping[str, str] = NO_PROFILES
+) -> bool:
+    """Whether two presets start the same agent: the same profile (`claude` and the profile it maps to are one), the
+    same model and the same effort."""
+    return (profile_of(a.provider, profiles), a.model, a.effort) == (
+        profile_of(b.provider, profiles),
+        b.model,
+        b.effort,
+    )
+
+
+def provider_label(provider: str, profiles: Mapping[str, str] = NO_PROFILES) -> str:
     """How a provider is named: its label, or its id when it is not known here."""
-    return PROVIDERS[provider].label if provider in PROVIDERS else provider
+    known = provider_of(provider, profiles)
+    return known.label if known is not None else provider
 
 
 # Both are matched whole (`fullmatch`): `$` also matches before a final newline.
@@ -63,13 +99,18 @@ class AgentPreset:
 
 
 def validate_preset(
-    provider: str, model: str | None, effort: str | None
+    provider: str,
+    model: str | None,
+    effort: str | None,
+    profiles: Mapping[str, str] = NO_PROFILES,
 ) -> AgentPreset:
-    if provider not in PROVIDERS:
+    """`provider`: an agent provider's id, or the profile that `profiles` maps one to; it is kept as it is given."""
+    spec = provider_of(provider, profiles)
+    if spec is None:
+        known = [*PROVIDERS, *(v for k, v in profiles.items() if k in PROVIDERS)]
         raise InvalidPreset(
-            f"Unknown provider {provider!r}; choose one of {', '.join(PROVIDERS)}."
+            f"Unknown provider {provider!r}; choose one of {', '.join(dict.fromkeys(known))}."
         )
-    spec = PROVIDERS[provider]
     model = (model or "").strip() or None
     effort = (effort or "").strip() or None
     if model is not None and not MODEL.fullmatch(model):

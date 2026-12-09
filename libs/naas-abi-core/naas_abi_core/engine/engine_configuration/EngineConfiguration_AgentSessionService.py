@@ -42,6 +42,19 @@ services:
     terminal_buffer_bytes: 262144  # the last TUI output kept in memory for a new tab
     max_terminal_streams: 64   # browser tabs on taken-over TUIs, per engine
     machines: false            # true: sessions may run on enrolled machines
+    sandbox_policy:            # the network policy of the sandboxes
+      writer: coding_environment  # the coding environment's backend (OpenShell), in_memory or none
+      reconcile_seconds: 300   # the job that writes the policies a save missed
+      max_write_attempts: 3    # writes of one sandbox that meet another writer
+      write_workers: 8         # the sandboxes a save writes at a time
+      apply_seconds: 5         # a save answers after this at most; the writes go on
+      access_request_scan_seconds: 30  # the watchers of the sandboxes' drafts: their scan
+      access_request_poll_seconds: 5   # how often they read each sandbox's pending drafts
+    ocsf_receiver:             # OpenShell's OCSF records to the activity log (off unless set)
+      path: /otlp/openshell    # Nexus serves POST <path>/v1/logs (OTLP/HTTP, protobuf)
+      token_secret: OPENSHELL_OTLP_TOKEN  # the name of the secret that holds the bearer token
+      max_body_bytes: 4194304  # 413 above
+      abi_identities: []       # more gateway subjects that are ABI's own calls
 ```
 
 ``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
@@ -50,7 +63,9 @@ service's ``AGENTS.md``, "Programs").
 Each open wait (a permission request, a question) goes to the owner's "Needs
 you" inbox when the engine has ``services.notification``; with no such
 service, waits send nothing. There is no key for it, and this service never
-makes the engine load ``notification``.
+makes the engine load ``notification``. The same goes for the access requests
+of the sandboxes: each pending one is a "Needs you" item for the users who
+hold ``ApproveAccess`` on the session's container.
 
 Agents in an OpenShell sandbox, one for each session (``AGENTS.md``,
 "Sandboxes"): ``transport.adapter: openshell`` and ``credentials: openshell``,
@@ -72,6 +87,7 @@ other session uses ``transport``. It needs the engine's NATS.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
@@ -83,7 +99,7 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     Program,
     SecretSlot,
 )
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     # The ACP library loads only when the service is configured.
@@ -411,6 +427,152 @@ OPENCODE: dict[str, Any] = {
 }
 
 
+class SandboxPolicyConfiguration(BaseModel):
+    """The sandbox policies (``agent_session/AGENTS.md``, "Sandbox policy").
+    ``writer``: where the composed policies go: the engine's coding
+    environment's backend (its OpenShell adapter; nothing with another
+    backend), ``in_memory`` (tests) or ``none`` (documents only).
+    ``reconcile_seconds``: how often the reconcile job writes the policy of
+    each sandbox whose policy hash is not the composed one.
+    ``write_workers``: the sandboxes a save writes at a time.
+    ``apply_seconds``: how long a save waits for its writes before it
+    answers; below the 10 s NATS deadline of the call, which also holds the
+    store's read and write. ``access_request_scan_seconds``: how often the
+    serving engine looks for new live sandboxes to follow, and closes the
+    access requests of the sessions and sandboxes that ended (no watcher
+    with the writer ``none``). ``access_request_poll_seconds``: how often the
+    watchers read the pending drafts of each followed sandbox (OpenShell
+    0.1.10 sends no draft update on its stream)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    writer: Literal["coding_environment", "in_memory", "none"] = "coding_environment"
+    reconcile_seconds: int = Field(default=300, ge=10, le=24 * 3600)
+    max_write_attempts: int = Field(default=3, ge=1, le=10)
+    write_workers: int = Field(default=8, ge=1, le=64)
+    apply_seconds: float = Field(default=5.0, gt=0, le=8)
+    access_request_scan_seconds: int = Field(default=30, ge=5, le=3600)
+    access_request_poll_seconds: float = Field(default=5.0, ge=1, le=3600)
+
+    def store(self, kind: str) -> Any:
+        if kind == "document":
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreDocumentAdapter import (
+                SandboxPolicyStoreDocumentAdapter,
+            )
+
+            return SandboxPolicyStoreDocumentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+            SandboxPolicyStoreInMemoryAdapter,
+        )
+
+        return SandboxPolicyStoreInMemoryAdapter()
+
+    def writer_adapter(self) -> Any:
+        if self.writer == "coding_environment":
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterCodingEnvironmentAdapter import (
+                SandboxPolicyWriterCodingEnvironmentAdapter,
+            )
+
+            return SandboxPolicyWriterCodingEnvironmentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+            SandboxPolicyWriterInMemoryAdapter,
+        )
+
+        return SandboxPolicyWriterInMemoryAdapter()
+
+    def access_request_store(self, kind: str) -> Any:
+        if kind == "document":
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreDocumentAdapter import (
+                AccessRequestStoreDocumentAdapter,
+            )
+
+            return AccessRequestStoreDocumentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+            AccessRequestStoreInMemoryAdapter,
+        )
+
+        return AccessRequestStoreInMemoryAdapter()
+
+    def access_request_inbox(self) -> Any:
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+            AccessRequestInboxNotificationAdapter,
+        )
+        from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+            SandboxPolicyService,
+        )
+
+        return AccessRequestInboxNotificationAdapter(SandboxPolicyService.name)
+
+
+#: The receiver's path: absolute, of plain segments.
+_RECEIVER_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+")
+
+
+class OcsfReceiverConfiguration(BaseModel):
+    """The receiver of OpenShell's OCSF records (``agent_session/AGENTS.md``,
+    "OpenShell's records"). ``path``: Nexus serves ``POST <path>/v1/logs``,
+    outside ``/api``. ``token_secret``: the **name** of the secret that holds
+    the bearer token the gateway sends (its value is never in the
+    configuration). ``abi_identities``: gateway subjects whose records are
+    ABI's own calls, besides the subject of the coding environment's client
+    certificate: ``<subject>`` for an mTLS operator (``Admin``),
+    ``user:<subject>`` for another mTLS client (``User``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = "/otlp/openshell"
+    token_secret: str
+    max_body_bytes: int = Field(
+        default=4 * 1024 * 1024, ge=64 * 1024, le=64 * 1024 * 1024
+    )
+    abi_identities: list[str] = Field(default_factory=list)
+    sandbox_cache_seconds: float = Field(default=300.0, ge=1, le=3600)
+    sandbox_refresh_seconds: float = Field(default=10.0, ge=1, le=3600)
+
+    @field_validator("path")
+    @classmethod
+    def valid_path(cls, value: str) -> str:
+        path = value.rstrip("/")
+        if (
+            not _RECEIVER_PATH.fullmatch(path)
+            or "//" in path
+            or any(part in (".", "..") for part in path.split("/"))
+            or path == "/api"
+            or path.startswith(("/api/", "/idp"))
+        ):
+            raise ValueError(
+                "services.agent_session.ocsf_receiver.path: an absolute path such as "
+                "/otlp/openshell, outside /api and /idp"
+            )
+        return path
+
+    @field_validator("token_secret")
+    @classmethod
+    def valid_secret_name(cls, value: str) -> str:
+        from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
+
+        if not SECRET_KEY_PATTERN.fullmatch(value):
+            raise ValueError(
+                "services.agent_session.ocsf_receiver.token_secret: the name of a "
+                "secret, never its value"
+            )
+        return value
+
+    def settings(self) -> Any:
+        from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+            SandboxAuditSettings,
+        )
+
+        return SandboxAuditSettings(
+            path=self.path,
+            token_secret=self.token_secret,
+            max_body_bytes=self.max_body_bytes,
+            abi_identities=tuple(self.abi_identities),
+            sandbox_cache_seconds=self.sandbox_cache_seconds,
+            sandbox_refresh_seconds=self.sandbox_refresh_seconds,
+        )
+
+
 class AgentSessionServiceConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -447,8 +609,17 @@ class AgentSessionServiceConfiguration(BaseModel):
     no_browser_seconds: float = Field(default=600.0, gt=0)
     terminal_buffer_bytes: int = Field(default=256 * 1024, ge=0, le=4 * 1024 * 1024)
     max_terminal_streams: int = Field(default=64, ge=1)
+    # A person's files in a session's sandbox: the size of one (25 MB), and
+    # the links of one prompt.
+    max_file_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
+    max_prompt_files: int = Field(default=10, ge=0, le=100)
     # Sessions on enrolled machines (their nodes, over NATS): off by default.
     machines: bool = False
+    sandbox_policy: SandboxPolicyConfiguration = Field(
+        default_factory=SandboxPolicyConfiguration
+    )
+    # OpenShell's OCSF records to the activity log: off unless set.
+    ocsf_receiver: OcsfReceiverConfiguration | None = None
 
     @model_validator(mode="after")
     def valid_profiles(self) -> AgentSessionServiceConfiguration:
@@ -599,6 +770,8 @@ class AgentSessionServiceConfiguration(BaseModel):
                 no_browser_seconds=self.no_browser_seconds,
                 terminal_buffer_bytes=self.terminal_buffer_bytes,
                 max_terminal_streams=self.max_terminal_streams,
+                max_file_bytes=self.max_file_bytes,
+                max_prompt_files=self.max_prompt_files,
             ),
             stream_poll_seconds=self.stream_poll_seconds,
             machine_store=MachineStoreDocumentAdapter()
@@ -609,6 +782,26 @@ class AgentSessionServiceConfiguration(BaseModel):
             mcp_url=self.mcp_url,
             sandboxes=self.transport.sandboxes(),
             mcp_keys=self._mcp_keys(),
+            sandbox_policies=self.sandbox_policy.store(self.store),
+            sandbox_policy_writer=self.sandbox_policy.writer_adapter(),
+            sandbox_policy_write_attempts=self.sandbox_policy.max_write_attempts,
+            sandbox_policy_write_workers=self.sandbox_policy.write_workers,
+            sandbox_policy_apply_seconds=self.sandbox_policy.apply_seconds,
+            sandbox_policy_reconcile_seconds=None
+            if self.sandbox_policy.writer == "none"
+            else self.sandbox_policy.reconcile_seconds,
+            access_requests=self.sandbox_policy.access_request_store(self.store),
+            access_request_inbox=self.sandbox_policy.access_request_inbox(),
+            access_request_scan_seconds=float(
+                self.sandbox_policy.access_request_scan_seconds
+            ),
+            access_request_poll_seconds=float(
+                self.sandbox_policy.access_request_poll_seconds
+            ),
+            access_request_watchers=self.sandbox_policy.writer != "none",
+            sandbox_audit=self.ocsf_receiver.settings()
+            if self.ocsf_receiver is not None
+            else None,
         )
 
     def _credentials(self) -> Any:

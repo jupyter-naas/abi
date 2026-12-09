@@ -88,3 +88,9 @@ def test_record_swallows_adapter_failures():
     # Must not raise. Activity logging must never break the call site.
     service.record(ActivityEvent(actor_id="x", event_type="y"))
     assert adapter.recorded == 1
+
+
+def test_record_checked_says_whether_the_event_was_written(service):
+    assert service.record_checked(ActivityEvent(actor_id="x", event_type="y")) is True
+    failing = ActivityLogService(adapter=_FailingAdapter())
+    assert failing.record_checked(ActivityEvent(actor_id="x", event_type="y")) is False

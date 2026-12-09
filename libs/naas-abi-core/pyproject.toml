@@ -41,6 +41,8 @@ dependencies = [
     "httpx>=0.28.1",
     # Agent sessions: the Agent Client Protocol client and test agent.
     "agent-client-protocol==1.1.0",
+    # Agent sessions: OpenShell's OCSF records, received as OTLP/HTTP logs (protobuf).
+    "opentelemetry-proto>=1.30.0,<2",
 ]
 license = { text = "MIT License" }
 

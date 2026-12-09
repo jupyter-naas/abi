@@ -153,3 +153,46 @@ class AgentSessionClient:
             request,
             pb.AttachTerminalResponse,
         )
+
+    async def get_sandbox_policy(
+        self, request: pb.GetSandboxPolicyRequest
+    ) -> pb.GetSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.get_sandbox_policy",
+            request,
+            pb.GetSandboxPolicyResponse,
+        )
+
+    async def update_sandbox_policy(
+        self, request: pb.UpdateSandboxPolicyRequest
+    ) -> pb.UpdateSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.update_sandbox_policy",
+            request,
+            pb.UpdateSandboxPolicyResponse,
+        )
+
+    async def effective_sandbox_policy(
+        self, request: pb.EffectiveSandboxPolicyRequest
+    ) -> pb.EffectiveSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.effective_sandbox_policy",
+            request,
+            pb.EffectiveSandboxPolicyResponse,
+        )
+
+    async def answer_access(
+        self, request: pb.AnswerAccessRequest
+    ) -> pb.AnswerAccessResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.answer_access", request, pb.AnswerAccessResponse
+        )
+
+    async def list_access_requests(
+        self, request: pb.ListAccessRequestsRequest
+    ) -> pb.ListAccessRequestsResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_access_requests",
+            request,
+            pb.ListAccessRequestsResponse,
+        )

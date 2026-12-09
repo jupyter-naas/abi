@@ -1132,3 +1132,57 @@ async def test_a_level_capped_above_is_the_rows_ceiling(nexus, acme, service):
     assert rows["triple_store"]["ceiling"] == "read"
     # Not capped above: its own highest level.
     assert rows["secret"]["ceiling"] == rows["secret"]["choices"][-1]
+
+
+@pytest.mark.asyncio
+async def test_offers_of_the_retired_tasks_feature_only_still_load_after_the_start(
+    nexus, acme, service
+):
+    """Workspace Tasks was removed. Acme and Alpha offered only ``tasks``, and "Feature ·
+    Tasks" (owned by Alpha) is held by its members there. The start strips the feature
+    (``retired_actions``): every policy stays where it is attached and named (Alpha's
+    record, Acme's, the parent of Alpha's offer), granting nothing, and the
+    organization's and the workspace's pages still read them."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import retired_actions
+
+    with use_call_context(NexusIam.context("root")):
+        access = nexus.iam.get_policy(acme.access_policy_id)
+        org_id = access.parent_id
+        org = nexus.iam.get_policy(org_id)
+        nexus.iam.update_policy(
+            org_id,
+            expected_revision=org.revision,
+            document=offer_document(Offer.of(features=["tasks"])),
+        )
+        nexus.iam.update_policy(
+            acme.access_policy_id,
+            expected_revision=access.revision,
+            document=offer_document(Offer.of(features=["tasks"])),
+        )
+        board = nexus.iam.create_policy("Feature · Tasks", _features("tasks"), scope=ALPHA).id
+    with as_service_account("api"):
+        nexus.iam.attach_policy(board, acme.members_group_id, ALPHA)
+
+    with as_service_account("engine"):
+        declared = [
+            catalog.qualified(a.name)
+            for catalog in nexus.iam.list_catalogs()
+            for a in catalog.actions
+        ]
+        report = retired_actions.strip_policies(nexus.iam, declared)
+    assert report.failed == {}
+    assert {org_id, acme.access_policy_id, board} <= set(report.emptied)
+
+    with as_service_account("api"):
+        for policy_id in (org_id, acme.access_policy_id):
+            assert offer_of(nexus.iam.get_policy(policy_id).document).is_empty()
+        assert nexus.iam.get_policy(acme.access_policy_id).parent_id == org_id
+        assert board in {a.policy_id for a in nexus.iam.list_attachments(policy_id=board)}
+
+    rows = _rows(await service.read("olivia", "alpha"))
+    assert "tasks" not in rows
+    assert all(row["choice"] == "nobody" for row in rows.values())
+    assert (await service.read_offer("olivia", "alpha"))["policy"]["id"] == acme.access_policy_id
+    acme_org = org_container("acme")
+    assert (await service.read("root", acme_org))["access_policy"]["id"] == org_id
+    assert (await service.read_offer("root", acme_org))["policy"]["id"] == org_id

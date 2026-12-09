@@ -11,6 +11,7 @@ import {
   mergeFeatureFlags,
   pathNeedsAgentCatalog,
   pathNeedsGraphExport,
+  type WorkspaceFeatureFlags,
 } from './feature-access';
 
 describe('mergeFeatureFlags', () => {
@@ -49,6 +50,17 @@ describe('mergeFeatureFlags', () => {
     expect(flags.chat).toBe(false);
     expect(flags.files).toBe(true);
     expect(flags.search).toBe(true);
+  });
+
+  it('ignores a stored flag of a retired feature (Workspace Tasks)', () => {
+    const stored = JSON.parse('{"tasks": true, "chat": false}') as WorkspaceFeatureFlags;
+    const flags = mergeFeatureFlags('owner', stored);
+
+    expect(FEATURE_KEYS as string[]).not.toContain('tasks');
+    expect(Object.keys(flags)).not.toContain('tasks');
+    expect(flags.chat).toBe(false);
+    expect(flags.files).toBe(true);
+    expect(getFeatureForWorkspacePath('/workspace/ws1/tasks')).toBe(null);
   });
 });
 
@@ -172,6 +184,29 @@ describe('feature guards', () => {
         role: 'owner',
         workspaceFlags: { agent_session: false },
       }),
+    ).toBe(false);
+  });
+
+  it('keeps Work off by default and on where the workspace offers it', () => {
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work')).toBe('work');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work/tasks/12')).toBe('work');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work/projects')).toBe('work');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/work/workflows/3')).toBe('work');
+    // The retired Tasks board has no key: Work does not take its path.
+    expect(getFeatureForWorkspacePath('/workspace/ws1/tasks')).toBeNull();
+    expect(FEATURE_KEYS).toContain('work');
+    for (const role of ['owner', 'admin', 'member', 'viewer']) {
+      expect(mergeFeatureFlags(role).work).toBe(false);
+      expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/work', role })).toBe(false);
+      expect(isWorkspacePathAllowed({ pathname: '/workspace/ws1/work/projects', role })).toBe(false);
+    }
+    for (const role of ['admin', 'member', 'viewer']) {
+      expect(
+        isWorkspacePathAllowed({ pathname: '/workspace/ws1/work/tasks/12', role, workspaceFlags: { work: true } }),
+      ).toBe(true);
+    }
+    expect(
+      isWorkspacePathAllowed({ pathname: '/workspace/ws1/work', role: 'owner', workspaceFlags: { work: false } }),
     ).toBe(false);
   });
 

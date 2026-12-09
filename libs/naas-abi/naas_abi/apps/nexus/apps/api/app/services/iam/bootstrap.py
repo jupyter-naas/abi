@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
-from naas_abi.apps.nexus.apps.api.app.services.iam import legacy_names, runtime
+from naas_abi.apps.nexus.apps.api.app.services.iam import legacy_names, retired_actions, runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import NEXUS_CATALOG
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     MEMBERSHIPS,
@@ -171,12 +171,14 @@ def apply_access_settings(iam: Any) -> None:
 async def register_catalog() -> None:
     """Register the ``nexus`` catalog and the shared repository's platform
     grants, as the engine; then the deployment's access settings
-    (``apply_access_settings``)."""
+    (``apply_access_settings``). First, the actions the catalog no longer declares
+    leave the policies that name them (``retired_actions``), or IAM would refuse it."""
     grants = shared_repo_grants(settings.coding_repo_id, settings.shared_dataset_namespaces)
 
     def work() -> None:
         iam = runtime.iam()
         with as_service_account("engine"):
+            retired_actions.strip(iam, NEXUS_CATALOG)
             iam.register_catalog(NEXUS_CATALOG)
             iam.set_platform_grants(grants)
         apply_access_settings(iam)
