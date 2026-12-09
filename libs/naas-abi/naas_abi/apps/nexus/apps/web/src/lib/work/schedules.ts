@@ -82,6 +82,22 @@ export function emptyDraft(projectId: number | null, timezone: string = browserT
   };
 }
 
+/**
+ * The draft after a 409, on the stored schedule (`stored`): the fields the person changed (those
+ * that differ from `read`, the copy the form started from) keep the person's values; each other
+ * field takes the stored value, so a save does not send back an old value over another person's
+ * change.
+ */
+export function rebaseDraft(read: Schedule, stored: Schedule, draft: ScheduleDraft): ScheduleDraft {
+  const before = draftOf(read);
+  const after = draftOf(stored);
+  const rebased = { ...after };
+  for (const key of Object.keys(draft) as (keyof ScheduleDraft)[]) {
+    if (draft[key] !== before[key]) (rebased as Record<keyof ScheduleDraft, unknown>)[key] = draft[key];
+  }
+  return rebased;
+}
+
 export function draftOf(schedule: Schedule): ScheduleDraft {
   return {
     projectId: schedule.project_id,
@@ -336,6 +352,26 @@ export function upsertSchedule(list: readonly Schedule[], schedule: Schedule): S
 
 export function removeSchedule(list: readonly Schedule[], id: number): Schedule[] {
   return list.filter((s) => s.id !== id);
+}
+
+/**
+ * A full read of the list, merged into the kept one. A read can end after a write that it does
+ * not hold (it started before), so:
+ * - each schedule merges by version: an older copy never replaces a newer one;
+ * - a deleted schedule (`gone`) does not come back;
+ * - a kept schedule that the read does not have leaves, unless `newer` says that a write gave it
+ *   after the read started (one made meanwhile).
+ */
+export function mergeScheduleList(
+  kept: readonly Schedule[] | null,
+  read: readonly Schedule[],
+  gone: ReadonlySet<number>,
+  newer: (id: number) => boolean,
+): Schedule[] {
+  const inRead = new Set(read.map((s) => s.id));
+  let merged = (kept ?? []).filter((s) => !gone.has(s.id) && (inRead.has(s.id) || newer(s.id)));
+  for (const schedule of read) if (!gone.has(schedule.id)) merged = upsertSchedule(merged, schedule);
+  return merged;
 }
 
 /** The tasks the list shows: each schedule's last run's task and its latest task. */

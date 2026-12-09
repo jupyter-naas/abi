@@ -8,8 +8,10 @@ import {
   draftProblems,
   emptyDraft,
   formatDue,
+  mergeScheduleList,
   ownerWords,
   pausedWords,
+  rebaseDraft,
   runWords,
   scheduleFileRefusal,
   shownTaskIds,
@@ -138,6 +140,25 @@ describe('the form', () => {
   });
 });
 
+describe('a 409', () => {
+  it("keeps the person's changed fields and takes the stored value of each other field", () => {
+    const read = fakeSchedule(1, { title: 'Nightly', cron: '0 9 * * *', description: 'Mine', version: 3 });
+    const stored = fakeSchedule(1, { title: 'Nightly', cron: '0 6 * * *', description: 'Theirs', version: 4 });
+    const draft = { ...draftOf(read), title: 'Nightly run' };
+    const rebased = rebaseDraft(read, stored, draft);
+    expect(rebased).toEqual({ ...draftOf(stored), title: 'Nightly run' });
+    // The next save sends only the title, on the stored version: the other person's cron stays.
+    expect(changesOf(stored, rebased)).toEqual({ title: 'Nightly run', version: 4 });
+  });
+
+  it("keeps the person's value of a field the other person changed too", () => {
+    const read = fakeSchedule(1, { cron: '0 9 * * *', version: 3 });
+    const stored = fakeSchedule(1, { cron: '0 6 * * *', version: 4 });
+    const rebased = rebaseDraft(read, stored, { ...draftOf(read), cron: '0 7 * * *' });
+    expect(rebased.cron).toBe('0 7 * * *');
+  });
+});
+
 describe('the list', () => {
   it('says a run in words, with its task', () => {
     const at = '2026-12-08T08:00:00Z';
@@ -185,6 +206,18 @@ describe('the list', () => {
     const older = fakeSchedule(1, { title: 'old', version: 2 });
     expect(upsertSchedule([newer], older)[0].title).toBe('new');
     expect(upsertSchedule([older], newer)[0].title).toBe('new');
+  });
+
+  it('merges a full read: no older copy, no deleted schedule, and keeps one written after the read began', () => {
+    const paused = fakeSchedule(1, { paused: true, version: 5 });
+    const made = fakeSchedule(2, { title: 'made meanwhile', version: 1 });
+    const left = fakeSchedule(3, { title: 'deleted elsewhere', version: 1 });
+    const read = [fakeSchedule(1, { paused: false, version: 4 }), fakeSchedule(4, { version: 2 }), fakeSchedule(5, { version: 1 })];
+    const merged = mergeScheduleList([paused, made, left], read, new Set([5]), (id) => id === 2);
+    expect(merged.map((s) => s.id).sort()).toEqual([1, 2, 4]);
+    expect(merged.find((s) => s.id === 1)?.paused).toBe(true);
+    // The first read: the list as read, less the deleted ones.
+    expect(mergeScheduleList(null, read, new Set([5]), () => false).map((s) => s.id)).toEqual([1, 4]);
   });
 
   it('lists the tasks it shows', () => {

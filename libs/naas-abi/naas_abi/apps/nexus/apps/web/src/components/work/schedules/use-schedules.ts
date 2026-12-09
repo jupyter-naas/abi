@@ -4,9 +4,15 @@
  * The workspace's schedules, kept up to date: one read of `GET /workspaces/<id>/schedules`,
  * then the workspace's changes (`useWorkEvents`).
  *
- * - A `sync` (each connect, each `reset`) reads the list again.
+ * - A `sync` (each connect, each `reset`) reads the list again. The read merges into the kept
+ *   list (`mergeScheduleList`): it does not put back an older copy, a deleted schedule, or take
+ *   away one that a write gave after the read started.
  * - A change of the collection `schedules` reads that schedule again (`GET /schedules/<id>`),
- *   or removes it when the change says it is deleted (or its read is a 404).
+ *   a delete too: a move deletes the old project's document after it writes the new one, and the
+ *   sweep deletes the copy a stopped move left. Only a 404 (or a delete by this page) removes
+ *   the schedule. The change's document version is not compared with `Schedule.version`: they
+ *   are not the same number (a move starts the document's again at 1).
+ * - A deleted schedule stays deleted: a read that started before the delete does not bring it back.
  * - The tasks the list shows (each schedule's last run's task, its latest task) are read with
  *   the board's read of named tasks (`GET /board?task_id=`), and again when a change names one
  *   of them: the list shows whether that task is still open.
@@ -16,7 +22,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWorkEvents, type WorkspaceWork } from '@/components/work/workspace-work';
 import { MAX_BOARD_TASK_IDS, errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
-import { removeSchedule, shownTaskIds, upsertSchedule } from '@/lib/work/schedules';
+import { mergeScheduleList, removeSchedule, shownTaskIds, upsertSchedule } from '@/lib/work/schedules';
 import type { Schedule, Task } from '@/lib/work/types';
 
 /** Changes that come within this time share one read of the tasks. */
@@ -31,7 +37,7 @@ export interface SchedulesState {
   reload: () => void;
   /** A schedule a write gave back: it shows at once. */
   note: (schedule: Schedule) => void;
-  /** A schedule a write deleted. */
+  /** A schedule a write deleted: it does not come back. */
   forget: (id: number) => void;
 }
 
@@ -49,6 +55,11 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
   const wantedTasks = useRef(new Set<number>());
   const taskTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
+  /** The schedules deleted: no read brings them back (a schedule id is never used again). */
+  const gone = useRef(new Set<number>());
+  /** Each write's turn: `wroteAt` holds the turn of the last copy noted for each schedule. */
+  const turn = useRef(0);
+  const wroteAt = useRef(new Map<number, number>());
 
   useEffect(() => {
     alive.current = true;
@@ -63,6 +74,8 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
     setSchedules(null);
     setTasks(NO_TASKS);
     setError(null);
+    gone.current = new Set();
+    wroteAt.current = new Map();
   }, [workspaceId]);
 
   const reload = useCallback(() => setReads((n) => n + 1), []);
@@ -113,10 +126,12 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
   useEffect(() => {
     if (!api || !workspaceId) return;
     const controller = new AbortController();
+    const started = turn.current;
     api.schedules(workspaceId, controller.signal).then(
       (list) => {
         if (controller.signal.aborted) return;
-        setSchedules(list.items);
+        const newer = (id: number) => (wroteAt.current.get(id) ?? 0) > started;
+        setSchedules((kept) => mergeScheduleList(kept, list.items, gone.current, newer));
         setError(null);
         void readTasks([...shownTaskIds(list.items)]);
       },
@@ -130,16 +145,21 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
 
   const note = useCallback(
     (schedule: Schedule) => {
-      if (schedule.workspace_id !== workspaceId) return;
+      if (schedule.workspace_id !== workspaceId || gone.current.has(schedule.id)) return;
+      turn.current += 1;
+      wroteAt.current.set(schedule.id, turn.current);
       setSchedules((list) => upsertSchedule(list ?? [], schedule));
       readTasksSoon(shownTaskIds([schedule]));
     },
     [workspaceId, readTasksSoon],
   );
 
-  const forget = useCallback((id: number) => {
+  /** Off the list; `deleted`: for good (no later read brings it back). */
+  const drop = useCallback((id: number, deleted: boolean) => {
+    if (deleted) gone.current.add(id);
     setSchedules((list) => (list ? removeSchedule(list, id) : list));
   }, []);
+  const forget = useCallback((id: number) => drop(id, true), [drop]);
 
   const readSchedule = useCallback(
     async (id: number) => {
@@ -147,11 +167,12 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
       try {
         note(await api.schedule(id));
       } catch (err) {
-        // Gone, or no longer seen by the caller.
-        if (isWorkError(err, 'not_found') || isWorkError(err, 'forbidden')) forget(id);
+        // Deleted; or no longer seen by the caller (a later grant shows it at the next read).
+        if (isWorkError(err, 'not_found')) drop(id, true);
+        else if (isWorkError(err, 'forbidden')) drop(id, false);
       }
     },
-    [api, note, forget],
+    [api, note, drop],
   );
 
   useWorkEvents((event) => {
@@ -160,11 +181,8 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
       return;
     }
     const what = readsOf(event.change);
-    for (const [id, heard] of what.schedules) {
-      const kept = current.current?.find((s) => s.id === id);
-      if (heard.deleted) forget(id);
-      else if (!kept || heard.version === null || heard.version > kept.version) void readSchedule(id);
-    }
+    // Each document of a schedule, its delete too, reads it again: the read says where it is now.
+    for (const id of what.schedules.keys()) if (!gone.current.has(id)) void readSchedule(id);
     if (what.tasks.size > 0) {
       const shown = shownTaskIds(current.current ?? []);
       const named = [...what.tasks.keys()].filter((id) => shown.has(id));

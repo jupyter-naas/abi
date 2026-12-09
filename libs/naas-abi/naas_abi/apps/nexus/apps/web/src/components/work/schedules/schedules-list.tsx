@@ -91,7 +91,8 @@ function ScheduleRow({
   onOpen,
 }: SchedulesListProps & { schedule: Schedule }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [busyTask, setBusyTask] = useState<number | null>(null);
+  /** Run now was refused as busy: the open task, when the answer names it. */
+  const [busyRun, setBusyRun] = useState<{ taskId: number | null } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const canChange = may(schedule.allowed, 'UpdateSchedule');
@@ -102,14 +103,14 @@ function ScheduleRow({
 
   const act = async (name: string, call: () => Promise<Schedule>, done?: string) => {
     setBusy(name);
-    setBusyTask(null);
+    setBusyRun(null);
     try {
       const saved = await call();
       onChanged(saved);
       if (done) toast.success(done, saved.title);
     } catch (error) {
       if (isWorkError(error, 'conflict') && error.code === 'BUSY') {
-        setBusyTask(error.taskId);
+        setBusyRun({ taskId: error.taskId });
       } else {
         toast.error(`${schedule.title}: not done`, scheduleActionError(error));
         // A refused run is still recorded as the last run; a gone one leaves the list.
@@ -186,11 +187,16 @@ function ScheduleRow({
         ) : (
           <span className="work-schedules-meta">Not yet</span>
         )}
-        {busyTask !== null && (
+        {busyRun !== null && (
           <Notice tone="warning" className="work-schedules-busy">
             <span data-testid="work-schedule-busy">
-              Not run: the task of the last run is still open.{' '}
-              <Link href={workTaskPath(shared.workspaceId, busyTask)}>Open #{busyTask}</Link>
+              Not run: the task of the last run is still open.
+              {busyRun.taskId !== null && (
+                <>
+                  {' '}
+                  <Link href={workTaskPath(shared.workspaceId, busyRun.taskId)}>Open #{busyRun.taskId}</Link>
+                </>
+              )}
             </span>
           </Notice>
         )}

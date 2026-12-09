@@ -251,10 +251,13 @@ describe('live updates', () => {
     await wait(() => expect(row(1).textContent).toContain('New'));
     expect(api.schedule).toHaveBeenCalledWith(1);
 
+    // A delete reads the schedule again: a 404 takes it off the list.
+    state.schedules = [fakeSchedule(1, { title: 'New', version: 2 })];
     await act(async () => {
       live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:2', deleted: true }] });
     });
     await wait(() => expect(row(2)).toBeNull());
+    expect(api.schedule).toHaveBeenCalledWith(2);
 
     const reads = api.schedules.mock.calls.length;
     state.schedules = [fakeSchedule(1, { title: 'New', version: 2 }), fakeSchedule(3, { title: 'Made elsewhere' })];
@@ -286,6 +289,88 @@ describe('live updates', () => {
     });
     await wait(() => expect($('work-schedule-task', row(1))?.textContent).toBe('#7 · Done'));
   });
+
+  it('keeps a moved schedule (its dialog stays open) and shows its changes after the move', async () => {
+    const stored = fakeSchedule(1, { title: 'Nightly', project_id: 1, allowed: ADMIN_SCHEDULE, version: 3 });
+    const { api, state } = fakeApi([stored, fakeSchedule(2)], ADMIN_PROJECT);
+    await render(api);
+    await mounted!.click($('work-schedule-files-open', row(1)));
+    await wait(() => expect($('work-schedule-files')).not.toBeNull());
+
+    // The move: the new project's document, then the old one's delete, both heard before a read ends.
+    state.schedules = [{ ...stored, project_id: 2, version: 4 }, fakeSchedule(2)];
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 2, documents: [{ collection: 'schedules', id: '2:1', version: 1 }] });
+      live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:1', deleted: true }] });
+    });
+    await wait(() => expect(row(1)?.textContent).toContain('App'));
+    expect($('work-schedule-files')).not.toBeNull();
+
+    // The new document's version (2) is lower than the schedule's (5): the change still shows.
+    state.schedules = [
+      { ...stored, project_id: 2, version: 5, latest_task: 8, last_run: { due: AT, at: AT, outcome: 'created #8', task_id: 8 } },
+      fakeSchedule(2),
+    ];
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 2, documents: [{ collection: 'schedules', id: '2:1', version: 2 }] });
+    });
+    await wait(() => expect($('work-schedule-last', row(1))?.textContent).toContain('Created'));
+
+    // The sweep's delete of a copy a stopped move left: the schedule stays.
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:1', deleted: true }] });
+    });
+    await mounted!.flush();
+    await mounted!.flush();
+    expect(row(1)).not.toBeNull();
+  });
+
+  it('does not bring back a schedule deleted while a read of it was on the way', async () => {
+    const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE }), fakeSchedule(2, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
+    await render(api);
+    let answer: (schedule: Schedule) => void = () => undefined;
+    api.schedule.mockImplementationOnce(() => new Promise<Schedule>((resolve) => (answer = resolve)));
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:1', version: 2 }] });
+    });
+    await mounted!.click($('work-schedule-delete', row(1)));
+    await mounted!.click(dialogButton('Delete'));
+    await wait(() => expect(row(1)).toBeNull());
+
+    await act(async () => answer(fakeSchedule(1, { allowed: ADMIN_SCHEDULE, version: 2 })));
+    await mounted!.flush();
+    expect(row(1)).toBeNull();
+    // Its own delete's change reads nothing again.
+    const reads = api.schedule.mock.calls.length;
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:1', deleted: true }] });
+    });
+    expect(api.schedule.mock.calls.length).toBe(reads);
+    expect(row(2)).not.toBeNull();
+  });
+
+  it('merges a list read that began before a write: no older copy, no loss of a schedule made meanwhile', async () => {
+    const { api, state } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
+    await render(api);
+    let answer: (list: { items: Schedule[] }) => void = () => undefined;
+    api.schedules.mockImplementationOnce(() => new Promise<{ items: Schedule[] }>((resolve) => (answer = resolve)));
+    await act(async () => live.onSync!('reset'));
+    expect(api.schedules).toHaveBeenCalledTimes(2);
+
+    await mounted!.click($('work-schedule-pause', row(1)));
+    await wait(() => expect($('work-schedule-next', row(1))?.textContent).toContain('Paused'));
+    state.schedules = [...state.schedules, fakeSchedule(3, { title: 'Made meanwhile' })];
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:3', version: 1 }] });
+    });
+    await wait(() => expect(row(3)?.textContent).toContain('Made meanwhile'));
+
+    // The list as it was when the read began.
+    await act(async () => answer({ items: [fakeSchedule(1, { allowed: ADMIN_SCHEDULE })] }));
+    await mounted!.flush();
+    expect($('work-schedule-next', row(1))?.textContent).toContain('Paused');
+    expect(row(3)).not.toBeNull();
+  });
 });
 
 describe('the form', () => {
@@ -313,6 +398,18 @@ describe('the form', () => {
     );
     expect($('work-schedule-preview')?.textContent).toContain('10:00');
   }, PREVIEW_DELAY_MS * 10);
+
+  it("clears the start column when the project changes on the project's workflow", async () => {
+    const { api } = fakeApi([], ADMIN_PROJECT);
+    await openNew(api);
+    await mounted!.select($('work-schedule-project'), '1');
+    const stage = $('work-schedule-stage') as HTMLSelectElement;
+    const column = Array.from(stage.options).find((o) => o.value !== '')!.value;
+    await mounted!.select(stage, column);
+    expect(($('work-schedule-stage') as HTMLSelectElement).value).toBe(column);
+    await mounted!.select($('work-schedule-project'), '2');
+    expect(($('work-schedule-stage') as HTMLSelectElement).value).toBe('');
+  });
 
   it("shows a preview's 422 on its field, and no due times for a 403", async () => {
     const { api } = fakeApi([], ADMIN_PROJECT);
@@ -389,7 +486,7 @@ describe('the form', () => {
     const { api, state } = fakeApi([stored], ADMIN_PROJECT);
     api.updateSchedule
       .mockImplementationOnce(async () => {
-        state.schedules = [{ ...stored, description: 'Theirs', version: 4 }];
+        state.schedules = [{ ...stored, description: 'Theirs', cron: '0 6 * * *', version: 4 }];
         throw new WorkApiError('conflict', 409, 'changed', { code: 'CONFLICT', version: 4 });
       })
       .mockImplementationOnce(async () => ({ ...stored, title: 'Nightly run', version: 5 }));
@@ -404,8 +501,8 @@ describe('the form', () => {
     await wait(() => expect(api.schedule).toHaveBeenCalledWith(1));
     await mounted!.click($('work-schedule-save'));
     await wait(() => expect(row(1).textContent).toContain('Nightly run'));
-    // From the stored schedule: its description stays theirs (the form had the old one), the title is mine.
-    expect(api.updateSchedule).toHaveBeenNthCalledWith(2, 1, { title: 'Nightly run', description: '', version: 4 });
+    // On the stored schedule: only my title goes; their description and cron stay.
+    expect(api.updateSchedule).toHaveBeenNthCalledWith(2, 1, { title: 'Nightly run', version: 4 });
   });
 });
 
@@ -417,6 +514,15 @@ describe('the actions', () => {
     await mounted!.click($('work-schedule-run', row(1)));
     await wait(() => expect($('work-schedule-busy')?.textContent).toContain('still open'));
     expect($('work-schedule-busy')?.querySelector('a')?.getAttribute('href')).toBe('/workspace/ws/work/tasks/12');
+  });
+
+  it('says that run now is busy when the answer names no task', async () => {
+    const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
+    api.runSchedule.mockRejectedValueOnce(new WorkApiError('conflict', 409, 'busy', { code: 'BUSY' }));
+    await render(api);
+    await mounted!.click($('work-schedule-run', row(1)));
+    await wait(() => expect($('work-schedule-busy')?.textContent).toContain('still open'));
+    expect($('work-schedule-busy')?.querySelector('a')).toBeNull();
   });
 
   it('reads the schedule again after a refused run, and says why', async () => {

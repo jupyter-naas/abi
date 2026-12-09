@@ -105,6 +105,18 @@ export const WORKFLOW_COLLECTIONS: ReadonlySet<string> = new Set(['workflows', '
 /** A schedule's document: its id is `<project>:<schedule>`. */
 export const SCHEDULES_COLLECTION = 'schedules';
 
+/**
+ * A schedule's document that a change names. A schedule has one document, in its project; a move
+ * writes the new project's document, then deletes the old one, so a delete does not always mean
+ * that the schedule is gone. The document's own version is the store's, not the schedule's
+ * (`Schedule.version`): a move starts it again at 1, so the two are never compared.
+ */
+export interface ScheduleHeard {
+  /** The project of the document (its id is `<project>:<schedule>`). */
+  project: number;
+  deleted: boolean;
+}
+
 /** What a change asks the page to read again. */
 export interface ChangeReads {
   /** The workspace's projects. */
@@ -115,8 +127,8 @@ export interface ChangeReads {
   project: number | null;
   /** The tasks it names, each with its newest version heard (null: deleted, or not given). */
   tasks: Map<number, { version: number | null; deleted: boolean }>;
-  /** The schedules it names, each with its newest version heard, or deleted. */
-  schedules: Map<number, { version: number | null; deleted: boolean }>;
+  /** The schedules it names, each with its documents in the order of the change. */
+  schedules: Map<number, ScheduleHeard[]>;
 }
 
 /** What `change` names: the reads that bring the board up to date. */
@@ -129,13 +141,11 @@ export function readsOf(change: BoardChange): ChangeReads {
     } else if (WORKFLOW_COLLECTIONS.has(document.collection)) {
       reads.workflows = true;
     } else if (document.collection === SCHEDULES_COLLECTION) {
-      const id = document.id.split(':').pop() ?? '';
-      if (!/^[1-9][0-9]{0,18}$/.test(id)) continue;
-      const kept = reads.schedules.get(Number(id));
-      reads.schedules.set(Number(id), {
-        version: typeof document.version === 'number' ? document.version : (kept?.version ?? null),
-        deleted: document.deleted === true || (kept?.deleted ?? false),
-      });
+      const [project, id, ...rest] = document.id.split(':');
+      if (rest.length > 0 || !/^[1-9][0-9]{0,18}$/.test(project) || !/^[1-9][0-9]{0,18}$/.test(id ?? '')) continue;
+      const heard = reads.schedules.get(Number(id)) ?? [];
+      heard.push({ project: Number(project), deleted: document.deleted === true });
+      reads.schedules.set(Number(id), heard);
     } else if (TASK_COLLECTIONS.has(document.collection) && change.project !== null) {
       const [head, ...tail] = document.id.split(':');
       // A run with its own id names no task.

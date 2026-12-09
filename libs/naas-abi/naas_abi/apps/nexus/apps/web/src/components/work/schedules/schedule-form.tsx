@@ -34,6 +34,7 @@ import {
   draftProblems,
   emptyDraft,
   formatDue,
+  rebaseDraft,
   startColumns,
   workflowOfDraft,
   type DraftField,
@@ -209,8 +210,16 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
     } catch (error) {
       setProblem(scheduleWriteError(error));
       if (base && isWorkError(error, 'conflict')) {
-        // The next save starts from the stored schedule, with the person's values.
-        shared.api.schedule(base.id).then(setBase, () => undefined);
+        // The next save starts from the stored schedule: the fields the person changed keep the
+        // person's values, the others take the stored ones (another person's change stays).
+        const read = base;
+        shared.api.schedule(read.id).then(
+          (stored) => {
+            setDraft((current) => rebaseDraft(read, stored, current));
+            setBase(stored);
+          },
+          () => undefined,
+        );
       }
       setSaving(false);
     }
@@ -300,6 +309,8 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
               onChange={(event) => {
                 const value = Number(event.target.value);
                 set('projectId', Number.isInteger(value) && value > 0 ? value : null);
+                // On the project's workflow, another project can have other columns.
+                if (draft.workflowId === '') set('stage', '');
               }}
               data-testid="work-schedule-project"
             >
