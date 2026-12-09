@@ -4,7 +4,8 @@
  * The Events database's Graph view (#1920): the events the view holds (its filters and search,
  * applied by the server; live ones joining them) drawn as BFO processes in the 7 buckets
  * (`event-graph-canvas`). The bar's filter and search are the graph's (#1937): the canvas has no
- * search or filters of its own, only its parameters and its time range, on top. A process
+ * search or filters of its own, only its parameters and its time range, above it; what it drew
+ * is said below it, above Load older (#1942). Ctrl + scroll zooms it. A process
  * clicked opens the inspector beside it (`event=` in the URL), and the open event is the one the
  * graph centres on.
  */
@@ -39,9 +40,6 @@ export function EventsGraph({
 
   return (
     <div className="activity-graph-view" aria-label="Graph" data-activity-graph="">
-      <span className="activity-graph-count">
-        {drawn} of {model.matchedProcessCount} processes drawn, from the {rows.length.toLocaleString('en-US')} newest events
-      </span>
       <div className="activity-graph-canvas">
         <EventGraphCanvas
           model={model}
@@ -58,6 +56,9 @@ export function EventsGraph({
           slicer="top"
         />
       </div>
+      <span className="activity-graph-count" data-graph-count="">
+        {drawn} of {model.matchedProcessCount} processes drawn, from the {rows.length.toLocaleString('en-US')} newest events
+      </span>
     </div>
   );
 }
