@@ -342,6 +342,48 @@ def test_a_redirect_to_another_origin_is_not_followed() -> None:
     assert all(c["url"].startswith(API) for c in session.calls)
 
 
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_a_write_is_not_sent_again_after_a_redirect_that_drops_its_method(
+    status,
+) -> None:
+    session = FakeSession()
+    session.on(
+        "DELETE",
+        "/repos/o/r",
+        FakeResponse(status, {}, {"Location": f"{API}/repositories/9"}),
+    )
+    with pytest.raises(SourceControlError, match="redirected"):
+        _adapter(session).delete_repo(repo_id="o/r")
+    assert len(session.calls) == 1
+
+
+def test_a_write_follows_a_307_with_its_method_and_body() -> None:
+    session = FakeSession()
+    session.on(
+        "PUT",
+        "/repos/o/r/collaborators/alice",
+        FakeResponse(
+            307, {}, {"Location": f"{API}/repositories/9/collaborators/alice"}
+        ),
+    )
+    session.on("PUT", "/repositories/9/collaborators/alice", FakeResponse(204))
+    _adapter(session).add_collaborator(repo_id="o/r", username="alice")
+    assert session.calls[1]["method"] == "PUT"
+    assert session.calls[1]["json"] == {"permission": "push"}
+
+
+@pytest.mark.parametrize("status", [302, 303])
+def test_a_read_follows_a_302_or_a_303(status) -> None:
+    session = FakeSession()
+    session.on(
+        "GET",
+        "/repos/o/old",
+        FakeResponse(status, {}, {"Location": f"{API}/repositories/9"}),
+    )
+    session.on("GET", "/repositories/9", FakeResponse(200, _REPO))
+    assert _adapter(session).ensure_repo(owner="o", name="old").name == "r"
+
+
 def test_a_redirect_on_the_same_origin_is_followed() -> None:
     session = FakeSession()
     session.on(
@@ -655,6 +697,43 @@ def test_ensure_repo_makes_a_missing_repository_in_the_organization() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("branches", "empty"), [([], True), ([{"name": "main"}], False)]
+)
+def test_a_repository_of_size_0_is_empty_when_it_has_no_branch(branches, empty) -> None:
+    session = FakeSession()
+    session.on("GET", "/repos/o/r", FakeResponse(200, {**_REPO, "size": 0}))
+    session.on("GET", "/repos/o/r/branches", FakeResponse(200, branches))
+    assert _adapter(session).ensure_repo(owner="o", name="r").empty is empty
+    assert "per_page=1" in session.find("GET", "/repos/o/r/branches")["url"]
+
+
+def test_a_repository_with_a_size_is_not_empty_with_no_more_reads() -> None:
+    session = FakeSession().on(
+        "GET", "/repos/o/r", FakeResponse(200, {**_REPO, "size": 3})
+    )
+    assert _adapter(session).ensure_repo(owner="o", name="r").empty is False
+    assert len(session.calls) == 1
+
+
+def test_a_failed_branch_read_leaves_the_repository_not_empty() -> None:
+    session = FakeSession()
+    session.on("GET", "/repos/o/r", FakeResponse(200, {**_REPO, "size": 0}))
+    session.on("GET", "/repos/o/r/branches", FakeResponse(500, {"message": "x"}))
+    assert _adapter(session).ensure_repo(owner="o", name="r").empty is False
+
+
+def test_create_repo_in_the_configured_organization_does_not_read_the_user() -> None:
+    session = FakeSession()
+    session.on(
+        "GET", "/user", FakeResponse(403, {"message": "Resource not accessible"})
+    )
+    session.on("POST", "/orgs/Acme/repos", FakeResponse(201, _REPO))
+    _adapter(session, organization="acme").create_repo(owner="Acme", name="r")
+    assert session.count("GET", "/user") == 0
+    assert session.count("POST", "/orgs/Acme/repos") == 1
+
+
 def test_create_repo_of_the_tokens_own_user_posts_to_user_repos() -> None:
     session = FakeSession()
     session.on("GET", "/user", FakeResponse(200, {"login": "Bot"}))
@@ -721,6 +800,17 @@ def test_add_collaborator_refuses_an_unknown_permission() -> None:
 
 
 # -- files -------------------------------------------------------------------
+
+
+def test_list_contents_of_an_empty_repository_is_empty() -> None:
+    session = FakeSession().on(
+        "GET",
+        "/repos/o/r/contents/",
+        FakeResponse(404, {"message": "This repository is empty."}),
+    )
+    assert _adapter(session).list_contents(repo_id="o/r") == []
+    with pytest.raises(RepoNotFoundError):
+        _adapter(FakeSession()).list_contents(repo_id="o/missing")
 
 
 def test_list_contents_gives_full_paths_dirs_first() -> None:
@@ -839,7 +929,11 @@ def test_upsert_file_reads_again_and_tries_once_more_on_a_sha_race() -> None:
     assert puts == ["old", "new"]
 
 
-def _tree_routes(session: FakeSession, *, existing: set[str]) -> FakeSession:
+def _tree_routes(
+    session: FakeSession, *, existing: set[str] | dict[str, str]
+) -> FakeSession:
+    """The routes of a tree write. ``existing``: the files of the base tree
+    (``t0``), with their mode (100644 when a set is given)."""
     session.on(
         "GET",
         "/repos/o/r/git/ref/heads/dev",
@@ -850,11 +944,29 @@ def _tree_routes(session: FakeSession, *, existing: set[str]) -> FakeSession:
         f"/repos/o/r/git/commits/{BASE}",
         FakeResponse(200, {"tree": {"sha": "t0"}}),
     )
-    for path in existing:
+    modes = (
+        existing if isinstance(existing, dict) else dict.fromkeys(existing, "100644")
+    )
+    folders: dict[str, list[dict]] = {"": []}
+    for path, mode in sorted(modes.items()):
+        parts = path.split("/")
+        for depth in range(1, len(parts)):
+            above, name = "/".join(parts[: depth - 1]), parts[depth - 1]
+            here = "/".join(parts[:depth])
+            if here not in folders:
+                folders[here] = []
+                folders[above].append(
+                    {"path": name, "type": "tree", "sha": f"t-{here}"}
+                )
+        folders["/".join(parts[:-1])].append(
+            {"path": parts[-1], "type": "blob", "mode": mode, "sha": "x"}
+        )
+    for folder, entries in folders.items():
+        sha = f"t-{folder}" if folder else "t0"
         session.on(
             "GET",
-            f"/repos/o/r/contents/{path}",
-            FakeResponse(200, {"sha": "x", "type": "file"}),
+            f"/repos/o/r/git/trees/{re.escape(sha)}",
+            FakeResponse(200, {"tree": entries}),
         )
     session.on("POST", "/repos/o/r/git/blobs", FakeResponse(201, {"sha": "blob"}))
     session.on("POST", "/repos/o/r/git/trees", FakeResponse(201, {"sha": "t1"}))
@@ -906,6 +1018,39 @@ def test_upsert_files_makes_one_commit_with_the_git_data_api() -> None:
         "sha": HEAD,
         "force": False,
     }
+
+
+def test_upsert_files_keeps_the_mode_of_an_executable_file_and_a_link() -> None:
+    session = _tree_routes(
+        FakeSession(),
+        existing={
+            "bin/run.sh": "100755",
+            "bin/current": "120000",
+            "bin/x.md": "100644",
+        },
+    )
+    session.on("PATCH", "/repos/o/r/git/refs/heads/dev", FakeResponse(200, {}))
+    _adapter(session).upsert_files(
+        repo_id="o/r",
+        files=[
+            FileWrite(path="bin/run.sh", content="#!/bin/sh\n"),
+            FileWrite(path="bin/current", content="v2"),
+            FileWrite(path="bin/new.md", content="new"),
+            FileWrite(path="top.md", content="top"),
+        ],
+        message="m",
+        branch="dev",
+    )
+    tree = session.find("POST", "/repos/o/r/git/trees")["json"]["tree"]
+    assert [(e["path"], e["mode"]) for e in tree] == [
+        ("bin/run.sh", "100755"),
+        ("bin/current", "120000"),
+        ("bin/new.md", "100644"),
+        ("top.md", "100644"),
+    ]
+    # The root and bin/ are read once each.
+    assert session.count("GET", "/repos/o/r/git/trees/t0") == 1
+    assert session.count("GET", "/repos/o/r/git/trees/t-bin") == 1
 
 
 def test_upsert_files_starts_again_when_the_branch_moved() -> None:
@@ -1083,6 +1228,23 @@ def test_create_proposal_posts_head_and_base_and_asks_reviewers() -> None:
     assert session.find("POST", "/repos/o/r/pulls/7/requested_reviewers")["json"] == {
         "reviewers": ["alice"]
     }
+
+
+def test_a_refused_reviewer_still_gives_the_open_proposal() -> None:
+    session = FakeSession()
+    session.on("POST", "/repos/o/r/pulls", FakeResponse(201, _PULL))
+    session.on(
+        "POST",
+        "/repos/o/r/pulls/7/requested_reviewers",
+        FakeResponse(
+            422, {"message": "Reviews may only be requested from collaborators."}
+        ),
+    )
+    proposal = _adapter(session).create_proposal(
+        repo_id="o/r", title="T", body="B", source_branch="feature", target_branch="main",
+        reviewers=["stranger"],
+    )  # fmt: skip
+    assert proposal.number == 7
 
 
 def test_a_second_proposal_for_the_same_branches_gives_the_open_one() -> None:

@@ -18,6 +18,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationError,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -99,6 +100,28 @@ class SourceControlAdapterGitHubConfiguration(BaseModel):
         return value
 
 
+class SourceControlConfigurationError(Exception):
+    """A source_control adapter configuration that cannot load. Not a
+    ValueError on purpose: pydantic would wrap one, and its error text would
+    then show the configuration given, a token included."""
+
+
+def _github_configuration(
+    config: dict | None,
+) -> SourceControlAdapterGitHubConfiguration:
+    try:
+        return SourceControlAdapterGitHubConfiguration.model_validate(config or {})
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in error['loc']) or 'config'}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+        raise SourceControlConfigurationError(
+            "Invalid configuration for services.source_control."
+            f"source_control_adapter 'github' adapter: {problems}"
+        ) from None
+
+
 class SourceControlAdapterInMemoryConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -133,7 +156,8 @@ class SourceControlAdapterConfiguration(GenericLoader):
     adapter: Literal[
         "forgejo", "github", "in_memory", "local_git", "nats_rpc", "custom"
     ]
-    config: dict | None = None
+    # Never in a repr: it holds the adapter's token.
+    config: dict | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def validate_adapter(self) -> "SourceControlAdapterConfiguration":
@@ -150,12 +174,7 @@ class SourceControlAdapterConfiguration(GenericLoader):
                 "source_control_adapter 'forgejo' adapter",
             )
         elif self.adapter == "github":
-            pydantic_model_validator(
-                SourceControlAdapterGitHubConfiguration,
-                self.config,
-                "Invalid configuration for services.source_control."
-                "source_control_adapter 'github' adapter",
-            )
+            _github_configuration(self.config)
         elif self.adapter == "in_memory":
             pydantic_model_validator(
                 SourceControlAdapterInMemoryConfiguration,
@@ -193,11 +212,7 @@ class SourceControlAdapterConfiguration(GenericLoader):
                 GitHubAdapter,
             )
 
-            return GitHubAdapter(
-                **config_model(
-                    SourceControlAdapterGitHubConfiguration, self.config
-                ).model_dump()
-            )
+            return GitHubAdapter(**_github_configuration(self.config).model_dump())
         elif self.adapter == "in_memory":
             from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
                 InMemoryAdapter,

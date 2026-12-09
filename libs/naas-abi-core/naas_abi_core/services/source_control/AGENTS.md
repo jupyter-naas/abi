@@ -241,10 +241,10 @@ source_control:
 - **Config.** `auth: app` needs `app_id` and `private_key`; `auth: token`
   needs `token`; `api_url` is https (http only on a loopback host), with no
   credentials, query or fragment. Else the config is refused
-  (`SourceControlAdapterGitHubConfiguration`, `extra="forbid"`). The checks
-  are on fields, not on the model: an error of the model would carry the whole
-  config (the key) into the engine's error text; a field's error carries only
-  that field, which is empty when it fails. Factory:
+  (`SourceControlAdapterGitHubConfiguration`, `extra="forbid"`) with
+  `SourceControlConfigurationError`: each field's reason, and no value (not
+  a `ValueError`, which pydantic would wrap and show with the config given).
+  `SourceControlAdapterConfiguration` keeps `config` out of its `repr`. Factory:
   `SourceControlFactory.SourceControlServiceGitHub(...)`.
 - **`auth: app`.** A JWT signed RS256 (`iat` 60 seconds back, `exp` 9 minutes
   ahead), then `POST /app/installations/{id}/access_tokens`. With no
@@ -258,7 +258,9 @@ source_control:
 - **Tokens stay with GitHub.** A token goes only to the origin of `api_url`
   (under its path): the session follows no redirect (`allow_redirects=False`);
   the adapter follows a same-origin one (at most 3) and refuses another one,
-  and a `Link` page on another origin. Messages are GitHub's `message` and
+  and a `Link` page on another origin. A write (not GET or HEAD) follows only
+  307 and 308, which keep its method and body: after 301, 302 or 303 it is not
+  sent again (`SourceControlError`). Messages are GitHub's `message` and
   `errors`, on one line, at most 300 characters, with the token, the key
   (and each of its long lines) and the bearer of the request masked as `***`.
   `repr` shows only `api_url`, `auth` and `organization`.
@@ -286,20 +288,21 @@ source_control:
 |---|---|
 | `ensure_user`, `find_user`, `mint_git_token`, `mint_revocable_git_token`, `revoke_git_token` | `NotImplementedError`: the adapter acts as one bot; ABI does not manage GitHub accounts, and ABI IAM decides who may act. Use `mint_repo_token` |
 | `ensure_repo` | `GET /repos/{o}/{r}`; when missing, `create_repo` |
-| `create_repo` | `POST /orgs/{owner}/repos`, or `POST /user/repos` (`auth: token`, the token's own user). 422 "name already exists": `RepoExistsError` |
+| `create_repo` | `POST /orgs/{owner}/repos`, or `POST /user/repos` (`auth: token`, an owner that is not `organization` and is the token's own user, from `GET /user`). 422 "name already exists": `RepoExistsError` |
+| `Repo.empty` | GitHub has no flag: a repository with `size` 0 (KB, computed late) is empty when `GET /repos/{o}/{r}/branches?per_page=1` is empty (one read for each repository of size 0; a failed read: not empty) |
 | `list_repos` | App: `GET /installation/repositories`. Token: `GET /orgs/{organization}/repos`, else `GET /user/repos` |
 | `delete_repo` | `DELETE /repos/{o}/{r}` |
 | `add_collaborator` | `PUT /repos/{o}/{r}/collaborators/{user}` (read: `pull`, write: `push`, admin: `admin`); GitHub sends an invitation; safe to call again |
-| `list_contents`, `get_file` | `GET /repos/{o}/{r}/contents/{path}?ref=`; a file over 1 MB: `GET /git/blobs/{sha}`. A directory in `get_file`: `ValidationError` |
+| `list_contents`, `get_file` | `GET /repos/{o}/{r}/contents/{path}?ref=`; a file over 1 MB: `GET /git/blobs/{sha}`. A directory in `get_file`: `ValidationError`. 404 "This repository is empty.": `list_contents` gives `[]` |
 | `upsert_file` | Contents API `PUT`, with the blob `sha` when the file exists; on a 409 or 422 sha race, read again and try once more |
-| `upsert_files` | One commit with the Git Data API: the ref, its commit and tree, a blob for each file, a tree on the base tree (`sha: null` deletes; the delete of a missing path is dropped), the commit (author when given), the ref moved with `force: false`. 422 "not a fast forward": start again, 3 times at most. Files get mode `100644` |
+| `upsert_files` | One commit with the Git Data API: the ref, its commit and tree, a blob for each file, a tree on the base tree (`sha: null` deletes; the delete of a missing path is dropped), the commit (author when given), the ref moved with `force: false`. 422 "not a fast forward": start again, 3 times at most. A path in the base tree keeps its mode (`100755`, `120000`), read with `GET /git/trees/{sha}` once for each folder on the way; a new path gets `100644` |
 | `list_commits` | `GET /repos/{o}/{r}/commits?per_page=<limit>&sha=<ref>` (100 at most) |
 | `list_branches` | `GET /repos/{o}/{r}/branches`, with `protected` |
 | `create_branch` | `GET /repos/{o}/{r}/commits/{from_ref}`, then `POST /git/refs`. 422 "Reference already exists": `BranchNameConflictError`; an unknown `from_ref`: `BranchNotFoundError` |
 | `delete_branch` | `DELETE /repos/{o}/{r}/git/refs/heads/{name}`; 404 or 422: `BranchNotFoundError` |
 | `get_diff` | `GET /repos/{o}/{r}/compare/{base}...{head}`; a 404 or 422 with an existing repository: `ValidationError` |
-| `create_proposal` | `POST /pulls`; reviewers with `POST /pulls/{n}/requested_reviewers`. 422 "A pull request already exists": the open one from that head into that base (`GET /pulls?head=<owner>:<branch>&base=<base>&state=open`) |
-| `list_proposals` | `GET /pulls?state=` (`merged` and `closed` read the closed ones: merged has `merged_at`) |
+| `create_proposal` | `POST /pulls`; reviewers with `POST /pulls/{n}/requested_reviewers` (when GitHub refuses them, the proposal is given and a warning is logged). 422 "A pull request already exists": the open one from that head into that base (`GET /pulls?head=<owner>:<branch>&base=<base>&state=open`) |
+| `list_proposals` | `GET /pulls?state=` (`merged` and `closed` read the closed ones: merged has `merged_at`). Limit: `merged` and `closed` filter the 1,000 newest closed pull requests; older ones are not given, and nothing shows it |
 | `get_proposal` | `GET /pulls/{n}`; while `mergeable` is null, read again 3 times at most, 1 second apart (still null: `False`). `approvals`: users whose latest review that approves, asks for changes or was dismissed is an approval (a comment changes nothing, as on GitHub). `head_sha`: `head.sha` |
 | `get_proposal_diff` | `GET /pulls/{n}/files` |
 | `list_proposal_commits` | `GET /pulls/{n}/commits` (newest last) |

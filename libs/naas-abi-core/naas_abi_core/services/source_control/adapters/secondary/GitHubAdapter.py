@@ -18,10 +18,12 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
 
+from naas_abi_core import logger
 from naas_abi_core.services.source_control.SourceControlPorts import (
     CHECK_FAILURE,
     CHECK_PENDING,
@@ -123,6 +125,9 @@ _MERGE_METHODS = {"merge", "squash", "rebase"}
 _RUN_SUCCESS = {"success", "neutral", "skipped"}
 _STATUS_FAILURE = {"failure", "error"}
 _REDIRECTS = {301, 302, 303, 307, 308}
+# The redirects that keep the method and the body: the only ones a write
+# follows. A write is never sent again as a GET.
+_REDIRECTS_OF_A_WRITE = {307, 308}
 
 
 def _seg(value: object) -> str:
@@ -325,7 +330,9 @@ class GitHubAdapter(ISourceControlAdapter):
         ok_statuses: tuple[int, ...] = (),
     ) -> _Response:
         """One request with ``bearer``, to the API origin only; a same-origin
-        redirect is followed (at most MAX_REDIRECTS), another one refused."""
+        redirect is followed (at most MAX_REDIRECTS), another one refused. A
+        write (not GET or HEAD) follows only 307 and 308, which keep the
+        method and the body."""
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": API_VERSION,
@@ -355,6 +362,14 @@ class GitHubAdapter(ISourceControlAdapter):
             raw_headers = getattr(response, "headers", None) or {}
             lowered = {str(k).lower(): str(v) for k, v in dict(raw_headers).items()}
             if status in _REDIRECTS and lowered.get("location"):
+                if method.upper() not in ("GET", "HEAD") and (
+                    status not in _REDIRECTS_OF_A_WRITE
+                ):
+                    raise SourceControlError(
+                        f"GitHub API: a {method.upper()} was redirected with"
+                        f" {status}; it is not sent again",
+                        status=status,
+                    )
                 url = urljoin(url, lowered["location"])
                 continue
             payload = _payload(response)
@@ -744,7 +759,7 @@ class GitHubAdapter(ISourceControlAdapter):
     ) -> Repo:
         repo_id = f"{owner}/{name}"
         try:
-            return self._to_repo(self._on("GET", repo_id))
+            return self._repo_from(self._on("GET", repo_id))
         except RepoNotFoundError:
             pass
         try:
@@ -753,14 +768,16 @@ class GitHubAdapter(ISourceControlAdapter):
             )
         except RepoExistsError:
             # Made by another caller meanwhile.
-            return self._to_repo(self._on("GET", repo_id))
+            return self._repo_from(self._on("GET", repo_id))
 
     def create_repo(
         self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
     ) -> Repo:
         self._split(f"{owner}/{name}")
         payload = {"name": name, "private": private, "auto_init": auto_init}
-        if self._auth == AUTH_TOKEN and owner.lower() == self._own_login().lower():
+        if owner.lower() == self._organization.lower() or self._auth != AUTH_TOKEN:
+            path = f"/orgs/{_seg(owner)}/repos"
+        elif owner.lower() == self._own_login().lower():
             path = "/user/repos"
         else:
             path = f"/orgs/{_seg(owner)}/repos"
@@ -770,7 +787,7 @@ class GitHubAdapter(ISourceControlAdapter):
             if "already exists" in str(exc).lower():
                 raise RepoExistsError(f"Repository {owner}/{name} exists") from None
             raise
-        return self._to_repo(created)
+        return self._repo_from(created)
 
     def list_repos(self) -> list[Repo]:
         if self._auth == AUTH_APP:
@@ -779,7 +796,25 @@ class GitHubAdapter(ISourceControlAdapter):
             items = self._paginate(f"/orgs/{_seg(self._organization)}/repos")
         else:
             items = self._paginate("/user/repos")
-        return [self._to_repo(r) for r in items]
+        return [self._repo_from(r) for r in items]
+
+    def _repo_from(self, payload: Any) -> Repo:
+        """``Repo`` with ``empty`` set. GitHub gives no flag for an empty
+        repository: its ``size`` (KB) is 0, but ``size`` is computed late and a
+        small new repository is 0 too, so a size of 0 is checked with one read
+        of its branches. When that read fails, the repository is not empty."""
+        repo = self._to_repo(payload)
+        if not isinstance(payload, dict) or payload.get("size") != 0:
+            return repo
+        if not (repo.owner and repo.name):
+            return repo
+        try:
+            branches = self._on(
+                "GET", f"{repo.owner}/{repo.name}", "/branches?per_page=1"
+            )
+        except SourceControlError:
+            return repo
+        return replace(repo, empty=isinstance(branches, list) and not branches)
 
     def delete_repo(self, *, repo_id: str) -> None:
         self._on("DELETE", repo_id)
@@ -808,7 +843,14 @@ class GitHubAdapter(ISourceControlAdapter):
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
     ) -> list[ContentEntry]:
-        result = self._contents(repo_id, path, ref)
+        try:
+            result = self._contents(repo_id, path, ref)
+        except RepoNotFoundError as exc:
+            # GitHub: 404 "This repository is empty." for a repository with no
+            # commit. It has no contents.
+            if "repository is empty" in str(exc).lower():
+                return []
+            raise
         items = result if isinstance(result, list) else [result]
         entries = [
             ContentEntry(
@@ -947,15 +989,23 @@ class GitHubAdapter(ISourceControlAdapter):
             raise BranchNotFoundError(f"{repo_id}@{branch}")
         parent = self._on("GET", repo_id, f"/git/commits/{_seg(head)}")
         base_tree = str(((parent or {}).get("tree") or {}).get("sha") or "")
+        modes = self._blob_modes(
+            repo_id, base_tree, [w.path.strip("/") for w in writes]
+        )
         entries: list[dict[str, Any]] = []
         for item in writes:
             clean = item.path.strip("/")
             if item.delete:
                 # A tree entry with no sha deletes; GitHub refuses one for a
                 # path that is not in the tree, so a missing one is dropped.
-                if self._path_exists(repo_id, clean, head):
+                if clean in modes:
                     entries.append(
-                        {"path": clean, "mode": "100644", "type": "blob", "sha": None}
+                        {
+                            "path": clean,
+                            "mode": modes[clean],
+                            "type": "blob",
+                            "sha": None,
+                        }
                     )
                 continue
             raw = (
@@ -975,7 +1025,8 @@ class GitHubAdapter(ISourceControlAdapter):
             entries.append(
                 {
                     "path": clean,
-                    "mode": "100644",
+                    # An executable file or a symbolic link keeps its mode.
+                    "mode": modes.get(clean, "100644"),
                     "type": "blob",
                     "sha": str((blob or {}).get("sha") or ""),
                 }
@@ -1006,12 +1057,39 @@ class GitHubAdapter(ISourceControlAdapter):
         )
         return self._to_git_commit(commit or {}, message)
 
-    def _path_exists(self, repo_id: str, path: str, ref: str) -> bool:
-        try:
-            self._contents(repo_id, path, ref)
-        except RepoNotFoundError:
-            return False
-        return True
+    def _blob_modes(
+        self, repo_id: str, base_tree: str, paths: Sequence[str]
+    ) -> dict[str, str]:
+        """The mode (100644, 100755, 120000) of each of ``paths`` that is a
+        file in ``base_tree``. One read of each folder on the way to them."""
+        folders: dict[str, dict[str, dict]] = {}
+
+        def folder(path: str) -> dict[str, dict]:
+            if path in folders:
+                return folders[path]
+            if path:
+                above, _, leaf = path.rpartition("/")
+                entry = folder(above).get(leaf) or {}
+                sha = str(entry.get("sha") or "") if entry.get("type") == "tree" else ""
+            else:
+                sha = base_tree
+            listed: Any = (
+                self._on("GET", repo_id, f"/git/trees/{_seg(sha)}") if sha else {}
+            )
+            folders[path] = {
+                str(e.get("path")): e
+                for e in (listed or {}).get("tree") or []
+                if isinstance(e, dict)
+            }
+            return folders[path]
+
+        modes: dict[str, str] = {}
+        for path in paths:
+            above, _, leaf = path.rpartition("/")
+            entry = folder(above).get(leaf) or {}
+            if entry.get("type") == "blob" and entry.get("mode"):
+                modes[path] = str(entry["mode"])
+        return modes
 
     # -- commits and branches -----------------------------------------------
 
@@ -1124,13 +1202,20 @@ class GitHubAdapter(ISourceControlAdapter):
             pull = found[0]
         number = int((pull or {}).get("number") or 0)
         if reviewers:
-            self._on(
-                "POST",
-                repo_id,
-                f"/pulls/{number}/requested_reviewers",
-                json={"reviewers": list(reviewers)},
-                not_found=ProposalNotFoundError,
-            )
+            try:
+                self._on(
+                    "POST",
+                    repo_id,
+                    f"/pulls/{number}/requested_reviewers",
+                    json={"reviewers": list(reviewers)},
+                    not_found=ProposalNotFoundError,
+                )
+            except SourceControlError as exc:
+                # The pull request is open: give it. The message is masked.
+                logger.warning(
+                    f"GitHub: pull request {repo_id}#{number} is open, but its"
+                    f" reviewers were not requested: {exc}"
+                )
         return self._to_proposal(pull)
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -1464,7 +1549,7 @@ class GitHubAdapter(ISourceControlAdapter):
             html_url=str(repo.get("html_url") or ""),
             description=repo.get("description") or "",
             private=bool(repo.get("private", True)),
-            empty=False,
+            empty=False,  # set by _repo_from
             updated_at=repo.get("updated_at"),
         )
 

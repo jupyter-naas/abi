@@ -6,6 +6,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_SourceControl
     SourceControlAdapterConfiguration,
     SourceControlAdapterGitHubConfiguration,
     SourceControlAdapterNATSConfiguration,
+    SourceControlConfigurationError,
     SourceControlServiceConfiguration,
 )
 from naas_abi_core.engine.nats_test_tokens import TEST_SERVICE_KEY
@@ -128,6 +129,8 @@ _FAKE_KEY = (
     "fake-private-key-line-two-0123456789\n"
     f"-----END {_ARMOR}\n"
 )
+# A secret that YAML reads as a number when it is not quoted.
+_FAKE_NUMBER = 12345678901234
 
 
 def test_source_control_configuration_github_adapter_with_a_token():
@@ -180,6 +183,11 @@ def test_source_control_configuration_github_adapter_as_an_app():
             "api_url must be an https URL",
         ),
         ({"auth": "token", "token": _FAKE_TOKEN, "unknown": "x"}, "Extra inputs"),
+        ({"auth": "token", "token": _FAKE_NUMBER}, "token: Input should be a valid"),
+        (
+            {"auth": "app", "app_id": "1", "private_key": _FAKE_NUMBER},
+            "private_key: Input should be a valid",
+        ),
     ],
 )
 def test_source_control_configuration_github_refuses_a_wrong_config(config, reason):
@@ -193,10 +201,33 @@ def test_source_control_configuration_github_refuses_a_wrong_config(config, reas
                 }
             }
         )
+    assert isinstance(caught.value, SourceControlConfigurationError)
     text = str(caught.value)
     assert reason in text
     assert _FAKE_TOKEN not in text
+    assert str(_FAKE_NUMBER)[:10] not in text
     assert all(line not in text for line in _FAKE_KEY.splitlines() if "fake" in line)
     # pydantic cuts a long input in the middle: no part of a secret either.
     for secret in (_FAKE_TOKEN, "fake-private-key-line-two-0123456789"):
         assert not any(secret[i : i + 10] in text for i in range(len(secret) - 10))
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"auth": "token", "token": _FAKE_TOKEN},
+        {"auth": "app", "app_id": "1", "private_key": _FAKE_KEY},
+    ],
+)
+def test_source_control_configuration_github_secrets_never_in_a_repr(config):
+    adapter_configuration = SourceControlAdapterConfiguration(
+        adapter="github", config=config
+    )
+    service_configuration = SourceControlServiceConfiguration(
+        source_control_adapter=adapter_configuration
+    )
+
+    for text in (repr(adapter_configuration), repr(service_configuration)):
+        assert "github" in text
+        assert _FAKE_TOKEN not in text
+        assert "fake-private-key" not in text
