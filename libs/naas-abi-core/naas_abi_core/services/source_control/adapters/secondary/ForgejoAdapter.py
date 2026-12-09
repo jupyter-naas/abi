@@ -7,7 +7,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, TypeVar
 from urllib.parse import quote
 
@@ -143,8 +143,32 @@ def _is_upsert_race(exc: BaseException) -> bool:
 DEFAULT_GIT_TOKEN_TTL_SECONDS = 8 * 3600
 
 
-# 50 000 branches at 50 a page: far more than a repository holds.
-_MAX_BRANCH_PAGES = 1000
+# 50 000 items at 50 a page: far more than a listing holds.
+_MAX_PAGES = 1000
+
+
+def _pages(
+    fetch: Callable[[int], Any], key: Callable[[dict[str, Any]], str]
+) -> Iterator[list[dict[str, Any]]]:
+    """The new items of each page of a listing (``fetch(page)``, from 1), until
+    a page brings none. The server caps a page (``[api] MAX_RESPONSE_ITEMS``, 50
+    by default, may be less): a short page is not the last one, an empty page
+    is. An item seen before (``key``) is not new, and a page limit stops the
+    loop too: a server that ignores ``page`` gives the same page again."""
+    seen: set[str] = set()
+    for page in range(1, _MAX_PAGES + 1):
+        result = fetch(page)
+        items = result if isinstance(result, list) else []
+        new = [i for i in items if isinstance(i, dict) and key(i) not in seen]
+        if not new:
+            return
+        seen.update(key(i) for i in new)
+        yield new
+
+
+def _repo_key(repo: dict[str, Any]) -> str:
+    owner = (repo.get("owner") or {}).get("login")
+    return str(repo.get("id") or repo.get("full_name") or f"{owner}/{repo.get('name')}")
 
 
 class ForgejoAdapter(ISourceControlAdapter):
@@ -396,16 +420,12 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_repo(created)
 
     def list_repos(self) -> list[Repo]:
-        # Every page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default).
-        repos: list[Repo] = []
-        page = 1
-        while True:
+        # Every page (``_pages``).
+        def fetch(page: int) -> Any:
             result = self._request("GET", f"/repos/search?limit=50&page={page}")
-            items = (result.get("data", []) if isinstance(result, dict) else result) or []
-            repos += [self._to_repo(r) for r in items]
-            if len(items) < 50:
-                return repos
-            page += 1
+            return result.get("data", []) if isinstance(result, dict) else result
+
+        return [self._to_repo(r) for items in _pages(fetch, _repo_key) for r in items]
 
     def add_collaborator(
         self, *, repo_id: str, username: str, permission: str = "write"
@@ -431,12 +451,13 @@ class ForgejoAdapter(ISourceControlAdapter):
         # As the user: every repository it reaches, page by page; its own are
         # not collaborations.
         repo_ids: list[str] = []
-        page = 1
-        while True:
-            items = self._request(
+        listing = _pages(
+            lambda page: self._request(
                 "GET", f"/user/repos?limit=50&page={page}", sudo=username
-            )
-            items = items if isinstance(items, list) else []
+            ),
+            _repo_key,
+        )
+        for items in listing:
             for repo in items:
                 owner = str((repo.get("owner") or {}).get("login") or "")
                 full_name = str(repo.get("full_name") or "")
@@ -448,9 +469,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                     and self._is_collaborator(full_name, username)
                 ):
                     repo_ids.append(full_name)
-            if len(items) < 50:
-                return repo_ids
-            page += 1
+        return repo_ids
 
     def _is_collaborator(self, repo_id: str, username: str) -> bool:
         """Whether ``username`` is a collaborator of ``repo_id``. A check the
@@ -778,20 +797,13 @@ class ForgejoAdapter(ISourceControlAdapter):
         # Every page, until an empty one: the server caps a page
         # (MAX_RESPONSE_ITEMS, 50 by default, may be less). A page limit stops
         # a server that ignores ``page`` (it gives the same page again).
-        branches: list[Branch] = []
-        seen: set[str] = set()
-        for page in range(1, _MAX_BRANCH_PAGES + 1):
-            result = self._request(
+        listing = _pages(
+            lambda page: self._request(
                 "GET", self._repo(repo_id, f"/branches?limit=50&page={page}")
-            )
-            items = result if isinstance(result, list) else []
-            found = [self._to_branch(b) for b in items]
-            new = [b for b in found if b.name not in seen]
-            if not new:
-                break
-            seen.update(b.name for b in new)
-            branches += new
-        return branches
+            ),
+            lambda b: str(b.get("name") or ""),
+        )
+        return [self._to_branch(b) for items in listing for b in items]
 
     def get_branch(self, *, repo_id: str, name: str) -> Branch:
         # A wildcard route, as for delete: each segment encoded, slashes kept.
@@ -1079,12 +1091,13 @@ class ForgejoAdapter(ISourceControlAdapter):
         expired ``abi-`` tokens go. A user the sweep cannot act as (two-factor
         authentication, a prohibited login) is logged and skipped."""
         swept = 0
-        page = 1
-        while True:
-            users = self._request(
+        listing = _pages(
+            lambda page: self._request(
                 "GET", f"/admin/users?source_id=0&limit=50&page={page}"
-            )
-            users = users if isinstance(users, list) else []
+            ),
+            lambda u: str(u.get("id") or u.get("login")),
+        )
+        for users in listing:
             for user in users:
                 login = str(user.get("login") or "")
                 bound = str(user.get("login_name") or "")
@@ -1110,9 +1123,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                             f"The expired git tokens of forge user {login} were not "
                             f"revoked ({exc.status}): {exc}"
                         )
-            if len(users) < 50:
-                return swept
-            page += 1
+        return swept
 
     def _delete_expired(self, username: str, password: str, now: int) -> int:
         deleted = 0
@@ -1154,21 +1165,20 @@ class ForgejoAdapter(ISourceControlAdapter):
         """``(id, label, end)`` of each token ``mint_git_token`` made for the
         user; ``end`` None for one named before tokens carried their end."""
         found: list[tuple[str, str | None, int | None]] = []
-        page = 1
-        while True:
-            items = self._request(
+        listing = _pages(
+            lambda page: self._request(
                 "GET",
                 f"/users/{_seg(username)}/tokens?limit=50&page={page}",
                 basic_auth=(username, password),
-            )
-            items = items if isinstance(items, list) else []
+            ),
+            lambda t: str(t.get("id")),
+        )
+        for items in listing:
             for token in items:
                 parsed = _parse_token_name(str(token.get("name") or ""))
                 if parsed is not None and token.get("id") is not None:
                     found.append((str(token["id"]), *parsed))
-            if len(items) < 50:
-                return found
-            page += 1
+        return found
 
     def _delete_token(self, username: str, password: str, token_id: str) -> None:
         try:

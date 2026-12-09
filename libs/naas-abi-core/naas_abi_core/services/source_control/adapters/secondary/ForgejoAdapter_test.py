@@ -1003,6 +1003,7 @@ def test_list_user_repos_reads_them_as_the_user_and_skips_their_own() -> None:
                             {"full_name": "abi/last", "owner": {"login": "abi"}},
                         ],
                     ),
+                    FakeResponse(200, []),  # a short page is not the last one
                 ],
             ),
             ("GET", "/collaborators/alice", [FakeResponse(204)] * 60),
@@ -1042,7 +1043,13 @@ class PasswordForge:
     an admin sets it, and a basic-auth call with another one gets 401. Calls
     can be slowed down to interleave threads."""
 
-    def __init__(self, *, delay: float = 0.0, users: list[dict] | None = None):
+    def __init__(
+        self,
+        *,
+        delay: float = 0.0,
+        users: list[dict] | None = None,
+        page_size: int | None = None,
+    ):
         import threading
 
         self.passwords: dict[str, str] = {}
@@ -1053,6 +1060,17 @@ class PasswordForge:
         self.lock = threading.Lock()
         self.calls: list[dict] = []
         self._next = 0
+        # Forgejo's [api] MAX_RESPONSE_ITEMS: None gives everything on page 1.
+        self.page_size = page_size
+
+    def _page(self, items: list, path: str) -> list:
+        import re
+
+        page = int(re.search(r"page=(\d+)", path).group(1))
+        if self.page_size is None:
+            return list(items) if page == 1 else []
+        start = (page - 1) * self.page_size
+        return list(items[start : start + self.page_size])
 
     def request(self, method, url, headers=None, json=None, timeout=None):
         import base64
@@ -1064,8 +1082,7 @@ class PasswordForge:
         )
         path = url.split("/api/v1", 1)[1]
         if method == "GET" and path.startswith("/admin/users?"):
-            page = int(re.search(r"page=(\d+)", path).group(1))
-            return FakeResponse(200, self.users if page == 1 else [])
+            return FakeResponse(200, self._page(self.users, path))
         m = re.fullmatch(r"/admin/users/([^/?]+)", path)
         if method == "PATCH" and m:
             if json and "password" in json:
@@ -1085,7 +1102,7 @@ class PasswordForge:
                     401, {"message": "user does not exist [uid: 0]"}, "unauthorized"
                 )
             if method == "GET":
-                return FakeResponse(200, list(self.tokens.get(user, [])))
+                return FakeResponse(200, self._page(self.tokens.get(user, []), path))
             if method == "POST":
                 with self.lock:
                     self._next += 1
@@ -1354,3 +1371,72 @@ def test_list_branches_stops_when_the_server_ignores_the_page() -> None:
     session = Same([])
     _adapter(session).list_branches(repo_id="abi/mono")
     assert len(session.calls) <= 1000
+
+
+# A Forgejo whose [api] MAX_RESPONSE_ITEMS is under 50 gives shorter pages: a
+# short page is not the last one (#904 review, C4).
+
+
+def test_the_sweep_reads_every_page_of_users_and_of_tokens(monkeypatch) -> None:
+    import naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter as forgejo
+
+    monkeypatch.setattr(forgejo.time, "time", lambda: 1_000_000)
+    users = [
+        {"id": i, "login": f"u{i}", "login_name": f"p-u{i}", "is_admin": False}
+        for i in range(45)
+    ]
+    forge = PasswordForge(users=users, page_size=20)
+    forge.tokens = {
+        f"u{i}": [{"id": 1000 + i, "name": "abi-x-1-0a0b0c0d"}] for i in range(45)
+    }
+    forge.tokens["u0"] = [
+        {"id": 100 + n, "name": "abi-x-1-0a0b0c0d"} for n in range(45)
+    ]
+    assert _adapter(forge).sweep_git_tokens() == 45 + 44  # type: ignore[arg-type]
+    assert not any(forge.tokens.values())
+
+
+def test_the_sweep_stops_when_the_server_ignores_the_page() -> None:
+    class Same(PasswordForge):
+        def _page(self, items: list, path: str) -> list:
+            return list(items)
+
+    forge = Same(
+        users=[{"id": 1, "login": "alice", "login_name": "p-alice", "is_admin": False}]
+    )
+    forge.tokens = {"alice": [{"id": 11, "name": "mine"}]}
+    assert _adapter(forge).sweep_git_tokens() == 0  # type: ignore[arg-type]
+    listed = [c for c in forge.calls if c["method"] == "GET"]
+    assert len(listed) <= 4
+
+
+@pytest.mark.parametrize("page_size", [20, 50])
+def test_list_user_repos_reads_until_an_empty_page(page_size: int) -> None:
+    repos = [{"full_name": f"abi/r{i}", "owner": {"login": "abi"}} for i in range(45)]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            if "/user/repos" in url:
+                page = int(url.rsplit("page=", 1)[1])
+                start = (page - 1) * page_size
+                return FakeResponse(200, repos[start : start + page_size])
+            return FakeResponse(204)  # a collaborator of each
+
+    listed = _adapter(Paged([])).list_user_repos(username="alice")
+    assert listed == [f"abi/r{i}" for i in range(45)]
+
+
+@pytest.mark.parametrize("page_size", [20, 50])
+def test_list_repos_reads_until_an_empty_page(page_size: int) -> None:
+    repos = [
+        {"name": f"r{i}", "full_name": f"abi/r{i}", "owner": {"login": "abi"}}
+        for i in range(45)
+    ]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            page = int(url.rsplit("page=", 1)[1])
+            start = (page - 1) * page_size
+            return FakeResponse(200, {"data": repos[start : start + page_size]})
+
+    assert len(_adapter(Paged([])).list_repos()) == 45
