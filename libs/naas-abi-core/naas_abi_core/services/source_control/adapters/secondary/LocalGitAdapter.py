@@ -137,7 +137,20 @@ class LocalGitAdapter(ISourceControlAdapter):
         if not self._repo_exists(repo_id):
             raise RepoNotFoundError(repo_id)
         if ref:
-            return self._ref(ref)
+            ref = self._ref(ref)
+            # A branch, then a tag, by its exact name, before any other place
+            # git looks a short name up (``.git/<name>``, ``refs/<name>``): a
+            # branch named ``pull/1/head`` is that branch, as Forgejo reads it.
+            if not ref.startswith("refs/"):
+                for namespace in ("refs/heads/", "refs/tags/"):
+                    try:
+                        self._run(
+                            "show-ref", "--verify", "--quiet", f"{namespace}{ref}", cwd=path
+                        )
+                    except SourceControlError:
+                        continue
+                    return f"{namespace}{ref}"
+            return ref
         return self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
 
     def _to_repo(self, repo_id: str) -> Repo:
