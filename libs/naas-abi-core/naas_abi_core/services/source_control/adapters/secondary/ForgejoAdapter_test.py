@@ -1327,3 +1327,30 @@ def test_get_branch_reads_one_branch_by_name() -> None:
     assert branch.name == "documents/ws-1/x" and branch.commit_sha == "a" * 40
     with pytest.raises(BranchNotFoundError):
         _adapter(FakeSession([])).get_branch(repo_id="abi/mono", name="nope")
+
+
+
+@pytest.mark.parametrize("page_size", [20, 50])
+def test_list_branches_reads_until_an_empty_page(page_size: int) -> None:
+    """A server whose MAX_RESPONSE_ITEMS is under 50 gives shorter pages."""
+    branches = [{"name": f"b{i}", "commit": {"id": "a" * 40}} for i in range(45)]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            page = int(url.rsplit("page=", 1)[1])
+            start = (page - 1) * page_size
+            return FakeResponse(200, branches[start : start + page_size])
+
+    names = [b.name for b in _adapter(Paged([])).list_branches(repo_id="abi/mono")]
+    assert len(names) == 45
+
+
+def test_list_branches_stops_when_the_server_ignores_the_page() -> None:
+    class Same(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url})
+            return FakeResponse(200, [{"name": "main", "commit": {"id": "a" * 40}}])
+
+    session = Same([])
+    _adapter(session).list_branches(repo_id="abi/mono")
+    assert len(session.calls) <= 1000

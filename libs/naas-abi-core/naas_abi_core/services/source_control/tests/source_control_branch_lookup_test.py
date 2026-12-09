@@ -120,3 +120,49 @@ def test_the_local_adapter_creates_a_branch_from_the_branch_not_a_ref_of_its_nam
         created.commit_sha
         == adapter.get_branch(repo_id="abi/demo", name="feature").commit_sha
     )
+
+
+# -- review round 10 -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "0123456789abcdef0123456789abcdef01234567",
+        "0123456789ABCDEF0123456789ABCDEF01234567",
+        "feature/0123456789abcdef0123456789abcdef01234567",
+        "a" * 64,
+    ],
+)
+def test_a_new_branch_may_not_take_the_name_of_a_full_commit_id(name: str) -> None:
+    """A branch comes before a commit of the same name (git, Forgejo's
+    contents API and ``old_ref_name``): it would hide that commit."""
+    assert not new_branch_name_ok(name)
+
+
+@pytest.mark.parametrize("name", ["release/20261209", "cafe123", "a" * 39, "a" * 41])
+def test_a_new_branch_may_take_a_short_hex_segment(name: str) -> None:
+    """Short ids are not served on the shared repository; a date is a
+    common segment."""
+    assert new_branch_name_ok(name)
+
+
+def test_the_local_adapter_reads_no_tag_as_a_branch(tmp_path) -> None:
+    """``rev-parse refs/heads/<x>`` falls back to ``refs/tags/refs/heads/<x>``."""
+    adapter = LocalGitAdapter(repos_root=str(tmp_path / "git"))
+    adapter.ensure_repo(owner="abi", name="demo")
+    path = adapter._repo_path("abi/demo")
+    subprocess.run(["git", "tag", "refs/heads/ghost", "main"], cwd=path, check=True)
+    with pytest.raises(BranchNotFoundError):
+        adapter.get_branch(repo_id="abi/demo", name="ghost")
+
+
+def test_the_in_memory_adapter_lists_commits_from_a_commit_id() -> None:
+    adapter = InMemoryAdapter()
+    adapter.ensure_repo(owner="abi", name="demo")
+    adapter.create_branch(repo_id="abi/demo", name="feature", from_ref="main")
+    commit = adapter.upsert_file(
+        repo_id="abi/demo", path="f.txt", content="x", message="m", branch="feature"
+    )
+    listed = adapter.list_commits(repo_id="abi/demo", ref=commit.sha)
+    assert [c.sha for c in listed] == [commit.sha]
