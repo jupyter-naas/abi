@@ -117,6 +117,9 @@ describe('types and events', () => {
     expect(typeLabel(KV)).toBe('KeyValueSet');
     expect(typeService(BUS_ERROR)).toBe('bus');
     expect(typeService('http://ontology.naas.ai/abi/LogProcess')).toBe('platform');
+    expect(typeService('http://ontology.naas.ai/abi/ActionPerformed')).toBe('iam');
+    expect(typeService('http://ontology.naas.ai/abi/ActionDenied')).toBe('iam');
+    expect(isErrorType('http://ontology.naas.ai/abi/ActionDenied')).toBe(false);
     expect(isErrorType(BUS_ERROR)).toBe(true);
     expect(isErrorType(KV)).toBe(false);
     expect(typesBadge(1)).toBe('1 event type');

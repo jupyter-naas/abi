@@ -111,8 +111,16 @@ export function typeLabel(uri: string): string {
   return last.split('#').pop() || uri;
 }
 
-/** The service a type belongs to (the API's rule): `bus` for `…/abi/bus/BusError`, else `platform`. */
+/** Types without a service segment that still belong to a service: IAM's action records (#1865). */
+const SERVICE_OF_TYPE: Record<string, string> = {
+  [`${ABI}ActionPerformed`]: 'iam',
+  [`${ABI}ActionDenied`]: 'iam',
+};
+
+/** The service a type belongs to (the API's rule): `bus` for `…/abi/bus/BusError`, `iam` for
+ *  IAM's action records, else `platform`. */
 export function typeService(uri: string): string {
+  if (SERVICE_OF_TYPE[uri]) return SERVICE_OF_TYPE[uri];
   if (!uri.startsWith(ABI)) return 'platform';
   const segments = uri.slice(ABI.length).split('/');
   return segments.length > 1 && segments[0] ? segments[0] : 'platform';
