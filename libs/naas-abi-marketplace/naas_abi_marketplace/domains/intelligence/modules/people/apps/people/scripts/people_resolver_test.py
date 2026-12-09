@@ -267,19 +267,21 @@ def test_the_refresher_reads_only_what_a_sync_changed(
 # --- Names the instance chose (graph_datasets registry) -----------------------
 
 ACME_PEOPLE = "http://ontology.naas.ai/graph/ws-acme/people"
+OTHER_PEOPLE = "http://ontology.naas.ai/graph/ws-other/people"
 ACME = pr.graph_datasets.GraphNamespace(ACME_PEOPLE, "people_acme")
 
 
 def _registered_config() -> dict[str, Any]:
     config = _workspace_config()
-    return {**config, "data": {**config["data"], "registry_namespace": "registry"}}
+    data = {**config["data"], "namespace": "people_x", "registry_namespace": "registry"}
+    return {**config, "data": data}
 
 
 def test_the_reader_reads_the_name_the_registry_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def readable(_user: str, _ws: str) -> frozenset[str]:
-        return frozenset({ACME_PEOPLE, AXA_PEOPLE})
+        return frozenset({ACME_PEOPLE, OTHER_PEOPLE})
 
     loaded: list[str] = []
     registry_reads: list[int] = []
@@ -307,7 +309,7 @@ def test_the_reader_reads_the_name_the_registry_records(
         )
 
     # The chosen name for the graph that has one, the rule for the other.
-    assert sorted(loaded) == ["people_acme", "people_fmz__ws_1fe2cd925ef1_people"]
+    assert sorted(loaded) == ["people_acme", "people_x__ws_other_people"]
     # Read once while the registry's version is unchanged.
     assert registry_reads == [1]
 
@@ -328,7 +330,12 @@ def test_the_refresher_reads_the_chosen_names_too(
         def list(self) -> list[Any]:
             return [
                 SimpleNamespace(namespace=ns)
-                for ns in ["people_acme", "registry", "people_fmz__x", "unrelated"]
+                for ns in [
+                    "people_acme",
+                    "registry",
+                    "people_x__ws_b_people",
+                    "unrelated",
+                ]
             ]
 
     loaded: list[str] = []
@@ -347,4 +354,4 @@ def test_the_refresher_reads_the_chosen_names_too(
         cache.clear()
 
     assert pr.refresh_workspace_datasets(_registered_config()) == 2
-    assert loaded == ["people_acme", "people_fmz__x"]
+    assert loaded == ["people_acme", "people_x__ws_b_people"]
