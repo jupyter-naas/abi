@@ -472,3 +472,82 @@ async def test_a_user_retired_by_hand_is_a_deleted_user(env) -> None:
         await session.commit()
 
     assert [_kind(e) for e in _payloads(events)] == ["CreateUser", "DeleteUser", "UpdateUser"]
+
+
+@pytest.mark.asyncio
+async def test_organization_contacts_and_member_profiles_name_their_fields_never_values(
+    env,
+) -> None:
+    """An organization's contact and address, and a member's profile in it, are
+    personal: the log keeps which fields changed, never their values."""
+    maker, events, _ = env
+    await _seed_user(maker)
+    async with maker() as session:
+        session.add(
+            OrganizationModel(
+                id="org-1",
+                name="Acme",
+                slug="acme",
+                owner_id="usr-1",
+                contact_email="hello@acme.example",
+                city="Lyon",
+            )
+        )
+        session.add(
+            OrganizationMemberModel(
+                id="om-1",
+                organization_id="org-1",
+                user_id="usr-1",
+                role="member",
+                name="Alice Martin",
+                job_title="Head of Rockets",
+                bio="Loves long launches",
+                country="FR",
+            )
+        )
+        await session.commit()
+    async with maker() as session:
+        org = await session.get(OrganizationModel, "org-1")
+        org.contact_email = "contact@acme.example"
+        org.address_line1 = "1 Rocket Road"
+        org.postal_code = "69001"
+        org.website = "https://acme.example"
+        org.primary_color = "#ff0000"
+        await session.commit()
+    async with maker() as session:
+        member = await session.get(OrganizationMemberModel, "om-1")
+        member.role = "admin"
+        member.bio = "Loves short launches"
+        await session.commit()
+
+    created_org, added, updated_org, changed_role = _payloads(events)[1:]
+    assert _kind(created_org) == "CreateOrganization"
+    assert {"contact_email", "city", "name"} <= set(created_org["changed_fields"])
+    assert set(json.loads(created_org["changes_json"])) >= {"name", "slug"}
+    assert _kind(added) == "AddUserToOrganization"
+    assert {"name", "job_title", "bio", "country"} <= set(added["changed_fields"])
+    assert _kind(updated_org) == "UpdateOrganization"
+    assert sorted(updated_org["changed_fields"]) == [
+        "address_line1",
+        "contact_email",
+        "postal_code",
+        "primary_color",
+        "website",
+    ]
+    assert json.loads(updated_org["changes_json"]) == {
+        "primary_color": {"from": "#22c55e", "to": "#ff0000"}
+    }
+    assert _kind(changed_role) == "ChangeOrganizationMemberRole"
+    assert sorted(changed_role["changed_fields"]) == ["bio", "role"]
+    assert json.loads(changed_role["changes_json"]) == {"role": {"from": "member", "to": "admin"}}
+    raw = json.dumps(_payloads(events))
+    for value in (
+        "acme.example",
+        "Lyon",
+        "Rocket",
+        "69001",
+        "Alice Martin",
+        "Loves",
+        '"FR"',
+    ):
+        assert value not in raw, value

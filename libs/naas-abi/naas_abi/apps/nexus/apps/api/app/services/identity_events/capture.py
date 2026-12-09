@@ -65,6 +65,27 @@ _BOOKKEEPING = {"id", "created_at", "updated_at"}
 # Named in changed_fields, value never logged.
 _PERSONAL: dict[str, set[str]] = {
     "user": {"name", "email", "avatar", "organization", "job_title", "bio"},
+    # A member's profile in an organization: who they are, in their words.
+    "organization_member": {
+        "name",
+        "avatar",
+        "organization_name",
+        "service_line",
+        "country",
+        "interest",
+        "job_title",
+        "bio",
+    },
+    # How to reach the organization: its contact and postal address.
+    "organization": {
+        "contact_email",
+        "website",
+        "address_line1",
+        "address_line2",
+        "postal_code",
+        "city",
+        "country",
+    },
     "agent": {"system_prompt"},
 }
 _FIELD_ALIASES: dict[str, dict[str, str]] = {

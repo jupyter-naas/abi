@@ -408,6 +408,12 @@ fail-closed guarantee, and let Access › Audit read the event log.
   organization deletion), the undo of a failed invitation and an account's activation
   (`people`), the sign-in writes (`oidc`), the feature overrides' text SQL, and the
   database's `ON DELETE CASCADE` of a workspace's agent and app rows.
+- **Personal values stay out of the log.** As for a user and an agent, an identity event
+  of an organization names its changed contact and address fields (`contact_email`,
+  `website`, `address_line1`, `address_line2`, `postal_code`, `city`, `country`) and of a
+  member's organization profile (`name`, `avatar`, `organization_name`, `service_line`,
+  `country`, `interest`, `job_title`, `bio`) but never logs their values in
+  `changes_json`.
 - **(B) A Nexus action names the engine event its call records.** S4's rule (a type
   realizing a core action is core's) is relaxed for links only: a `nexus` action whose call
   goes through a kernel service names that service's event, and the link lives on Nexus's
