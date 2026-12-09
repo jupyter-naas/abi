@@ -19,14 +19,20 @@ export function typeName(uri: string | undefined): string {
   return uri.replace(/\/+$/, '').split('/').pop() ?? uri;
 }
 
+/** The name the API gives a type ("Other change" for `abi:AdminChange`), else its own. */
+export function typeLabel(uri: string | undefined, types: AuditType[]): string {
+  return types.find((t) => t.uri === uri)?.label ?? typeName(uri);
+}
+
 /** Entries whose operation contains `operation` (case-insensitive). */
 export function filterByOperation(entries: AuditEntry[], operation: string): AuditEntry[] {
   const needle = operation.trim().toLowerCase();
   return needle ? entries.filter((e) => e.operation.toLowerCase().includes(needle)) : entries;
 }
 
-/** Every change IAM made through this app, newest first, as the event log records them
- *  (one type per kind of change, #1866). A change is on record before it happens. */
+/** Every administration change, IAM's and the System app's, newest first, as the event log
+ *  records them (one type per kind of change, "Other change" for an earlier release's
+ *  operation, #1866). A change is on record before it happens. */
 export function AuditView({ api, nonce }: PlatformViewProps) {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [types, setTypes] = useState<AuditType[]>([]);
@@ -80,6 +86,7 @@ export function AuditView({ api, nonce }: PlatformViewProps) {
                 <th>When</th>
                 <th>Actor</th>
                 <th>Type</th>
+                <th>Service</th>
                 <th>Operation</th>
                 <th>Resource</th>
                 <th>Detail</th>
@@ -91,7 +98,8 @@ export function AuditView({ api, nonce }: PlatformViewProps) {
                 <tr key={`${entry.at}-${i}`} className="access-table-row" data-phase={entry.phase}>
                   <td>{new Date(entry.at).toLocaleString()}</td>
                   <td>{entry.actor || entry.actor_id}</td>
-                  <td title={entry.type}>{typeName(entry.type) || '–'}</td>
+                  <td title={entry.type}>{typeLabel(entry.type, types) || '–'}</td>
+                  <td className="access-mono">{entry.service || '–'}</td>
                   <td className="access-mono">{entry.operation}</td>
                   <td className="access-mono">{entry.resource_id}</td>
                   <td>{entry.detail || '–'}</td>
@@ -100,7 +108,7 @@ export function AuditView({ api, nonce }: PlatformViewProps) {
               ))}
               {shown.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="access-empty">No changes recorded.</td>
+                  <td colSpan={8} className="access-empty">No changes recorded.</td>
                 </tr>
               )}
             </tbody>
