@@ -542,6 +542,49 @@ async def save_default_org_vectors(
     return await _call(service.set_vectors(user, DEFAULT_ORGANIZATION, body.changes))
 
 
+# Features › Models, Search and Ontologies for new organizations (#1913): read with the
+# offer (``GET /default-organization/offer``), written here as the caller.
+
+
+@platform_router.put(
+    "/default-organization/offer/search-sources",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_search_sources(
+    body: SearchSourcesBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The search sources a new organization starts offering its workspaces."""
+    return await _call(service.save_search_sources(user, DEFAULT_ORGANIZATION, body.changes))
+
+
+@platform_router.put(
+    "/default-organization/offer/models",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_models(
+    body: ModelsBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The chat models a new organization starts offering its workspaces, and its default."""
+    return await _call(service.set_models(user, DEFAULT_ORGANIZATION, body.models, body.default))
+
+
+@platform_router.put(
+    "/default-organization/offer/ontologies",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_default_org_ontologies(
+    body: OntologiesBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The ontology files a new organization starts offering its workspaces."""
+    return await _call(service.save_ontologies(user, DEFAULT_ORGANIZATION, body.changes))
+
+
 # -- An organization's offer: "<O> offer" (Organization settings), "<O> access" (Platform) --
 #
 # The same pages on two policies (ADR ``20261208_organization_offer_layer``): what an
@@ -569,8 +612,9 @@ def _limit(org_id: str) -> str:
 def _offer_routes(
     router: APIRouter, prefix: str, target: Callable[[str], str], read: Any, name: str
 ) -> None:
-    """Access › Features, Modules, Core Services (levels), and Features › Datasets and
-    Vectors, on the policy ``target`` names for the organization ``{org_id}``."""
+    """Access › Features, Modules, Core Services (levels), and Features › Datasets, Vectors,
+    Models, Search and Ontologies, on the policy ``target`` names for the organization
+    ``{org_id}``."""
     writes = [declares(action) for action in WRITES]
 
     @router.get(f"{prefix}/feature-access", dependencies=[read], name=f"read_{name}_features")
@@ -653,6 +697,50 @@ def _offer_routes(
         service: FeatureAccessService = Service,
     ) -> dict[str, Any]:
         return await _call(service.set_vectors(user, target(org_id), body.changes))
+
+    # Features › Models, Search and Ontologies (#1913), read with the offer (``GET
+    # {prefix}/offer``). The files given outside a workspace are each workspace's: IAM bounds
+    # them by what the caller holds, never by a policy above "<W> access".
+
+    @router.put(
+        f"{prefix}/offer/search-sources", dependencies=writes, name=f"save_{name}_search_sources"
+    )
+    async def save_search_sources(
+        org_id: str,
+        body: SearchSourcesBody,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        """The search sources the policy lets every workspace of the organization offer."""
+        return await _call(
+            service.save_search_sources(user, target(org_id), body.changes, policy_id)
+        )
+
+    @router.put(f"{prefix}/offer/models", dependencies=writes, name=f"save_{name}_models")
+    async def save_models(
+        org_id: str,
+        body: ModelsBody,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+        policy_id: str | None = PolicyParam,
+    ) -> dict[str, Any]:
+        """The chat models the policy lets every workspace of the organization use, and the
+        default a list needs."""
+        return await _call(
+            service.set_models(user, target(org_id), body.models, body.default, policy_id)
+        )
+
+    @router.put(f"{prefix}/offer/ontologies", dependencies=writes, name=f"save_{name}_ontologies")
+    async def save_ontologies(
+        org_id: str,
+        body: OntologiesBody,
+        user: User = Signed,
+        service: FeatureAccessService = Service,
+    ) -> dict[str, Any]:
+        """The ontology files the policy lets every workspace of the organization offer:
+        every one, or some."""
+        return await _call(service.save_ontologies(user, target(org_id), body.changes))
 
     @router.get(f"{prefix}/access-levels", dependencies=[read], name=f"read_{name}_levels")
     async def read_levels(
