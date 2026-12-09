@@ -207,7 +207,7 @@ Per-graph datasets (`backend: workspace_dataset`) are named by
 `scripts/graph_datasets.graph_namespace`, the one place writers and readers
 agree on: the name the instance recorded in its registry
 (`data.registry_namespace`, table `graph_namespaces`: graph, namespace, label,
-description, previous), else `<namespace>__<graph>`. A writer that chooses a
+description, previous, pending), else `<namespace>__<graph>`. A writer that chooses a
 name passes `name=GraphNamespace(...)` to `materialize_graph`; never compute a
 namespace elsewhere. The label and description are what Nexus shows beside the
 namespace.
@@ -224,6 +224,14 @@ What the guards refuse, and must keep refusing:
 - `drop_namespace` drops only a graph's previous dataset (its default-rule
   name, or an earlier chosen name kept in `previous`); a live default-named
   dataset, `data.namespace` or anything without a registry needs `force=True`.
+
+- The registry is never dropped: `_ensure_registry` upgrades an older table
+  with its rows kept (never `ds.ensure_dataset`, which recreates a table whose
+  columns changed). A name is recorded `pending` for its graph before the
+  rows are written, so a failed switch can be run again.
+- Names compare case-folded (the adapter stores lower case);
+  `data.registry_namespace` must be lower case and outside `<namespace>__*`.
+- Check-then-write is not atomic across processes: one writer per graph.
 
 **Renames must not overlap syncs of the same graph.** `rename_graph_namespace`
 compares the source's snapshot version before the copy and before the switch

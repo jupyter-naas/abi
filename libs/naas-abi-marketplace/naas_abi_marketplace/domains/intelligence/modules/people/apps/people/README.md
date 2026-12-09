@@ -116,12 +116,21 @@ materialize_graph(service, config, iri, graph, name=GraphNamespace(
 
 The name, label and description are recorded in the table `graph_namespaces`
 of the registry namespace (one row per graph: `graph`, `namespace`, `label`,
-`description`, and `previous`, its earlier chosen names), and the app reads
-the graph's dataset from there. A graph with no row keeps the default name.
+`description`, `previous`, its earlier chosen names, and `pending`, the name
+a writer is writing it to before the switch), and the app reads the graph's
+dataset from there. A registry written before a column existed is upgraded
+with its rows kept. A graph with no row keeps the default name.
 
 A chosen name is a lower-case SQL identifier outside the default names
 (`<data.namespace>` and `<data.namespace>__*`), not the registry, not another
-graph's, and not a namespace already holding tables.
+graph's, and not a namespace already holding tables. A write whose
+registry switch failed leaves the name promised (`pending`) to its graph:
+running the same write or rename again finishes it, and no other graph takes
+or drops that name meanwhile.
+
+The guards check the registry, then write: not atomic across processes. They
+assume one writer per graph at a time, and no two writers choosing the same
+new name at once.
 
 `rename_graph_namespace` moves an existing dataset to its chosen name from the
 rows already written: copy, row counts checked, then the registry is switched.

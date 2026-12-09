@@ -268,6 +268,22 @@ class TestData:
 
         fails(tmp_path, mutate, "data.registry_namespace must differ")
 
+    def test_registry_namespace_is_lower_case(self, tmp_path: Path) -> None:
+        """The adapter folds names: an upper-case registry would dodge the guards."""
+
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = "People_Registry"
+
+        fails(tmp_path, mutate, "data.registry_namespace must be a lower-case")
+
+    def test_registry_namespace_is_not_a_default_graph_name(
+        self, tmp_path: Path
+    ) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = f"{raw['data']['namespace']}__registry"
+
+        fails(tmp_path, mutate, "default name")
+
 
 class TestBrandAssets:
     def test_missing_asset_file_is_reported(self, tmp_path: Path) -> None:

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from naas_abi_core.services.dataset.DatasetFactory import DatasetFactory
+from naas_abi_core.services.dataset.DatasetPort import ColumnSpec, DatasetSpec
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.config_loader import (
     load_config,
@@ -472,6 +473,7 @@ def test_the_rule_never_writes_into_a_namespace_another_graph_holds(
                 "label": None,
                 "description": None,
                 "previous": None,
+                "pending": None,
             }
         ],
         namespace=REGISTRY,
@@ -574,6 +576,134 @@ def test_a_rename_runs_again_after_a_failed_copy(
 
     assert renamed["rows"]["people"] == old["people"]
     assert gd.read_registry(warehouse, registered)[WS_PEOPLE] == ACME
+
+
+# --- Registry upgrades, re-runs after a failed record, case (second review) ---
+
+
+def test_a_registry_with_older_columns_keeps_its_rows(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    older = DatasetSpec(
+        name=gd.REGISTRY_TABLE,
+        namespace=REGISTRY,
+        columns=tuple(
+            ColumnSpec(name=column, type="string")
+            for column in ("graph", "namespace", "label", "description")
+        ),
+        primary_key=("graph",),
+    )
+    warehouse.create(older)
+    warehouse.write(
+        older.name,
+        [
+            {
+                "graph": OTHER_PEOPLE,
+                "namespace": "people_other",
+                "label": "Other",
+                "description": "People of the other account",
+            }
+        ],
+        namespace=REGISTRY,
+        mode="upsert",
+    )
+    warehouse.flush(older.name, namespace=REGISTRY)
+
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+
+    registry = gd.read_registry(warehouse, registered)
+    assert registry[WS_PEOPLE] == ACME
+    assert registry[OTHER_PEOPLE] == gd.GraphNamespace(
+        OTHER_PEOPLE, "people_other", "Other", "People of the other account"
+    )
+
+
+def _record_fails_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = gd.record_namespace
+    calls = {"n": 0}
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("catalog hiccup")
+        return record(*args, **kwargs)
+
+    monkeypatch.setattr(gd, "record_namespace", flaky)
+
+
+def test_a_write_whose_record_failed_runs_again(
+    warehouse: DatasetService,
+    registered: dict[str, Any],
+    demo_graph: Graph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _record_fails_once(monkeypatch)
+    with pytest.raises(RuntimeError, match="hiccup"):
+        gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph, name=ACME)
+    assert ACME.graph not in gd.read_registry(warehouse, registered)
+
+    # The name is promised to this graph meanwhile: no other graph takes it,
+    # and it is not dropped.
+    with pytest.raises(gd.NamespaceTakenError, match=WS_PEOPLE):
+        gd.materialize_graph(
+            warehouse,
+            registered,
+            OTHER_PEOPLE,
+            Graph(),
+            name=gd.GraphNamespace(OTHER_PEOPLE, "people_acme"),
+        )
+    with pytest.raises(ValueError, match="being written"):
+        gd.drop_namespace(warehouse, registered, "people_acme", force=True)
+
+    written = gd.materialize_graph(
+        warehouse, registered, WS_PEOPLE, demo_graph, name=ACME
+    )
+
+    assert written["namespace"] == "people_acme"
+    assert gd.read_registry(warehouse, registered)[WS_PEOPLE] == ACME
+
+
+def test_a_rename_whose_record_failed_runs_again(
+    warehouse: DatasetService,
+    registered: dict[str, Any],
+    demo_graph: Graph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+    _record_fails_once(monkeypatch)
+    with pytest.raises(RuntimeError, match="hiccup"):
+        gd.rename_graph_namespace(warehouse, registered, ACME)
+    # Readers still read the old name.
+    assert (
+        gd.graph_namespace(
+            registered, WS_PEOPLE, gd.read_registry(warehouse, registered)
+        )
+        == old["namespace"]
+    )
+
+    renamed = gd.rename_graph_namespace(warehouse, registered, ACME)
+
+    assert renamed["rows"]["people"] == old["people"]
+    assert gd.read_registry(warehouse, registered)[WS_PEOPLE] == ACME
+    # The old name is a previous dataset again, droppable without force.
+    assert gd.drop_namespace(warehouse, registered, old["namespace"])
+
+
+def test_the_guards_ignore_case(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+
+    with pytest.raises(ValueError, match="still the dataset of"):
+        gd.drop_namespace(warehouse, registered, "PEOPLE_ACME", force=True)
+    with pytest.raises(ValueError, match="registry"):
+        gd.drop_namespace(warehouse, registered, REGISTRY.upper(), force=True)
+    shouting = {
+        **registered,
+        "data": {**registered["data"], "namespace": "People"},
+    }
+    with pytest.raises(ValueError, match="rule"):
+        gd.check_chosen_name(shouting, "people__ws_other_people")
 
 
 def test_a_linkedin_url_only_a_later_source_states_is_kept(

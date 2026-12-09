@@ -619,9 +619,7 @@ def main(argv: list[str] | None = None) -> int:
         service = default_dataset_service()
 
     if chosen:
-        holder = graph_datasets._holder(
-            graph_datasets.read_registry(service, config), args.namespace
-        )
+        holder = graph_datasets.namespace_claimant(service, config, args.namespace)
         if holder is not None:
             parser.error(f"--namespace: {args.namespace} is the dataset of {holder}")
         config = {**config, "data": {**config["data"], "namespace": args.namespace}}

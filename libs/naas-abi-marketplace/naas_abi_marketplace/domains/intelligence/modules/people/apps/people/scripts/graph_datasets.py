@@ -17,6 +17,11 @@ registry, a table of that namespace, and the reader looks the graph up there.
 A graph with no entry, or an instance with no registry, keeps the rule
 ``<namespace>__<graph>``. ``rename_graph_namespace`` and ``drop_namespace``
 move an existing graph's dataset to its chosen name.
+
+The guards (a name another graph holds, a namespace holding someone else's
+tables) check the registry, then write: that is not atomic across processes.
+They assume one writer of a given graph at a time and no two writers choosing
+the same new name at once, which the sync jobs of an instance provide.
 """
 
 from __future__ import annotations
@@ -25,7 +30,11 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from naas_abi_core.services.dataset.DatasetPort import ColumnSpec, DatasetSpec
+from naas_abi_core.services.dataset.DatasetPort import (
+    ColumnSpec,
+    DatasetAlreadyExistsError,
+    DatasetSpec,
+)
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
     datasets as ds,
@@ -53,8 +62,17 @@ SYNC_COMMAND = (
 CHOSEN_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # The registry's one table, in ``data.registry_namespace``. ``previous`` holds
 # the graph's earlier chosen names (space separated): what may be dropped.
+# ``pending`` is the name a writer is writing the graph to, before it switches:
+# promised to that graph, invisible to readers.
 REGISTRY_TABLE = "graph_namespaces"
-REGISTRY_COLUMNS = ("graph", "namespace", "label", "description", "previous")
+REGISTRY_COLUMNS = (
+    "graph",
+    "namespace",
+    "label",
+    "description",
+    "previous",
+    "pending",
+)
 
 
 @dataclass(frozen=True)
@@ -97,6 +115,57 @@ def _registry_spec(namespace: str) -> DatasetSpec:
         ),
         primary_key=("graph",),
     )
+
+
+def _ensure_registry(service: DatasetService, namespace: str) -> DatasetSpec:
+    """The registry table, created if missing, brought to today's columns if
+    it predates one, every row kept.
+
+    The port cannot add a column, so an older table is read, recreated and
+    written back: never ``ensure_dataset``, which drops a table whose columns
+    changed, and the registry with it.
+    """
+    spec = _registry_spec(namespace)
+    try:
+        service.create(spec)
+        return spec
+    except DatasetAlreadyExistsError:
+        pass
+    columns = {c.name for c in service.describe(spec.name, namespace=namespace).columns}
+    if columns >= set(REGISTRY_COLUMNS):
+        return spec
+    rows = ds.query(
+        service,
+        f"SELECT * FROM {REGISTRY_TABLE}",
+        namespace=namespace,
+        table=REGISTRY_TABLE,
+    )
+    service.drop(spec.name, namespace=namespace)
+    service.create(spec)
+    if rows:
+        service.write(
+            spec.name,
+            [{column: row.get(column) for column in REGISTRY_COLUMNS} for row in rows],
+            namespace=namespace,
+            mode="upsert",
+        )
+    service.flush(spec.name, namespace=namespace)
+    return spec
+
+
+def _write_row(
+    service: DatasetService, config: dict[str, Any], row: dict[str, Any]
+) -> None:
+    namespace = registry_namespace(config)
+    assert namespace is not None
+    spec = _ensure_registry(service, namespace)
+    service.write(
+        spec.name,
+        [{column: row.get(column) for column in REGISTRY_COLUMNS}],
+        namespace=namespace,
+        mode="upsert",
+    )
+    service.flush(spec.name, namespace=namespace)
 
 
 def _registry_rows(
@@ -146,10 +215,10 @@ def check_chosen_name(config: dict[str, Any], namespace: str) -> None:
             "A chosen dataset namespace must be a lower-case SQL identifier "
             f"(a-z, then a-z, 0-9 or _): {namespace!r}"
         )
-    if namespace == registry_namespace(config):
+    if namespace == _fold(registry_namespace(config)):
         raise ValueError(f"{namespace!r} is the registry, not a graph's dataset")
     base = config["data"]["namespace"]
-    if namespace == base or namespace.startswith(f"{base}__"):
+    if namespace == base.lower() or namespace.startswith(f"{base.lower()}__"):
         raise ValueError(
             f"{namespace!r} is in the rule's space ({base}, {base}__<graph>): "
             "the dataset of a graph that chose no name"
@@ -166,31 +235,51 @@ def _has_tables(service: DatasetService, namespace: str) -> bool:
     )
 
 
-def _holder(registry: dict[str, GraphNamespace], namespace: str) -> str | None:
-    """The graph whose dataset *namespace* is, if any."""
-    return next(
-        (graph for graph, entry in registry.items() if entry.namespace == namespace),
-        None,
-    )
+def _fold(namespace: str | None) -> str | None:
+    """Namespaces compare as the dataset adapter stores them: lower case."""
+    return namespace.lower() if namespace else namespace
 
 
-def _refuse_taken(registry: dict[str, GraphNamespace], entry: GraphNamespace) -> None:
-    holder = _holder(registry, entry.namespace)
-    if holder is not None and holder != entry.graph:
+def _claims(rows: list[dict[str, Any]]) -> dict[str, tuple[str, bool]]:
+    """Namespace (folded) -> (graph, pending) for every name the registry
+    gives a graph, or promises one while its writer writes it."""
+    claims: dict[str, tuple[str, bool]] = {}
+    for row in rows:
+        graph = str(row.get("graph") or "")
+        for column, pending in (("namespace", False), ("pending", True)):
+            name = _fold(str(row.get(column) or ""))
+            if graph and name:
+                claims.setdefault(name, (graph, pending))
+    return claims
+
+
+def namespace_claimant(
+    service: DatasetService, config: dict[str, Any], namespace: str
+) -> str | None:
+    """The graph the registry gives *namespace* to, or promises it to."""
+    claim = _claims(_registry_rows(service, config)).get(_fold(namespace) or "")
+    return claim[0] if claim else None
+
+
+def _refuse_taken(rows: list[dict[str, Any]], entry: GraphNamespace) -> None:
+    claim = _claims(rows).get(_fold(entry.namespace) or "")
+    if claim is not None and claim[0] != entry.graph:
         raise NamespaceTakenError(
-            f"{entry.namespace} is already the dataset of {holder}, not of {entry.graph}"
+            f"{entry.namespace} is already the dataset of {claim[0]}, not of {entry.graph}"
         )
 
 
 def _refuse_target(
     service: DatasetService,
-    registry: dict[str, GraphNamespace],
+    rows: list[dict[str, Any]],
     entry: GraphNamespace,
 ) -> None:
-    """Refuse a name another graph holds, or one holding tables the registry
-    does not give this graph: they are someone else's."""
-    _refuse_taken(registry, entry)
-    if _holder(registry, entry.namespace) is None and _has_tables(
+    """Refuse a name another graph holds or is being written to, or one
+    holding tables the registry neither gives nor promises this graph: they
+    are someone else's. Tables under a name promised to this graph are its
+    own, from a write whose switch failed: written over, so it runs again."""
+    _refuse_taken(rows, entry)
+    if _fold(entry.namespace) not in _claims(rows) and _has_tables(
         service, entry.namespace
     ):
         raise NamespaceTakenError(
@@ -198,6 +287,25 @@ def _refuse_target(
             "dataset; drop them first (drop_namespace(..., force=True)) if they "
             "are a copy that failed"
         )
+
+
+def _promise(
+    service: DatasetService,
+    rows: list[dict[str, Any]],
+    config: dict[str, Any],
+    entry: GraphNamespace,
+) -> bool:
+    """Record *entry*'s name as pending for its graph before writing there,
+    the live entry left as it is; False when the name is already the graph's."""
+    row = next((r for r in rows if str(r.get("graph")) == entry.graph), None)
+    if row is not None and _fold(str(row.get("namespace") or "")) == _fold(
+        entry.namespace
+    ):
+        return False
+    _write_row(
+        service, config, {**(row or {"graph": entry.graph}), "pending": entry.namespace}
+    )
+    return True
 
 
 def record_namespace(
@@ -214,31 +322,27 @@ def record_namespace(
     raw = _registry_rows(service, config)
     rows = {str(row.get("graph")): row for row in raw}
     registry = _entries(raw)
-    _refuse_taken(registry, entry)
+    _refuse_taken(raw, entry)
     previous = registry.get(entry.graph)
-    if previous == entry:
+    row = rows.get(entry.graph) or {}
+    if previous == entry and not row.get("pending"):
         return previous
-    earlier = str((rows.get(entry.graph) or {}).get("previous") or "").split()
+    earlier = str(row.get("previous") or "").split()
     if previous is not None:
         earlier.append(previous.namespace)
     earlier = [name for name in dict.fromkeys(earlier) if name != entry.namespace]
-    spec = _registry_spec(namespace)
-    ds.ensure_dataset(service, spec)
-    service.write(
-        spec.name,
-        [
-            {
-                "graph": entry.graph,
-                "namespace": entry.namespace,
-                "label": entry.label,
-                "description": entry.description,
-                "previous": " ".join(earlier) or None,
-            }
-        ],
-        namespace=namespace,
-        mode="upsert",
+    _write_row(
+        service,
+        config,
+        {
+            "graph": entry.graph,
+            "namespace": entry.namespace,
+            "label": entry.label,
+            "description": entry.description,
+            "previous": " ".join(earlier) or None,
+            "pending": None,
+        },
     )
-    service.flush(spec.name, namespace=namespace)
     return previous
 
 
@@ -285,10 +389,12 @@ def materialize_graph(
     stays until ``drop_namespace``. Without, the name the registry records,
     else the rule.
     """
-    registry = read_registry(service, config)
+    rows = _registry_rows(service, config)
+    registry = _entries(rows)
     if name is None:
         namespace = graph_namespace(config, iri, registry)
-        holder = _holder(registry, namespace)
+        claim = _claims(rows).get(_fold(namespace) or "")
+        holder = claim[0] if claim else None
         if holder is not None and holder != iri:
             raise NamespaceTakenError(
                 f"{namespace} is the dataset of {holder}: not written for {iri}"
@@ -303,7 +409,8 @@ def materialize_graph(
                 "A chosen dataset name needs a registry: set data.registry_namespace"
             )
         _check_name(config, name)
-        _refuse_target(service, registry, name)
+        _refuse_target(service, rows, name)
+        _promise(service, rows, config, name)
         namespace = name.namespace
     tables = export.build_rows(graph, config)
     export.publish(service, _for_namespace(config, namespace), tables)
@@ -388,7 +495,8 @@ def rename_graph_namespace(
     registry entry, so readers move only to a complete copy. The old dataset
     stays unless *drop_previous*. A graph already under that name only has its
     label and description recorded: running it again is safe, and so is
-    running it again after a failed copy (its partial copy is dropped).
+    running it again after a failed copy (its partial copy is dropped) or a
+    failed switch (the name stays promised to the graph, and is copied again).
 
     **A rename must not overlap a sync of the same graph.** A sync that read
     the old entry writes the old namespace: if that lands during the copy, the
@@ -402,12 +510,16 @@ def rename_graph_namespace(
     if registry_namespace(config) is None:
         raise ValueError("Renaming needs a registry: set data.registry_namespace")
     _check_name(config, entry)
-    registry = read_registry(service, config)
+    rows = _registry_rows(service, config)
+    registry = _entries(rows)
     current = graph_namespace(config, entry.graph, registry)
     if current != entry.namespace:
-        _refuse_target(service, registry, entry)
+        _refuse_target(service, rows, entry)
+        if _promise(service, rows, config, entry):
+            # Left by a run whose switch failed: this graph's, copied again.
+            _drop_tables(service, config, entry.namespace)
     else:
-        _refuse_taken(registry, entry)
+        _refuse_taken(rows, entry)
     result: dict[str, Any] = {
         "graph": entry.graph,
         "from": current,
@@ -434,14 +546,22 @@ def _previous_names(service: DatasetService, config: dict[str, Any]) -> set[str]
     """The namespaces graphs held before their current registry entry: their
     default-rule name and their earlier chosen names."""
     names: set[str] = set()
+    live: set[str] = set()
     for row in _registry_rows(service, config):
-        graph, current = str(row.get("graph") or ""), str(row.get("namespace") or "")
+        graph = str(row.get("graph") or "")
         if not graph:
             continue
-        names.add(graph_namespace(config, graph))
-        names.update(str(row.get("previous") or "").split())
-        names.discard(current)
-    return names
+        rule = graph_namespace(config, graph).lower()
+        if row.get("namespace"):
+            names.add(rule)
+        else:
+            # Only promised a name: its default-named dataset is still live.
+            live.add(rule)
+        names.update(name.lower() for name in str(row.get("previous") or "").split())
+        live.update(
+            str(row.get(column) or "").lower() for column in ("namespace", "pending")
+        )
+    return names - live
 
 
 def drop_namespace(
@@ -461,12 +581,16 @@ def drop_namespace(
     Dropping under a sync or a reader still on the old name loses their write
     or read: drop after the graph's syncs moved to the new name.
     """
-    if namespace == registry_namespace(config):
+    folded = namespace.lower()
+    if folded == _fold(registry_namespace(config)):
         raise ValueError(f"{namespace} is the registry, not a graph's dataset")
-    holder = _holder(read_registry(service, config), namespace)
-    if holder is not None:
-        raise ValueError(f"{namespace} is still the dataset of {holder}")
-    if not force and namespace not in _previous_names(service, config):
+    claim = _claims(_registry_rows(service, config)).get(folded)
+    if claim is not None:
+        graph, pending = claim
+        if pending:
+            raise ValueError(f"{namespace} is being written for {graph}")
+        raise ValueError(f"{namespace} is still the dataset of {graph}")
+    if not force and folded not in _previous_names(service, config):
         raise ValueError(
             f"{namespace} is no graph's previous dataset: it may be live "
             "(a default-named graph, data.namespace); pass force=True to drop it"

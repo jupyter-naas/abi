@@ -576,10 +576,22 @@ def _validate_data(data: dict[str, Any], app_root: Path) -> dict[str, Any]:
                 "data.registry_namespace must be a SQL identifier (letter, then "
                 f"letters, digits or underscore): {registry_namespace!r}"
             )
-        if registry_namespace == namespace:
+        # The dataset adapter folds names to lower case: an upper-case
+        # registry would be compared under a name it is not stored under.
+        if registry_namespace != registry_namespace.lower():
+            raise ConfigError(
+                "data.registry_namespace must be a lower-case SQL identifier: "
+                f"{registry_namespace!r}"
+            )
+        if registry_namespace == namespace.lower():
             raise ConfigError(
                 "data.registry_namespace must differ from data.namespace: "
                 "the registry is not a people dataset"
+            )
+        if registry_namespace.startswith(f"{namespace.lower()}__"):
+            raise ConfigError(
+                f"data.registry_namespace {registry_namespace!r} is a graph's "
+                f"default name ({namespace}__<graph>): choose another"
             )
 
     return {
