@@ -27,6 +27,8 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
 | `oidc/adapters/secondary/engine.py` | The engine's identity and IAM, in process (`EngineIdentityGateway`; `EngineIAMPrincipals` caches "is the principal active" for 5 s) |
 | `oidc/adapters/secondary/postgres.py` | `users`, `auth_sessions`, `oidc_login_requests`, `organization_domains` |
 | `oidc/migration.py` | `migrate_users`: what `abi user migrate` runs (see "Accounts of the old login") |
+| `oidc/sign_in_log.py` | The sign-ins Nexus refuses on its own and the sign-outs, in the event log (`identity:SignIn`, `identity:SignOut`), batched and best effort (see "What is recorded") |
+| `oidc/auth_logs_migration.py` | `auth_events_v1`: the sign-ins, sign-outs and token revocations of the former `audit_logs` table, copied once into the event log |
 | `auth/credentials.py` | Which credential kinds exist and where Nexus honours them (`accepted_kinds`, `bearer_credential`, `revoke_user_credentials`) |
 | `auth/` (rest) | The signed-in user's account: `GET\|PATCH /api/auth/me`, the avatar. Nothing else of `/api/auth` |
 | `identity_events/middleware.py` | `RequestIdentityMiddleware`: resolves the credential into the request's `CallContext` (`api` acting on behalf of the user) and leaves the session on `request.state.nexus_session` |
@@ -57,6 +59,33 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
 - After the session exists, `on_signed_in` runs `invites.runtime.claimer`: the user's
   invitations are claimed (`services/invites/AGENTS.md`). Its failure never fails the
   sign-in.
+
+### What is recorded (#1941)
+
+Every sign-in, sign-out and token revocation is an event of the event log; nothing
+writes the former `audit_logs` table (a test reads the code for it).
+
+- **A sign-in** is core's `identity:SignIn`, published by the engine's identity service
+  in the code exchange (`IdentityService.exchange_code`): signed in, failed (its OAuth or
+  token-check code) or refused to a suspended user. Nexus does not record it again.
+  Nexus records an `identity:SignIn` (`failed`, method `code`, the login page's code as
+  `reason`) only for a refusal the identity service never saw: `expired_request` and
+  `browser_mismatch` (before the exchange), `email_in_use` and the linked account's
+  `suspended` (after it: the identity service recorded a sign-in that Nexus then
+  refused), an unknown provider, an IAM refusal, an identity service that is not loaded
+  (`OidcLoginError.recorded` says which). A provider's error on the redirect itself
+  (`?error=`) is not recorded, as before.
+- **A sign-out** (`POST /logout` with a session) is an `identity:SignOut`: the provider,
+  the user's principal id, method `session`. A session that expires or that a refresh
+  ends is not a sign-out.
+- **A revocation of every token** (sign out everywhere, an account suspended or deleted)
+  is IAM's `iam:TokenRevocation`, published by `IAMService.revoke_tokens`: Nexus records
+  nothing more.
+- `sign_in_log` queues each record in the request (stamped there: time, actor, trace) and
+  a flusher thread appends them in batches as `api` (`EventService.publish_many`); an
+  event log that is missing or failing never blocks, slows or fails a sign-in or a
+  sign-out (the batch is logged and dropped). The app's shutdown sends what is left.
+  Never a token, an email or an error's message.
 
 ## Users: one Nexus row per `(issuer, sub)`
 
@@ -99,7 +128,8 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   the session within 5 s, and the kernel denies the user's calls at once.
 - **Logout** (`POST /api/auth/oidc/logout`, CSRF-checked) ends the session, revokes its
   refresh token at the provider, ends the user's remote-app grants, ends the session's view
-  (below, recorded "sign-out"), and returns the provider's `end_session_url` when it has one.
+  (below, recorded "sign-out"), records an `identity:SignOut` (above), and returns the
+  provider's `end_session_url` when it has one.
 - **A view on the session** ([`view_as/AGENTS.md`](../view_as/AGENTS.md)): an administrator's cookie
   session can carry a read-only view of another person in one workspace, 15 minutes at most
   (`view_as_views`, one row per session). While it runs, `RequestIdentityMiddleware` makes the request's

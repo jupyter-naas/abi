@@ -1,0 +1,22 @@
+/* What an action emits (#1869): chips after the action, wrapping; links without an underline
+   (the notes they sit in underline their links). */
+.action-emits {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+.action-emits .action-emits-chip {
+  text-decoration: none;
+}
+
+.action-emits .action-emits-chip:hover > span,
+.action-emits .action-emits-chip:focus-visible > span {
+  text-decoration: underline;
+}
+
+.action-emits-none {
+  font-size: var(--font-size-xs, 0.75rem);
+  color: var(--muted-foreground-hex);
+}

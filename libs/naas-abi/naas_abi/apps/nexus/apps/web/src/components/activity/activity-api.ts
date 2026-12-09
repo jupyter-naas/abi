@@ -9,6 +9,7 @@ import { query, type Failure, type Fetch, type Result } from '@/app/settings/sys
 import { facetParams, type EventFacets } from './activity-facets';
 import { streamEventsAt, type LiveStream } from './activity-live';
 import { eventsApiOf, type ActivityScope, type EventSummary, type EventTypeRow } from './activity-types';
+import type { AuthorizationQuery, EventAuthorization } from './event-authorization';
 
 /** Events read per page of the Events tab. */
 export const EVENTS_PAGE = 100;
@@ -33,9 +34,13 @@ export interface ActivityApi {
   types(): Promise<Result<EventTypeRow[]>>;
   /** The events stored from now on (server-sent events); the page's default when left out. */
   live?: LiveStream;
+  /** What authorized an event: IAM's records of its trace (#1869). Without it, the inspector
+   *  says nothing of it. */
+  authorization?(q: AuthorizationQuery): Promise<Result<EventAuthorization>>;
 }
 
-async function call<T>(fetcher: Fetch, path: string): Promise<Result<T>> {
+/** One GET of the API: its JSON, or why it failed (the `detail` it gave). */
+export async function call<T>(fetcher: Fetch, path: string): Promise<Result<T>> {
   let res: Response;
   try {
     res = await fetcher(path);
@@ -80,5 +85,10 @@ export function createActivityApi(scope: ActivityScope = 'platform', fetcher: Fe
     },
     types: () => call(fetcher, `${base}/types`),
     live: streamEventsAt(base),
+    authorization: (q) =>
+      call(
+        fetcher,
+        `${base}/authorization${query({ trace_id: q.trace_id, span_id: q.span_id ?? null, event_type: q.event_type ?? null, at: q.at ?? null })}`,
+      ),
   };
 }

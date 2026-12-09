@@ -16,6 +16,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
 
@@ -417,6 +418,143 @@ async def _name_actors(actors: list[dict[str, Any]]) -> None:
         user = identities.users.get(actor["actor"])
         if user is not None and user.name:
             actor["name"] = user.name
+
+
+# --- Activity ↔ Permissions (#1869): what each action emits, what authorized an event -----
+
+
+@lru_cache(maxsize=1)
+def _realizing_actions() -> dict[str, tuple[str, ...]]:
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import (
+        platform_catalogs,
+        realizing_actions,
+    )
+
+    return realizing_actions(platform_catalogs())
+
+
+@router.get("/events/emits")
+async def admin_events_emits(
+    service: list[str] | None = Query(
+        None, description="Only the actions of these services (`triple_store`, `module`…)."
+    ),
+    _: User = Depends(require_superadmin),
+) -> dict[str, Any]:
+    """What each action emits, for Access › Core Services and Modules (one call per page):
+    the actions of ``service`` (every catalog's without), each with the event types it names
+    (``ActionSpec.events``), and those types with how many the log holds and when the last
+    one was, every stored one counted (``event_types``: the Types tab's one ``GROUP BY``).
+    ``counted`` is false when the log cannot be read (the counts are then zero)."""
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import (
+        emits,
+        platform_catalogs,
+    )
+
+    stored: list[Any] = []
+    counted = False
+    event_service = _event_service()
+    if event_service is not None:
+        try:
+            stored = await asyncio.to_thread(event_service.event_types)
+            counted = True
+        except Exception:
+            logger.exception("admin events emits: stored types unreadable")
+    return emits(platform_catalogs(), service, stored, counted=counted)
+
+
+class _AuthorizationQuery(BaseModel):
+    trace_id: str
+    span_id: str | None
+    event_type: str | None
+    at: str | None
+
+
+def _authorization_query(
+    trace_id: str = Query(
+        ..., min_length=1, max_length=128, description="The event's trace (``trace_id``)."
+    ),
+    span_id: str | None = Query(None, max_length=128, description="The event's span."),
+    event_type: str | None = Query(
+        None, max_length=512, description="The event's type IRI: the actions it realizes."
+    ),
+    at: str | None = Query(
+        None, description="The event's time (ISO 8601): the records are read an hour around it."
+    ),
+) -> _AuthorizationQuery:
+    return _AuthorizationQuery(trace_id=trace_id, span_id=span_id, event_type=event_type, at=at)
+
+
+@router.get("/events/authorization")
+async def admin_events_authorization(
+    query: _AuthorizationQuery = Depends(_authorization_query),
+    _: User = Depends(require_superadmin),
+) -> dict[str, Any]:
+    """What authorized an event, for Activity's inspector: IAM's records
+    (``ActionPerformed``, ``ActionDenied``, #1865) of its trace, the one of an action its type
+    realizes first (``match``: ``action``, then ``span``, then ``trace``). One read of the
+    log: the two record types, the trace, an hour either side of ``at``, at most
+    ``MAX_TRACE_RECORDS``. ``records`` is empty when IAM recorded nothing for the call (an
+    allowed read, the engine's own account, a record sampled out or older than #1865)."""
+    return await _events_authorization(PLATFORM_SCOPE, query)
+
+
+@router.get("/audit/events/authorization")
+async def audit_events_authorization(
+    query: _AuthorizationQuery = Depends(_authorization_query),
+    _: User = Depends(require_superadmin),
+) -> dict[str, Any]:
+    """``/events/authorization`` of Access › Audit: for an administration change only (an
+    ``event_type`` outside the audit's reads nothing), under the audit's gate."""
+    return await _events_authorization(audit_scope(), query)
+
+
+async def _events_authorization(scope: EventScope, query: _AuthorizationQuery) -> dict[str, Any]:
+    from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import (
+        MAX_TRACE_RECORDS,
+        InvalidFrameError,
+        authorization_filter,
+        authorization_records,
+        authorization_window,
+    )
+
+    trace_id = query.trace_id.strip()
+    event_type = (query.event_type or "").strip() or None
+    realizes = list(_realizing_actions().get(event_type, ())) if event_type else []
+    answer: dict[str, Any] = {
+        "trace_id": trace_id,
+        "realizes": realizes,
+        "records": [],
+        "available": True,
+    }
+    try:
+        since, until = authorization_window(query.at)
+    except InvalidFrameError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not trace_id or (event_type and not scope.holds(event_type)):
+        return answer
+    if scope.types is not None and not event_type:
+        # A scope of its own answers for one of its types only.
+        return answer
+    event_service = _event_service()
+    if event_service is None:
+        return {**answer, "available": False}
+
+    def read() -> list[Any]:
+        return event_service.query_stored(
+            filter=authorization_filter(trace_id),
+            since_timestamp=since,
+            until_timestamp=until,
+            newest_first=True,
+            limit=MAX_TRACE_RECORDS,
+        )
+
+    try:
+        rows = await asyncio.to_thread(read)
+    except Exception as exc:
+        logger.exception("admin events authorization: query failed")
+        raise HTTPException(status_code=503, detail="The event log cannot be read") from exc
+    answer["records"] = authorization_records(rows, realizes, query.span_id)
+    return answer
 
 
 FacetValues = dict[str, list[str] | None]

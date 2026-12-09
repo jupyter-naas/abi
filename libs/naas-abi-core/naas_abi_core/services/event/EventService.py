@@ -109,6 +109,18 @@ def _stamp(event: Any) -> None:
             setattr(event, field_name, value)
 
 
+def stamp(event: Any) -> Any:
+    """``event`` stamped now, from the current call: its time (``created_at``, a
+    value already set kept) and who, where and in which trace (as ``publish``
+    does). For an event queued during a call and published later from another
+    thread, in a batch (a relying party's sign-ins and sign-outs, #1941):
+    ``publish`` keeps every value already set. Returns ``event``."""
+    if getattr(event, "created_at", None) is None:
+        event.created_at = datetime.datetime.now(datetime.UTC)
+    _stamp(event)
+    return event
+
+
 def _serialized(event: Any) -> NewEvent:
     """A ``LogProcess`` as the log stores it: ``created_at`` set (a caller's
     value kept, so it round-trips), stamped from the call, serialized."""

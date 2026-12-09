@@ -329,6 +329,7 @@ function ActivityDashboardBody({
           key={opened._uri}
           event={opened}
           events={rows}
+          api={api}
           timeZone={timeZone}
           tracesApi={tracesApi}
           onClose={closeEvent}

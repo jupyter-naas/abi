@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services import audit
@@ -146,3 +148,27 @@ async def test_the_change_types_are_recorded_in_the_event_log(tmp_path, monkeypa
         ("organization", "remove_domain"),
         ("settings", "delete_secret"),
     ]
+
+
+# A statement that writes the former table, in SQL text or through a helper of it.
+_WRITES_AUDIT_LOGS = re.compile(
+    r"(INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(\s+TABLE)?)\s+audit_logs\b"
+    r"|\b(log_audit_event|log_login|log_logout|log_token_revocation)\s*\(",
+    re.IGNORECASE,
+)
+
+
+def test_nothing_writes_audit_logs_any_more() -> None:
+    """#1941: the sign-ins, sign-outs and token revocations were its last writers.
+    The table is read once, by the copies into the event log, and dropped later."""
+    app = Path(audit.__file__).resolve().parents[1]
+    writers = sorted(
+        f"{path.relative_to(app)}:{number}"
+        for path in app.rglob("*.py")
+        if not path.name.endswith("_test.py") and path.name != "conftest.py"
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if _WRITES_AUDIT_LOGS.search(line)
+    )
+    assert writers == []
+    for gone in ("log_audit_event", "log_login", "log_logout", "log_token_revocation"):
+        assert not hasattr(audit, gone), gone

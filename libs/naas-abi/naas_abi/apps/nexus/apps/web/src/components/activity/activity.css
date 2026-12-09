@@ -392,3 +392,19 @@
   height: calc(100vh - 260px);
   min-height: 480px;
 }
+
+/* The inspector's "Authorized by" (#1869): IAM's record of the event's call, above its fields. */
+.activity-authorized {
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--border-hex);
+}
+
+.activity-authorized-title {
+  margin: 0 0 8px;
+  font-size: var(--font-size-xs, 0.75rem);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground-hex);
+}

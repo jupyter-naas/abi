@@ -3,7 +3,10 @@
 /**
  * A feature's or a core service's access level (None, Read, Write, Admin, those it has), and the
  * actions each level brings, unfolded on demand. Styles: `workspace-features-*` (General's CSS).
+ * With `emits` (Access › Core Services, #1869), each action is a line of its own followed by
+ * what it emits.
  */
+import type { ReactNode } from 'react';
 import { LEVEL_LABELS, levelHint, type AccessLevel, type LevelRow } from '@/lib/access-model/access-levels';
 
 export function AccessLevelChoice({
@@ -13,6 +16,8 @@ export function AccessLevelChoice({
   disabled = false,
   hideNone = false,
   allowed,
+  emits,
+  emitsNote,
   onChange,
 }: {
   row: LevelRow;
@@ -23,6 +28,10 @@ export function AccessLevelChoice({
   hideNone?: boolean;
   /** The levels that may be picked (all when unset): the others are shown, disabled. */
   allowed?: AccessLevel[];
+  /** What an action emits, after it on its own line. */
+  emits?: (action: string) => ReactNode;
+  /** Said once above the actions when `emits` is given: what the counts are. */
+  emitsNote?: ReactNode;
   onChange: (level: AccessLevel) => void;
 }) {
   const choices = row.choices.filter((level) => !(hideNone && level === 'none' && value !== 'none'));
@@ -49,12 +58,27 @@ export function AccessLevelChoice({
       {brought.length > 0 && (
         <details className="workspace-features-note" data-level-actions="">
           <summary>Actions</summary>
+          {emits && emitsNote ? <p data-emits-note="">{emitsNote}</p> : null}
           <ul>
-            {brought.map((level) => (
-              <li key={level}>
-                <strong>{LEVEL_LABELS[level]}:</strong> {(row.actions[level] ?? []).join(', ')}
-              </li>
-            ))}
+            {brought.map((level) =>
+              emits ? (
+                <li key={level}>
+                  <strong>{LEVEL_LABELS[level]}:</strong>
+                  <ul data-level-action-list={level}>
+                    {(row.actions[level] ?? []).map((action) => (
+                      <li key={action} data-action-row={action} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-mono">{action}</span>
+                        {emits(action)}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ) : (
+                <li key={level}>
+                  <strong>{LEVEL_LABELS[level]}:</strong> {(row.actions[level] ?? []).join(', ')}
+                </li>
+              ),
+            )}
           </ul>
         </details>
       )}

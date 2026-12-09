@@ -337,6 +337,42 @@ describe('Activity page', () => {
     expect(tracesApi.trace).toHaveBeenCalledWith('abc');
   });
 
+  it("opens an event's Fields on what authorized it, read from its trace (#1869)", async () => {
+    search = `view=events&event=${encodeURIComponent(event(1)._uri)}`;
+    const authorization = vi.fn(() =>
+      ok({
+        trace_id: 'abc',
+        realizes: [],
+        available: true,
+        records: [
+          {
+            uri: 'http://ontology.naas.ai/abi/event/77',
+            type: 'http://ontology.naas.ai/abi/ActionPerformed',
+            decision: 'allowed' as const,
+            action: 'nexus:PutFile',
+            resource: 'abi:nexus:workspace/w1/nexus:file/a',
+            outcome: 'performed',
+            reason: 'allow',
+            policy_id: 'pol_1',
+            statement_index: 0,
+            statement_sid: null,
+            principal_id: 'usr_a',
+            match: 'trace' as const,
+          },
+        ],
+      }),
+    );
+    await open(fakeApi({ authorization }));
+
+    expect(authorization).toHaveBeenCalledWith(expect.objectContaining({ trace_id: 'abc', event_type: BUS_ERROR }));
+    const block = document.querySelector('[aria-label="Selected event"] [data-authorized-by]');
+    expect(block?.textContent).toContain('nexus:PutFile');
+    expect(block?.querySelector('a[data-link="policy"]')?.getAttribute('href')).toBe('/settings/access/policies/pol_1');
+    // Opening IAM's record opens it in the inspector, by its IRI.
+    await mounted!.click(block!.querySelector('[data-link="record"]'));
+    expect(lastUrl()).toBe(`/settings/activity?view=events&event=${encodeURIComponent('http://ontology.naas.ai/abi/event/77')}`);
+  });
+
   it('lists the types as a database, and a type opens its events', async () => {
     search = 'view=types';
     await open(fakeApi());
