@@ -4,6 +4,18 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+
+sc:SourceControlEventOntology a owl:Ontology ;
+  dc:title "Source Control Event Ontology"@en ;
+  dc:description "Events emitted by the SourceControlService when proposals are opened, reviewed, merged or blocked."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.source_control" ;
+  abi:ontologyResource "ontologies/modules/SourceControlEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/SourceControlEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
 
 #################################################################
 #    Source Control event classes (subclasses of abi:LogProcess)
@@ -11,21 +23,25 @@
 
 sc:ProposalOpened a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/CreateProposal> ;
     rdfs:label "Proposal Opened"@en ;
     rdfs:comment "A change proposal (pull/merge request) was opened."@en .
 
 sc:ReviewSubmitted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/SubmitReview> ;
     rdfs:label "Review Submitted"@en ;
     rdfs:comment "A review was submitted on a proposal."@en .
 
 sc:ProposalMerged a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/Merge> ;
     rdfs:label "Proposal Merged"@en ;
     rdfs:comment "A proposal was merged into its target branch."@en .
 
 sc:ProposalMergeBlocked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/Merge> ;
     rdfs:label "Proposal Merge Blocked"@en ;
     rdfs:comment "A merge attempt was blocked by branch protection."@en .
 

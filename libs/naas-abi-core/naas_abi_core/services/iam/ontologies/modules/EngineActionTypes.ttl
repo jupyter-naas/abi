@@ -1,0 +1,1660 @@
+# Generated from the IAM action catalogs by `python -m naas_abi_core.services.iam.action_types`.
+# Do not edit: a test fails when this file is stale.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md (#1863).
+
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+
+<http://ontology.naas.ai/abi/EngineActionTypes> a owl:Ontology ;
+  dc:title "Engine Action Types"@en ;
+  dc:description "Every action of the engine's IAM catalogs (IAM's own and the kernel services') as an abi:ActionType subclass. Generated from the catalogs."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage "naas_abi_core.services.iam" ;
+  abi:ontologyResource "ontologies/modules/EngineActionTypes.ttl" .
+
+# activity_log: 5 actions.
+
+<http://ontology.naas.ai/abi/action/activity_log/ListActors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "activity_log:ListActors"@en ;
+    skos:definition "A run of the IAM action activity_log:ListActors, a list action on actor."@en ;
+    abi:iamAction "activity_log:ListActors" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/activity_log/Query> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "activity_log:Query"@en ;
+    skos:definition "A run of the IAM action activity_log:Query, a read action on actor."@en ;
+    abi:iamAction "activity_log:Query" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/activity_log/QueryStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "activity_log:QueryStream"@en ;
+    skos:definition "A run of the IAM action activity_log:QueryStream, a read action on actor."@en ;
+    abi:iamAction "activity_log:QueryStream" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/activity_log/Record> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "activity_log:Record"@en ;
+    skos:definition "A run of the IAM action activity_log:Record, a write action on actor."@en ;
+    abi:iamAction "activity_log:Record" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/activity_log/Shutdown> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "activity_log:Shutdown"@en ;
+    skos:definition "A run of the IAM action activity_log:Shutdown, a admin action on service."@en ;
+    abi:iamAction "activity_log:Shutdown" ;
+    abi:actionLevel "admin" .
+
+# cache: 7 actions.
+
+<http://ontology.naas.ai/abi/action/cache/Delete> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "cache:Delete"@en ;
+    skos:definition "A run of the IAM action cache:Delete, a write action on key."@en ;
+    abi:iamAction "cache:Delete" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/cache/Describe> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "cache:Describe"@en ;
+    skos:definition "A run of the IAM action cache:Describe, a admin action on service."@en ;
+    abi:iamAction "cache:Describe" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/cache/Exists> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "cache:Exists"@en ;
+    skos:definition "A run of the IAM action cache:Exists, a read action on key."@en ;
+    abi:iamAction "cache:Exists" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/cache/Get> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "cache:Get"@en ;
+    skos:definition "A run of the IAM action cache:Get, a read action on key."@en ;
+    abi:iamAction "cache:Get" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/cache/ListKeys> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "cache:ListKeys"@en ;
+    skos:definition "A run of the IAM action cache:ListKeys, a list action on key."@en ;
+    abi:iamAction "cache:ListKeys" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/cache/Set> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "cache:Set"@en ;
+    skos:definition "A run of the IAM action cache:Set, a write action on key."@en ;
+    abi:iamAction "cache:Set" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/cache/SetIfAbsent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "cache:SetIfAbsent"@en ;
+    skos:definition "A run of the IAM action cache:SetIfAbsent, a write action on key."@en ;
+    abi:iamAction "cache:SetIfAbsent" ;
+    abi:actionLevel "write" .
+
+# coding_environment: 11 actions.
+
+<http://ontology.naas.ai/abi/action/coding_environment/Delete> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:Delete"@en ;
+    skos:definition "A run of the IAM action coding_environment:Delete, a write action on environment."@en ;
+    abi:iamAction "coding_environment:Delete" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/EnsureUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:EnsureUser"@en ;
+    skos:definition "A run of the IAM action coding_environment:EnsureUser, a admin action on coder_user."@en ;
+    abi:iamAction "coding_environment:EnsureUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/GetAccess> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:GetAccess"@en ;
+    skos:definition "A run of the IAM action coding_environment:GetAccess, a write action on environment."@en ;
+    abi:iamAction "coding_environment:GetAccess" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/GetLogs> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:GetLogs"@en ;
+    skos:definition "A run of the IAM action coding_environment:GetLogs, a read action on environment."@en ;
+    abi:iamAction "coding_environment:GetLogs" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/GetStatus> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:GetStatus"@en ;
+    skos:definition "A run of the IAM action coding_environment:GetStatus, a read action on environment."@en ;
+    abi:iamAction "coding_environment:GetStatus" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/ListAllEnvironments> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:ListAllEnvironments"@en ;
+    skos:definition "A run of the IAM action coding_environment:ListAllEnvironments, a admin action on environment."@en ;
+    abi:iamAction "coding_environment:ListAllEnvironments" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/ListEnvironments> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:ListEnvironments"@en ;
+    skos:definition "A run of the IAM action coding_environment:ListEnvironments, a list action on environment."@en ;
+    abi:iamAction "coding_environment:ListEnvironments" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/ListTemplates> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:ListTemplates"@en ;
+    skos:definition "A run of the IAM action coding_environment:ListTemplates, a list action on template."@en ;
+    abi:iamAction "coding_environment:ListTemplates" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/Provision> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:Provision"@en ;
+    skos:definition "A run of the IAM action coding_environment:Provision, a write action on environment."@en ;
+    abi:iamAction "coding_environment:Provision" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/Start> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:Start"@en ;
+    skos:definition "A run of the IAM action coding_environment:Start, a write action on environment."@en ;
+    abi:iamAction "coding_environment:Start" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/Stop> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:Stop"@en ;
+    skos:definition "A run of the IAM action coding_environment:Stop, a write action on environment."@en ;
+    abi:iamAction "coding_environment:Stop" ;
+    abi:actionLevel "write" .
+
+# dataset: 16 actions.
+
+<http://ontology.naas.ai/abi/action/dataset/Compact> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Compact"@en ;
+    skos:definition "A run of the IAM action dataset:Compact, a admin action on dataset."@en ;
+    abi:iamAction "dataset:Compact" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/dataset/Create> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Create"@en ;
+    skos:definition "A run of the IAM action dataset:Create, a write action on dataset."@en ;
+    abi:iamAction "dataset:Create" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/dataset/Describe> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Describe"@en ;
+    skos:definition "A run of the IAM action dataset:Describe, a read action on dataset."@en ;
+    abi:iamAction "dataset:Describe" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/dataset/Drop> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Drop"@en ;
+    skos:definition "A run of the IAM action dataset:Drop, a admin action on dataset."@en ;
+    abi:iamAction "dataset:Drop" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/dataset/Flush> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Flush"@en ;
+    skos:definition "A run of the IAM action dataset:Flush, a admin action on dataset."@en ;
+    abi:iamAction "dataset:Flush" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/dataset/History> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:History"@en ;
+    skos:definition "A run of the IAM action dataset:History, a read action on dataset."@en ;
+    abi:iamAction "dataset:History" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/dataset/InlinedRowCount> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:InlinedRowCount"@en ;
+    skos:definition "A run of the IAM action dataset:InlinedRowCount, a admin action on dataset."@en ;
+    abi:iamAction "dataset:InlinedRowCount" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/dataset/List> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:List"@en ;
+    skos:definition "A run of the IAM action dataset:List, a list action on dataset."@en ;
+    abi:iamAction "dataset:List" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/dataset/ListSnapshots> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:ListSnapshots"@en ;
+    skos:definition "A run of the IAM action dataset:ListSnapshots, a list action on catalog."@en ;
+    abi:iamAction "dataset:ListSnapshots" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/dataset/NamespaceVersion> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:NamespaceVersion"@en ;
+    skos:definition "A run of the IAM action dataset:NamespaceVersion, a read action on namespace."@en ;
+    abi:iamAction "dataset:NamespaceVersion" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/dataset/Query> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Query"@en ;
+    skos:definition "A run of the IAM action dataset:Query, a read action on dataset."@en ;
+    abi:iamAction "dataset:Query" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/dataset/QueryStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:QueryStream"@en ;
+    skos:definition "A run of the IAM action dataset:QueryStream, a read action on dataset."@en ;
+    abi:iamAction "dataset:QueryStream" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/dataset/QueryUnchecked> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:QueryUnchecked"@en ;
+    skos:definition "A run of the IAM action dataset:QueryUnchecked, a admin action on catalog."@en ;
+    abi:iamAction "dataset:QueryUnchecked" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/dataset/Stats> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Stats"@en ;
+    skos:definition "A run of the IAM action dataset:Stats, a list action on dataset."@en ;
+    abi:iamAction "dataset:Stats" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/dataset/Write> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:Write"@en ;
+    skos:definition "A run of the IAM action dataset:Write, a write action on dataset."@en ;
+    abi:iamAction "dataset:Write" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/dataset/WriteStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "dataset:WriteStream"@en ;
+    skos:definition "A run of the IAM action dataset:WriteStream, a write action on dataset."@en ;
+    abi:iamAction "dataset:WriteStream" ;
+    abi:actionLevel "write" .
+
+# discovery: 19 actions.
+
+<http://ontology.naas.ai/abi/action/discovery/CancelAgentRun> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:CancelAgentRun"@en ;
+    skos:definition "A run of the IAM action discovery:CancelAgentRun, a write action on run."@en ;
+    abi:iamAction "discovery:CancelAgentRun" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/discovery/CancelJobRun> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:CancelJobRun"@en ;
+    skos:definition "A run of the IAM action discovery:CancelJobRun, a write action on job_run."@en ;
+    abi:iamAction "discovery:CancelJobRun" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/discovery/ChatModel> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:ChatModel"@en ;
+    skos:definition "A run of the IAM action discovery:ChatModel, a read action on model."@en ;
+    abi:iamAction "discovery:ChatModel" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/discovery/Evict> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:Evict"@en ;
+    skos:definition "A run of the IAM action discovery:Evict, a admin action on module."@en ;
+    abi:iamAction "discovery:Evict" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/discovery/GetAgentRun> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:GetAgentRun"@en ;
+    skos:definition "A run of the IAM action discovery:GetAgentRun, a read action on run."@en ;
+    abi:iamAction "discovery:GetAgentRun" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/discovery/GetJobRun> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:GetJobRun"@en ;
+    skos:definition "A run of the IAM action discovery:GetJobRun, a read action on job_run."@en ;
+    abi:iamAction "discovery:GetJobRun" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/discovery/GetModule> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:GetModule"@en ;
+    skos:definition "A run of the IAM action discovery:GetModule, a read action on module."@en ;
+    abi:iamAction "discovery:GetModule" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/discovery/InvokeAgent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:InvokeAgent"@en ;
+    skos:definition "A run of the IAM action discovery:InvokeAgent, a write action on agent, run."@en ;
+    abi:iamAction "discovery:InvokeAgent" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/discovery/ListAgents> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:ListAgents"@en ;
+    skos:definition "A run of the IAM action discovery:ListAgents, a list action on agent."@en ;
+    abi:iamAction "discovery:ListAgents" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/discovery/ListApps> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:ListApps"@en ;
+    skos:definition "A run of the IAM action discovery:ListApps, a list action on app."@en ;
+    abi:iamAction "discovery:ListApps" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/discovery/ListJobRuns> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:ListJobRuns"@en ;
+    skos:definition "A run of the IAM action discovery:ListJobRuns, a list action on job_run."@en ;
+    abi:iamAction "discovery:ListJobRuns" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/discovery/ListJobs> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:ListJobs"@en ;
+    skos:definition "A run of the IAM action discovery:ListJobs, a list action on job."@en ;
+    abi:iamAction "discovery:ListJobs" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/discovery/ListModules> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:ListModules"@en ;
+    skos:definition "A run of the IAM action discovery:ListModules, a list action on module."@en ;
+    abi:iamAction "discovery:ListModules" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/discovery/OpenApp> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:OpenApp"@en ;
+    skos:definition "A run of the IAM action discovery:OpenApp, a read action on app."@en ;
+    abi:iamAction "discovery:OpenApp" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/discovery/Register> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:Register"@en ;
+    skos:definition "A run of the IAM action discovery:Register, a write action on module."@en ;
+    abi:iamAction "discovery:Register" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/discovery/Renew> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:Renew"@en ;
+    skos:definition "A run of the IAM action discovery:Renew, a write action on module."@en ;
+    abi:iamAction "discovery:Renew" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/discovery/ScheduleJob> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:ScheduleJob"@en ;
+    skos:definition "A run of the IAM action discovery:ScheduleJob, a write action on job."@en ;
+    abi:iamAction "discovery:ScheduleJob" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/discovery/TriggerJob> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:TriggerJob"@en ;
+    skos:definition "A run of the IAM action discovery:TriggerJob, a write action on job, workflow."@en ;
+    abi:iamAction "discovery:TriggerJob" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/discovery/Unregister> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:Unregister"@en ;
+    skos:definition "A run of the IAM action discovery:Unregister, a write action on module."@en ;
+    abi:iamAction "discovery:Unregister" ;
+    abi:actionLevel "write" .
+
+# document: 10 actions.
+
+<http://ontology.naas.ai/abi/action/document/CollectionSpec> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:CollectionSpec"@en ;
+    skos:definition "A run of the IAM action document:CollectionSpec, a read action on collection."@en ;
+    abi:iamAction "document:CollectionSpec" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/document/Collections> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:Collections"@en ;
+    skos:definition "A run of the IAM action document:Collections, a list action on collection."@en ;
+    abi:iamAction "document:Collections" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/document/Count> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:Count"@en ;
+    skos:definition "A run of the IAM action document:Count, a read action on collection."@en ;
+    abi:iamAction "document:Count" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/document/Delete> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:Delete"@en ;
+    skos:definition "A run of the IAM action document:Delete, a write action on document."@en ;
+    abi:iamAction "document:Delete" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/document/DropCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:DropCollection"@en ;
+    skos:definition "A run of the IAM action document:DropCollection, a admin action on collection."@en ;
+    abi:iamAction "document:DropCollection" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/document/EnsureCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:EnsureCollection"@en ;
+    skos:definition "A run of the IAM action document:EnsureCollection, a admin action on collection."@en ;
+    abi:iamAction "document:EnsureCollection" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/document/Find> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:Find"@en ;
+    skos:definition "A run of the IAM action document:Find, a read action on collection."@en ;
+    abi:iamAction "document:Find" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/document/Get> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:Get"@en ;
+    skos:definition "A run of the IAM action document:Get, a read action on document."@en ;
+    abi:iamAction "document:Get" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/document/Namespaces> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:Namespaces"@en ;
+    skos:definition "A run of the IAM action document:Namespaces, a list action on namespace."@en ;
+    abi:iamAction "document:Namespaces" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/document/Put> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "document:Put"@en ;
+    skos:definition "A run of the IAM action document:Put, a write action on document."@en ;
+    abi:iamAction "document:Put" ;
+    abi:actionLevel "write" .
+
+# email: 4 actions.
+
+<http://ontology.naas.ai/abi/action/email/DeleteSent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "email:DeleteSent"@en ;
+    skos:definition "A run of the IAM action email:DeleteSent, a write action on message."@en ;
+    abi:iamAction "email:DeleteSent" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/email/GetSent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "email:GetSent"@en ;
+    skos:definition "A run of the IAM action email:GetSent, a read action on message."@en ;
+    abi:iamAction "email:GetSent" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/email/ListSent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "email:ListSent"@en ;
+    skos:definition "A run of the IAM action email:ListSent, a list action on message."@en ;
+    abi:iamAction "email:ListSent" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/email/Send> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "email:Send"@en ;
+    skos:definition "A run of the IAM action email:Send, a write action on sender, message."@en ;
+    abi:iamAction "email:Send" ;
+    abi:actionLevel "write" .
+
+# event: 8 actions.
+
+<http://ontology.naas.ai/abi/action/event/Append> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:Append"@en ;
+    skos:definition "A run of the IAM action event:Append, a write action on event_type."@en ;
+    abi:iamAction "event:Append" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/event/GetCursor> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:GetCursor"@en ;
+    skos:definition "A run of the IAM action event:GetCursor, a read action on cursor."@en ;
+    abi:iamAction "event:GetCursor" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/event/ListEventTypes> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:ListEventTypes"@en ;
+    skos:definition "A run of the IAM action event:ListEventTypes, a list action on event_type."@en ;
+    abi:iamAction "event:ListEventTypes" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/event/MaxSeq> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:MaxSeq"@en ;
+    skos:definition "A run of the IAM action event:MaxSeq, a read action on event_type."@en ;
+    abi:iamAction "event:MaxSeq" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/event/Query> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:Query"@en ;
+    skos:definition "A run of the IAM action event:Query, a read action on event_type."@en ;
+    abi:iamAction "event:Query" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/event/QueryForConsumer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:QueryForConsumer"@en ;
+    skos:definition "A run of the IAM action event:QueryForConsumer, a read action on event_type, cursor."@en ;
+    abi:iamAction "event:QueryForConsumer" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/event/QueryStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:QueryStream"@en ;
+    skos:definition "A run of the IAM action event:QueryStream, a read action on event_type."@en ;
+    abi:iamAction "event:QueryStream" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/event/SetCursor> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "event:SetCursor"@en ;
+    skos:definition "A run of the IAM action event:SetCursor, a write action on cursor."@en ;
+    abi:iamAction "event:SetCursor" ;
+    abi:actionLevel "write" .
+
+# iam: 46 actions.
+
+<http://ontology.naas.ai/abi/action/iam/AddGroupMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:AddGroupMember"@en ;
+    skos:definition "A run of the IAM action iam:AddGroupMember, a admin action on group."@en ;
+    abi:iamAction "iam:AddGroupMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/ApproveManifest> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ApproveManifest"@en ;
+    skos:definition "A run of the IAM action iam:ApproveManifest, a admin action on manifest."@en ;
+    abi:iamAction "iam:ApproveManifest" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/AttachPolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:AttachPolicy"@en ;
+    skos:definition "A run of the IAM action iam:AttachPolicy, a admin action on attachment."@en ;
+    abi:iamAction "iam:AttachPolicy" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/ClaimPendingGrants> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ClaimPendingGrants"@en ;
+    skos:definition "A run of the IAM action iam:ClaimPendingGrants, a admin action on principal."@en ;
+    abi:iamAction "iam:ClaimPendingGrants" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/CreateGroup> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:CreateGroup"@en ;
+    skos:definition "A run of the IAM action iam:CreateGroup, a admin action on group."@en ;
+    abi:iamAction "iam:CreateGroup" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/CreateKey> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:CreateKey"@en ;
+    skos:definition "A run of the IAM action iam:CreateKey, a admin action on key."@en ;
+    abi:iamAction "iam:CreateKey" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/CreatePolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:CreatePolicy"@en ;
+    skos:definition "A run of the IAM action iam:CreatePolicy, a admin action on policy."@en ;
+    abi:iamAction "iam:CreatePolicy" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/CreateServiceAccount> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:CreateServiceAccount"@en ;
+    skos:definition "A run of the IAM action iam:CreateServiceAccount, a admin action on principal."@en ;
+    abi:iamAction "iam:CreateServiceAccount" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/CreateUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:CreateUser"@en ;
+    skos:definition "A run of the IAM action iam:CreateUser, a admin action on principal."@en ;
+    abi:iamAction "iam:CreateUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/DeleteGroup> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:DeleteGroup"@en ;
+    skos:definition "A run of the IAM action iam:DeleteGroup, a admin action on group."@en ;
+    abi:iamAction "iam:DeleteGroup" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/DeletePlacement> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:DeletePlacement"@en ;
+    skos:definition "A run of the IAM action iam:DeletePlacement, a admin action on placement."@en ;
+    abi:iamAction "iam:DeletePlacement" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/DeletePolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:DeletePolicy"@en ;
+    skos:definition "A run of the IAM action iam:DeletePolicy, a admin action on policy."@en ;
+    abi:iamAction "iam:DeletePolicy" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/DeletePrincipal> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:DeletePrincipal"@en ;
+    skos:definition "A run of the IAM action iam:DeletePrincipal, a admin action on principal."@en ;
+    abi:iamAction "iam:DeletePrincipal" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/DeleteScope> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:DeleteScope"@en ;
+    skos:definition "A run of the IAM action iam:DeleteScope, a admin action on scope."@en ;
+    abi:iamAction "iam:DeleteScope" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/DetachPolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:DetachPolicy"@en ;
+    skos:definition "A run of the IAM action iam:DetachPolicy, a admin action on attachment."@en ;
+    abi:iamAction "iam:DetachPolicy" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/ExchangeToken> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ExchangeToken"@en ;
+    skos:definition "A run of the IAM action iam:ExchangeToken, a write action on audience."@en ;
+    abi:iamAction "iam:ExchangeToken" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/iam/Explain> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:Explain"@en ;
+    skos:definition "A run of the IAM action iam:Explain, a read action on principal."@en ;
+    abi:iamAction "iam:Explain" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/iam/GetGroup> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:GetGroup"@en ;
+    skos:definition "A run of the IAM action iam:GetGroup, a read action on group."@en ;
+    abi:iamAction "iam:GetGroup" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/iam/GetManifest> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:GetManifest"@en ;
+    skos:definition "A run of the IAM action iam:GetManifest, a read action on manifest."@en ;
+    abi:iamAction "iam:GetManifest" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/iam/GetPolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:GetPolicy"@en ;
+    skos:definition "A run of the IAM action iam:GetPolicy, a read action on policy."@en ;
+    abi:iamAction "iam:GetPolicy" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/iam/GetPrincipal> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:GetPrincipal"@en ;
+    skos:definition "A run of the IAM action iam:GetPrincipal, a read action on principal."@en ;
+    abi:iamAction "iam:GetPrincipal" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/iam/LinkUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:LinkUser"@en ;
+    skos:definition "A run of the IAM action iam:LinkUser, a admin action on principal."@en ;
+    abi:iamAction "iam:LinkUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/ListAttachments> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ListAttachments"@en ;
+    skos:definition "A run of the IAM action iam:ListAttachments, a list action on attachment."@en ;
+    abi:iamAction "iam:ListAttachments" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/iam/ListGroups> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ListGroups"@en ;
+    skos:definition "A run of the IAM action iam:ListGroups, a list action on group."@en ;
+    abi:iamAction "iam:ListGroups" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/iam/ListKeys> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ListKeys"@en ;
+    skos:definition "A run of the IAM action iam:ListKeys, a list action on key."@en ;
+    abi:iamAction "iam:ListKeys" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/iam/ListManifests> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ListManifests"@en ;
+    skos:definition "A run of the IAM action iam:ListManifests, a list action on manifest."@en ;
+    abi:iamAction "iam:ListManifests" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/iam/ListPlacements> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ListPlacements"@en ;
+    skos:definition "A run of the IAM action iam:ListPlacements, a list action on placement."@en ;
+    abi:iamAction "iam:ListPlacements" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/iam/ListPolicies> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ListPolicies"@en ;
+    skos:definition "A run of the IAM action iam:ListPolicies, a list action on policy."@en ;
+    abi:iamAction "iam:ListPolicies" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/iam/ListPrincipals> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ListPrincipals"@en ;
+    skos:definition "A run of the IAM action iam:ListPrincipals, a list action on principal."@en ;
+    abi:iamAction "iam:ListPrincipals" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/iam/MapIdpGroup> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:MapIdpGroup"@en ;
+    skos:definition "A run of the IAM action iam:MapIdpGroup, a admin action on group."@en ;
+    abi:iamAction "iam:MapIdpGroup" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/PutPlacement> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:PutPlacement"@en ;
+    skos:definition "A run of the IAM action iam:PutPlacement, a admin action on placement."@en ;
+    abi:iamAction "iam:PutPlacement" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/PutScope> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:PutScope"@en ;
+    skos:definition "A run of the IAM action iam:PutScope, a admin action on scope."@en ;
+    abi:iamAction "iam:PutScope" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/RegisterCatalog> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:RegisterCatalog"@en ;
+    skos:definition "A run of the IAM action iam:RegisterCatalog, a admin action on catalog."@en ;
+    abi:iamAction "iam:RegisterCatalog" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/RejectManifest> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:RejectManifest"@en ;
+    skos:definition "A run of the IAM action iam:RejectManifest, a admin action on manifest."@en ;
+    abi:iamAction "iam:RejectManifest" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/RemoveGroupMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:RemoveGroupMember"@en ;
+    skos:definition "A run of the IAM action iam:RemoveGroupMember, a admin action on group."@en ;
+    abi:iamAction "iam:RemoveGroupMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/ResumePrincipal> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ResumePrincipal"@en ;
+    skos:definition "A run of the IAM action iam:ResumePrincipal, a admin action on principal."@en ;
+    abi:iamAction "iam:ResumePrincipal" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/RevokeKey> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:RevokeKey"@en ;
+    skos:definition "A run of the IAM action iam:RevokeKey, a admin action on key."@en ;
+    abi:iamAction "iam:RevokeKey" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/RevokeTokens> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:RevokeTokens"@en ;
+    skos:definition "A run of the IAM action iam:RevokeTokens, a admin action on principal."@en ;
+    abi:iamAction "iam:RevokeTokens" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/RewriteNames> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:RewriteNames"@en ;
+    skos:definition "A run of the IAM action iam:RewriteNames, a admin action on container."@en ;
+    abi:iamAction "iam:RewriteNames" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/Simulate> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:Simulate"@en ;
+    skos:definition "A run of the IAM action iam:Simulate, a read action on principal."@en ;
+    abi:iamAction "iam:Simulate" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/iam/SubmitManifest> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:SubmitManifest"@en ;
+    skos:definition "A run of the IAM action iam:SubmitManifest, a write action on manifest."@en ;
+    abi:iamAction "iam:SubmitManifest" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/iam/SuspendPrincipal> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:SuspendPrincipal"@en ;
+    skos:definition "A run of the IAM action iam:SuspendPrincipal, a admin action on principal."@en ;
+    abi:iamAction "iam:SuspendPrincipal" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/UnmapIdpGroup> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:UnmapIdpGroup"@en ;
+    skos:definition "A run of the IAM action iam:UnmapIdpGroup, a admin action on group."@en ;
+    abi:iamAction "iam:UnmapIdpGroup" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/UpdateGroup> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:UpdateGroup"@en ;
+    skos:definition "A run of the IAM action iam:UpdateGroup, a admin action on group."@en ;
+    abi:iamAction "iam:UpdateGroup" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/UpdatePolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:UpdatePolicy"@en ;
+    skos:definition "A run of the IAM action iam:UpdatePolicy, a admin action on policy."@en ;
+    abi:iamAction "iam:UpdatePolicy" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/iam/ViewAs> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "iam:ViewAs"@en ;
+    skos:definition "A run of the IAM action iam:ViewAs, a admin action on view_as."@en ;
+    abi:iamAction "iam:ViewAs" ;
+    abi:actionLevel "admin" .
+
+# identity: 9 actions.
+
+<http://ontology.naas.ai/abi/action/identity/Authenticate> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:Authenticate"@en ;
+    skos:definition "A run of the IAM action identity:Authenticate, a write action on provider."@en ;
+    rdfs:comment "Verify an ID token and resolve its IAM user, created on first sign-in."@en ;
+    abi:iamAction "identity:Authenticate" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/identity/DeleteProvisionedUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:DeleteProvisionedUser"@en ;
+    skos:definition "A run of the IAM action identity:DeleteProvisionedUser, a admin action on provider."@en ;
+    rdfs:comment "Delete a person's account at the provider. Nexus checks the administrator's rights, then calls as api."@en ;
+    abi:iamAction "identity:DeleteProvisionedUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/identity/FindProvisionedUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:FindProvisionedUser"@en ;
+    skos:definition "A run of the IAM action identity:FindProvisionedUser, a read action on provider."@en ;
+    abi:iamAction "identity:FindProvisionedUser" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/identity/GetProvider> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:GetProvider"@en ;
+    skos:definition "A run of the IAM action identity:GetProvider, a read action on provider."@en ;
+    abi:iamAction "identity:GetProvider" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/identity/ListProviders> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:ListProviders"@en ;
+    skos:definition "A run of the IAM action identity:ListProviders, a list action on provider."@en ;
+    abi:iamAction "identity:ListProviders" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/identity/ProvisionUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:ProvisionUser"@en ;
+    skos:definition "A run of the IAM action identity:ProvisionUser, a admin action on provider."@en ;
+    rdfs:comment "Make sure a person exists at the provider (an invitation's first step). Nexus checks the inviting person's rights, then calls as api."@en ;
+    abi:iamAction "identity:ProvisionUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/identity/SignIn> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:SignIn"@en ;
+    skos:definition "A run of the IAM action identity:SignIn, a write action on provider."@en ;
+    rdfs:comment "Run a relying party's sign-in at the provider, with its client secret. Exchanging a code or refreshing also needs identity:Authenticate."@en ;
+    abi:iamAction "identity:SignIn" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/identity/UpdateProvisionedUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:UpdateProvisionedUser"@en ;
+    skos:definition "A run of the IAM action identity:UpdateProvisionedUser, a admin action on provider."@en ;
+    rdfs:comment "Rename a person at the provider, or disable or enable their sign-in there. Nexus checks the administrator's rights, then calls as api."@en ;
+    abi:iamAction "identity:UpdateProvisionedUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/identity/VerifyToken> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "identity:VerifyToken"@en ;
+    skos:definition "A run of the IAM action identity:VerifyToken, a read action on provider."@en ;
+    rdfs:comment "Verify an ID token of the provider, with no side effect."@en ;
+    abi:iamAction "identity:VerifyToken" ;
+    abi:actionLevel "read" .
+
+# keyvalue: 8 actions.
+
+<http://ontology.naas.ai/abi/action/keyvalue/Delete> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:Delete"@en ;
+    skos:definition "A run of the IAM action keyvalue:Delete, a write action on key."@en ;
+    abi:iamAction "keyvalue:Delete" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/keyvalue/DeleteIfValueMatches> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:DeleteIfValueMatches"@en ;
+    skos:definition "A run of the IAM action keyvalue:DeleteIfValueMatches, a write action on key."@en ;
+    abi:iamAction "keyvalue:DeleteIfValueMatches" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/keyvalue/Exists> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:Exists"@en ;
+    skos:definition "A run of the IAM action keyvalue:Exists, a read action on key."@en ;
+    abi:iamAction "keyvalue:Exists" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/keyvalue/Get> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:Get"@en ;
+    skos:definition "A run of the IAM action keyvalue:Get, a read action on key."@en ;
+    abi:iamAction "keyvalue:Get" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/keyvalue/GetTtl> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:GetTtl"@en ;
+    skos:definition "A run of the IAM action keyvalue:GetTtl, a read action on key."@en ;
+    abi:iamAction "keyvalue:GetTtl" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/keyvalue/ListKeys> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:ListKeys"@en ;
+    skos:definition "A run of the IAM action keyvalue:ListKeys, a list action on key."@en ;
+    abi:iamAction "keyvalue:ListKeys" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/keyvalue/Set> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:Set"@en ;
+    skos:definition "A run of the IAM action keyvalue:Set, a write action on key."@en ;
+    abi:iamAction "keyvalue:Set" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/keyvalue/SetIfNotExists> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "keyvalue:SetIfNotExists"@en ;
+    skos:definition "A run of the IAM action keyvalue:SetIfNotExists, a write action on key."@en ;
+    abi:iamAction "keyvalue:SetIfNotExists" ;
+    abi:actionLevel "write" .
+
+# model_registry: 5 actions.
+
+<http://ontology.naas.ai/abi/action/model_registry/Chat> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "model_registry:Chat"@en ;
+    skos:definition "A run of the IAM action model_registry:Chat, a read action on model."@en ;
+    abi:iamAction "model_registry:Chat" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/model_registry/ChatStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "model_registry:ChatStream"@en ;
+    skos:definition "A run of the IAM action model_registry:ChatStream, a read action on model."@en ;
+    abi:iamAction "model_registry:ChatStream" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/model_registry/Embed> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "model_registry:Embed"@en ;
+    skos:definition "A run of the IAM action model_registry:Embed, a read action on model."@en ;
+    abi:iamAction "model_registry:Embed" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/model_registry/ListModels> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "model_registry:ListModels"@en ;
+    skos:definition "A run of the IAM action model_registry:ListModels, a list action on model."@en ;
+    abi:iamAction "model_registry:ListModels" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/model_registry/Resolve> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "model_registry:Resolve"@en ;
+    skos:definition "A run of the IAM action model_registry:Resolve, a read action on model."@en ;
+    abi:iamAction "model_registry:Resolve" ;
+    abi:actionLevel "read" .
+
+# module: 10 actions.
+
+<http://ontology.naas.ai/abi/action/module/OpenApp> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:OpenApp"@en ;
+    skos:definition "A run of the IAM action module:OpenApp, a read action on app."@en ;
+    rdfs:comment "Open the app, its links and grants."@en ;
+    abi:iamAction "module:OpenApp" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/module/ReadAllPipelineRuns> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:ReadAllPipelineRuns"@en ;
+    skos:definition "A run of the IAM action module:ReadAllPipelineRuns, a read action on pipeline."@en ;
+    rdfs:comment "Read every run of the pipeline (its input, result and logs), whoever started it."@en ;
+    abi:iamAction "module:ReadAllPipelineRuns" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/module/ReadAllWorkflowRuns> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:ReadAllWorkflowRuns"@en ;
+    skos:definition "A run of the IAM action module:ReadAllWorkflowRuns, a read action on workflow."@en ;
+    rdfs:comment "Read every run of the workflow (its input, result and logs), whoever started it."@en ;
+    abi:iamAction "module:ReadAllWorkflowRuns" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/module/ReadJobRuns> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:ReadJobRuns"@en ;
+    skos:definition "A run of the IAM action module:ReadJobRuns, a read action on job."@en ;
+    rdfs:comment "Read every run of the job (its input, result and logs), scheduled or started."@en ;
+    abi:iamAction "module:ReadJobRuns" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/module/ReadPipelineRuns> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:ReadPipelineRuns"@en ;
+    skos:definition "A run of the IAM action module:ReadPipelineRuns, a read action on pipeline."@en ;
+    rdfs:comment "Read one's own runs of the pipeline."@en ;
+    abi:iamAction "module:ReadPipelineRuns" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/module/ReadWorkflowRuns> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:ReadWorkflowRuns"@en ;
+    skos:definition "A run of the IAM action module:ReadWorkflowRuns, a read action on workflow."@en ;
+    rdfs:comment "Read one's own runs of the workflow."@en ;
+    abi:iamAction "module:ReadWorkflowRuns" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/module/RunJob> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:RunJob"@en ;
+    skos:definition "A run of the IAM action module:RunJob, a write action on job."@en ;
+    rdfs:comment "Start the job."@en ;
+    abi:iamAction "module:RunJob" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/module/RunPipeline> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:RunPipeline"@en ;
+    skos:definition "A run of the IAM action module:RunPipeline, a write action on pipeline."@en ;
+    rdfs:comment "Start the pipeline."@en ;
+    abi:iamAction "module:RunPipeline" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/module/RunWorkflow> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:RunWorkflow"@en ;
+    skos:definition "A run of the IAM action module:RunWorkflow, a write action on workflow."@en ;
+    rdfs:comment "Start the workflow."@en ;
+    abi:iamAction "module:RunWorkflow" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/module/UseAgent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "module:UseAgent"@en ;
+    skos:definition "A run of the IAM action module:UseAgent, a write action on agent."@en ;
+    rdfs:comment "Chat with the agent, call it through /v1."@en ;
+    abi:iamAction "module:UseAgent" ;
+    abi:actionLevel "write" .
+
+# object_storage: 8 actions.
+
+<http://ontology.naas.ai/abi/action/object_storage/DeleteObject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:DeleteObject"@en ;
+    skos:definition "A run of the IAM action object_storage:DeleteObject, a write action on object."@en ;
+    abi:iamAction "object_storage:DeleteObject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/object_storage/GetObject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:GetObject"@en ;
+    skos:definition "A run of the IAM action object_storage:GetObject, a read action on object."@en ;
+    abi:iamAction "object_storage:GetObject" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/object_storage/GetObjectMetadata> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:GetObjectMetadata"@en ;
+    skos:definition "A run of the IAM action object_storage:GetObjectMetadata, a read action on object."@en ;
+    abi:iamAction "object_storage:GetObjectMetadata" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/object_storage/GetObjectStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:GetObjectStream"@en ;
+    skos:definition "A run of the IAM action object_storage:GetObjectStream, a read action on object."@en ;
+    abi:iamAction "object_storage:GetObjectStream" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/object_storage/ListObjects> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:ListObjects"@en ;
+    skos:definition "A run of the IAM action object_storage:ListObjects, a list action on object."@en ;
+    abi:iamAction "object_storage:ListObjects" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/object_storage/ListObjectsRecursive> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:ListObjectsRecursive"@en ;
+    skos:definition "A run of the IAM action object_storage:ListObjectsRecursive, a list action on object."@en ;
+    abi:iamAction "object_storage:ListObjectsRecursive" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/object_storage/PutObject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:PutObject"@en ;
+    skos:definition "A run of the IAM action object_storage:PutObject, a write action on object."@en ;
+    abi:iamAction "object_storage:PutObject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/object_storage/PutObjectStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "object_storage:PutObjectStream"@en ;
+    skos:definition "A run of the IAM action object_storage:PutObjectStream, a write action on object."@en ;
+    abi:iamAction "object_storage:PutObjectStream" ;
+    abi:actionLevel "write" .
+
+# secret: 4 actions.
+
+<http://ontology.naas.ai/abi/action/secret/Get> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "secret:Get"@en ;
+    skos:definition "A run of the IAM action secret:Get, a read action on secret."@en ;
+    abi:iamAction "secret:Get" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/secret/List> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "secret:List"@en ;
+    skos:definition "A run of the IAM action secret:List, a list action on secret."@en ;
+    abi:iamAction "secret:List" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/secret/Remove> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "secret:Remove"@en ;
+    skos:definition "A run of the IAM action secret:Remove, a write action on secret."@en ;
+    abi:iamAction "secret:Remove" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/secret/Set> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "secret:Set"@en ;
+    skos:definition "A run of the IAM action secret:Set, a write action on secret."@en ;
+    abi:iamAction "secret:Set" ;
+    abi:actionLevel "write" .
+
+# source_control: 28 actions.
+
+<http://ontology.naas.ai/abi/action/source_control/AddCollaborator> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:AddCollaborator"@en ;
+    skos:definition "A run of the IAM action source_control:AddCollaborator, a admin action on repo."@en ;
+    abi:iamAction "source_control:AddCollaborator" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/source_control/AddComment> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:AddComment"@en ;
+    skos:definition "A run of the IAM action source_control:AddComment, a write action on proposal."@en ;
+    abi:iamAction "source_control:AddComment" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/CreateBranch> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:CreateBranch"@en ;
+    skos:definition "A run of the IAM action source_control:CreateBranch, a write action on branch."@en ;
+    abi:iamAction "source_control:CreateBranch" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/CreateProposal> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:CreateProposal"@en ;
+    skos:definition "A run of the IAM action source_control:CreateProposal, a write action on proposal."@en ;
+    abi:iamAction "source_control:CreateProposal" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/DeleteBranch> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:DeleteBranch"@en ;
+    skos:definition "A run of the IAM action source_control:DeleteBranch, a write action on branch."@en ;
+    abi:iamAction "source_control:DeleteBranch" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/DeleteRepo> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:DeleteRepo"@en ;
+    skos:definition "A run of the IAM action source_control:DeleteRepo, a admin action on repo."@en ;
+    abi:iamAction "source_control:DeleteRepo" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/source_control/EnsureRepo> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:EnsureRepo"@en ;
+    skos:definition "A run of the IAM action source_control:EnsureRepo, a write action on repo."@en ;
+    abi:iamAction "source_control:EnsureRepo" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/EnsureUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:EnsureUser"@en ;
+    skos:definition "A run of the IAM action source_control:EnsureUser, a admin action on forge_user."@en ;
+    abi:iamAction "source_control:EnsureUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/source_control/GetDiff> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:GetDiff"@en ;
+    skos:definition "A run of the IAM action source_control:GetDiff, a read action on repo."@en ;
+    abi:iamAction "source_control:GetDiff" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/source_control/GetFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:GetFile"@en ;
+    skos:definition "A run of the IAM action source_control:GetFile, a read action on repo."@en ;
+    abi:iamAction "source_control:GetFile" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/source_control/GetProposal> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:GetProposal"@en ;
+    skos:definition "A run of the IAM action source_control:GetProposal, a read action on proposal."@en ;
+    abi:iamAction "source_control:GetProposal" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/source_control/GetProposalDiff> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:GetProposalDiff"@en ;
+    skos:definition "A run of the IAM action source_control:GetProposalDiff, a read action on proposal."@en ;
+    abi:iamAction "source_control:GetProposalDiff" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListBranches> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListBranches"@en ;
+    skos:definition "A run of the IAM action source_control:ListBranches, a list action on branch."@en ;
+    abi:iamAction "source_control:ListBranches" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListChecks> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListChecks"@en ;
+    skos:definition "A run of the IAM action source_control:ListChecks, a list action on proposal."@en ;
+    abi:iamAction "source_control:ListChecks" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListComments> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListComments"@en ;
+    skos:definition "A run of the IAM action source_control:ListComments, a list action on proposal."@en ;
+    abi:iamAction "source_control:ListComments" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListCommits> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListCommits"@en ;
+    skos:definition "A run of the IAM action source_control:ListCommits, a list action on repo."@en ;
+    abi:iamAction "source_control:ListCommits" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListContents> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListContents"@en ;
+    skos:definition "A run of the IAM action source_control:ListContents, a list action on repo."@en ;
+    abi:iamAction "source_control:ListContents" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListProposalCommits> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListProposalCommits"@en ;
+    skos:definition "A run of the IAM action source_control:ListProposalCommits, a list action on proposal."@en ;
+    abi:iamAction "source_control:ListProposalCommits" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListProposals> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListProposals"@en ;
+    skos:definition "A run of the IAM action source_control:ListProposals, a list action on proposal."@en ;
+    abi:iamAction "source_control:ListProposals" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListRepos> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListRepos"@en ;
+    skos:definition "A run of the IAM action source_control:ListRepos, a list action on repo."@en ;
+    abi:iamAction "source_control:ListRepos" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListReviews> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListReviews"@en ;
+    skos:definition "A run of the IAM action source_control:ListReviews, a list action on proposal."@en ;
+    abi:iamAction "source_control:ListReviews" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListWorkflowRuns> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListWorkflowRuns"@en ;
+    skos:definition "A run of the IAM action source_control:ListWorkflowRuns, a list action on repo."@en ;
+    abi:iamAction "source_control:ListWorkflowRuns" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/Merge> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:Merge"@en ;
+    skos:definition "A run of the IAM action source_control:Merge, a write action on proposal."@en ;
+    abi:iamAction "source_control:Merge" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/MintGitToken> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:MintGitToken"@en ;
+    skos:definition "A run of the IAM action source_control:MintGitToken, a write action on forge_user."@en ;
+    abi:iamAction "source_control:MintGitToken" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:SetBranchProtection"@en ;
+    skos:definition "A run of the IAM action source_control:SetBranchProtection, a admin action on branch."@en ;
+    abi:iamAction "source_control:SetBranchProtection" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/source_control/SubmitReview> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:SubmitReview"@en ;
+    skos:definition "A run of the IAM action source_control:SubmitReview, a write action on proposal."@en ;
+    abi:iamAction "source_control:SubmitReview" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/UpsertFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:UpsertFile"@en ;
+    skos:definition "A run of the IAM action source_control:UpsertFile, a write action on branch, repo."@en ;
+    abi:iamAction "source_control:UpsertFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/UpsertFiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:UpsertFiles"@en ;
+    skos:definition "A run of the IAM action source_control:UpsertFiles, a write action on branch, repo."@en ;
+    abi:iamAction "source_control:UpsertFiles" ;
+    abi:actionLevel "write" .
+
+# triple_store: 15 actions.
+
+<http://ontology.naas.ai/abi/action/triple_store/ClearGraph> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:ClearGraph"@en ;
+    skos:definition "A run of the IAM action triple_store:ClearGraph, a admin action on graph."@en ;
+    abi:iamAction "triple_store:ClearGraph" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/triple_store/CreateGraph> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:CreateGraph"@en ;
+    skos:definition "A run of the IAM action triple_store:CreateGraph, a write action on graph."@en ;
+    abi:iamAction "triple_store:CreateGraph" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/triple_store/DropGraph> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:DropGraph"@en ;
+    skos:definition "A run of the IAM action triple_store:DropGraph, a admin action on graph."@en ;
+    abi:iamAction "triple_store:DropGraph" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/triple_store/Export> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:Export"@en ;
+    skos:definition "A run of the IAM action triple_store:Export, a read action on graph."@en ;
+    abi:iamAction "triple_store:Export" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/triple_store/Get> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:Get"@en ;
+    skos:definition "A run of the IAM action triple_store:Get, a read action on graph."@en ;
+    abi:iamAction "triple_store:Get" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/triple_store/GetSubjectGraph> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:GetSubjectGraph"@en ;
+    skos:definition "A run of the IAM action triple_store:GetSubjectGraph, a read action on graph."@en ;
+    abi:iamAction "triple_store:GetSubjectGraph" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/triple_store/HandleViewEvent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:HandleViewEvent"@en ;
+    skos:definition "A run of the IAM action triple_store:HandleViewEvent, a admin action on view."@en ;
+    abi:iamAction "triple_store:HandleViewEvent" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/triple_store/Insert> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:Insert"@en ;
+    skos:definition "A run of the IAM action triple_store:Insert, a write action on graph."@en ;
+    abi:iamAction "triple_store:Insert" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/triple_store/ListGraphs> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:ListGraphs"@en ;
+    skos:definition "A run of the IAM action triple_store:ListGraphs, a list action on graph."@en ;
+    abi:iamAction "triple_store:ListGraphs" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/triple_store/LoadSchema> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:LoadSchema"@en ;
+    skos:definition "A run of the IAM action triple_store:LoadSchema, a write action on schema."@en ;
+    rdfs:comment "Load an ontology into the schema graph under its source."@en ;
+    abi:iamAction "triple_store:LoadSchema" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/triple_store/Query> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:Query"@en ;
+    skos:definition "A run of the IAM action triple_store:Query, a read action on graph."@en ;
+    abi:iamAction "triple_store:Query" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/triple_store/QueryStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:QueryStream"@en ;
+    skos:definition "A run of the IAM action triple_store:QueryStream, a read action on graph."@en ;
+    abi:iamAction "triple_store:QueryStream" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/triple_store/QueryView> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:QueryView"@en ;
+    skos:definition "A run of the IAM action triple_store:QueryView, a read action on view."@en ;
+    abi:iamAction "triple_store:QueryView" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/triple_store/Remove> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:Remove"@en ;
+    skos:definition "A run of the IAM action triple_store:Remove, a write action on graph."@en ;
+    abi:iamAction "triple_store:Remove" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/triple_store/Subscribe> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:Subscribe"@en ;
+    skos:definition "A run of the IAM action triple_store:Subscribe, a read action on graph."@en ;
+    rdfs:comment "Receive the triples inserted into or removed from a graph."@en ;
+    abi:iamAction "triple_store:Subscribe" ;
+    abi:actionLevel "read" .
+
+# vector_store: 14 actions.
+
+<http://ontology.naas.ai/abi/action/vector_store/Close> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:Close"@en ;
+    skos:definition "A run of the IAM action vector_store:Close, a admin action on service."@en ;
+    abi:iamAction "vector_store:Close" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/vector_store/CountVectors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:CountVectors"@en ;
+    skos:definition "A run of the IAM action vector_store:CountVectors, a read action on collection."@en ;
+    abi:iamAction "vector_store:CountVectors" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/vector_store/CreateCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:CreateCollection"@en ;
+    skos:definition "A run of the IAM action vector_store:CreateCollection, a write action on collection."@en ;
+    abi:iamAction "vector_store:CreateCollection" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/vector_store/DeleteCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:DeleteCollection"@en ;
+    skos:definition "A run of the IAM action vector_store:DeleteCollection, a admin action on collection."@en ;
+    abi:iamAction "vector_store:DeleteCollection" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/vector_store/DeleteVectors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:DeleteVectors"@en ;
+    skos:definition "A run of the IAM action vector_store:DeleteVectors, a write action on vector."@en ;
+    abi:iamAction "vector_store:DeleteVectors" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/vector_store/GetCollectionInfo> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:GetCollectionInfo"@en ;
+    skos:definition "A run of the IAM action vector_store:GetCollectionInfo, a read action on collection."@en ;
+    abi:iamAction "vector_store:GetCollectionInfo" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/vector_store/GetVector> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:GetVector"@en ;
+    skos:definition "A run of the IAM action vector_store:GetVector, a read action on vector."@en ;
+    abi:iamAction "vector_store:GetVector" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/vector_store/Initialize> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:Initialize"@en ;
+    skos:definition "A run of the IAM action vector_store:Initialize, a admin action on service."@en ;
+    abi:iamAction "vector_store:Initialize" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/vector_store/ListCollections> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:ListCollections"@en ;
+    skos:definition "A run of the IAM action vector_store:ListCollections, a list action on collection."@en ;
+    abi:iamAction "vector_store:ListCollections" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/vector_store/ListVectors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:ListVectors"@en ;
+    skos:definition "A run of the IAM action vector_store:ListVectors, a list action on vector."@en ;
+    abi:iamAction "vector_store:ListVectors" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/vector_store/ListVectorsStream> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:ListVectorsStream"@en ;
+    skos:definition "A run of the IAM action vector_store:ListVectorsStream, a list action on vector."@en ;
+    abi:iamAction "vector_store:ListVectorsStream" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/vector_store/Search> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:Search"@en ;
+    skos:definition "A run of the IAM action vector_store:Search, a read action on collection."@en ;
+    abi:iamAction "vector_store:Search" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/vector_store/StoreVectors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:StoreVectors"@en ;
+    skos:definition "A run of the IAM action vector_store:StoreVectors, a write action on vector."@en ;
+    abi:iamAction "vector_store:StoreVectors" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/vector_store/UpdateVector> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "vector_store:UpdateVector"@en ;
+    skos:definition "A run of the IAM action vector_store:UpdateVector, a write action on vector."@en ;
+    abi:iamAction "vector_store:UpdateVector" ;
+    abi:actionLevel "write" .

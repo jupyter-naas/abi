@@ -6,10 +6,18 @@ copy is a message placed in the container of the call when it is sent.
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 
 SERVICE = "email"
 SUBJECT_PREFIX = "abi.svc.email.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/*EventOntology.ttl``.
+EVENTS = "http://ontology.naas.ai/abi/email/"
 
 
 def _action(
@@ -19,6 +27,7 @@ def _action(
     *subjects: str,
     creates: bool = False,
     description: str = "",
+    events: tuple[str, ...] = (),
 ) -> ActionSpec:
     return ActionSpec(
         name=name,
@@ -29,6 +38,7 @@ def _action(
             s if s.startswith("abi.") else f"{SUBJECT_PREFIX}.{s}" for s in subjects
         ),
         description=description,
+        events=events,
     )
 
 
@@ -55,7 +65,14 @@ CATALOG = ActionCatalog(
     actions=(
         _action("ListSent", "list", ("message",), "list_sent"),
         _action("GetSent", "read", ("message",), "get_sent"),
-        _action("Send", "write", ("sender", "message"), "send", creates=True),
+        _action(
+            "Send",
+            "write",
+            ("sender", "message"),
+            "send",
+            creates=True,
+            events=event_types(EVENTS, "EmailSent", "EmailError"),
+        ),
         _action("DeleteSent", "write", ("message",), "delete_sent"),
     ),
 )

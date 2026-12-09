@@ -58,7 +58,8 @@ model_registry, discovery, source_control, coding_environment) use
 | File | Role |
 |---|---|
 | `names.py` | Canonical names, paths of containers `abi:<service>:<type>/<id>/…/<service>:<type>/<id>`, id encoding, scopes and owners, `*`/`?` matching, variables |
-| `catalog.py` | `ActionCatalog` (with its `publisher`), `ResourceType`, `ActionSpec`, `CatalogRegistry` (catalog format) |
+| `catalog.py` | `ActionCatalog` (with its `publisher`), `ResourceType`, `ActionSpec` (with its `events`), `CatalogRegistry` (catalog format) |
+| `action_types.py` | Every registered action as an `abi:ActionType` subclass: rendering, the committed engine file and its check ("Action catalogs", "Action types") |
 | `listing.py` | The lister port (`ResourceLister`, `ListingQuery`, `ListedPage`, `ListerDirectory`) and the listing as the caller (`run_listing`, `ResourcePage`) |
 | `publishers.py` | Catalogs and what the caller may grant, grouped by publisher (`by_publisher`) |
 | `policy.py` | Policy documents: schema, validation (every error listed), `Statement` |
@@ -973,6 +974,9 @@ actions:
     resource_types: [graph]
     owner_only: false           # true: an admin action no role below owner holds
     deletes: false              # true, on a container type: deleting one (iam.delete_container)
+    events:                     # the event types a run records (LogProcess class IRIs), "Action types"
+      - http://ontology.naas.ai/abi/triple_store/GraphDropped
+      - http://ontology.naas.ai/abi/triple_store/TripleStoreError
 platform_access:                # first-party catalogs only: what the roles' platform companions reach
   - resources: ["view/*"]       # <type>/<id>, named abi:<service>:<type>/<id>
     viewer: [QueryView]         # builtin.platform.viewer and .member
@@ -1030,6 +1034,20 @@ service's actions or types in its roles (`roles.py`):
   regenerates the roles at boot, so an engine started on an older store narrows (that
   service's actions are no role's for a moment), never widens, before or after a
   registration that fails. A module's catalog has no flags to read.
+
+**Action types** (`action_types.py`, ADR `docs/adr/20261209_activity_permissions_bridge.md`).
+Every registered action is an ontology process type: the class
+`<http://ontology.naas.ai/abi/action/<service>/<Action>>`, a subclass of `abi:ActionType`
+(a BFO process, `ontologies/modules/ActionOntology.ttl`), labelled with its qualified name
+(`abi:iamAction`) and level (`abi:actionLevel`). The classes are generated from the
+catalogs and committed: `ontologies/modules/EngineActionTypes.ttl` for IAM's own and the
+kernel catalogs (`python -m naas_abi_core.services.iam.action_types`), Nexus's next to its
+catalog in naas_abi; a test fails when one is stale. An event type (`abi:LogProcess`
+subclass) names the actions it realizes with the annotation `abi:realizesAction` in its
+own ontology, and an action names its event types in `ActionSpec.events` (`events` in the
+format, `ActionSpec.events`, field 9, on the wire; left out of the format when empty, so
+no module manifest changes hash); `action_types_test.py` keeps the two equal and lists the
+event types that realize no action yet.
 
 Rules: action names are unique within a service; a new version may only
 add actions or resource types, and removing one is refused while a policy still names

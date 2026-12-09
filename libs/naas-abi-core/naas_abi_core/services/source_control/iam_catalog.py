@@ -8,10 +8,18 @@ operation concerns is the call's user, never ``request.user_id``.
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 
 SERVICE = "source_control"
 SUBJECT_PREFIX = "abi.svc.source_control.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/*EventOntology.ttl``.
+EVENTS = "http://ontology.naas.ai/abi/source_control/"
 
 
 def _action(
@@ -21,6 +29,7 @@ def _action(
     *subjects: str,
     creates: bool = False,
     description: str = "",
+    events: tuple[str, ...] = (),
 ) -> ActionSpec:
     return ActionSpec(
         name=name,
@@ -31,6 +40,7 @@ def _action(
             s if s.startswith("abi.") else f"{SUBJECT_PREFIX}.{s}" for s in subjects
         ),
         description=description,
+        events=events,
     )
 
 
@@ -85,11 +95,28 @@ CATALOG = ActionCatalog(
         _action("ListReviews", "list", ("proposal",), "list_reviews"),
         _action("ListChecks", "list", ("proposal",), "list_checks"),
         _action(
-            "CreateProposal", "write", ("proposal",), "create_proposal", creates=True
+            "CreateProposal",
+            "write",
+            ("proposal",),
+            "create_proposal",
+            creates=True,
+            events=event_types(EVENTS, "ProposalOpened"),
         ),
         _action("AddComment", "write", ("proposal",), "add_comment"),
-        _action("SubmitReview", "write", ("proposal",), "submit_review"),
-        _action("Merge", "write", ("proposal",), "merge"),
+        _action(
+            "SubmitReview",
+            "write",
+            ("proposal",),
+            "submit_review",
+            events=event_types(EVENTS, "ReviewSubmitted"),
+        ),
+        _action(
+            "Merge",
+            "write",
+            ("proposal",),
+            "merge",
+            events=event_types(EVENTS, "ProposalMerged", "ProposalMergeBlocked"),
+        ),
         _action("ListWorkflowRuns", "list", ("repo",), "list_workflow_runs"),
         _action("EnsureUser", "admin", ("forge_user",), "ensure_user"),
         _action("MintGitToken", "write", ("forge_user",), "mint_git_token"),

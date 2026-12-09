@@ -89,6 +89,10 @@ class ActionSpec:
     owner_only: bool = False
     # Deleting a container of its type (``iam.delete_container``).
     deletes: bool = False
+    # The event types a run of it records: IRIs of ``abi:LogProcess`` classes, each
+    # annotated ``abi:realizesAction`` with this action's class (``action_types.py``,
+    # docs/adr/20261209_activity_permissions_bridge.md).
+    events: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,7 @@ class ActionCatalog:
                     "description": a.description,
                     **({"owner_only": True} if a.owner_only else {}),
                     **({"deletes": True} if a.deletes else {}),
+                    **({"events": list(a.events)} if a.events else {}),
                 }
                 for a in self.actions
             ],
@@ -262,6 +267,7 @@ class ActionCatalog:
                         description=str(a.get("description", "")),
                         owner_only=bool(a.get("owner_only", False)),
                         deletes=bool(a.get("deletes", False)),
+                        events=tuple(a.get("events", ()) or ()),
                     )
                     for a in data.get("actions", ())
                 ),
@@ -281,6 +287,13 @@ class ActionCatalog:
             )
         except (KeyError, TypeError) as exc:
             raise CatalogError(f"Malformed catalog: {exc!r}") from exc
+
+
+def _is_iri(value: str) -> bool:
+    scheme, colon, rest = value.partition(":")
+    return bool(colon and scheme.isalpha() and rest) and not any(
+        c.isspace() or c in '<>"{}|^`\\' for c in value
+    )
 
 
 def _catalog_errors(catalog: ActionCatalog) -> list[str]:
@@ -360,6 +373,14 @@ def _catalog_errors(catalog: ActionCatalog) -> list[str]:
             errors.append(
                 f"action {a.name}: only an action on a container type deletes"
             )
+        for event in a.events:
+            if not _is_iri(event):
+                errors.append(
+                    f"action {a.name}: an event is the IRI of a LogProcess class, "
+                    f"not {event!r}"
+                )
+        if len(set(a.events)) != len(a.events):
+            errors.append(f"action {a.name}: events must be unique")
     if catalog.platform_access and catalog.module:
         errors.append("a module's catalog declares no platform access")
     for row in catalog.platform_access:
@@ -471,6 +492,7 @@ def service_action(
     *subjects: str,
     creates: bool = False,
     description: str = "",
+    events: tuple[str, ...] = (),
 ) -> ActionSpec:
     """An ``ActionSpec`` for a service catalog; ``subjects`` in full."""
     return ActionSpec(
@@ -480,7 +502,15 @@ def service_action(
         creates=creates,
         subjects=subjects,
         description=description,
+        events=events,
     )
+
+
+def event_types(namespace: str, *names: str) -> tuple[str, ...]:
+    """The IRIs of a service's event types (``abi:LogProcess`` classes), for
+    ``ActionSpec.events``: ``namespace`` is the service's event namespace
+    (``http://ontology.naas.ai/abi/keyvalue/``)."""
+    return tuple(f"{namespace}{name}" for name in names)
 
 
 def stream_subjects(transfer_prefix: str) -> tuple[str, ...]:

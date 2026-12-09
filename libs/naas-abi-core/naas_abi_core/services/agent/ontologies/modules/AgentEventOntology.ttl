@@ -12,7 +12,7 @@ agent:AgentEventOntology a owl:Ontology ;
   dc:title "Agent Event Ontology"@en ;
   dc:description "Events emitted by Agent during a conversation: model calls, tool calls and responses, AI messages, routing, and invocation completion. Identity (user/chat/workspace) is attached at publish time from ContextVars set at the request boundary."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
-  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.agent" ;
   abi:ontologyResource "ontologies/modules/AgentEventOntology.ttl" ;
   abi:pythonResource   "ontologies/modules/AgentEventOntology.py" ;
@@ -25,36 +25,57 @@ agent:AgentEventOntology a owl:Ontology ;
 agent:AgentModelCalled a owl:Class ;
     rdfs:label "AgentModelCalled"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent>,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted just before an agent invokes its chat model."@en .
 
 agent:AgentAIMessageEmitted a owl:Class ;
     rdfs:label "AgentAIMessageEmitted"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent>,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted when an agent surfaces an AI message to the user (not a tool call)."@en .
 
 agent:AgentToolCalled a owl:Class ;
     rdfs:label "AgentToolCalled"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent>,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted when the agent decides to invoke a tool (one event per tool call in the message)."@en .
 
 agent:AgentToolResponded a owl:Class ;
     rdfs:label "AgentToolResponded"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent>,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted when a tool returns a response back to the agent."@en .
 
 agent:AgentRouted a owl:Class ;
     rdfs:label "AgentRouted"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent>,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted when an agent routes the conversation to a different (sub)agent."@en .
 
 agent:AgentInvocationCompleted a owl:Class ;
     rdfs:label "AgentInvocationCompleted"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent>,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted once at the end of an Agent.stream_invoke run with the final response length."@en .
 
 agent:AgentUserMessageReceived a owl:Class ;
     rdfs:label "AgentUserMessageReceived"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent>,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted once when an agent receives a user prompt at the entrypoint (stream/invoke/stream_invoke)."@en .
 
 # ---------------------------------------------------------------------------

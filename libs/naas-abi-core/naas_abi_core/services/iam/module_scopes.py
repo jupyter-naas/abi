@@ -30,6 +30,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from naas_abi_core.services.discovery.iam_catalog import AGENT_EVENTS
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ActionSpec,
@@ -80,12 +81,19 @@ def _type(name: str, description: str) -> ResourceType:
     return ResourceType(name, id="path", module_scope=True, description=description)
 
 
-def _action(name: str, level: str, type_name: str, description: str) -> ActionSpec:
+def _action(
+    name: str,
+    level: str,
+    type_name: str,
+    description: str,
+    events: tuple[str, ...] = (),
+) -> ActionSpec:
     return ActionSpec(
         name=name,
         level=level,  # type: ignore[arg-type]
         resource_types=(type_name,),
         description=description,
+        events=events,
     )
 
 
@@ -113,7 +121,11 @@ CATALOG = ActionCatalog(
     ),
     actions=(
         _action(
-            "UseAgent", "write", AGENT, "Chat with the agent, call it through /v1."
+            "UseAgent",
+            "write",
+            AGENT,
+            "Chat with the agent, call it through /v1.",
+            events=AGENT_EVENTS,
         ),
         _action("OpenApp", "read", APP, "Open the app, its links and grants."),
         _action("RunWorkflow", "write", WORKFLOW, "Start the workflow."),

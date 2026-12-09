@@ -422,6 +422,7 @@ def catalog_to_pb(catalog: ActionCatalog) -> pb.ActionCatalog:
                 description=a.description,
                 owner_only=a.owner_only,
                 deletes=a.deletes,
+                events=list(a.events),
             )
             for a in catalog.actions
         ],
@@ -473,6 +474,7 @@ def catalog_from_pb(message: pb.ActionCatalog) -> ActionCatalog:
                 description=a.description,
                 owner_only=a.owner_only,
                 deletes=a.deletes,
+                events=tuple(a.events),
             )
             for a in message.actions
         ),

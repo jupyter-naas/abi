@@ -49,7 +49,8 @@ The engine's authorization model (principals, policies, evaluation, tokens) is c
   grammar are reserved, and `Scope`, `PutScope*` and `DeleteScope*` are gone.
   `ResourceType.id_prefix` (4) is the field once named `container`;
   `ResourceType.container` (9) marks a container type, `platform_companions` (10)
-  and `ActionSpec.deletes` (8) go with it.
+  and `ActionSpec.deletes` (8) go with it. `ActionSpec.events` (9): the event types (IRIs
+  of `LogProcess` classes) a run of the action records.
 - **Errors.** `CallError.code` is the stable code a client matches on, and a denial is
   `PERMISSION_DENIED` (or the service's own not-found where a resource must not be
   revealed). Never put a backend's exception text in `message`.

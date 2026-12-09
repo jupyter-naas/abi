@@ -12,7 +12,7 @@ email:EmailEventOntology a owl:Ontology ;
   dc:title "Email Event Ontology"@en ;
   dc:description "Events emitted by the EmailService when messages are sent or fail to send."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
-  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.email" ;
   abi:ontologyResource "ontologies/modules/EmailEventOntology.ttl" ;
   abi:pythonResource   "ontologies/modules/EmailEventOntology.py" ;
@@ -22,12 +22,14 @@ email:EmailEventOntology a owl:Ontology ;
 email:EmailSent a owl:Class ;
     rdfs:label "EmailSent"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/email/Send> ;
     skos:definition "An event recorded when an email is successfully sent."@en .
 
 # EmailError: published when the underlying adapter raises while sending.
 email:EmailError a owl:Class ;
     rdfs:label "EmailError"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/email/Send> ;
     skos:definition "An event recorded when sending an email raises an exception."@en .
 
 email:to a owl:DatatypeProperty ;

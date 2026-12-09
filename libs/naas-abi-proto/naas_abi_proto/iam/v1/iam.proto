@@ -179,6 +179,9 @@ message ActionSpec {
   bool owner_only = 7;
   // Deleting a container of its type.
   bool deletes = 8;
+  // The event types (LogProcess class IRIs) a run of the action records, the
+  // reverse of abi:realizesAction (docs/adr/20261209_activity_permissions_bridge.md).
+  repeated string events = 9;
 }
 
 // Platform-level resources of a first-party catalog that the roles' platform
