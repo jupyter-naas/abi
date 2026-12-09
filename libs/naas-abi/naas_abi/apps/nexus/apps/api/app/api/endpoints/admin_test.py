@@ -465,10 +465,12 @@ class _FilteringEvents:
         from naas_abi_core.services.event.EventFilter import matches
 
         self.asked = kwargs
+        cls = kwargs.get("event_class")
         kept = [
             e
             for e in self.events
-            if matches(to_event_dict(e), kwargs.get("filter") or {}, event_type=e._class_uri)
+            if (cls is None or type(e) is cls)
+            and matches(to_event_dict(e), kwargs.get("filter") or {}, event_type=e._class_uri)
         ]
         kept.sort(key=lambda e: e._seq, reverse=True)
         return kept[: kwargs.get("limit")]
@@ -643,7 +645,7 @@ class _LiveLog(_FilteringEvents):
         return kept[: kwargs.get("limit")]
 
 
-def _live_frames(monkeypatch, log, query: str) -> list[dict]:
+def _live_frames(monkeypatch, log, query: str, path: str = "/api/admin/events") -> list[dict]:
     import json
 
     from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
@@ -662,7 +664,7 @@ def _live_frames(monkeypatch, log, query: str) -> list[dict]:
     monkeypatch.setattr(admin, "_live_hub", live_hub)
     monkeypatch.setattr(admin, "_event_service", lambda: log)
     client = _client(superadmin=True, auth_service=AsyncMock())
-    with client.stream("GET", f"/api/admin/events/stream?max_seconds=1&{query}") as response:
+    with client.stream("GET", f"{path}/stream?max_seconds=1&{query}") as response:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
         frames = [
@@ -814,3 +816,173 @@ def test_the_live_requests_are_superadmin_only() -> None:
     client = _client(superadmin=False, auth_service=AsyncMock())
 
     assert client.get("/api/admin/requests/stream").status_code == 403
+
+
+# --- Access › Audit (#1875): the event log's routes kept to the administration changes ---
+
+ABI = "http://ontology.naas.ai/abi/"
+POLICY_CHANGE = f"{ABI}iam/PolicyChange"
+OTHER_CHANGE = f"{ABI}AdminChange"
+KEY_VALUE_SET = f"{ABI}keyvalue/KeyValueSet"
+
+
+def _audit_events() -> list:
+    """One IAM change, one change of an earlier release's operation, two other events."""
+    from naas_abi_core.services.iam.ontologies.modules.IAMChangeEventOntology import (
+        AdminChange,
+        PolicyChange,
+    )
+
+    def numbered(seq, event):
+        event._seq = seq
+        return event
+
+    return [
+        _log(1, actor_user_id="usr_a"),
+        numbered(2, PolicyChange(operation="create_policy", phase="succeeded", actor_id="usr_a")),
+        _log(3, actor_user_id="usr_b"),
+        numbered(4, AdminChange(operation="put_set", phase="succeeded", actor_id="usr_b")),
+    ]
+
+
+def test_the_audit_routes_are_superadmin_only() -> None:
+    client = _client(superadmin=False, auth_service=AsyncMock())
+
+    for path in ("types", "summary", "recent", "stream"):
+        assert client.get(f"/api/admin/audit/events/{path}").status_code == 403, path
+
+
+def test_the_audit_reads_only_the_administration_changes_whatever_it_is_asked(monkeypatch) -> None:
+    events = _FilteringEvents(_audit_events())
+    _engine_with(monkeypatch, events)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    def seqs(path: str = "/api/admin/audit/events/recent", **params) -> list[int]:
+        response = client.get(path, params=params)
+        assert response.status_code == 200, response.text
+        return [e["_seq"] for e in response.json()]
+
+    assert seqs() == [2, 4]
+    # Neither a type asked nor a filter excluding the changes reads past them.
+    assert seqs(type=KEY_VALUE_SET) == []
+    assert seqs(type=[KEY_VALUE_SET, POLICY_CHANGE]) == [2]
+    assert seqs(not_type=POLICY_CHANGE) == [4]
+    assert seqs(event_class=f"{ABI}LogProcess") == []
+    assert seqs(event_class=POLICY_CHANGE) == [2]
+    assert seqs(actor="usr_b") == [4]
+    # Activity's own route reads the whole log, as before.
+    assert seqs("/api/admin/events/recent") == [1, 2, 3, 4]
+
+
+def test_the_audit_types_are_the_administration_changes_named_as_access_names_them(
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    monkeypatch.setattr(
+        admin,
+        "_registered_event_types",
+        lambda: {
+            KEY_VALUE_SET: "KeyValueSet",
+            POLICY_CHANGE: "PolicyChange",
+            OTHER_CHANGE: "AdminChange",
+        },
+    )
+    stored = [
+        SimpleNamespace(
+            event_type=f"{ABI}bus/BusGone", count=3, last_seq=7, last_timestamp="2026-12-08"
+        ),
+        SimpleNamespace(event_type=POLICY_CHANGE, count=2, last_seq=9, last_timestamp="2026-12-09"),
+    ]
+    monkeypatch.setattr(admin, "_event_service", lambda: _FakeEvents([], stored))
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    body = client.get("/api/admin/audit/events/types").json()
+
+    assert [(t["uri"], t["label"], t["count"]) for t in body] == [
+        (OTHER_CHANGE, "Other change", 0),
+        (POLICY_CHANGE, "PolicyChange", 2),
+    ]
+    every = client.get("/api/admin/events/types").json()
+    assert {t["uri"] for t in every} == {
+        KEY_VALUE_SET,
+        POLICY_CHANGE,
+        OTHER_CHANGE,
+        f"{ABI}bus/BusGone",
+    }
+
+
+class _StoredLog:
+    """Stored records read as a frame's summary reads them, its filter applied."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.asked: dict = {}
+
+    def query_stored_stream(self, **kwargs):
+        from contextlib import contextmanager
+
+        from naas_abi_core.services.event.EventFilter import matches
+
+        self.asked = kwargs
+        kept = [
+            row
+            for row in self.rows
+            if (kwargs.get("event_type") in (None, row.event_type))
+            and matches({}, kwargs.get("filter") or {}, event_type=row.event_type)
+        ]
+
+        @contextmanager
+        def block():
+            yield iter(kept)
+
+        return block()
+
+
+def test_the_audit_summary_sums_only_the_administration_changes(monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    def row(event_type: str):
+        return SimpleNamespace(
+            event_type=event_type,
+            timestamp="2026-12-08T11:30:00+00:00",
+            payload=json.dumps({"actor_id": "usr_a"}).encode(),
+        )
+
+    log = _StoredLog([row(POLICY_CHANGE), row(KEY_VALUE_SET), row(OTHER_CHANGE)])
+    monkeypatch.setattr(admin, "_event_service", lambda: log)
+
+    async def name(_actors):
+        return None
+
+    monkeypatch.setattr(admin, "_name_actors", name)
+    monkeypatch.setattr(admin, "_name_workspaces", name)
+    client = _client(superadmin=True, auth_service=AsyncMock())
+    frame = {"since": "2026-12-08T11:00:00Z", "until": "2026-12-08T12:00:00Z"}
+
+    def total(path: str = "/api/admin/audit/events/summary", **params) -> int:
+        response = client.get(path, params={**frame, **params})
+        assert response.status_code == 200, response.text
+        return response.json()["total"]
+
+    assert total() == 2
+    assert total(event_class=KEY_VALUE_SET) == 0
+    assert total(event_class=POLICY_CHANGE) == 1
+    assert total("/api/admin/events/summary") == 3
+
+
+def test_the_audit_live_stream_sends_only_the_administration_changes(monkeypatch) -> None:
+    log = _LiveLog(_audit_events(), opened_at=0)
+
+    frames = _live_frames(
+        monkeypatch, log, f"after_seq=0&type={KEY_VALUE_SET}", path="/api/admin/audit/events"
+    )
+    assert [e["_seq"] for f in frames if f["type"] == "events" for e in f["events"]] == []
+
+    frames = _live_frames(monkeypatch, log, "after_seq=0", path="/api/admin/audit/events")
+    assert [e["_seq"] for f in frames if f["type"] == "events" for e in f["events"]] == [2, 4]

@@ -14,6 +14,7 @@ import logging
 import os
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -37,6 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__schemas import (
     User,
 )
+from naas_abi.apps.nexus.apps.api.app.services.event_log.scope import PLATFORM_SCOPE, EventScope
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -254,6 +256,17 @@ def _event_service() -> Any | None:
     return engine.services.events
 
 
+def audit_scope() -> EventScope:
+    """Access › Audit's part of the log (#1875): the administration changes, IAM's and the
+    System app's, and the other changes, as ``GET /iam/audit`` reads them (#1866)."""
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        audit_labels,
+        audit_types,
+    )
+
+    return EventScope("audit", audit_types(), audit_labels())
+
+
 @router.get("/events/types")
 async def admin_events_types(
     _: User = Depends(require_superadmin),
@@ -266,6 +279,18 @@ async def admin_events_types(
     ``last_at`` and ``registered`` are added. The counts are left at zero when the log
     cannot be read.
     """
+    return await _events_types(PLATFORM_SCOPE)
+
+
+@router.get("/audit/events/types")
+async def audit_events_types(
+    _: User = Depends(require_superadmin),
+) -> list[dict[str, Any]]:
+    """``/events/types`` of Access › Audit: the administration change types only."""
+    return await _events_types(audit_scope())
+
+
+async def _events_types(scope: EventScope) -> list[dict[str, Any]]:
     from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import type_rows
 
     registered = _registered_event_types()
@@ -276,7 +301,7 @@ async def admin_events_types(
             stored = await asyncio.to_thread(event_service.event_types)
         except Exception:
             logger.exception("admin events types: stored types unreadable")
-    return type_rows(registered, stored)
+    return scope.type_rows(type_rows(registered, stored))
 
 
 @router.get("/events/summary")
@@ -293,6 +318,23 @@ async def admin_events_summary(
     their names when the identity graph knows them) and the types seen. Read from the stored
     records, at most ``MAX_SUMMARY_EVENTS`` (``truncated`` then says the figures are partial).
     """
+    return await _events_summary(PLATFORM_SCOPE, since, until, event_class)
+
+
+@router.get("/audit/events/summary")
+async def audit_events_summary(
+    since: str | None = Query(None, description="As /events/summary's."),
+    until: str | None = Query(None, description="As /events/summary's."),
+    event_class: str | None = Query(None, description="As /events/summary's."),
+    _: User = Depends(require_superadmin),
+) -> dict[str, Any]:
+    """``/events/summary`` of Access › Audit: the administration changes only."""
+    return await _events_summary(audit_scope(), since, until, event_class)
+
+
+async def _events_summary(
+    scope: EventScope, since: str | None, until: str | None, event_class: str | None
+) -> dict[str, Any]:
     from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
         InvalidFrameError,
         frame_of,
@@ -305,14 +347,17 @@ async def admin_events_summary(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     event_service = _event_service()
-    if event_service is None:
+    if event_service is None or (event_class and not scope.holds(event_class)):
         return summarize([], frame)
+    # The scope's types, when it has its own (``EventScope.narrow``).
+    narrowed = {"filter": scope_filter} if (scope_filter := scope.narrow(None)) else {}
 
     def read() -> dict[str, Any]:
         with event_service.query_stored_stream(
             event_type=event_class or None,
             since_timestamp=frame.since_iso,
             until_timestamp=frame.until_iso,
+            **narrowed,
         ) as rows:
             return summarize(rows, frame)
 
@@ -372,8 +417,47 @@ async def _name_actors(actors: list[dict[str, Any]]) -> None:
             actor["name"] = user.name
 
 
-@router.get("/events/recent")
-async def admin_events_recent(
+FacetValues = dict[str, list[str] | None]
+
+
+def _facet_params(
+    actor: list[str] | None = Query(None, description="Only events of one of these actors."),
+    not_actor: list[str] | None = Query(None, description="No event of these actors."),
+    service: list[str] | None = Query(None, description="Only events of one of these services."),
+    not_service: list[str] | None = Query(None, description="No event of these services."),
+    workspace: list[str] | None = Query(
+        None, description="Only events about or in one of these workspaces."
+    ),
+    not_workspace: list[str] | None = Query(None, description="No event of these workspaces."),
+    type: list[str] | None = Query(None, description="Only events of one of these type IRIs."),
+    not_type: list[str] | None = Query(None, description="No event of these type IRIs."),
+) -> FacetValues:
+    """The Events tab's filters (``actor``, ``service``, ``workspace``, ``type`` and their
+    ``not_``), as ``/events/recent`` and ``/events/stream`` take them."""
+    return {
+        "actor": actor,
+        "not_actor": not_actor,
+        "service": service,
+        "not_service": not_service,
+        "workspace": workspace,
+        "not_workspace": not_workspace,
+        "type": type,
+        "not_type": not_type,
+    }
+
+
+@dataclass(frozen=True)
+class RecentQuery:
+    limit: int
+    event_class: str | None
+    q: str | None
+    before_seq: int | None
+    since: str | None
+    until: str | None
+    facets: FacetValues
+
+
+def _recent_query(
     limit: int = Query(100, ge=1, le=1000),
     event_class: str | None = Query(
         None,
@@ -392,17 +476,15 @@ async def admin_events_recent(
     ),
     since: str | None = Query(None, description="Only events at or after this time (ISO 8601)."),
     until: str | None = Query(None, description="Only events at or before this time (ISO 8601)."),
-    actor: list[str] | None = Query(None, description="Only events of one of these actors."),
-    not_actor: list[str] | None = Query(None, description="No event of these actors."),
-    service: list[str] | None = Query(None, description="Only events of one of these services."),
-    not_service: list[str] | None = Query(None, description="No event of these services."),
-    workspace: list[str] | None = Query(
-        None, description="Only events about or in one of these workspaces."
-    ),
-    not_workspace: list[str] | None = Query(None, description="No event of these workspaces."),
-    type: list[str] | None = Query(None, description="Only events of one of these type IRIs."),
-    not_type: list[str] | None = Query(None, description="No event of these type IRIs."),
+    facets: FacetValues = Depends(_facet_params),
+) -> RecentQuery:
+    return RecentQuery(limit, event_class, q, before_seq, since, until, facets)
+
+
+@router.get("/events/recent")
+async def admin_events_recent(
     _: User = Depends(require_superadmin),
+    query: RecentQuery = Depends(_recent_query),
 ) -> list[dict[str, Any]]:
     """Return the most recent ``limit`` LogProcess events matching the filters.
 
@@ -416,6 +498,20 @@ async def admin_events_recent(
     any of its values, none of its ``not_`` values; together, all of them. Each event
     carries ``_workspace``, the workspace it is about or happened in.
     """
+    return await _events_recent(PLATFORM_SCOPE, query)
+
+
+@router.get("/audit/events/recent")
+async def audit_events_recent(
+    _: User = Depends(require_superadmin),
+    query: RecentQuery = Depends(_recent_query),
+) -> list[dict[str, Any]]:
+    """``/events/recent`` of Access › Audit: the administration changes only, whatever
+    type or filter is asked (``EventScope.narrow``)."""
+    return await _events_recent(audit_scope(), query)
+
+
+async def _events_recent(scope: EventScope, query: RecentQuery) -> list[dict[str, Any]]:
     try:
         from naas_abi import ABIModule
 
@@ -431,7 +527,10 @@ async def admin_events_recent(
 
     # Resolve the requested type URI to its LogProcess subclass. An unknown
     # URI means "no such type" → empty result (not a 500).
+    event_class = query.event_class
     resolved_class = None
+    if event_class and not scope.holds(event_class):
+        return []
     if event_class:
         try:
             from naas_abi_core.services.event.EventService import (
@@ -447,7 +546,7 @@ async def admin_events_recent(
 
     # `seq <= until_seq`, so to page strictly older than `before_seq` we cap at
     # before_seq - 1.
-    until_seq = (before_seq - 1) if before_seq else None
+    until_seq = (query.before_seq - 1) if query.before_seq else None
 
     # The frame's bounds, as the log stores its timestamps (UTC ISO 8601).
     from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
@@ -456,25 +555,15 @@ async def admin_events_recent(
     )
 
     since_timestamp = until_timestamp = None
-    if since or until:
+    if query.since or query.until:
         try:
-            frame = frame_of(since, until)
+            frame = frame_of(query.since, query.until)
         except InvalidFrameError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        since_timestamp = frame.since_iso if since else None
-        until_timestamp = frame.until_iso if until else None
+        since_timestamp = frame.since_iso if query.since else None
+        until_timestamp = frame.until_iso if query.until else None
 
-    json_filter = _facet_filter(
-        event_service,
-        actor=actor,
-        not_actor=not_actor,
-        service=service,
-        not_service=not_service,
-        workspace=workspace,
-        not_workspace=not_workspace,
-        type=type,
-        not_type=not_type,
-    )
+    json_filter = scope.narrow(_facet_filter(event_service, **query.facets))
 
     try:
         # newest_first=True + limit → the last N matching events; reversed below
@@ -485,9 +574,9 @@ async def admin_events_recent(
             since_timestamp=since_timestamp,
             until_timestamp=until_timestamp,
             filter=json_filter,
-            search=q,
+            search=query.q,
             newest_first=True,
-            limit=limit,
+            limit=query.limit,
         )
     except Exception:
         logger.exception("admin events recent: query failed")
@@ -596,20 +685,13 @@ def _sse(body: dict[str, Any]) -> str:
 @router.get("/events/stream")
 async def admin_events_stream(
     request: Request,
+    _: User = Depends(require_superadmin),
     after_seq: int | None = Query(
         None, ge=0, description="The last event the viewer holds: later ones are sent first."
     ),
     q: str | None = Query(None, description="As /events/recent's search."),
-    actor: list[str] | None = Query(None),
-    not_actor: list[str] | None = Query(None),
-    service: list[str] | None = Query(None),
-    not_service: list[str] | None = Query(None),
-    workspace: list[str] | None = Query(None),
-    not_workspace: list[str] | None = Query(None),
-    type: list[str] | None = Query(None),
-    not_type: list[str] | None = Query(None),
+    facets: FacetValues = Depends(_facet_params),
     max_seconds: float = Query(900, gt=0, le=3600),
-    _: User = Depends(require_superadmin),
 ) -> StreamingResponse:
     """The events stored from now on, as server-sent events, filtered as ``/events/recent``.
 
@@ -620,16 +702,30 @@ async def admin_events_stream(
     after ``after_seq``, at most ``LIVE_CATCH_UP``, ``"gap": true`` when there were more),
     and ``{"type": "status", "state": "ended" | "unavailable", "reason": ...}``.
     """
-    facets = {
-        "actor": actor,
-        "not_actor": not_actor,
-        "service": service,
-        "not_service": not_service,
-        "workspace": workspace,
-        "not_workspace": not_workspace,
-        "type": type,
-        "not_type": not_type,
-    }
+    return await _events_stream(PLATFORM_SCOPE, request, after_seq, q, facets, max_seconds)
+
+
+@router.get("/audit/events/stream")
+async def audit_events_stream(
+    request: Request,
+    _: User = Depends(require_superadmin),
+    after_seq: int | None = Query(None, ge=0, description="As /events/stream's."),
+    q: str | None = Query(None, description="As /events/recent's search."),
+    facets: FacetValues = Depends(_facet_params),
+    max_seconds: float = Query(900, gt=0, le=3600),
+) -> StreamingResponse:
+    """``/events/stream`` of Access › Audit: the administration changes only."""
+    return await _events_stream(audit_scope(), request, after_seq, q, facets, max_seconds)
+
+
+async def _events_stream(
+    scope: EventScope,
+    request: Request,
+    after_seq: int | None,
+    q: str | None,
+    facets: FacetValues,
+    max_seconds: float,
+) -> StreamingResponse:
     hub = await _live_hub()
     event_service = _event_service() if hub is not None else None
 
@@ -637,7 +733,9 @@ async def admin_events_stream(
         if hub is None or event_service is None:
             yield _sse({"type": "status", "state": "unavailable", "reason": "No event log"})
             return
-        json_filter = await asyncio.to_thread(lambda: _facet_filter(event_service, **facets))
+        json_filter = scope.narrow(
+            await asyncio.to_thread(lambda: _facet_filter(event_service, **facets))
+        )
         async with hub.subscribe(json_filter, q or "") as viewer:
             yield _sse({"type": "status", "state": "live", "seq": viewer.start_seq})
             if after_seq is not None and after_seq < viewer.start_seq:
