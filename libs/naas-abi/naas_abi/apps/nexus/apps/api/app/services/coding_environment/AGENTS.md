@@ -146,9 +146,10 @@ Decision:
     wired, provisioning and the sandbox check the name the same way: nothing is
     cloned.
   - **A new branch** takes no name under a git ref namespace or a pseudo-ref
-    (`pull/1/head`, `notes/x`, `heads/x`, `ORIG_HEAD`, ...), on every repository:
-    the core service refuses it (`new_branch_name_ok`, 422), so no branch shadows a
-    pull request's ref. A branch `heads/<x>` made before stays, read as
+    (`pull/1/head`, `notes/x`, `heads/x`, `ORIG_HEAD`, ...) and no full commit id
+    as a segment, on every repository: the core service refuses it
+    (`new_branch_name_ok`, 422), so no branch shadows a pull request's ref or the
+    commit a full id names (a branch comes first in git and in Forgejo). A branch `heads/<x>` made before stays, read as
     `refs/heads/heads/<x>` (its full name), not by `heads/<x>`.
   - **A name the forge gives** (a listed branch, a proposal's source and target, a
     run's branch) gets the office check only (`foreign_office_branch`): a branch

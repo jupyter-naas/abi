@@ -247,6 +247,19 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> list[Commit]:
         repo = self._repo(repo_id)
         commits = repo.get("commits", [])
+        # A commit id reads from that commit, on the branch it was made on.
+        start = next(
+            (
+                i
+                for i, entry in enumerate(commits)
+                if isinstance(entry.get("commit"), Commit)
+                and entry["commit"].sha == ref
+            ),
+            None,
+        )
+        if start is not None:
+            ref = commits[start].get("ref")
+            commits = commits[start:]
         out: list[Commit] = []
         for entry in commits:
             if ref and entry.get("ref") not in (None, ref):

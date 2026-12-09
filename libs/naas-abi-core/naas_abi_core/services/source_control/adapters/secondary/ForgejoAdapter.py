@@ -143,6 +143,10 @@ def _is_upsert_race(exc: BaseException) -> bool:
 DEFAULT_GIT_TOKEN_TTL_SECONDS = 8 * 3600
 
 
+# 50 000 branches at 50 a page: far more than a repository holds.
+_MAX_BRANCH_PAGES = 1000
+
+
 class ForgejoAdapter(ISourceControlAdapter):
     """Secondary adapter for Forgejo/Gitea over its REST API (v1).
 
@@ -771,18 +775,23 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        # Every page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default).
+        # Every page, until an empty one: the server caps a page
+        # (MAX_RESPONSE_ITEMS, 50 by default, may be less). A page limit stops
+        # a server that ignores ``page`` (it gives the same page again).
         branches: list[Branch] = []
-        page = 1
-        while True:
+        seen: set[str] = set()
+        for page in range(1, _MAX_BRANCH_PAGES + 1):
             result = self._request(
                 "GET", self._repo(repo_id, f"/branches?limit=50&page={page}")
             )
             items = result if isinstance(result, list) else []
-            branches += [self._to_branch(b) for b in items]
-            if len(items) < 50:
-                return branches
-            page += 1
+            found = [self._to_branch(b) for b in items]
+            new = [b for b in found if b.name not in seen]
+            if not new:
+                break
+            seen.update(b.name for b in new)
+            branches += new
+        return branches
 
     def get_branch(self, *, repo_id: str, name: str) -> Branch:
         # A wildcard route, as for delete: each segment encoded, slashes kept.

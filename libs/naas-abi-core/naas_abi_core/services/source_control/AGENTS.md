@@ -28,8 +28,12 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 `get_branch(repo_id, name)` reads one branch by its exact name
 (`refs/heads/<name>`: never a tag or another ref of that name), or
 BranchNotFoundError: Forgejo `GET /repos/{o}/{r}/branches/{name}`, local git
-`rev-parse refs/heads/<name>`. `list_branches` gives every branch (Forgejo reads
-every page; local git names each by its full name, never `heads/<x>`). The local
+`show-ref --verify refs/heads/<name>` (never `rev-parse`, which falls back to
+`refs/tags/refs/heads/<name>`). On Forgejo a missing repository is also
+BranchNotFoundError there (each 404 under `/branches` is); the other adapters
+give RepoNotFoundError. `list_branches` gives every branch (Forgejo reads pages
+until an empty one or one with no new branch, at most 1000; local git names each
+by its full name, never `heads/<x>`). The local
 git adapter reads a short ref as a branch, then a tag, before any other place git
 looks (`refs/<x>`, `$GIT_DIR/<x>`), for reads and for a new branch's source.
 
@@ -191,7 +195,10 @@ repository (`names.py`), whoever calls (Nexus, a module over NATS, in process):
   first (`new_branch_name_ok`): no first segment that is a ref namespace (`refs`,
   `heads`, `tags`, `remotes`, `pull`, `notes`, `for`, ..., in any case) or a
   pseudo-ref (`HEAD`, `ORIG_HEAD`, `FETCH_HEAD`, `AUTO_MERGE`, ...): a branch
-  `pull/1/head` would be read as the pull request's `refs/pull/1/head`;
+  `pull/1/head` would be read as the pull request's `refs/pull/1/head`; and no
+  segment that is a full commit id (40 or 64 hex digits): git and Forgejo read a
+  branch before a commit of the same name, so it would hide that commit. Short
+  hex segments stay allowed (a date such as `20261209` is one);
 - `get_diff` takes two **commit ids** (7 to 64 hexadecimal digits);
 - a **username** is one segment of letters, digits, `.`, `_` and `-`.
 

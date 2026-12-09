@@ -467,9 +467,11 @@ class LocalGitAdapter(ISourceControlAdapter):
         repo_path = self._repo_path(repo_id)
         if not self._repo_exists(repo_id):
             raise RepoNotFoundError(repo_id)
+        # ``show-ref --verify`` reads that exact ref; ``rev-parse`` would fall
+        # back to ``refs/tags/refs/heads/<name>`` and other short-name places.
         ref = f"refs/heads/{self._ref(name)}"
         try:
-            sha = self._run("rev-parse", "--verify", "--quiet", ref, cwd=repo_path)
+            sha = self._run("show-ref", "--verify", "--hash", ref, cwd=repo_path)
         except SourceControlError as exc:
             raise BranchNotFoundError(name) from exc
         return Branch(name=name, commit_sha=sha)
