@@ -57,6 +57,10 @@ describe('org settings nav', () => {
       'core-services',
       'modules',
       'datasets',
+      'files',
+      'models',
+      'ontologies',
+      'search',
       'vectors',
     ]);
     expect(slugs('admin')).not.toContain('secrets');
@@ -68,6 +72,10 @@ describe('org settings nav › Features (#1912)', () => {
     const features = orgSettingsNavForRole('admin', { access: BOTH }).filter((item) => item.group === 'Features');
     expect(features.map((item) => [item.slug, item.label])).toEqual([
       ['datasets', 'Datasets'],
+      ['files', 'Files'],
+      ['models', 'Models'],
+      ['ontologies', 'Ontologies'],
+      ['search', 'Search'],
       ['vectors', 'Vectors'],
     ]);
     expect(slugs('member', null)).not.toContain('datasets');
@@ -76,7 +84,12 @@ describe('org settings nav › Features (#1912)', () => {
   it("links a feature's row of Access › Features to its page, for the features that have one", () => {
     expect(orgFeaturePage('org-1', 'datasets')).toBe('/organizations/org-1/settings/datasets');
     expect(orgFeaturePage('org 1', 'vectors')).toBe('/organizations/org%201/settings/vectors');
-    expect(orgFeaturePage('org-1', 'chat')).toBeNull();
+    // Chat's page is Models, the ontology's Ontologies, as a workspace's (#1913).
+    expect(orgFeaturePage('org-1', 'chat')).toBe('/organizations/org-1/settings/models');
+    expect(orgFeaturePage('org-1', 'ontology')).toBe('/organizations/org-1/settings/ontologies');
+    expect(orgFeaturePage('org-1', 'search')).toBe('/organizations/org-1/settings/search');
+    expect(orgFeaturePage('org-1', 'files')).toBe('/organizations/org-1/settings/files');
+    expect(orgFeaturePage('org-1', 'graph')).toBeNull();
   });
 });
 
@@ -127,6 +140,10 @@ describe('org settings nav › Analytics', () => {
       'core-services',
       'modules',
       'datasets',
+      'files',
+      'models',
+      'ontologies',
+      'search',
       'vectors',
     ]);
   });

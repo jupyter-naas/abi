@@ -355,6 +355,11 @@ export function WorkspaceOfferEditor({
 
   const modelsSection = (part: ModelsPart) => {
     const choices = [...new Set([...part.available, ...(part.every ? [] : part.offered)])].sort();
+    // What a policy above closes (an organization's offer, the platform's limit, #1913): shown
+    // closed, never picked; one used here is still taken back.
+    const closedBy = (model: string) => part.closed?.[model] ?? null;
+    const pickable = { ...part, available: part.available.filter((model) => !closedBy(model)) };
+    const everyClosed = part.every_closed_by ?? null;
     return (
       <div className="access-offer-section" data-offer-section="models">
         <h4 className="access-offer-heading">Models</h4>
@@ -367,28 +372,36 @@ export function WorkspaceOfferEditor({
             <OfferSwitch
               label="Every model"
               on={part.every}
-              disabled={!editable || saving || (part.every && choices.length === 0)}
+              disabled={
+                !editable ||
+                saving ||
+                (part.every && pickable.available.length === 0) ||
+                (!part.every && everyClosed !== null)
+              }
               onChange={(on) =>
-                changeModels(part, { every: on }, on ? 'Every model is used here.' : 'Limited to some models.')
+                changeModels(pickable, { every: on }, on ? 'Every model is used here.' : 'Limited to some models.')
               }
             />
             <span className="access-offer-name">Every model</span>
+            {everyClosed && <span className="access-offer-note">{`${everyClosed} names some models only`}</span>}
           </li>
           {!part.every &&
             choices.map((model) => {
               const on = part.offered.includes(model);
               const last = on && part.offered.length === 1;
+              const closed = closedBy(model);
               return (
                 <li key={model} className="access-offer-row" data-offer-model={model}>
                   <OfferSwitch
                     label={`Use ${model}`}
                     on={on}
-                    disabled={!editable || saving || last}
+                    disabled={!editable || saving || last || (!on && closed !== null)}
                     onChange={(next) =>
                       changeModels(part, { model, on: next }, `${model} ${next ? 'added to' : 'removed from'} the models.`)
                     }
                   />
                   <span className="access-offer-name">{model}</span>
+                  {closed && <span className="access-offer-note">{`Not offered by ${closed}: open it there first`}</span>}
                   {last && <span className="access-offer-note">The last model: use every model instead</span>}
                 </li>
               );

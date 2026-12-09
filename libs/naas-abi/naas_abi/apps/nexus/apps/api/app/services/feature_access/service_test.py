@@ -474,6 +474,10 @@ async def test_the_models_a_workspace_uses_are_its_offers(nexus, acme, service, 
         "default": "qwen-3.8",
         "every": False,
         "available": [],
+        # Its organization's offer and the platform's limit name every model (#1913).
+        "ceiling": None,
+        "every_closed_by": None,
+        "closed": {},
     }
     assert audit.phases("workspace-offer.models") == ["requested", "succeeded"]
     assert _uses_model(nexus, "dave", "qwen-3.8")

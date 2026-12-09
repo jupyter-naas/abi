@@ -75,8 +75,13 @@ describe('Platform › Access › Features, the platform picked', () => {
     expect(save).toHaveBeenCalledWith('new-organizations', [{ feature: 'chat', choice: 'nobody', principals: [] }]);
   });
 
-  it("links Datasets and Vectors to their page under Features for new organizations, not for the platform (#1911)", async () => {
-    const rows = [row('chat', 'Chat', 'everyone'), row('datasets', 'Datasets', 'everyone'), row('vectors', 'Vectors', 'nobody')];
+  it("links a feature to its page under Features for new organizations, not for the platform (#1911, #1913)", async () => {
+    const rows = [
+      row('chat', 'Chat', 'everyone'),
+      row('datasets', 'Datasets', 'everyone'),
+      row('vectors', 'Vectors', 'nobody'),
+      row('graph', 'Graph', 'everyone'),
+    ];
     const configure = (key: string) =>
       mounted!.host.querySelector(`[data-feature="${key}"] [data-action="configure"]`)?.getAttribute('href') ?? null;
     const api = { read: vi.fn(async () => state(rows)), save: vi.fn() } as unknown as FeatureAccessApi;
@@ -85,7 +90,9 @@ describe('Platform › Access › Features, the platform picked', () => {
     await mounted.flush();
     expect(configure('datasets')).toBe('/settings/features/datasets?org=new-organizations');
     expect(configure('vectors')).toBe('/settings/features/vectors?org=new-organizations');
-    expect(configure('chat')).toBeNull();
+    // Chat's page is Models (#1913); a feature with no page links nowhere.
+    expect(configure('chat')).toBe('/settings/features/models?org=new-organizations');
+    expect(configure('graph')).toBeNull();
     await mounted.unmount();
 
     // The platform's own offer ("Platform access") names no namespace or collection.

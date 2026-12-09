@@ -43,6 +43,7 @@ from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import ontology_matches_seed
+from naas_abi.apps.nexus.apps.api.app.services.feature_access import bounds as above_bounds
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.port import (
     CHOICES,
     FeatureChange,
@@ -56,6 +57,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     given_graphs,
     given_maps,
     given_vectors,
+    ontologies_offer,
     platform_offer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
@@ -155,6 +157,13 @@ def is_container(target: str) -> bool:
     """Whether a page's target names a container (an organization's, or its limit) rather
     than a workspace by its id."""
     return target.startswith("abi:") or is_limit(target)
+
+
+def is_org_level(target: str) -> bool:
+    """Whether a page edits an organization's offer (its own, or the platform's limit on it)
+    or the one a new organization copies, rather than a workspace's: what its workspaces may
+    offer. An ontology file is offered there whole (``EVERY_FILE``) or by name (#1913)."""
+    return is_container(target) or target == DEFAULT_ORGANIZATION
 
 
 def _with(record: Any, **changes: Any) -> Any:
@@ -338,10 +347,17 @@ def _with_ceilings(
     ]
 
 
-def models_json(offer: Offer, available: list[str] | None = None) -> dict[str, Any]:
+def models_json(
+    offer: Offer,
+    available: list[str] | None = None,
+    bounds: Sequence[above_bounds.Bound] = (),
+) -> dict[str, Any]:
     """The Models section as the offer editor shows it: the models W uses (``*``: every
     one), its default model, whether it uses every model, and the chat models the
-    caller may list (``available``: what the editor offers to pick)."""
+    caller may list (``available``: what the editor offers to pick). What the policies
+    above leave open (``bounds``, #1913): ``ceiling``, the models they let be named (None:
+    every one); ``every_closed_by``, the nearest naming some only (no ``*`` below it);
+    ``closed``, each model listed that one closes, by its name."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
         EVERY_MODEL,
         models_of,
@@ -349,12 +365,25 @@ def models_json(offer: Offer, available: list[str] | None = None) -> dict[str, A
 
     models = models_of(offer)
     offered = sorted(models.offered) if models.offered is not None else [EVERY_MODEL]
+    listed = sorted({*(available or []), *(models.offered or ())})
+    closed = {m: by for m in listed if (by := above_bounds.model_closed_by(bounds, m))}
     return {
         "offered": offered,
         "default": models.default,
         "every": not models.restricted,
         "available": list(available or []),
+        "ceiling": above_bounds.models_ceiling(bounds),
+        "every_closed_by": above_bounds.every_model_closed_by(bounds),
+        "closed": closed,
     }
+
+
+def sources_closed(bounds: Sequence[above_bounds.Bound]) -> dict[str, str]:
+    """Each search source the policies above close (``bounds``), by the nearest closing it:
+    no policy below offers it (#1913)."""
+    from naas_abi.apps.nexus.apps.api.app.services.search.sources import ALL_SOURCES
+
+    return {s: by for s in ALL_SOURCES if (by := above_bounds.source_closed_by(bounds, s))}
 
 
 def listed_chat_models() -> list[str]:
@@ -625,28 +654,36 @@ def ontology_rows(
     *,
     access: Policy | None,
     widen: bool,
+    bounds: Sequence[above_bounds.Bound] = (),
+    every: bool = False,
 ) -> list[dict[str, Any]]:
     """The Ontologies rows of the offer, by label: each file of the deployment, whether
-    the offer names it (by any of its refs), whether the caller may assign it, and why
-    they may not change it. A file the offer names stays removable; one it does not is
-    given only by whoever may assign it. A ref no file answers to is a row of its own
-    (``available`` false), to remove."""
+    the offer names it (by any of its refs; ``every``: an organization's offer allowing
+    every file), whether the caller may assign it, and why they may not change it. A file
+    the offer names stays removable; one it does not is given only by whoever may assign
+    it, never one a policy above closes (``bounds``: ``closed_above``, #1913). A ref no
+    file answers to is a row of its own (``available`` false), to remove."""
     refs = set(refs)
     named: set[str] = set()
     rows: list[dict[str, Any]] = []
 
-    def reason(editable: bool) -> str | None:
+    def reason(editable: bool, closed_by: str | None) -> str | None:
         if access is None:
             return "This workspace has no access policy yet."
         if not widen:
             return f"IAM does not let you change {access.name}."
+        if closed_by is not None:
+            return f"Not offered by {closed_by}: open it there first."
         return None if editable else f"Not yours to assign: {ASSIGNS_ONTOLOGY}."
 
     for entry in entries:
         hits = _refs_naming(entry, entry["id"], refs)
         named |= hits
-        on, may_give = bool(hits), entry["id"] in assignable
-        editable = access is not None and widen and (on or may_give)
+        on, may_give = every or bool(hits), entry["id"] in assignable
+        closed_by = above_bounds.ontology_closed_by(
+            bounds, lambda above, e=entry: bool(_refs_naming(e, e["id"], above))
+        )
+        editable = access is not None and widen and (on or (may_give and closed_by is None))
         rows.append(
             {
                 "id": entry["id"],
@@ -655,12 +692,16 @@ def ontology_rows(
                 "offered": on,
                 "available": True,
                 "assignable": may_give,
+                "closed_above": closed_by is not None,
                 "editable": editable,
-                "reason": reason(editable),
+                "reason": reason(editable, closed_by),
             }
         )
     for ref in sorted(refs - named):
         editable = access is not None and widen
+        closed_by = above_bounds.ontology_closed_by(
+            bounds, lambda above, r=ref: bool(_refs_naming(None, r, above))
+        )
         rows.append(
             {
                 "id": ref,
@@ -669,8 +710,9 @@ def ontology_rows(
                 "offered": True,
                 "available": False,
                 "assignable": False,
+                "closed_above": closed_by is not None,
                 "editable": editable,
-                "reason": reason(editable),
+                "reason": reason(editable, closed_by),
             }
         )
     return sorted(rows, key=lambda row: (str(row["label"]).lower(), row["id"]))
@@ -1149,16 +1191,37 @@ class FeatureAccessService:
     ) -> None:
         """Rewrite the sections of "<W> access" as the caller, audited first: read
         again here, so a change made meanwhile is kept (and the revision checked)."""
-        if not access_id:
+        await self._set_document(
+            user,
+            access_id,
+            operation,
+            resource_id,
+            lambda document: with_offer(document, change(offer_of(document))),
+            detail=detail,
+        )
+
+    async def _set_document(
+        self,
+        user: Any,
+        policy_id: str | None,
+        operation: str,
+        resource_id: str,
+        change: Callable[[Any], Any],
+        *,
+        detail: str = "",
+    ) -> None:
+        """Rewrite the document of ``policy_id`` (``change(document) -> document``) as the
+        caller, audited first: read again here, so a change made meanwhile is kept (and
+        the revision checked)."""
+        if not policy_id:
             raise IAMNotFoundError("This workspace has no access policy yet")
 
         def write(session: IIAMService) -> None:
-            policy = session.get_policy(access_id)
-            wanted = change(offer_of(policy.document))
+            policy = session.get_policy(policy_id)
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=with_offer(policy.document, wanted),
+                document=change(policy.document),
             )
 
         await self._change(user, operation, resource_id, write, detail=detail)
@@ -1187,6 +1250,11 @@ class FeatureAccessService:
                     "iam:UpdatePolicy", policy_resource(target.id, _owner(target, container))
                 ).allowed
             )
+            above = self._above(access_id, target)
+            # What the policies above leave open of the models, sources and ontology files
+            # (#1913): what they close shows closed, by the nearest that closes it.
+            bounds = above_bounds.bounds_of(above)
+            available = listed_chat_models()
             return {
                 "workspace_id": workspace_id,
                 "scope": container,
@@ -1204,9 +1272,9 @@ class FeatureAccessService:
                 "offered": _offer_json(offer),
                 # What the policies above allow of the modules (None: nothing bounds it):
                 # a workspace's settings show and offer that alone (issue #1690).
-                "ceiling": _ceiling_json(
-                    ceiling_of([p.document for p in self._above(access_id, target)])
-                ),
+                "ceiling": _ceiling_json(ceiling_of([p.document for p in above])),
+                # Each search source the policies above close, by the nearest closing it.
+                "search_sources_closed": sources_closed(bounds),
                 "files": file_rows(
                     offer,
                     organization=org_of(container),
@@ -1218,10 +1286,21 @@ class FeatureAccessService:
                 "my_files": my_files_json(),
                 # Settings › Graphs edits it: shown here, not changed.
                 "graphs": given_graphs.summary(offer),
-                "models": models_json(offer, listed_chat_models()),
+                "models": models_json(offer, available, bounds),
                 # Settings › Maps › Access edits it: shown here, not changed.
                 "maps": given_maps.summary(offer),
-                "ontologies": self._ontologies_json(offer, listing, target, widen),
+                "ontologies": self._ontologies_json(
+                    offer,
+                    listing,
+                    target,
+                    widen,
+                    bounds=bounds,
+                    every=(
+                        target is not None
+                        and is_org_level(workspace_id)
+                        and ontologies_offer.has_every_file(target.document)
+                    ),
+                ),
             }
 
         return await run_in_threadpool(snapshot)
@@ -1710,17 +1789,20 @@ class FeatureAccessService:
         """The deployment's ontology files and those the caller may assign; None where
         it lists none, the failure's words where the listing failed (the rest of the
         offer is still read)."""
-        if (
-            self._ontology_catalog is None
-            or is_container(workspace_id)
-            or workspace_id == DEFAULT_ORGANIZATION
-        ):
+        if self._ontology_catalog is None:
             return None
         try:
-            return await self._ontology_catalog(user, workspace_id)
+            listing = await self._ontology_catalog(user, workspace_id)
         except Exception:  # noqa: BLE001 - said in the section, the offer still read
             _log.warning(f"Ontology files of {workspace_id} not listed", exc_info=True)
             return "The ontology files could not be listed."
+        if listing is not None and is_org_level(workspace_id):
+            # An organization's offer (or the platform's): no file is assigned there
+            # (``AssignOntology`` is a workspace's); IAM decides the write, within the
+            # policies above and what the caller holds (#1913).
+            entries, _assignable = listing
+            return entries, {entry["id"] for entry in entries}
+        return listing
 
     @staticmethod
     def _ontologies_json(
@@ -1728,15 +1810,32 @@ class FeatureAccessService:
         listing: OntologyListing | str | None,
         access: Policy | None,
         widen: bool,
+        *,
+        bounds: Sequence[above_bounds.Bound] = (),
+        every: bool = False,
     ) -> dict[str, Any] | None:
-        """The Ontologies part: the offer's refs, and a row per file (``ontology_rows``)."""
+        """The Ontologies part: the offer's refs, whether it allows every file (an
+        organization's), and a row per file (``ontology_rows``)."""
         if listing is None:
             return None
         if isinstance(listing, str):
-            return {"offered": sorted(offer.ontologies), "rows": [], "error": listing}
+            return {
+                "offered": sorted(offer.ontologies),
+                "every": every,
+                "rows": [],
+                "error": listing,
+            }
         entries, assignable = listing
-        rows = ontology_rows(offer.ontologies, entries, assignable, access=access, widen=widen)
-        return {"offered": sorted(offer.ontologies), "rows": rows, "error": None}
+        rows = ontology_rows(
+            offer.ontologies,
+            entries,
+            assignable,
+            access=access,
+            widen=widen,
+            bounds=bounds,
+            every=every,
+        )
+        return {"offered": sorted(offer.ontologies), "every": every, "rows": rows, "error": None}
 
     async def save_ontologies(
         self, user: Any, workspace_id: str, changes: Mapping[str, bool]
@@ -1749,6 +1848,8 @@ class FeatureAccessService:
         own rules apply to the write. Answers the offer after."""
         if not changes:
             raise ValueError("Name an ontology to change")
+        if is_org_level(workspace_id):
+            return await self._save_org_ontologies(user, workspace_id, changes)
         _container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
         listing = (
@@ -1786,6 +1887,73 @@ class FeatureAccessService:
             )
         if wanted != refs:
             await self.set_ontologies(user, workspace_id, sorted(wanted))
+        return await self.read_offer(user, workspace_id)
+
+    async def _save_org_ontologies(
+        self, user: Any, workspace_id: str, changes: Mapping[str, bool]
+    ) -> dict[str, Any]:
+        """``save_ontologies`` on an organization's offer, the platform's limit on it or the
+        one a new organization copies (#1913): the files its workspaces may offer, every one
+        (``EVERY_FILE``, the ones added later too) or those named (``OfferOntologies``).
+        Taking one back from every file names the others; giving back the last one is every
+        file again. As the caller: IAM refuses a file the policies above close (422) or one
+        the caller does not hold (403)."""
+        container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+        listing = await self._ontology_listing(user, workspace_id)
+        if listing is None:
+            raise ValueError("This deployment lists no ontology file")
+        if isinstance(listing, str):
+            raise ValueError(listing)
+        entries, _assignable = listing
+        by_id = {entry["id"]: entry for entry in entries}
+        unknown = sorted(ref for ref, on in changes.items() if on and ref not in by_id)
+        if unknown:
+            raise ValueError(
+                f"{', '.join(unknown)} is not an ontology file of this deployment: "
+                "select one from the catalog."
+            )
+        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+        if policy is None:
+            raise IAMNotFoundError("This organization has no access policy yet")
+        # Who may not change the policy changes nothing, nor reads it here (a save that
+        # changes nothing still answers the offer).
+        session = self._gateway.bind(user)
+        if not session.authorize(
+            "iam:UpdatePolicy", policy_resource(policy.id, _owner(policy, container))
+        ).allowed:
+            raise PermissionDeniedError(message=f"IAM does not let you change {policy.name}.")
+        every = ontologies_offer.has_every_file(policy.document)
+        refs = set(offer_of(policy.document).ontologies)
+        named = {e["id"] for e in entries if every or _refs_naming(e, e["id"], refs)}
+        # A ref no file answers to stays until taken back.
+        stale = {r for r in refs if not any(_refs_naming(e, e["id"], {r}) for e in entries)}
+        for ref, on in changes.items():
+            if on:
+                named.add(ref)
+            else:
+                named.discard(ref)
+                stale.discard(ref)
+        wanted_every = bool(entries) and named >= set(by_id) and not stale
+        wanted = frozenset() if wanted_every else frozenset(named | stale)
+        if wanted_every != every or wanted != refs:
+
+            def change(document: Any) -> Any:
+                rest = ontologies_offer.with_every_file(document, wanted_every)
+                return with_offer(rest, replace(offer_of(rest), ontologies=wanted))
+
+            await self._set_document(
+                user,
+                access_id,
+                "workspace-offer.ontologies",
+                workspace_id,
+                change,
+                detail="every" if wanted_every else f"{len(wanted)} named",
+            )
+            _log.info(
+                f"Ontologies of {workspace_id}: "
+                f"{'every file' if wanted_every else f'{len(wanted)} named'}"
+            )
         return await self.read_offer(user, workspace_id)
 
     async def set_graphs(

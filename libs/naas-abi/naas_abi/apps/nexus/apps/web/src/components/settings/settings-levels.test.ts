@@ -76,6 +76,10 @@ describe('the levels of Settings', () => {
     expect(organization?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features']);
     expect(organization?.groups[2].links.map((link) => [link.label, link.href])).toEqual([
       ['Datasets', '/organizations/acme/settings/datasets'],
+      ['Files', '/organizations/acme/settings/files'],
+      ['Models', '/organizations/acme/settings/models'],
+      ['Ontologies', '/organizations/acme/settings/ontologies'],
+      ['Search', '/organizations/acme/settings/search'],
       ['Vectors', '/organizations/acme/settings/vectors'],
     ]);
     expect(organization?.groups[1].links.map((link) => [link.label, link.href])).toEqual([
@@ -93,7 +97,7 @@ describe('the levels of Settings', () => {
     const platform = settingsLevels(all).find((level) => level.id === 'platform');
     expect(platform?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features', 'System', 'Activity', 'Resources', 'Data']);
     expect(platform?.groups[1].links.map((link) => link.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
-    expect(platform?.groups[2].links.map((link) => link.label)).toEqual(['Datasets', 'Vectors']);
+    expect(platform?.groups[2].links.map((link) => link.label)).toEqual(['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors']);
     expect(platform?.groups[3].links.map((link) => link.label)).toEqual(expect.arrayContaining(['Layers', 'Diagrams']));
     const usersOnly = settingsLevels({ ...member, platform: visiblePlatformSettingsGroups({ 'nexus:ListUsers': true }) });
     expect(usersOnly[0].groups).toMatchObject([{ label: null, links: [{ label: 'Users' }] }]);

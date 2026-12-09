@@ -15,6 +15,10 @@ import {
   Package,
   DatabaseZap,
   VectorSquare,
+  Cpu,
+  Files,
+  BrainCircuit,
+  Search,
 } from 'lucide-react';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
@@ -55,7 +59,12 @@ export const orgSettingsNav: OrgSettingsNavItem[] = [
   { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
   // "<O> offer"'s detail, as a workspace's Features group (#1912): read and edited by its owners
   // and admins (the API also lets the platform's). Icons of their own: the stores' are taken.
+  // A to Z, as a workspace's (#1913: Files, Models, Ontologies, Search), with its icons.
   { slug: 'datasets', label: 'Datasets', icon: DatabaseZap, adminOnly: true, group: 'Features' },
+  { slug: 'files', label: 'Files', icon: Files, adminOnly: true, group: 'Features' },
+  { slug: 'models', label: 'Models', icon: Cpu, adminOnly: true, group: 'Features' },
+  { slug: 'ontologies', label: 'Ontologies', icon: BrainCircuit, adminOnly: true, group: 'Features' },
+  { slug: 'search', label: 'Search', icon: Search, adminOnly: true, group: 'Features' },
   { slug: 'vectors', label: 'Vectors', icon: VectorSquare, adminOnly: true, group: 'Features' },
   { slug: 'domains', label: 'Domains', icon: Globe, adminOnly: true, hidden: true },
   { slug: 'servers', label: 'Servers', icon: Server, adminOnly: true, hidden: true },
@@ -159,8 +168,16 @@ export function orgSettingsSectionPath(orgId: string, slug: string): string {
   return `/organizations/${orgId}/settings/${slug}`;
 }
 
-/** The features with a page in the organization's Features group, by key. */
-const ORG_FEATURE_PAGES: Readonly<Record<string, string>> = { datasets: 'datasets', vectors: 'vectors' };
+/** The features with a page in the organization's Features group, by key (`chat`'s is Models,
+ *  `ontology`'s Ontologies, as a workspace's `FEATURE_PAGES`). */
+const ORG_FEATURE_PAGES: Readonly<Record<string, string>> = {
+  datasets: 'datasets',
+  files: 'files',
+  chat: 'models',
+  ontology: 'ontologies',
+  search: 'search',
+  vectors: 'vectors',
+};
 
 /** The page a row of the organization's Access › Features links to; null for a feature with none. */
 export function orgFeaturePage(orgId: string, key: string): string | null {

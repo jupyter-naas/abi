@@ -14,6 +14,7 @@ export function WorkspaceOfferPart({
   description,
   onChanged,
   policyId = null,
+  title,
 }: {
   workspaceId: string;
   parts: readonly OfferPart[];
@@ -23,9 +24,15 @@ export function WorkspaceOfferPart({
   onChanged?: () => void;
   /** The policy picked in the Settings column (`?policy=`); "<W> access" when null. */
   policyId?: string | null;
+  /** The section's title; what the workspace offers (or the policy picked grants) by default. An
+   *  organization's offer, or the platform's, says its own (#1913). */
+  title?: string;
 }) {
   return (
-    <Card title={policyId ? 'Granted by the policy picked' : 'Offered in this workspace'} description={description}>
+    <Card
+      title={title ?? (policyId ? 'Granted by the policy picked' : 'Offered in this workspace')}
+      description={description}
+    >
       <div data-offer-part={parts.join(' ')}>
         <WorkspaceOfferEditor
           workspaceId={workspaceId}
