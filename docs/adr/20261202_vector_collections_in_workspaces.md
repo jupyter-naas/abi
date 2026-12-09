@@ -77,3 +77,8 @@ one. So a workspace has collections of its own besides those it is offered.
 - Listing reads each shown collection's info (dimension, distance, size): one kernel call per collection.
 - Platform Settings reads each collection's placement once per call (one IAM read) and the workspaces' names once
   per listing (one database read); without the database the Placement falls back to the workspace's id.
+
+## Amendment (2026-12-09, #1926)
+
+`vectors` is no longer a Viewer's by default: the Member level uses it, the Viewer level does not
+(`levels.VIEWER_FEATURES` is apps only). Decision 1 reads "used by the Member level".
