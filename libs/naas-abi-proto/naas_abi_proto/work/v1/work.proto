@@ -198,6 +198,15 @@ message TaskRun {
   google.protobuf.Timestamp asked_at = 10;  // its last start or resume: its current stay began then
 }
 
+// What a board card shows of a task beyond the task itself: read with the board only.
+message TaskState {
+  int64 task_id = 1;
+  optional string held = 2;  // why the work service no longer starts its agents by itself; unset: not held
+  repeated int64 after = 3;  // the tasks it comes after that have not landed, sorted
+  optional string after_hold = 4;  // what they hold back now: "starts" (its build) or "lands" (its landing)
+  repeated TaskRun runs = 5;  // the newest run of each agent of the column it is in, newest first
+}
+
 message TaskDetail {
   Task task = 1;
   repeated TaskNote notes = 2;
@@ -289,11 +298,13 @@ message BoardRequest {
   optional int64 project_id = 3;
   optional string stage = 4;
   bool archived = 5;
+  repeated int64 task_ids = 6;  // only these tasks (at most 100), read with their families: not the whole projects
 }
 
 message BoardResponse {
   abi.common.v1.CallError error = 1;
   repeated Task tasks = 2;
+  repeated TaskState states = 3;  // one per task, in the same order
   optional ConflictDetail conflict_detail = 15;
 }
 
@@ -415,6 +426,19 @@ message UnlinkTasksResponse {
   optional ConflictDetail conflict_detail = 15;
 }
 
+// Removes a file from the task; the answer is the file removed.
+message RemoveFileRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+  int64 file_id = 3;
+}
+
+message RemoveFileResponse {
+  abi.common.v1.CallError error = 1;
+  TaskFile file = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
 // Moves the task over the edge of its column that waits for you: to stage, or
 // the only one.
 message ApproveStageRequest {
@@ -506,6 +530,9 @@ message UpdateWorkflowResponse {
   abi.common.v1.CallError error = 1;
   BoardWorkflow workflow = 2;
   optional ConflictDetail conflict_detail = 15;
+  // With INVALID_ARGUMENT: the part of the workflow the refusal names
+  // (column:<id>, agent:<id>, edge:<from>:<to>, workflow); unset: none.
+  optional string invalid_element = 16;
 }
 
 message DeleteWorkflowRequest {

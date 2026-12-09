@@ -65,12 +65,12 @@ Each domain is hexagonal:
 
 **The service layer.** `WorkPorts.Work` is the one interface of the service: projects (list, get, create, update,
 delete), the board (read it by workspace, project and stage; a task with its notes, files, links, history and runs;
-create, update, move, archive, unarchive, delete, add a note, add a file, read a file, link, unlink, approve a stage),
-runs (start, stop) and workflows (list, get, create, update, delete, set the default). `WorkPorts.WorkSchedules` has
-the schedules' operations (list by workspace or project, get, create, update with a move, pause, resume, delete, run
-now, hand over, add, remove and read a file, preview): a port of its own until the NATS client binds them too. Both are
-sync and their models hold plain values, so the NATS adapter, the routes and an SDK client can carry them.
-`WorkService` binds both.
+create, update, move, archive, unarchive, delete, add a note, add, read and remove a file (`AddFile` removes one), link,
+unlink, approve a stage), runs (start, stop) and workflows (list, get, create, update, delete, set the default).
+`WorkPorts.WorkSchedules` has the schedules' operations (list by workspace or project, get, create, update with a move,
+pause, resume, delete, run now, hand over, add, remove and read a file, preview): a port of its own until the NATS
+client binds them too. Both are sync and their models hold plain values, so the NATS adapter, the routes and an SDK
+client can carry them. `WorkService` binds both.
 
 - **IAM.** Each operation checks the caller's `work:<Action>` with the call's `CallContext`, before it reads or
   writes, on the stored resource: a project is the IAM container `.../nexus:workspace/W/work:project/P` of the
@@ -256,7 +256,41 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   counts as busy: the agent gets its `stop_wait` before the stop. A helper that is asked to wind down and whose state
   cannot be read is not taken to have its note: its wait goes on.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
-  each agent provider (`claude: claude-code`); a provider it does not name is a profile id itself.
+  each agent provider; a provider it does not name is a profile id itself. The configuration always maps `claude` to
+  `claude-code`, Claude Code's built-in profile, unless it names `claude` itself (`DEFAULT_PROFILES`,
+  `workflows/domain/standard.py`): Standard is seeded on a profile that is there, and a recipe saved before recipes
+  named profiles (`claude`) runs on it. It is the one map from providers to profiles: the runs start sessions with
+  it, and the recipes are checked with it (`ProfileNames`, `workflows/domain/recipes.py`). The workflow editor reads
+  it as `providers` (`GET .../workflow-options`) to show such a recipe on its profile.
+- **Profiles in the runs.** The runs domain reads a recipe's `provider` with the same map (`RunService(profiles=)`,
+  `StageRecipes(profiles=)`, given by `compose` from `RecipeBinding.names`): the agent provider of a profile is the one
+  the map sends to it (`provider_of` in `runs/domain/providers.py`: `claude-code` is Claude's). So a session on
+  `claude-code` resumes as Claude's do (`resume_blocker`), and Claude's efforts are checked on it (`validate_preset`).
+  Two presets start the same agent when their profiles, models and efforts are the same (`same_agent`): a session
+  started on `claude` resumes after its workflow is saved again on `claude-code`. A task's choice, or a project's own
+  recipe, that starts the agent it runs already (its recipe, the task's current choice) is accepted as it is: the
+  workflows domain checked that profile. A profile that the map does not give has no known provider: its sessions
+  are not resumed by the work service (a new one starts), and a new choice of it is refused.
+- **Recipes on agent profiles.** A workflow agent's `Recipe.provider` names an `agent_session` profile (by id, or by
+  an agent provider that the map names). `WorkService` binds `workflows.RecipeCheck` with `RecipeBinding`
+  (`host/composition.py`): `ProfileRecipeCheck` over `AgentSessionProfiles`, the profiles of the workspace as the
+  caller reads them on the engine's `agent_session` service (in a worker thread, inside the workspace's IAM
+  container). A save refuses (`InvalidWorkflow`, with the agent as its `element`): a profile that is not there; a
+  profile the caller may not use (`agent_session:UseProfile`) when the recipe chooses it newly; a newly chosen model
+  that is not the profile's own (a profile runs one model) or that the workspace does not offer (the message names
+  the model and says to ask the workspace's administrators); a newly chosen effort the profile's program does not
+  take (the efforts of the agent provider whose id, or whose mapped profile, is the profile's or its program's); a
+  prompt over 10,000 characters. A profile kept from before is checked for its existence only: who may start it is
+  checked again at each run's start. Profiles that cannot be read are `ProfilesUnavailable` (`WorkUnavailable`, 503).
+  `ProfileOfferedModels` (`RecipeBinding.offered_models()`) is the adapter of `runs.OfferedModels` on the same
+  profiles (the profile's model when the workspace offers it, else none); no consumer is composed with it yet: its
+  consumer is the runs' `ModelCatalog` in `StageRecipes` (a project's own recipe, a task's choice), and no host
+  composes `StageRecipes` (no route sets either yet), so the stage engine runs each agent's workflow recipe with
+  the task's choice (`RunService(recipes=None)`). Compose `ModelCatalog(offered_models())` with `StageRecipes`. The
+  work service never reads an offer itself: the `agent_session` service asks the `OfferCheck`
+  that Nexus registers at its start. Without the `agent_session` service, `InMemoryRecipeCheck` accepts the agent
+  providers and the profiles of the map. Standard is seeded with the profile the map gives `claude`
+  (`SeedData.agent`).
 - **States.** `stopped` and `closed` are an ended session to the stage engine (`SessionState.CLOSED`), `failed` is
   `FAILED`. A session whose agent the engine brings up again (a resume, a prompt on `stopped`) reads `starting`
   (`AgentSessionService.get`), though the store says `stopped` until the agent is up: a resumed run is not ended by
@@ -311,7 +345,8 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
 | `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
 | The sandbox of a run's agent session (`SessionStart.branch`, `base`, `new_branch`, `setup`; `SessionStarted.base`) | `AgentSessionRuns` starts the session without them: no task branch, no base recorded | Landing: the task's sandbox and branch on the `source_control` adapters |
-| `workflows.RecipeCheck`, `runs.OfferedModels` | `InMemoryRecipeCheck`: known providers only | The workspace's offered models |
+| `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
+| `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
@@ -427,7 +462,9 @@ buffer; the first open in the call, sent again on `UNAVAILABLE` as a call is, so
 again after the last `seq` it got, on the next serving engine; a refusal then is raised to the reader, and after
 `reconnect_seconds` (60) with no engine, `WorkUnavailable`. The SDK's `services.work` has no `run_events` yet.
 
-**Errors.** Each reply has `error` (a `CallError`) and, for a conflict, `conflict_detail.stored_version`:
+**Errors.** Each reply has `error` (a `CallError`) and, for a conflict, `conflict_detail.stored_version`;
+`update_workflow`'s refusal also gives `invalid_element`, the part of the workflow it names (`WorkInvalid.element`:
+`column:<id>`, `agent:<id>`, `edge:<from>:<to>`, `workflow`):
 
 | Code | Error | Retryable |
 |---|---|---|
@@ -517,6 +554,23 @@ ids count per project.
 - **Access.** A task, a file or an upload is read by its id, in any project: links reach tasks of other workspaces, and
   the board reads them to name them. The board checks that a file belongs to the task asked for; `WorkService` checks
   the caller's `work:*` action on each task it reads or changes, on the task's own project, never on a request's.
+- **The card's state.** A board read (`Work.board`) gives, with the tasks, one `TaskState` per task, in the same
+  order: `held` (why the service no longer starts its agents by itself: its `hold_reason`, read with the workflows as
+  saved now), `after` (the tasks it comes after that have not landed) with `after_hold` (what they hold back now: its
+  build, `starts`, or its landing, `lands`), and `runs` (the newest run of each agent of the column the task is in,
+  newest first; no time tells a run of this stay in the column from a run of an earlier stay there). The runs are read
+  once per project (`project_sessions`), not per task. An archived board gives empty states and reads no runs. The
+  state is what a card shows; the task panel reads the whole task.
+- **A board read of named tasks.** `Work.board(task_ids=...)` (at most `MAX_BOARD_TASK_IDS`, 100) gives only those
+  tasks, within the other filters, in id order, with their states: each task's family is read
+  (`TaskRepository.of_family`: the owner, then its subtasks by the indexed `parent_id`), and each task's links
+  (`TaskOrder.state`) and runs (`RunService.sessions`), never the rest of its projects. A task that does not exist, of
+  another workspace (whoever reads), or that the caller may not list, is left out. As a whole board read, it does not wait for the board's changes in
+  progress (`TaskBoard.views`; `view`, for the task page, does). The live board reads its cards again this way after
+  a change.
+- **`fixed` of a few tasks reads their families.** `TaskBoard.fixes` learns whether a task has subtasks from its
+  family (`of_family`) for up to `FIND_ONE_BY_ONE` tasks, and from their projects only for more. A run's task
+  (`BoardTasks.task`), a card's runs and the work after a move read one task's: never its whole project.
 - **A family change is done once committed.** After the parent's CAS, each subtask is settled and each old body and
   reservation cleaned on its own; a conflict there (a subtask saved from its committed state) is left to the sweep.
   A subtask whose earlier family change is committed but not settled is staged from that change's state.
@@ -807,7 +861,6 @@ These ports have an in-memory adapter and no ABI binding yet:
 
 | Port | Bound by |
 |---|---|
-| `workflows.RecipeCheck` | The offered models of the workspace (the offer readers) |
 | `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; composed by the host |
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board, composed by the host; its `still()` holds one process only: the work lease's |
 | `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: only the holder of the work lease changes them |
@@ -819,7 +872,7 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
 | `runs.TaskIssues` | The issue sources |
 | `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
-| `runs.OfferedModels` | The offered models of the workspace (the offer readers) |
+| `runs.OfferedModels` | `ProfileOfferedModels` exists (`RecipeBinding.offered_models()`); no consumer is composed with it yet |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |

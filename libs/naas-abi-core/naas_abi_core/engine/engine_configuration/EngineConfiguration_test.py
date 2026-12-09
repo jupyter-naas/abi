@@ -129,29 +129,47 @@ def test_from_yaml_content_fails_if_configured_dotenv_file_is_missing():
         )
 
 
-def test_from_yaml_content_loads_opencode_provider_configuration(tmp_path):
-    dotenv = tmp_path / ".env.bootstrap"
-    auth_file_path = tmp_path / "opencode-auth.json"
-    dotenv.write_text("ENV=local\nOPENCODE_API_KEY=test-opencode\n", encoding="utf-8")
-
-    configuration = EngineConfiguration.from_yaml_content(
-        _configuration_yaml(
-            title="BASE",
-            dotenv_path=str(dotenv),
-            extra_top_level=f"""
-opencode:
-  auth_file_path: {auth_file_path}
-  providers:
-    - id: openrouter
-      key: "{{{{ secret.OPENCODE_API_KEY }}}}"
-""".strip(),
-        )
+def test_the_retired_opencode_section_is_accepted_and_ignored_with_one_warning(
+    tmp_path,
+):
+    """Deployments still set ``opencode:``: it parses, does nothing, and is
+    named in one warning per process, however many times the file is parsed."""
+    from naas_abi_core import logger
+    from naas_abi_core.engine.engine_configuration.utils.RetiredKeys import (
+        reset_retired_key_warnings,
     )
 
-    assert configuration.opencode.auth_file_path == "/tmp/opencode-auth.json"  # nosec B108
-    assert len(configuration.opencode.providers) == 1
-    assert configuration.opencode.providers[0].id == "openrouter"
-    assert configuration.opencode.providers[0].key == "test-opencode"
+    dotenv = tmp_path / ".env.bootstrap"
+    dotenv.write_text("ENV=local\nOPENCODE_API_KEY=test-opencode\n", encoding="utf-8")
+    content = _configuration_yaml(
+        title="BASE",
+        dotenv_path=str(dotenv),
+        extra_top_level="""
+opencode:
+  auth_file_path: /somewhere/auth.json
+  providers:
+    - id: openrouter
+      key: "{{ secret.OPENCODE_API_KEY }}"
+""".strip(),
+    )
+    reset_retired_key_warnings()
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        configurations = [
+            EngineConfiguration.from_yaml_content(content) for _ in range(2)
+        ]
+    finally:
+        logger.remove(sink)
+        reset_retired_key_warnings()
+
+    warnings = [m for m in messages if "opencode" in m]
+    assert len(warnings) == 1
+    assert "does nothing" in warnings[0]
+    for configuration in configurations:
+        assert not hasattr(configuration, "opencode")
+        assert "opencode" not in configuration.model_dump()
+    assert not [m for m in messages if "test-opencode" in m]
 
 
 def test_from_yaml_content_does_not_render_jinja_on_yaml_comment_lines(tmp_path):
@@ -269,7 +287,7 @@ def test_from_yaml_content_never_logs_a_rendered_secret(tmp_path):
 
     dotenv = tmp_path / ".env.bootstrap"
     secret = "s3cr3t-rendered-value-0123456789"
-    dotenv.write_text(f"ENV=local\nOPENCODE_API_KEY={secret}\n", encoding="utf-8")
+    dotenv.write_text(f"ENV=local\nRENDERED_SECRET={secret}\n", encoding="utf-8")
     messages: list[str] = []
     sink = logger.add(lambda message: messages.append(str(message)), level="DEBUG")
     try:
@@ -278,16 +296,14 @@ def test_from_yaml_content_never_logs_a_rendered_secret(tmp_path):
                 title="BASE",
                 dotenv_path=str(dotenv),
                 extra_top_level="""
-opencode:
-  providers:
-    - id: openrouter
-      key: "{{ secret.OPENCODE_API_KEY }}"
+telemetry:
+  service_name: "{{ secret.RENDERED_SECRET }}"
 """.strip(),
             )
         )
     finally:
         logger.remove(sink)
 
-    assert configuration.opencode.providers[0].key == secret
+    assert configuration.telemetry.service_name == secret
     assert messages
     assert not [message for message in messages if secret in message]

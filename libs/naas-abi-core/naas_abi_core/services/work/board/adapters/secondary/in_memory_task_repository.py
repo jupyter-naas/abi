@@ -200,6 +200,13 @@ class InMemoryTaskRepository:
     async def of_project(self, project_id: int) -> list[Task]:
         return [task for task in self._tasks.values() if task.project_id == project_id]
 
+    async def of_family(self, task_id: int) -> list[Task]:
+        if task_id not in self._tasks:
+            return []
+        return [
+            t for t in self._tasks.values() if t.id == task_id or t.parent_id == task_id
+        ]
+
     async def with_key(self, idempotency_key: str) -> Task | None:
         return next(
             (t for t in self._tasks.values() if t.idempotency_key == idempotency_key),

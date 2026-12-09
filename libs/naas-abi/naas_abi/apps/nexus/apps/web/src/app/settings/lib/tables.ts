@@ -88,6 +88,8 @@ export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
   'features',
   'files',
   'core-services',
+  // Sandbox policy of the workspace (new, but `getWorkspacePath(null, ...)` yields it too).
+  'sandbox-policy',
 ];
 
 /**

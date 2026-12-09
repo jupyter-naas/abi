@@ -21,6 +21,14 @@ live ones, with no gap and no duplicate) on a thread of its own and sends
 without ``end``: the client opens it again, from the last ``seq`` it got, on
 the next serving engine.
 
+**Add a file.** A ``transfer/v1`` upload on the same subject (operation
+``add_file``, metadata ``AddFile``). Its ``open`` asks the service
+(``authorize_add_file``) as the caller: the session, ``AddFile``, its state
+and the declared ``size``, before any byte is spooled. The upload budget of one
+session is ``max_file_bytes``. Its producer checks that the upload has
+``size`` bytes, gives them to ``add_file`` in pieces, and sends one frame: the
+``ContentBlock`` of the file's ``resource_link``.
+
 **Machines.** The machine operations (``create_enrol_code``,
 ``enrol_machine``, ``list_machines``, ``list_all_machines``, ``get_machine``,
 ``remove_machine``) call the service's ``machines``. The primary also takes
@@ -34,12 +42,23 @@ container (``workspace_of``), never a request field: a call outside a
 workspace, or a ``workspace_id`` that names another one, is
 ``INVALID_REQUEST``. A spec's fields are checked as a Nexus request's are
 (``spec_from_input``).
+
+**Terminal takeover.** ``take_over`` and ``give_back`` call the service.
+``attach_terminal`` attaches one tab (``AgentSessions.attach_terminal``, as
+the caller: ``TakeOver`` on the session) and bridges it to app.v1 frames
+(``TerminalBridge``): the engine holds the TUI's output on a stream inbox of
+its own connection, which the caller pulls; it pulls the caller's input from
+the caller's stream inbox (``frames_inbox``, checked with
+``is_stream_inbox``). Bytes pass through memory only: never a log line, an
+error text or a span attribute.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
+import os
 import threading
 from collections.abc import AsyncIterator, Callable
 from functools import partial
@@ -50,6 +69,8 @@ from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 from naas_abi_proto.node import contract as node_contract
 from naas_abi_proto.node.v1 import node_pb2
+from naas_abi_sdk.app_frames import NORMAL, FrameReader, FrameSource, PeerGone
+from naas_abi_sdk.messages import is_stream_inbox
 from nats.micro.request import Request
 
 from naas_abi_core import logger
@@ -71,16 +92,22 @@ from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
+    access_request_to_pb,
+    content_to_pb,
+    effective_to_pb,
     event_to_pb,
     machine_to_pb,
     pb_to_answer,
     pb_to_content,
+    pb_to_sandbox_policy,
     pb_to_spec_input,
     profile_to_pb,
+    sandbox_policy_to_pb,
     session_to_pb,
     view_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
+    ADD_FILE,
     AUTH_HEADER,
     FOLLOW,
     OPERATIONS,
@@ -88,16 +115,31 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     SERVICE_NAME,
     SERVICE_VERSION,
     SUBJECT_PREFIX,
+    TERMINAL_ENDED,
+    TERMINAL_GIVE_BACK,
+    TERMINAL_RESIZE,
+    TERMINAL_STATUS,
+    TERMINAL_TAKE_KEYBOARD,
     TRANSFER_PREFIX,
+    read_terminal_control,
+    terminal_control,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    TERMINAL_MESSAGE_BYTES,
     AgentSessionError,
     AgentSessions,
     InvalidContentError,
+    ServiceNotRunningError,
     SessionEventStream,
     SessionState,
+    TerminalStatus,
+    TerminalStream,
 )
 from naas_abi_core.services.agent_session.MachinePorts import NodeFacts
+from naas_abi_core.services.agent_session.paste_files import (
+    FILE_CHUNK_BYTES,
+    max_file_bytes_of,
+)
 from naas_abi_core.services.agent_session.ProfilePorts import spec_from_input
 from naas_abi_core.services.agent_session.ProfileService import workspace_of
 from naas_abi_core.services.iam.guard import authorization_error_code
@@ -127,6 +169,10 @@ FOLLOW_POLL_SECONDS = 0.25
 FOLLOW_QUEUED = 2
 # How long it waits for more events to join a frame.
 FOLLOW_BATCH_SECONDS = 0.01
+# How long an attach waits for its frames to be set up on the NATS loop.
+TERMINAL_SETUP_SECONDS = 10.0
+# How long the end of a tab's output waits for the caller to take it.
+TERMINAL_LINGER_SECONDS = 5.0
 
 
 def _error(exc: BaseException) -> tuple[str, str, bool, int | None] | None:
@@ -268,6 +314,112 @@ def _produce_follow(
                 return
 
 
+def _size(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+class TerminalBridge:
+    """One terminal tab over NATS, on the NATS loop: the tab's output goes to
+    ``source`` (the caller pulls it), the caller's frames (``reader``) go to
+    the tab. Binary frames are terminal bytes; text frames are control
+    messages (``agent_session_nats_contract``). It ends when the tab ends
+    (after its ``ended`` message and the close), when the caller closes its
+    direction or is gone, or at ``stop``; then it detaches the tab."""
+
+    def __init__(
+        self, tab: TerminalStream, source: FrameSource, reader: FrameReader
+    ) -> None:
+        self._tab = tab
+        self._source = source
+        self._reader = reader
+
+    async def run(self) -> None:
+        output = asyncio.create_task(self._output())
+        incoming = asyncio.create_task(self._input())
+        gone = asyncio.create_task(self._source.gone.wait())
+        tasks = {output, incoming, gone}
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            ended = (
+                output.done()
+                and not output.cancelled()
+                and output.exception() is None
+                and output.result()
+            )
+            if ended:
+                # The tab ended: let the caller take the end and the close.
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(
+                        self._source.settled(), TERMINAL_LINGER_SECONDS
+                    )
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._tab.close()
+            await self._reader.stop()
+            await self._source.stop()
+
+    async def _output(self) -> bool:
+        """The tab's messages to the caller. True once the end is sent."""
+        try:
+            while True:
+                message = await self._tab.areceive()
+                if isinstance(message, bytes):
+                    await self._source.send(message)
+                elif isinstance(message, TerminalStatus):
+                    await self._source.send(
+                        terminal_control(
+                            TERMINAL_STATUS,
+                            state=message.state,
+                            writer=message.writer,
+                            holder=message.holder,
+                        ),
+                        text=True,
+                    )
+                elif message is not None:  # TerminalEnded: the last one
+                    await self._source.send(
+                        terminal_control(TERMINAL_ENDED, reason=message.reason),
+                        text=True,
+                    )
+                    self._source.send_close(NORMAL, message.reason)
+                    return True
+        except PeerGone:
+            return False
+
+    async def _input(self) -> None:
+        """The caller's frames to the tab, until it closes its direction."""
+        while True:
+            received = await self._reader.receive()
+            if received.closed:
+                return
+            if not received.text:
+                # Dropped when this tab is not the writer, or the input is full.
+                with contextlib.suppress(InvalidContentError):
+                    self._tab.send(received.data)
+                continue
+            control = read_terminal_control(received.data)
+            if control is None:
+                continue  # not a control message: ignored
+            kind = control["type"]
+            if kind == TERMINAL_RESIZE:
+                cols, rows = _size(control.get("cols")), _size(control.get("rows"))
+                if cols is not None and rows is not None:
+                    with contextlib.suppress(InvalidContentError):
+                        self._tab.resize(cols, rows)
+            elif kind == TERMINAL_TAKE_KEYBOARD:
+                self._tab.take_keyboard()
+            elif kind == TERMINAL_GIVE_BACK:
+                try:
+                    # The caller's give_back (checked again): it waits.
+                    await asyncio.to_thread(self._tab.give_back)
+                except Exception as exc:  # noqa: BLE001 - the tab gets the end
+                    logger.debug(
+                        f"AgentSessionPrimaryAdapterNATS: give back refused: "
+                        f"{type(exc).__name__}"
+                    )
+
+
 class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
     """Serves ``AgentSessions`` (the serving engine's ``AgentSessionService``)."""
 
@@ -282,12 +434,14 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             TRANSFER_PREFIX,
             verifier,
             self._transfer_frames,
-            operations=(FOLLOW,),
+            operations=(FOLLOW, ADD_FILE),
+            uploads=(ADD_FILE,),
             checked=(FOLLOW,),
-            authorize=self._authorize_follow,
+            authorize=self._authorize_transfer,
             chunk_bytes=1024 * 1024,
             max_sessions=FOLLOW_MAX_SESSIONS,
             max_caller_sessions=FOLLOW_MAX_CALLER_SESSIONS,
+            max_upload_bytes=max_file_bytes_of(sessions),
             error_mapper=_transfer_error,
         )
         self._calls: dict[str, tuple[Any, Any, Callable[[Any], Any]]] = {
@@ -356,9 +510,45 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.DeleteProfileResponse,
                 self._delete_profile,
             ),
+            "take_over": (pb.TakeOverRequest, pb.TakeOverResponse, self._take_over),
+            "give_back": (pb.GiveBackRequest, pb.GiveBackResponse, self._give_back),
+            "attach_terminal": (
+                pb.AttachTerminalRequest,
+                pb.AttachTerminalResponse,
+                self._attach_terminal,
+            ),
+            "get_sandbox_policy": (
+                pb.GetSandboxPolicyRequest,
+                pb.GetSandboxPolicyResponse,
+                self._get_sandbox_policy,
+            ),
+            "update_sandbox_policy": (
+                pb.UpdateSandboxPolicyRequest,
+                pb.UpdateSandboxPolicyResponse,
+                self._update_sandbox_policy,
+            ),
+            "effective_sandbox_policy": (
+                pb.EffectiveSandboxPolicyRequest,
+                pb.EffectiveSandboxPolicyResponse,
+                self._effective_sandbox_policy,
+            ),
+            "answer_access": (
+                pb.AnswerAccessRequest,
+                pb.AnswerAccessResponse,
+                self._answer_access,
+            ),
+            "list_access_requests": (
+                pb.ListAccessRequestsRequest,
+                pb.ListAccessRequestsResponse,
+                self._list_access_requests,
+            ),
         }
         self._heartbeats: Any = None
         self._nc: Any = None
+        # The terminal tabs' frames go on the service's own connection.
+        self._frames_nc: Any = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._bridges: set[asyncio.Task] = set()
         assert set(self._calls) == set(OPERATIONS)
 
     async def start(self, nc: nats.NATS) -> None:
@@ -378,6 +568,8 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 handler=partial(self._handle, operation),
             )
         self._service = service
+        self._frames_nc = nc
+        self._loop = asyncio.get_running_loop()
         await self._transfer.start(nc)
         machines = getattr(self._sessions, "machines", None)
         if callable(getattr(machines, "heartbeat", None)):
@@ -398,6 +590,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     async def stop(self) -> None:
         self._draining.set()
+        self._frames_nc = None
+        bridges = list(self._bridges)
+        for task in bridges:
+            task.cancel()
+        await asyncio.gather(*bridges, return_exceptions=True)
         nc, self._nc = self._nc, None
         detach = getattr(self._sessions, "detach_nodes", None)
         if nc is not None and callable(detach):
@@ -568,15 +765,48 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     # -- follow ------------------------------------------------------------------------
 
-    def _authorize_follow(self, operation: str, metadata: bytes) -> None:
-        """At ``open``, as the caller: ``ReadEvents`` on the session."""
+    def _authorize_transfer(self, operation: str, metadata: bytes) -> None:
+        """At ``open``, as the caller: ``ReadEvents`` on the session for a
+        follow; for an upload, all that ``add_file`` checks before a byte."""
+        if operation == ADD_FILE:
+            upload = pb.AddFile.FromString(metadata)
+            self._sessions.authorize_add_file(upload.session_id, upload.size)
+            return
         request = pb.Follow.FromString(metadata)
         self._sessions.events(request.session_id, after_seq=0, limit=1)
 
     def _transfer_frames(
         self, operation: str, metadata: bytes, source: Any
     ) -> AsyncIterator[bytes]:
+        if operation == ADD_FILE:
+            return self._add_file(pb.AddFile.FromString(metadata), source)
         return self._follow(pb.Follow.FromString(metadata))
+
+    async def _add_file(self, request: pb.AddFile, source: Any) -> AsyncIterator[bytes]:
+        """Give the spooled upload to ``add_file`` in pieces; one frame back:
+        the ``resource_link`` block."""
+        size = os.fstat(source.fileno()).st_size if source is not None else 0
+        if size != request.size:
+            raise InvalidContentError(
+                f"The upload has {size} bytes, not the {request.size} its open named"
+            )
+        pieces = (
+            iter(partial(source.read, FILE_CHUNK_BYTES), b"")
+            if source is not None
+            else iter(())
+        )
+        # As the transfer's opener: asyncio.to_thread copies its CallContext.
+        link = await asyncio.to_thread(
+            partial(
+                self._sessions.add_file,
+                request.session_id,
+                name=request.name,
+                content_type=request.content_type or None,
+                data=pieces,
+                size=request.size,
+            )
+        )
+        yield content_to_pb([link])[0].SerializeToString()
 
     def _follow(self, request: pb.Follow) -> AsyncIterator[bytes]:
         """The frames of one follow (``follow_frames``), as its opener."""
@@ -683,3 +913,105 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             version=req.version if req.HasField("version") else None,
         )
         return pb.DeleteProfileResponse()
+
+    # -- terminal takeover ---------------------------------------------------------
+
+    def _take_over(self, req: pb.TakeOverRequest) -> pb.TakeOverResponse:
+        session = self._sessions.take_over(req.session_id, cancel_turn=req.cancel_turn)
+        return pb.TakeOverResponse(session=session_to_pb(session))
+
+    def _give_back(self, req: pb.GiveBackRequest) -> pb.GiveBackResponse:
+        return pb.GiveBackResponse(
+            session=session_to_pb(self._sessions.give_back(req.session_id))
+        )
+
+    def _attach_terminal(
+        self, req: pb.AttachTerminalRequest
+    ) -> pb.AttachTerminalResponse:
+        """As the caller: attach a tab, then bridge it on the NATS loop."""
+        if not is_stream_inbox(req.frames_inbox):
+            raise InvalidContentError("frames_inbox must be a stream inbox")
+        loop, nc = self._loop, self._frames_nc
+        if loop is None or nc is None:
+            raise ServiceNotRunningError("This engine does not serve terminals")
+        tab = self._sessions.attach_terminal(
+            req.session_id, cols=req.cols, rows=req.rows
+        )
+        try:
+            inbox = asyncio.run_coroutine_threadsafe(
+                self._bridge(nc, tab, req.frames_inbox), loop
+            ).result(TERMINAL_SETUP_SECONDS)
+        except BaseException:
+            tab.close()
+            raise
+        return pb.AttachTerminalResponse(frames_inbox=inbox, tab_id=tab.id)
+
+    async def _bridge(self, nc: Any, tab: TerminalStream, inbox: str) -> str:
+        source = FrameSource(nc)
+        await source.start()
+        reader = FrameReader(nc, inbox, max_message_bytes=TERMINAL_MESSAGE_BYTES)
+        reader.start()
+        task = asyncio.create_task(TerminalBridge(tab, source, reader).run())
+        self._bridges.add(task)
+        task.add_done_callback(self._bridges.discard)
+        return source.inbox
+
+    # -- sandbox policies -------------------------------------------------------------
+    # The container is the call's (context.container): the service refuses a
+    # ``container`` that names another one.
+
+    def _get_sandbox_policy(
+        self, req: pb.GetSandboxPolicyRequest
+    ) -> pb.GetSandboxPolicyResponse:
+        document = self._sessions.get_sandbox_policy(container=req.container or None)
+        return pb.GetSandboxPolicyResponse(policy=sandbox_policy_to_pb(document))
+
+    def _update_sandbox_policy(
+        self, req: pb.UpdateSandboxPolicyRequest
+    ) -> pb.UpdateSandboxPolicyResponse:
+        update = self._sessions.update_sandbox_policy(
+            pb_to_sandbox_policy(req.policy),
+            container=req.container or None,
+            if_version=req.if_version if req.HasField("if_version") else None,
+        )
+        return pb.UpdateSandboxPolicyResponse(
+            policy=sandbox_policy_to_pb(update.document),
+            sandboxes_updated=update.updated,
+            sandboxes_failed=update.failed,
+            sandboxes_pending=update.pending,
+        )
+
+    def _effective_sandbox_policy(
+        self, req: pb.EffectiveSandboxPolicyRequest
+    ) -> pb.EffectiveSandboxPolicyResponse:
+        effective = self._sessions.effective_sandbox_policy(
+            container=req.container or None
+        )
+        return pb.EffectiveSandboxPolicyResponse(effective=effective_to_pb(effective))
+
+    # -- access requests -------------------------------------------------------------
+
+    def _answer_access(self, req: pb.AnswerAccessRequest) -> pb.AnswerAccessResponse:
+        request = self._sessions.answer_access(
+            req.session_id,
+            req.request_id,
+            approve=req.approve,
+            scope=req.scope or "sandbox",
+        )
+        return pb.AnswerAccessResponse(request=access_request_to_pb(request))
+
+    def _list_access_requests(
+        self, req: pb.ListAccessRequestsRequest
+    ) -> pb.ListAccessRequestsResponse:
+        page = self._sessions.list_access_requests(
+            container=req.container or None,
+            state=req.state if req.HasField("state") else None,
+            cursor=req.cursor if req.HasField("cursor") else None,
+            limit=req.limit or 50,
+        )
+        response = pb.ListAccessRequestsResponse(
+            items=[access_request_to_pb(r) for r in page.items]
+        )
+        if page.cursor:
+            response.cursor = page.cursor
+        return response

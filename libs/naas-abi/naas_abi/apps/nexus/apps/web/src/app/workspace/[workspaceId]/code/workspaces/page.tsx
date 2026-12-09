@@ -542,8 +542,8 @@ function IdePage() {
               <p className="text-sm font-medium">Local sandbox is ready</p>
               <p className="max-w-md text-xs text-muted-foreground">
                 There is no embedded VS Code in local dev. Browse and edit files under{' '}
-                <strong>Code → Repos</strong>, or ask Abi in chat to change the checkout via
-                the OpenCode harness.
+                <strong>Code → Repos</strong>, or ask Abi in chat to change the checkout in
+                the sandbox.
               </p>
               {selectedRepoId ? (
                 <Link

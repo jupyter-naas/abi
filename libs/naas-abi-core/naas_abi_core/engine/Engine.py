@@ -869,9 +869,13 @@ class Engine(IEngine):
             else None
         )
         # A client engine holds the NATS client: the serving engine runs them.
+        # Without NATS no job host runs the sandbox policy reconcile: the
+        # runner runs it.
         if sessions is not None and hasattr(sessions, "start_runner"):
             with as_service_account("engine"):
-                sessions.start_runner(self.__instance_id)
+                sessions.start_runner(
+                    self.__instance_id, reconcile=self.__configuration.nats is None
+                )
 
     def __stop_agent_sessions(self) -> None:
         """Before the lease goes: running turns end ``interrupted``, waits close,
@@ -1009,6 +1013,22 @@ class Engine(IEngine):
 
                 # The schedules' tick (a client engine's NATS client has none).
                 owners[WORK_JOBS_OWNER] = WorkScheduleJobs(service)
+        from naas_abi_core.services.agent_session.AgentSessionService import (
+            AgentSessionService,
+        )
+
+        for service in self.__services.all:
+            if not isinstance(service, AgentSessionService):
+                continue
+            reconcile = service.sandbox_policy_reconcile_interval()
+            if reconcile:
+                from naas_abi_core.services.agent_session.AgentSessionJobs import (
+                    AGENT_SESSION_JOBS_OWNER,
+                    AgentSessionJobs,
+                )
+
+                # The owner's sandbox policy reconcile (a facade has none).
+                owners[AGENT_SESSION_JOBS_OWNER] = AgentSessionJobs(service, reconcile)
         # A service's adapter may host its own maintenance jobs (the PostgreSQL
         # event log archives itself into the Dataset Service).
         for service in self.__services.all:

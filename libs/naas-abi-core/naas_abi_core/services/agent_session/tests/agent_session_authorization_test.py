@@ -5,6 +5,7 @@ verified token's: a delegated token acts for its user only."""
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import ClassVar
@@ -14,6 +15,7 @@ import pytest
 from naas_abi_core.engine.call_context import (
     CallContext,
     as_service_account,
+    current_call_context,
     service_account,
     use_call_context,
 )
@@ -24,11 +26,24 @@ from naas_abi_core.services.agent_session.adapters.primary.agent_session__primar
 from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
     AgentSessionSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    OfferCheckStaticAdapter,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
+    InvalidContentError,
+    NotTakenOverError,
+    SandboxPolicyConflictError,
     Session,
     SessionNotFoundError,
     SessionState,
+    TakeoverUnsupportedError,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    AllowedHost,
+    HostPattern,
+    Placement,
+    SandboxPolicyDocument,
 )
 from naas_abi_core.services.agent_session.tests.nats_support import (
     RemoteService,
@@ -36,6 +51,8 @@ from naas_abi_core.services.agent_session.tests.nats_support import (
     workspace_container,
 )
 from naas_abi_core.services.agent_session.tests.support import (
+    FAKE,
+    FAKE_TUI,
     build,
     wait_state,
 )
@@ -188,6 +205,47 @@ class TestCancel(AgentSessionContract):
         return service.cancel(self.session)
 
 
+class TestTakeOver(AgentSessionContract):
+    """``TakeOver`` guards the takeover, the give-back and the terminal: a
+    write of the caller's own session. The stored session's profile has no
+    TUI and no agent runs: a caller past the check gets the service's own
+    refusal, not IAM's."""
+
+    ACTION = "agent_session:TakeOver"
+
+    def prepare(self, owner):
+        self.session = self.stored(owner, self.who)
+
+    def resource(self, owner):
+        return f"abi:agent_session:session/{self.who}/{self.session}"
+
+    def call(self, service):
+        with pytest.raises(TakeoverUnsupportedError):
+            service.take_over(self.session)
+        with pytest.raises(NotTakenOverError):
+            service.give_back(self.session)
+        with pytest.raises(NotTakenOverError):
+            service.attach_terminal(self.session, cols=80, rows=24)
+
+
+class TestAddFile(AgentSessionContract):
+    """A write of the caller's own session; over NATS, refused at the
+    upload's open."""
+
+    ACTION = "agent_session:AddFile"
+
+    def prepare(self, owner):
+        self.session = self.stored(owner, self.who)
+
+    def resource(self, owner):
+        return f"abi:agent_session:session/{self.who}/{self.session}"
+
+    def call(self, service):
+        return service.add_file(
+            self.session, name="a.txt", content_type="text/plain", data=b"a"
+        )
+
+
 # -- ownership, placement, the admin view -----------------------------------------------
 
 
@@ -236,6 +294,9 @@ def test_another_user_gets_not_found_and_the_owner_acts(world):
             lambda: service.cancel(session.id),
             lambda: service.resume(session.id),
             lambda: service.close(session.id),
+            lambda: service.take_over(session.id),
+            lambda: service.give_back(session.id),
+            lambda: service.attach_terminal(session.id, cols=80, rows=24),
         ):
             with pytest.raises(SessionNotFoundError):
                 call()
@@ -270,6 +331,9 @@ def test_a_platform_admin_lists_every_session_and_reads_it_only(world):
             lambda: service.resume(session.id),
             lambda: service.close(session.id),
             lambda: service.answer(session.id, "r", Answer(option_id="allow")),
+            lambda: service.take_over(session.id),
+            lambda: service.give_back(session.id),
+            lambda: service.attach_terminal(session.id, cols=80, rows=24),
         ):
             with pytest.raises(PermissionDeniedError):
                 call()
@@ -358,6 +422,9 @@ def test_over_nats_another_user_gets_not_found_and_the_owner_acts(remote_world):
             lambda: client.cancel(session.id),
             lambda: client.resume(session.id),
             lambda: client.close(session.id),
+            lambda: client.take_over(session.id),
+            lambda: client.give_back(session.id),
+            lambda: client.attach_terminal(session.id, cols=80, rows=24),
         ):
             with pytest.raises(SessionNotFoundError):
                 call()
@@ -396,3 +463,363 @@ def test_over_nats_a_delegated_token_acts_for_its_user_only(remote_world):
         with pytest.raises(SessionNotFoundError):
             module.get(mine.id)
         assert module.list().items == []
+
+
+# -- terminal takeover: only the owner holds a terminal ------------------------------
+
+
+def _with_a_tui(service, h, owner):
+    """A session of ``owner`` with a TUI, its first turn ended."""
+    with h.as_(actor="api", on_behalf_of=owner):
+        session = service.start(
+            workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+        )
+    wait_state(service, session.id, "idle")
+    return session
+
+
+def _terminal_world(tmp_path, iam):
+    service = wire(build(tmp_path, profiles=(FAKE, FAKE_TUI)), iam)
+    service.start_runner("engine-1")
+    return service
+
+
+def test_only_the_owner_takes_over_and_holds_a_terminal(tmp_path):
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    service = _terminal_world(tmp_path, iam)
+    try:
+        alice, bob, admin = h.user("alice"), h.user("bob"), h.user("root")
+        _own_sessions(h, alice.id)
+        _own_sessions(h, bob.id)
+        h.attach(PLATFORM_ADMIN, admin.id)
+        session = _with_a_tui(service, h, alice)
+        with h.as_(actor="api", on_behalf_of=alice):
+            assert service.take_over(session.id).state == SessionState.TAKEN_OVER
+        with h.as_(actor="api", on_behalf_of=bob):
+            for call in (
+                lambda: service.attach_terminal(session.id, cols=80, rows=24),
+                lambda: service.give_back(session.id),
+            ):
+                with pytest.raises(SessionNotFoundError):
+                    call()
+        with h.as_(actor="api", on_behalf_of=admin):
+            # It lists and reads the session, lease included; no terminal.
+            listed = service.list_all().items
+            assert [s.lease.holder for s in listed if s.lease] == [alice.id]
+            for call in (
+                lambda: service.attach_terminal(session.id, cols=80, rows=24),
+                lambda: service.give_back(session.id),
+            ):
+                with pytest.raises(PermissionDeniedError):
+                    call()
+        with h.as_(actor="api", on_behalf_of=alice):
+            with service.attach_terminal(session.id, cols=80, rows=24) as tab:
+                assert tab.receive(timeout=10) is not None
+            assert service.give_back(session.id).state == SessionState.IDLE
+    finally:
+        service.stop_runner()
+
+
+def test_over_nats_only_the_owner_takes_over_and_holds_a_terminal(tmp_path):
+    with nats_server() as url:
+        iam = contract_iam()
+        h = IAMHarness(iam)
+        iam._register_catalog(NEXUS)
+        ws = h.register("ws-1")
+        service = _terminal_world(tmp_path, iam)
+        served = Served(service, url)
+        try:
+            client = served.client("api")
+            alice, bob, admin = h.user("alice"), h.user("bob"), h.user("root")
+            _own_sessions(h, alice.id)
+            _own_sessions(h, bob.id)
+            h.attach(PLATFORM_ADMIN, admin.id)
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                session = client.start(
+                    workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+                )
+            wait_state(service, session.id, "idle")
+            with (
+                _in(h, ws, actor="api", on_behalf_of=bob),
+                pytest.raises(SessionNotFoundError),
+            ):
+                client.take_over(session.id)
+            with (
+                _in(h, ws, actor="api", on_behalf_of=admin),
+                pytest.raises(PermissionDeniedError),
+            ):
+                client.take_over(session.id)
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                taken = client.take_over(session.id)
+                assert taken.lease is not None and taken.lease.holder == alice.id
+            for who, refused in (
+                (bob, SessionNotFoundError),
+                (admin, PermissionDeniedError),
+            ):
+                with _in(h, ws, actor="api", on_behalf_of=who):
+                    for call in (
+                        lambda: client.attach_terminal(session.id, cols=80, rows=24),
+                        lambda: client.give_back(session.id),
+                    ):
+                        with pytest.raises(refused):
+                            call()
+            with (
+                _in(h, ws, actor="api", on_behalf_of=alice),
+                client.attach_terminal(session.id, cols=80, rows=24) as tab,
+            ):
+                assert tab.receive(timeout=10) is not None
+                tab.give_back()
+                while not tab.ended:
+                    tab.receive(timeout=10)
+            wait_state(service, session.id, "idle")
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+class _PerCaller(OfferCheckStaticAdapter):
+    """The workspace offers the feature; only the callers in ``users`` may use it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.users: set[str] = set()
+
+    def caller_may_use(self, container: str | None) -> bool:
+        from naas_abi_core.engine.call_context import current_call_context
+
+        caller = current_call_context().on_behalf_of
+        return caller is not None and caller.id in self.users
+
+
+def test_a_caller_kept_from_the_feature_holds_no_terminal_and_gives_back(tmp_path):
+    """Each line in the TUI is a model turn: ``attach_terminal`` checks the
+    caller's use of the feature, as a prompt does. ``give_back`` stays: it
+    gives the agent back."""
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    service = _terminal_world(tmp_path, iam)
+    offers = _PerCaller()
+    service.register_offer_check(offers)
+    try:
+        alice = h.user("alice")
+        _own_sessions(h, alice.id)
+        offers.users.add(alice.id)
+        session = _with_a_tui(service, h, alice)
+        with h.as_(actor="api", on_behalf_of=alice):
+            service.take_over(session.id)
+        offers.users.clear()
+        with h.as_(actor="api", on_behalf_of=alice):
+            with pytest.raises(
+                PermissionDeniedError, match="may not use agent sessions"
+            ):
+                service.attach_terminal(session.id, cols=80, rows=24)
+            assert service.give_back(session.id).state == SessionState.IDLE
+    finally:
+        service.stop_runner()
+
+
+def test_over_nats_a_caller_kept_from_the_feature_holds_no_terminal(tmp_path):
+    with nats_server() as url:
+        iam = contract_iam()
+        h = IAMHarness(iam)
+        iam._register_catalog(NEXUS)
+        ws = h.register("ws-1")
+        service = _terminal_world(tmp_path, iam)
+        offers = _PerCaller()
+        service.register_offer_check(offers)
+        served = Served(service, url)
+        try:
+            client = served.client("api")
+            alice = h.user("alice")
+            _own_sessions(h, alice.id)
+            offers.users.add(alice.id)
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                session = client.start(
+                    workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+                )
+            wait_state(service, session.id, "idle")
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                client.take_over(session.id)
+            offers.users.clear()
+            with _in(h, ws, actor="api", on_behalf_of=alice):
+                with pytest.raises(
+                    PermissionDeniedError, match="may not use agent sessions"
+                ):
+                    client.attach_terminal(session.id, cols=80, rows=24)
+                assert service.runner._lives[session.id].tui.tab_count == 0
+                assert client.give_back(session.id).state == SessionState.IDLE
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+# -- sandbox policies -------------------------------------------------------------------
+
+
+class SandboxPolicyContract(AgentSessionContract):
+    """The policy of the call's container: the workspace ``ws-1``, which IAM
+    knows. A refused call names no session: IAM's not-found."""
+
+    NOT_FOUND = (ResourceNotFoundError,)
+
+    def prepare(self, owner):
+        owner.services.iam._register_catalog(NEXUS)
+        IAMHarness(owner.services.iam).register("ws-1")
+
+    def resource(self, owner):
+        return f"{workspace_container('ws-1')}/agent_session:sandbox_policy/-"
+
+    def call(self, service):
+        context = replace(current_call_context(), container=workspace_container("ws-1"))
+        with use_call_context(context):
+            return self.operation(service)
+
+    def operation(self, service):
+        raise NotImplementedError
+
+
+class TestGetSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:GetSandboxPolicy"
+
+    def operation(self, service):
+        document = service.get_sandbox_policy()
+        assert document.container == workspace_container("ws-1")
+        return document
+
+
+class TestEffectiveSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:GetSandboxPolicy"
+
+    def operation(self, service):
+        return service.effective_sandbox_policy()
+
+
+class TestUpdateSandboxPolicy(SandboxPolicyContract):
+    ACTION = "agent_session:UpdateSandboxPolicy"
+
+    def operation(self, service):
+        saved = service.update_sandbox_policy(
+            SandboxPolicyDocument(
+                container="",
+                allowed=(AllowedHost("pypi.org", binaries=("/usr/bin/python3",)),),
+                blocked=(HostPattern("*.bad.example", 443),),
+            ),
+            if_version=0,
+        )
+        assert saved.document.version == 1
+        assert saved.document.allowed[0].binaries == ("/usr/bin/python3",)
+        assert saved.document.blocked == (HostPattern("*.bad.example", 443),)
+        return saved
+
+
+class AccessRequestContract(SandboxPolicyContract):
+    """An access request of a session of ``engine`` in ``ws-1``: its sandbox
+    denied a host. ``ApproveAccess`` on the sandbox policy of ``ws-1``."""
+
+    def prepare(self, owner):
+        super().prepare(owner)
+        placement = Placement("org-1", "ws-1")
+        owner.policy_ops.writer.add("w1.a", placement, owner="engine")
+        session = owner.store.create_session(
+            Session(
+                id="s-engine",
+                owner="engine",
+                workspace_id="ws-1",
+                profile_id="fake",
+                state=SessionState.IDLE,
+                created_at=T0,
+                updated_at=T0,
+                last_activity_at=T0,
+                container=workspace_container("ws-1"),
+                environment_id="w1.a",
+            )
+        )
+        chunk = owner.policy_ops.writer.propose("w1.a", "api.example.com")
+        owner.access_watchers.drain("w1.a", session.id)
+        self.session = session.id
+        (self.request,) = owner.access_ops.store.list(placement=placement).items
+        assert self.request.chunk_id == chunk.id
+
+
+class TestAnswerAccess(AccessRequestContract):
+    ACTION = "agent_session:ApproveAccess"
+
+    def operation(self, service):
+        answered = service.answer_access(self.session, self.request.id, approve=True)
+        assert (answered.state, answered.scope) == ("approved", "sandbox")
+        return answered
+
+
+class TestListAccessRequests(AccessRequestContract):
+    ACTION = "agent_session:ApproveAccess"
+
+    def operation(self, service):
+        page = service.list_access_requests(state="pending")
+        assert [r.id for r in page.items] == [self.request.id]
+        return page
+
+
+def test_a_sandbox_policy_call_names_its_own_container_over_nats(tmp_path):
+    """Over NATS the container is the call's (the request's context): a
+    ``container`` that names another one is refused."""
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    iam._register_catalog(NEXUS)
+    ws_1, ws_2 = h.register("ws-1"), h.register("ws-2")
+    service = wire(build(tmp_path), iam)
+    admin = h.user("ada")
+    from naas_abi_core.services.iam.roles import ADMIN
+
+    h.attach(ADMIN, admin.id, scope=ws_1)
+    with nats_server() as url:
+        served = Served(service, url)
+        try:
+            client = served.client("api")
+            inside_1 = CallContext(
+                principal=service_account("api"),
+                on_behalf_of=h.context(admin).principal,
+                container=ws_1,
+            )
+            with use_call_context(inside_1):
+                with pytest.raises(InvalidContentError, match="container"):
+                    client.get_sandbox_policy(container=ws_2)
+                saved = client.update_sandbox_policy(
+                    SandboxPolicyDocument(
+                        container="", allowed=(AllowedHost("a.example.com"),)
+                    )
+                )
+                assert saved.document.container == ws_1
+                assert (saved.updated, saved.failed, saved.pending) == (0, 0, 0)
+                # A write still going on when the answer goes is pending.
+                release = threading.Event()
+                writer = service.policy_ops.writer
+                write = writer.write
+                writer.write = lambda *a: (release.wait(10), write(*a))[1]
+                writer.add("w1.a", Placement("org-1", "ws-1"))
+                service.policy_ops.apply_seconds = 0.2
+                try:
+                    saved = client.update_sandbox_policy(
+                        SandboxPolicyDocument(
+                            container="",
+                            allowed=(AllowedHost("a.example.com"),),
+                            blocked=(HostPattern("b.example.com"),),
+                        )
+                    )
+                finally:
+                    release.set()
+                assert (saved.updated, saved.failed, saved.pending) == (0, 0, 1)
+                with pytest.raises(SandboxPolicyConflictError):
+                    client.update_sandbox_policy(
+                        SandboxPolicyDocument(container=""), if_version=0
+                    )
+                effective = client.effective_sandbox_policy()
+                assert [r.host for r in effective.policy.rules] == ["a.example.com"]
+                assert effective.policy.hash
+            with (
+                use_call_context(replace(inside_1, container=ws_2)),
+                pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+            ):
+                client.get_sandbox_policy()
+        finally:
+            served.stop()

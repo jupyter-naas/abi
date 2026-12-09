@@ -8,7 +8,7 @@ resource's own pages decide it:
 - dataset (``<namespace>/<name>``): ``GetDataset`` on it and its namespace, within the
   workspace's offer;
 - slides, documents, sheets: the feature, then ``GetProject`` on the project;
-- task: ``ListTasks``; file (a path in Workspace Files): ``GetFile`` on the path;
+- file (a path in Workspace Files): ``GetFile`` on the path;
 - app: ``GetAppProject``; orchestration (``<module>/<name>``): what the workspace's
   Orchestrations page lists for the user;
 - work_project, work_task, work_workflow, work_schedule: the feature ``work``, then
@@ -118,8 +118,6 @@ class IamReadAccess(port.ReadAccessPort):
             return await _datasets(user, workspace_id, ids)
         if resource_type in (port.SLIDES, port.DOCUMENTS, port.SHEETS):
             return await _projects(resource_type, user, workspace_id, ids)
-        if resource_type == port.TASK:
-            return await _whole("ListTasks", user, workspace_id, ids)
         if resource_type == port.FILE:
             return await _files(user, workspace_id, ids)
         if resource_type == port.APP:

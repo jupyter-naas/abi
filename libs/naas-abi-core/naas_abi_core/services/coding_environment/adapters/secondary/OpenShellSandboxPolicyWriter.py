@@ -1,0 +1,354 @@
+"""The sandbox policy writer of the OpenShell backend (``agent_session``'s
+``SandboxPolicyWriter``), on the connection of an ``OpenShellAdapter``.
+
+- ``live_sandboxes(container)``: ABI's sandboxes of an organisation (the
+  OpenShell workspaces labelled with its ``abi.org``), of a workspace (its
+  OpenShell workspace) or of a project (label ``abi.project``), read from the
+  gateway; a sandbox that is being deleted is left out. Their placement comes
+  from the raw annotations (``abi.org``, ``abi.workspace``, ``abi.project``),
+  the hash of the policy ABI wrote last from ``abi.policy-hash``, and
+  ``backend_id`` is the gateway's sandbox id (``metadata.id``), which its OCSF
+  records name.
+- ``gateway_identities()``: the subject (CN) of ABI's client certificate,
+  under which the gateway's records name ABI's own calls: as an ``Admin``
+  when ABI is an mTLS operator, else as a ``User`` (``user:<subject>``).
+- ``write(sandbox, policy)``: ``UpdateConfig`` with the whole policy, at the
+  sandbox's ``metadata.resource_version`` (compare-and-set), with the new hash
+  as an annotation. A sandbox changed meanwhile (``ABORTED``) or gone
+  (``NOT_FOUND``) is a ``PolicyWriteConflict``: the service reads it again,
+  composes again and writes again.
+- Drafts (the rules a sandbox asks for): ``drafts`` reads the pending
+  ``PolicyChunk``s (``GetDraftPolicy``), each as a ``DraftChunk`` (the host,
+  port, protocol and access of its proposed rule's endpoint, its binaries,
+  the binary that tried, and ``too_wide`` for a rule with more than one
+  endpoint, port or binary, or with ``allowed_ips``: the floor refuses it).
+  ``approve_draft`` first limits the chunk's proposed rule to the public
+  addresses (``EditDraftChunk``: ``allowed_ips`` = ``PUBLIC_ADDRESSES`` on
+  each endpoint; the rule that the approval adds to the sandbox's policy is
+  then as limited as the composed one), reads its new ``review_token``, and
+  approves it (``ApproveDraftChunk``); ``reject_draft`` rejects one
+  (``RejectDraftChunk``). A chunk not pending any more (``NOT_FOUND``,
+  ``FAILED_PRECONDITION``, or gone from the pending ones after the edit) is
+  ``DraftNotPending``. ``watch_drafts`` follows
+  ``WatchSandbox`` with ``follow_events`` from a cursor.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    DEFAULT_ACCESS,
+    DEFAULT_PORT,
+    PUBLIC_ADDRESSES,
+    ComposedSandboxPolicy,
+    DraftChunk,
+    DraftNotPending,
+    DraftWatch,
+    LiveSandbox,
+    Placement,
+    PolicyBase,
+    PolicyWriteConflict,
+    SandboxPolicySource,
+    SandboxPolicyWriter,
+    holds,
+    placement_of,
+)
+from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+    ANNOTATION_ORG,
+    ANNOTATION_OWNER,
+    ANNOTATION_POLICY_HASH,
+    ANNOTATION_PROJECT,
+    ANNOTATION_WORKSPACE,
+    LABEL_MANAGED,
+    LABEL_ORG,
+    LABEL_PROJECT,
+    OpenShellAdapter,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    WorkspaceNotFoundError,
+)
+from naas_abi_sdk.openshell.client import (
+    OpenShellClient,
+    OpenShellError,
+    label_value,
+    short_name,
+    stubs,
+)
+
+#: Codes of an ``UpdateConfig`` that met another writer, or no sandbox.
+_CONFLICT_CODES = frozenset({"ABORTED", "NOT_FOUND"})
+#: Codes of a draft answer whose chunk is not pending any more, or is gone.
+_NOT_PENDING_CODES = frozenset({"NOT_FOUND", "FAILED_PRECONDITION"})
+_ACCESS = {
+    "NETWORK_ACCESS_PRESET_READ_ONLY": "read-only",
+    "NETWORK_ACCESS_PRESET_READ_WRITE": "read-write",
+    "NETWORK_ACCESS_PRESET_FULL": "full",
+}
+
+
+def too_wide(chunk: Any) -> str:
+    """Why a ``PolicyChunk``'s proposed rule asks for more than one connection
+    of one process, else "". ``ApproveDraftChunk`` adds the whole rule, and
+    the floor checks one host, one port and one binary: a rule with more
+    endpoints, ports or binaries, or with addresses (``allowed_ips``), would
+    let through more than the floor saw. The sandbox's own chunks (one denied
+    connection each) have one of each; a rule that the agent in the sandbox
+    proposes (the gateway's policy advisor) can have more. The public
+    addresses alone (``PUBLIC_ADDRESSES``, as ``approve_draft`` limits a
+    rule) are not more."""
+    rule = chunk.proposed_rule
+    if len(rule.endpoints) > 1:
+        return "The rule names more than one endpoint"
+    if len(rule.binaries) > 1:
+        return "The rule names more than one binary"
+    paths = {b.path for b in rule.binaries if b.path}
+    if chunk.binary and paths and chunk.binary not in paths:
+        return "The rule names another binary than the one that tried"
+    if len(rule.endpoints):
+        endpoint = rule.endpoints[0]
+        ports = {int(p) for p in endpoint.ports if p}
+        if endpoint.port:
+            ports.add(int(endpoint.port))
+        if len(ports) > 1:
+            return "The rule names more than one port"
+        if len(endpoint.allowed_ips) and list(endpoint.allowed_ips) != list(
+            PUBLIC_ADDRESSES
+        ):
+            return "The rule names addresses (allowed_ips)"
+    return ""
+
+
+def _connection(chunk: DraftChunk) -> tuple[object, ...]:
+    """What an approval of a chunk lets through."""
+    return (chunk.host, chunk.port, chunk.binaries, chunk.protocol, chunk.access)
+
+
+def draft_of(chunk: Any) -> DraftChunk:
+    """An OpenShell ``PolicyChunk`` as a ``DraftChunk``: its proposed rule's
+    endpoint (a rule with none, or one of addresses only, has no host: the
+    service refuses it), and ``too_wide`` when the rule asks for more than
+    that endpoint, one port and one binary (the floor refuses it too)."""
+    rule = chunk.proposed_rule
+    endpoint = rule.endpoints[0] if len(rule.endpoints) else None
+    binaries = tuple(b.path for b in rule.binaries if b.path)
+    host, port, protocol, access = "", DEFAULT_PORT, "tcp", "full"
+    if endpoint is not None:
+        host = endpoint.host
+        port = endpoint.port or (endpoint.ports[0] if len(endpoint.ports) else 0)
+        port = port or DEFAULT_PORT
+        if endpoint.protocol == "rest":
+            protocol = "rest"
+            preset = stubs()[4].NetworkAccessPreset.Name(endpoint.access)
+            access = _ACCESS.get(preset, DEFAULT_ACCESS)
+    return DraftChunk(
+        id=chunk.id,
+        host=host,
+        port=int(port),
+        binary=chunk.binary or (binaries[0] if binaries else ""),
+        protocol=protocol,
+        access=access,
+        rule_name=chunk.rule_name or rule.name,
+        binaries=binaries,
+        status=chunk.status,
+        review_token=chunk.review_token,
+        hit_count=int(chunk.hit_count),
+        too_wide=too_wide(chunk),
+    )
+
+
+class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
+    """See the module docstring. Built by ``OpenShellAdapter.sandbox_policy_writer``."""
+
+    def __init__(self, adapter: OpenShellAdapter) -> None:
+        self._adapter = adapter
+
+    @property
+    def _client(self) -> OpenShellClient:
+        return self._adapter.client
+
+    def base(self) -> PolicyBase:
+        return self._adapter.policy_base()
+
+    def bind_source(self, source: SandboxPolicySource) -> None:
+        self._adapter.use_sandbox_policy(source)
+
+    def gateway_identities(self) -> tuple[str, ...]:
+        """ABI's identity as the gateway's records name it: the subject of
+        its client certificate, an ``Admin`` when it is an mTLS operator, else
+        a ``User`` (``user:<subject>``: a gateway with the Docker driver and
+        no OIDC)."""
+        subject = self._adapter.operator_subject()
+        if not subject:
+            return ()
+        return (subject,) if self._client.is_operator() else (f"user:{subject}",)
+
+    # -- reads ----------------------------------------------------------------------
+
+    def _workspaces(self, where: Placement | None) -> list[str]:
+
+        if where is not None and where.workspace:
+            return [short_name("w", where.organization, where.workspace)]
+        selector = f"{LABEL_MANAGED}=true"
+        if where is not None:
+            selector += f",{LABEL_ORG}={label_value(where.organization or '-')}"
+        return self._client.workspaces(selector)
+
+    def _live(self, workspace: str, found: Any) -> LiveSandbox | None:
+
+        meta = found.metadata
+        if meta.labels.get(LABEL_MANAGED) != "true":
+            return None
+        phase = stubs()[1].SandboxPhase.Name(found.status.phase)
+        if phase == "SANDBOX_PHASE_DELETING" or meta.HasField("deletion_time"):
+            return None
+        annotations = dict(meta.annotations)
+        return LiveSandbox(
+            id=f"{workspace}.{meta.name}",
+            placement=Placement(
+                organization=annotations.get(ANNOTATION_ORG, ""),
+                workspace=annotations.get(ANNOTATION_WORKSPACE, ""),
+                project=annotations.get(ANNOTATION_PROJECT, ""),
+            ),
+            owner=annotations.get(ANNOTATION_OWNER, ""),
+            policy_hash=annotations.get(ANNOTATION_POLICY_HASH, ""),
+            resource_version=int(meta.resource_version),
+            backend_id=meta.id,
+        )
+
+    def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:
+
+        where = placement_of(container) if container is not None else None
+        selector = f"{LABEL_MANAGED}=true"
+        if where is not None and where.project:
+            selector += f",{LABEL_PROJECT}={label_value(where.project)}"
+        found: list[LiveSandbox] = []
+        for workspace in self._workspaces(where):
+            try:
+                listed = list(self._client.sandboxes(workspace, selector))
+            except OpenShellError as exc:
+                if exc.code == "NOT_FOUND":
+                    continue  # no sandbox was made in that workspace yet
+                raise
+            for sandbox in listed:
+                live = self._live(workspace, sandbox)
+                # The raw annotations decide: a label can be a hash.
+                if live is not None and holds(container, live.placement):
+                    found.append(live)
+        return sorted(found, key=lambda s: s.id)
+
+    def sandbox(self, sandbox_id: str) -> LiveSandbox | None:
+        try:
+            workspace, name = self._adapter.parse_environment(sandbox_id)
+        except WorkspaceNotFoundError:
+            return None
+        found = self._client.sandbox(workspace, name)
+        return self._live(workspace, found) if found is not None else None
+
+    # -- writes ---------------------------------------------------------------------
+
+    def write(self, sandbox: LiveSandbox, policy: ComposedSandboxPolicy) -> LiveSandbox:
+
+        try:
+            workspace, name = self._adapter.parse_environment(sandbox.id)
+        except WorkspaceNotFoundError:
+            raise PolicyWriteConflict(f"Sandbox {sandbox.id} is not ABI's") from None
+        try:
+            self._client.update_policy(
+                workspace,
+                name,
+                self._adapter.policy_message(policy),
+                expected_resource_version=sandbox.resource_version,
+                annotations={ANNOTATION_POLICY_HASH: policy.hash},
+            )
+        except OpenShellError as exc:
+            if exc.code in _CONFLICT_CODES:
+                raise PolicyWriteConflict(str(exc)) from None
+            raise
+        return LiveSandbox(
+            id=sandbox.id,
+            placement=sandbox.placement,
+            owner=sandbox.owner,
+            policy_hash=policy.hash,
+            resource_version=sandbox.resource_version + 1,
+        )
+
+    # -- drafts -----------------------------------------------------------------------
+
+    def _names(self, sandbox_id: str) -> tuple[str, str] | None:
+        try:
+            return self._adapter.parse_environment(sandbox_id)
+        except WorkspaceNotFoundError:
+            return None
+
+    def drafts(self, sandbox_id: str) -> list[DraftChunk]:
+        names = self._names(sandbox_id)
+        if names is None:
+            return []
+        try:
+            chunks = self._client.draft_chunks(*names, "pending")
+        except OpenShellError as exc:
+            if exc.code == "NOT_FOUND":
+                return []  # the sandbox is gone
+            raise
+        return [draft_of(chunk) for chunk in chunks if chunk.status == "pending"]
+
+    def approve_draft(self, sandbox_id: str, chunk: DraftChunk) -> None:
+        names = self._names(sandbox_id)
+        if names is None:
+            raise DraftNotPending(f"Sandbox {sandbox_id} is not ABI's")
+        try:
+            token = self._limit_to_public(names, chunk)
+            self._client.approve_draft(*names, chunk.id, token)
+        except OpenShellError as exc:
+            if exc.code in _NOT_PENDING_CODES:
+                raise DraftNotPending(str(exc)) from None
+            raise
+
+    def _limit_to_public(self, names: tuple[str, str], chunk: DraftChunk) -> str:
+        """The chunk's proposed rule, limited to the public addresses
+        (``EditDraftChunk``); the review token to approve it with. The chunk
+        must be the one read (the same review token: else its proposal
+        changed, ``DraftNotPending``), and still ask for the same connection
+        after the edit. A rule limited already is not edited."""
+        found = self._pending(names, chunk.id)
+        if found.review_token != chunk.review_token:
+            raise DraftNotPending(f"The proposal of chunk {chunk.id} changed")
+        rule = type(found.proposed_rule)()
+        rule.CopyFrom(found.proposed_rule)
+        changed = False
+        for endpoint in rule.endpoints:
+            if list(endpoint.allowed_ips) != list(PUBLIC_ADDRESSES):
+                del endpoint.allowed_ips[:]
+                endpoint.allowed_ips.extend(PUBLIC_ADDRESSES)
+                changed = True
+        if not changed:
+            return str(found.review_token)
+        self._client.edit_draft(*names, chunk.id, rule)
+        edited = self._pending(names, chunk.id)
+        if _connection(draft_of(edited)) != _connection(chunk) or too_wide(edited):
+            raise DraftNotPending(f"The proposal of chunk {chunk.id} changed")
+        return str(edited.review_token)
+
+    def _pending(self, names: tuple[str, str], chunk_id: str) -> Any:
+        for found in self._client.draft_chunks(*names, "pending"):
+            if found.id == chunk_id:
+                return found
+        raise DraftNotPending(f"No pending chunk {chunk_id}")
+
+    def reject_draft(self, sandbox_id: str, chunk_id: str, reason: str) -> None:
+        names = self._names(sandbox_id)
+        if names is None:
+            raise DraftNotPending(f"Sandbox {sandbox_id} is not ABI's")
+        try:
+            self._client.reject_draft(*names, chunk_id, reason)
+        except OpenShellError as exc:
+            if exc.code in _NOT_PENDING_CODES:
+                raise DraftNotPending(str(exc)) from None
+            raise
+
+    def watch_drafts(self, sandbox_id: str, after_cursor: str = "") -> DraftWatch:
+        names = self._names(sandbox_id)
+        if names is None:
+            raise ValueError(f"Sandbox {sandbox_id} is not ABI's")
+        return self._client.watch_drafts(*names, after_cursor=after_cursor)

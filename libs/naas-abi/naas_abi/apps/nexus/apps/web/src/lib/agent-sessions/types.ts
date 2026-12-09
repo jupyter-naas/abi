@@ -1,0 +1,116 @@
+/**
+ * The shapes of the agent session routes (`/api/agent-sessions`), as the API gives them.
+ * The service, its events and its states: the core `agent_session` service's AGENTS.md.
+ */
+
+export type SessionState = 'starting' | 'idle' | 'running' | 'waiting' | 'stopped' | 'closed' | 'failed';
+
+export const SESSION_STATES: readonly SessionState[] = [
+  'starting',
+  'idle',
+  'running',
+  'waiting',
+  'stopped',
+  'closed',
+  'failed',
+];
+
+export interface OpenRequest {
+  request_id: string;
+  kind: 'permission' | 'question' | string;
+}
+
+export interface AgentSession {
+  id: string;
+  owner: string;
+  workspace_id: string;
+  profile_id: string;
+  title: string | null;
+  state: SessionState;
+  mode: string | null;
+  agent: { name: string | null; version: string | null; protocol_version: number | null; load_session: boolean } | null;
+  current_turn_id: string | null;
+  open_requests: OpenRequest[];
+  last_seq: number;
+  created_at: string;
+  updated_at: string;
+  last_activity_at: string;
+  machine_id: string | null;
+  direct: boolean;
+  environment_id: string | null;
+  repository: string | null;
+  branch: string | null;
+}
+
+export interface SessionPage {
+  items: AgentSession[];
+  cursor: string | null;
+}
+
+/** One stored event: `seq` orders them in a session, from 1. */
+export interface SessionEvent {
+  session_id: string;
+  seq: number;
+  at: string;
+  kind: string;
+  turn_id: string | null;
+  data: Record<string, unknown>;
+}
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  description: string | null;
+  program: string;
+  model: string;
+  builtin: boolean;
+  workspace_id: string | null;
+  /** The caller may start a session with it. */
+  usable: boolean;
+  /** The workspace offers its model. */
+  model_offered: boolean;
+}
+
+export interface RepoItem {
+  repo_id: string;
+  name: string;
+  default_branch: string;
+  empty: boolean;
+}
+
+export interface BranchItem {
+  name: string;
+  protected: boolean;
+}
+
+/** A link to a file of the session (`POST /{id}/files` gives it), for a prompt. */
+export interface ResourceLink {
+  type: 'resource_link';
+  uri: string;
+  name: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface TextBlock {
+  type: 'text';
+  text: string;
+}
+
+/** A prompt's content: text, and links to the session's files. */
+export type ContentBlock = TextBlock | ResourceLink;
+
+export interface StartInput {
+  workspace_id: string;
+  profile_id: string;
+  title?: string;
+  prompt?: string;
+  repository?: string;
+  branch?: string;
+}
+
+/** A permission takes `option_id`; a question takes `action` (and `content` on accept). */
+export type AnswerInput =
+  | { option_id: string }
+  | { action: 'accept'; content: Record<string, unknown> }
+  | { action: 'decline' | 'cancel' };

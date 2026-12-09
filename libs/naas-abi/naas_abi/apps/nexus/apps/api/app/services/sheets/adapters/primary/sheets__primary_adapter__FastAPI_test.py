@@ -625,10 +625,6 @@ class _FakeLocalCoding:
         del workspace_id
         return _LOCAL_SIDECAR_BASE, _LOCAL_SIDECAR_SECRET
 
-    def get_harness_binding(self, *, workspace_id: str):
-        del workspace_id
-        return "http://127.0.0.1:18202"
-
     def get_workspace_ui_url(self, *, workspace_id: str):
         del workspace_id
         return None

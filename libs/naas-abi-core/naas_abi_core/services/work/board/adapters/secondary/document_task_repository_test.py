@@ -220,6 +220,58 @@ async def test_a_read_during_a_change_of_the_body_gives_the_task(work_store, sav
     assert read.description == ("second" if saves == 1 else "third")
 
 
+class SavesBeforeAllBodies(WorkStore):
+    """The store as a reader of a project sees it when another process saves a task between
+    the reader's read of the cards and its read of the bodies: `saves` runs once, before it."""
+
+    def __init__(self, store: WorkStore, saves) -> None:
+        super().__init__(store.documents)
+        self._saves, self._left = saves, 1
+
+    async def all(self, collection, where=(), *args, **kwargs):
+        if collection is BODIES and self._left > 0:
+            self._left -= 1
+            await self._saves()
+        return await super().all(collection, where, *args, **kwargs)
+
+
+async def _saving(writer: DocumentTaskRepository, task_id: int, description: str):
+    async def save() -> None:
+        current = await writer.get(task_id)
+        assert current is not None
+        await writer.save_many([dataclasses.replace(current, description=description)])
+
+    return save
+
+
+async def test_a_family_read_during_a_change_of_a_body_gives_each_task(work_store):
+    """A named read of the board reads a task's family: a save between the card read and the
+    body read does not leave the task out."""
+    writer = DocumentTaskRepository(work_store)
+    parent, a, b = await family(writer)
+
+    for named in (parent.id, a.id):
+        save = await _saving(writer, named, f"changed {named}")
+        reader = DocumentTaskRepository(SavesBeforeBodies(work_store, save, 1))
+        read = {t.id: t for t in await reader.of_family(named)}
+        assert named in read
+        assert read[named].description == f"changed {named}"
+    assert {t.id for t in await writer.of_family(parent.id)} == {parent.id, a.id, b.id}
+
+
+async def test_a_project_read_during_a_change_of_a_body_gives_each_task(work_store):
+    writer = DocumentTaskRepository(work_store)
+    first = await writer.add(7, "one", "first", (), "ready", 1.0, T0)
+    other = await writer.add(7, "two", "first", (), "ready", 2.0, T0)
+    save = await _saving(writer, first.id, "second")
+    reader = DocumentTaskRepository(SavesBeforeAllBodies(work_store, save))
+
+    read = {t.id: t for t in await reader.of_project(7)}
+
+    assert set(read) == {first.id, other.id}
+    assert read[first.id].description == "second"
+
+
 async def test_a_read_finds_no_task_when_its_body_is_gone_and_its_card_did_not_change(
     work_store,
 ):

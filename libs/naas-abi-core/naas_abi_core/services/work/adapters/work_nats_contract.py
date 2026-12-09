@@ -93,6 +93,7 @@ OPERATIONS = (
     "add_note",
     "link_tasks",
     "unlink_tasks",
+    "remove_file",
     "approve_stage",
     "start_run",
     "stop_run",
@@ -117,6 +118,8 @@ OPERATIONS = (
 
 # The header that carries the caller's engine token (``engine.nats_auth``).
 AUTH_HEADER = "Nats-Auth-Token"
+# The response field that carries the part of a workflow a refusal names (`UpdateWorkflowResponse`).
+ELEMENT = "invalid_element"
 
 NOT_FOUND = "NOT_FOUND"
 PERMISSION_DENIED = "PERMISSION_DENIED"
@@ -156,6 +159,11 @@ class Refusal(NamedTuple):
     task_id: int | None = None
 
 
+def element_of(exc: BaseException) -> str | None:
+    """The part of a workflow a refusal names, sent with it (`invalid_element`, where the response has one)."""
+    return exc.element if isinstance(exc, WorkInvalid) else None
+
+
 def error_of(exc: BaseException) -> Refusal | None:
     """The refusal of an error; None for a fault of the service."""
     if isinstance(exc, WorkUnavailable):
@@ -182,14 +190,16 @@ def raise_for_error(
     message: str,
     stored_version: int | None = None,
     task_id: int | None = None,
+    element: str | None = None,
 ) -> NoReturn:
-    """Raise what the primary encoded, as the service raises it in process."""
+    """Raise what the primary encoded, as the service raises it in process. `element`: the part of a workflow a
+    refusal names (`WorkInvalid.element`)."""
     if code == NOT_FOUND:
         raise WorkNotFound(message)
     if code in (PERMISSION_DENIED, "UNAUTHENTICATED"):
         raise PermissionDeniedError(message=message)
     if code in _REFUSED:
-        raise WorkInvalid(message)
+        raise WorkInvalid(message, element=element)
     if code == VERSION_CONFLICT:
         raise WorkConflict(message, version=stored_version)
     if code == BUSY:

@@ -292,6 +292,20 @@ class TaskRun(_message.Message):
     asked_at: _timestamp_pb2.Timestamp
     def __init__(self, id: _Optional[str] = ..., task_id: _Optional[int] = ..., agent: _Optional[str] = ..., column: _Optional[str] = ..., status: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., session_id: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., asked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
+class TaskState(_message.Message):
+    __slots__ = ("task_id", "held", "after", "after_hold", "runs")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    HELD_FIELD_NUMBER: _ClassVar[int]
+    AFTER_FIELD_NUMBER: _ClassVar[int]
+    AFTER_HOLD_FIELD_NUMBER: _ClassVar[int]
+    RUNS_FIELD_NUMBER: _ClassVar[int]
+    task_id: int
+    held: str
+    after: _containers.RepeatedScalarFieldContainer[int]
+    after_hold: str
+    runs: _containers.RepeatedCompositeFieldContainer[TaskRun]
+    def __init__(self, task_id: _Optional[int] = ..., held: _Optional[str] = ..., after: _Optional[_Iterable[int]] = ..., after_hold: _Optional[str] = ..., runs: _Optional[_Iterable[_Union[TaskRun, _Mapping]]] = ...) -> None: ...
+
 class TaskDetail(_message.Message):
     __slots__ = ("task", "notes", "files", "links", "history", "runs")
     TASK_FIELD_NUMBER: _ClassVar[int]
@@ -419,28 +433,32 @@ class DeleteProjectResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class BoardRequest(_message.Message):
-    __slots__ = ("context", "workspace_id", "project_id", "stage", "archived")
+    __slots__ = ("context", "workspace_id", "project_id", "stage", "archived", "task_ids")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     STAGE_FIELD_NUMBER: _ClassVar[int]
     ARCHIVED_FIELD_NUMBER: _ClassVar[int]
+    TASK_IDS_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     workspace_id: str
     project_id: int
     stage: str
     archived: bool
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., project_id: _Optional[int] = ..., stage: _Optional[str] = ..., archived: bool = ...) -> None: ...
+    task_ids: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., project_id: _Optional[int] = ..., stage: _Optional[str] = ..., archived: bool = ..., task_ids: _Optional[_Iterable[int]] = ...) -> None: ...
 
 class BoardResponse(_message.Message):
-    __slots__ = ("error", "tasks", "conflict_detail")
+    __slots__ = ("error", "tasks", "states", "conflict_detail")
     ERROR_FIELD_NUMBER: _ClassVar[int]
     TASKS_FIELD_NUMBER: _ClassVar[int]
+    STATES_FIELD_NUMBER: _ClassVar[int]
     CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
     error: _common_pb2.CallError
     tasks: _containers.RepeatedCompositeFieldContainer[Task]
+    states: _containers.RepeatedCompositeFieldContainer[TaskState]
     conflict_detail: ConflictDetail
-    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., states: _Optional[_Iterable[_Union[TaskState, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class GetTaskRequest(_message.Message):
     __slots__ = ("context", "task_id")
@@ -634,6 +652,26 @@ class UnlinkTasksResponse(_message.Message):
     conflict_detail: ConflictDetail
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
+class RemoveFileRequest(_message.Message):
+    __slots__ = ("context", "task_id", "file_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    FILE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    task_id: int
+    file_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ..., file_id: _Optional[int] = ...) -> None: ...
+
+class RemoveFileResponse(_message.Message):
+    __slots__ = ("error", "file", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    file: TaskFile
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., file: _Optional[_Union[TaskFile, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
 class ApproveStageRequest(_message.Message):
     __slots__ = ("context", "task_id", "stage")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
@@ -769,14 +807,16 @@ class UpdateWorkflowRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., workflow_id: _Optional[int] = ..., definition: _Optional[bytes] = ..., version: _Optional[int] = ...) -> None: ...
 
 class UpdateWorkflowResponse(_message.Message):
-    __slots__ = ("error", "workflow", "conflict_detail")
+    __slots__ = ("error", "workflow", "conflict_detail", "invalid_element")
     ERROR_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    INVALID_ELEMENT_FIELD_NUMBER: _ClassVar[int]
     error: _common_pb2.CallError
     workflow: BoardWorkflow
     conflict_detail: ConflictDetail
-    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., workflow: _Optional[_Union[BoardWorkflow, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+    invalid_element: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., workflow: _Optional[_Union[BoardWorkflow, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ..., invalid_element: _Optional[str] = ...) -> None: ...
 
 class DeleteWorkflowRequest(_message.Message):
     __slots__ = ("context", "workspace_id", "workflow_id")

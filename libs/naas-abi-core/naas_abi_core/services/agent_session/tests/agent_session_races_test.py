@@ -68,6 +68,9 @@ class SlowConnection(AgentConnection):
     async def wait(self) -> int:
         return await self.inner.wait()
 
+    async def resize(self, cols: int, rows: int) -> None:
+        await self.inner.resize(cols, rows)
+
     async def close(self) -> None:
         await asyncio.sleep(self.close_delay)
         await self.inner.close()
@@ -81,11 +84,22 @@ class SlowTransport(AgentTransport):
         self.open_delay, self.close_delay = open_delay, close_delay
         self.connections: list[SlowConnection] = []
 
-    async def open(self, spec: LaunchSpec) -> AgentConnection:
+    async def open(self, spec: LaunchSpec, *, terminal=None) -> AgentConnection:
         await asyncio.sleep(self.open_delay)
-        connection = SlowConnection(await self.inner.open(spec), self.close_delay)
+        connection = SlowConnection(
+            await self.inner.open(spec, terminal=terminal), self.close_delay
+        )
         self.connections.append(connection)
         return connection
+
+    def paste_folder(self, target):
+        return self.inner.paste_folder(target)
+
+    async def put_file(self, target, *, name, chunks):
+        return await self.inner.put_file(target, name=name, chunks=chunks)
+
+    async def remove_files(self, target):
+        await self.inner.remove_files(target)
 
 
 class FlakyStore(SessionStoreInMemoryAdapter):

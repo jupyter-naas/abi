@@ -4,6 +4,10 @@ A request model forbids fields it does not name: no body names a workspace, a
 project or an owner (they come from the path and from the stored objects), and a
 body that tries is a 422. A response model is the ``Work`` port's model of the
 same name (``naas_abi_core.services.work.WorkPorts``), read from its attributes.
+
+``allowed``: the ``work:`` actions the caller may perform on the resource, by their
+bare names (``work__primary_adapter__allowed``). The pages hide the write actions that
+are not in it; the service still decides each write.
 """
 
 from __future__ import annotations
@@ -69,10 +73,19 @@ class ProjectResponse(_Response):
     issues: bool
     default_branch: str | None
     version: int
+    allowed: list[str] = Field(
+        default_factory=list,
+        description="The caller's actions on the project (GetProject, UpdateProject, "
+        "DeleteProject) and CreateTask when it may make a task in it.",
+    )
 
 
 class ProjectList(BaseModel):
     items: list[ProjectResponse]
+    allowed: list[str] = Field(
+        default_factory=list,
+        description="CreateProject, when the caller may make a project in the workspace.",
+    )
 
 
 # -- tasks ---------------------------------------------------------------------------
@@ -156,6 +169,11 @@ class TaskResponse(_Response):
     idempotency_key: str | None
     version: int
     edits: dict[str, int]
+    allowed: list[str] | None = Field(
+        default=None,
+        description="The caller's actions on the task, given by its read (GET a task); "
+        "null on the board (see the board's allowed) and in the answer of a write.",
+    )
 
 
 class NoteResponse(_Response):
@@ -165,8 +183,12 @@ class NoteResponse(_Response):
     kind: str
     body: str
     created_at: datetime
-    by_id: str | None
-    by_name: str | None
+    by_id: str | None = Field(description="Who did it: a Nexus user's id, or a service account's.")
+    by_name: str | None = Field(
+        description="Their name as Nexus names them now; null for a person the caller may not "
+        "see (one who left, one of another workspace)."
+    )
+    by_you: bool = Field(default=False, description="Whether the caller did it.")
 
 
 class FileResponse(_Response):
@@ -196,8 +218,12 @@ class EventResponse(_Response):
     kind: str
     author: str
     at: datetime
-    by_id: str | None
-    by_name: str | None
+    by_id: str | None = Field(description="Who did it: a Nexus user's id, or a service account's.")
+    by_name: str | None = Field(
+        description="Their name as Nexus names them now; null for a person the caller may not "
+        "see (one who left, one of another workspace)."
+    )
+    by_you: bool = Field(default=False, description="Whether the caller did it.")
     source: str | None
     target: str | None
     field: str | None
@@ -217,7 +243,8 @@ class RunResponse(_Response):
 
 
 class TaskDetailResponse(_Response):
-    """The task panel: the task with its notes, files, links, history and runs."""
+    """The task panel: the task with its notes, files, links, history and runs. ``you``:
+    the caller's id as a task's ``owner_id`` and a run's agent session owner give it."""
 
     task: TaskResponse
     notes: list[NoteResponse]
@@ -225,13 +252,40 @@ class TaskDetailResponse(_Response):
     links: list[LinkResponse]
     history: list[EventResponse]
     runs: list[RunResponse]
+    you: str | None = Field(
+        default=None, description="The caller's id as a task's owner_id gives it."
+    )
+
+
+class TaskStateResponse(_Response):
+    """What a board card shows of a task beyond the task itself. ``held``: why the work
+    service no longer starts its agents by itself (null: not held). ``after``: the tasks
+    it comes after that have not landed; ``after_hold``: what they hold back now
+    (``starts``: its build, ``lands``: its landing, null: nothing). ``runs``: the newest
+    run of each agent of the column it is in, newest first. No time tells a run of this
+    stay in the column from a run of an earlier stay there."""
+
+    task_id: int
+    held: str | None = None
+    after: list[int] = Field(default_factory=list)
+    after_hold: str | None = None
+    runs: list[RunResponse] = Field(default_factory=list)
 
 
 class BoardResponse(_Response):
     """The tasks the caller may see, in column then in-column order (archived ones
-    newest first)."""
+    newest first). ``allowed``: by project id, the caller's actions on the project's
+    tasks (decided on its new task's name, as roles give them); a grant or a refusal on
+    one task alone shows in that task's own read. ``states``: one per task, in the same
+    order (an archived task's holds nothing and runs nothing). ``you``: the caller's id as
+    a task's ``owner_id`` gives it (their IAM principal, not their Nexus user id)."""
 
     tasks: list[TaskResponse]
+    allowed: dict[int, list[str]] = Field(default_factory=dict)
+    states: list[TaskStateResponse] = Field(default_factory=list)
+    you: str | None = Field(
+        default=None, description="The caller's id as a task's owner_id gives it."
+    )
 
 
 class NoteList(BaseModel):
@@ -283,10 +337,50 @@ class WorkflowResponse(_Response):
     definition: dict[str, Any]
     owner_id: str | None
     version: int
+    allowed: list[str] = Field(
+        default_factory=list,
+        description="The caller's actions on the workflow (GetWorkflow, UpdateWorkflow, "
+        "DeleteWorkflow).",
+    )
 
 
 class WorkflowList(BaseModel):
     items: list[WorkflowResponse]
+    allowed: list[str] = Field(
+        default_factory=list,
+        description="CreateWorkflow, when the caller may make a workflow in the workspace.",
+    )
+
+
+class WorkflowLimits(BaseModel):
+    """What the editor may build: at most ``columns`` columns, and ``agents_per_column``
+    agents in a column."""
+
+    columns: int
+    agents_per_column: int
+
+
+class RecipeOption(BaseModel):
+    """An agent profile the caller may choose for a recipe: ``models``, the models of it
+    that the workspace offers (a profile runs one: none when the workspace does not
+    offer it); ``efforts``, the efforts its program takes (none: no effort setting)."""
+
+    id: str
+    name: str
+    models: list[str]
+    efforts: list[str]
+
+
+class WorkflowOptionsResponse(BaseModel):
+    """What the workflow editor offers: the limits of a workflow, and the agent profiles
+    the caller may use in the workspace (none without the ``agent_session`` service, or
+    for a caller who may not use agent sessions there). ``providers``: the profile that
+    each agent provider id names (``services.work.profiles``), as a recipe saved before
+    recipes named profiles gives it (``claude``)."""
+
+    limits: WorkflowLimits
+    profiles: list[RecipeOption]
+    providers: dict[str, str] = {}
 
 
 # -- schedules -----------------------------------------------------------------------
@@ -446,6 +540,11 @@ class ErrorDetail(BaseModel):
     edits: dict[str, int] | None = None
     task_id: int | None = None
     field: str | None = None
+    element: str | None = Field(
+        default=None,
+        description="With INVALID: the part of a workflow the refusal names "
+        "(column:<id>, agent:<id>, edge:<from>:<to>, workflow).",
+    )
 
 
 class ValidationIssue(BaseModel):

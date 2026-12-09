@@ -39,7 +39,7 @@ export function ViewBar({
       defaultFilterProperty="category"
       groupedTypes={['board']}
       defaultGroupBy="module"
-      // Icons only, tabs and tools on one row: like Tasks, and no labels on a phone (#1661).
+      // Icons only, tabs and tools on one row, and no labels on a phone (#1661).
       iconOnly
       singleRow
       // Under the page's title, flush with the cards (as Datasets' namespaces).

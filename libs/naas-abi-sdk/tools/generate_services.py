@@ -59,11 +59,19 @@ DOMAINS = {
         [
             "AgentInfo",
             "RequestRef",
+            "TerminalLease",
             "AgentSession",
             "AgentSessionEvent",
             "ProfileSpec",
             "AgentProfile",
             "ProfileView",
+            "AllowedHost",
+            "HostPattern",
+            "SandboxPolicyDocument",
+            "SandboxPolicyRule",
+            "InactiveSandboxPolicyRule",
+            "EffectiveSandboxPolicy",
+            "AccessRequestRecord",
         ],
     ),
     "work": (
@@ -256,6 +264,12 @@ class Page:
 @dataclass
 class AgentSessionPage:
     items: list[AgentSession]
+    cursor: str | None = None
+
+
+@dataclass
+class AccessRequestPage:
+    items: list[AccessRequestRecord]
     cursor: str | None = None
 
 

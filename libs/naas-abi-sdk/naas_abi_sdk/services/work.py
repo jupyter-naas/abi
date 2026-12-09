@@ -404,6 +404,13 @@ class WorkService:
     async def unlink_tasks(self, task_id: int, other_id: int) -> None:
         await self._call("unlink_tasks", {"task_id": task_id, "other_id": other_id})
 
+    async def remove_file(self, task_id: int, file_id: int) -> TaskFile:
+        """Remove a file of the task; returns the file removed."""
+        response = await self._call(
+            "remove_file", {"task_id": task_id, "file_id": file_id}
+        )
+        return decode(response.file)
+
     async def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
         """Approve the task's stage (``stage``: the stage it must be in), which
         moves it on."""

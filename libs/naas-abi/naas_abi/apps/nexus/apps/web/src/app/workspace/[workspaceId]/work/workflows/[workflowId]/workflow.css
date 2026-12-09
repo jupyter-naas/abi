@@ -1,0 +1,46 @@
+/* One workflow: its editor fills the page under the title. The page frame (.work-page) is in
+   ../../work.css; the editor's own parts are in components/work/workflow-editor.css. */
+
+.work-workflow-gone {
+  flex: 1;
+}
+
+.work-workflow-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--muted-foreground-hex);
+}
+
+.work-workflow-back:hover {
+  background: var(--muted-bg-hex);
+  color: var(--foreground-hex);
+}
+
+.work-workflow-back:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: -2px;
+}
+
+.work-workflow-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: 0 var(--space-6) var(--space-4);
+}
+
+@media (max-width: 767px) {
+  /* The Work shell gives a phone its own back link. */
+  .work-workflow-back {
+    display: none;
+  }
+
+  .work-workflow-body {
+    overflow-y: auto;
+    padding: 0 var(--space-3) var(--space-3);
+  }
+}

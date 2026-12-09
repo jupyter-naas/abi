@@ -75,13 +75,17 @@ def test_each_action_names_its_subjects_under_the_prefix():
 
 
 def test_a_file_s_bytes_travel_on_the_transfer_stream():
-    """`AddFile` uploads (its `write` included); `GetTask` reads a file and a run's events, and never uploads."""
+    """`AddFile` uploads (its `write` included) and removes a file; `GetTask` reads a file and a run's events, and never
+    uploads."""
     actions = {a.name: set(a.subjects) for a in CATALOG.actions}
     stream = {
         f"{TRANSFER_PREFIX}.open",
         *(f"{TRANSFER_PREFIX}.*.{step}" for step in ("start", "read", "close")),
     }
-    assert actions["AddFile"] == stream | {f"{TRANSFER_PREFIX}.*.write"}
+    assert actions["AddFile"] == stream | {
+        f"{TRANSFER_PREFIX}.*.write",
+        f"{SUBJECT_PREFIX}.remove_file",
+    }
     events = {
         f"{EVENTS_PREFIX}.open",
         *(f"{EVENTS_PREFIX}.*.{step}" for step in ("start", "read", "close")),

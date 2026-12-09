@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## Next release: terminal takeover of an agent session
+
+- **agent_session**: `TakeOverRequest`/`Response`, `GiveBackRequest`/`Response`
+  and `AttachTerminalRequest`/`Response` on `abi.svc.agent_session.v1.take_over`,
+  `give_back` and `attach_terminal`. A terminal tab's frames are app.v1
+  `WebSocketFrame` on stream inboxes, with JSON control messages in text frames.
+  `TerminalLease` and `AgentSession.lease` (field 24); `ProfileView.terminal`
+  (field 4). New messages and fields only: no field number changes, and
+  `contract_major` stays 1.
+
 ## Next release: WebSockets for module apps
 
 - **app**: `WebSocketOpen` and `WebSocketAccepted` open a WebSocket to a remote
@@ -10,6 +20,11 @@
 - **document**: `IndexSpec` (`equal`, `sort`) and `CollectionSpec.indexes` (field 5)
   declare compound indexes: equality fields, then one sort field. A new message and
   a new repeated field only: no field number changes, and `contract_major` stays 1.
+- **agent_session**: `ContentBlock` takes a `resource_link` (`uri` 3, `name` 4,
+  `mime_type` 5, `size` 6): a prompt links to a file of the session. The new
+  `AddFile` message is the metadata of the "add_file" transfer, an upload that
+  writes a person's file into the session's sandbox. New fields and a new message
+  only: no field number changes, and `contract_major` stays 1.
 
 <!-- version list -->
 

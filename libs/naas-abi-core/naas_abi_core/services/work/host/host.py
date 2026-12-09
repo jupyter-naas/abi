@@ -55,7 +55,11 @@ from naas_abi_core.services.work.board.adapters.secondary.document_task_reposito
     DocumentTaskRepository,
 )
 from naas_abi_core.services.work.board.domain.models import Task
-from naas_abi_core.services.work.host.composition import WorkspaceWork, compose
+from naas_abi_core.services.work.host.composition import (
+    RecipeBinding,
+    WorkspaceWork,
+    compose,
+)
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS, WorkLease
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     PROJECTS,
@@ -160,13 +164,16 @@ class WorkHost:
         tick_seconds: float | None = TICK_SECONDS,
         owners: OwnerAccess | None = None,
         revision: Callable[[], int] | None = None,
+        recipes: RecipeBinding | None = None,
     ) -> None:
         """`sessions`: the agent sessions of runs (`RefusingRuns` by default). `organisation_of`: a workspace's
         organisation, read in a worker thread (IAM's container of the workspace). `owner`: this process's id in the
         lease. `tick_seconds`: how often its own loop ticks the schedules; None: never (the kernel job does).
         `owners`: whether a schedule's owner works on its project (None: they always do); `revision`: IAM's
         authorization revision, read in a worker thread (None, or one that raises: the owners are checked each
-        `OWNER_CHECK_SECONDS`)."""
+        `OWNER_CHECK_SECONDS`). `recipes`: how workflows' recipes are checked (`RecipeBinding`: on agent profiles
+        when given them)."""
+        self.recipes = recipes or RecipeBinding()
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -343,6 +350,7 @@ class WorkHost:
                     _Followed(self._sessions, self._following, workspace),
                     _HostLabels(self),
                     self._clock,
+                    self.recipes,
                     owners=self._owners.in_workspace(workspace)
                     if isinstance(self._owners, IAMOwnerAccess)
                     else self._owners,

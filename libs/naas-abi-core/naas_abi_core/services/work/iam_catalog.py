@@ -133,7 +133,7 @@ CATALOG = ActionCatalog(
         _action("MoveTask", "write", TASK, "move_task"),
         _action("ArchiveTask", "write", TASK, "archive_task", "unarchive_task"),
         _action("AddNote", "write", TASK, "add_note"),
-        _action("AddFile", "write", TASK, streams=UPLOAD),
+        _action("AddFile", "write", TASK, "remove_file", streams=UPLOAD),
         _action("LinkTasks", "write", TASK, "link_tasks", "unlink_tasks"),
         _action("StartRun", "write", TASK, "start_run"),
         _action("StopRun", "write", TASK, "stop_run"),

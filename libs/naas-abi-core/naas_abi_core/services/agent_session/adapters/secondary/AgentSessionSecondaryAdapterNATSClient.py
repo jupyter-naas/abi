@@ -33,6 +33,10 @@ and drops what it got already: no gap and no duplicate.
 - Close the stream after use (a context manager); ``close`` from another
   thread makes a blocked ``read`` return None. A stream that is dropped
   without ``close`` stops its thread when it is garbage collected.
+
+``take_over`` and ``give_back`` are calls; ``attach_terminal`` returns a
+``NatsTerminalStream`` (``terminal_nats_stream.py``): the tab's frames on this
+client's own connection.
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ import queue
 import threading
 import time
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
 from datetime import UTC
 from typing import Any, Self
@@ -54,18 +58,28 @@ from nats.errors import NoRespondersError
 
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import TokenSource
-from naas_abi_core.engine.nats_rpc import NatsRPCClient
+from naas_abi_core.engine.nats_rpc import NatsRPCClient, NatsRPCPayloadTooLargeError
+from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+    AccessRequest,
+    AccessRequestPage,
+)
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
+    block_to_content,
     content_to_pb,
+    pb_to_access_request,
+    pb_to_effective,
     pb_to_event,
     pb_to_machine,
     pb_to_profile,
+    pb_to_sandbox_policy,
     pb_to_session,
     pb_to_view,
+    sandbox_policy_to_pb,
     spec_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
+    ADD_FILE,
     AUTH_HEADER,
     FOLLOW,
     RETRYABLE,
@@ -75,16 +89,25 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     raise_for_machine_error,
     raise_for_start_on_machine,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.terminal_nats_stream import (
+    NatsTerminalStream,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    TERMINAL_CALL_SECONDS,
     AgentSessionError,
     AgentSessions,
     Answer,
+    FileTooBigError,
+    FileWriteError,
+    InvalidContentError,
     ServiceNotRunningError,
     Session,
     SessionEvent,
     SessionEventStream,
     SessionPage,
     SessionState,
+    TerminalSize,
+    TerminalStream,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
     EnrolCode,
@@ -97,6 +120,11 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     AgentProfile,
     ProfileSpec,
     ProfileView,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    EffectiveSandboxPolicy,
+    SandboxPolicyDocument,
+    SandboxPolicyUpdate,
 )
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
@@ -132,7 +160,16 @@ class _Left(Exception):
 
 
 class _AgentSessionRPC(NatsRPCClient):
-    """The wire: request and reply, and ``follow`` transfers."""
+    """The wire: request and reply, ``follow`` transfers, and the frames of
+    terminal tabs on the client's loop (``run``, ``connection``)."""
+
+    def run(self, coro: Any, timeout: float | None = None) -> Any:
+        """Run ``coro`` on the client's loop; its result."""
+        return self._run_coro(coro, timeout)
+
+    async def connection(self) -> Any:
+        """The client's NATS connection (on its loop)."""
+        return await self._ensure_connection_async()
 
     def call(
         self,
@@ -142,11 +179,17 @@ class _AgentSessionRPC(NatsRPCClient):
         session_id: str | None,
         *,
         raise_error: Callable[[str, str, str | None], None] = raise_for_error,
+        timeout_seconds: float | None = None,
     ) -> Any:
-        request.context.CopyFrom(self._context())
+        """``timeout_seconds``: this call's deadline (a long operation), or
+        the client's."""
+        request.context.CopyFrom(self._context(timeout_seconds))
         try:
             response = self._call(
-                f"{SUBJECT_PREFIX}.{operation}", request, response_cls
+                f"{SUBJECT_PREFIX}.{operation}",
+                request,
+                response_cls,
+                timeout_seconds=timeout_seconds,
             )
         except NoRespondersError:
             raise ServiceNotRunningError("No engine serves agent sessions") from None
@@ -171,6 +214,36 @@ class _AgentSessionRPC(NatsRPCClient):
             stream.__exit__(None, None, None)
             raise ServiceNotRunningError("No engine serves agent sessions")
         return stream, frames, time.monotonic()
+
+    def upload_file(
+        self, session_id: str, metadata: pb.AddFile, upload: Iterable[bytes]
+    ) -> bytes:
+        """One ``add_file`` upload: its one frame back. The upload goes over
+        the session's limit: ``FileTooBigError``."""
+
+        def refused(error: Any) -> None:
+            if error.code == "PAYLOAD_TOO_LARGE":
+                raise FileTooBigError(error.message)
+            raise_for_error(error.code, error.message, session_id)
+
+        try:
+            with self._transfer_stream(
+                TRANSFER_PREFIX,
+                ADD_FILE,
+                metadata.SerializeToString(),
+                refused,
+                upload=upload,
+            ) as frames:
+                if frames is None:
+                    raise ServiceNotRunningError("No engine serves agent sessions")
+                first = next(frames, None)
+        except NatsRPCPayloadTooLargeError as exc:
+            raise FileTooBigError(str(exc)) from None
+        if first is None:
+            raise FileWriteError(
+                "The engine gave no link back: the file may be written"
+            )
+        return first
 
 
 class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
@@ -269,6 +342,33 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         response = self._rpc.call("close", request, pb.CloseResponse, session_id)
         return pb_to_session(response.session)
 
+    def add_file(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        content_type: str | None,
+        data: bytes | Iterable[bytes],
+        size: int | None = None,
+    ) -> dict[str, Any]:
+        """An ``add_file`` upload. ``data`` in pieces needs its ``size``: the
+        open names it, and the engine refuses it before any byte is sent."""
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            upload: Iterable[bytes] = [bytes(data)]
+            size = len(data) if size is None else size
+        else:
+            upload = data
+            if size is None:
+                raise InvalidContentError("A file sent in pieces names its size")
+        metadata = pb.AddFile(
+            session_id=session_id,
+            name=name,
+            content_type=content_type or "",
+            size=size,
+        )
+        first = self._rpc.upload_file(session_id, metadata, upload)
+        return block_to_content(pb.ContentBlock.FromString(first))
+
     @staticmethod
     def _filter(
         workspace_id: str | None,
@@ -338,6 +438,39 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             self._rpc, session_id, max(0, after_seq), self.reconnect_seconds
         )
 
+    # -- terminal takeover ---------------------------------------------------------
+
+    def take_over(self, session_id: str, *, cancel_turn: bool = False) -> Session:
+        # Longer than the engine's own bound (``TERMINAL_TIMEOUT``).
+        request = pb.TakeOverRequest(session_id=session_id, cancel_turn=cancel_turn)
+        response = self._rpc.call(
+            "take_over",
+            request,
+            pb.TakeOverResponse,
+            session_id,
+            timeout_seconds=TERMINAL_CALL_SECONDS,
+        )
+        return pb_to_session(response.session)
+
+    def give_back(self, session_id: str) -> Session:
+        request = pb.GiveBackRequest(session_id=session_id)
+        response = self._rpc.call(
+            "give_back",
+            request,
+            pb.GiveBackResponse,
+            session_id,
+            timeout_seconds=TERMINAL_CALL_SECONDS,
+        )
+        return pb_to_session(response.session)
+
+    def attach_terminal(
+        self, session_id: str, *, cols: int, rows: int
+    ) -> TerminalStream:
+        size = TerminalSize(cols, rows)
+        return NatsTerminalStream.open(
+            self._rpc, session_id, size, lambda: self.give_back(session_id)
+        )
+
     # -- profiles ------------------------------------------------------------------
 
     def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
@@ -394,6 +527,94 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         if version is not None:
             request.version = version
         self._rpc.call("delete_profile", request, pb.DeleteProfileResponse, None)
+
+    # -- sandbox policies -----------------------------------------------------------
+    # The policy of the call's container (``call_context.inside(container)``).
+
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        request = pb.GetSandboxPolicyRequest(container=container or "")
+        response = self._rpc.call(
+            "get_sandbox_policy", request, pb.GetSandboxPolicyResponse, None
+        )
+        return pb_to_sandbox_policy(response.policy)
+
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        request = pb.UpdateSandboxPolicyRequest(
+            container=container or "", policy=sandbox_policy_to_pb(document)
+        )
+        if if_version is not None:
+            request.if_version = if_version
+        response = self._rpc.call(
+            "update_sandbox_policy", request, pb.UpdateSandboxPolicyResponse, None
+        )
+        return SandboxPolicyUpdate(
+            document=pb_to_sandbox_policy(response.policy),
+            updated=response.sandboxes_updated,
+            failed=response.sandboxes_failed,
+            pending=response.sandboxes_pending,
+        )
+
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        request = pb.EffectiveSandboxPolicyRequest(container=container or "")
+        response = self._rpc.call(
+            "effective_sandbox_policy",
+            request,
+            pb.EffectiveSandboxPolicyResponse,
+            None,
+        )
+        return pb_to_effective(response.effective)
+
+    # -- access requests ------------------------------------------------------------
+
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = "sandbox",
+    ) -> AccessRequest:
+        request = pb.AnswerAccessRequest(
+            session_id=session_id,
+            request_id=request_id,
+            approve=approve,
+            scope=scope,
+        )
+        response = self._rpc.call(
+            "answer_access", request, pb.AnswerAccessResponse, None
+        )
+        return pb_to_access_request(response.request)
+
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        request = pb.ListAccessRequestsRequest(container=container or "", limit=limit)
+        if state is not None:
+            request.state = state
+        if cursor is not None:
+            request.cursor = cursor
+        response = self._rpc.call(
+            "list_access_requests", request, pb.ListAccessRequestsResponse, None
+        )
+        return AccessRequestPage(
+            items=[pb_to_access_request(r) for r in response.items],
+            cursor=response.cursor if response.HasField("cursor") else None,
+        )
 
 
 class MachinesNATSClient(Machines):

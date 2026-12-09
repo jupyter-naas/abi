@@ -14,6 +14,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@dnd-kit/core": "6.3.1",
+    "@dnd-kit/sortable": "10.0.0",
+    "@dnd-kit/utilities": "3.2.2",
     "@embedpdf/snippet": "^2.15.1",
     "@monaco-editor/react": "^4.7.0",
     "@radix-ui/react-avatar": "^1.0.4",
@@ -24,8 +27,10 @@
     "@radix-ui/react-slot": "^1.5.0",
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.0.7",
+    "@xyflow/react": "13.0.3",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
+    "diff": "9.0.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.72.0",
     "next": "15.5.28",

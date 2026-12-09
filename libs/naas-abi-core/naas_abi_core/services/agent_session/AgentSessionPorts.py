@@ -12,11 +12,11 @@ import builtins
 import hmac
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
@@ -24,11 +24,20 @@ from naas_abi_core.services.iam.IAMPorts import (
 )
 
 if TYPE_CHECKING:
+    from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
+        AccessRequest,
+        AccessRequestPage,
+    )
     from naas_abi_core.services.agent_session.MachinePorts import Machines
     from naas_abi_core.services.agent_session.ProfilePorts import (
         AgentProfile,
         ProfileSpec,
         ProfileView,
+    )
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        EffectiveSandboxPolicy,
+        SandboxPolicyDocument,
+        SandboxPolicyUpdate,
     )
 
 SCHEMA = 1  # ``_schema`` of the stored session and event documents
@@ -46,6 +55,9 @@ class SessionState(StrEnum):
     STOPPED = "stopped"  # no live agent: idle stop, restart or crash
     CLOSED = "closed"  # read only
     FAILED = "failed"  # the start failed; read only
+    # The owner holds the agent in its own terminal screen (TUI), on a PTY in
+    # the same sandbox and on the same ACP session; no ACP process runs.
+    TAKEN_OVER = "taken_over"
 
 
 LIVE_STATES = frozenset(
@@ -54,6 +66,7 @@ LIVE_STATES = frozenset(
         SessionState.IDLE,
         SessionState.RUNNING,
         SessionState.WAITING,
+        SessionState.TAKEN_OVER,
     }
 )
 FINAL_STATES = frozenset({SessionState.CLOSED, SessionState.FAILED})
@@ -75,6 +88,36 @@ class EventKind(StrEnum):
     TURN_START = "turn_start"
     TURN_END = "turn_end"
     ERROR = "error"
+    # A connection the session's sandbox denied, and its answer (not ACP's:
+    # the service writes them, see "Access requests" in AGENTS.md).
+    ACCESS_REQUEST = "access_request"
+    ACCESS_ANSWER = "access_answer"
+    # The owner took the agent over in its TUI, and gave it back.
+    TAKEOVER = "takeover"
+    GIVE_BACK = "give_back"
+
+
+class GiveBackReason(StrEnum):
+    """Why a terminal lease ended (the ``give_back`` event's ``reason``)."""
+
+    BUTTON = "button"  # the owner gave it back
+    TUI_EXIT = "tui_exit"  # the TUI exited by itself
+    NO_BROWSER = "no_browser"  # no tab attached for ``no_browser_seconds``
+    ENGINE_STOP = "engine_stop"  # an engine stop, or a crash of the engine
+    CLOSE = "close"  # the session closed
+    ERROR = "error"  # the TUI could not go on
+
+
+class ImportResult(StrEnum):
+    """What the replay import gave (the ``give_back`` event's ``import``)."""
+
+    DONE = "done"  # the TUI's updates are events with ``source: terminal``
+    SKIPPED = "skipped"  # the replay did not match the import mark
+    NONE = "none"  # nothing was loaded (a close)
+
+
+# What an imported event's ``source`` says.
+SOURCE_TERMINAL = "terminal"
 
 
 class StopReason(StrEnum):
@@ -135,6 +178,34 @@ class McpKeyRef:
 
 
 @dataclass(frozen=True)
+class TerminalLease:
+    """Who holds a session's agent in its TUI (state ``taken_over``): the
+    owner (``holder``), since when, the tab that has the keyboard
+    (``writer``, a tab id, or None), and the last time a tab was attached
+    (``browser_at``: the 10 minutes of the "no browser" rule count from it)."""
+
+    holder: str
+    since: datetime
+    writer: str | None = None
+    browser_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ImportMark:
+    """The history before a takeover, as ``session/load`` replayed it: the
+    number of updates (``count``, N0) and the sha256 of the canonical JSON of
+    the last one (``digest``; None when there were none). The next
+    ``session/load`` imports the updates after it when update N0 has the same
+    hash. ``reason`` and ``by``: how the lease ended, once it did; the
+    ``give_back`` event goes with the import."""
+
+    count: int
+    digest: str | None = None
+    reason: str | None = None
+    by: str | None = None
+
+
+@dataclass(frozen=True)
 class Session:
     id: str
     owner: str  # principal id
@@ -176,6 +247,10 @@ class Session:
     environment_id: str | None = None
     repository: str | None = None
     branch: str | None = None
+    # The terminal lease while ``taken_over``, and the import mark from the
+    # takeover until the replay import (it outlives an engine stop).
+    lease: TerminalLease | None = None
+    import_mark: ImportMark | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -241,6 +316,32 @@ class Profile:
     secrets: tuple[tuple[str, str, str], ...] = ()
     builtin: bool = True
     version: int = 0  # the workspace profile's version at the start
+    # The command of the program's own TUI for one session, with the
+    # placeholder ``{session_id}`` (the ACP session id), and what it adds to
+    # the environment (its first-run settings). Empty: no takeover.
+    terminal: tuple[str, ...] = ()
+    terminal_env: dict[str, str] = field(default_factory=dict)
+
+
+# The placeholder of the ACP session id in a profile's ``terminal``.
+TERMINAL_SESSION_ID = "{session_id}"
+
+
+@dataclass(frozen=True)
+class TerminalSize:
+    """The size of a terminal: columns and rows."""
+
+    cols: int
+    rows: int
+
+    MAX: ClassVar[int] = 1000
+
+    def __post_init__(self) -> None:
+        for value in (self.cols, self.rows):
+            if not isinstance(value, int) or not 1 <= value <= self.MAX:
+                raise InvalidContentError(
+                    f"A terminal size is 1 to {self.MAX} columns and rows"
+                )
 
 
 @dataclass(frozen=True)
@@ -373,6 +474,34 @@ class ProfileConflictError(AgentSessionError):
     status = 409
 
 
+class SandboxPolicyConflictError(AgentSessionError):
+    """A change of a sandbox policy at another version than the caller read."""
+
+    code = "SANDBOX_POLICY_CONFLICT"
+    status = 409
+
+
+class AccessRequestNotOpenError(AgentSessionError):
+    """An answer to an access request that is answered, refused or closed
+    already (its sandbox or its session ended)."""
+
+    code = "ACCESS_REQUEST_NOT_OPEN"
+    status = 409
+
+
+class AccessRequestNotFoundError(ResourceNotFoundError):
+    """No such access request in that session (404)."""
+
+    code = "NOT_FOUND"
+    status = 404
+
+    def __init__(self, request_id: str = "") -> None:
+        super().__init__(
+            f"agent_session:access_request/{request_id}",
+            message=f"Access request {request_id} not found",
+        )
+
+
 class ModelNotOfferedError(AgentSessionError):
     """A start with a profile whose model the workspace does not offer."""
 
@@ -434,11 +563,57 @@ class NoTurnError(AgentSessionError):
 
 
 class InvalidContentError(AgentSessionError):
-    """A prompt that is not text blocks, or a request field the service
-    cannot take (a start whose workspace is not the call's)."""
+    """A prompt whose blocks are not text blocks and links to the session's
+    own files, or a request field the service cannot take (a start whose
+    workspace is not the call's)."""
 
     code = "INVALID_REQUEST"
     status = 422
+
+
+class TakenOverError(AgentSessionError):
+    """A prompt to a session whose owner holds its agent in the TUI."""
+
+    code = "TAKEN_OVER"
+    status = 409
+
+
+class TakeoverUnsupportedError(AgentSessionError):
+    """A takeover of a session whose profile has no ``terminal``, whose agent
+    cannot load its session again, or that runs on an enrolled machine."""
+
+    code = "TAKEOVER_UNSUPPORTED"
+    status = 409
+
+
+class NotTakenOverError(AgentSessionError):
+    """A give-back or a terminal of a session that is not ``taken_over``."""
+
+    code = "NOT_TAKEN_OVER"
+    status = 409
+
+
+class TerminalTimeoutError(AgentSessionError):
+    """A takeover or a give-back that the engine did not end in
+    ``TERMINAL_ENGINE_SECONDS``. It goes on: read the session's state, or
+    follow its events."""
+
+    code = "TERMINAL_TIMEOUT"
+    status = 504
+
+
+class FileTooBigError(AgentSessionError):
+    """A file over the engine's ``max_file_bytes``."""
+
+    code = "FILE_TOO_BIG"
+    status = 413
+
+
+class FileWriteError(AgentSessionError):
+    """The sandbox did not take a file. Its message holds no file data."""
+
+    code = "FILE_WRITE_FAILED"
+    status = 502
 
 
 # The service's refusals by wire code, for the clients that read them back.
@@ -458,12 +633,25 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         ProfileExistsError,
         ProfileReadOnlyError,
         ProfileConflictError,
+        SandboxPolicyConflictError,
+        AccessRequestNotOpenError,
         ModelNotOfferedError,
         FeatureNotOfferedError,
         McpKeyRefusedError,
         NoTurnError,
+        TakenOverError,
+        TakeoverUnsupportedError,
+        NotTakenOverError,
+        TerminalTimeoutError,
+        FileTooBigError,
+        FileWriteError,
     )
 }
+
+
+class EventWriteUnknown(TimeoutError):
+    """An event write that started on the runner's loop and did not end in
+    time: it may still end (the caller does not write it again)."""
 
 
 class StoreConflict(Exception):
@@ -507,6 +695,89 @@ class SessionEventStream(ABC):
         self.close()
 
 
+@dataclass(frozen=True)
+class TerminalStatus:
+    """A status message of a terminal stream: the session's state, whether
+    this tab has the keyboard (``writer``), and who holds the lease."""
+
+    state: str
+    writer: bool
+    holder: str
+
+
+@dataclass(frozen=True)
+class TerminalEnded:
+    """The last message of a terminal stream: why it ended (a give-back
+    reason, ``detached``, ``slow``, ``closed``)."""
+
+    reason: str
+
+
+# A terminal stream's messages: the TUI's output (bytes), a status, the end.
+TerminalMessage = bytes | TerminalStatus | TerminalEnded
+
+# The largest message of a terminal stream, both ways.
+TERMINAL_MESSAGE_BYTES = 1024 * 1024
+# How long the engine works on a ``take_over`` or a ``give_back`` call before
+# ``TERMINAL_TIMEOUT`` (the work goes on), and how long a client waits for
+# one: more, so that the engine's answer comes first. Both stop an agent and
+# start a process in its sandbox (the history's replay, the TUI, the agent).
+TERMINAL_ENGINE_SECONDS = 90.0
+TERMINAL_CALL_SECONDS = 120.0
+
+
+class TerminalStream(ABC):
+    """One browser tab's stream of a session's TUI (``attach_terminal``).
+
+    It receives the TUI's output (``bytes``), ``TerminalStatus`` messages
+    (at the attach, and when the writer moves) and, last, one
+    ``TerminalEnded``. Only the tab that has the keyboard (the writer) sends
+    input and sets the size; another tab's input is dropped. ``take_keyboard``
+    makes this tab the writer. ``give_back`` gives the agent back (the
+    owner's ``give_back``). ``close`` detaches this tab only. Each method is
+    safe to call from any thread. Raw terminal bytes are never stored or
+    logged: they live in memory only, while the TUI runs."""
+
+    id: str
+    ended: bool
+
+    @abstractmethod
+    def send(self, data: bytes) -> bool:
+        """Input to the TUI. False when it was dropped: this tab is
+        read-only, or the queued input is full. A message larger than
+        ``TERMINAL_MESSAGE_BYTES`` is ``InvalidContentError``."""
+
+    @abstractmethod
+    def receive(self, timeout: float | None = None) -> TerminalMessage | None:
+        """The next message; None after ``timeout`` seconds. After the end,
+        each call gives the ``TerminalEnded`` again."""
+
+    async def areceive(self, timeout: float | None = None) -> TerminalMessage | None:
+        """``receive`` for an asyncio caller."""
+        import asyncio
+
+        return await asyncio.to_thread(self.receive, timeout)
+
+    @abstractmethod
+    def resize(self, cols: int, rows: int) -> None:
+        """This tab's terminal size: the PTY's size when it is the writer."""
+
+    @abstractmethod
+    def take_keyboard(self) -> None: ...
+
+    @abstractmethod
+    def give_back(self) -> None: ...
+
+    @abstractmethod
+    def close(self) -> None: ...
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
 class AgentSessions(ABC):
     """The operations of ``AgentSessionService``. The NATS client of a client
     engine implements them too, with the same errors."""
@@ -535,6 +806,28 @@ class AgentSessions(ABC):
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
+
+    @abstractmethod
+    def add_file(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        content_type: str | None,
+        data: bytes | Iterable[bytes],
+        size: int | None = None,
+    ) -> dict[str, Any]:
+        """Write a file into the session's sandbox, in its paste folder (see
+        ``AGENTS.md``, "Files"), and give the ACP ``resource_link`` block of
+        it, for a next prompt. ``data``: the bytes, or pieces of them;
+        ``size``: the size the caller declares, checked before any byte is
+        read (a NATS client needs it, or bytes)."""
+
+    def authorize_add_file(self, session_id: str, size: int | None) -> None:
+        """Refuse as ``add_file`` does, before any byte is read (an upload's
+        open). Only the service that writes the file can say: another
+        implementation refuses."""
+        raise NotImplementedError("Only the serving engine checks an upload of a file")
 
     @abstractmethod
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None: ...
@@ -579,6 +872,25 @@ class AgentSessions(ABC):
     @abstractmethod
     def stream(self, session_id: str, *, after_seq: int = 0) -> SessionEventStream: ...
 
+    # -- terminal takeover (``AGENTS.md``, "Terminal takeover")
+
+    @abstractmethod
+    def take_over(self, session_id: str, *, cancel_turn: bool = False) -> Session:
+        """The owner takes the agent over in its own TUI (state
+        ``taken_over``). During a turn only with ``cancel_turn`` (else
+        ``TURN_RUNNING``): the turn ends ``cancelled``."""
+
+    @abstractmethod
+    def give_back(self, session_id: str) -> Session:
+        """End the TUI and start the agent again on the same ACP session; the
+        TUI's turns become events (``source: terminal``)."""
+
+    @abstractmethod
+    def attach_terminal(
+        self, session_id: str, *, cols: int, rows: int
+    ) -> TerminalStream:
+        """A terminal stream of the TUI for one browser tab."""
+
     # -- profiles (``ProfilePorts.py``), in the workspace of the call's container
 
     @abstractmethod
@@ -616,6 +928,56 @@ class AgentSessions(ABC):
     def delete_profile(
         self, profile_id: str, *, workspace_id: str, version: int | None = None
     ) -> None: ...
+
+    # Sandbox policies (``sandbox_policy`` package): the call's container's.
+
+    @abstractmethod
+    def get_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> SandboxPolicyDocument:
+        """The document of the call's container (version 0: none stored)."""
+
+    @abstractmethod
+    def update_sandbox_policy(
+        self,
+        document: SandboxPolicyDocument,
+        *,
+        container: str | None = None,
+        if_version: int | None = None,
+    ) -> SandboxPolicyUpdate:
+        """Replace it: the document stored, the sandboxes updated and failed."""
+
+    @abstractmethod
+    def effective_sandbox_policy(
+        self, *, container: str | None = None
+    ) -> EffectiveSandboxPolicy:
+        """What the sandboxes of the call's container get."""
+
+    # Access requests (``access_requests`` package): the connections the
+    # sandboxes deny.
+
+    @abstractmethod
+    def answer_access(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        approve: bool,
+        scope: str = "sandbox",
+    ) -> AccessRequest:
+        """Approve (for the sandbox, its workspace or its project) or reject
+        one access request of a session."""
+
+    @abstractmethod
+    def list_access_requests(
+        self,
+        *,
+        container: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AccessRequestPage:
+        """The access requests of the sandboxes of the call's container."""
 
 
 # ---------------------------------------------------------------------------
@@ -722,12 +1084,60 @@ class AgentConnection(ABC):
         turn that runs ends ``interrupted``."""
         return False
 
+    async def resize(self, cols: int, rows: int) -> None:
+        """Resize the process's terminal (a process opened with a terminal
+        size: ``AgentTransport.open(spec, terminal=...)``)."""
+        raise NotImplementedError("This agent process has no terminal")
+
+
+@dataclass(frozen=True)
+class FileTarget:
+    """The session whose paste folder a file goes to: its owner, its id, the
+    launch placement of its agent (its sandbox, for a transport that starts
+    agents in one), the container of its start, and the machine it runs on
+    (none: ABI)."""
+
+    owner: str
+    session_id: str
+    placement: dict[str, str] = field(default_factory=dict)
+    container: str | None = None
+    machine_id: str | None = None
+
 
 class AgentTransport(ABC):
-    """Starts agent processes (see ``AGENTS.md``, "The AgentTransport contract")."""
+    """Starts agent processes, and puts a person's files where its agents
+    read them (see ``AGENTS.md``, "The AgentTransport contract").
+
+    ``terminal``: run the process on a PTY of that size (its stdout and
+    stderr are the terminal's output, its stdin the terminal's input, and the
+    connection takes ``resize``). An adapter with no PTY refuses it."""
 
     @abstractmethod
-    async def open(self, spec: LaunchSpec) -> AgentConnection: ...
+    async def open(
+        self, spec: LaunchSpec, *, terminal: TerminalSize | None = None
+    ) -> AgentConnection: ...
+
+    @abstractmethod
+    def paste_folder(self, target: FileTarget) -> str | None:
+        """The session's paste folder, as its agent sees it (an absolute
+        path), or None when this transport takes no file. No I/O."""
+
+    @abstractmethod
+    async def put_file(
+        self, target: FileTarget, *, name: str, chunks: AsyncIterator[bytes]
+    ) -> str:
+        """Write ``chunks`` to ``<paste folder>/<new file id>/<name>`` and give
+        that path, as the agent sees it. ``name`` is clean already
+        (``paste_files.clean_name``). The bytes go to a hidden ``.part-``
+        file first, renamed at the end: a stream that stops before its end
+        leaves nothing. An error that ``chunks`` raises is raised again as
+        is; a write that fails is ``FileWriteError``. No live agent is
+        needed."""
+
+    @abstractmethod
+    async def remove_files(self, target: FileTarget) -> None:
+        """Remove the session's paste folder and every file in it. Can be
+        done again."""
 
 
 # The launch spec's placement keys of a session's sandbox (the runner sets
@@ -814,7 +1224,7 @@ class Clock(ABC):
     def now(self) -> datetime: ...
 
 
-IdKind = Literal["session", "turn", "request", "machine", "mcp_key"]
+IdKind = Literal["session", "turn", "request", "machine", "mcp_key", "tab"]
 
 
 class Ids(ABC):

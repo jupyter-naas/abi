@@ -405,3 +405,75 @@ def test_a_recipe_is_checked_and_trimmed_as_it_is_saved():
         check_recipe(StageRecipe("gemini"))
     with pytest.raises(InvalidRecipe, match="10000 characters"):
         check_recipe(StageRecipe("claude", prompt="x" * 10_001))
+
+
+CLAUDE_CODE = {"claude": "claude-code"}
+
+
+@pytest.fixture
+def on_profiles(workflows):
+    """Recipes on the engine's map: `claude` starts the profile `claude-code`."""
+    return StageRecipes(
+        InMemoryRecipeRepository(), Projects(), workflows, profiles=CLAUDE_CODE
+    )
+
+
+async def test_a_task_s_choice_on_the_agent_s_own_profile_is_accepted(
+    on_profiles, workflows
+):
+    # The workflow editor stores profile ids: a choice that copies the agent's recipe is that agent.
+    give(workflows, "review", StageRecipe("claude-code", None, "high"))
+    assert await on_profiles.check_choice(
+        10, 1, "review", None, AgentPreset("claude-code", None, "high")
+    ) == AgentPreset("claude-code", None, "high")
+    # The profile is Claude's: Claude's efforts, Claude's rules.
+    assert await on_profiles.check_choice(
+        10, 1, "review", None, AgentPreset(" claude-code ", None, "max")
+    ) == AgentPreset("claude-code", None, "max")
+    with pytest.raises(InvalidRecipe, match="effort must be one of"):
+        await on_profiles.check_choice(
+            10, 1, "review", None, AgentPreset("claude-code", None, "extreme")
+        )
+    with pytest.raises(InvalidRecipe, match="Unknown provider 'gemini'"):
+        await on_profiles.check_choice(10, 1, "review", None, AgentPreset("gemini"))
+
+
+async def test_a_profile_off_the_map_is_accepted_where_the_agent_runs_it_already(
+    on_profiles, workflows
+):
+    # A workspace's own profile, which the workflows domain checked: the agent's recipe names it.
+    give(workflows, "review", StageRecipe("team-claude"))
+    assert await on_profiles.check_choice(
+        10, 1, "review", None, AgentPreset("team-claude")
+    ) == AgentPreset("team-claude")
+    saved = await on_profiles.save_override(
+        10,
+        "review",
+        StageOverride(
+            OverrideMode.CUSTOM, StageRecipe("team-claude", prompt=" Be terse. ")
+        ),
+    )
+    assert saved == (
+        "review",
+        StageOverride(
+            OverrideMode.CUSTOM, StageRecipe("team-claude", prompt="Be terse.")
+        ),
+    )
+    # Elsewhere it is not known here.
+    with pytest.raises(InvalidRecipe, match="Unknown provider 'team-claude'"):
+        await on_profiles.check_choice(10, 1, "build", None, AgentPreset("team-claude"))
+
+
+async def test_a_project_s_own_recipe_may_name_the_profile_of_a_provider(on_profiles):
+    mine = StageRecipe("claude-code", None, "high", "Run `make up` first.")
+    assert await on_profiles.save_override(
+        10, "build", StageOverride(OverrideMode.CUSTOM, mine)
+    ) == ("build", StageOverride(OverrideMode.CUSTOM, mine))
+    with pytest.raises(InvalidRecipe, match="10000 characters"):
+        await on_profiles.save_override(
+            10,
+            "build",
+            StageOverride(
+                OverrideMode.CUSTOM, StageRecipe("claude-code", prompt="x" * 10_001)
+            ),
+        )

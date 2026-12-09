@@ -59,7 +59,11 @@ from naas_abi_core.services.iam.names import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
-from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.host.composition import (
+    RecipeBinding,
+    WorkspaceWork,
+    profile_names,
+)
 from naas_abi_core.services.work.host.host import (
     SWEEP_SECONDS,
     TICK_SECONDS,
@@ -90,6 +94,7 @@ from naas_abi_core.services.work.workflows.adapters.workflow_codec import (
 from naas_abi_core.services.work.workflows.domain import models as workflow_models
 from naas_abi_core.services.work.WorkPorts import (
     CLEARABLE_SCHEDULE_FIELDS,
+    MAX_BOARD_TASK_IDS,
     Board,
     Event,
     File,
@@ -112,6 +117,7 @@ from naas_abi_core.services.work.WorkPorts import (
     Task,
     TaskChanges,
     TaskDetail,
+    TaskState,
     WorkBusy,
     WorkConflict,
     WorkError,
@@ -151,7 +157,10 @@ _CONFLICTS: tuple[type[BaseException], ...] = (
     VersionConflict,
 )
 # The agent session service does not serve here now: nothing was done.
-_UNAVAILABLE: tuple[type[BaseException], ...] = (run_models.SessionUnavailable,)
+_UNAVAILABLE: tuple[type[BaseException], ...] = (
+    run_models.SessionUnavailable,
+    workflow_models.ProfilesUnavailable,
+)
 _INVALID: tuple[type[BaseException], ...] = (
     board_models.TaskError,
     project_models.ProjectError,
@@ -240,6 +249,9 @@ class WorkService(ServiceBase):
             WorkStore.on(services.document, OutboxChangeEvents()),
             own_storage(services.object_storage),
             sessions=sessions,
+            recipes=self.recipe_binding(
+                services.agent_session if sessions is not None else None
+            ),
             organisation_of=self.organisation_of,
             owner=owner,
             lease_seconds=self._lease_seconds,
@@ -314,6 +326,24 @@ class WorkService(ServiceBase):
         )
 
         return AgentSessionRuns(sessions, self._project_container, self._profiles)
+
+    def recipe_binding(self, sessions: Any | None) -> RecipeBinding:
+        """How workflows' recipes are checked: on the agent profiles of `sessions` (`AgentSessions`), as the caller
+        reads them in the workspace, through this service's map from agent providers to profiles. Without `sessions`,
+        a recipe names an agent provider or a profile of the map."""
+        names = profile_names(self._profiles)
+        if sessions is None:
+            return RecipeBinding(names)
+        from naas_abi_core.services.work.workflows.adapters.secondary.agent_session_profiles import (
+            AgentSessionProfiles,
+        )
+
+        return RecipeBinding(
+            names,
+            lambda workspace: AgentSessionProfiles(
+                sessions, workspace, self._workspace_name
+            ),
+        )
 
     def _project_container(self, workspace_id: str, project_id: int) -> str:
         """The IAM container of a project of the workspace, where its runs' sessions are placed."""
@@ -479,8 +509,14 @@ class WorkService(ServiceBase):
         project_id: int | None = None,
         stage: str | None = None,
         archived: bool = False,
+        task_ids: Sequence[int] = (),
     ) -> Board:
         self._workspace_name(workspace_id)
+        named = tuple(dict.fromkeys(task_ids))
+        if len(named) > MAX_BOARD_TASK_IDS:
+            raise WorkInvalid(
+                f"A board read names {MAX_BOARD_TASK_IDS} tasks at most, not {len(named)}"
+            )
         if (
             project_id is not None
             and self._project_workspace(project_id) != workspace_id
@@ -488,7 +524,16 @@ class WorkService(ServiceBase):
             raise WorkNotFound(f"No project {project_id} in workspace {workspace_id}")
 
         async def read(work: WorkspaceWork) -> list[board_models.Task]:
-            tasks = await (work.board.archived() if archived else work.board.tasks())
+            if named:
+                # Only these tasks (their families), never the rest of their projects: a card read again after a
+                # change. Only the tasks of this workspace's projects: `views` leaves the others out.
+                tasks = [
+                    t for t in await work.board.views(named) if t.archived == archived
+                ]
+            else:
+                tasks = await (
+                    work.board.archived() if archived else work.board.tasks()
+                )
             return [
                 t
                 for t in tasks
@@ -502,7 +547,30 @@ class WorkService(ServiceBase):
             tasks,
             lambda t: self._task_name(t.id, t.project_id, workspace_id),
         )
-        return Board(tuple(_task(t, workspace_id) for t in seen))
+        if archived or not seen:
+            # An archived task is held by nothing and runs nothing: its card shows the task alone.
+            states = tuple(TaskState(t.id) for t in seen)
+        else:
+
+            async def read_states(work: WorkspaceWork) -> tuple[TaskState, ...]:
+                holds = await work.board.holds(seen)
+                sessions: dict[int, list[run_models.Run]] = {}
+                if named:
+                    # Each task's own links and runs: not its projects'.
+                    after = {t.id: await work.order.state(t) for t in seen}
+                    for t in seen:
+                        sessions[t.id] = await work.runs.sessions(t.id)
+                else:
+                    after = await work.order.states(seen)
+                    for project in sorted({t.project_id for t in seen}):
+                        sessions |= await work.runs.project_sessions(project)
+                return tuple(
+                    _state(t, holds.get(t.id), after.get(t.id), sessions.get(t.id, ()))
+                    for t in seen
+                )
+
+            states = self._in(workspace_id, read_states)
+        return Board(tuple(_task(t, workspace_id) for t in seen), states)
 
     def get_task(self, task_id: int) -> TaskDetail:
         card, workspace = self._task_place(task_id)
@@ -749,6 +817,22 @@ class WorkService(ServiceBase):
         )
         return FileContent(_file(found), data)
 
+    def remove_file(self, task_id: int, file_id: int) -> File:
+        """Removes a file of the task: `AddFile` on it, as the caller. No such file: `WorkNotFound`."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("AddFile", card, workspace)
+        removed = self._in(
+            workspace, lambda work: work.board.remove_file(task_id, file_id)
+        )
+        self._record(
+            "remove_file",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            file=file_id,
+        )
+        return _file(removed)
+
     def link_tasks(self, task_id: int, other_id: int, kind: str = "starts") -> Link:
         card, workspace = self._task_place(task_id)
         self._require_task("LinkTasks", card, workspace)
@@ -976,7 +1060,7 @@ class WorkService(ServiceBase):
                 decode(definition, workflow_id), version=version
             )
         except workflow_models.InvalidWorkflow as invalid:
-            raise WorkInvalid(str(invalid)) from invalid
+            raise WorkInvalid(str(invalid), element=invalid.element) from invalid
 
         async def update(work: WorkspaceWork) -> workflow_models.Workflow:
             # Only an admin of the workspace updates a workflow (`UpdateWorkflow`): it may choose the default.
@@ -1415,7 +1499,9 @@ class WorkService(ServiceBase):
         except _UNAVAILABLE as unavailable:
             raise WorkUnavailable(str(unavailable)) from unavailable
         except _INVALID as refused:
-            raise WorkInvalid(str(refused)) from refused
+            raise WorkInvalid(
+                str(refused), element=getattr(refused, "element", None)
+            ) from refused
 
     def _in(
         self, workspace: str, operation: Callable[[WorkspaceWork], Awaitable[T]]
@@ -1754,6 +1840,30 @@ def _event(event: board_models.TaskEvent) -> Event:
         event.source,
         event.target,
         event.field,
+    )
+
+
+def _state(
+    task: board_models.Task,
+    held: str | None,
+    after: board_models.AfterState | None,
+    runs: Sequence[run_models.Run],
+) -> TaskState:
+    """A card's state: `runs` are the task's sessions, newest first; the card keeps the newest of each agent in the
+    column it is in. A run that a move starts is written with the move, before the card records when the task entered
+    the column: no time sorts it from a run of an earlier stay there."""
+    newest: dict[str, run_models.Run] = {}
+    for run in runs:
+        if run.column == task.stage:
+            newest.setdefault(run.agent, run)
+    links = after.links if after is not None else ()
+    hold = after.hold if after is not None else None
+    return TaskState(
+        task.id,
+        held,
+        tuple(sorted(link.other_id for link in links if not link.landed)),
+        str(hold.kind.value) if hold is not None else None,
+        tuple(_run(run) for run in newest.values()),
     )
 
 

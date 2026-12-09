@@ -7,6 +7,9 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader
 from naas_abi_core.engine.engine_configuration.utils.PydanticModelValidator import (
     pydantic_model_validator,
 )
+from naas_abi_core.engine.engine_configuration.utils.RetiredKeys import (
+    warn_retired_key,
+)
 from naas_abi_core.engine.nats_credentials import rpc_client
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     ICodingEnvironmentAdapter,
@@ -54,12 +57,18 @@ class CodingEnvironmentAdapterLocalDirectoryConfiguration(BaseModel):
     forge_url: str | None = None
     sidecar_port_start: int = 18000
     sidecar_port_end: int = 18100
-    harness: Literal["none", "opencode"] = "none"
-    harness_port_start: int = 18200
-    harness_port_end: int = 18300
-    opencode_bin: str = "opencode"
-    opencode_model: str | None = None
-    opencode_startup_timeout: int = 15
+
+
+# The OpenCode harness's settings: agent sessions replaced it. Accepted and
+# ignored, with one warning each.
+RETIRED_LOCAL_DIRECTORY_KEYS = (
+    "harness",
+    "harness_port_start",
+    "harness_port_end",
+    "opencode_bin",
+    "opencode_model",
+    "opencode_startup_timeout",
+)
 
 
 class OpenShellTemplateConfiguration(BaseModel):
@@ -81,6 +90,16 @@ class OpenShellEgressConfiguration(BaseModel):
     name: str = ""
 
 
+class OpenShellBlockedConfiguration(BaseModel):
+    """A block of the platform: a host pattern, as a ``blocked`` entry of a
+    sandbox policy, and a port (none: every port)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str
+    port: int | None = None
+
+
 class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
     """Sandboxes on an OpenShell gateway (see coding_environment/AGENTS.md).
 
@@ -99,6 +118,11 @@ class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
         egress:
           - host: pypi.org
             binaries: [/usr/bin/python3]
+        # The platform's blocks: every sandbox, below every level. A block
+        # wins over the egress list and every level's entries (never ABI's
+        # own rules), and no level allows a host it blocks.
+        blocked:
+          - host: host.openshell.internal
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -109,6 +133,7 @@ class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
     client_key_secret: str
     templates: list[OpenShellTemplateConfiguration]
     egress: list[OpenShellEgressConfiguration] = Field(default_factory=list)
+    blocked: list[OpenShellBlockedConfiguration] = Field(default_factory=list)
     git_url: str | None = None
     server_name: str | None = None
     ready_timeout_seconds: float = 120.0
@@ -177,6 +202,15 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
                 "coding_environment_adapter 'in_memory' adapter",
             )
         elif self.adapter == "local_directory":
+            config = dict(self.config or {})
+            for key in RETIRED_LOCAL_DIRECTORY_KEYS:
+                if key in config:
+                    del config[key]
+                    warn_retired_key(
+                        "services.coding_environment.coding_environment_adapter"
+                        f".config.{key}"
+                    )
+            self.config = config
             pydantic_model_validator(
                 CodingEnvironmentAdapterLocalDirectoryConfiguration,
                 self.config,

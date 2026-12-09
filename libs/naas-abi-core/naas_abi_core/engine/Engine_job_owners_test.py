@@ -137,3 +137,19 @@ def test_a_client_engine_s_work_client_hosts_no_schedules_tick():
     client = MagicMock()  # the NATS client of a client engine: not the service
     assert WORK_JOBS_OWNER not in bare_engine(object(), client).job_owners()
     assert WORK_JOBS_OWNER not in bare_engine(None, client).job_owners()
+
+
+def test_the_agent_session_owner_hosts_its_sandbox_policy_reconcile(tmp_path):
+    from naas_abi_core.services.agent_session.AgentSessionJobs import (
+        AGENT_SESSION_JOBS_OWNER,
+        AgentSessionJobs,
+    )
+    from naas_abi_core.services.agent_session.tests.support import build
+
+    service = build(tmp_path)
+    assert AGENT_SESSION_JOBS_OWNER not in bare_engine(object(), service).job_owners()
+    service.sandbox_policy_reconcile_seconds = 300
+    owners = bare_engine(object(), service).job_owners()
+    assert isinstance(owners[AGENT_SESSION_JOBS_OWNER], AgentSessionJobs)
+    assert owners[AGENT_SESSION_JOBS_OWNER].service is service
+    assert AGENT_SESSION_JOBS_OWNER not in bare_engine(None, service).job_owners()

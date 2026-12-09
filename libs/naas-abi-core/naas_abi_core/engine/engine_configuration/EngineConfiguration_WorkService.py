@@ -6,7 +6,7 @@ services:
     lease_seconds: 30     # the work lease: one process serves
     sweep_seconds: 300    # how often the holder runs the sweep rules
     profiles:             # the agent_session profile of each agent provider (default: the provider's id)
-      claude: claude-code
+      claude: claude-code # given when not set: Standard's agents start the built-in profile `claude-code`
 ```
 
 Its documents are in the engine's document service (namespace ``naas_abi_core.services.work``), its file bytes in
@@ -20,7 +20,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from naas_abi_core.services.work.workflows.domain.standard import DEFAULT_PROFILES
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     from naas_abi_core.services.work.WorkService import WorkService
@@ -31,7 +32,15 @@ class WorkServiceConfiguration(BaseModel):
 
     lease_seconds: float = Field(default=30.0, ge=3.0)
     sweep_seconds: float = Field(default=300.0, gt=0)
-    profiles: dict[str, str] = Field(default_factory=dict)
+    profiles: dict[str, str] = Field(
+        default_factory=lambda: dict(DEFAULT_PROFILES), validate_default=True
+    )
+
+    @field_validator("profiles", mode="after")
+    @classmethod
+    def with_default_profiles(cls, profiles: dict[str, str]) -> dict[str, str]:
+        """The configured map on the default one: `claude` names `claude-code` unless the configuration names it."""
+        return {**DEFAULT_PROFILES, **profiles}
 
     @model_validator(mode="after")
     def sweep_after_lease(self) -> WorkServiceConfiguration:

@@ -35,6 +35,7 @@ from naas_abi_core.services.work.WorkPorts import (
     ScheduleChanges,
     ScheduleChoice,
     TaskChanges,
+    TaskState,
     Work,
     WorkBusy,
     WorkConflict,
@@ -280,6 +281,24 @@ class WorkContract:
         with pytest.raises(WorkNotFound):
             work.read_file(task.id, 999_999)
 
+    def test_a_removed_file_is_gone_and_an_unknown_one_is_not_found(
+        self, work: Work, project: Project
+    ):
+        task = work.create_task(project.id, NewTask("Fix the login"))
+        kept = work.add_file(task.id, "keep.txt", "text/plain", b"keep")
+        gone = work.add_file(task.id, "gone.txt", "text/plain", b"gone")
+
+        removed = work.remove_file(task.id, gone.id)
+
+        assert removed == gone
+        assert [f.id for f in work.get_task(task.id).files] == [kept.id]
+        with pytest.raises(WorkNotFound):
+            work.read_file(task.id, gone.id)
+        with pytest.raises(WorkNotFound):
+            work.remove_file(task.id, gone.id)
+        with pytest.raises(WorkNotFound):
+            work.remove_file(999_999, kept.id)
+
     def test_a_file_over_25_mb_is_refused(self, work: Work, project: Project):
         task = work.create_task(project.id, NewTask("Fix the login"))
         with pytest.raises(WorkInvalid, match="at most 25 MB"):
@@ -301,6 +320,56 @@ class WorkContract:
         assert all(NOT_AVAILABLE in (r.error or "") for r in runs)
         with pytest.raises(WorkNotFound):
             work.stop_run(task.id, "no-such-run")
+
+    def test_the_board_gives_each_card_its_state(
+        self, work: Work, service: WorkService, project: Project
+    ):
+        first = work.create_task(project.id, NewTask("Write the spec", stage="ready"))
+        waiting = work.create_task(project.id, NewTask("Build it", stage="ready"))
+        work.link_tasks(waiting.id, first.id)
+        work.move_task(waiting.id, "in_progress")
+        running = work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        work.start_run(running.id, "build")
+        service.host.run_settled()
+
+        board = work.board(WS)
+        assert [s.task_id for s in board.states] == [t.id for t in board.tasks]
+        states = {s.task_id: s for s in board.states}
+        assert states[first.id] == TaskState(first.id)
+        # Its build waits for the task it comes after: no run starts.
+        assert states[waiting.id] == TaskState(waiting.id, None, (first.id,), "starts")
+        # Each start fails here (no agent session service): the card keeps the newest of its agent.
+        runs = states[running.id].runs
+        assert [(r.agent, r.column, r.status) for r in runs] == [
+            ("build", "in_progress", "failed")
+        ]
+        assert runs[0].id == work.get_task(running.id).runs[0].id
+
+        work.move_task(running.id, "done")
+        work.archive_task(running.id)
+        assert work.board(WS, archived=True).states == (TaskState(running.id),)
+
+    def test_a_board_read_of_named_tasks_gives_them_alone_with_their_states(
+        self, work: Work, project: Project
+    ):
+        first = work.create_task(project.id, NewTask("Write the spec", stage="ready"))
+        waiting = work.create_task(project.id, NewTask("Build it", stage="ready"))
+        work.link_tasks(waiting.id, first.id)
+        work.move_task(waiting.id, "in_progress")
+        work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        whole = work.board(WS)
+        states = {s.task_id: s for s in whole.states}
+
+        named = work.board(WS, task_ids=[waiting.id, first.id, 999_999])
+        assert [t.id for t in named.tasks] == [first.id, waiting.id]
+        assert named.states == (states[first.id], states[waiting.id])
+        assert [
+            t.id
+            for t in work.board(
+                WS, stage="ready", task_ids=[first.id, waiting.id]
+            ).tasks
+        ] == [first.id]
+        assert work.board(WS, archived=True, task_ids=[first.id]).tasks == ()
 
     # Workflows
 

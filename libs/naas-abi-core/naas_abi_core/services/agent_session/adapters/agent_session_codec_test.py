@@ -21,9 +21,11 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentInfo,
     Answer,
     EventKind,
+    ImportMark,
     Session,
     SessionEvent,
     SessionState,
+    TerminalLease,
 )
 
 T0 = datetime(2026, 12, 1, 12, 30, tzinfo=UTC)
@@ -53,6 +55,27 @@ def test_a_session_round_trips():
     assert pb_to_session(session_to_pb(session)) == session
     bare = session.but(container=None, acp_session_id=None, agent=None, runner=None)
     assert pb_to_session(session_to_pb(bare)) == bare
+
+
+def test_a_taken_over_session_carries_its_lease_and_never_its_import_mark():
+    lease = TerminalLease(holder="usr_1", since=T0, writer="tab-2", browser_at=T0)
+    session = Session(
+        id="s-1",
+        owner="usr_1",
+        workspace_id="ws-1",
+        profile_id="fake-tui",
+        state=SessionState.TAKEN_OVER,
+        created_at=T0,
+        updated_at=T0,
+        last_activity_at=T0,
+        lease=lease,
+        import_mark=ImportMark(count=3, digest="d" * 64),
+    )
+    wire = pb_to_session(session_to_pb(session))
+    assert wire.lease == lease
+    assert wire.import_mark is None  # the engine's own record
+    quiet = lease.__class__(holder="usr_1", since=T0)
+    assert pb_to_session(session_to_pb(session.but(lease=quiet))).lease == quiet
 
 
 def test_an_event_keeps_its_integers_and_nested_values():
