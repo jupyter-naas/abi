@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   changesOf,
   createInput,
+  defaultStartLabel,
   draftFieldOf,
   draftOf,
   draftProblems,
@@ -20,7 +21,7 @@ import {
   upsertSchedule,
   workflowOfDraft,
 } from './schedules';
-import { fakeSchedule, fakeWorkflow } from './testing';
+import { FAKE_DEFINITION, fakeSchedule, fakeWorkflow } from './testing';
 import type { Project } from './types';
 
 const project = (id: number, name: string, workflow_id: number | null = null): Project => ({
@@ -155,6 +156,15 @@ describe('the form', () => {
     expect(workflowOfDraft({ projectId: 4, workflowId: '2' }, projects, [standard, other])?.id).toBe(2);
     expect(startColumns(standard).map((c) => c.id)).not.toContain('done');
     expect(startColumns(null)).toEqual([]);
+  });
+
+  it('names the column a schedule that names none starts in: the first that is not Incoming', () => {
+    expect(defaultStartLabel(fakeWorkflow())).toBe('The first column that is not Incoming (Scoping)');
+    const plain = fakeWorkflow({
+      definition: { ...FAKE_DEFINITION, columns: FAKE_DEFINITION.columns.filter((column) => !column.incoming) },
+    });
+    expect(defaultStartLabel(plain)).toBe('The first column (Scoping)');
+    expect(defaultStartLabel(null)).toBe('The first column that is not Incoming');
   });
 });
 

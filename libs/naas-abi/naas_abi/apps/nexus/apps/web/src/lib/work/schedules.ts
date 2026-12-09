@@ -277,6 +277,19 @@ export function startColumns(workflow: Workflow | null): WorkflowColumn[] {
   return (workflow?.definition.columns ?? []).filter((column) => !column.final);
 }
 
+/**
+ * The words of the start column a schedule takes when it names none: the board's rule, the first
+ * column that is not Incoming (Incoming takes only tasks from sources), named when the workflow is known.
+ */
+export function defaultStartLabel(workflow: Workflow | null): string {
+  const columns = workflow?.definition.columns ?? [];
+  const first = columns.find((column) => !column.incoming) ?? columns[0];
+  if (!first) return 'The first column that is not Incoming';
+  return columns.some((column) => column.incoming)
+    ? `The first column that is not Incoming (${first.label})`
+    : `The first column (${first.label})`;
+}
+
 // -- the list -----------------------------------------------------------------------------
 
 /** A run's outcome, for a person. */

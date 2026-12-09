@@ -29,6 +29,7 @@ import {
   PREVIEW_DELAY_MS,
   changesOf,
   createInput,
+  defaultStartLabel,
   draftFieldOf,
   draftOf,
   draftProblems,
@@ -378,7 +379,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 onChange={(event) => set('stage', event.target.value)}
                 data-testid="work-schedule-stage"
               >
-                <option value="">The first column</option>
+                <option value="">{defaultStartLabel(workflow)}</option>
                 {draft.stage && !columns.some((c) => c.id === draft.stage) && (
                   <option value={draft.stage}>{draft.stage}</option>
                 )}
