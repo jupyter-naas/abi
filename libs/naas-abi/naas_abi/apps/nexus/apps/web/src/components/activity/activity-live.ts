@@ -1,6 +1,6 @@
 /**
  * The Activity page live: the events stored from now on, pushed by the API over server-sent
- * events (`GET /api/admin/events/stream`). One store tail per API process feeds every open
+ * events (`GET /api/admin/events/stream`, Access › Audit's `/api/admin/audit/events/stream`). One store tail per API process feeds every open
  * stream, while at least one is open; nothing polls. Without React: the stream's frames, its
  * query, and how the page folds what arrives into what it holds.
  */
@@ -8,10 +8,9 @@ import { getApiUrl } from '@/lib/config';
 import { withAuth } from '@/stores/auth';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { parseSseFrames } from '@/app/settings/system/system-traffic-model';
-import { EVENTS_API } from './activity-api';
 import { facetParams, type EventFacets } from './activity-facets';
 import { eventActor, isErrorType, typeService } from './activity-model';
-import type { EventSummary } from './activity-types';
+import { EVENTS_API, type EventSummary } from './activity-types';
 
 export type LiveFrame =
   | { type: 'status'; state: 'live'; seq: number }
@@ -64,9 +63,13 @@ export async function readFrames<F>(path: string, onFrame: (frame: F) => void, s
   }
 }
 
-/** Read the stream until it ends or `signal` aborts. */
-export const streamEvents: LiveStream = (query, onFrame, signal) =>
-  readFrames<LiveFrame>(`${EVENTS_API}${livePath(query)}`, onFrame, signal);
+/** The stream of the routes at `base` (a scope's, `eventsApiOf`). */
+export function streamEventsAt(base: string): LiveStream {
+  return (query, onFrame, signal) => readFrames<LiveFrame>(`${base}${livePath(query)}`, onFrame, signal);
+}
+
+/** Read the platform's stream until it ends or `signal` aborts. */
+export const streamEvents: LiveStream = streamEventsAt(EVENTS_API);
 
 /** The highest seq held, where a stream picks up from. */
 export function newestSeq(rows: PlatformEvent[]): number | null {

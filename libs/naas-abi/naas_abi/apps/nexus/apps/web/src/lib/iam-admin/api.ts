@@ -9,8 +9,6 @@ import type {
   AttachablePolicy,
   AttachmentCreate,
   AttachmentView,
-  AuditEntry,
-  AuditType,
   CapabilitiesView,
   CapabilityView,
   CatalogsView,
@@ -364,15 +362,9 @@ export function createIamAdminApi(fetcher: Fetcher = authFetch) {
         'Could not reject the manifest.',
       ),
 
-    // the simulator and the audit
+    // the simulator (the audit is Activity's, scope `audit`: components/activity, #1875)
     simulate: (input: SimulationRequest) =>
       send<Simulation>(fetcher, path('simulate'), 'POST', input, 'Could not run the simulation.'),
-    audit: (filter: { operation?: string; resource_id?: string; type?: string; limit?: number } = {}) =>
-      read<{ items: AuditEntry[]; types?: AuditType[] }>(
-        fetcher,
-        path('audit') + query(filter),
-        'Could not load the audit log.',
-      ),
   };
   if (fetcher === authFetch) sessionClients.add(api);
   return api;

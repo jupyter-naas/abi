@@ -38,7 +38,8 @@ const ApprovalsView = dynamic(() => import('./approvals/approvals').then((m) => 
 const SimulatorView = dynamic(() => import('./simulator/simulator').then((m) => m.SimulatorView), {
   loading: ViewLoading,
 });
-const AuditView = dynamic(() => import('./audit/audit').then((m) => m.AuditView), { loading: ViewLoading });
+// Audit is Activity's Events database (#1875), read in the browser only.
+const AuditView = dynamic(() => import('./audit/audit').then((m) => m.AuditView), { ssr: false, loading: ViewLoading });
 
 /** Where a level's pages are: an Access page (with what it has open), and a person's page,
  *  null where the caller may open none. */
