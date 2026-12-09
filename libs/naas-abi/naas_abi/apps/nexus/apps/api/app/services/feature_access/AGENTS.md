@@ -42,18 +42,27 @@ written as the caller, and IAM decides every call.
   offered}}`) adds a file only for whoever may assign it (`PermissionDeniedError`, 403), refuses an id of no
   file (422), takes a file back by every ref naming it, then writes through `set_ontologies`, as Settings ›
   Ontologies does: an organization's admins add, a workspace admin removes.
-- **Datasets** (`OfferDatasetsDeny`, `iam/given_datasets.py`, ADR `20261125_offer_gives_outside_resources`,
-  "Datasets"): `read_datasets` answers every namespace of the deployment (and any closed one it lost), its
-  number of datasets, `offered` (closed neither here nor in "<O> access"), `closed_above`, `editable`, `reason`;
-  `set_datasets` (`PUT .../offer/datasets`, `{changes: {namespace: offered}}`) closes (adds to the Deny) or
-  reopens (takes out, any spelling) as the caller: reopening lifts a Deny of the bound, the platform admin's
-  alone (IAM, 403); a namespace "<O> access" closes is refused on a workspace (422). Nexus applies the closure
-  (`datasets/access.py`), since IAM decides datasets on their platform names.
-- **Vectors** (`OfferVectorsDeny`, `iam/given_vectors.py`, ADR `20261202_vector_collections_in_workspaces`):
-  `read_vectors` answers the collections the caller lists that are placed in no workspace (and any closed one it
-  lost), `available`, `offered`, `closed_above`, `editable`, `reason`; `set_vectors` (`PUT .../offer/vectors`,
-  `{changes: {collection: offered}}`) closes or reopens as the caller, as for datasets. A workspace's own
-  collections are never rows: no offer closes them. Nexus applies the closure (`vectors/access.py`).
+- **Datasets** (`GivenDatasets` and `OfferDatasetsDeny`, `iam/given_datasets.py`, ADR
+  `20261125_offer_gives_outside_resources`, "Datasets", #1935): on a workspace's own page ("<W> access", `gives`
+  true) `read_datasets` answers every namespace of the deployment (and any given or closed one it lost) with
+  `source` (`own`, `shared`, `given`; `person`, `workspace` for another's own; null), `given` (whole), `offered`,
+  `closed_above`, `editable`, `givable` (the caller holds it: `holds_statements` on what giving it writes) and
+  `reason`, and each dataset the same way (`given_dataset_rows`). `set_datasets` (`PUT .../offer/datasets`,
+  `{changes: {entry: offered}}`, an entry a namespace or `ns/name`) gives (IAM's held check: the platform admin) or
+  reopens a shared one; takes a given one back (a workspace admin may), or closes a shared one or one dataset of a
+  namespace used whole. An own namespace is refused (422). On an organization's page or another policy of the
+  workspace, closing and reopening only (`dataset_rows`), as before: reopening lifts a Deny of the bound, the
+  platform admin's (403); a namespace "<O> access" closes is refused on a workspace (422). Nexus applies the offer
+  (`datasets/access.py`), since IAM decides datasets on their platform names. The owners and the shared namespaces
+  come from `runtime` (`dataset_owners`, `shared_datasets`); each row also carries the `label` and
+  `description` the deployment declares (`dataset_about`, `datasets/namespaces.py`).
+- **Vectors** (`GivenVectors` and `OfferVectorsDeny`, `iam/given_vectors.py`, ADR
+  `20261202_vector_collections_in_workspaces`): `read_vectors` answers the collections the caller lists that are
+  placed in no workspace (and any given or closed one it lost), `available`, `given`, `offered`, `closed_above`,
+  `editable`, `givable`, `reason` (`given_vector_rows` on a workspace's own page, `vector_rows` elsewhere);
+  `set_vectors` gives or takes back there (the platform admin gives, a workspace admin takes back), and closes or
+  reopens elsewhere. A workspace's own collections are never rows: always its own. Nexus applies the offer
+  (`vectors/access.py`).
 
 ## Tests
 

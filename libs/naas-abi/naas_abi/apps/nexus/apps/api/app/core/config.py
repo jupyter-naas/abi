@@ -498,6 +498,27 @@ class OrganizationSeedConfig(BaseModel):
     default_theme: str | None = None
 
 
+class DatasetNamespaceConfig(BaseModel):
+    """One entry of ``dataset_namespaces``: a namespace, a pattern or an owner template,
+    and what the Datasets pages say of it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=128)
+    label: str | None = Field(default=None, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator("name")
+    @classmethod
+    def _a_namespace_pattern_or_template(cls, value: str) -> str:
+        from naas_abi.apps.nexus.apps.api.app.services.datasets.namespaces import check_name
+
+        try:
+            return check_name(value)
+        except ValueError as exc:
+            raise ValueError(f"dataset_namespaces: {exc}") from exc
+
+
 class Settings(BaseSettings):
     """Application settings."""
 
@@ -581,6 +602,22 @@ class Settings(BaseSettings):
             if not re.match(IDENTIFIER_PATTERN, name):
                 raise ValueError(f"shared_dataset_namespaces: {name!r} is not a namespace name")
         return list(dict.fromkeys(value))
+
+    # What the deployment says of the dataset namespaces its modules write
+    # (``services/datasets/namespaces.py``, #1935): each entry names a namespace, a pattern
+    # (``crm_*``) or a template with one placeholder, ``{workspace}`` or ``{user}``
+    # (``people__ws_{workspace}_*``: each workspace's own namespaces; ``people__user_{user}``:
+    # each person's), with an optional ``label`` and ``description`` shown on the Datasets
+    # pages. A plain string is an entry with its name alone. None by default: a namespace is
+    # a workspace's own when placed in it, else given by its offer.
+    dataset_namespaces: list[DatasetNamespaceConfig] = Field(default_factory=list)
+
+    @field_validator("dataset_namespaces", mode="before")
+    @classmethod
+    def _dataset_namespace_entries(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return [{"name": item} if isinstance(item, str) else item for item in value]
+        return value
 
     # Coding workspaces (Coder editor + Forgejo monorepo auto-clone). clone
     # host/scheme are what a *workspace container* uses to reach Forgejo (not the

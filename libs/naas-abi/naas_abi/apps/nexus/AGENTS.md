@@ -700,7 +700,7 @@ src/app/workspace/[workspaceId]/datasets/
 apps/api/app/services/datasets/   # Hexagonal domain wrapping DatasetService
 ```
 
-HTTP: `GET /api/datasets`, `GET /api/datasets/{namespace}/{name}`, `GET .../preview`, `POST /api/datasets/{namespace}/query`. Feature flag: `datasets` (on for owner/admin/member/viewer). The warehouse is process-global; workspace membership is required but tables are not isolated per workspace. Write/drop is not exposed.
+HTTP: `GET /api/datasets`, `GET /api/datasets/{namespace}/{name}`, `GET .../preview`, `POST /api/datasets/{namespace}/query`. Feature flag: `datasets` (on for owner/admin/member/viewer). The warehouse is process-global; a workspace uses its own namespaces (placed in it, or declared its by a template of `dataset_namespaces`), the shared ones (`shared_dataset_namespaces`) and those its offer gives (Settings › Datasets, the platform admin's to give), less what it or its organization closes: nothing else, on every path (`services/datasets/access.py`, #1935). A table created from a workspace in a new namespace places the namespace in it. What a namespace holds is the deployment's to say (`dataset_namespaces`: a name, a pattern or an owner template, with a `label` and a `description`; `services/datasets/namespaces.py`): the list answers it for the namespaces shown, and the namespace cards, the namespace's page and Settings › Datasets show it. Settings › Maps › Access says whether a workspace is given every deployment feed and basemap or names those it uses (`/api/maps/permissions/mode`).
 
 Mobile: `/datasets` = namespace list, `/datasets/{namespace}/{name}` = table detail.
 

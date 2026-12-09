@@ -84,7 +84,11 @@ SERVICE = "nexus"
 #     ``DeleteVectorCollection``) and their writes from a workspace (``vector_collection_write``:
 #     ``CreateVectorCollection``, ``DeleteCollectionVectors``, ``SetVectorCollectionModel``,
 #     admin).
-VERSION = 24
+# 25: no role reaches a dataset namespace or a vector collection by itself (#1935): the
+#     platform companions reach ``dataset/-`` and ``vector_collection/-`` alone (a
+#     workspace's own, decided in it); the others are given by its offer (``GivenDatasets``,
+#     ``GivenVectors``) or shared by the deployment.
+VERSION = 25
 
 _MODULES = (
     organizations,

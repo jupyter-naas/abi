@@ -10,6 +10,8 @@ import {
   filterDatasets,
   filterParts,
   formatMo,
+  namespaceAbout,
+  namespaceDescription,
   namespaceSubtitle,
   tableChips,
   tableSubtitle,
@@ -155,6 +157,23 @@ describe('the datasets APIs', () => {
     expect(fetcher.mock.calls[1][0]).toBe('/api/datasets/hr/employees/preview?workspace_id=ws+1&limit=10&snapshot_id=3');
   });
 
+  it('puts what the deployment says of a namespace on its tables', async () => {
+    const body = {
+      datasets: [table('crm', 'accounts'), table('crm', 'deals'), table('ops', 'runs')],
+      namespaces: [{ namespace: 'crm', label: 'CRM', description: 'Accounts, nightly.' }],
+    };
+    const fetcher = vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
+    const listed = await createWorkspaceDatasetsApi('ws-1', fetcher).list();
+    expect(namespaceAbout(listed.filter((t) => t.namespace === 'crm'))).toEqual({
+      label: 'CRM',
+      description: 'Accounts, nightly.',
+    });
+    const ops = listed.filter((t) => t.namespace === 'ops');
+    expect(namespaceAbout(ops)).toEqual({ label: null, description: null });
+    // No description said: the namespace's tables and rows describe it.
+    expect(namespaceDescription(ops)).toBe(namespaceSubtitle(ops));
+  });
+
   it('reads a namespace\'s row counts from /rows', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ namespace: 'hr', rows: { employees: 7 } }), { status: 200 }));
     const api = createWorkspaceDatasetsApi('ws-1', fetcher);
@@ -265,6 +284,14 @@ describe('DatasetsDashboard', () => {
     expect(mounted.host.querySelector('.datasets-filtered')?.textContent).toBe("Filtered:'id'·Clear");
     await mounted.click(card);
     expect(onOpenTable).toHaveBeenCalledWith(tables[4]);
+  });
+
+  it('titles a namespace by its label and describes it as the deployment does', async () => {
+    const about = { namespace_label: 'Finance', namespace_description: 'Ledgers, closed monthly.' };
+    const tables = TABLES.map((t) => (t.namespace === 'finance' ? { ...t, ...about } : t));
+    mounted = await mount(DatasetsDashboard, props({ tables, namespace: 'finance' }));
+    expect(mounted.host.querySelector('h2')?.textContent).toBe('Finance');
+    expect(mounted.host.textContent).toContain('Ledgers, closed monthly.');
   });
 
   it('says when nothing is there, nothing matches, or it is loading', async () => {

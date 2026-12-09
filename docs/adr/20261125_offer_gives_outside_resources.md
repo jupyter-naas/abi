@@ -70,6 +70,14 @@ The reason they are not in the offer is the bound rule (#1585). What a membershi
 - **Migration** `maps_offer_v1` (not part of `offer_gives_v1`): every deployment item, those narrowed away closed,
   and the shared items by name. `maps_grants` stays for the workspaces whose access policy is no allow-list yet;
   a change one of them would need is refused (409) until it is converted.
+- **Every item or those named (2026-12-09, #1935).** Settings › Maps › Access says, per kind, whether a workspace is
+  given every deployment item (`abi:nexus:<kind>/*`, the ones added later too) or names the ones it uses
+  (`GET|PUT /api/maps/permissions/mode?workspace_id=`, body `{kind, every}`; `given_maps.with_mode`). Switching to
+  named gives by name each seed the workspace uses now and drops `*`: a narrowing, a workspace admin's; its closures
+  stay (lifting one is the platform admin's). Switching back gives `*` and closes each seed not named: giving every
+  item, the platform admin's (IAM's held check). What the workspace uses is unchanged either way; a feed the
+  deployment adds later reaches only the workspaces given every one. **Not migrated**: every workspace keeps `*`
+  until someone names its items, and new workspaces are still given every item.
 
 ## Datasets (decided on implementation, 2026-11-27)
 
@@ -95,6 +103,53 @@ The reason they are not in the offer is the bound rule (#1585). What a membershi
   (`_require_keeps_own_denies`), even one that only adds a name, because the closures share one statement. A
   workspace admin who holds "<W> access" closes a first namespace or dataset, not a second; the platform admin
   closes any. One statement per closure, with a stable sid, would lift this.
+
+### Given, not open by default (2026-12-09, #1935)
+
+The rules above opened every namespace to every workspace at Nexus's level (a viewer grant on `dataset/*`) and
+let an offer only close; the kernel then decided each read as the user. A namespace a module wrote for one
+workspace showed in every workspace whose people the kernel let read it. Now:
+
+- **What workspace W uses** (`datasets/access.py`, on every path): its **own** namespaces (`datasets/owners.py`:
+  placed in W by the kernel, as the first table created from W places a new namespace, or declared W's by a
+  template of `dataset_namespaces`, e.g. `people__ws_{workspace}_*`; a person's own, `{user}`, for that
+  person alone), always, whatever the offer closes; the namespaces the deployment **shares**; and those W's offer
+  **gives**; less what W or its organization closes. Nothing else: a namespace no one placed, declared, shared or
+  gave is used nowhere. A namespace placed in another workspace is never W's, even to a member of both.
+- **Catalog version 25.** The default `dataset/*` viewer grant goes. `PLATFORM_ACCESS` keeps `dataset/-` (the
+  workspace's own: its feature, the caller's membership and level), on which the routes' guards and the own
+  namespaces are decided. `shared_repo_grants` gives the shared namespaces' Nexus names with their kernel names.
+- **Section `GivenDatasets`** (parts past `MAX_PATTERNS`): an Allow of the four read actions on absolute names,
+  `abi:nexus:dataset/<ns>` and `.../<ns>/*` for a namespace given whole, `.../<ns>/<name>` for one dataset; and its
+  kernel half **`GivenDatasetData`**, the dataset service's reads on `abi:dataset:namespace/<ns>` and
+  `abi:dataset:dataset/<ns>/*` (or `/<name>`): IAM gives both to W's people while they belong to W, within their
+  level (core "Given statements"), so the kernel lets them read what Nexus shows. Only who holds a namespace
+  gives it (the platform admin); a workspace admin takes it back.
+- **Settings › Datasets** on a workspace's own page (`"gives": true` in the answer): each row says why W uses a
+  namespace (`source`: `own`, `shared`, `given`; `person`, `workspace` for another's own), whether it is given whole
+  (`given`), and what the caller may do: give (`givable`), take back or close (`editable`). Using a namespace gives
+  it (or reopens a shared one); stopping takes a given one back, or closes a shared one or one dataset of a
+  namespace used whole. An own namespace is no row to change (422). An organization's page, and another policy of
+  the workspace, still close only: a given statement in "<O> access" would give the organization's people, not a
+  workspace's.
+- **What a namespace is (labels and descriptions).** The same setting that declares whose a module's
+  namespaces are says what they hold: each entry of `dataset_namespaces` is a namespace (`crm`), a pattern
+  (`market_*`) or an owner template (`people__ws_{workspace}_*`), with an optional `label` and `description`
+  (`datasets/namespaces.py`; an exact name before a pattern or a template). Nexus shows them on the Datasets pages
+  (the list answers `namespaces: [{namespace, label, description}]` for the namespaces the workspace uses, and
+  no other) and in Settings › Datasets. It is the deployment's declaration, kept by Nexus, so it holds whatever
+  store the dataset service runs on: nothing is written to the store, and the kernel's `DatasetPort` is
+  unchanged. A module documents the entries for its namespaces; a deployment copies them into its config.
+- **Writes.** A table created in a new namespace runs in W's container, so the kernel places the namespace in W:
+  its own. A name W's offer or its organization's closes is not created (403).
+- **Migration `given_data_v1`** (`iam/given_data_offer.py`), once, so that nothing anyone sees changes: each
+  workspace's offer gives the namespaces of the catalog at that time that **every member** of the workspace
+  listed at the kernel (as themselves), less the shared ones, the owned ones and those closed whole in W or above.
+  What only some members reached (by a policy of their own) is not given to the whole workspace: the report names
+  it (`partial`). Then (`given_data_v1_tidy`, once every workspace is done, so a retried first pass still sees
+  them) the closures that say nothing go: a namespace's but a shared one's, a dataset's whose namespace is
+  neither given nor shared. Recorded in `iam_migrations` once nothing failed or waits; nothing is written while
+  the catalog cannot be listed.
 
 ## Open question
 

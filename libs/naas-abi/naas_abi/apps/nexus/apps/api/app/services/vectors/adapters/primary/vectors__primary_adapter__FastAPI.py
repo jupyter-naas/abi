@@ -39,6 +39,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
     require_superadmin,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.vectors import OWN
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
 from naas_abi.apps.nexus.apps.api.app.services.vectors import access
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__dependencies import (  # noqa: E501
@@ -216,7 +217,7 @@ async def _awaited(call: Awaitable[_T], *, refused: str = access.READ_ONLY) -> _
 @router.get(
     "/",
     response_model=VectorCollectionListResponse,
-    dependencies=[guard("ListVectorCollections", literal="-")],
+    dependencies=[guard("ListVectorCollections", literal=OWN)],
 )
 async def list_collections(
     workspace_id: str = WORKSPACE,
@@ -236,7 +237,7 @@ async def list_collections(
 @router.get(
     "/registry/embedding-models",
     response_model=EmbeddingModelListResponse,
-    dependencies=[guard("ListVectorCollections", literal="-")],
+    dependencies=[guard("ListVectorCollections", literal=OWN)],
 )
 async def list_embedding_models(
     workspace_id: str = WORKSPACE,
@@ -293,17 +294,20 @@ def _create(
 @router.get(
     "/{collection}",
     response_model=VectorCollection,
-    dependencies=[guard("GetVectorCollection", id="collection")],
+    dependencies=[guard("GetVectorCollection", literal=OWN)],
 )
 async def describe_collection(
     collection: str,
     workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
 ):
     """The collection: dimension, distance, vectors, placement and the embedding model the
     store records for it (``text_search``: whether a semantic search is possible;
     ``keyword_search``: a keyword one)."""
-    placed = await access.require_shown(collection, workspace_id=workspace_id)
+    placed = await access.require_shown(
+        collection, workspace_id=workspace_id, action="GetVectorCollection", user=current_user
+    )
     return _to_collection(await _awaited(vectors.describe(collection, workspace_id=placed)))
 
 
@@ -335,11 +339,12 @@ async def set_collection_model(
 @router.get(
     "/{collection}/vectors",
     response_model=VectorPageResponse,
-    dependencies=[guard("ListCollectionVectors", id="collection")],
+    dependencies=[guard("ListCollectionVectors", literal=OWN)],
 )
 async def list_vectors(
     collection: str,
     workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
     limit: int = Query(default=50, ge=1, le=MAX_PAGE),
     cursor: str | None = Query(default=None, max_length=1024),
     include_vectors: bool = Query(default=False),
@@ -347,7 +352,9 @@ async def list_vectors(
 ):
     """One page of the collection's vectors with their metadata; the vectors
     themselves only with ``include_vectors``."""
-    await access.require_shown(collection, workspace_id=workspace_id)
+    await access.require_shown(
+        collection, workspace_id=workspace_id, action="ListCollectionVectors", user=current_user
+    )
     page = await _run(
         vectors.page, collection, limit=limit, cursor=cursor, include_vectors=include_vectors
     )
@@ -363,17 +370,20 @@ async def list_vectors(
 @router.post(
     "/{collection}/search",
     response_model=VectorSearchResponse,
-    dependencies=[guard("SearchVectorCollection", id="collection")],
+    dependencies=[guard("SearchVectorCollection", literal=OWN)],
 )
 async def search_collection(
     collection: str,
     payload: VectorSearchRequest,
     workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
 ):
     """The ``k`` nearest vectors to a vector, to a stored vector (by id), or to a text
     embedded with the collection's model (400 when it records none)."""
-    await access.require_shown(collection, workspace_id=workspace_id)
+    await access.require_shown(
+        collection, workspace_id=workspace_id, action="SearchVectorCollection", user=current_user
+    )
     return await _search(vectors, collection, payload)
 
 

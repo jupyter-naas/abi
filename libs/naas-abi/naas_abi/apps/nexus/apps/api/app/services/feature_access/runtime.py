@@ -50,6 +50,26 @@ async def _vector_catalog() -> list[str]:
     return [name for name in names if placed.get(name) is None]
 
 
+async def _dataset_owners(namespaces: list[str]) -> dict[str, object]:
+    """Whose each namespace is (placed in a workspace, or declared): ``datasets/owners``."""
+    from naas_abi.apps.nexus.apps.api.app.services.datasets import access
+
+    return dict(await access.owners_of(namespaces))
+
+
+def _dataset_about(namespaces: list[str]) -> dict[str, dict[str, str | None]]:
+    """What the deployment says of each namespace (``dataset_namespaces``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.datasets import namespaces as declared
+
+    return {ns: about.as_dict() for ns, about in declared.about_all(namespaces).items()}
+
+
+def _shared_datasets() -> frozenset[str]:
+    from naas_abi.apps.nexus.apps.api.app.services.datasets import access
+
+    return access.shared_namespaces()
+
+
 def _default() -> FeatureAccessService:
     from naas_abi.apps.nexus.apps.api.app.core import database
     from naas_abi.apps.nexus.apps.api.app.services.feature_access.adapters.secondary.postgres import (  # noqa: E501
@@ -80,10 +100,14 @@ def _default() -> FeatureAccessService:
         features=_features,
         # The ontology files as Settings › Ontologies lists them (its catalog).
         ontology_catalog=offer_ontology_catalog(lambda: ServiceRegistry.instance().ontology),
-        # The datasets as the caller lists them (Settings › Datasets): the namespaces closed.
+        # The datasets as the caller lists them (Settings › Datasets): given or closed.
         dataset_catalog=_dataset_catalog,
-        # The vector collections of no workspace, as the caller lists them: those closed.
+        # The vector collections of no workspace, as the caller lists them: given or closed.
         vector_catalog=_vector_catalog,
+        # Whose each namespace is, and the shared ones: the sources of the Datasets rows.
+        dataset_owners=_dataset_owners,
+        shared_datasets=_shared_datasets,
+        dataset_about=_dataset_about,
     )
 
 

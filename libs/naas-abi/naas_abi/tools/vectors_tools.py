@@ -116,7 +116,8 @@ async def _guard(
     denied: str | None = None,
 ) -> None:
     """The route's ``guard``: ``action`` in the workspace, on the collection (or on the
-    list, ``-``). Raises the route's ``AuthzDenied``."""
+    workspace's own, ``-``, as the reading routes' guards are; the route then decides the
+    collection). Raises the route's ``AuthzDenied``."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
     await AUTHZ.require(
@@ -253,9 +254,9 @@ def vectors_tools() -> list[BaseTool]:
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             name = _collection(collection)
-            await _guard("GetVectorCollection", user, workspace_id, collection=name)
+            await _guard("GetVectorCollection", user, workspace_id)
             found = await _routes().describe_collection(
-                name, workspace_id, vectors=service
+                name, workspace_id, current_user=user, vectors=service
             )
             return _collection_row(found, workspace_id)
 
@@ -283,13 +284,14 @@ def vectors_tools() -> list[BaseTool]:
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             name = _collection(collection)
-            await _guard("ListCollectionVectors", user, workspace_id, collection=name)
+            await _guard("ListCollectionVectors", user, workspace_id)
             page = await _routes().list_vectors(
                 name,
                 workspace_id,
                 limit=size,
                 cursor=cursor.strip() or None,
                 include_vectors=False,
+                current_user=user,
                 vectors=service,
             )
             return {
@@ -337,7 +339,7 @@ def vectors_tools() -> list[BaseTool]:
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             name = _collection(collection)
-            await _guard("SearchVectorCollection", user, workspace_id, collection=name)
+            await _guard("SearchVectorCollection", user, workspace_id)
             if wanted == "semantic":
                 body = {"text": text, "min_score": min_score}
             elif wanted == "keyword":
@@ -346,7 +348,7 @@ def vectors_tools() -> list[BaseTool]:
                 body = {"id": text}
             request = _schemas().VectorSearchRequest(k=size, **body)
             found = await _routes().search_collection(
-                name, request, workspace_id, vectors=service
+                name, request, workspace_id, current_user=user, vectors=service
             )
             return {
                 "collection": name,

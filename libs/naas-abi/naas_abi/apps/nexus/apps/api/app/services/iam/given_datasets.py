@@ -1,21 +1,31 @@
-"""The dataset namespaces a workspace does not use: the Datasets part of its offer (ADR
-``20261125_offer_gives_outside_resources``, "Datasets").
+"""The dataset namespaces a workspace is given, and what it closes of them: the Datasets
+part of its offer (ADR ``20261125_offer_gives_outside_resources``, "Datasets", amended by
+#1935).
 
-A dataset namespace belongs to no workspace: the engine's dataset service is global and
-the deployment shares some namespaces (``shared_dataset_namespaces``) with every
-workspace whose people hold the ``datasets`` feature (``iam/catalog/datasets.py``).
-Which of them a workspace uses is its offer "<W> access" (or, for every workspace of an
-organization, "<O> access"): every shared namespace unless it closes it.
+A dataset namespace is platform-wide (``abi:nexus:dataset/<namespace>``). A workspace W
+uses (``datasets/access.py``):
+
+* its own namespaces: placed in W (the kernel's placement of ``dataset:namespace/<ns>``,
+  as a table created from W places a new namespace), or declared W's by the deployment
+  (``dataset_namespaces``); a person's own namespaces are that person's alone;
+* the namespaces the deployment shares (``shared_dataset_namespaces``);
+* the namespaces (or single datasets) its offer "<W> access" **gives**;
+
+less what "<W> access", or its organization's "<O> access", closes. Nothing else: a
+namespace a module writes after the deploy is visible nowhere until it is placed or given.
 
 | Section | Effect | Actions | Resources |
 |---|---|---|---|
-| ``OfferDatasetsDeny`` (parts ``OfferDatasetsDeny2``...) | Deny | ``ListDatasets``, ``GetDataset``, ``PreviewDataset``, ``QueryDataset`` | ``${scope}/nexus:dataset/<namespace>``: a namespace the workspace does not use; ``${scope}/nexus:dataset/<namespace>/<name>``: one dataset of a namespace it uses |
+| ``GivenDatasets`` (parts ``GivenDatasets2``...) | Allow | ``ListDatasets``, ``GetDataset``, ``PreviewDataset``, ``QueryDataset`` | a namespace given whole: ``abi:nexus:dataset/<namespace>`` and ``abi:nexus:dataset/<namespace>/*``; one dataset: ``abi:nexus:dataset/<namespace>`` and ``abi:nexus:dataset/<namespace>/<name>`` |
+| ``GivenDatasetData`` (parts) | Allow | the dataset service's reads (``dataset:List``, ``Describe``, ``History``, ``Stats``, ``NamespaceVersion``, ``Query``, ``QueryStream``) | the kernel's names of the same: ``abi:dataset:namespace/<namespace>`` and ``abi:dataset:dataset/<namespace>/*`` (or ``/<name>``) |
+| ``OfferDatasetsDeny`` (parts ``OfferDatasetsDeny2``...) | Deny | the same | ``${scope}/nexus:dataset/<namespace>``: a namespace the workspace does not use (a shared one); ``${scope}/nexus:dataset/<namespace>/<name>``: one dataset of a namespace it uses |
 
-A policy a container owns names only ``${scope}`` (``policy.check_owned_document``), and
-IAM decides a dataset on its platform name (``abi:nexus:dataset/<namespace>``): the Deny
-records the choice, and Nexus applies it (``datasets/access.py`` reads the offer of the
-workspace and of its organization, and leaves a closed namespace out of every listing,
-description, preview and query). Pure: no IAM, no database.
+The given section is an Allow on absolute names: IAM gives it to W's people while they
+belong to W, within their level (core "Given statements"), and whoever writes it must hold
+it (only the platform admin gives a platform namespace); a workspace admin removes one. IAM
+decides a dataset on its platform name whatever the workspace a request names, so Nexus
+keeps each workspace to its own part: ``datasets/access.py`` reads the offer of the
+workspace (given) and of its organization (closed). Pure: no IAM, no database.
 """
 
 from __future__ import annotations
@@ -24,12 +34,21 @@ from collections.abc import Iterable
 from typing import Any
 from urllib.parse import unquote
 
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import SERVICE, scoped_resource
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
+    SERVICE,
+    nexus_resource,
+    scoped_resource,
+)
+from naas_abi_core.services.iam.names import resource_name
 from naas_abi_core.services.iam.policy import MAX_PATTERNS
 
+GIVEN_SID = "GivenDatasets"
+# The kernel half of what is given: the dataset service decides every read as the caller.
+DATA_SID = "GivenDatasetData"
 DENY_SID = "OfferDatasetsDeny"
-SIDS = (DENY_SID,)
-DENY_SIDS = frozenset(SIDS)
+SIDS = (GIVEN_SID, DATA_SID, DENY_SID)
+GIVEN_SIDS = frozenset({GIVEN_SID})
+DENY_SIDS = frozenset({DENY_SID})
 # What a closed namespace takes away: everything Nexus does with a dataset.
 ACTIONS = (
     f"{SERVICE}:ListDatasets",
@@ -37,11 +56,13 @@ ACTIONS = (
     f"{SERVICE}:PreviewDataset",
     f"{SERVICE}:QueryDataset",
 )
-# The ``Offer`` field: what is closed, each a namespace (``hr``) or one of its datasets
-# (``hr/pay``), as Settings › Datasets offers a namespace whole or dataset by dataset.
-FIELDS = ("datasets_closed",)
+# The ``Offer`` fields: what is given and what is closed, each a namespace (``hr``) or one
+# of its datasets (``hr/pay``), as Settings › Datasets gives a namespace whole or dataset by
+# dataset.
+FIELDS = ("datasets", "datasets_closed")
 
 _PREFIX = "${scope}/" + f"{SERVICE}:dataset/"
+_GIVEN_PREFIX = nexus_resource("dataset", id="-")[: -len("-")]
 # As the dataset service accepts them (``DatasetsService._require_identifier``).
 MAX_NAMESPACE_LENGTH = 128
 
@@ -86,17 +107,82 @@ def namespace_of(name: str) -> str | None:
     return namespace if valid_namespace(namespace) else None
 
 
-def statements(closed: Iterable[str]) -> list[dict[str, Any]]:
-    """The Deny naming each closed namespace, in parts past ``MAX_PATTERNS``."""
-    resources = [closed_name(ns) for ns in sorted(set(closed))]
+# What the kernel half gives: the dataset service's reads of a given namespace.
+DATA_ACTIONS = (
+    "dataset:List",
+    "dataset:Describe",
+    "dataset:History",
+    "dataset:Stats",
+    "dataset:NamespaceVersion",
+    "dataset:Query",
+    "dataset:QueryStream",
+)
+
+
+def _parts(
+    sid: str, effect: str, resources: list[str], actions: Iterable[str] = ACTIONS
+) -> list[dict[str, Any]]:
     return [
         {
-            "sid": f"{DENY_SID}{start // MAX_PATTERNS + 1}" if start else DENY_SID,
-            "effect": "Deny",
-            "actions": list(ACTIONS),
+            "sid": f"{sid}{start // MAX_PATTERNS + 1}" if start else sid,
+            "effect": effect,
+            "actions": list(actions),
             "resources": resources[start : start + MAX_PATTERNS],
         }
         for start in range(0, len(resources), MAX_PATTERNS)
+    ]
+
+
+def given_names(entry: str) -> list[str]:
+    """What giving ``entry`` names: the namespace, and every dataset in it (``hr``) or the
+    one dataset (``hr/pay``). Nexus checks an action on a dataset and on its namespace, so
+    a dataset given alone names its namespace too (which lists no other of its datasets)."""
+    namespace, name = split_entry(entry)
+    own = nexus_resource("dataset", id=[namespace])
+    return [own, f"{own}/*" if name is None else nexus_resource("dataset", id=[namespace, name])]
+
+
+def data_names(entry: str) -> list[str]:
+    """The kernel's names of what giving ``entry`` names (a platform namespace): the
+    namespace, and every dataset in it or the one dataset."""
+    namespace, name = split_entry(entry)
+    datasets = resource_name("dataset", "dataset", [namespace], kind="path")
+    return [
+        resource_name("dataset", "namespace", [namespace], kind="path"),
+        f"{datasets}/*"
+        if name is None
+        else resource_name("dataset", "dataset", [namespace, name], kind="path"),
+    ]
+
+
+def given_of(resources: Iterable[str]) -> set[str]:
+    """The entries a given section names: ``hr`` for ``.../hr/*``, ``hr/pay`` for
+    ``.../hr/pay``; a namespace's own name alone gives nothing (it comes with them)."""
+    found: set[str] = set()
+    for resource in resources:
+        if not resource.startswith(_GIVEN_PREFIX):
+            continue
+        parts = [unquote(part) for part in resource[len(_GIVEN_PREFIX) :].split("/")]
+        if len(parts) != 2 or not valid_namespace(parts[0]):
+            continue
+        if parts[1] == "*":
+            found.add(parts[0])
+        elif valid_namespace(parts[1]):
+            found.add("/".join(parts))
+    return found
+
+
+def statements(given: Iterable[str] = (), closed: Iterable[str] = ()) -> list[dict[str, Any]]:
+    """The Datasets sections of an offer: the given Allow (Nexus's names, then the
+    kernel's), then the Deny naming each closed namespace or dataset, each in parts past
+    ``MAX_PATTERNS`` names."""
+    names = sorted({name for entry in set(given) for name in given_names(entry)})
+    data = sorted({name for entry in set(given) for name in data_names(entry)})
+    resources = [closed_name(ns) for ns in sorted(set(closed))]
+    return [
+        *_parts(GIVEN_SID, "Allow", names),
+        *_parts(DATA_SID, "Allow", data, DATA_ACTIONS),
+        *_parts(DENY_SID, "Deny", resources),
     ]
 
 
@@ -117,14 +203,20 @@ def closed_of(resources: Iterable[str]) -> set[str]:
 
 __all__ = [
     "ACTIONS",
+    "DATA_ACTIONS",
+    "DATA_SID",
     "DENY_SID",
     "DENY_SIDS",
     "FIELDS",
+    "GIVEN_SID",
+    "GIVEN_SIDS",
     "MAX_NAMESPACE_LENGTH",
     "SIDS",
     "closed_name",
     "closed_of",
     "entry_of",
+    "given_names",
+    "given_of",
     "namespace_of",
     "split_entry",
     "statements",

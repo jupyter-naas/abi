@@ -36,10 +36,12 @@ absolute names) and ``OfferGraphsDeny`` (W's only Denies, within ``${scope}``). 
 the Maps items W uses without owning them (``given_maps``): ``GivenMaps`` and
 ``GivenBasemaps`` (the deployment's feeds and basemaps, every one or by id, and those
 another workspace shares with W) and ``OfferMapsDeny``, ``OfferBasemapsDeny`` (the
-deployment items W does not use, within ``${scope}``). And the dataset namespaces W does
-not use (``given_datasets``): ``OfferDatasetsDeny``, within ``${scope}``, which Nexus
-applies (IAM decides datasets on their platform names). And the vector collections W
-does not use (``given_vectors``): ``OfferVectorsDeny``, the same way.
+deployment items W does not use, within ``${scope}``). And the dataset namespaces W is
+given and those it does not use (``given_datasets``): ``GivenDatasets`` (Allows on their
+platform names) and ``OfferDatasetsDeny``, within ``${scope}``, which Nexus applies with
+the given ones in W alone (IAM decides datasets on their platform names). And the vector
+collections W is given and does not use (``given_vectors``): ``GivenVectors`` and
+``OfferVectorsDeny``, the same way.
 
 An offer of nothing is ``container_defaults.nothing_document`` (an Allow no name
 matches). ``offer_of`` reads the sections back: what the Features and Agents/Apps
@@ -153,9 +155,9 @@ _GRAPH_SID_FIELD = {
 }
 # The Maps part's ``Offer`` fields (``given_maps``): the given names, the closed ones.
 MAP_FIELDS = given_maps.FIELDS
-# The Datasets part's ``Offer`` field (``given_datasets``): the namespaces closed.
+# The Datasets part's ``Offer`` fields (``given_datasets``): the namespaces given, closed.
 DATASET_FIELDS = given_datasets.FIELDS
-# The Vectors part's ``Offer`` field (``given_vectors``): the collections closed.
+# The Vectors part's ``Offer`` fields (``given_vectors``): the collections given, closed.
 VECTOR_FIELDS = given_vectors.FIELDS
 # Sections whose statements are Denies: W's own, within ``${scope}``.
 DENY_SECTIONS = frozenset(
@@ -258,9 +260,13 @@ class Offer:
     # the deployment items it closes, within ``${scope}``.
     maps: frozenset[str] = field(default_factory=frozenset)
     maps_closed: frozenset[str] = field(default_factory=frozenset)
-    # The dataset namespaces it does not use (``given_datasets``), within ``${scope}``.
+    # The dataset namespaces (``hr``) and single datasets (``hr/pay``) it is given
+    # (``given_datasets``), by platform name, and those it does not use, within ``${scope}``.
+    datasets: frozenset[str] = field(default_factory=frozenset)
     datasets_closed: frozenset[str] = field(default_factory=frozenset)
-    # The vector collections it does not use (``given_vectors``), within ``${scope}``.
+    # The vector collections it is given (``given_vectors``), by platform name, and those
+    # it does not use, within ``${scope}``.
+    vectors: frozenset[str] = field(default_factory=frozenset)
     vectors_closed: frozenset[str] = field(default_factory=frozenset)
 
     @classmethod
@@ -288,7 +294,9 @@ class Offer:
         graphs_closed: Iterable[str] = (),
         maps: Iterable[str] = (),
         maps_closed: Iterable[str] = (),
+        datasets: Iterable[str] = (),
         datasets_closed: Iterable[str] = (),
+        vectors: Iterable[str] = (),
         vectors_closed: Iterable[str] = (),
     ) -> Offer:
         """An offer; each of ``modules`` adds every agent, app, workflow,
@@ -315,7 +323,9 @@ class Offer:
             graphs_closed=frozenset(graphs_closed),
             maps=frozenset(maps),
             maps_closed=frozenset(maps_closed),
+            datasets=frozenset(datasets),
             datasets_closed=frozenset(datasets_closed),
+            vectors=frozenset(vectors),
             vectors_closed=frozenset(vectors_closed),
         )
 
@@ -463,8 +473,8 @@ def offer_statements(offer: Offer) -> list[dict[str, Any]]:
         offer.graphs_closed,
     )
     statements += given_maps.statements(offer.maps, offer.maps_closed)
-    statements += given_datasets.statements(offer.datasets_closed)
-    statements += given_vectors.statements(offer.vectors_closed)
+    statements += given_datasets.statements(offer.datasets, offer.datasets_closed)
+    statements += given_vectors.statements(offer.vectors, offer.vectors_closed)
     return statements
 
 
@@ -516,11 +526,23 @@ def offer_of(document: Any) -> Offer:
     no_create = False
     default_model: str | None = None
     maps: dict[str, set[str]] = {f: set() for f in MAP_FIELDS}
+    datasets: set[str] = set()
     datasets_closed: set[str] = set()
+    vectors: set[str] = set()
     vectors_closed: set[str] = set()
     for statement in _statements_of(document):
         sid, effect, actions, resources = _statement_parts(statement)
         section = offer_section(sid)
+        if section in (given_datasets.DATA_SID, given_vectors.DATA_SID):
+            continue  # the kernel's half of a given section: read off Nexus's half
+        if section in given_datasets.GIVEN_SIDS:
+            if effect == "Allow":
+                datasets.update(given_datasets.given_of(resources))
+            continue
+        if section in given_vectors.GIVEN_SIDS:
+            if effect == "Allow":
+                vectors.update(given_vectors.given_of(resources))
+            continue
         if section in given_datasets.DENY_SIDS:
             if effect == "Deny":
                 datasets_closed.update(given_datasets.closed_of(resources))
@@ -575,7 +597,9 @@ def offer_of(document: Any) -> Offer:
         graphs_no_create=no_create,
         default_model=default_model,
         **{f: frozenset(v) for f, v in maps.items()},
+        datasets=frozenset(datasets),
         datasets_closed=frozenset(datasets_closed),
+        vectors=frozenset(vectors),
         vectors_closed=frozenset(vectors_closed),
     )
 
@@ -863,8 +887,7 @@ def instances_only(offer: Offer) -> Offer:
         system_files=None,
         **without_graphs_fields(),
         **without_maps_fields(),
-        datasets_closed=frozenset(),
-        vectors_closed=frozenset(),
+        **{f: frozenset() for f in (*DATASET_FIELDS, *VECTOR_FIELDS)},
     )
 
 

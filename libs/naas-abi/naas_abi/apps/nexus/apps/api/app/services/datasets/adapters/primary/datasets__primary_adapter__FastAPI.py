@@ -1,9 +1,13 @@
 """Datasets FastAPI primary adapter: the catalog, SQL, and CSV writes.
 
-Reads are every workspace role's. Writes (create a table from CSV, upload CSV,
-drop a table) are the workspace's owners' and admins' (``*DatasetTable``), on
-a table the workspace reads (``access.require_write``); the kernel decides each
-write too. The CSV is the raw request body (``text/csv``)."""
+Reads are every workspace role's, of what the workspace uses (``access.py``: its own
+namespaces, the shared ones and those its offer gives). Each route's guard decides the
+workspace (the ``datasets`` feature and the caller's membership, on ``dataset/-``); the
+route then asks ``access`` for the namespace and the dataset. Writes (create a table from
+CSV, upload CSV, drop a table) are the workspace's owners' and admins' (``*DatasetTable``),
+on a table the workspace uses or in a new namespace (``access.require_write``), which the
+create places in the workspace; the kernel decides each write too. The CSV is the raw
+request body (``text/csv``)."""
 
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets import access
+from naas_abi.apps.nexus.apps.api.app.services.datasets import namespaces as namespace_about
 from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.datasets__primary_adapter__dependencies import (  # noqa: E501
     get_datasets_service,
 )
@@ -24,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.dataset
     DatasetHistoryResponse,
     DatasetInfo,
     DatasetListResponse,
+    DatasetNamespaceAbout,
     DatasetPartition,
     DatasetQueryRequest,
     DatasetQueryResponse,
@@ -42,10 +48,12 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import 
     InvalidDatasetIdentifierError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.service import DatasetsService
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.datasets import OWN
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
 )
+from naas_abi_core.engine.call_context import inside
 from naas_abi_core.services.dataset.DatasetPort import (
     DatasetAlreadyExistsError,
     DatasetNotFoundError,
@@ -121,7 +129,7 @@ def _http_error(exc: Exception) -> HTTPException:
 @router.get(
     "/",
     response_model=DatasetListResponse,
-    dependencies=[guard("ListDatasets", literal="-")],
+    dependencies=[guard("ListDatasets", literal=OWN)],
 )
 async def list_datasets(
     workspace_id: str = Query(..., min_length=1, max_length=100),
@@ -136,7 +144,14 @@ async def list_datasets(
     items = await asyncio.to_thread(datasets_service.with_stats, items)
     # No row counts here: a count reads every table, so ``/rows`` gives them per
     # namespace and the listing answers at once.
-    return DatasetListResponse(datasets=[_to_info(item) for item in items], total=len(items))
+    said = namespace_about.about_all(item.namespace for item in items)
+    return DatasetListResponse(
+        datasets=[_to_info(item) for item in items],
+        total=len(items),
+        namespaces=[
+            DatasetNamespaceAbout(namespace=ns, **about.as_dict()) for ns, about in said.items()
+        ],
+    )
 
 
 async def _visible(
@@ -145,9 +160,9 @@ async def _visible(
     """The tables the caller may list in the workspace (``namespace``'s alone if given).
 
     Namespaces are platform-wide (``dataset/<namespace>/<name>``): the listing keeps
-    what the caller may list, and a namespace refused as a whole (what a policy on
-    ``dataset/<namespace>`` denies, as the query is) or one the workspace does not use
-    (its offer closes it) is left out. Nothing else is read before this filter.
+    what the workspace uses (its own, shared, given; not closed) and the caller may list,
+    and a namespace refused as a whole (what a policy on ``dataset/<namespace>`` denies,
+    as the query is) is left out. Nothing else is read before this filter.
     """
     try:
         items = await asyncio.to_thread(datasets_service.list, namespace=namespace)
@@ -159,7 +174,7 @@ async def _visible(
 @router.get(
     "/rows",
     response_model=DatasetRowsResponse,
-    dependencies=[guard("ListDatasets", literal="-")],
+    dependencies=[guard("ListDatasets", literal=OWN)],
 )
 async def namespace_rows(
     workspace_id: str = Query(..., min_length=1, max_length=100),
@@ -186,7 +201,7 @@ async def namespace_rows(
 @router.get(
     "/{namespace}/{name}",
     response_model=DatasetInfo,
-    dependencies=[guard("GetDataset", id=("namespace", "name"))],
+    dependencies=[guard("GetDataset", literal=OWN)],
 )
 async def describe_dataset(
     namespace: str,
@@ -195,8 +210,8 @@ async def describe_dataset(
     current_user: User = Depends(get_current_user_required),
     datasets_service: DatasetsService = Depends(get_datasets_service),
 ):
-    # The guard decided on ``dataset/<namespace>/<name>``; a policy on the namespace
-    # alone (``dataset/<namespace>``) must hide it here as it does in list and query.
+    # The guard decided the workspace; the namespace and the dataset are decided here,
+    # as in list and query.
     await access.require_datasets(
         "GetDataset", [(namespace, name)], user=current_user, workspace_id=workspace_id
     )
@@ -215,7 +230,7 @@ async def describe_dataset(
 @router.get(
     "/{namespace}/{name}/history",
     response_model=DatasetHistoryResponse,
-    dependencies=[guard("GetDataset", id=("namespace", "name"))],
+    dependencies=[guard("GetDataset", literal=OWN)],
 )
 async def dataset_history(
     namespace: str,
@@ -226,7 +241,7 @@ async def dataset_history(
 ):
     """The snapshots that created or changed the table, oldest first. Pass one's
     ``snapshot_id`` to preview or query to read the data as it was then."""
-    # As ``describe_dataset``: the namespace's own resource is checked too.
+    # As ``describe_dataset``.
     await access.require_datasets(
         "GetDataset", [(namespace, name)], user=current_user, workspace_id=workspace_id
     )
@@ -245,7 +260,7 @@ async def dataset_history(
 @router.get(
     "/{namespace}/{name}/preview",
     response_model=DatasetQueryResponse,
-    dependencies=[guard("PreviewDataset", id=("namespace", "name"))],
+    dependencies=[guard("PreviewDataset", literal=OWN)],
 )
 async def preview_dataset(
     namespace: str,
@@ -256,7 +271,7 @@ async def preview_dataset(
     current_user: User = Depends(get_current_user_required),
     datasets_service: DatasetsService = Depends(get_datasets_service),
 ):
-    # As ``describe_dataset``: the namespace's own resource is checked too.
+    # As ``describe_dataset``.
     await access.require_datasets(
         "PreviewDataset", [(namespace, name)], user=current_user, workspace_id=workspace_id
     )
@@ -345,15 +360,19 @@ async def create_dataset(
     current_user: User = Depends(get_current_user_required),
     datasets_service: DatasetsService = Depends(get_datasets_service),
 ):
-    """A new table from CSV (the body): one text column per header column."""
-    await access.require_write(
+    """A new table from CSV (the body): one text column per header column. A new namespace
+    is created in the workspace (the kernel places it in the call's container): its own."""
+    container = await access.require_write(
         "CreateDatasetTable", namespace, name, user=current_user, workspace_id=workspace_id
     )
     content = await _csv_body(request)
+
+    def create() -> DatasetInfoData:
+        with inside(container):
+            return datasets_service.create_from_csv(name, namespace=namespace, content=content)
+
     try:
-        info = await asyncio.to_thread(
-            datasets_service.create_from_csv, name, namespace=namespace, content=content
-        )
+        info = await asyncio.to_thread(create)
     except Exception as exc:
         raise _http_error(exc) from exc
     await record_activity(workspace_id, "created", "dataset", f"{namespace}/{name}", "From CSV")

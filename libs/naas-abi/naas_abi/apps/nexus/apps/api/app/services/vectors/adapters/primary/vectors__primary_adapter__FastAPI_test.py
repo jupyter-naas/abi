@@ -4,9 +4,9 @@ wired to it (an in-memory Qdrant).
 The world: ``ws-1`` and ``ws-2`` of ``org-1``. ``chat_one`` is placed in ws-1 (a
 conversation's index: the collection records its embedding model in the store, and its
 vectors record it too, as provenance), ``chat_two`` in ws-2;
-``shared`` and ``secret`` are the platform's, shared by the deployment with every
-workspace role, read-only. ws-1's offer closes ``secret`` and, to no effect, its own
-``chat_one``. ``member`` is a member of both workspaces; ``root`` the platform admin, who
+``shared`` and ``secret`` are the platform's, read-only, and each workspace's offer gives
+them (#1935; IAM's part of the given statement stands here as a platform grant of both).
+ws-1's offer closes ``secret`` and, to no effect, its own ``chat_one``. ``member`` is a member of both workspaces; ``root`` the platform admin, who
 alone reaches Platform Settings' routes (``/admin/collections``).
 """
 
@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
 from naas_abi.apps.nexus.apps.api.app.services.iam.bootstrap import shared_repo_grants
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
 from naas_abi.apps.nexus.apps.api.app.services.vectors import access
@@ -103,8 +104,13 @@ def _store_legacy(store: VectorStoreService, collection: str, ids, vectors, meta
 def world(monkeypatch):
     async def offers_of(workspace_id: str):
         if workspace_id == WS:
-            return [Offer.of(features=["vectors"], vectors_closed=["secret", "chat_one"]), None]
-        return [Offer.of(features=["vectors"])]
+            return [
+                Offer.of(
+                    features=["vectors"], vectors=SHARED, vectors_closed=["secret", "chat_one"]
+                ),
+                None,
+            ]
+        return [Offer.of(features=["vectors"], vectors=SHARED)]
 
     monkeypatch.setattr(access, "_offers_of", offers_of)
     EMBEDDED.clear()
@@ -129,8 +135,13 @@ def world(monkeypatch):
             ),
             member_writes=False,
         )
+        given = roles.PlatformGrant(
+            "nexus",
+            tuple(nexus_resource("vector_collection", id=name) for name in SHARED),
+            member_writes=False,
+        )
         with as_service_account("engine"):
-            nexus.iam.set_platform_grants([*shared_repo_grants("abi/monorepo"), shared])
+            nexus.iam.set_platform_grants([*shared_repo_grants("abi/monorepo"), shared, given])
         store = VectorStoreService(QdrantInMemoryAdapter())
         store.set_services(IEngine.Services(iam=nexus.iam))
         with as_service_account("engine"):
@@ -264,8 +275,9 @@ def test_describe_says_the_embedding_model_the_collection_records(world) -> None
     assert (one["embedding_model"], one["text_search"]) == ("hash-v1", True)
     shared = http.get("/vectors/shared", params={"workspace_id": WS}).json()
     assert (shared["embedding_model"], shared["text_search"]) == (None, False)
+    # A collection the workspace is not given is not offered there, existing or not.
     missing = http.get("/vectors/nowhere", params={"workspace_id": WS})
-    assert missing.status_code == 404
+    assert missing.status_code == 403
     assert http.get("/vectors/bad name!", params={"workspace_id": WS}).status_code == 400
 
 

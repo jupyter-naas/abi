@@ -21,6 +21,8 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.dataset
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.namespace_deny_test import (
     SALARY,
+    SHARED,
+    share,
     shared_world,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.service import DatasetsService
@@ -38,7 +40,7 @@ def populate(nexus, datasets) -> None:
     for workspace in ("ws-1", "ws-2"):
         nexus.grant("member", "member", nexus.workspace("org-1", workspace))
     with as_service_account("engine"):
-        nexus.iam.set_platform_grants(shared_repo_grants("abi/monorepo", ["timesheets", "hr"]))
+        nexus.iam.set_platform_grants(shared_repo_grants("abi/monorepo", SHARED))
     datasets.set_services(IEngine.Services(iam=nexus.iam))
     with as_service_account("engine"):
         for namespace, name, column in (("timesheets", "hours", "hours"), ("hr", "pay", "salary")):
@@ -58,6 +60,7 @@ def populate(nexus, datasets) -> None:
 
 @pytest.fixture
 def http(tmp_path, monkeypatch):
+    share(monkeypatch)
     nexus, datasets = shared_world(tmp_path)
 
     async def offers_of(workspace_id: str):
@@ -121,6 +124,7 @@ async def test_the_closed_namespaces_are_the_workspace_s_and_its_organization_s(
 @pytest.fixture
 def http_one_dataset(tmp_path, monkeypatch):
     """ws-1 closes one dataset, ``timesheets/hours``, not its namespace."""
+    share(monkeypatch)
     nexus, datasets = shared_world(tmp_path)
 
     async def offers_of(workspace_id: str):

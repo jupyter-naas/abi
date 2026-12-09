@@ -109,6 +109,22 @@ def shared_repo_grants(
                 member_writes=False,
             )
         )
+        # And Nexus's own names of them (``nexus:dataset``): no role reaches a namespace
+        # otherwise, a workspace's offer gives the others (#1935).
+        grants.append(
+            roles.PlatformGrant(
+                SERVICE,
+                tuple(
+                    resource
+                    for name in names
+                    for resource in (
+                        nexus_resource("dataset", id=[name]),
+                        nexus_resource("dataset", id=[name]) + "/*",
+                    )
+                ),
+                member_writes=False,
+            )
+        )
     return grants
 
 

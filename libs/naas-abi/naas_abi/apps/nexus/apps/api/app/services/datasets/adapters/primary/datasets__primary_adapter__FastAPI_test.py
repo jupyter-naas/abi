@@ -15,10 +15,29 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.dataset
     get_datasets_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.service import DatasetsService
+from naas_abi.apps.nexus.apps.api.app.services.iam.bootstrap import shared_repo_grants
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.dataset.DatasetFactory import DatasetFactory
 from naas_abi_core.services.dataset.DatasetPort import ColumnSpec, DatasetSpec
+
+
+def share(monkeypatch, nexus: NexusIam, namespaces=("clockify", "hr")) -> None:
+    """The deployment shares ``namespaces`` (``shared_dataset_namespaces``): every
+    workspace reads them, as these tests' warehouse is read. A namespace no one shares,
+    places in the workspace or gives it is read nowhere (``given_test.py``)."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "shared_dataset_namespaces", list(namespaces))
+    with as_service_account("engine"):
+        nexus.iam.set_platform_grants(shared_repo_grants("abi/monorepo", list(namespaces)))
+
+
+@pytest.fixture(autouse=True)
+def shared(request, monkeypatch) -> None:
+    if "team" in request.fixturenames:
+        share(monkeypatch, request.getfixturevalue("team"))
 
 
 def _client(tmp_path, user: str = "member") -> TestClient:
@@ -139,7 +158,7 @@ def test_the_workspace_of_a_query_is_the_one_asked_of_iam(tmp_path, team) -> Non
     )
 
 
-def test_a_role_without_the_datasets_feature_is_refused(tmp_path) -> None:
+def test_a_role_without_the_datasets_feature_is_refused(tmp_path, monkeypatch) -> None:
     everything = list(KNOWN_FEATURE_KEYS)
     flags = FeatureFlagsConfig(
         enabled_features=everything,
@@ -155,6 +174,7 @@ def test_a_role_without_the_datasets_feature_is_refused(tmp_path) -> None:
     nexus.grant("viewer", "viewer", scope)
     nexus.grant("member", "member", scope)
     with nexus.installed():
+        share(monkeypatch, nexus)
         params = {"workspace_id": "ws-1"}
         denied = _client(tmp_path / "a", "viewer")
         assert denied.get("/datasets/", params=params).status_code == 403
