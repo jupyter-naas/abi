@@ -18,7 +18,10 @@ OPERATIONS = ("ping", "open", "input", "kill", "resize", "status", "close_sessio
 HEARTBEAT = "heartbeat"
 # Every node's heartbeat, for the engine.
 HEARTBEATS = f"{ROOT}.*.{HEARTBEAT}"
-# A process's output goes on ``<prefix>.out.<process id>.<secret>``.
+# A process's output goes on ``<prefix>.out.<process id>.<secret>``. Its
+# close frame: ``1000 exit <n>`` when the process ended, ``1011`` when its
+# stream was lost, ``1001`` when the node stopped it (the node stops: the
+# engine takes the node as lost, not as an agent exit).
 OUTPUT = "out"
 
 # A node sends a heartbeat this often.

@@ -247,13 +247,15 @@ def wait_for_gateway(
         sleep(1.0)
 
 
-def start_gateway(ctx: Context, record: NodeRecord) -> tuple[LocalGateway, Any]:
+def start_gateway(ctx: Context, record: NodeRecord) -> tuple[LocalGateway, Any, bool]:
+    """The gateway, its client, and whether it was started now."""
     gateway = ctx.gateway(record)
     gateway.check_docker()
     warning = gateway.check_host_networking()
     if warning:
         ctx.warn(warning)
-    if gateway.start():
+    started = gateway.start()
+    if started:
         logger.info(
             "Local gateway %s started on %s", gateway.container, gateway.address
         )
@@ -263,7 +265,7 @@ def start_gateway(ctx: Context, record: NodeRecord) -> tuple[LocalGateway, Any]:
     except GatewayError:
         ctx.warn(gateway.logs())
         raise
-    return gateway, client
+    return gateway, client, started
 
 
 def cmd_up(ctx: Context, args: argparse.Namespace) -> int:
@@ -272,9 +274,18 @@ def cmd_up(ctx: Context, args: argparse.Namespace) -> int:
     record = state.record()
     key = state.key()
     with single_node(ctx.paths):
-        _, client = start_gateway(ctx, record)
+        _, client, started = start_gateway(ctx, record)
         jailed = JailedSessions(client, state, machine_id=record.machine_id)
         jailed.prepare()
+        if started:
+            # The sandboxes the gateway left in Error start at their next open.
+            stopped = jailed.settle()
+            if stopped:
+                logger.info(
+                    "%d sandbox(es) stopped after the gateway's start: each "
+                    "starts again at its session's next open",
+                    len(stopped),
+                )
         direct = DirectSessions(ctx.paths.sessions_dir)
         facts = machine_facts()
         server = NodeServer(

@@ -201,7 +201,10 @@ SSL_CERT_FILE=/path/to/ca.pem`).
   The sandbox sees a placeholder; the gateway puts the value in the requests
   to the provider's endpoints only.
 - `status` shows the enrolment, the node, the gateway and the sessions.
-- `down` stops the node and the gateway; the sandboxes stay.
+- `down` stops the node and the gateway; the sandboxes stay. A turn that
+  runs then ends `interrupted` in ABI. After the next `up` (or a restart of
+  the machine), the session's next prompt or resume starts its sandbox again,
+  with the agent's files.
 - `remove` revokes the machine's key and deletes the sandboxes, the gateway,
   its volume and the node's files.
 

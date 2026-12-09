@@ -9,7 +9,10 @@ call's network policy (egress denied but for it) and the providers of the
 machine-local credentials that the call names: their endpoints, for their
 binaries, are allowed too. It stays until ``close_session``, across
 processes and restarts of the node, so that ``session/load`` finds the
-agent's files; a later ``open`` attaches a credential it did not have.
+agent's files; a later ``open`` attaches a credential it did not have. Its
+containers stop with the gateway (``abi-node down``, a restart of the
+machine), and the gateway then shows it in ``Error``: the next ``open``
+stops it and starts it again, with its files.
 
 Each machine-local credential is one provider (a name made from the
 credential's name, label ``abi.kind=credential``). Its value goes to the
@@ -20,7 +23,8 @@ sandbox's proxy replaces at the profile's endpoints.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +33,7 @@ from naas_abi_sdk.node.state import NodeState
 from naas_abi_sdk.openshell.client import (
     SANDBOX_HOME,
     SANDBOX_PROCESS_ENVIRONMENT,
+    STARTABLE_PHASES,
     OpenShellClient,
     OpenShellError,
     OpenShellProcess,
@@ -51,6 +56,18 @@ ANNOTATION_OWNER = "abi.owner"
 ANNOTATION_IMAGE = "abi.image"
 ANNOTATION_CREDENTIAL = "abi.credential"
 KIND_CREDENTIAL = "credential"
+# After a start of the gateway: how long the node waits for the gateway's own
+# start of the sandboxes it had (a few seconds on a laptop).
+SETTLE_SECONDS = 20.0
+_MOVING_PHASES = frozenset(
+    {
+        "SANDBOX_PHASE_PROVISIONING",
+        "SANDBOX_PHASE_STARTING",
+        "SANDBOX_PHASE_STOPPING",
+        "SANDBOX_PHASE_SUSPENDING",
+        "SANDBOX_PHASE_DELETING",
+    }
+)
 
 
 class OpenRefused(Exception):
@@ -243,10 +260,9 @@ class JailedSessions:
             logger.warning(
                 "Session %s keeps its sandbox from its first image", session_id
             )
-        phase = stubs()[1].SandboxPhase.Name(found.status.phase)
-        if phase != "SANDBOX_PHASE_READY":
-            self.client.start_sandbox(self.workspace, name)
-            self.client.wait_ready(self.workspace, name)
+        # A sandbox whose containers stopped with the gateway (abi-node down,
+        # a restart of the machine) is in Error: it is stopped, then started.
+        self.client.ensure_running(self.workspace, name)
         attached = set(found.spec.providers)
         for provider in providers:
             if provider in attached:
@@ -286,6 +302,60 @@ class JailedSessions:
             rows=rows,
         )
         return process, workdir
+
+    def settle(
+        self,
+        seconds: float = SETTLE_SECONDS,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> list[str]:
+        """After the node started the gateway: wait for the gateway's own
+        start of each sandbox, then stop each one it left in ``Error``.
+
+        The sandboxes' containers stop with the gateway, or the old ones are
+        still bound to it. At its start the gateway shows each sandbox in its
+        old phase, then starts it again, and some go to ``Error``
+        ("already bound to another supervisor"): ``StartSandbox`` refuses
+        that phase. A stopped sandbox starts at its session's next ``open``
+        (``ensure_running``), with its files. A sandbox is settled when the
+        gateway does not start it (stopped, suspended, completed) or when
+        the gateway wrote it since the first look and it is not moving; the
+        wait ends after ``seconds``. Returns the sandboxes stopped."""
+        pb = stubs()[1]
+        selector = f"{LABEL_MANAGED}=true"
+        first = {
+            s.metadata.name: s.metadata.resource_version
+            for s in self.client.sandboxes(self.workspace, selector)
+        }
+        deadline = clock() + seconds
+        while True:
+            current = list(self.client.sandboxes(self.workspace, selector))
+            moving = []
+            for sandbox in current:
+                phase = pb.SandboxPhase.Name(sandbox.status.phase)
+                if phase in STARTABLE_PHASES:
+                    continue
+                written = sandbox.metadata.resource_version != first.get(
+                    sandbox.metadata.name
+                )
+                if phase in _MOVING_PHASES or not written:
+                    moving.append(sandbox.metadata.name)
+            if not moving or clock() >= deadline:
+                break
+            sleep(0.5)
+        stopped = []
+        for sandbox in current:
+            name = sandbox.metadata.name
+            if pb.SandboxPhase.Name(sandbox.status.phase) != "SANDBOX_PHASE_ERROR":
+                continue
+            try:
+                self.client.stop_sandbox(self.workspace, name)
+            except OpenShellError as exc:
+                logger.warning("Sandbox %s stays in Error: %s", name, exc)
+                continue
+            stopped.append(name)
+        return stopped
 
     def close_session(self, session_id: str) -> bool:
         name = sandbox_name(session_id)

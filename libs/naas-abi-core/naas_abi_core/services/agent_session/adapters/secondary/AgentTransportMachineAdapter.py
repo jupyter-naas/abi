@@ -12,7 +12,8 @@ session's machine (``LaunchSpec.machine_id``) and gives it as an
   separated), and ``direct``. No key, no token and no secret goes to a
   machine: a launch spec whose environment looks like one is refused.
 * stdout: the node holds it as app.v1 frames on the answer's
-  ``output_inbox``; ``read`` pulls them (``FrameReader``). stdin: ``write``
+  ``output_inbox``; ``read`` pulls them (``FrameReader``). Its end comes
+  once the exit status is known (or the node is lost). stdin: ``write``
   sends ``input`` requests, each answered once written (the flow control).
 * ``close`` sends ``kill`` (the node stops the process tree) and stops the
   pulls. ``stderr_tail`` and the exit status come from ``status``.
@@ -46,7 +47,7 @@ from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.common.v1 import common_pb2
 from naas_abi_proto.node import contract
 from naas_abi_proto.node.v1 import node_pb2 as pb
-from naas_abi_sdk.app_frames import FrameReader, Received
+from naas_abi_sdk.app_frames import GOING_AWAY, FrameReader, Received
 from nats.errors import Error as NATSError
 from nats.errors import NoRespondersError
 from nats.errors import TimeoutError as NATSTimeoutError
@@ -89,9 +90,6 @@ STDERR_TAIL_BYTES = 4096
 NO_FILES_ON_MACHINES = "A session on an enrolled machine takes no file yet"
 # How long ``close`` waits for the node to report the end of a killed process.
 CLOSE_WAIT_SECONDS = 10.0
-# How long ``read`` waits, at the end of the output, for the exit status and
-# the stderr tail (one ``status`` call) before it gives the end of the output.
-END_STATUS_WAIT_SECONDS = 5.0
 # A call on the link's loop that gets no result in this time more than its own
 # timeout fails: a stopped loop never answers.
 LINK_GRACE_SECONDS = 5.0
@@ -254,14 +252,28 @@ class MachineProcess(AgentConnection):
             return b""
         if received.closed:
             self._eof = True
-            # The process ended. Its exit status and its stderr tail come from
-            # the node's ``status``, which the watch asks for now: wait for it
-            # (a short time), so that a caller that reads the tail at the end
-            # of the output (a start that failed) gets what the agent wrote.
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self._ended.wait(), END_STATUS_WAIT_SECONDS)
+            # The output ended. The end of the output is given only once the
+            # watch knows how the process ended: its exit status and stderr
+            # tail from the node's ``status`` (a start that failed shows what
+            # the agent wrote), or a lost node. A node that stopped (``abi-node
+            # down``, a killed node) ends the output before its heartbeat is
+            # stale: the caller must see ``lost`` then, not an agent exit.
+            try:
+                await asyncio.wait_for(self._ended.wait(), self._end_wait_seconds())
+            except TimeoutError:
+                self._mark_lost("its exit status did not come")
             return b""
         return received.data
+
+    def _end_wait_seconds(self) -> float:
+        """The longest wait for the exit status at the end of the output: the
+        watch gives it, or a lost node once the heartbeat is stale."""
+        adapter = self._adapter
+        return (
+            contract.OFFLINE_SECONDS
+            + adapter.status_seconds
+            + 2 * (adapter.call_timeout + LINK_GRACE_SECONDS)
+        )
 
     async def write(self, data: bytes) -> None:
         if self._closed or self._exit is not None:
@@ -430,8 +442,13 @@ class MachineProcess(AgentConnection):
     async def _output_ended(self) -> None:
         """The output ended: the process's exit status from its node (or its
         close frame). A stream that ended while the process runs (its frames
-        were lost) is a lost process too: the engine cannot read it any more."""
+        were lost) is a lost process too: the engine cannot read it any more,
+        and so is a process that its node stopped (``1001``: the node stops)."""
         end = self._reader.end
+        if end is not None and end.code == GOING_AWAY:
+            # The node stopped its process (abi-node down, a revoked key).
+            self._mark_lost("it stopped")
+            return
         while self._exit is None:
             status = await self._status()
             if self._exit is not None:

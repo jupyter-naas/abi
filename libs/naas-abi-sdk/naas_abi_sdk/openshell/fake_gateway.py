@@ -16,7 +16,11 @@ read (``expected_resource_version``; 0: no check), else ``ABORTED``; it
 refuses a change of the fixed part (files, landlock, process), as the gateway
 does, and merges the request's annotations into the sandbox's.
 ``conflicts`` makes the next ``UpdateConfig`` calls of a sandbox meet another
-writer first (its version moves).
+writer first (its version moves). ``StopSandbox`` stops a sandbox in any
+phase; ``StartSandbox`` starts a stopped, suspended or completed one and
+refuses every other phase (``FAILED_PRECONDITION``), as the gateway does;
+``stop_with_gateway`` puts a sandbox in ``Error``, as a gateway that stopped
+and started again shows one whose containers stopped with it.
 
 Drafts: ``propose`` puts a pending ``PolicyChunk`` in a sandbox's draft (as a
 denied connection does) and a ``draft_policy_update`` on its event stream.
@@ -107,6 +111,13 @@ class FakeState:
     # The open WatchSandbox streams.
     watching: int = 0
     _cursors: Any = field(default_factory=lambda: itertools.count(1))
+
+    def stop_with_gateway(self, workspace: str, sandbox: str) -> None:
+        """The sandbox in ``Error``, as a gateway shows it after a restart
+        when its containers stopped with the gateway."""
+        found = self.sandboxes[(workspace, sandbox)]
+        found.status.phase = pb.SandboxPhase.Value("SANDBOX_PHASE_ERROR")
+        found.metadata.resource_version += 1
 
     def propose(
         self,
@@ -418,6 +429,38 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         return pb.DeleteSandboxResponse(
             outcome=pb.DeletionOutcome.Value("DELETION_OUTCOME_ACCEPTED")
         )
+
+    async def StopSandbox(self, request, context):
+        found = self.s.sandboxes.get((_ws(request.workspace_scope), request.name))
+        if found is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "sandbox not found")
+        self.s.calls.append("StopSandbox")
+        found.status.phase = pb.SandboxPhase.Value("SANDBOX_PHASE_STOPPED")
+        found.metadata.resource_version += 1
+        return pb.SandboxResponse(sandbox=found)
+
+    async def StartSandbox(self, request, context):
+        found = self.s.sandboxes.get((_ws(request.workspace_scope), request.name))
+        if found is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "sandbox not found")
+        self.s.calls.append("StartSandbox")
+        phase = pb.SandboxPhase.Name(found.status.phase)
+        if phase not in (
+            "SANDBOX_PHASE_STOPPED",
+            "SANDBOX_PHASE_SUSPENDED",
+            "SANDBOX_PHASE_COMPLETED",
+        ):
+            name = phase.removeprefix("SANDBOX_PHASE_").capitalize()
+            await context.abort(
+                grpc.StatusCode.FAILED_PRECONDITION,
+                "sandbox must be Stopped, Suspended, Completed, or a failed "
+                f"main-process Error to start (current phase: {name}); stop the "
+                "sandbox before retrying start",
+            )
+        ready = "SANDBOX_PHASE_ERROR" if self.s.fail_ready else "SANDBOX_PHASE_READY"
+        found.status.phase = pb.SandboxPhase.Value(ready)
+        found.metadata.resource_version += 1
+        return pb.SandboxResponse(sandbox=found)
 
     async def UpdateConfig(self, request, context):
         key = (_ws(request.workspace_scope), request.sandbox)

@@ -32,6 +32,7 @@ from nats_broker import running_broker
 from naas_abi_sdk.app_frames import FrameReader
 from naas_abi_sdk.node.direct import DirectSessions
 from naas_abi_sdk.node.jailed import JailedSessions
+from naas_abi_sdk.node.policy import parse_policy
 from naas_abi_sdk.node.server import NodeServer
 from naas_abi_sdk.node.state import NodePaths, NodeRecord, NodeState
 from naas_abi_sdk.openshell.client import OpenShellClient
@@ -573,6 +574,109 @@ async def _a_sandbox_survives_a_restart_of_the_node(engine, broker, gateway, pat
     finally:
         await second.server.shutdown()
         second.client.close()
+
+
+def test_a_sandbox_in_error_after_the_gateway_stopped_starts_again(
+    broker, gateway, paths
+):
+    with_engine(
+        broker,
+        _a_sandbox_in_error_after_the_gateway_stopped_starts_again,
+        broker,
+        gateway,
+        paths,
+    )
+
+
+async def _a_sandbox_in_error_after_the_gateway_stopped_starts_again(
+    engine, broker, gateway, paths
+):
+    """abi-node down, then up: the gateway shows the sandbox in Error, and
+    StartSandbox refuses that phase. The next open stops it and starts it
+    again, with the agent's files."""
+    first = Node(broker, gateway, paths)
+    await first.server.start()
+    opened = await engine.open("sh", "-c", "echo kept > note.txt")
+    assert not opened.error.code
+    await engine.all_output(opened.output_inbox)
+    await first.server.shutdown()
+    first.client.close()
+    _, fake = gateway
+    ((workspace, name),) = fake.sandboxes
+    fake.stop_with_gateway(workspace, name)
+    second = Node(broker, gateway, paths)
+    await second.server.start()
+    try:
+        again = await engine.open("cat", "note.txt")
+        assert not again.error.code, again.error
+        data, _ = await engine.all_output(again.output_inbox)
+        assert data == b"kept\n"
+        assert [c for c in fake.calls if c in ("StopSandbox", "StartSandbox")] == [
+            "StopSandbox",
+            "StartSandbox",
+        ]
+        assert fake.calls.count("CreateSandbox") <= 1
+    finally:
+        await second.server.shutdown()
+        second.client.close()
+
+
+def _phase(fake: FakeState, key: tuple[str, str]) -> str:
+    from openshell._proto import openshell_pb2
+
+    return openshell_pb2.SandboxPhase.Name(fake.sandboxes[key].status.phase)
+
+
+def _one_sandbox(gateway, paths) -> tuple[Node, FakeState, tuple[str, str]]:
+    node = Node("nats://unused", gateway, paths)
+    node.jailed.ensure_sandbox(
+        "ses_1", owner=OWNER, image=IMAGE, policy=parse_policy(b""), credentials=[]
+    )
+    _, fake = gateway
+    (key,) = fake.sandboxes
+    return node, fake, key
+
+
+def test_settle_stops_the_sandboxes_the_gateway_puts_in_error(gateway, paths):
+    """At up, after a start of the gateway: the gateway shows a sandbox in its
+    old phase, then puts it in Error. The node waits for that, stops it, and
+    the next open starts it (StartSandbox only)."""
+    node, fake, key = _one_sandbox(gateway, paths)
+    try:
+        sleeps: list[float] = []
+
+        def gateway_moves(seconds: float) -> None:
+            if not sleeps:
+                fake.stop_with_gateway(*key)
+            sleeps.append(seconds)
+
+        assert node.jailed.settle(10, sleep=gateway_moves) == [key[1]]
+        assert len(sleeps) == 1  # it ends when the gateway wrote the sandbox
+        assert _phase(fake, key) == "SANDBOX_PHASE_STOPPED"
+        fake.calls.clear()
+        node.jailed.ensure_sandbox(
+            "ses_1", owner=OWNER, image=IMAGE, policy=parse_policy(b""), credentials=[]
+        )
+        assert _phase(fake, key) == "SANDBOX_PHASE_READY"
+        assert [c for c in fake.calls if c.endswith("Sandbox")] == ["StartSandbox"]
+    finally:
+        node.client.close()
+
+
+def test_settle_leaves_a_ready_sandbox_and_ends_after_its_time(gateway, paths):
+    node, fake, key = _one_sandbox(gateway, paths)
+    try:
+        now = [0.0]
+
+        def later(seconds: float) -> None:
+            now[0] += seconds
+
+        assert node.jailed.settle(3, clock=lambda: now[0], sleep=later) == []
+        assert now[0] >= 3
+        assert _phase(fake, key) == "SANDBOX_PHASE_READY"
+        assert "StopSandbox" not in fake.calls
+    finally:
+        node.client.close()
 
 
 # -- refusals ---------------------------------------------------------------------

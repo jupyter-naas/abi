@@ -2057,7 +2057,12 @@ node builds its subject with `contract.output_subject`, the same rule.
 heartbeat times in memory, `MachineService.heard_from`: no store read on the
 runner's loop) and asks `status` every 10 s: no heartbeat, or a node that no
 longer knows the process while its output runs (it started again), ends the
-read with exit status -1 and `lost`. A node that no longer knows a process
+read with exit status -1 and `lost`. So does an output that the node closes
+with `1001` (the node stops: `abi-node down`, a revoked key), at once. The
+end of the output (`read` gives `b""`) comes only once the exit status is
+known or the node is lost: a killed node's output stream breaks (about 25 s:
+its pulls get no answer) before its heartbeat is stale, and the runner must
+see `lost` then, not an agent exit. A node that no longer knows a process
 whose output ended (`exit <n>`: after `close_session`, or 10 minutes after
 the end) gives that exit status, not a lost node. Any failure of the watch
 itself (a store, a stopped NATS loop) ends the process as lost too, and each
@@ -2656,7 +2661,9 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   stopped NATS loop; `close_session`; the routing.
 - `agent_session_on_machines_test.py`, on the real node: a session on a
   machine runs a turn and a cancel; a lost node ends the turn `interrupted`
-  and a resume loads the session in the same sandbox; the 8 combinations of
+  and a resume loads the session in the same sandbox, and so does a node
+  that stops (`1001`, at once) and a killed node whose output breaks before
+  its heartbeat is stale; the 8 combinations of
   direct mode, with the organisation's real switch (its stored sandbox
   policy); the composed network policy in `OpenRequest.network_policy` and in
   the machine's sandbox (none for a direct session); a direct session whose direct mode was turned off (the

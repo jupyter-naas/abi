@@ -46,7 +46,7 @@ from naas_abi_proto.node import contract
 from naas_abi_proto.node.v1 import node_pb2 as pb
 from nats.errors import OutboundBufferLimitError
 
-from naas_abi_sdk.app_frames import NORMAL, FrameSource, PeerGone
+from naas_abi_sdk.app_frames import GOING_AWAY, NORMAL, FrameSource, PeerGone
 from naas_abi_sdk.broker_flush import flush_to_broker
 from naas_abi_sdk.iam import IamClient
 from naas_abi_sdk.messages import reply
@@ -61,6 +61,8 @@ logger = logging.getLogger("abi-node")
 
 QUEUE = "abi-node"
 STDERR_TAIL_BYTES = 4096
+# The reason of an output's close (code 1001) when the node stops its process.
+NODE_STOPPED = "The node stopped"
 # An ended process stays for ``status`` this long (or until close_session).
 KEEP_ENDED_SECONDS = 600.0
 ROTATE_BEFORE = timedelta(days=15)
@@ -607,7 +609,11 @@ class NodeServer:
                         self._spawn(self._kill(running))
         finally:
             running.ended_at = self.clock()
-            if running.exit_code is None:
+            if self.stopped.is_set() or self.revoked.is_set():
+                # The node stops it (abi-node down, a revoked key): the agent
+                # did not exit by itself. The engine takes the node as lost.
+                running.source.send_close(GOING_AWAY, NODE_STOPPED)
+            elif running.exit_code is None:
                 running.source.send_close(1011, "The process's stream was lost")
             else:
                 running.source.send_close(NORMAL, f"exit {running.exit_code}")

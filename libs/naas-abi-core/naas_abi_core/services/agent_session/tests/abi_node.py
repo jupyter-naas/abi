@@ -6,8 +6,9 @@ gateway (``naas_abi_sdk.openshell.fake_gateway``), as the SDK's
 A jailed process runs in the gateway's folder of its sandbox (a local
 process of the test), a direct one in the node's folder of its session. Both
 stay until ``close_session``. ``lose()`` stops the node as ``abi-node down``
-or a crash does for the engine: no heartbeat, no answer, its processes
-stopped, its sandboxes and folders kept. ``come_back()`` starts a new
+does: no heartbeat, no answer, its processes stopped (their outputs close
+with ``1001``), its sandboxes and folders kept. ``crash()`` is a killed node:
+its connection drops with no close frame. ``come_back()`` starts a new
 ``NodeServer`` on the same gateway and folders (a node restarted). It records
 every ``OpenRequest`` and every ``close_session``.
 
@@ -121,6 +122,35 @@ class AbiNode:
         server, self.server = self.server, None
         if server is not None:
             self._loop.run(server.shutdown(), timeout=60)
+
+    def crash(self) -> None:
+        """The node's process is killed (``kill -9``): its connection drops
+        with no close frame and no answer, and its heartbeat stops; its
+        processes end with it, its sandboxes and folders stay. The engine
+        sees the output stream break, and the machine offline only when the
+        heartbeat is stale."""
+        server, self.server = self.server, None
+        if server is None:
+            return
+
+        async def drop() -> None:
+            for task in server._loops:
+                task.cancel()
+            await asyncio.gather(*server._loops, return_exceptions=True)
+            if server.transport is not None:
+                with contextlib.suppress(Exception):
+                    await server.transport.close()
+            # The output is pulled: with the connection gone, no frame of
+            # the processes' end reaches the engine.
+            await asyncio.gather(
+                *(server._kill(r) for r in list(server.processes.values())),
+                return_exceptions=True,
+            )
+            for task in list(server._tasks):
+                task.cancel()
+            await asyncio.gather(*server._tasks, return_exceptions=True)
+
+        self._loop.run(drop(), timeout=60)
 
     def come_back(self) -> None:
         """A new node process on the same gateway and folders."""

@@ -17,6 +17,7 @@ extra).
 from __future__ import annotations
 
 import itertools
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -26,6 +27,8 @@ from typing import Any
 import pytest
 
 pytest.importorskip("openshell")
+
+from naas_abi_sdk import app_frames
 
 from naas_abi_core.engine.call_context import use_call_context
 from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
@@ -330,6 +333,60 @@ def test_a_lost_node_interrupts_the_turn_and_the_session_resumes_there(rig):
     assert texts[-1] == "echo: back again"
     seqs = [e.seq for e in events(rig.service, session.id)]
     assert seqs == list(range(1, len(seqs) + 1))  # session/load added no duplicate
+
+
+def _interrupted_by_a_lost_node(rig: Rig, session_id: str, turn: str) -> None:
+    end = wait_turn_end(rig.service, session_id, turn, timeout=30)
+    assert end.data["stop_reason"] == StopReason.INTERRUPTED.value
+    wait_state(rig.service, session_id, "stopped")
+    assert not [
+        e
+        for e in of_kind(rig.service, session_id, EventKind.ERROR)
+        if e.data.get("code") == "agent_exit"
+    ]  # a lost node is not an agent exit
+    statuses = of_kind(rig.service, session_id, EventKind.STATUS)
+    assert statuses[-1].data == {"state": "stopped", "detail": "machine offline"}
+
+
+def test_a_node_that_stops_interrupts_the_turn_at_once(rig):
+    """``abi-node down`` during a turn: the node stops its processes and
+    their outputs close with 1001. The turn ends ``interrupted`` (machine
+    offline) at once, while the node's last heartbeat is still fresh."""
+    session = rig.start(prompt="hold")
+    turn = session_turn(rig, session.id)
+    wait_state(rig.service, session.id, "running")
+
+    assert rig.node is not None
+    rig.node.lose()  # its last heartbeat stays fresh
+    assert rig.service.machines.online(rig.machine.id)
+    _interrupted_by_a_lost_node(rig, session.id, turn)
+
+
+def test_a_killed_node_interrupts_the_turn_when_its_heartbeat_is_stale(
+    rig, monkeypatch
+):
+    """The node's process is killed during a turn: its output stream breaks
+    (nobody answers the pulls) before the machine is offline (no heartbeat
+    for 30 s). The end of the output waits for that: the turn ends
+    ``interrupted`` (machine offline), not with an agent exit."""
+    # The output's pulls: a held pull answered empty after 0.3 s, one with
+    # no answer sent again after 1 s, no subscriber for 0.5 s: the stream
+    # breaks within about 2 s (about 25 s in a deployment, close to 30 s).
+    monkeypatch.setattr(app_frames, "KEEPALIVE_SECONDS", 0.3)
+    monkeypatch.setattr(app_frames, "PULL_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(app_frames, "NO_RESPONDERS_SECONDS", 0.5)
+    session = rig.start(prompt="hold")
+    turn = session_turn(rig, session.id)
+    wait_state(rig.service, session.id, "running")
+
+    assert rig.node is not None
+    rig.node.crash()
+    # This waits more than the break, the old status wait (5 s) and the
+    # runner's own wait (2 s).
+    time.sleep(10)
+    assert rig.service.store.get_session(session.id).state == SessionState.RUNNING
+    rig.service.machines.forget_heartbeats()  # 30 s later: offline
+    _interrupted_by_a_lost_node(rig, session.id, turn)
 
 
 def test_a_prompt_on_a_stopped_session_starts_it_again_on_its_machine(rig):
