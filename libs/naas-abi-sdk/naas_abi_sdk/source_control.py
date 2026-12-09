@@ -87,6 +87,11 @@ class SourceControlClient:
             "abi.svc.source_control.v1.create_branch", request, pb.CreateBranchResponse
         )
 
+    async def get_branch(self, request: pb.GetBranchRequest) -> pb.GetBranchResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.get_branch", request, pb.GetBranchResponse
+        )
+
     async def delete_branch(
         self, request: pb.DeleteBranchRequest
     ) -> pb.DeleteBranchResponse:

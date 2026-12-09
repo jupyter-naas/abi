@@ -108,6 +108,9 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def create_branch(self, **kwargs) -> Branch:
         return Branch(name="feature", commit_sha="sha")
 
+    def get_branch(self, **kwargs) -> Branch:
+        return Branch(name="main", commit_sha="0" * 40)
+
     def delete_branch(self, **kwargs) -> None:
         return None
 

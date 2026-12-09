@@ -386,6 +386,12 @@ class ISourceControlAdapter(ABC):
         raise NotImplementedError()
 
     @abstractmethod
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        """The branch of that exact name (``refs/heads/<name>``, never a tag or
+        another ref); raise BranchNotFoundError if it does not exist."""
+        raise NotImplementedError()
+
+    @abstractmethod
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         raise NotImplementedError()
 

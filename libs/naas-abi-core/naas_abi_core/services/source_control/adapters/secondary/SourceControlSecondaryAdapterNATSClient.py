@@ -512,6 +512,19 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             _raise_for_error(response.error)
         return [_pb_to_branch(b) for b in response.branches.branches]
 
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        request = source_control_pb2.GetBranchRequest(
+            context=self._context(), repo_id=repo_id, name=name
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.get_branch",
+            request,
+            source_control_pb2.GetBranchResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return _pb_to_branch(response.branch)
+
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         request = source_control_pb2.CreateBranchRequest(
             context=self._context(), repo_id=repo_id, name=name, from_ref=from_ref

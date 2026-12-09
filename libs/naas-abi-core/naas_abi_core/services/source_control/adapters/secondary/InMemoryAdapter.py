@@ -331,6 +331,13 @@ class InMemoryAdapter(ISourceControlAdapter):
             for b in repo["branches"].values()
         ]
 
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        repo = self._repo(repo_id)
+        if name not in repo["branches"]:
+            raise BranchNotFoundError(f"{repo_id}@{name}")
+        sha = repo["branches"][name]["commit_sha"]
+        return Branch(name=name, commit_sha=sha, protected=name in repo["protection"])
+
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         repo = self._repo(repo_id)
         if name in repo["branches"]:

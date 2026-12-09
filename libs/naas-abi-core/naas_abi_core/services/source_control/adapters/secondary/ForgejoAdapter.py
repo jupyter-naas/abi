@@ -771,9 +771,27 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        branches = self._request("GET", self._repo(repo_id, "/branches"))
-        items = branches if isinstance(branches, list) else []
-        return [self._to_branch(b) for b in items]
+        # Every page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default).
+        branches: list[Branch] = []
+        page = 1
+        while True:
+            result = self._request(
+                "GET", self._repo(repo_id, f"/branches?limit=50&page={page}")
+            )
+            items = result if isinstance(result, list) else []
+            branches += [self._to_branch(b) for b in items]
+            if len(items) < 50:
+                return branches
+            page += 1
+
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        # A wildcard route, as for delete: each segment encoded, slashes kept.
+        # Forgejo reads ``refs/heads/<name>`` only; a 404 is BranchNotFoundError.
+        branch = self._request("GET", self._repo(repo_id, f"/branches/{_segs(name)}"))
+        found = self._to_branch(branch if isinstance(branch, dict) else {})
+        if found.name != name:
+            raise BranchNotFoundError(name)
+        return found
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         branch = self._request(

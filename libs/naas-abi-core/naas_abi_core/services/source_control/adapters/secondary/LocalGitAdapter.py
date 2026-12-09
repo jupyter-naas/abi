@@ -449,7 +449,9 @@ class LocalGitAdapter(ISourceControlAdapter):
             raise RepoNotFoundError(repo_id)
         output = self._run(
             "for-each-ref",
-            "--format=%(refname:short)\t%(objectname)",
+            # lstrip=2, not short: ``short`` gives ``heads/<x>`` when a tag
+            # or another ref is also ``<x>``.
+            "--format=%(refname:lstrip=2)\t%(objectname)",
             "refs/heads/",
             cwd=repo_path,
         )
@@ -461,11 +463,23 @@ class LocalGitAdapter(ISourceControlAdapter):
             branches.append(Branch(name=name, commit_sha=sha))
         return branches
 
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        repo_path = self._repo_path(repo_id)
+        if not self._repo_exists(repo_id):
+            raise RepoNotFoundError(repo_id)
+        ref = f"refs/heads/{self._ref(name)}"
+        try:
+            sha = self._run("rev-parse", "--verify", "--quiet", ref, cwd=repo_path)
+        except SourceControlError as exc:
+            raise BranchNotFoundError(name) from exc
+        return Branch(name=name, commit_sha=sha)
+
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         repo_path = self._repo_path(repo_id)
         if not self._repo_exists(repo_id):
             raise RepoNotFoundError(repo_id)
-        name, from_ref = self._ref(name), self._ref(from_ref)
+        # The source by its exact branch or tag name first (``_resolve_ref``).
+        name, from_ref = self._ref(name), self._resolve_ref(repo_id, from_ref)
         existing = {branch.name for branch in self.list_branches(repo_id=repo_id)}
         if name in existing:
             raise BranchNameConflictError(name)

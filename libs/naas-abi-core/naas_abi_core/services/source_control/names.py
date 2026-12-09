@@ -89,6 +89,46 @@ def ref_ok(ref: object) -> bool:
     )
 
 
+# The first segments a new branch may not take: git reads a short name in
+# ``$GIT_DIR/<name>`` and ``refs/<name>`` before ``refs/heads/<name>``, so a
+# branch ``pull/1/head`` would be read as the pull request's ``refs/pull/1/head``.
+_GIT_NAMESPACES = frozenset(
+    {
+        "refs",
+        "heads",
+        "tags",
+        "remotes",
+        "pull",
+        "notes",
+        "stash",
+        "for",
+        "for-review",
+        "keep-around",
+        "replace",
+        "original",
+        "bisect",
+        "rewritten",
+        "worktree",
+        "worktrees",
+        "prefetch",
+        "agit",
+        "merge-requests",
+    }
+)
+_PSEUDO_REF = re.compile(r"[A-Z_]*HEAD|AUTO_MERGE")
+
+
+def new_branch_name_ok(name: object) -> bool:
+    """A name a new branch may take: a valid ref (``ref_ok``) whose first
+    segment is no git ref namespace (``pull``, ``notes``, ``tags``, ...; in any
+    case, for file systems that ignore it) and no pseudo-ref (``HEAD``,
+    ``ORIG_HEAD``, ``FETCH_HEAD``, ...)."""
+    if not isinstance(name, str) or not ref_ok(name):
+        return False
+    first = name.split("/", 1)[0]
+    return first.lower() not in _GIT_NAMESPACES and not _PSEUDO_REF.fullmatch(first)
+
+
 def commit_ok(sha: object) -> bool:
     """A commit id (7 to 64 hexadecimal digits)."""
     return isinstance(sha, str) and bool(_COMMIT.fullmatch(sha))

@@ -17,6 +17,7 @@ from naas_abi_core.services.source_control.iam_catalog import CATALOG
 from naas_abi_core.services.source_control.names import (
     commit_ok,
     file_path_ok,
+    new_branch_name_ok,
     ref_ok,
     repo_id_ok,
     segment_ok,
@@ -546,8 +547,16 @@ class SourceControlService(ServiceBase):
             lambda branch: _branch(repo_id, branch.name),
         )
 
-    def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        """The branch of that exact name, or BranchNotFoundError."""
         _check_ref(name, "branch")
+        self._on_branch("GetBranch", repo_id, name)
+        return self._adapter.get_branch(repo_id=repo_id, name=name)
+
+    def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
+        # Never a name git reads elsewhere first (``pull/1/head``, ``ORIG_HEAD``).
+        if not new_branch_name_ok(name):
+            raise _invalid("branch", name)
         _check_ref(from_ref)
         self._on_branch("CreateBranch", repo_id, name)
         return self._adapter.create_branch(
