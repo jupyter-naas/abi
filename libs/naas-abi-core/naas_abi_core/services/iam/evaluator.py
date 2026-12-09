@@ -98,11 +98,12 @@ class Evaluator:
             ctx, _narrowed(actor, action), _narrowed(user, action), action, resource
         )
         if explanation.allowed:
-            return Decision(True, True, explanation.reason)
+            return Decision(True, True, explanation.reason, explanation.statement)
         return Decision(
             False,
             self._visible(ctx, actor, user, resource),
             explanation.reason,
+            explanation.statement,
         )
 
     def filter(

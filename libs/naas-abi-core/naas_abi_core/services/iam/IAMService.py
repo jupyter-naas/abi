@@ -54,6 +54,7 @@ from naas_abi_core.engine.nats_auth import (
     seconds_us,
 )
 from naas_abi_core.services.iam import (
+    action_log,
     broker,
     grants,
     keys,
@@ -602,6 +603,8 @@ class IAMService(IIAMService, PolicySource):
         for catalog in store.list_catalogs():
             self._registry.register(catalog)
         self._registry.register(CATALOG)
+        # The action log reads each action's level (#1865).
+        action_log.know(self._registry.all())
         self.authorizer = (authorizer or PolicyAuthorizer)(self)
         if secrets is None:
             from naas_abi_core.services.iam.adapters.secondary.IAMSecretsMemory import (
@@ -2031,6 +2034,7 @@ class IAMService(IIAMService, PolicySource):
         self.store.put_catalog(catalog)
         changed = current != catalog
         self._registry.register(catalog)
+        action_log.know(catalog)
         if changed:
             self._refresh_builtin_policies()
         self._changed()

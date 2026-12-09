@@ -497,13 +497,69 @@ def catalog_from_pb(message: pb.ActionCatalog) -> ActionCatalog:
 
 
 def decision_to_pb(decision: Decision) -> pb.Decision:
-    return pb.Decision(
+    message = pb.Decision(
         allowed=decision.allowed, visible=decision.visible, reason=decision.reason
     )
+    if decision.statement is not None:
+        message.statement.CopyFrom(_statement_to_pb(decision.statement))
+    return message
 
 
 def decision_from_pb(message: pb.Decision) -> Decision:
-    return Decision(message.allowed, message.visible, message.reason)  # type: ignore[arg-type]
+    return Decision(
+        message.allowed,
+        message.visible,
+        message.reason,  # type: ignore[arg-type]
+        statement=(
+            _statement_from_pb(message.statement)
+            if message.HasField("statement")
+            else None
+        ),
+    )
+
+
+def _statement_to_pb(statement: DecidingStatement) -> pb.DecidingStatement:
+    return pb.DecidingStatement(
+        side=statement.side,
+        principal_id=statement.principal_id,
+        effect=statement.effect,
+        policy_id=statement.policy_id,
+        statement_index=statement.statement_index,
+        sid=statement.sid,
+        attachment_id=statement.attachment_id,
+        scope=statement.scope,
+        via_group=statement.via_group,
+        bounded_by=[
+            pb.BoundingStatement(
+                policy_id=b.policy_id,
+                statement_index=b.statement_index,
+                sid=b.sid,
+            )
+            for b in statement.bounded_by
+        ],
+        through=list(statement.through),
+        membership_group=statement.membership_group,
+    )
+
+
+def _statement_from_pb(s: pb.DecidingStatement) -> DecidingStatement:
+    return DecidingStatement(
+        side=s.side,  # type: ignore[arg-type]
+        principal_id=s.principal_id,
+        effect=s.effect,
+        policy_id=_optional(s, "policy_id"),
+        statement_index=s.statement_index,
+        sid=_optional(s, "sid"),
+        attachment_id=_optional(s, "attachment_id"),
+        scope=_optional(s, "scope"),
+        via_group=_optional(s, "via_group"),
+        bounded_by=tuple(
+            BoundingStatement(b.policy_id, b.statement_index, _optional(b, "sid"))
+            for b in s.bounded_by
+        ),
+        through=tuple(s.through),
+        membership_group=_optional(s, "membership_group"),
+    )
 
 
 def explanation_to_pb(explanation: Explanation) -> pb.Explanation:
@@ -513,61 +569,22 @@ def explanation_to_pb(explanation: Explanation) -> pb.Explanation:
         action=explanation.action,
         resource=explanation.resource,
     )
-    statement = explanation.statement
-    if statement is not None:
-        message.statement.CopyFrom(
-            pb.DecidingStatement(
-                side=statement.side,
-                principal_id=statement.principal_id,
-                effect=statement.effect,
-                policy_id=statement.policy_id,
-                statement_index=statement.statement_index,
-                sid=statement.sid,
-                attachment_id=statement.attachment_id,
-                scope=statement.scope,
-                via_group=statement.via_group,
-                bounded_by=[
-                    pb.BoundingStatement(
-                        policy_id=b.policy_id,
-                        statement_index=b.statement_index,
-                        sid=b.sid,
-                    )
-                    for b in statement.bounded_by
-                ],
-                through=list(statement.through),
-                membership_group=statement.membership_group,
-            )
-        )
+    if explanation.statement is not None:
+        message.statement.CopyFrom(_statement_to_pb(explanation.statement))
     return message
 
 
 def explanation_from_pb(message: pb.Explanation) -> Explanation:
-    statement = None
-    if message.HasField("statement"):
-        s = message.statement
-        statement = DecidingStatement(
-            side=s.side,  # type: ignore[arg-type]
-            principal_id=s.principal_id,
-            effect=s.effect,
-            policy_id=_optional(s, "policy_id"),
-            statement_index=s.statement_index,
-            sid=_optional(s, "sid"),
-            attachment_id=_optional(s, "attachment_id"),
-            scope=_optional(s, "scope"),
-            via_group=_optional(s, "via_group"),
-            bounded_by=tuple(
-                BoundingStatement(b.policy_id, b.statement_index, _optional(b, "sid"))
-                for b in s.bounded_by
-            ),
-            through=tuple(s.through),
-            membership_group=_optional(s, "membership_group"),
-        )
     return Explanation(
         allowed=message.allowed,
         reason=message.reason,  # type: ignore[arg-type]
         action=message.action,
         resource=message.resource,
-        statement=statement,
+        statement=(
+            _statement_from_pb(message.statement)
+            if message.HasField("statement")
+            else None
+        ),
     )
 
 

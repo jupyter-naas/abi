@@ -54,6 +54,10 @@ UNLINKED = {
     f"{ABI}bus/BusError",
     f"{ABI}triple_store/SchemaRemoved",
 }
+# IAM's own records of enforcement (#1865), which name the action instead: an
+# ActionPerformed is typed with its action class, an ActionDenied names the
+# action it refused (``abi:actionClass``). Neither realizes one action type.
+ACTION_RECORDS = {f"{ABI}ActionPerformed", f"{ABI}ActionDenied"}
 
 
 @pytest.fixture(scope="module")
@@ -239,8 +243,8 @@ def test_every_spec_event_is_a_log_process(graph: Graph):
 def test_every_log_process_realizes_an_action_but_the_known_gaps(graph: Graph):
     linked = {str(s) for s in graph.subjects(URIRef(REALIZES_ACTION), None)}
     log_processes = _log_processes(graph)
-    assert log_processes - linked == UNLINKED
-    assert len(log_processes) == 48
+    assert log_processes - linked == UNLINKED | ACTION_RECORDS
+    assert len(log_processes) == 50
     assert len(linked) == 44
 
 

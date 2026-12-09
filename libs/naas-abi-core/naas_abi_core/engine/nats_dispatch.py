@@ -14,6 +14,7 @@ from typing import TypeVar
 
 from naas_abi_core.engine.call_context import CallContext, set_call_context
 from naas_abi_core.engine.nats_identity import for_request
+from naas_abi_core.services.iam.action_log import in_scope
 
 Request = TypeVar("Request")
 Response = TypeVar("Response")
@@ -56,6 +57,9 @@ class DomainRPCDispatcher:
         built on ``nats_identity.caller_context``), is that copy's
         ``CallContext``, with the request's trace and container; it ends with
         the call. Without it the worker inherits the current one.
+
+        The call is the boundary of IAM's action log (#1865): the actions its
+        checks allowed are recorded once it returns, none when it raises.
         """
         # Called only on the primary's event loop. A distinct pool per primary
         # prevents waiting parents from consuming their dependencies' capacity.
@@ -68,7 +72,7 @@ class DomainRPCDispatcher:
             # Refuses a request of SDK 0.2 naming a workspace, before any work.
             context.run(set_call_context, for_request(caller, request))
         return await asyncio.get_running_loop().run_in_executor(
-            self._executor, context.run, function, request
+            self._executor, context.run, in_scope(function), request
         )
 
     def close(self) -> None:
