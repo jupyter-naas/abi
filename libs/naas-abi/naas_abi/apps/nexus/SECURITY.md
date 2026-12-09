@@ -162,6 +162,23 @@ redirects and time are capped.
 - Sign-in at the built-in provider is limited per code, address and client IP; the token
   exchange, invitations and costly work (previews, archive extraction, sheet calculation)
   have their own limits.
+- A browser that signed in as an address before (the `abi_idp_device` cookie) is never
+  refused, slowed down or evicted by that address's limits: whoever floods an address
+  cannot lock its owner out of a browser they used before. The address's limits bound
+  strangers only.
+- Model turns (the chat and the OpenAI-compatible gateway) have a rate per user and per
+  workspace, and daily character budgets per user and per workspace: the characters a
+  client asks a model to read (an image in the chat counts a fixed number of characters).
+- Speech and transcription have a rate and a daily budget per user, and a size cap on the
+  audio; speech accepts only the platform's configured models. Web search and its
+  suggestions have a rate per user. The sign-in start (`/api/auth/oidc/login`, `/route`)
+  has a rate per client address.
+- A workspace's files stay within a storage quota (413 past it; an overwrite is charged
+  only what it adds), and a folder archive is refused past its byte cap before it is
+  built. The agents' file writes count against the same quota.
+- Every limit is in `nexus_config.usage_limits` (`usage_limits_config.py`), with defaults
+  well above what a person does by hand; past one, the route answers 429 with
+  `Retry-After`. Reference: the Nexus [`AGENTS.md`](AGENTS.md), "Usage limits".
 - Sign-ins, sign-outs, token revocations and administrative changes are recorded in the
   audit log (Platform Settings › Access › Audit).
 
