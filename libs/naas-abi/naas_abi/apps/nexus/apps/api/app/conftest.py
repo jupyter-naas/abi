@@ -27,6 +27,16 @@ def no_action_log_between_tests():
 
 
 @pytest.fixture(autouse=True)
+def no_sign_in_log_between_tests():
+    """Nexus's sign-in records (``oidc/sign_in_log``, #1941), queued by a sign-in or
+    a sign-out a test makes, stop with the test."""
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
+
+    yield
+    sign_in_log.close(timeout=0)
+
+
+@pytest.fixture(autouse=True)
 def no_dns(monkeypatch):
     """Domain proofs read DNS (``organizations/domain_proof.py``): no test does. A
     test publishes records by setting ``domain_proof.txt_records`` itself."""

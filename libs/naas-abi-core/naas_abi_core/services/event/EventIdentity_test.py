@@ -328,3 +328,35 @@ def test_an_event_recorded_before_the_trace_id_still_reads(tmp_path) -> None:
     [stored] = service.query(ObjectStored)
     assert (stored.key, stored.actor_user_id) == ("old.txt", "user-1")
     assert (stored.actor_id, stored.trace_id, stored.span_id) == (None, None, None)
+
+
+def test_an_event_stamped_in_its_call_keeps_it_when_published_later(tmp_path) -> None:
+    """``stamp`` (#1941): an event queued in a call and published from another
+    thread, in a batch, names the call it happened in and its time, not the
+    batch's."""
+    import datetime as _dt
+
+    from naas_abi_core.services.event.EventService import stamp
+
+    service = _service(tmp_path)
+    caller = CallContext(
+        principal=service_account("api"),
+        on_behalf_of=user("usr-1"),
+        container=WS,
+        triggered_via="api",
+    )
+    with use_call_context(caller):
+        event = stamp(ObjectStored(key="a.txt"))
+    stamped_at = event.created_at
+    assert stamped_at is not None and stamped_at <= _dt.datetime.now(_dt.UTC)
+    # Published later, as the account that sends the batch.
+    with use_call_context(CallContext(principal=service_account("engine"))):
+        service.publish_many([event])
+
+    [stored] = service.query()
+    assert (stored.actor_user_id, stored.actor_id, stored.actor_container) == (
+        "usr-1",
+        "usr-1",
+        WS,
+    )
+    assert stored.created_at == stamped_at

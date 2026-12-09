@@ -8,12 +8,13 @@
 @prefix abi: <http://ontology.naas.ai/abi/> .
 @prefix identity: <http://ontology.naas.ai/abi/identity/> .
 
-# What the identity service records: a person signing in through a provider.
-# Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+# What the identity service and its relying parties record: a person signing in
+# through a provider, and signing out.
+# Decisions: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868) and #1941.
 
 identity:IdentityEventOntology a owl:Ontology ;
   dc:title "Identity Event Ontology"@en ;
-  dc:description "Events emitted by the IdentityService when a provider's token resolves a person's IAM user: a sign-in."@en ;
+  dc:description "Events of a person's sign-in through a provider (emitted by the IdentityService when a provider's token resolves a person's IAM user, or by a relying party for a sign-in it refused on its own) and of their sign-out (recorded by the relying party whose session ends)."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
   owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.identity" ;
@@ -27,6 +28,9 @@ identity:IdentityEventOntology a owl:Ontology ;
 # for a session refresh refused because its user is suspended or deleted.
 # Never for a token verification (authenticate, IAM's token exchange) or a
 # refresh that succeeds: the records follow sign-ins, not requests.
+# A relying party publishes one too for a sign-in it refuses on its own, which
+# the identity service never sees fail (#1941): a callback that expired or came
+# from another browser, an account its rules refuse (Nexus: email_in_use).
 identity:SignIn a owl:Class ;
     rdfs:label "SignIn"@en ;
     rdfs:subClassOf abi:LogProcess ;
@@ -35,9 +39,20 @@ identity:SignIn a owl:Class ;
         <http://ontology.naas.ai/abi/action/identity/SignIn> ;
     skos:definition "An event recorded when a person signs in interactively through an identity provider: signed in (their IAM user resolved, created on first sign-in), failed, or refused as suspended or deleted; and when the refresh of a session is refused because its user is suspended or deleted."@en .
 
+# SignOut: published by a relying party (Nexus) when a person ends their session
+# there: the session is revoked and, when the provider allows it, its refresh
+# token too (identity:SignIn guards IdentityService.revoke and end_session_url).
+# Never for a session that expires or that a refresh ends, nor for a revocation
+# of every token (iam/TokenRevocation records that). #1941.
+identity:SignOut a owl:Class ;
+    rdfs:label "SignOut"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/identity/SignIn> ;
+    skos:definition "An event recorded when a person ends their session at a relying party (signs out): the session ends there and, when the provider allows it, the refresh token the provider issued for it is revoked."@en .
+
 identity:provider a owl:DatatypeProperty ;
     rdfs:label "provider"@en ;
-    rdfs:domain identity:SignIn ;
+    rdfs:domain identity:SignIn, identity:SignOut ;
     rdfs:range xsd:string ;
     skos:definition "The name of the configured identity provider the person signed in through."@en .
 
@@ -49,15 +64,15 @@ identity:subject a owl:DatatypeProperty ;
 
 identity:userId a owl:DatatypeProperty ;
     rdfs:label "user id"@en ;
-    rdfs:domain identity:SignIn ;
+    rdfs:domain identity:SignIn, identity:SignOut ;
     rdfs:range xsd:string ;
-    skos:definition "The IAM principal id of the user the sign-in resolved or refused, when known."@en .
+    skos:definition "The IAM principal id of the user the sign-in resolved or refused, or who signed out, when known."@en .
 
 identity:method a owl:DatatypeProperty ;
     rdfs:label "method"@en ;
-    rdfs:domain identity:SignIn ;
+    rdfs:domain identity:SignIn, identity:SignOut ;
     rdfs:range xsd:string ;
-    skos:definition "How the sign-in came: code (an interactive sign-in, a relying party's authorization code exchanged), or refresh (a session refresh refused because its user is suspended or deleted)."@en .
+    skos:definition "How the sign-in came: code (an interactive sign-in, a relying party's authorization code exchanged), or refresh (a session refresh refused because its user is suspended or deleted); for a sign-out, session (the person ended their session). A record copied from an earlier release keeps the method it named (oidc, email_otp...)."@en .
 
 identity:outcome a owl:DatatypeProperty ;
     rdfs:label "outcome"@en ;
@@ -69,4 +84,4 @@ identity:reason a owl:DatatypeProperty ;
     rdfs:label "reason"@en ;
     rdfs:domain identity:SignIn ;
     rdfs:range xsd:string ;
-    skos:definition "For a failed sign-in, its code: the provider's OAuth error (invalid_grant...), the token check that refused it, or the kind of failure. Never the error's message."@en .
+    skos:definition "For a failed sign-in, its code: the provider's OAuth error (invalid_grant...), the token check that refused it, the kind of failure, or the relying party's own refusal (expired_request, browser_mismatch, email_in_use...). Never the error's message."@en .

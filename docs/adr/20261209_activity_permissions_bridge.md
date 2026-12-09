@@ -523,3 +523,48 @@ comment bodies, tokens or emails.
   anyone else Core Services and Modules show what they did before.
 - **Catalogs read.** The engine's and Nexus's, imported in process (`platform_catalogs`). A
   module's own `iam_catalog.yaml` (none in this repository) is not walked on a request.
+
+## Implementation (#1941): sign-ins, sign-outs and token revocations, off `audit_logs`
+
+Decided on 2026-12-09 (#1941): batched and best effort, like S3's `ActionPerformed` (an
+unavailable event log never blocks a sign-in or a sign-out); reuse #1868's types where they
+fit; one new type for the sign-out; copy the history idempotently; after it nothing writes
+`audit_logs` (dropping the table is left to a later release).
+
+- **Writers found.** One: `services/audit.py`'s `log_audit_event`, through `log_login`
+  (the OIDC callback, success and failure) and `log_logout` (`POST /logout`);
+  `log_token_revocation` had no caller left. All four are removed; a test reads the Nexus
+  API's code for any statement writing the table (`audit_test.py`).
+- **Types.** No double recording: a sign-in, and a failure of the code exchange, are
+  already core's `identity:SignIn` (published by `IdentityService.exchange_code` in the
+  engine that serves it), so Nexus does not record them again. Nexus publishes
+  `identity:SignIn` (`failed`, method `code`, its own code as `reason`) only for a refusal
+  the identity service never saw: before the exchange (`expired_request`,
+  `browser_mismatch`), after it (`email_in_use`, a linked account `suspended`: the service
+  recorded a sign-in Nexus then refused, so the two records tell both sides), or an
+  exchange that never reached it (unknown provider, an IAM refusal, no identity service:
+  `OidcLoginError.recorded`). The sign-out is a new core type, `identity:SignOut`
+  (provider, IAM user id, method `session`), in `IdentityEventOntology` beside `SignIn`;
+  it realizes `identity:SignIn`, the action that guards `revoke` and `end_session_url`,
+  whose `ActionSpec.events` names it (no catalog version moves). A revocation of every
+  token stays IAM's `iam:TokenRevocation` (`IAMService.revoke_tokens`): Nexus adds nothing.
+  Activity's Service facet files them under `identity` and `iam` by the existing rule (no
+  `SERVICE_OF_TYPE` entry); Access › Audit is unchanged (it lists `TokenRevocation`, not
+  sign-ins or sign-outs, which are not administration changes).
+- **Writing** (`oidc/sign_in_log.py`). Each record is stamped in its request (core's new
+  `EventService.stamp`: its time, actor and trace) and queued on core's `Batcher`; a
+  flusher thread appends batches as `api` with `publish_many`. A missing or failing event
+  log drops the batch with a warning; the app's shutdown sends what is left. Volume: one
+  record per sign-out and per refused sign-in, as `audit_logs` had; sign-ins themselves
+  were already core's.
+- **The history** (`oidc/auth_logs_migration.py`, `auth_events_v1`). At start, after
+  `audit_events_v1` and under the same claim, `login` rows become `identity:SignIn`
+  (outcome from `success`, the row's `method` and failure `reason`), `logout` rows
+  `identity:SignOut`, `token_revocation` rows `iam:TokenRevocation` (the reason as its
+  label), each with the row's time and its person as actor, ids `abi:audit_logs/<row id>`:
+  a rerun skips what is there. Only ids and codes are copied (never the address, IP or
+  user agent a row held). Rows of the old built-in login's other kinds (`register`,
+  `token_refresh`, `password_change`) are not guessed: counted in the report (`skipped`)
+  and left in the table. No row is deleted.
+- **Gate:** 252 actions checked, 152 covered, 100 exempt; 111 event types checked, 99
+  linked, 12 exempt; 0 gaps.
