@@ -237,4 +237,16 @@ describe('the data client', () => {
     expect(await api.types()).toEqual({ ok: false, status: 403, reason: 'Forbidden' });
     expect(fetcher).toHaveBeenLastCalledWith('/api/admin/events/types');
   });
+
+  it("reads Access › Audit's routes for the audit scope, which the server keeps to its types", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+    const api = createActivityApi('audit', fetcher);
+    await api.events({ facets: withFacet(noFacets(), 'type', ['x']) });
+    expect(fetcher).toHaveBeenLastCalledWith('/api/admin/audit/events/recent?limit=100&type=x');
+    await api.types();
+    expect(fetcher).toHaveBeenLastCalledWith('/api/admin/audit/events/types');
+    await api.summary({ since: 'a', until: 'b' });
+    expect(fetcher).toHaveBeenLastCalledWith('/api/admin/audit/events/summary?since=a&until=b');
+    expect(api.live).toEqual(expect.any(Function));
+  });
 });

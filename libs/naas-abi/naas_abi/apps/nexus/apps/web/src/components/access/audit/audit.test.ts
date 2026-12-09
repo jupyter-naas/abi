@@ -1,106 +1,178 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AuditEntry } from '@/lib/iam-admin/types';
+import { createElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Result } from '@/app/settings/system/data/data-api';
+import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
+import type { ActivityApi } from '@/components/activity/activity-api';
+import type { LiveStream } from '@/components/activity/activity-live';
+import type { EventSummary, EventTypeRow } from '@/components/activity/activity-types';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { allowAll, fakeApi } from '../service-fixtures';
-import { AuditView, filterByOperation, outcome, typeLabel, typeName } from './audit';
+import { AccessHeaderSlotContext } from '../access-list';
+import { allowAll, fakeApi as fakeIamApi } from '../service-fixtures';
+import { AuditView } from './audit';
+
+let search = '';
+const replace = vi.fn();
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace, push: vi.fn() }),
+  usePathname: () => '/settings/access/audit',
+  useSearchParams: () => new URLSearchParams(search),
+}));
+
+const ABI = 'http://ontology.naas.ai/abi/';
+const POLICY = `${ABI}iam/PolicyAttachmentChange`;
+const REVEAL = `${ABI}sysadmin/ResourceReveal`;
+const OTHER = `${ABI}AdminChange`;
+
+const TYPES: EventTypeRow[] = [
+  { uri: OTHER, label: 'Other change', service: 'platform', count: 1, last_at: null, registered: true },
+  { uri: POLICY, label: 'PolicyAttachmentChange', service: 'iam', count: 1, last_at: null, registered: true },
+  { uri: REVEAL, label: 'ResourceReveal', service: 'sysadmin', count: 1, last_at: null, registered: true },
+];
+
+const change = (seq: number, type: string, fields: Partial<PlatformEvent> = {}): PlatformEvent => ({
+  _uri: `${ABI}event/${seq}`,
+  _class_uri: type,
+  _seq: seq,
+  created_at: `2026-12-09T10:0${seq}:00+00:00`,
+  actor_id: 'usr_1',
+  operation: 'attach_policy',
+  target_service: 'iam',
+  resource_id: 'builtin.admin/usr_2',
+  phase: 'succeeded',
+  ...fields,
+});
+
+const SUMMARY: EventSummary = {
+  since: '2026-12-08T12:00:00+00:00',
+  until: '2026-12-09T12:00:00+00:00',
+  bucket_seconds: 1800,
+  total: 3,
+  actors: 1,
+  errors: 0,
+  truncated: false,
+  services: [],
+  timeline: [],
+  top_actors: [],
+  types: [],
+  facets: { actors: [{ actor: 'usr_1', name: 'Ada', count: 3 }], workspaces: [] },
+};
+
+const ok = <T,>(data: T): Promise<Result<T>> => Promise.resolve({ ok: true, data });
+const live: LiveStream = (_query, onFrame, signal) => {
+  onFrame({ type: 'status', state: 'live', seq: 3 });
+  return new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+};
+
+function activityApi(overrides: Partial<ActivityApi> = {}): ActivityApi {
+  return {
+    summary: vi.fn(() => ok(SUMMARY)),
+    events: vi.fn(() =>
+      ok([
+        change(3, OTHER, { operation: 'put_set', target_service: 'keyvalue', resource_id: 'set-1' }),
+        change(2, REVEAL, { operation: 'reveal', target_service: 'secret', resource_id: 'API_TOKEN' }),
+        change(1, POLICY, { phase: 'failed', error_type: 'PermissionDeniedError' }),
+      ]),
+    ),
+    types: vi.fn(() => ok(TYPES)),
+    live,
+    ...overrides,
+  };
+}
 
 let mounted: Mounted | null = null;
+let slot: HTMLElement;
+beforeEach(() => {
+  search = '';
+  replace.mockClear();
+  localStorage.clear();
+  slot = document.createElement('div');
+  document.body.append(slot);
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  slot.remove();
 });
 
-const entry = (over: Partial<AuditEntry> = {}): AuditEntry => ({
-  at: '2026-10-19T10:00:00Z',
-  actor_id: 'usr_1',
-  actor: 'Ada',
-  service: 'iam',
-  operation: 'attach_policy',
-  resource_id: 'builtin.admin/usr_2',
-  detail: 'at abi:nexus:organization/acme',
-  phase: 'succeeded',
-  error: '',
-  type: 'http://ontology.naas.ai/abi/iam/PolicyAttachmentChange',
-  ...over,
-});
+/** Access › Audit as its page shows it: the Access header's slot around it. */
+function InAccess({ api }: { api: ActivityApi }) {
+  return createElement(
+    AccessHeaderSlotContext.Provider,
+    { value: slot },
+    createElement(AuditView, { api: fakeIamApi({}), can: allowAll, activityApi: api }),
+  );
+}
 
-describe('audit', () => {
-  it('words the outcome, with the error type of a failure', () => {
-    expect(outcome(entry())).toBe('succeeded');
-    expect(outcome(entry({ phase: 'requested' }))).toBe('requested');
-    expect(outcome(entry({ phase: 'failed', error: 'PermissionDeniedError' }))).toBe(
-      'failed (PermissionDeniedError)',
-    );
+async function open(api: ActivityApi) {
+  mounted = await mount(InAccess, { api });
+  await mounted.flush();
+  await mounted.flush();
+  return mounted;
+}
+
+const headers = () => [...document.querySelectorAll('[data-events] table thead th')].map((th) => th.textContent?.trim() ?? '');
+const rows = () => [...document.querySelectorAll('[data-events] table tbody tr')].map((tr) => tr.textContent ?? '');
+
+describe('Access › Audit', () => {
+  it("is Activity's Events database alone: no tabs, no header of its own, Live in the Access header", async () => {
+    const api = activityApi();
+    await open(api);
+
+    expect(document.querySelector('[data-scope="audit"][data-events-only]')).not.toBeNull();
+    expect(document.querySelector('[role="tablist"][aria-label="Activity views"]')).toBeNull();
+    expect(document.querySelector('h2')).toBeNull();
+    expect(slot.querySelector('[data-live]')).not.toBeNull();
+    // A database page: no framed card around the view bar and the table.
+    expect(document.querySelector('[data-events]')?.className).toBe('activity-events-db');
+    expect(api.types).toHaveBeenCalled();
+    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ q: '' });
   });
 
-  it('filters by operation text', () => {
-    const all = [entry(), entry({ operation: 'create_key' })];
-    expect(filterByOperation(all, 'KEY').map((e) => e.operation)).toEqual(['create_key']);
-    expect(filterByOperation(all, '  ')).toHaveLength(2);
+  it("starts on an audit's table, newest first: time, type, actor, service, changed service, operation, resource, outcome", async () => {
+    await open(activityApi());
+
+    expect(document.querySelector('[data-events]')?.textContent).toContain('Changes');
+    expect(headers().filter(Boolean)).toEqual(['Type', 'Time', 'Actor', 'Service', 'Changed service', 'Operation', 'Resource', 'Outcome']);
+    const shown = rows();
+    expect(shown[0]).toContain('Other change');
+    expect(shown[0]).toContain('put_set');
+    expect(shown[1]).toContain('ResourceReveal');
+    expect(shown[1]).toContain('API_TOKEN');
+    expect(shown[2]).toContain('failed (PermissionDeniedError)');
+    expect(document.querySelector('[data-events]')?.textContent).toContain('3 changes');
   });
 
-  it('names a type by the last segment of its IRI', () => {
-    expect(typeName('http://ontology.naas.ai/abi/iam/PolicyAttachmentChange')).toBe('PolicyAttachmentChange');
-    expect(typeName(undefined)).toBe('');
-  });
+  it("offers only the audit's types to filter on, and keeps its views apart from Activity's", async () => {
+    await open(activityApi());
 
-  it('names a type as the API does, else by its IRI', () => {
-    const other = 'http://ontology.naas.ai/abi/AdminChange';
-    expect(typeLabel(other, [{ uri: other, label: 'Other change' }])).toBe('Other change');
-    expect(typeLabel(other, [])).toBe('AdminChange');
-  });
-
-  it('shows the IAM changes, the System app\'s and the other changes, and asks the API for one type', async () => {
-    const abi = 'http://ontology.naas.ai/abi/';
-    const types = [
-      { uri: `${abi}iam/PolicyChange`, label: 'PolicyChange' },
-      { uri: `${abi}iam/PolicyAttachmentChange`, label: 'PolicyAttachmentChange' },
-      { uri: `${abi}sysadmin/ResourceChange`, label: 'ResourceChange' },
-      { uri: `${abi}sysadmin/ResourceReveal`, label: 'ResourceReveal' },
-      { uri: `${abi}sysadmin/JobChange`, label: 'JobChange' },
-      { uri: `${abi}sysadmin/AgentRunChange`, label: 'AgentRunChange' },
-      { uri: `${abi}AdminChange`, label: 'Other change' },
-    ];
-    const items = [
-      entry(),
-      entry({ service: 'secret', operation: 'reveal', resource_id: 'OPENAI_API_KEY', type: `${abi}sysadmin/ResourceReveal` }),
-      entry({ operation: 'put_set', resource_id: 'set-1', type: `${abi}AdminChange` }),
-    ];
-    const audit = vi.fn((_filter: { type?: string }) => Promise.resolve({ items, types }));
-    mounted = await mount(AuditView, { api: fakeApi({ audit }), can: allowAll });
-    await mounted.flush();
-    const rows = [...document.querySelectorAll('tbody tr')].map((r) => r.textContent ?? '');
-    expect(rows[0]).toContain('PolicyAttachmentChange');
-    expect(rows[1]).toContain('ResourceReveal');
-    expect(rows[1]).toContain('secret');
-    expect(rows[2]).toContain('Other change');
-    const select = document.querySelector('[aria-label="Type"]') as HTMLSelectElement;
-    expect([...select.options].map((o) => o.textContent)).toEqual([
-      'Every type of change',
-      'PolicyChange',
-      'PolicyAttachmentChange',
-      'ResourceChange',
-      'ResourceReveal',
-      'JobChange',
-      'AgentRunChange',
+    await mounted!.click(document.querySelector('[data-events] [aria-label="Filter"]'));
+    const add = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Add filter'));
+    await mounted!.click(add ?? null);
+    await mounted!.select(document.querySelector('select'), 'type');
+    const value = document.querySelectorAll('select')[2] as HTMLSelectElement;
+    expect([...value.options].map((o) => o.textContent)).toEqual([
+      'Select a value…',
       'Other change',
+      'PolicyAttachmentChange',
+      'ResourceReveal',
     ]);
-    await mounted.select(select, `${abi}sysadmin/JobChange`);
-    expect(audit).toHaveBeenLastCalledWith(expect.objectContaining({ type: `${abi}sysadmin/JobChange` }));
-    await mounted.select(select, `${abi}AdminChange`);
-    expect(audit).toHaveBeenLastCalledWith(expect.objectContaining({ type: `${abi}AdminChange` }));
+
+    expect(localStorage.getItem('nexus.activity.events.views.v1.audit')).not.toBeNull();
+    expect(localStorage.getItem('nexus.activity.events.views.v1.platform')).toBeNull();
   });
 
-  it('shows the history and filters it', async () => {
-    const audit = vi.fn(() =>
-      Promise.resolve({ items: [entry(), entry({ operation: 'create_key', resource_id: 'sa_1/k1', detail: '' })] }),
-    );
-    mounted = await mount(AuditView, { api: fakeApi({ audit }), can: allowAll });
-    await mounted.flush();
-    expect(document.querySelectorAll('tbody tr')).toHaveLength(2);
-    await mounted.type(document.querySelector('[aria-label="Operation"]'), 'create_key');
-    expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(document.body.textContent).toContain('sa_1/k1');
+  it('keeps its filters and the change opened in its own address, which says no tab', async () => {
+    await open(activityApi());
+
+    const first = document.querySelector('[data-events] [data-event]');
+    await mounted!.click(first?.closest('tr') ?? first);
+    expect(String(replace.mock.calls.at(-1)?.[0])).toBe(`/settings/access/audit?event=${encodeURIComponent(`${ABI}event/3`)}`);
+  });
+
+  it('says so, with the kit, when the audit is not theirs to read', async () => {
+    await open(activityApi({ types: vi.fn(() => Promise.resolve({ ok: false as const, status: 403, reason: 'Forbidden' })) }));
+
+    expect(document.body.textContent).toContain('The audit is not yours to read');
   });
 });

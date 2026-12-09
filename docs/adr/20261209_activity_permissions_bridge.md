@@ -308,3 +308,20 @@ fail-closed guarantee, and let Access › Audit read the event log.
   administration change (every one is refused, as when the table was unreachable).
   The records are rare (a few per administrator action), so the synchronous append costs
   one event-log write per phase on an administrator's request.
+
+## Implementation (#1875, S5 of #1870): Access › Audit is Activity's Events view of the changes
+
+- **One page implementation.** Access › Audit (`/settings/access/audit`, same gate) renders
+  Activity's Events database (`ActivityDashboard`, `eventsOnly`) at scope `audit`: the same
+  bar, Table / List / Graph views, facets, inspector and Live, with no tabs and no header of
+  its own (its Live goes to the Access header, beside Refresh). Its views are saved apart
+  (`nexus.activity.events.views.v1.audit`) and start as an audit's table, newest first by
+  time (time, type, actor, service, changed service, operation, resource, outcome), with a
+  list by service. The former table page and its client (`IamAdminApi.audit`) are removed.
+- **Restricted on the server.** The page reads `/api/admin/audit/events/{types,summary,recent,stream}`,
+  the Activity routes with a scope (`event_log/scope.py`, `EventScope`): every read is
+  AND-ed with `$type IN audit_types()` (a type or filter the browser asks only narrows
+  within it, an `event_class` outside it reads nothing), and the types list only those
+  types, named by `audit_labels()` ("Other change"). The routes keep the audit's gate
+  (`require_superadmin`); nothing widens who reads the changes.
+- `GET /api/iam-admin/audit` stays for API clients; no page reads it any more.

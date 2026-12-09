@@ -3,11 +3,16 @@
  * a row (its type, time, service, actor, workspace and seq), with table, list and graph views,
  * saved per scope. Its filters are the server's (`activity-facets`); its sort and grouping
  * order the events loaded (a graph draws them as BFO processes, unsorted and ungrouped).
+ *
+ * Access › Audit (#1875) is the same database over the administration changes (scope `audit`):
+ * its rows also say what was changed (operation, service, resource) and how it ended, and its
+ * views, saved apart, start as an audit's table, newest first.
  */
-import { createSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
+import { createSchema, type DatabaseSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
 import type { DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { eventIdentity, type PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { eventActor, eventTime, isErrorType, typeLabel, typeService } from './activity-model';
+import type { ActivityScope } from './activity-types';
 
 export interface EventRecord {
   uri: string;
@@ -24,9 +29,17 @@ export interface EventRecord {
   time: string | null;
   seq: number | null;
   error: boolean;
+  /** An administration change's (#1866): its operation, the service and the resource it
+   *  changed, and how it ended (`requested`, `succeeded`, `failed (<error>)`); null on others. */
+  operation: string | null;
+  target: string | null;
+  resource: string | null;
+  outcome: string | null;
 }
 
-export type EventKey = 'type' | 'time' | 'service' | 'actor' | 'workspace' | 'seq';
+export type EventKey = 'type' | 'time' | 'service' | 'actor' | 'workspace' | 'seq' | AuditKey;
+/** The administration changes' own properties (Access › Audit). */
+export type AuditKey = 'operation' | 'target' | 'resource' | 'outcome';
 export type EventViewType = 'table' | 'list' | 'graph';
 /** The views that list the events as rows (the database body's layouts). */
 export type EventRowsType = Exclude<EventViewType, 'graph'>;
@@ -37,15 +50,29 @@ export function listsRows(view: ViewConfig<EventKey, EventViewType>): view is Vi
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
-export function eventRecord(event: PlatformEvent): EventRecord {
+const PHASES = ['requested', 'succeeded', 'failed'];
+
+/** How an administration change ended, as Access › Audit words it: its phase, a failure with
+ *  its error type; null for an event that has none. */
+export function changeOutcome(event: PlatformEvent): string | null {
+  const phase = text(event.phase);
+  if (!phase || !PHASES.includes(phase)) return null;
+  const error = text(event.error_type);
+  return phase === 'failed' && error ? `failed (${error})` : phase;
+}
+
+/** An event as a row. Its type is named as the API names it (`labels`: "Other change" for an
+ *  administration change no type names), else by its IRI. */
+export function eventRecord(event: PlatformEvent, labels?: ReadonlyMap<string, string>): EventRecord {
   const identity = eventIdentity(event);
   const actorId = eventActor(event);
   const workspaceId = text(event._workspace);
+  const outcome = changeOutcome(event);
   return {
     uri: event._uri,
     event,
     typeUri: event._class_uri,
-    type: typeLabel(event._class_uri),
+    type: labels?.get(event._class_uri) || typeLabel(event._class_uri),
     service: typeService(event._class_uri),
     actorId,
     actor: text(identity?.actor?.name) ?? actorId,
@@ -53,7 +80,11 @@ export function eventRecord(event: PlatformEvent): EventRecord {
     workspace: text(identity?.workspace?.name) ?? workspaceId,
     time: eventTime(event),
     seq: typeof event._seq === 'number' ? event._seq : null,
-    error: isErrorType(event._class_uri),
+    error: isErrorType(event._class_uri) || outcome?.startsWith('failed') === true,
+    operation: text(event.operation),
+    target: text(event.target_service),
+    resource: text(event.resource_id),
+    outcome,
   };
 }
 
@@ -75,6 +106,16 @@ const PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
 ];
 
 export const EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(PROPERTIES);
+
+const AUDIT_PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
+  ...PROPERTIES,
+  { key: 'operation', label: 'Operation', type: 'select', values: (r) => present(r.operation) },
+  { key: 'target', label: 'Changed service', type: 'select', values: (r) => present(r.target) },
+  { key: 'resource', label: 'Resource', type: 'text', values: (r) => present(r.resource) },
+  { key: 'outcome', label: 'Outcome', type: 'select', values: (r) => present(r.outcome) },
+];
+
+export const AUDIT_EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(AUDIT_PROPERTIES);
 
 /** The properties the server filters on. */
 export const EVENT_FILTER_KEYS: EventKey[] = ['type', 'service', 'actor', 'workspace'];
@@ -122,12 +163,75 @@ export const EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
   ],
 };
 
+const AUDIT_VISIBLE: Record<EventViewType, EventKey[]> = {
+  table: ['time', 'actor', 'service', 'target', 'operation', 'resource', 'outcome'],
+  list: ['time', 'actor', 'outcome'],
+  graph: [],
+};
+
+/** Access › Audit's views (#1875), saved apart from Activity's (`useDatabaseViews` keys them
+ *  by scope): an audit's table first, newest first by time (a change copied from the former
+ *  audit table came into the log after newer ones). */
+export const AUDIT_EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
+  storagePrefix: EVENT_VIEWS.storagePrefix,
+  version: 1,
+  viewTypeLabels: VIEW_TYPE_LABELS,
+  propertyKeys: AUDIT_PROPERTIES.map((p) => p.key),
+  titleKey: 'type',
+  createView: (type, name) => ({
+    name,
+    type,
+    visible: [...AUDIT_VISIBLE[type]],
+    filters: [],
+    sort: { property: 'time', direction: 'desc' },
+    groupBy: null,
+  }),
+  defaultViews: () => [
+    AUDIT_EVENT_VIEWS.createView('table', 'Changes'),
+    { ...AUDIT_EVENT_VIEWS.createView('list', 'By service'), groupBy: 'service' },
+    { ...AUDIT_EVENT_VIEWS.createView('list', 'By actor'), groupBy: 'actor' },
+    AUDIT_EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph),
+  ],
+};
+
+/** What a scope's database is: its properties, its views, and what it calls a row. */
+export interface EventsDatabase {
+  schema: DatabaseSchema<EventRecord, EventKey>;
+  views: DatabaseViewsOptions<EventKey, EventViewType>;
+  noun: string;
+  plural: string;
+  /** Nothing recorded yet. */
+  empty: { title: string; description: string };
+}
+
+const DATABASES: Record<ActivityScope, EventsDatabase> = {
+  platform: {
+    schema: EVENTS_SCHEMA,
+    views: EVENT_VIEWS,
+    noun: 'event',
+    plural: 'events',
+    empty: { title: 'No event recorded yet', description: 'Events appear here as the platform records them.' },
+  },
+  audit: {
+    schema: AUDIT_EVENTS_SCHEMA,
+    views: AUDIT_EVENT_VIEWS,
+    noun: 'change',
+    plural: 'changes',
+    empty: { title: 'No change recorded yet', description: 'Changes to access and to the platform appear here as they are made.' },
+  },
+};
+
+export function eventsDatabase(scope: ActivityScope): EventsDatabase {
+  return DATABASES[scope];
+}
+
 /** The rows a view shows: the events loaded (the server applied the filters and the search),
  *  in its sort (none: as the server sent them, newest first), then in its groups. */
 export function eventGroups(
   records: EventRecord[],
   view: ViewConfig<EventKey, EventViewType>,
+  schema: DatabaseSchema<EventRecord, EventKey> = EVENTS_SCHEMA,
 ): RecordGroup<EventRecord>[] {
-  const sorted = view.sort ? EVENTS_SCHEMA.applySort(records, view.sort) : records;
-  return EVENTS_SCHEMA.groupRecords(sorted, view.groupBy);
+  const sorted = view.sort ? schema.applySort(records, view.sort) : records;
+  return schema.groupRecords(sorted, view.groupBy);
 }

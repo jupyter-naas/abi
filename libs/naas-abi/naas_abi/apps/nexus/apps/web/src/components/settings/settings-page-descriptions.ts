@@ -88,7 +88,7 @@ export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, string> = {
   'access-service-accounts': 'The accounts modules and scripts act as',
   'access-approvals': 'What each module asks to do, approved before it runs',
   'access-simulator': 'Ask whether someone may do something, and why',
-  'access-audit': 'Every change made to access: who, what, when',
+  'access-audit': 'Every change made to access and to the system: who, on what, when',
   models: 'Who may chat with which model',
   'system-layers': 'The ABI code as layered planes',
   'system-diagrams': 'The ABI code as a diagram',

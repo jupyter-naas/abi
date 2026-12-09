@@ -22,7 +22,7 @@ export const ACCESS_SUBTITLES: Record<AccessSection, string> = {
   'service-accounts': 'The accounts modules and scripts act as, with their policies and keys',
   approvals: 'What each module asks to do, approved or narrowed before it runs',
   simulator: 'Ask IAM whether someone may do something, and which statement decides',
-  audit: 'Every change made to access: who, on what, when',
+  audit: 'Every change made to access and to the system: who, on what, when',
 };
 
 /**

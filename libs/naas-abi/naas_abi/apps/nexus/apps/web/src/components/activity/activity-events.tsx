@@ -8,6 +8,8 @@
  * sort and grouping order the events loaded; older pages on demand. A Graph view draws them as
  * BFO processes (`activity-graph`). Live, the events stored from then on that pass the filters
  * arrive on top (`activity-live`); Paused, they wait. A row, or a process, opens the inspector.
+ * Its scope says which log and which database (`eventsDatabase`): Activity's, or Access › Audit's
+ * (the administration changes, its own properties and views, #1875).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, List, ScrollText, Share2, Table2 } from 'lucide-react';
@@ -27,13 +29,13 @@ import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-proje
 import { EVENTS_PAGE, type ActivityApi } from './activity-api';
 import {
   EVENT_FILTER_KEYS,
-  EVENT_VIEWS,
-  EVENTS_SCHEMA,
   eventGroups,
   eventRecord,
+  eventsDatabase,
   listsRows,
   type EventKey,
   type EventRecord,
+  type EventsDatabase,
   type EventViewType,
 } from './activity-events-database';
 import {
@@ -68,7 +70,17 @@ const VIEW_TYPES: ViewTypeDef<EventViewType>[] = [
 /** The views that draw the events rather than list them. */
 const DRAWN_TYPES: EventViewType[] = ['graph'];
 
-function EventValue({ record, propertyKey, timeZone }: { record: EventRecord; propertyKey: EventKey; timeZone?: string }) {
+function EventValue({
+  record,
+  propertyKey,
+  schema,
+  timeZone,
+}: {
+  record: EventRecord;
+  propertyKey: EventKey;
+  schema: EventsDatabase['schema'];
+  timeZone?: string;
+}) {
   if (propertyKey === 'type') {
     return <span title={record.typeUri}>{record.type}</span>;
   }
@@ -81,8 +93,18 @@ function EventValue({ record, propertyKey, timeZone }: { record: EventRecord; pr
   if (propertyKey === 'workspace' && record.workspace) {
     return <span title={record.workspaceId ?? undefined}>{record.workspace}</span>;
   }
-  const value = EVENTS_SCHEMA.propertyText(record, propertyKey);
-  return <span className={cn(!value && 'text-muted-foreground', propertyKey === 'seq' && 'tabular-nums')}>{value || '—'}</span>;
+  const value = schema.propertyText(record, propertyKey);
+  return (
+    <span
+      className={cn(
+        !value && 'text-muted-foreground',
+        propertyKey === 'seq' && 'tabular-nums',
+        propertyKey === 'outcome' && record.error && 'text-destructive',
+      )}
+    >
+      {value || '—'}
+    </span>
+  );
 }
 
 export function ActivityEvents({
@@ -134,7 +156,9 @@ export function ActivityEvents({
   /** What the stream does, for the page's Live. */
   onLiveState: (state: LiveState) => void;
 }) {
-  const views = useDatabaseViews(scope, EVENT_VIEWS);
+  const database = eventsDatabase(scope);
+  const { schema } = database;
+  const views = useDatabaseViews(scope, database.views);
   const view = views.activeView;
   const [rows, setRows] = useState<PlatformEvent[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -268,8 +292,10 @@ export function ActivityEvents({
   // The page's one Live (its header) shows this stream's state.
   useEffect(() => onLiveState(liveState), [liveState, onLiveState]);
 
-  const records = useMemo(() => (rows ?? []).map(eventRecord), [rows]);
-  const groups = useMemo(() => eventGroups(records, shown), [records, shown]);
+  // A type as the API names it ("Other change" in Access › Audit).
+  const labels = useMemo(() => new Map(types.map((type) => [type.uri, type.label])), [types]);
+  const records = useMemo(() => (rows ?? []).map((row) => eventRecord(row, labels)), [rows, labels]);
+  const groups = useMemo(() => eventGroups(records, shown, schema), [records, shown, schema]);
   const serverFilters = useMemo<ServerFilters<EventKey>>(
     () => ({ properties: EVENT_FILTER_KEYS, operators: FACET_OPERATORS, choices: facetChoices(types, summary) }),
     [types, summary],
@@ -280,13 +306,13 @@ export function ActivityEvents({
     <section className="activity-events-db" aria-label="Events" data-events="">
       <ViewBar
         api={barApi}
-        schema={EVENTS_SCHEMA}
+        schema={schema}
         viewTypes={VIEW_TYPES}
         records={records}
         search={search}
         onSearchChange={setSearch}
         count={rows ? records.length : undefined}
-        countLabel={(n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'event' : 'events'}${more ? ' loaded' : ''}`}
+        countLabel={(n) => `${n.toLocaleString('en-US')} ${n === 1 ? database.noun : database.plural}${more ? ' loaded' : ''}`}
         defaultFilterProperty="actor"
         defaultGroupBy="service"
         drawnTypes={DRAWN_TYPES}
@@ -302,8 +328,8 @@ export function ActivityEvents({
         failure ? null : (
           <EmptyState
             icon={<ScrollText size={22} strokeWidth={1.5} />}
-            title={narrowed ? 'No event matches' : 'No event recorded yet'}
-            description={narrowed ? 'Change the filters or the search.' : 'Events appear here as the platform records them.'}
+            title={narrowed ? `No ${database.noun} matches` : database.empty.title}
+            description={narrowed ? 'Change the filters or the search.' : database.empty.description}
           />
         )
       ) : (
@@ -312,7 +338,7 @@ export function ActivityEvents({
             <EventsGraph rows={rows} focusUri={focusUri} onPick={onPick} />
           ) : (
             <DatabaseBody
-              schema={EVENTS_SCHEMA}
+              schema={schema}
               view={shown}
               groups={groups}
               getId={(record) => record.uri}
@@ -324,13 +350,17 @@ export function ActivityEvents({
                   titleHint={record.typeUri}
                   badges={[<Badge key="service">{record.service}</Badge>]}
                   facts={[
-                    { id: 'time', label: 'Time', value: <EventValue record={record} propertyKey="time" timeZone={timeZone} /> },
+                    {
+                      id: 'time',
+                      label: 'Time',
+                      value: <EventValue record={record} propertyKey="time" schema={schema} timeZone={timeZone} />,
+                    },
                     { id: 'actor', label: 'Actor', value: record.actor ?? '—' },
                   ]}
                   onClick={() => onOpen(record.event)}
                 />
               )}
-              renderValue={(record, key) => <EventValue record={record} propertyKey={key} timeZone={timeZone} />}
+              renderValue={(record, key) => <EventValue record={record} propertyKey={key} schema={schema} timeZone={timeZone} />}
               renderLeading={(record) => (
                 <span
                   className="activity-event-mark"

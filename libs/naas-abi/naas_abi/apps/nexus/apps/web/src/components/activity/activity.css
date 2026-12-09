@@ -40,6 +40,21 @@
   margin-bottom: var(--space-2);
 }
 
+/* The Events tab alone inside another page (Access › Audit, #1875): that page frames and
+   scrolls it, so the root grows with its rows and adds no padding of its own. */
+.activity-root[data-events-only] {
+  height: auto;
+}
+
+.activity-root[data-events-only] .activity-main {
+  overflow: visible;
+  padding: 0;
+}
+
+.activity-root[data-events-only] .activity-main > :first-child {
+  margin-bottom: 0;
+}
+
 .activity-head-icon {
   display: inline-flex;
   align-items: center;
@@ -327,6 +342,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.activity-head-actions-alone {
+  justify-content: flex-end;
 }
 
 .activity-live-toggle {

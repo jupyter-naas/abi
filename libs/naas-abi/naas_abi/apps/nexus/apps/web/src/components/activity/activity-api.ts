@@ -1,15 +1,15 @@
 /**
- * The Activity page's one data client: the event log's frame figures, its events and its
- * types. A page passes it (`api`) or the page makes the one of its `scope`; tests pass a fake.
+ * The Activity page's one data client: the event log's frame figures, its events, its types
+ * and its live stream. A page passes it (`api`) or the page makes the one of its `scope` (the
+ * routes it reads, `eventsApiOf`); tests pass a fake.
  */
 import { authFetch } from '@/stores/auth';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { query, type Failure, type Fetch, type Result } from '@/app/settings/system/data/data-api';
 import { facetParams, type EventFacets } from './activity-facets';
-import type { LiveStream } from './activity-live';
-import type { ActivityScope, EventSummary, EventTypeRow } from './activity-types';
+import { streamEventsAt, type LiveStream } from './activity-live';
+import { eventsApiOf, type ActivityScope, type EventSummary, type EventTypeRow } from './activity-types';
 
-export const EVENTS_API = '/api/admin/events';
 /** Events read per page of the Events tab. */
 export const EVENTS_PAGE = 100;
 
@@ -38,7 +38,7 @@ export interface ActivityApi {
 async function call<T>(fetcher: Fetch, path: string): Promise<Result<T>> {
   let res: Response;
   try {
-    res = await fetcher(`${EVENTS_API}${path}`);
+    res = await fetcher(path);
   } catch (error) {
     return { ok: false, status: 0, reason: error instanceof Error ? error.message : String(error) };
   }
@@ -69,14 +69,16 @@ export function eventsPath(q: EventsQuery): string {
   return `/recent${base}${facets ? `${base ? '&' : '?'}${facets}` : ''}`;
 }
 
-export function createActivityApi(_scope: ActivityScope = 'platform', fetcher: Fetch = authFetch): ActivityApi {
+export function createActivityApi(scope: ActivityScope = 'platform', fetcher: Fetch = authFetch): ActivityApi {
+  const base = eventsApiOf(scope);
   return {
-    summary: ({ since, until, type }) => call(fetcher, `/summary${query({ since, until, event_class: type || null })}`),
+    summary: ({ since, until, type }) => call(fetcher, `${base}/summary${query({ since, until, event_class: type || null })}`),
     events: async (q) => {
-      const read = await call<PlatformEvent[]>(fetcher, eventsPath(q));
+      const read = await call<PlatformEvent[]>(fetcher, `${base}${eventsPath(q)}`);
       // The API answers oldest first.
       return read.ok ? { ok: true, data: Array.isArray(read.data) ? [...read.data].reverse() : [] } : read;
     },
-    types: () => call(fetcher, '/types'),
+    types: () => call(fetcher, `${base}/types`),
+    live: streamEventsAt(base),
   };
 }
