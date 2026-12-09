@@ -1,0 +1,1580 @@
+# Generated from the IAM action catalogs by `python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_types`.
+# Do not edit: a test fails when this file is stale.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md (#1863).
+
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+
+<http://ontology.naas.ai/abi/NexusActionTypes> a owl:Ontology ;
+  dc:title "Nexus Action Types"@en ;
+  dc:description "Every action of the nexus IAM catalog as an abi:ActionType subclass. Generated from the catalog."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
+  abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
+
+# nexus: 219 actions.
+
+<http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:AddOrganizationDomain"@en ;
+    skos:definition "A run of the IAM action nexus:AddOrganizationDomain, a admin action on domain."@en ;
+    abi:iamAction "nexus:AddOrganizationDomain" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ApplyProjectTemplate"@en ;
+    skos:definition "A run of the IAM action nexus:ApplyProjectTemplate, a write action on project."@en ;
+    abi:iamAction "nexus:ApplyProjectTemplate" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/AssignOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:AssignOntology"@en ;
+    skos:definition "A run of the IAM action nexus:AssignOntology, a admin action on ontology."@en ;
+    abi:iamAction "nexus:AssignOntology" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/Broadcast> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:Broadcast"@en ;
+    skos:definition "A run of the IAM action nexus:Broadcast, a write action on presence."@en ;
+    abi:iamAction "nexus:Broadcast" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateAbiServer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateAbiServer"@en ;
+    skos:definition "A run of the IAM action nexus:CreateAbiServer, a admin action on abi_server."@en ;
+    abi:iamAction "nexus:CreateAbiServer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateAgent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateAgent"@en ;
+    skos:definition "A run of the IAM action nexus:CreateAgent, a write action on agent."@en ;
+    abi:iamAction "nexus:CreateAgent" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateAppProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateAppProject"@en ;
+    skos:definition "A run of the IAM action nexus:CreateAppProject, a write action on app_project."@en ;
+    abi:iamAction "nexus:CreateAppProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateConversation> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateConversation"@en ;
+    skos:definition "A run of the IAM action nexus:CreateConversation, a write action on conversation."@en ;
+    abi:iamAction "nexus:CreateConversation" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateDatasetTable> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateDatasetTable"@en ;
+    skos:definition "A run of the IAM action nexus:CreateDatasetTable, a admin action on dataset_table."@en ;
+    abi:iamAction "nexus:CreateDatasetTable" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateOntologyEntity"@en ;
+    skos:definition "A run of the IAM action nexus:CreateOntologyEntity, a write action on ontology."@en ;
+    abi:iamAction "nexus:CreateOntologyEntity" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateOrganization> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateOrganization"@en ;
+    skos:definition "A run of the IAM action nexus:CreateOrganization, a write action on organization."@en ;
+    abi:iamAction "nexus:CreateOrganization" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateProject"@en ;
+    skos:definition "A run of the IAM action nexus:CreateProject, a write action on project."@en ;
+    abi:iamAction "nexus:CreateProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateSecret> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateSecret"@en ;
+    skos:definition "A run of the IAM action nexus:CreateSecret, a admin action on secret."@en ;
+    abi:iamAction "nexus:CreateSecret" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateServer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateServer"@en ;
+    skos:definition "A run of the IAM action nexus:CreateServer, a admin action on server."@en ;
+    abi:iamAction "nexus:CreateServer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateSkill> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateSkill"@en ;
+    skos:definition "A run of the IAM action nexus:CreateSkill, a write action on skill."@en ;
+    abi:iamAction "nexus:CreateSkill" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateVectorCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateVectorCollection"@en ;
+    skos:definition "A run of the IAM action nexus:CreateVectorCollection, a admin action on vector_collection_write."@en ;
+    abi:iamAction "nexus:CreateVectorCollection" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateView> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateView"@en ;
+    skos:definition "A run of the IAM action nexus:CreateView, a write action on view."@en ;
+    abi:iamAction "nexus:CreateView" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateWorkspace> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:CreateWorkspace"@en ;
+    skos:definition "A run of the IAM action nexus:CreateWorkspace, a admin action on workspace."@en ;
+    abi:iamAction "nexus:CreateWorkspace" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteAbiServer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteAbiServer"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteAbiServer, a admin action on abi_server."@en ;
+    abi:iamAction "nexus:DeleteAbiServer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteAgent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteAgent"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteAgent, a write action on agent."@en ;
+    abi:iamAction "nexus:DeleteAgent" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteAppProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteAppProject"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteAppProject, a write action on app_project."@en ;
+    abi:iamAction "nexus:DeleteAppProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteBasemap> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteBasemap"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteBasemap, a admin action on basemap."@en ;
+    abi:iamAction "nexus:DeleteBasemap" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteCollectionVectors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteCollectionVectors"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteCollectionVectors, a admin action on vector_collection_write."@en ;
+    abi:iamAction "nexus:DeleteCollectionVectors" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteConversation> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteConversation"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteConversation, a write action on conversation."@en ;
+    abi:iamAction "nexus:DeleteConversation" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteFeedLayer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteFeedLayer"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteFeedLayer, a admin action on feed_layer."@en ;
+    abi:iamAction "nexus:DeleteFeedLayer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteFile"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteFile, a write action on file."@en ;
+    abi:iamAction "nexus:DeleteFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteLayout> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteLayout"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteLayout, a admin action on layout."@en ;
+    abi:iamAction "nexus:DeleteLayout" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteMyFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteMyFile"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteMyFile, a write action on my_file."@en ;
+    abi:iamAction "nexus:DeleteMyFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteObjectStoreFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteObjectStoreFile"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteObjectStoreFile, a write action on system_file."@en ;
+    rdfs:comment "Delete any file of the object storage (System Files)."@en ;
+    abi:iamAction "nexus:DeleteObjectStoreFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteOntologyEntity"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteOntologyEntity, a write action on ontology."@en ;
+    abi:iamAction "nexus:DeleteOntologyEntity" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteOrgFile"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteOrgFile, a write action on file."@en ;
+    abi:iamAction "nexus:DeleteOrgFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteOrganization> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteOrganization"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteOrganization, a admin action on organization."@en ;
+    rdfs:comment "Deprecated: deleting an organization is DeletePlatformOrganization."@en ;
+    abi:iamAction "nexus:DeleteOrganization" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteOrganizationWorkspace> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteOrganizationWorkspace"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteOrganizationWorkspace, a admin action on organization."@en ;
+    rdfs:comment "Delete a workspace of the organization (its admins)."@en ;
+    abi:iamAction "nexus:DeleteOrganizationWorkspace" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeletePlatformFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeletePlatformFile"@en ;
+    skos:definition "A run of the IAM action nexus:DeletePlatformFile, a write action on platform_file."@en ;
+    rdfs:comment "Delete a Platform File."@en ;
+    abi:iamAction "nexus:DeletePlatformFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeletePlatformOrganization> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeletePlatformOrganization"@en ;
+    skos:definition "A run of the IAM action nexus:DeletePlatformOrganization, a admin action on organization_record."@en ;
+    rdfs:comment "Delete an organization (the platform admin's)."@en ;
+    abi:iamAction "nexus:DeletePlatformOrganization" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteSecret> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteSecret"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteSecret, a admin action on secret."@en ;
+    abi:iamAction "nexus:DeleteSecret" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteServer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteServer"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteServer, a admin action on server."@en ;
+    abi:iamAction "nexus:DeleteServer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteSkill> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteSkill"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteSkill, a write action on skill."@en ;
+    abi:iamAction "nexus:DeleteSkill" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteSystemFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteSystemFile"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteSystemFile, a admin action on file."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (System Files is system_file, at the platform)."@en ;
+    abi:iamAction "nexus:DeleteSystemFile" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteTopic> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteTopic"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteTopic, a admin action on topic."@en ;
+    abi:iamAction "nexus:DeleteTopic" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteUser"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteUser, a admin action on user."@en ;
+    rdfs:comment "Delete an account: at the identity provider, in IAM, its sessions and keys; what the person wrote stays."@en ;
+    abi:iamAction "nexus:DeleteUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteVectorCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteVectorCollection"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteVectorCollection, a admin action on vector_collection."@en ;
+    abi:iamAction "nexus:DeleteVectorCollection" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteView> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteView"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteView, a write action on view."@en ;
+    abi:iamAction "nexus:DeleteView" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteWorkspace"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteWorkspace, a admin action on workspace."@en ;
+    rdfs:comment "Delete a workspace in no organization; in one, DeleteOrganizationWorkspace decides."@en ;
+    abi:iamAction "nexus:DeleteWorkspace" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/DropDatasetTable> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DropDatasetTable"@en ;
+    skos:definition "A run of the IAM action nexus:DropDatasetTable, a admin action on dataset_table."@en ;
+    abi:iamAction "nexus:DropDatasetTable" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/EditProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:EditProject"@en ;
+    skos:definition "A run of the IAM action nexus:EditProject, a write action on project."@en ;
+    abi:iamAction "nexus:EditProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/EnsureProjectRuntime> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:EnsureProjectRuntime"@en ;
+    skos:definition "A run of the IAM action nexus:EnsureProjectRuntime, a write action on project."@en ;
+    abi:iamAction "nexus:EnsureProjectRuntime" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/EvaluateProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:EvaluateProject"@en ;
+    skos:definition "A run of the IAM action nexus:EvaluateProject, a write action on project."@en ;
+    abi:iamAction "nexus:EvaluateProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/ExportConversation> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ExportConversation"@en ;
+    skos:definition "A run of the IAM action nexus:ExportConversation, a read action on conversation."@en ;
+    abi:iamAction "nexus:ExportConversation" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ExportOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ExportOntology"@en ;
+    skos:definition "A run of the IAM action nexus:ExportOntology, a read action on ontology."@en ;
+    abi:iamAction "nexus:ExportOntology" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetAbiServer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetAbiServer"@en ;
+    skos:definition "A run of the IAM action nexus:GetAbiServer, a read action on abi_server."@en ;
+    abi:iamAction "nexus:GetAbiServer" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetAgent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetAgent"@en ;
+    skos:definition "A run of the IAM action nexus:GetAgent, a read action on agent."@en ;
+    abi:iamAction "nexus:GetAgent" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetApp> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetApp"@en ;
+    skos:definition "A run of the IAM action nexus:GetApp, a read action on app."@en ;
+    abi:iamAction "nexus:GetApp" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetAppProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetAppProject"@en ;
+    skos:definition "A run of the IAM action nexus:GetAppProject, a read action on app_project."@en ;
+    abi:iamAction "nexus:GetAppProject" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetBasemap> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetBasemap"@en ;
+    skos:definition "A run of the IAM action nexus:GetBasemap, a read action on basemap."@en ;
+    abi:iamAction "nexus:GetBasemap" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetBilling> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetBilling"@en ;
+    skos:definition "A run of the IAM action nexus:GetBilling, a admin action on billing."@en ;
+    abi:iamAction "nexus:GetBilling" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetConversation> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetConversation"@en ;
+    skos:definition "A run of the IAM action nexus:GetConversation, a read action on conversation."@en ;
+    abi:iamAction "nexus:GetConversation" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetDataset> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetDataset"@en ;
+    skos:definition "A run of the IAM action nexus:GetDataset, a read action on dataset."@en ;
+    abi:iamAction "nexus:GetDataset" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetFeedLayer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetFeedLayer"@en ;
+    skos:definition "A run of the IAM action nexus:GetFeedLayer, a read action on feed_layer."@en ;
+    abi:iamAction "nexus:GetFeedLayer" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetFile"@en ;
+    skos:definition "A run of the IAM action nexus:GetFile, a read action on file."@en ;
+    abi:iamAction "nexus:GetFile" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetIngestionJob> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetIngestionJob"@en ;
+    skos:definition "A run of the IAM action nexus:GetIngestionJob, a read action on conversation."@en ;
+    abi:iamAction "nexus:GetIngestionJob" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetLayer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetLayer"@en ;
+    skos:definition "A run of the IAM action nexus:GetLayer, a read action on layer."@en ;
+    abi:iamAction "nexus:GetLayer" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetLayout> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetLayout"@en ;
+    skos:definition "A run of the IAM action nexus:GetLayout, a read action on layout."@en ;
+    abi:iamAction "nexus:GetLayout" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetMapsAccess> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetMapsAccess"@en ;
+    skos:definition "A run of the IAM action nexus:GetMapsAccess, a admin action on maps_access."@en ;
+    abi:iamAction "nexus:GetMapsAccess" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetMapsCatalog> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetMapsCatalog"@en ;
+    skos:definition "A run of the IAM action nexus:GetMapsCatalog, a read action on maps_catalog."@en ;
+    abi:iamAction "nexus:GetMapsCatalog" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetMarketplaceConfig> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetMarketplaceConfig"@en ;
+    skos:definition "A run of the IAM action nexus:GetMarketplaceConfig, a read action on module."@en ;
+    abi:iamAction "nexus:GetMarketplaceConfig" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetMyFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetMyFile"@en ;
+    skos:definition "A run of the IAM action nexus:GetMyFile, a read action on my_file."@en ;
+    abi:iamAction "nexus:GetMyFile" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetObjectStoreFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetObjectStoreFile"@en ;
+    skos:definition "A run of the IAM action nexus:GetObjectStoreFile, a read action on system_file."@en ;
+    rdfs:comment "Read any file of the object storage (System Files)."@en ;
+    abi:iamAction "nexus:GetObjectStoreFile" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetOntology"@en ;
+    skos:definition "A run of the IAM action nexus:GetOntology, a read action on ontology."@en ;
+    abi:iamAction "nexus:GetOntology" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetOrgFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetOrgFile"@en ;
+    skos:definition "A run of the IAM action nexus:GetOrgFile, a read action on file."@en ;
+    abi:iamAction "nexus:GetOrgFile" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetOrganization> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetOrganization"@en ;
+    skos:definition "A run of the IAM action nexus:GetOrganization, a read action on organization."@en ;
+    abi:iamAction "nexus:GetOrganization" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetPlatformFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetPlatformFile"@en ;
+    skos:definition "A run of the IAM action nexus:GetPlatformFile, a read action on platform_file."@en ;
+    rdfs:comment "Read a Platform File."@en ;
+    abi:iamAction "nexus:GetPlatformFile" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetPresence> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetPresence"@en ;
+    skos:definition "A run of the IAM action nexus:GetPresence, a read action on presence."@en ;
+    abi:iamAction "nexus:GetPresence" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetProject"@en ;
+    skos:definition "A run of the IAM action nexus:GetProject, a read action on project."@en ;
+    abi:iamAction "nexus:GetProject" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetProviderModel> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetProviderModel"@en ;
+    skos:definition "A run of the IAM action nexus:GetProviderModel, a read action on provider_model."@en ;
+    abi:iamAction "nexus:GetProviderModel" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetResourceAccess> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetResourceAccess"@en ;
+    skos:definition "A run of the IAM action nexus:GetResourceAccess, a admin action on resource_access."@en ;
+    abi:iamAction "nexus:GetResourceAccess" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetRoleFeatures> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetRoleFeatures"@en ;
+    skos:definition "A run of the IAM action nexus:GetRoleFeatures, a admin action on role_features."@en ;
+    abi:iamAction "nexus:GetRoleFeatures" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetSkill> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetSkill"@en ;
+    skos:definition "A run of the IAM action nexus:GetSkill, a read action on skill."@en ;
+    abi:iamAction "nexus:GetSkill" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetSystemFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetSystemFile"@en ;
+    skos:definition "A run of the IAM action nexus:GetSystemFile, a admin action on file."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (System Files is system_file, at the platform)."@en ;
+    abi:iamAction "nexus:GetSystemFile" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetTopic> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetTopic"@en ;
+    skos:definition "A run of the IAM action nexus:GetTopic, a read action on topic."@en ;
+    abi:iamAction "nexus:GetTopic" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetUserStorage> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetUserStorage"@en ;
+    skos:definition "A run of the IAM action nexus:GetUserStorage, a read action on user_storage."@en ;
+    abi:iamAction "nexus:GetUserStorage" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetVectorCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetVectorCollection"@en ;
+    skos:definition "A run of the IAM action nexus:GetVectorCollection, a read action on vector_collection."@en ;
+    abi:iamAction "nexus:GetVectorCollection" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetView> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetView"@en ;
+    skos:definition "A run of the IAM action nexus:GetView, a read action on view."@en ;
+    abi:iamAction "nexus:GetView" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetWorkspace> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetWorkspace"@en ;
+    skos:definition "A run of the IAM action nexus:GetWorkspace, a read action on workspace."@en ;
+    abi:iamAction "nexus:GetWorkspace" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetWorkspaceConfiguration> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetWorkspaceConfiguration"@en ;
+    skos:definition "A run of the IAM action nexus:GetWorkspaceConfiguration, a admin action on workspace."@en ;
+    abi:iamAction "nexus:GetWorkspaceConfiguration" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetWorkspaceStats> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetWorkspaceStats"@en ;
+    skos:definition "A run of the IAM action nexus:GetWorkspaceStats, a read action on workspace."@en ;
+    abi:iamAction "nexus:GetWorkspaceStats" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ImportOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ImportOntology"@en ;
+    skos:definition "A run of the IAM action nexus:ImportOntology, a write action on ontology."@en ;
+    abi:iamAction "nexus:ImportOntology" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/ImportSecrets> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ImportSecrets"@en ;
+    skos:definition "A run of the IAM action nexus:ImportSecrets, a admin action on secret."@en ;
+    abi:iamAction "nexus:ImportSecrets" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/IngestConversationFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:IngestConversationFile"@en ;
+    skos:definition "A run of the IAM action nexus:IngestConversationFile, a write action on conversation."@en ;
+    abi:iamAction "nexus:IngestConversationFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/InstallApp> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:InstallApp"@en ;
+    skos:definition "A run of the IAM action nexus:InstallApp, a admin action on app."@en ;
+    abi:iamAction "nexus:InstallApp" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/InviteOrganizationMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:InviteOrganizationMember"@en ;
+    skos:definition "A run of the IAM action nexus:InviteOrganizationMember, a admin action on member."@en ;
+    abi:iamAction "nexus:InviteOrganizationMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/InviteUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:InviteUser"@en ;
+    skos:definition "A run of the IAM action nexus:InviteUser, a admin action on user."@en ;
+    rdfs:comment "Invite someone to the platform."@en ;
+    abi:iamAction "nexus:InviteUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/InviteWorkspaceMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:InviteWorkspaceMember"@en ;
+    skos:definition "A run of the IAM action nexus:InviteWorkspaceMember, a admin action on member."@en ;
+    abi:iamAction "nexus:InviteWorkspaceMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListAbiServers> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListAbiServers"@en ;
+    skos:definition "A run of the IAM action nexus:ListAbiServers, a list action on abi_server."@en ;
+    abi:iamAction "nexus:ListAbiServers" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListAgents> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListAgents"@en ;
+    skos:definition "A run of the IAM action nexus:ListAgents, a list action on agent."@en ;
+    abi:iamAction "nexus:ListAgents" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListAppProjects> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListAppProjects"@en ;
+    skos:definition "A run of the IAM action nexus:ListAppProjects, a list action on app_project."@en ;
+    abi:iamAction "nexus:ListAppProjects" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListApps> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListApps"@en ;
+    skos:definition "A run of the IAM action nexus:ListApps, a list action on app."@en ;
+    abi:iamAction "nexus:ListApps" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListBasemaps> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListBasemaps"@en ;
+    skos:definition "A run of the IAM action nexus:ListBasemaps, a list action on basemap."@en ;
+    abi:iamAction "nexus:ListBasemaps" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListCollectionVectors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListCollectionVectors"@en ;
+    skos:definition "A run of the IAM action nexus:ListCollectionVectors, a read action on vector_collection."@en ;
+    abi:iamAction "nexus:ListCollectionVectors" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListConversations> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListConversations"@en ;
+    skos:definition "A run of the IAM action nexus:ListConversations, a list action on conversation."@en ;
+    abi:iamAction "nexus:ListConversations" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListDatasets> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListDatasets"@en ;
+    skos:definition "A run of the IAM action nexus:ListDatasets, a list action on dataset."@en ;
+    abi:iamAction "nexus:ListDatasets" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListDrives> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListDrives"@en ;
+    skos:definition "A run of the IAM action nexus:ListDrives, a list action on drive."@en ;
+    rdfs:comment "List the platform's drives: type, provider, location and whether each answers; never a credential."@en ;
+    abi:iamAction "nexus:ListDrives" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListFeedLayers> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListFeedLayers"@en ;
+    skos:definition "A run of the IAM action nexus:ListFeedLayers, a list action on feed_layer."@en ;
+    abi:iamAction "nexus:ListFeedLayers" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListFiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListFiles"@en ;
+    skos:definition "A run of the IAM action nexus:ListFiles, a list action on file."@en ;
+    abi:iamAction "nexus:ListFiles" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListIcons> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListIcons"@en ;
+    skos:definition "A run of the IAM action nexus:ListIcons, a list action on icon."@en ;
+    abi:iamAction "nexus:ListIcons" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListLayers> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListLayers"@en ;
+    skos:definition "A run of the IAM action nexus:ListLayers, a list action on layer."@en ;
+    abi:iamAction "nexus:ListLayers" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListLayouts> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListLayouts"@en ;
+    skos:definition "A run of the IAM action nexus:ListLayouts, a list action on layout."@en ;
+    abi:iamAction "nexus:ListLayouts" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListModuleScopes> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListModuleScopes"@en ;
+    skos:definition "A run of the IAM action nexus:ListModuleScopes, a admin action on module."@en ;
+    abi:iamAction "nexus:ListModuleScopes" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListModules> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListModules"@en ;
+    skos:definition "A run of the IAM action nexus:ListModules, a list action on module."@en ;
+    abi:iamAction "nexus:ListModules" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListMyFiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListMyFiles"@en ;
+    skos:definition "A run of the IAM action nexus:ListMyFiles, a list action on my_file."@en ;
+    abi:iamAction "nexus:ListMyFiles" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListObjectStoreFiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListObjectStoreFiles"@en ;
+    skos:definition "A run of the IAM action nexus:ListObjectStoreFiles, a list action on system_file."@en ;
+    rdfs:comment "List System Files: any folder of the object storage."@en ;
+    abi:iamAction "nexus:ListObjectStoreFiles" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListOntologies> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOntologies"@en ;
+    skos:definition "A run of the IAM action nexus:ListOntologies, a list action on ontology."@en ;
+    abi:iamAction "nexus:ListOntologies" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOrgFiles"@en ;
+    skos:definition "A run of the IAM action nexus:ListOrgFiles, a list action on file."@en ;
+    abi:iamAction "nexus:ListOrgFiles" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizationCatalog> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOrganizationCatalog"@en ;
+    skos:definition "A run of the IAM action nexus:ListOrganizationCatalog, a admin action on organization."@en ;
+    abi:iamAction "nexus:ListOrganizationCatalog" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizationDomains> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOrganizationDomains"@en ;
+    skos:definition "A run of the IAM action nexus:ListOrganizationDomains, a admin action on domain."@en ;
+    abi:iamAction "nexus:ListOrganizationDomains" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizationMembers> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOrganizationMembers"@en ;
+    skos:definition "A run of the IAM action nexus:ListOrganizationMembers, a admin action on member."@en ;
+    abi:iamAction "nexus:ListOrganizationMembers" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizations> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOrganizations"@en ;
+    skos:definition "A run of the IAM action nexus:ListOrganizations, a list action on organization."@en ;
+    abi:iamAction "nexus:ListOrganizations" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListPlatformFiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListPlatformFiles"@en ;
+    skos:definition "A run of the IAM action nexus:ListPlatformFiles, a list action on platform_file."@en ;
+    rdfs:comment "List Platform Files."@en ;
+    abi:iamAction "nexus:ListPlatformFiles" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListProjectTemplates> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListProjectTemplates"@en ;
+    skos:definition "A run of the IAM action nexus:ListProjectTemplates, a list action on project."@en ;
+    abi:iamAction "nexus:ListProjectTemplates" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListProjects> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListProjects"@en ;
+    skos:definition "A run of the IAM action nexus:ListProjects, a list action on project."@en ;
+    abi:iamAction "nexus:ListProjects" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListProviderModels> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListProviderModels"@en ;
+    skos:definition "A run of the IAM action nexus:ListProviderModels, a list action on provider_model."@en ;
+    abi:iamAction "nexus:ListProviderModels" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListSecrets> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListSecrets"@en ;
+    skos:definition "A run of the IAM action nexus:ListSecrets, a list action on secret."@en ;
+    abi:iamAction "nexus:ListSecrets" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListServers> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListServers"@en ;
+    skos:definition "A run of the IAM action nexus:ListServers, a list action on server."@en ;
+    abi:iamAction "nexus:ListServers" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListSkills> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListSkills"@en ;
+    skos:definition "A run of the IAM action nexus:ListSkills, a list action on skill."@en ;
+    abi:iamAction "nexus:ListSkills" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListSystemFiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListSystemFiles"@en ;
+    skos:definition "A run of the IAM action nexus:ListSystemFiles, a admin action on file."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (System Files is system_file, at the platform)."@en ;
+    abi:iamAction "nexus:ListSystemFiles" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListTasks> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListTasks"@en ;
+    skos:definition "A run of the IAM action nexus:ListTasks, a read action on task."@en ;
+    abi:iamAction "nexus:ListTasks" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListTopics> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListTopics"@en ;
+    skos:definition "A run of the IAM action nexus:ListTopics, a list action on topic."@en ;
+    abi:iamAction "nexus:ListTopics" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListUserStorage> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListUserStorage"@en ;
+    skos:definition "A run of the IAM action nexus:ListUserStorage, a list action on user_storage."@en ;
+    abi:iamAction "nexus:ListUserStorage" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListUsers> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListUsers"@en ;
+    skos:definition "A run of the IAM action nexus:ListUsers, a list action on user."@en ;
+    rdfs:comment "List every account of the platform."@en ;
+    abi:iamAction "nexus:ListUsers" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListVectorCollections> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListVectorCollections"@en ;
+    skos:definition "A run of the IAM action nexus:ListVectorCollections, a list action on vector_collection."@en ;
+    abi:iamAction "nexus:ListVectorCollections" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListViews> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListViews"@en ;
+    skos:definition "A run of the IAM action nexus:ListViews, a list action on view."@en ;
+    abi:iamAction "nexus:ListViews" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListWorkflowSettings> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListWorkflowSettings"@en ;
+    skos:definition "A run of the IAM action nexus:ListWorkflowSettings, a admin action on workflow."@en ;
+    abi:iamAction "nexus:ListWorkflowSettings" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListWorkspaceMembers> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListWorkspaceMembers"@en ;
+    skos:definition "A run of the IAM action nexus:ListWorkspaceMembers, a list action on member."@en ;
+    abi:iamAction "nexus:ListWorkspaceMembers" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListWorkspaces> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListWorkspaces"@en ;
+    skos:definition "A run of the IAM action nexus:ListWorkspaces, a list action on workspace."@en ;
+    abi:iamAction "nexus:ListWorkspaces" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ManageSystem> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ManageSystem"@en ;
+    skos:definition "A run of the IAM action nexus:ManageSystem, a admin action on system."@en ;
+    abi:iamAction "nexus:ManageSystem" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ManageTasks> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ManageTasks"@en ;
+    skos:definition "A run of the IAM action nexus:ManageTasks, a admin action on task."@en ;
+    abi:iamAction "nexus:ManageTasks" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:MarkSkillUsed"@en ;
+    skos:definition "A run of the IAM action nexus:MarkSkillUsed, a write action on skill."@en ;
+    abi:iamAction "nexus:MarkSkillUsed" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/PreviewAppProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PreviewAppProject"@en ;
+    skos:definition "A run of the IAM action nexus:PreviewAppProject, a read action on app_project."@en ;
+    abi:iamAction "nexus:PreviewAppProject" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/PreviewDataset> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PreviewDataset"@en ;
+    skos:definition "A run of the IAM action nexus:PreviewDataset, a read action on dataset."@en ;
+    abi:iamAction "nexus:PreviewDataset" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/PreviewLayout> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PreviewLayout"@en ;
+    skos:definition "A run of the IAM action nexus:PreviewLayout, a admin action on layout."@en ;
+    abi:iamAction "nexus:PreviewLayout" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/PreviewTopic> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PreviewTopic"@en ;
+    skos:definition "A run of the IAM action nexus:PreviewTopic, a admin action on topic."@en ;
+    abi:iamAction "nexus:PreviewTopic" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/PutFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PutFile"@en ;
+    skos:definition "A run of the IAM action nexus:PutFile, a write action on file."@en ;
+    abi:iamAction "nexus:PutFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/PutMyFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PutMyFile"@en ;
+    skos:definition "A run of the IAM action nexus:PutMyFile, a write action on my_file."@en ;
+    abi:iamAction "nexus:PutMyFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/PutObjectStoreFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PutObjectStoreFile"@en ;
+    skos:definition "A run of the IAM action nexus:PutObjectStoreFile, a write action on system_file."@en ;
+    rdfs:comment "Create, change or move any file of the object storage (System Files)."@en ;
+    abi:iamAction "nexus:PutObjectStoreFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/PutOrgFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PutOrgFile"@en ;
+    skos:definition "A run of the IAM action nexus:PutOrgFile, a write action on file."@en ;
+    abi:iamAction "nexus:PutOrgFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/PutPlatformFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PutPlatformFile"@en ;
+    skos:definition "A run of the IAM action nexus:PutPlatformFile, a write action on platform_file."@en ;
+    rdfs:comment "Create, change or move a Platform File."@en ;
+    abi:iamAction "nexus:PutPlatformFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/PutSystemFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PutSystemFile"@en ;
+    skos:definition "A run of the IAM action nexus:PutSystemFile, a admin action on file."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (System Files is system_file, at the platform)."@en ;
+    abi:iamAction "nexus:PutSystemFile" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/PutUserStorage> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PutUserStorage"@en ;
+    skos:definition "A run of the IAM action nexus:PutUserStorage, a write action on user_storage."@en ;
+    abi:iamAction "nexus:PutUserStorage" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/QueryDataset> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:QueryDataset"@en ;
+    skos:definition "A run of the IAM action nexus:QueryDataset, a read action on dataset."@en ;
+    abi:iamAction "nexus:QueryDataset" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadAnalytics> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ReadAnalytics"@en ;
+    skos:definition "A run of the IAM action nexus:ReadAnalytics, a read action on analytics."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the platform analytics app is removed; analytics are read in Organization and Workspace settings)."@en ;
+    abi:iamAction "nexus:ReadAnalytics" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadAnalyticsConversation> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ReadAnalyticsConversation"@en ;
+    skos:definition "A run of the IAM action nexus:ReadAnalyticsConversation, a read action on analytics_conversation."@en ;
+    rdfs:comment "Read and export a conversation's messages from the analytics"@en ;
+    abi:iamAction "nexus:ReadAnalyticsConversation" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadCode> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ReadCode"@en ;
+    skos:definition "A run of the IAM action nexus:ReadCode, a read action on code."@en ;
+    abi:iamAction "nexus:ReadCode" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadOrganizationAnalytics> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ReadOrganizationAnalytics"@en ;
+    skos:definition "A run of the IAM action nexus:ReadOrganizationAnalytics, a admin action on organization."@en ;
+    rdfs:comment "Read the usage analytics of the organization's members and workspaces"@en ;
+    abi:iamAction "nexus:ReadOrganizationAnalytics" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadRootStorage> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ReadRootStorage"@en ;
+    skos:definition "A run of the IAM action nexus:ReadRootStorage, a read action on root_storage."@en ;
+    abi:iamAction "nexus:ReadRootStorage" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadSystem> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ReadSystem"@en ;
+    skos:definition "A run of the IAM action nexus:ReadSystem, a read action on system."@en ;
+    abi:iamAction "nexus:ReadSystem" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadWorkspaceAnalytics> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ReadWorkspaceAnalytics"@en ;
+    skos:definition "A run of the IAM action nexus:ReadWorkspaceAnalytics, a admin action on workspace."@en ;
+    rdfs:comment "Read the usage analytics of the workspace's members"@en ;
+    abi:iamAction "nexus:ReadWorkspaceAnalytics" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/RefreshGraphCache> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RefreshGraphCache"@en ;
+    skos:definition "A run of the IAM action nexus:RefreshGraphCache, a write action on graph_cache."@en ;
+    abi:iamAction "nexus:RefreshGraphCache" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RefreshOntologyCache"@en ;
+    skos:definition "A run of the IAM action nexus:RefreshOntologyCache, a admin action on ontology."@en ;
+    abi:iamAction "nexus:RefreshOntologyCache" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/RefreshTopics> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RefreshTopics"@en ;
+    skos:definition "A run of the IAM action nexus:RefreshTopics, a write action on topic."@en ;
+    abi:iamAction "nexus:RefreshTopics" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationDomain> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RemoveOrganizationDomain"@en ;
+    skos:definition "A run of the IAM action nexus:RemoveOrganizationDomain, a admin action on domain."@en ;
+    abi:iamAction "nexus:RemoveOrganizationDomain" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RemoveOrganizationMember"@en ;
+    skos:definition "A run of the IAM action nexus:RemoveOrganizationMember, a admin action on member."@en ;
+    abi:iamAction "nexus:RemoveOrganizationMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/RemoveWorkspaceMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RemoveWorkspaceMember"@en ;
+    skos:definition "A run of the IAM action nexus:RemoveWorkspaceMember, a admin action on member."@en ;
+    abi:iamAction "nexus:RemoveWorkspaceMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ResumeUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ResumeUser"@en ;
+    skos:definition "A run of the IAM action nexus:ResumeUser, a admin action on user."@en ;
+    rdfs:comment "Reactivate a deactivated account."@en ;
+    abi:iamAction "nexus:ResumeUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/SaveProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SaveProject"@en ;
+    skos:definition "A run of the IAM action nexus:SaveProject, a write action on project."@en ;
+    abi:iamAction "nexus:SaveProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/Search> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:Search"@en ;
+    skos:definition "A run of the IAM action nexus:Search, a read action on search."@en ;
+    abi:iamAction "nexus:Search" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/SearchVectorCollection> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SearchVectorCollection"@en ;
+    skos:definition "A run of the IAM action nexus:SearchVectorCollection, a read action on vector_collection."@en ;
+    abi:iamAction "nexus:SearchVectorCollection" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/SendMessage> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SendMessage"@en ;
+    skos:definition "A run of the IAM action nexus:SendMessage, a write action on conversation."@en ;
+    abi:iamAction "nexus:SendMessage" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/SetBasemapVisibility> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SetBasemapVisibility"@en ;
+    skos:definition "A run of the IAM action nexus:SetBasemapVisibility, a admin action on basemap."@en ;
+    abi:iamAction "nexus:SetBasemapVisibility" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/SetDefaultRepo> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SetDefaultRepo"@en ;
+    skos:definition "A run of the IAM action nexus:SetDefaultRepo, a admin action on code_settings."@en ;
+    abi:iamAction "nexus:SetDefaultRepo" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/SetLayoutVisibility> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SetLayoutVisibility"@en ;
+    skos:definition "A run of the IAM action nexus:SetLayoutVisibility, a admin action on layout."@en ;
+    abi:iamAction "nexus:SetLayoutVisibility" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/SetSearchScope> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SetSearchScope"@en ;
+    skos:definition "A run of the IAM action nexus:SetSearchScope, a admin action on search_scope."@en ;
+    abi:iamAction "nexus:SetSearchScope" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/SetVectorCollectionModel> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SetVectorCollectionModel"@en ;
+    skos:definition "A run of the IAM action nexus:SetVectorCollectionModel, a admin action on vector_collection_write."@en ;
+    abi:iamAction "nexus:SetVectorCollectionModel" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/Speak> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:Speak"@en ;
+    skos:definition "A run of the IAM action nexus:Speak, a read action on speech."@en ;
+    abi:iamAction "nexus:Speak" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/SubmitAppProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SubmitAppProject"@en ;
+    skos:definition "A run of the IAM action nexus:SubmitAppProject, a write action on app_project."@en ;
+    abi:iamAction "nexus:SubmitAppProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/SuspendUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SuspendUser"@en ;
+    skos:definition "A run of the IAM action nexus:SuspendUser, a admin action on user."@en ;
+    rdfs:comment "Deactivate an account: no sign-in, no API call; data and memberships stay."@en ;
+    abi:iamAction "nexus:SuspendUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/SyncAgents> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:SyncAgents"@en ;
+    skos:definition "A run of the IAM action nexus:SyncAgents, a write action on agent."@en ;
+    abi:iamAction "nexus:SyncAgents" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/Transcribe> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:Transcribe"@en ;
+    skos:definition "A run of the IAM action nexus:Transcribe, a read action on speech."@en ;
+    abi:iamAction "nexus:Transcribe" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/UninstallApp> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UninstallApp"@en ;
+    skos:definition "A run of the IAM action nexus:UninstallApp, a admin action on app."@en ;
+    abi:iamAction "nexus:UninstallApp" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateAbiServer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateAbiServer"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateAbiServer, a admin action on abi_server."@en ;
+    abi:iamAction "nexus:UpdateAbiServer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateAgent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateAgent"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateAgent, a write action on agent."@en ;
+    abi:iamAction "nexus:UpdateAgent" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateApp> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateApp"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateApp, a admin action on app."@en ;
+    abi:iamAction "nexus:UpdateApp" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateAppProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateAppProject"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateAppProject, a write action on app_project."@en ;
+    abi:iamAction "nexus:UpdateAppProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateBasemap> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateBasemap"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateBasemap, a admin action on basemap."@en ;
+    abi:iamAction "nexus:UpdateBasemap" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateBilling> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateBilling"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateBilling, a admin action on billing."@en ;
+    abi:iamAction "nexus:UpdateBilling" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateConversation> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateConversation"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateConversation, a write action on conversation."@en ;
+    abi:iamAction "nexus:UpdateConversation" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateFeedLayer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateFeedLayer"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateFeedLayer, a admin action on feed_layer."@en ;
+    abi:iamAction "nexus:UpdateFeedLayer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateIcons> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateIcons"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateIcons, a write action on icon."@en ;
+    abi:iamAction "nexus:UpdateIcons" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateLayout> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateLayout"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateLayout, a admin action on layout."@en ;
+    abi:iamAction "nexus:UpdateLayout" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateMapsAccess"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateMapsAccess, a admin action on maps_access."@en ;
+    abi:iamAction "nexus:UpdateMapsAccess" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateOrganization"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateOrganization, a admin action on organization."@en ;
+    abi:iamAction "nexus:UpdateOrganization" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateOrganizationDomain"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateOrganizationDomain, a admin action on domain."@en ;
+    abi:iamAction "nexus:UpdateOrganizationDomain" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateOrganizationMember"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateOrganizationMember, a admin action on member."@en ;
+    abi:iamAction "nexus:UpdateOrganizationMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateProject"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateProject, a write action on project."@en ;
+    abi:iamAction "nexus:UpdateProject" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateProviderModel> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateProviderModel"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateProviderModel, a admin action on provider_model."@en ;
+    abi:iamAction "nexus:UpdateProviderModel" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateResourceAccess> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateResourceAccess"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateResourceAccess, a admin action on resource_access."@en ;
+    abi:iamAction "nexus:UpdateResourceAccess" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateRoleFeatures> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateRoleFeatures"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateRoleFeatures, a admin action on role_features."@en ;
+    abi:iamAction "nexus:UpdateRoleFeatures" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateSecret> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateSecret"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateSecret, a admin action on secret."@en ;
+    abi:iamAction "nexus:UpdateSecret" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateServer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateServer"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateServer, a admin action on server."@en ;
+    abi:iamAction "nexus:UpdateServer" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateSkill> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateSkill"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateSkill, a write action on skill."@en ;
+    abi:iamAction "nexus:UpdateSkill" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateTasks> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateTasks"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateTasks, a write action on task."@en ;
+    abi:iamAction "nexus:UpdateTasks" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateTopic> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateTopic"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateTopic, a admin action on topic."@en ;
+    abi:iamAction "nexus:UpdateTopic" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateUser"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateUser, a admin action on user."@en ;
+    rdfs:comment "Rename an account, or make it a platform admin or not."@en ;
+    abi:iamAction "nexus:UpdateUser" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateView> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateView"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateView, a write action on view."@en ;
+    abi:iamAction "nexus:UpdateView" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkflow> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateWorkflow"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateWorkflow, a admin action on workflow."@en ;
+    abi:iamAction "nexus:UpdateWorkflow" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkspace> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateWorkspace"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateWorkspace, a admin action on workspace."@en ;
+    abi:iamAction "nexus:UpdateWorkspace" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceMember> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateWorkspaceMember"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateWorkspaceMember, a admin action on member."@en ;
+    abi:iamAction "nexus:UpdateWorkspaceMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceTheme> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateWorkspaceTheme"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateWorkspaceTheme, a admin action on workspace."@en ;
+    abi:iamAction "nexus:UpdateWorkspaceTheme" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UseAgent> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UseAgent"@en ;
+    skos:definition "A run of the IAM action nexus:UseAgent, a read action on agent."@en ;
+    abi:iamAction "nexus:UseAgent" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/UseApp> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UseApp"@en ;
+    skos:definition "A run of the IAM action nexus:UseApp, a read action on app."@en ;
+    abi:iamAction "nexus:UseApp" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/UseFeature> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UseFeature"@en ;
+    skos:definition "A run of the IAM action nexus:UseFeature, a read action on feature."@en ;
+    abi:iamAction "nexus:UseFeature" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/UseModel> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UseModel"@en ;
+    skos:definition "A run of the IAM action nexus:UseModel, a write action on model."@en ;
+    abi:iamAction "nexus:UseModel" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UseOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UseOntology"@en ;
+    skos:definition "A run of the IAM action nexus:UseOntology, a read action on ontology_file."@en ;
+    abi:iamAction "nexus:UseOntology" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/UseSearchSource> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UseSearchSource"@en ;
+    skos:definition "A run of the IAM action nexus:UseSearchSource, a read action on search_source."@en ;
+    abi:iamAction "nexus:UseSearchSource" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/UseSkill> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UseSkill"@en ;
+    skos:definition "A run of the IAM action nexus:UseSkill, a read action on skill."@en ;
+    abi:iamAction "nexus:UseSkill" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/VerifyOrganizationDomain> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:VerifyOrganizationDomain"@en ;
+    skos:definition "A run of the IAM action nexus:VerifyOrganizationDomain, a admin action on domain."@en ;
+    abi:iamAction "nexus:VerifyOrganizationDomain" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/WriteAnalytics> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:WriteAnalytics"@en ;
+    skos:definition "A run of the IAM action nexus:WriteAnalytics, a admin action on analytics."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (the platform analytics app is removed; analytics are read in Organization and Workspace settings)."@en ;
+    abi:iamAction "nexus:WriteAnalytics" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/WriteCode> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:WriteCode"@en ;
+    skos:definition "A run of the IAM action nexus:WriteCode, a write action on code."@en ;
+    abi:iamAction "nexus:WriteCode" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/WriteDatasetTable> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:WriteDatasetTable"@en ;
+    skos:definition "A run of the IAM action nexus:WriteDatasetTable, a admin action on dataset_table."@en ;
+    abi:iamAction "nexus:WriteDatasetTable" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/WriteRootStorage> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:WriteRootStorage"@en ;
+    skos:definition "A run of the IAM action nexus:WriteRootStorage, a admin action on root_storage."@en ;
+    abi:iamAction "nexus:WriteRootStorage" ;
+    abi:actionLevel "admin" .
