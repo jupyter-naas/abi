@@ -695,7 +695,8 @@ async def audit(
     type: str | None = Query(None, description="Only the changes of this event type IRI."),
     service: IamAdminService = Service,
 ) -> dict[str, Any]:
-    """IAM's changes, read from the event log (their ``abi:AdminChange`` types, #1866)."""
+    """The administration changes (IAM's, the System app's, the other changes), read
+    from the event log as their ``abi:AdminChange`` types (#1866)."""
     return await _call(
         service.history(operation=operation, resource_id=resource_id, limit=limit, event_type=type)
     )

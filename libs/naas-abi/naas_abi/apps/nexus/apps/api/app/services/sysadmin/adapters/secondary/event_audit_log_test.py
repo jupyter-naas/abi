@@ -10,9 +10,12 @@ from pathlib import Path
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
     IAM_PREFIX,
+    OTHER_CHANGE,
     SYSADMIN_PREFIX,
     EventAdminAuditLog,
     UnknownAdminOperation,
+    audit_labels,
+    audit_types,
     event_class,
     record_of,
     types_of,
@@ -147,6 +150,37 @@ def test_each_history_reads_its_own_types_and_names_the_actor(events):
     assert (key.operation, key.resource_id, key.actor) == ("create_key", "sa/k1", "u1")
     assert asyncio.run(iam.history(types=(f"{ABI}iam/PolicyChange",))) == []
     assert len(asyncio.run(iam.history(types=(f"{ABI}iam/ServiceAccountChange",)))) == 1
+
+
+def test_the_audit_reads_both_families_and_the_other_changes(events):
+    system = EventAdminAuditLog(lambda: events)
+    iam = EventAdminAuditLog(lambda: events, prefix=IAM_PREFIX)
+    asyncio.run(
+        system.record(AuditRecord(AdminAction("u1", "secret", "reveal", "KEY"), "succeeded"))
+    )
+    asyncio.run(
+        iam.record(AuditRecord(AdminAction("u1", "iam", "create_key", "sa/k1"), "succeeded"))
+    )
+
+    both = asyncio.run(iam.history(types=audit_types()))
+    assert sorted(e.type.rsplit("/", 1)[-1] for e in both) == [
+        "ResourceReveal",
+        "ServiceAccountChange",
+    ]
+    (reveal,) = asyncio.run(iam.history(types=(f"{ABI}sysadmin/ResourceReveal",)))
+    assert (reveal.service, reveal.resource_id) == ("secret", "KEY")
+    # A type that is not an administration change reads nothing.
+    assert asyncio.run(iam.history(types=(f"{ABI}ActionPerformed",))) == []
+
+
+def test_the_audit_types_are_both_families_then_the_other_changes():
+    types = audit_types()
+    assert types == (*types_of(IAM_PREFIX), *types_of(SYSADMIN_PREFIX), OTHER_CHANGE)
+    assert OTHER_CHANGE == f"{ABI}AdminChange"
+    labels = audit_labels()
+    assert set(labels) == set(types)
+    assert labels[OTHER_CHANGE] == "Other change"
+    assert labels[f"{ABI}sysadmin/JobChange"] == "JobChange"
 
 
 # --- the type of each operation ----------------------------------------------------------

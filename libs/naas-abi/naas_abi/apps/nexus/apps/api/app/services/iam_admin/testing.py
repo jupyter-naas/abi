@@ -6,6 +6,8 @@ from collections.abc import Sequence
 
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
     IAM_PREFIX,
+    OTHER_CHANGE,
+    SYSADMIN_PREFIX,
     UnknownAdminOperation,
     event_class,
 )
@@ -17,12 +19,15 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
 )
 
 
-def iam_type_of(action: AdminAction) -> str:
-    """The event type that records an IAM change, "" for an operation none names."""
-    try:
-        return str(event_class(IAM_PREFIX, action.service, action.operation)._class_uri)
-    except UnknownAdminOperation:
-        return ""
+def type_of(action: AdminAction) -> str:
+    """The event type that records a change: an IAM change, else a System app's, else
+    an other change (``OTHER_CHANGE``)."""
+    for prefix in (IAM_PREFIX, SYSADMIN_PREFIX):
+        try:
+            return str(event_class(prefix, action.service, action.operation)._class_uri)
+        except UnknownAdminOperation:
+            continue
+    return OTHER_CHANGE
 
 
 class MemoryAudit:
@@ -59,12 +64,12 @@ class MemoryAudit:
                 phase=r.phase,
                 error=r.error,
                 detail=r.action.detail,
-                type=iam_type_of(r.action),
+                type=type_of(r.action),
             )
             for r in reversed(self.records)
             if (service is None or r.action.service == service)
             and (resource_id is None or r.action.resource_id == resource_id)
-            and (types is None or iam_type_of(r.action) in types)
+            and (types is None or type_of(r.action) in types)
         ]
         return entries[:limit]
 

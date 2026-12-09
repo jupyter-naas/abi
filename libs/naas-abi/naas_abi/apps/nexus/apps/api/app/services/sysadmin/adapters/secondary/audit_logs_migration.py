@@ -13,9 +13,9 @@ written before, once, as the same event types:
 - its id is the row's (``abi:audit_logs/<row id>``) and the row id is kept
   (``audit_log_id``): a copy interrupted half way is finished at the next start without
   copying a row twice;
-- an operation no type names any more (an earlier release's) is filed under the IAM
-  change type its name says (``_older``), else ``abi:iam/PolicyChange``, and counted
-  in the report;
+- an operation no type names any more (an earlier release's) is not guessed: the row
+  is an ``abi:AdminChange`` itself ("Other change", ``OTHER_CHANGE``), its operation
+  (``iam.put_set``...) kept as data, and counted in the report (``other``);
 - once every row is copied, ``audit_events_v1`` is recorded in ``iam_migrations`` with
   its report, and the copy never runs again.
 
@@ -37,11 +37,10 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event
     APPENDER,
     IAM_PREFIX,
     SYSADMIN_PREFIX,
-    ChangeClass,
     UnknownAdminOperation,
+    audit_types,
     change_event,
     event_class,
-    types_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     AdminAction,
@@ -50,14 +49,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.ontologies.modules.IAMChangeEventOntology import (
-    GroupChange,
-    GroupMembershipChange,
-    ManifestApproval,
-    PolicyAttachmentChange,
-    PolicyChange,
-    PrincipalChange,
-    ServiceAccountChange,
-    ViewAsSession,
+    AdminChange,
 )
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -87,36 +79,19 @@ MARKER_TABLE = text(
 )
 RECORDED = text("SELECT 1 FROM iam_migrations WHERE name = :n")
 RECORD = text("INSERT INTO iam_migrations (name, applied_at, report) VALUES (:n, :at, :r)")
-# An earlier release's IAM operation, by the words of its name.
-_OLDER: tuple[tuple[tuple[str, ...], ChangeClass], ...] = (
-    (("attach", "detach", "grant"), PolicyAttachmentChange),
-    (("member", "idp"), GroupMembershipChange),
-    (("group", "capability"), GroupChange),
-    (("key", "service_account"), ServiceAccountChange),
-    (("principal",), PrincipalChange),
-    (("manifest",), ManifestApproval),
-    (("view_as",), ViewAsSession),
-)
 
 
 @dataclass
 class Report:
     copied: int = 0
     already: int = 0
-    # Operations no type names any more, by the type they were filed under.
-    older: Counter[str] = field(default_factory=Counter)
+    # Operations no type names any more (``iam.put_set``...), copied as other changes.
+    other: Counter[str] = field(default_factory=Counter)
 
     def to_json(self) -> str:
         return json.dumps(
-            {"copied": self.copied, "already": self.already, "older": dict(self.older)}
+            {"copied": self.copied, "already": self.already, "other": dict(self.other)}
         )
-
-
-def _older(operation: str) -> ChangeClass:
-    for words, kind in _OLDER:
-        if any(word in operation for word in words):
-            return kind
-    return PolicyChange
 
 
 def _at(value: Any) -> datetime:
@@ -164,9 +139,9 @@ def legacy_event(row: Any, report: Report | None = None) -> Any:
     try:
         kind = event_class(prefix, service, operation)
     except UnknownAdminOperation:
-        kind = _older(operation)
+        kind = AdminChange  # OTHER_CHANGE: not guessed, the operation is kept as data
         if report is not None:
-            report.older[f"{operation} -> {kind._name}"] += 1
+            report.other[f"{prefix}{operation}"] += 1
     event = change_event(
         record,
         prefix,
@@ -184,7 +159,7 @@ def legacy_event(row: Any, report: Report | None = None) -> Any:
 
 def _copied_ids(events: Any) -> set[str]:
     """The ids of the rows already copied (a copy interrupted half way)."""
-    types = [*types_of(IAM_PREFIX), *types_of(SYSADMIN_PREFIX)]
+    types = list(audit_types())
     rows = events.query_stored(filter={"$type": types, "audit_log_id": {"exists": True}})
     return {row.id for row in rows}
 

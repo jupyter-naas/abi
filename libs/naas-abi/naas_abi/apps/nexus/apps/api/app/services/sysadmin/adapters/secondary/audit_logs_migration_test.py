@@ -13,7 +13,9 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary impor
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
     IAM_PREFIX,
+    OTHER_CHANGE,
     EventAdminAuditLog,
+    audit_types,
 )
 from naas_abi_core.services.event.adapters.secondary.EventSQLiteAdapter import (
     EventSQLiteAdapter,
@@ -134,7 +136,7 @@ def test_every_administration_row_becomes_its_kind_of_change(engine, events):
     report = asyncio.run(migration.migrate(lambda: engine, events))
 
     assert report is not None and (report.copied, report.already) == (5, 0)
-    assert dict(report.older) == {"put_set -> PolicyChange": 1}
+    assert dict(report.other) == {"iam.put_set": 1}
     stored = _stored(events)
     assert set(stored) == {
         f"{migration.EVENT_NAMESPACE}{row_id}"
@@ -160,6 +162,24 @@ def test_every_administration_row_becomes_its_kind_of_change(engine, events):
         "grp-1",
     )
     assert joined["detail"] == "member u3 at abi:nexus:organization/acme"
+
+
+def test_an_operation_no_type_names_is_an_other_change_not_a_guess(engine, events):
+    asyncio.run(migration.migrate(lambda: engine, events))
+
+    kind, at, other = _stored(events)[f"{migration.EVENT_NAMESPACE}audit-o1"]
+    assert kind == f"{ABI}AdminChange" == OTHER_CHANGE
+    assert at.startswith("2026-10-04T12:00:00")
+    assert (other["operation"], other["phase"], other["resource_id"]) == (
+        "put_set",
+        "succeeded",
+        "set-1",
+    )
+    assert (other["target_service"], other["actor_id"], other["audit_log_id"]) == (
+        "iam",
+        "u1",
+        "audit-o1",
+    )
 
 
 def test_the_copy_runs_once_and_is_recorded(engine, events):
@@ -214,6 +234,18 @@ def test_the_history_reads_the_copied_rows_with_the_new_ones(engine, events):
         ("attach_policy", "requested"),
     ]
     assert entries[-1].actor == "Ada" and entries[-1].detail == "at abi:acme:-"
+    assert entries[0].type == OTHER_CHANGE
     system = EventAdminAuditLog(lambda: events)
     (job,) = asyncio.run(system.history(service="jobs"))
     assert (job.actor, job.at) == ("ABI API key", "2026-10-02T10:00:00+00:00")
+    # What Access › Audit reads: both families and the other changes, any service.
+    audit = asyncio.run(iam.history(types=audit_types()))
+    assert [e.type.rsplit("/", 1)[-1] for e in audit] == [
+        "AdminChange",
+        "GroupMembershipChange",
+        "JobChange",
+        "PolicyAttachmentChange",
+        "PolicyAttachmentChange",
+    ]
+    (other,) = asyncio.run(iam.history(types=[OTHER_CHANGE]))
+    assert other.operation == "put_set"

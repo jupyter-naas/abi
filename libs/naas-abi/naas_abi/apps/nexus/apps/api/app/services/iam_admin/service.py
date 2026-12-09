@@ -187,11 +187,12 @@ class IamAdminService:
         org_access_of: OrgAccessOf | None = None,
         account_names: AccountNames | None = None,
         follow_group: GroupFollower | None = None,
-        audit_types: tuple[str, ...] = (),
+        audit_types: Mapping[str, str] | None = None,
     ) -> None:
         self._gateway = gateway
-        # The event types the audit records IAM's changes as (Access › Audit's filter).
-        self._audit_types = audit_types
+        # The event types Access › Audit lists, by IRI: their names (#1866). The IAM
+        # changes, the System app's and the other changes, as audit_logs held them all.
+        self._audit_types = dict(audit_types or {})
         self._org_access_of = org_access_of
         self._audit = audit
         self._clock = clock
@@ -1275,16 +1276,16 @@ class IamAdminService:
         limit: int = 100,
         event_type: str | None = None,
     ) -> dict[str, Any]:
-        """Every IAM change made through these pages, newest first (requested, then
-        succeeded or failed), as the event log records them (#1866), optionally of one
-        event type (``types`` lists them)."""
+        """Every administration change, newest first (requested, then succeeded or
+        failed), as the event log records them (#1866): IAM's and the System app's, and
+        the other changes copied from an earlier release, optionally of one event type
+        (``types`` lists them with their names)."""
         if event_type is not None and event_type not in self._audit_types:
-            raise ValueError(f"{event_type!r} is not a type of IAM change")
+            raise ValueError(f"{event_type!r} is not a type of administration change")
         entries = await self._audit.history(
-            service=SERVICE,
             resource_id=resource_id,
             limit=min(max(limit, 1), AUDIT_LIMIT),
-            types=None if event_type is None else (event_type,),
+            types=(tuple(self._audit_types) or None) if event_type is None else (event_type,),
         )
         return {
             "items": [
@@ -1292,6 +1293,7 @@ class IamAdminService:
                     "at": e.at,
                     "actor_id": e.actor_id,
                     "actor": e.actor,
+                    "service": e.service,
                     "operation": e.operation,
                     "resource_id": e.resource_id,
                     "detail": e.detail,
@@ -1302,10 +1304,7 @@ class IamAdminService:
                 for e in entries
                 if operation is None or e.operation == operation
             ],
-            "types": [
-                {"uri": uri, "label": uri.rstrip("/").rsplit("/", 1)[-1]}
-                for uri in self._audit_types
-            ],
+            "types": [{"uri": uri, "label": label} for uri, label in self._audit_types.items()],
         }
 
 

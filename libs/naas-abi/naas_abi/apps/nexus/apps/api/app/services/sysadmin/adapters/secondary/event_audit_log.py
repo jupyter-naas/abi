@@ -14,8 +14,14 @@ recorded ``requested`` before it runs, and when the event log cannot record it
 did. The records are appended as Nexus's ``api`` account (whoever asked may not hold
 ``event:Append``), named after the administrator who asked (``actor_id``).
 
-``history`` reads the records of its prefix's types back, newest first, the
-administrators named from Nexus's users (``names``). The ``audit_logs`` table is read
+A record the one-time copy could not type (an earlier release's operation no type
+names any more) is an ``abi:AdminChange`` itself, its operation kept as data
+(``OTHER_CHANGE``, "Other change").
+
+``history`` reads the records of its prefix's types (and the other changes) back,
+newest first, or of the ``types`` asked among every administration change type
+(``audit_types``: what Access › Audit shows), the administrators named from Nexus's
+users (``names``). The ``audit_logs`` table is read
 only by the one-time copy (``audit_logs_migration``) and is dropped in a later release.
 """
 
@@ -140,6 +146,10 @@ SYSADMIN_TYPES: tuple[ChangeClass, ...] = (
     JobChange,
     AgentRunChange,
 )
+# The type of a copied record whose operation no type names (an earlier release's):
+# the generic parent, its operation kept as data.
+OTHER_CHANGE = str(AdminChange._class_uri)
+OTHER_CHANGE_LABEL = "Other change"
 
 
 class UnknownAdminOperation(ValueError):
@@ -175,6 +185,21 @@ def types_of(prefix: str) -> tuple[str, ...]:
     """The type IRIs of a history: the IAM changes, or the System app's."""
     kinds = IAM_TYPES if prefix == IAM_PREFIX else SYSADMIN_TYPES
     return tuple(str(kind._class_uri) for kind in kinds)
+
+
+def audit_types() -> tuple[str, ...]:
+    """Every administration change type, as Access › Audit lists them: the IAM
+    changes, the System app's, then the other changes (``OTHER_CHANGE``)."""
+    return (*types_of(IAM_PREFIX), *types_of(SYSADMIN_PREFIX), OTHER_CHANGE)
+
+
+def audit_labels() -> dict[str, str]:
+    """The name Access › Audit gives each type: its own, "Other change" for the
+    records of an operation no type names."""
+    return {
+        **{uri: uri.rstrip("/").rsplit("/", 1)[-1] for uri in audit_types()},
+        OTHER_CHANGE: OTHER_CHANGE_LABEL,
+    }
 
 
 def change_event(
@@ -284,8 +309,11 @@ class EventAdminAuditLog:
         limit: int = 50,
         types: Sequence[str] | None = None,
     ) -> list[AuditEntry]:
-        mine = types_of(self._prefix)
-        wanted = [t for t in mine if types is None or t in types]
+        if types is None:
+            wanted = [*types_of(self._prefix), OTHER_CHANGE]
+        else:
+            known = set(audit_types())
+            wanted = [t for t in dict.fromkeys(types) if t in known]
         if not wanted:
             return []
         query: dict[str, Any] = {"$type": wanted}

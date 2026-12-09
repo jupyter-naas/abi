@@ -10,8 +10,8 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engi
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.service import IamAdminService
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    audit_labels,
     default_audit_log,
-    types_of,
 )
 
 # IAM's changes are recorded in the event log as its IAM change types (#1866); this
@@ -61,7 +61,7 @@ def _default() -> IamAdminService:
         org_access_of=_org_access_of,
         account_names=SqlAccountNames(lambda: database.AsyncSessionLocal()).names_of,
         follow_group=follow_group,
-        audit_types=types_of(AUDIT_PREFIX),
+        audit_types=audit_labels(),
     )
 
 
