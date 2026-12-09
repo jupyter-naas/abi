@@ -47,6 +47,7 @@ from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService
 from naas_abi_core.services.iam.names import NONE, PLATFORM, encode_id, encode_segment
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
+from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import Repo
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -158,27 +159,60 @@ def is_pull_ref(ref: str | None) -> bool:
     return bool(ref) and bool(_PULL_REF.match(ref or ""))
 
 
-def _branch_name(ref: str) -> str:
-    """The branch a ref names, as git resolves a short or a full name:
-    ``refs/heads/x``, ``heads/x``, ``refs/remotes/<remote>/x`` and
-    ``remotes/<remote>/x`` are ``x``."""
+# The ref namespaces git and Forgejo keep besides branches and tags. A short
+# name resolves into them too (``pull/3/head`` is ``refs/pull/3/head``).
+_REF_NAMESPACES = frozenset(
+    {
+        "pull",
+        "notes",
+        "stash",
+        "for",
+        "for-review",
+        "keep-around",
+        "replace",
+        "original",
+        "bisect",
+        "prefetch",
+        "merge-requests",
+        "changes",
+        "agit",
+    }
+)
+
+
+def _branch_name(ref: str) -> str | None:
+    """The branch or tag a ref names, as git resolves a short or a full name
+    (``refs/heads/x``, ``heads/x``, ``refs/tags/x``, ``refs/remotes/<r>/x`` and
+    ``remotes/<r>/x`` are ``x``); None for a ref of another namespace (a pull
+    request's ``refs/pull/<n>/head``, ``pull/<n>``, notes, ...)."""
+    full = ref.startswith("refs/")
     name = ref.removeprefix("refs/")
     first, _, rest = name.partition("/")
     if first in ("heads", "tags") and rest:
         return rest
     if first == "remotes" and "/" in rest:
         return rest.split("/", 1)[1]
+    if full or first in _REF_NAMESPACES:
+        return None
     return ref
 
 
 def foreign_office_branch(repo_id: str, ref: str | None, workspace_id: str) -> bool:
-    """Whether ``ref`` is an office branch of the shared repository that is not
-    ``workspace_id``'s (another workspace's, or one of before workspaces, with
-    no workspace in its name), by its short or its full name: the code section
-    never serves it."""
+    """Whether ``ref`` may not be served in ``workspace_id`` from the shared
+    repository: an office branch of another workspace (or one of before
+    workspaces, with no workspace in its name), by its short or its full name,
+    or any ref that is not a branch, a tag or a commit id (a pull request's
+    ``refs/pull/<n>/head`` holds the commits of the branch it came from, and
+    its number is easy to guess). An allow-list: the code section serves
+    nothing else of the shared repository."""
     if not ref or not is_shared_repo(repo_id):
         return False
-    for name in {ref, _branch_name(ref)}:
+    if commit_ok(ref):
+        return False
+    branch = _branch_name(ref)
+    if branch is None:
+        return True
+    for name in {ref, branch}:
         parts = name.split("/")
         if parts[0] in OFFICE_BRANCH_PREFIXES and (
             len(parts) < 3 or parts[1] != workspace_segment(workspace_id)

@@ -122,9 +122,15 @@ Decision:
   branches are `<prefix>/<workspace segment>/<slug>`. The code and code-review routes
   answer 404 for one of another workspace (or one with no workspace in its name), by
   its short or its full name (`refs/heads/…`, `heads/…`, `refs/remotes/<r>/…`), for a
-  proposal from or into one, and list none (branches, proposals, workflow runs). A
-  pull request's workflow run names its pull ref, not its branch: on the shared
-  repository, such runs are not listed.
+  proposal from or into one, and list none (branches, proposals, workflow runs). On
+  the shared repository a ref is an allow-list (`repo_access.foreign_office_branch`):
+  a branch, a tag or a commit id. Any other ref is refused, wherever a route takes one
+  (a file, a listing, commits, a new branch's source, provisioning, the sandbox, code
+  review): a pull request's `refs/pull/<n>/head` (also `pull/<n>`, `refs/pull/<n>/merge`)
+  holds the commits of the branch it came from, is kept after the merge, and its
+  number is easy to guess; so are the other namespaces (`notes`, `for`,
+  `keep-around`, ...). A pull request's workflow run names its pull ref, not its
+  branch: on the shared repository, such runs are not listed.
 
 Consequences:
 
@@ -132,15 +138,18 @@ Consequences:
   first mint of its user or the next sweep (it has no end in its name). Its next start
   moves `origin` to the URL with no credential and registers the helper.
 - A commit id reaches any commit of the shared repository through the code routes'
-  `ref`: the guard names branches, not commits. Finding another workspace's commit
-  ids needs a way in that the guard closes.
+  `ref`: the guard names branches and refs, not commits. A full commit id is not
+  guessed; the routes that would show another workspace's (its branches, proposals,
+  workflow runs, pull refs) answer none of them. A branch named under a ref
+  namespace (`notes/…`, `pull/…`) is refused on the shared repository.
 - A person's laptop token lives a working day (`git_token_ttl_seconds`).
 - Known limit: `/git-credential` sends no `password_expiry_utc`. git's cache keeps a
   token an hour; with `git_token_ttl_seconds` under an hour, it may hold a token the
   forge already deleted, until a 401 erases it and git asks again.
 - Known limit (B9, the forge side): Forgejo cannot limit reads by branch, so a person
-  who is a collaborator of the shared repository (a Code environment opened on it)
-  reads every workspace's office branches through git. One repository for each
+  who is a collaborator of the shared repository (a Code environment opened on it, or
+  `/git-token` for it) reads, and writes, every workspace's office branches through
+  git. One repository for each
   workspace is the fix; the office services are being reworked, which takes it.
 - Tests: `adapters/primary/coding_environment__primary_adapter__FastAPI_test.py`,
   `../code_review/adapters/primary/code_review__primary_adapter__FastAPI_test.py`,
