@@ -25,14 +25,16 @@ abi:IAMChangeEventOntology a owl:Ontology ;
   abi:pythonResource   "ontologies/modules/IAMChangeEventOntology.py" ;
   dc11:date "2026-12-09"^^xsd:date .
 
-# AdminChange: what every administration change record carries. Not recorded
-# itself: each record is of one of its subclasses (here, and the sysadmin and
-# account changes of Nexus).
+# AdminChange: what every administration change record carries. A change is
+# recorded as one of its subclasses (here, and the sysadmin and account changes
+# of Nexus); a record copied from an earlier release whose operation no subclass
+# names is an AdminChange itself ("Other change"), its operation kept as data. It
+# realizes no action of its own.
 abi:AdminChange a owl:Class ;
     rdfs:label "AdminChange"@en ;
     rdfs:subClassOf abi:LogProcess ;
     skos:definition "A change made by an administrator, recorded in phases: requested before it runs (no record, no change), then succeeded or failed."@en ;
-    skos:scopeNote "Abstract: every record is typed with one of its subclasses."@en .
+    skos:scopeNote "A new change is typed with one of its subclasses; only a record copied from an earlier release whose operation no subclass names is typed AdminChange itself, its operation kept as data."@en .
 
 # PolicyChange: a policy created, edited or deleted, the access sections of a
 # workspace's or organization's access policy included (features, offers,

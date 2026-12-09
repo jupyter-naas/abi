@@ -58,9 +58,10 @@ UNLINKED = {
 # ActionPerformed is typed with its action class, an ActionDenied names the
 # action it refused (``abi:actionClass``). Neither realizes one action type.
 ACTION_RECORDS = {f"{ABI}ActionPerformed", f"{ABI}ActionDenied"}
-# What every administration change record carries (#1866): never recorded itself,
-# each record is of one of its subclasses, which realize the actions.
-ABSTRACT = {f"{ABI}AdminChange"}
+# What every administration change record carries (#1866): its subclasses realize
+# the actions; it is recorded itself only for an earlier release's operation no
+# subclass names (the audit_logs copy), which realizes no action.
+GENERIC = {f"{ABI}AdminChange"}
 
 
 @pytest.fixture(scope="module")
@@ -249,7 +250,7 @@ def test_every_spec_event_is_a_log_process(graph: Graph):
 def test_every_log_process_realizes_an_action_but_the_known_gaps(graph: Graph):
     linked = {str(s) for s in graph.subjects(URIRef(REALIZES_ACTION), None)}
     log_processes = _log_processes(graph)
-    assert log_processes - linked == UNLINKED | ACTION_RECORDS | ABSTRACT
+    assert log_processes - linked == UNLINKED | ACTION_RECORDS | GENERIC
     assert len(log_processes) == 59
     assert len(linked) == 52
 
