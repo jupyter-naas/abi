@@ -48,7 +48,14 @@ ACTIONS = (
         creates=True,
         events=identity("CreateOrganization"),
     ),
-    action("UpdateOrganization", "admin", "organization", events=identity("UpdateOrganization")),
+    # Also sets the group of several of its workspaces at once (``workspaces/bulk-update``):
+    # each workspace changed is an UpdateWorkspace (#1956).
+    action(
+        "UpdateOrganization",
+        "admin",
+        "organization",
+        events=identity("UpdateOrganization", "UpdateWorkspace"),
+    ),
     # Deprecated (#1585): no route asks for it; it stays the action IAM's
     # ``delete_container`` checks (Nexus calls it as ``api``).
     action(
@@ -73,7 +80,13 @@ ACTIONS = (
         "admin",
         "organization",
         description="Delete a workspace of the organization (its admins).",
-        events=identity("DeleteWorkspace", "RemoveUserFromWorkspace"),
+        # Its agents and apps are deleted with it, each logged (#1956).
+        events=identity(
+            "ConfigureWorkspaceAgent",
+            "ConfigureWorkspaceApp",
+            "DeleteWorkspace",
+            "RemoveUserFromWorkspace",
+        ),
     ),
     # The org's full workspace catalog, every workspace and its memberships.
     action("ListOrganizationCatalog", "admin", "organization"),

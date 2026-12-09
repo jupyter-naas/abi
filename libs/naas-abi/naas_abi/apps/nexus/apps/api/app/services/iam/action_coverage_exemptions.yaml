@@ -138,7 +138,6 @@ events:
   abi:bus/BusMessagePublished: "the bus has no IAM catalog: an internal transport, not enforced"
   abi:nexus/analytics/AnalyticsEventRecorded: "frontend usage telemetry: any signed-in user's tracker sends it, no IAM action authorizes it"
   nexus:AddUserToWorkspace: "never published since the memberships moved to IAM (#1583): no code writes a workspace membership row; iam/GroupMembershipChange records the joins and leaves"
-  nexus:ChangeOrganizationMemberRole: "never published since the memberships moved to IAM (#1583): an organization profile row keeps a placeholder role no code changes; iam/GroupMembershipChange records the joins and leaves"
+  nexus:ChangeOrganizationMemberRole: "never published since the memberships moved to IAM (#1583): an organization profile row keeps the role its person held when it was made, no code changes it; iam/GroupMembershipChange records the joins and leaves"
   nexus:ChangeWorkspaceMemberRole: "never published since the memberships moved to IAM (#1583): no code writes a workspace membership row; iam/GroupMembershipChange records the joins and leaves"
   nexus:ConfigureOrganizationRoleFeatures: "never published: no row of Nexus holds the role features any more (IAM policies, recorded as iam/PolicyChange)"
-  nexus:ConfigureWorkspaceApp: "published only by the boot configuration seed (no request, no action): the app actions are deprecated, no route writes a workspace's apps"

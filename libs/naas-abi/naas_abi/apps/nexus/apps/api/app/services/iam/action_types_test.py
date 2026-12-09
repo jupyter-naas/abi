@@ -189,7 +189,12 @@ def test_the_identity_events_realize_their_actions(graph: Graph):
 
     assert actions_of("CreateOrganization") == {"nexus:CreateOrganization"}
     assert actions_of("DeleteOrganization") == {"nexus:DeletePlatformOrganization"}
-    assert actions_of("UpdateWorkspace") == {"nexus:UpdateWorkspace", "nexus:UpdateWorkspaceTheme"}
+    # An organization's admins set the group of several of its workspaces (#1956).
+    assert actions_of("UpdateWorkspace") == {
+        "nexus:UpdateOrganization",
+        "nexus:UpdateWorkspace",
+        "nexus:UpdateWorkspaceTheme",
+    }
     assert actions_of("DeleteWorkspace") == {
         "nexus:DeleteWorkspace",
         "nexus:DeleteOrganizationWorkspace",
@@ -199,7 +204,17 @@ def test_the_identity_events_realize_their_actions(graph: Graph):
         "nexus:UpdateAgent",
         "nexus:DeleteAgent",
         "nexus:CreateWorkspace",
+        "nexus:DeleteWorkspace",
+        "nexus:DeleteOrganizationWorkspace",
     }
+    # A workspace's agents and apps are deleted with it, each logged (#1956).
+    for action in ("DeleteWorkspace", "DeleteOrganizationWorkspace"):
+        assert events_of(action) == {
+            f"{nexus}DeleteWorkspace",
+            f"{nexus}RemoveUserFromWorkspace",
+            f"{nexus}ConfigureWorkspaceAgent",
+            f"{nexus}ConfigureWorkspaceApp",
+        }
     assert events_of("CreateWorkspace") == {
         f"{nexus}CreateWorkspace",
         f"{nexus}ConfigureWorkspaceAgent",

@@ -15,11 +15,10 @@
 # abi:LogProcess, and names the nexus actions whose runs it records
 # (abi:realizesAction; the actions name it back in ActionSpec.events).
 #
-# Five are linked to no action (the coverage gate's registry says why): since the
+# Four are linked to no action (the coverage gate's registry says why): since the
 # memberships moved to IAM (#1583), no code writes a workspace membership row or
 # changes an organization membership's role (IAM's own iam/GroupMembershipChange
-# records the joins and leaves), the role features are IAM policies, and a
-# workspace's apps are written only by the boot configuration seed.
+# records the joins and leaves), and the role features are IAM policies.
 # Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
 
 abi:IdentityEventOntology a owl:Ontology ;
@@ -75,9 +74,10 @@ nexus:RemoveUserFromOrganization rdfs:subClassOf abi:LogProcess ;
 nexus:CreateWorkspace rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/CreateWorkspace> .
 
-# UpdateWorkspace: a workspace's settings, logo or background changed.
+# UpdateWorkspace: a workspace's settings, logo or background changed, or its group set by its organization's admins (several at once), or the workspace moved to another organization (organization_id changed; #1956).
 nexus:UpdateWorkspace rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOrganization>,
         <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspace>,
         <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceTheme> .
 
@@ -94,17 +94,24 @@ nexus:RemoveUserFromWorkspace rdfs:subClassOf abi:LogProcess ;
         <http://ontology.naas.ai/abi/action/nexus/DeleteUser>,
         <http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace> .
 
-# ConfigureWorkspaceAgent: a workspace's agent created, changed or deleted, the agents seeded with a new workspace included.
+# ConfigureWorkspaceAgent: a workspace's agent created, changed or deleted, the agents seeded with a new workspace and those deleted with their workspace (#1956) included.
 nexus:ConfigureWorkspaceAgent rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction
         <http://ontology.naas.ai/abi/action/nexus/CreateAgent>,
         <http://ontology.naas.ai/abi/action/nexus/CreateWorkspace>,
         <http://ontology.naas.ai/abi/action/nexus/DeleteAgent>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrganizationWorkspace>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace>,
         <http://ontology.naas.ai/abi/action/nexus/UpdateAgent> .
+
+# ConfigureWorkspaceApp: a workspace's app enabled by the boot configuration seed, or deleted with its workspace (#1956).
+nexus:ConfigureWorkspaceApp rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrganizationWorkspace>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace> .
 
 # Published, linked to no action (action_coverage_exemptions.yaml).
 nexus:AddUserToWorkspace rdfs:subClassOf abi:LogProcess .
 nexus:ChangeOrganizationMemberRole rdfs:subClassOf abi:LogProcess .
 nexus:ChangeWorkspaceMemberRole rdfs:subClassOf abi:LogProcess .
 nexus:ConfigureOrganizationRoleFeatures rdfs:subClassOf abi:LogProcess .
-nexus:ConfigureWorkspaceApp rdfs:subClassOf abi:LogProcess .

@@ -101,6 +101,7 @@ class InvitationRuntime:
                         invitation.organization_id,
                         user.id,
                         name=None,
+                        role=invitation.org_role,
                         **{field: invitation.profile.get(field) for field in PROFILE_FIELDS},
                     )
                     await db.commit()

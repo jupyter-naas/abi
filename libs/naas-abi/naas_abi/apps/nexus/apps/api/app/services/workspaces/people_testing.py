@@ -76,7 +76,7 @@ class _Rows(PeopleStorePort):
     async def activate(self, user_id, *, now):
         return False
 
-    async def write_profile(self, organization_id, user_id, profile):
+    async def write_profile(self, organization_id, user_id, profile, *, role=None):
         return None
 
     async def record_provisioned(self, provider, subject, email, *, now):

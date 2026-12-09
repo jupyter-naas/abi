@@ -448,7 +448,8 @@ comment bodies, tokens or emails.
   Bulk writes left, none behind a linked action: the organization lock (a no-op on each
   organization deletion), the undo of a failed invitation and an account's activation
   (`people`), the sign-in writes (`oidc`), the feature overrides' text SQL, and the
-  database's `ON DELETE CASCADE` of a workspace's agent and app rows.
+  database's `ON DELETE CASCADE` of a workspace's agent and app rows. All moved to the
+  ORM by #1956 (below).
 - **Personal values stay out of the log.** As for a user and an agent, an identity event
   of an organization names its changed contact and address fields (`contact_email`,
   `website`, `address_line1`, `address_line2`, `postal_code`, `city`, `country`) and of a
@@ -490,3 +491,51 @@ comment bodies, tokens or emails.
 - **Today**, with the core half (both halves of #1868): 252 actions checked, 152 covered,
   100 exempt; 110 event types checked, 98 linked, 12 exempt. No reason is tagged S6 any
   more: every exemption left is a lasting one. Gaps: 0.
+
+## Implementation (#1956): every identity write captured, with the right type
+
+The writes S6 left outside the ORM capture (`identity_events/capture.py`), and the events
+it labelled loosely, fixed before the epic goes to main.
+
+- **A read writes nothing.** `GET /workspaces/{id}/background-image/current` answered a
+  wallpaper still in `.home/background-img` by pointing the workspace's row at it again
+  (an `UpdateWorkspace` on a GET). It now answers the same URL from the file and leaves
+  the row as it is; the pointer is set only when an admin commits or removes a wallpaper.
+- **The organization lock is a lock.** `lock_organization` keeps its `SELECT ... FOR
+  UPDATE` (PostgreSQL). Its no-op `UPDATE`, needed on SQLite only (no row locks: a write
+  takes the database), now runs only there and on the connection, not as an ORM
+  statement: no event and no bypass warning on each organization deletion.
+- **A workspace's agents and apps are deleted with it, each logged.** `WorkspaceModel`
+  has `agent_configs` and `app_configs` relationships (`cascade="all, delete-orphan"`), as
+  for its members: deleting a workspace deletes them through the ORM first, and each is a
+  `ConfigureWorkspaceAgent` / `ConfigureWorkspaceApp` deletion beside the
+  `DeleteWorkspace` (the foreign keys' `ON DELETE CASCADE` stays as a safety net).
+  `DeleteWorkspace` and `DeleteOrganizationWorkspace` name both events, and
+  `ConfigureWorkspaceApp` is linked to them: it is no longer exempt.
+- **The people and sign-in writes go through the ORM.** The undo of a failed invitation
+  (`DeleteUser`), an activation (`people` and `oidc`: `UpdateUser`, `status` and
+  `activated_at`), a legacy account linked to its identity and the provider's email and
+  name at sign-in (`UpdateUser`, the email and name named, never logged). The
+  conditional updates ("once", "only if not linked") read their row `FOR UPDATE`: of two
+  sign-ins racing, the second waits, then sees the first one's change. The feature
+  overrides' move clears `workspaces.feature_overrides` through the ORM: one
+  `UpdateWorkspace` per workspace that had some.
+- **The right type.** An organization's admins setting the group of several workspaces
+  (`POST /organizations/{id}/workspaces/bulk-update`, action `UpdateOrganization`)
+  change workspace rows: each is an `UpdateWorkspace` (`workspace_group`, the
+  organization named), and `UpdateOrganization` now names `UpdateWorkspace` among its
+  events. An `UpdateOrganization` would say the organization's own record changed, which
+  it did not. A workspace's move to another organization stays an `UpdateWorkspace`: the
+  row is kept, only `organization_id` changes (from and to in `changes_json`, the new
+  organization in `target_organization_id`); no process type of NexusPlatformOntology
+  names a move, and the move route's two actions (`DeleteWorkspace`, `CreateWorkspace`,
+  as IAM's `move_container` requires) are not what the row did.
+- **The real role.** The profile row an organization keeps for a person (made on the
+  first edit of their profile or avatar, or by an invitation with a profile) keeps the
+  organization role its person holds then, given by its writer: the directory's (IAM's)
+  for an edit, the invitation's `org_role` when it is claimed, the grant's for the people
+  flows (`admin`, else the level asked for in "<O> people"). Its `AddUserToOrganization`
+  names it. Someone with workspace access only holds no organization role: the row keeps
+  the column's default (`member`, the column is `NOT NULL`).
+- **Today**: 252 actions checked, 152 covered, 100 exempt; 110 event types checked, 99
+  linked, 11 exempt. Gaps: 0.

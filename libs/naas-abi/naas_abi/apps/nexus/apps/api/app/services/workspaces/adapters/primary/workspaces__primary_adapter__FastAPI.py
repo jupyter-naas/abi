@@ -1730,8 +1730,9 @@ async def get_current_background_image(
 
     The URL on the workspace row is the pointer. When that pointer is empty
     but a file is still committed under ``.home/background-img`` (a restart
-    used to clear the column), point the workspace at the file again. No
-    wallpaper at all is ``background_image_url: null``, not a 404.
+    used to clear the column), its URL is answered from the file. A read writes
+    nothing (#1956): the row keeps its pointer until an admin commits or removes
+    a wallpaper. No wallpaper at all is ``background_image_url: null``, not a 404.
     """
     record = await service.get_workspace(workspace_id=workspace_id)
     if record is None:
@@ -1741,12 +1742,7 @@ async def get_current_background_image(
     name = WorkspaceBackgroundImage(files_service, workspace_id).current_name()
     if not name:
         return BackgroundImageCurrent(background_image_url=None)
-    url = background_image_url(workspace_id, name)
-    await service.update_workspace(
-        workspace_id=workspace_id,
-        updates=WorkspaceUpdateInput(background_image_url=url),
-    )
-    return BackgroundImageCurrent(background_image_url=url)
+    return BackgroundImageCurrent(background_image_url=background_image_url(workspace_id, name))
 
 
 @router.get("/{workspace_id}/background-image", dependencies=[guard("GetWorkspace")])
