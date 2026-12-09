@@ -2,6 +2,31 @@
 
 <!-- version list -->
 
+## v5.2.0 (2026-12-09)
+
+### Bug Fixes
+
+- **people**: Guard chosen names, drops and renames against other graphs' datasets
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`6954d99`](https://github.com/jupyter-naas/abi/commit/6954d994142a32a9b697659e49566529e063f44c))
+
+- **people**: Keep the registry's rows, re-run a failed switch, lower-case registry
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`2a3db9a`](https://github.com/jupyter-naas/abi/commit/2a3db9ad4bba3742cc8e5e3b7a5e615aa7eedb7f))
+
+### Features
+
+- **people**: Dataset names chosen by the instance, with a description
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e650d75`](https://github.com/jupyter-naas/abi/commit/e650d759a6a568154ca7e8df44d740715fbe5b2e))
+
+### Testing
+
+- **people**: Neutral names in the registry resolver tests
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e31e06a`](https://github.com/jupyter-naas/abi/commit/e31e06a9bf38680ad320969dbc98e350fa5b314f))
+
+
 ## v5.1.1 (2026-12-09)
 
 ### Bug Fixes
