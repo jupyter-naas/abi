@@ -24,11 +24,32 @@
 //   abi.svc.agent_session.v1.update_profile
 //   abi.svc.agent_session.v1.delete_profile
 //   abi.svc.agent_session.v1.direct_mode
+//   abi.svc.agent_session.v1.take_over
+//   abi.svc.agent_session.v1.give_back
+//   abi.svc.agent_session.v1.attach_terminal
 //   abi.svc.agent_session.v1.get_sandbox_policy
 //   abi.svc.agent_session.v1.update_sandbox_policy
 //   abi.svc.agent_session.v1.effective_sandbox_policy
 //   abi.svc.agent_session.v1.answer_access
 //   abi.svc.agent_session.v1.list_access_requests
+//
+// Terminal takeover: the owner runs the agent's own TUI on a PTY in the same
+// sandbox and on the same ACP session (take_over), then gives it back
+// (give_back). attach_terminal opens one browser tab on that PTY: frames as
+// app.v1 WebSocketFrame, held by each side on a stream inbox of its own and
+// pulled by the other (the SDK's app_frames). The caller holds the tab's input
+// at AttachTerminalRequest.frames_inbox; the engine holds the TUI's output at
+// AttachTerminalResponse.frames_inbox. A binary frame is terminal bytes; a text
+// frame is one JSON object:
+//   to the engine: {"type": "resize", "cols": C, "rows": R},
+//                  {"type": "take_keyboard"}, {"type": "give_back"};
+//   to the tab:    {"type": "status", "state": STATE, "writer": true|false,
+//                   "holder": PRINCIPAL} at the attach and when the writer
+//                  moves ("writer": this tab has the keyboard),
+//                  {"type": "ended", "reason": REASON} before the close.
+// Input of a tab that is not the writer is dropped. A message is at most
+// 1 MiB, and input past 1 MiB queued for the TUI is dropped. No terminal byte
+// is ever stored, logged or traced.
 //
 // Follow (stored events after a seq, then live ones): a transfer/v1 stream on
 // abi.svc.agent_session.v1.transfer, operation "follow". Its metadata is a
@@ -106,6 +127,19 @@ message AgentSession {
   // The repository (<owner>/<name>) cloned into its sandbox, and its branch.
   optional string repository = 22;
   optional string branch = 23;
+  // While taken over (state taken_over): who holds the TUI.
+  optional TerminalLease lease = 24;
+}
+
+// The lease of a terminal takeover: tab ids and times, never a terminal byte.
+message TerminalLease {
+  // The principal that took the session over (its owner).
+  string holder = 1;
+  google.protobuf.Timestamp since = 2;
+  // The tab whose input goes to the TUI; none: no tab.
+  optional string writer = 3;
+  // The last time a tab came or left.
+  optional google.protobuf.Timestamp browser_at = 4;
 }
 
 message AgentSessionEvent {
@@ -452,6 +486,8 @@ message ProfileView {
   bool usable = 2;
   // The workspace offers its model.
   bool model_offered = 3;
+  // Its program has a TUI: its session may be taken over.
+  bool terminal = 4;
 }
 
 message ListProfilesRequest {
@@ -529,6 +565,48 @@ message DirectModeRequest {
 message DirectModeResponse {
   abi.common.v1.CallError error = 1;
   bool organisation_allows = 2;
+}
+
+// -- Terminal takeover ------------------------------------------------------------
+
+message TakeOverRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  // Cancel the running turn first; else a running turn refuses (TURN_RUNNING).
+  bool cancel_turn = 3;
+}
+
+message TakeOverResponse {
+  abi.common.v1.CallError error = 1;
+  AgentSession session = 2;
+}
+
+message GiveBackRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message GiveBackResponse {
+  abi.common.v1.CallError error = 1;
+  AgentSession session = 2;
+}
+
+message AttachTerminalRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  // The tab's size: 1 to 1000 each.
+  uint32 cols = 3;
+  uint32 rows = 4;
+  // Where the engine pulls the tab's input: a stream inbox of the caller.
+  string frames_inbox = 5;
+}
+
+message AttachTerminalResponse {
+  abi.common.v1.CallError error = 1;
+  // Where the caller pulls the TUI's output: a stream inbox of the engine.
+  string frames_inbox = 2;
+  // The tab's id.
+  string tab_id = 3;
 }
 
 // -- sandbox policies ------------------------------------------------------------

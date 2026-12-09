@@ -134,7 +134,7 @@ class SequentialIds(Ids):
     def __init__(self) -> None:
         self._counters = {
             kind: itertools.count(1)
-            for kind in ("session", "turn", "request", "machine", "mcp_key")
+            for kind in ("session", "turn", "request", "machine", "mcp_key", "tab")
         }
         self._lock = threading.Lock()
 

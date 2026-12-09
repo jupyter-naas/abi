@@ -59,6 +59,7 @@ DOMAINS = {
         [
             "AgentInfo",
             "RequestRef",
+            "TerminalLease",
             "AgentSession",
             "AgentSessionEvent",
             "ProfileSpec",

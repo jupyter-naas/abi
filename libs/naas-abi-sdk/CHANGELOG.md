@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## Next release: terminal takeover of an agent session
+
+- **agent_session**: `take_over`, `give_back` and `attach_terminal` (a
+  `TerminalTab`: the TUI's output, `TerminalStatus`, `TerminalEnded`, input from
+  the tab that has the keyboard, `resize`, `take_keyboard`, `give_back`). An
+  `AgentSession` has its `lease`; a `ProfileView` says whether its program has a
+  TUI (`terminal`). `take_over` and `give_back` wait 120 s
+  (`TERMINAL_CALL_SECONDS`), more than the client's deadline.
+- **transport**: `Transport.call(..., timeout=)` sets the deadline of one call
+  (a long operation); the transport's own stays the default.
+
 ## Next release: WebSockets for module apps
 
 - **apps**: An app's ASGI application can have WebSocket routes. The app host

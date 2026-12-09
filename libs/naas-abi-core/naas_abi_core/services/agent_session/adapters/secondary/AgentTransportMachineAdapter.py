@@ -59,6 +59,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FileTarget,
     InvalidContentError,
     LaunchSpec,
+    TerminalSize,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
     Machine,
@@ -530,7 +531,12 @@ class AgentTransportMachineAdapter(AgentTransport):
 
     # -- AgentTransport ---------------------------------------------------------------
 
-    async def open(self, spec: LaunchSpec) -> AgentConnection:
+    async def open(
+        self, spec: LaunchSpec, *, terminal: TerminalSize | None = None
+    ) -> AgentConnection:
+        if terminal is not None:
+            # A node runs ACP processes only: no PTY (no takeover on a machine).
+            raise ValueError("The machine transport opens no terminal")
         if not spec.machine_id:
             raise ValueError("A launch spec on a machine names its machine")
         if self._machine is None:
@@ -724,10 +730,12 @@ class AgentTransportRoutingAdapter(AgentTransport):
     ) -> None:
         self.default, self.on_machines = default, machines
 
-    async def open(self, spec: LaunchSpec) -> AgentConnection:
+    async def open(
+        self, spec: LaunchSpec, *, terminal: TerminalSize | None = None
+    ) -> AgentConnection:
         if spec.machine_id:
-            return await self.on_machines.open(spec)
-        return await self.default.open(spec)
+            return await self.on_machines.open(spec, terminal=terminal)
+        return await self.default.open(spec, terminal=terminal)
 
     def _for(self, target: FileTarget) -> AgentTransport:
         return self.on_machines if target.machine_id else self.default

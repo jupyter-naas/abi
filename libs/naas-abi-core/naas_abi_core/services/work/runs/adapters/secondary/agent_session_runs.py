@@ -89,6 +89,9 @@ _STATES: dict[AgentState, SessionState] = {
     AgentState.IDLE: SessionState.IDLE,
     AgentState.RUNNING: SessionState.RUNNING,
     AgentState.WAITING: SessionState.WAITING,
+    # The owner works in the agent's own TUI: busy, not ended. A prompt waits
+    # for the give-back (the agent session refuses it with TAKEN_OVER).
+    AgentState.TAKEN_OVER: SessionState.RUNNING,
     AgentState.STOPPED: SessionState.CLOSED,
     AgentState.CLOSED: SessionState.CLOSED,
     AgentState.FAILED: SessionState.FAILED,

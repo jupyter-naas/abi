@@ -38,6 +38,9 @@ services:
         secrets: {model_key: ANTHROPIC_API_KEY}
     max_live_agents: 8
     idle_stop_seconds: 1800
+    no_browser_seconds: 600    # a taken-over TUI with no browser tab is given back
+    terminal_buffer_bytes: 262144  # the last TUI output kept in memory for a new tab
+    max_terminal_streams: 64   # browser tabs on taken-over TUIs, per engine
     machines: false            # true: sessions may run on enrolled machines
     sandbox_policy:            # the network policy of the sandboxes
       writer: coding_environment  # the coding environment's backend (OpenShell), in_memory or none
@@ -236,6 +239,11 @@ class AgentProgramConfiguration(BaseModel):
     # On an enrolled machine: the node's credentials (``abi-node credential add
     # NAME``) its agent gets, besides the filled secret slots' variables.
     machine_credentials: list[str] = Field(default_factory=list)
+    # The program's own TUI for a takeover: the argument list with
+    # ``{session_id}``, and its first-run settings (environment). None: the
+    # sessions of its profiles cannot be taken over.
+    terminal: list[str] = Field(default_factory=list)
+    terminal_env: dict[str, str] = Field(default_factory=dict)
     name: str = ""
 
     def program(self) -> Program:
@@ -264,6 +272,8 @@ class AgentProgramConfiguration(BaseModel):
             ),
             allowed_env=tuple(self.allowed_env),
             machine_credentials=tuple(self.machine_credentials),
+            terminal=tuple(self.terminal),
+            terminal_env=dict(self.terminal_env),
             name=self.name or self.id,
         )
 
@@ -323,6 +333,25 @@ class AgentProfileConfiguration(BaseModel):
 
 # Example programs (``AGENTS.md``, "Programs"): ABI's agent image puts the real
 # binaries at /usr/local/bin. Set ``image`` to that image, pinned by digest.
+# What the Claude Code TUI asks at its first run, answered in ``~/.claude.json``
+# (merged, so the TUI's own keys stay): onboarding done, a theme, the session
+# folder trusted, and the API key approved (its last 20 characters: in a
+# sandbox, the placeholder's). No secret value.
+CLAUDE_TUI_SEED = (
+    'const fs=require("fs"),p=process.env.HOME+"/.claude.json";'
+    'const j=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};'
+    'j.hasCompletedOnboarding=true;j.theme=j.theme||"dark";'
+    "j.lastOnboardingVersion=j.lastOnboardingVersion||j.firstStartVersion||"
+    '"0.0.0";'
+    "const d=process.cwd();j.projects=j.projects||{};"
+    "j.projects[d]=Object.assign(j.projects[d]||{},"
+    "{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true});"
+    'const k=process.env.ANTHROPIC_API_KEY||"";'
+    "if(k){const r=j.customApiKeyResponses||{approved:[],rejected:[]};"
+    "const s=k.slice(-20);if(!r.approved.includes(s))r.approved.push(s);"
+    "j.customApiKeyResponses=r;}"
+    "fs.writeFileSync(p,JSON.stringify(j,null,2));"
+)
 CLAUDE_CODE: dict[str, Any] = {
     "id": "claude-code",
     "name": "Claude Code",
@@ -346,6 +375,21 @@ CLAUDE_CODE: dict[str, Any] = {
         {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "abi-claude-code"}
     ],
     "allowed_env": ["BASH_DEFAULT_TIMEOUT_MS"],
+    # The TUI of a takeover (checked live with claude-code 2.1.333). Its first
+    # run asks questions that only ``~/.claude.json`` answers: the seed merges
+    # them in first, then the TUI resumes the session ($1, never in the script
+    # text) in mode ``default`` (without the flag it starts in ``auto``).
+    "terminal": [
+        "/bin/sh",
+        "-c",
+        (
+            'node -e "$CLAUDE_TUI_SEED" && exec /usr/local/bin/claude --resume "$1" '
+            "--permission-mode default"
+        ),
+        "claude-tui",
+        "{session_id}",
+    ],
+    "terminal_env": {"CLAUDE_TUI_SEED": CLAUDE_TUI_SEED, "COLORTERM": "truecolor"},
 }
 OPENCODE: dict[str, Any] = {
     "id": "opencode",
@@ -366,6 +410,10 @@ OPENCODE: dict[str, Any] = {
     # OpenCode's ``instructions`` key takes files only: the profile's prompt
     # goes in the first prompt.
     "prompt_method": "first_prompt",
+    # The TUI of a takeover, on the same session: checked live with
+    # opencode-ai 1.19.6 (no first-run question, the configuration above).
+    "terminal": ["/usr/local/bin/opencode", "--session", "{session_id}"],
+    "terminal_env": {"COLORTERM": "truecolor"},
     "models": {"claude-sonnet-5": "anthropic/claude-sonnet-5"},
     # Anthropic only: the key reaches api.anthropic.com alone (``abi-opencode``
     # has three vendors' keys and hosts, so a slot cannot use it).
@@ -555,6 +603,12 @@ class AgentSessionServiceConfiguration(BaseModel):
     text_merge_bytes: int = Field(default=4096, ge=1)
     max_event_bytes: int = Field(default=256 * 1024, ge=4096)
     stream_poll_seconds: float = Field(default=15.0, gt=0)
+    # Terminal takeover: a TUI with no browser tab for this long is given back;
+    # the output kept in memory for a tab that attaches; the terminal streams
+    # (tabs) of one engine.
+    no_browser_seconds: float = Field(default=600.0, gt=0)
+    terminal_buffer_bytes: int = Field(default=256 * 1024, ge=0, le=4 * 1024 * 1024)
+    max_terminal_streams: int = Field(default=64, ge=1)
     # A person's files in a session's sandbox: the size of one (25 MB), and
     # the links of one prompt.
     max_file_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
@@ -713,6 +767,9 @@ class AgentSessionServiceConfiguration(BaseModel):
                 text_merge_bytes=self.text_merge_bytes,
                 max_event_bytes=self.max_event_bytes,
                 mcp_key_seconds=float(self.mcp_key_seconds),
+                no_browser_seconds=self.no_browser_seconds,
+                terminal_buffer_bytes=self.terminal_buffer_bytes,
+                max_terminal_streams=self.max_terminal_streams,
                 max_file_bytes=self.max_file_bytes,
                 max_prompt_files=self.max_prompt_files,
             ),

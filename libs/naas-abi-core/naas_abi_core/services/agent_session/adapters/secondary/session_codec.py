@@ -14,10 +14,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SCHEMA,
     AgentInfo,
     EventKind,
+    ImportMark,
     McpKeyRef,
     Session,
     SessionEvent,
     SessionState,
+    TerminalLease,
 )
 
 
@@ -72,6 +74,32 @@ def session_to_data(session: Session) -> dict[str, Any]:
         else launch_profile_to_data(session.profile),
         # The current MCP key: its id and reference, never its value.
         "mcp_key": _mcp_key_to_data(session.mcp_key),
+        # A terminal takeover: who holds the TUI (tab ids, times; never a
+        # terminal byte), and the history count of the replay import.
+        "lease": _lease_to_data(session.lease),
+        "import_mark": _mark_to_data(session.import_mark),
+    }
+
+
+def _lease_to_data(lease: TerminalLease | None) -> dict[str, Any] | None:
+    if lease is None:
+        return None
+    return {
+        "holder": lease.holder,
+        "since": _utc(lease.since),
+        "writer": lease.writer,
+        "browser_at": None if lease.browser_at is None else _utc(lease.browser_at),
+    }
+
+
+def _mark_to_data(mark: ImportMark | None) -> dict[str, Any] | None:
+    if mark is None:
+        return None
+    return {
+        "count": mark.count,
+        "digest": mark.digest,
+        "reason": mark.reason,
+        "by": mark.by,
     }
 
 
@@ -127,7 +155,33 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         profile=launch_profile_from_data(data.get("profile")),
         # Absent in a session stored before MCP keys: none.
         mcp_key=_mcp_key_from_data(data.get("mcp_key")),
+        # Absent in a session stored before terminal takeover: none.
+        lease=_lease_from_data(data.get("lease")),
+        import_mark=_mark_from_data(data.get("import_mark")),
         version=version,
+    )
+
+
+def _lease_from_data(data: Any) -> TerminalLease | None:
+    if not data:
+        return None
+    browser_at = data.get("browser_at")
+    return TerminalLease(
+        holder=str(data["holder"]),
+        since=_utc(data["since"]),
+        writer=data.get("writer"),
+        browser_at=None if browser_at is None else _utc(browser_at),
+    )
+
+
+def _mark_from_data(data: Any) -> ImportMark | None:
+    if not data:
+        return None
+    return ImportMark(
+        count=int(data["count"]),
+        digest=data.get("digest"),
+        reason=data.get("reason"),
+        by=data.get("by"),
     )
 
 

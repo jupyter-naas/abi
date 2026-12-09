@@ -10,6 +10,11 @@ Settings, by environment variable:
 - ``OPENSHELL_LIVE_IMAGE``: ``<name>@sha256:<digest>``;
 - ``OPENSHELL_LIVE_DOTENV`` and ``OPENSHELL_LIVE_MODEL_KEY``: a dotenv file and
   the name of an Anthropic API key in it (granted to each sandbox);
+- ``OPENSHELL_LIVE_CLAUDE_TOKEN_ENV`` and ``OPENSHELL_LIVE_CLAUDE_TOKEN_PROFILE``
+  (optional): the name of an environment variable that holds a Claude
+  subscription token, and the gateway's provider profile for it (credential
+  ``CLAUDE_CODE_OAUTH_TOKEN``, a bearer token for api.anthropic.com); Claude
+  Code then runs with the token, not the API key;
 - ``AGENT_SANDBOX_LIVE_MODEL``: the model's id (default ``claude-haiku-4-5``);
 - ``AGENT_SANDBOX_LIVE_PREFIX``: the sandboxes' name prefix (default ``live-``);
 - ``AGENT_SANDBOX_LIVE_MCP_PORT``: the port of the test MCP server (default
@@ -22,6 +27,9 @@ What it checks:
   proxy: the server gets the real key, the agent holds only the placeholder;
 - ``env`` in each sandbox shows placeholders only, for the model key and the
   MCP key;
+- each agent is taken over: its TUI on a PTY in the same sandbox, one turn
+  there, a resize, a give-back; the TUI's turn is imported (``source:
+  terminal``) and the agent answers again on the same session;
 - a close deletes each sandbox.
 
 It prints what it checked, never a value.
@@ -179,6 +187,12 @@ def _wait_turn(service: Any, session_id: str, turn_id: str) -> Any:
     deadline = time.monotonic() + TURN_SECONDS
     while time.monotonic() < deadline:
         events = service.store.read_events(session_id, limit=1000)
+        # A request of an earlier turn is answered already.
+        answered |= {
+            e.data.get("request_id")
+            for e in events
+            if e.kind == EventKind.PERMISSION_ANSWER
+        }
         for event in events:
             if (
                 event.kind == EventKind.TURN_END
@@ -232,6 +246,95 @@ async def _env_of(ce: Any, environment_id: str) -> str:
         if item.stream == "stdout":
             out += item.data
     return out.decode(errors="replace")
+
+
+def _quiet(
+    tab: Any, *, quiet: float, limit: float, first: bytes | None = None
+) -> bytes:
+    """The TUI's output until it is quiet for ``quiet`` s (at most ``limit``);
+    with ``first``, not before ``first`` is in it (case ignored)."""
+    seen = bytearray()
+    deadline = time.monotonic() + limit
+    last = time.monotonic()
+    while time.monotonic() < deadline and (
+        time.monotonic() - last < quiet
+        or (first is not None and first.lower() not in seen.lower())
+    ):
+        message = tab.receive(timeout=0.5)
+        if isinstance(message, bytes):
+            seen.extend(message)
+            last = time.monotonic()
+    return bytes(seen)
+
+
+def _take_over_and_give_back(
+    service: Any, session_id: str, as_alice: Any, *, ready: bytes
+) -> None:
+    """The owner takes the agent over in its TUI (a PTY in the same sandbox,
+    on the same ACP session), makes one turn there, resizes it, gives it back;
+    the TUI's turn is imported (``source: terminal``) and the agent goes on."""
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        EventKind,
+        TerminalStatus,
+    )
+
+    started = time.monotonic()
+    with use_call_context(as_alice):
+        taken = service.take_over(session_id)
+    took = time.monotonic() - started
+    assert taken.state.value == "taken_over", _errors(service, session_id)
+    assert taken.import_mark is not None
+    _say(f"take_over: {took:.1f} s; import mark: {taken.import_mark.count} updates")
+    with use_call_context(as_alice):
+        tab = service.attach_terminal(session_id, cols=100, rows=30)
+    try:
+        status = tab.receive(timeout=10)
+        assert isinstance(status, TerminalStatus) and status.writer
+        # The TUI is ready when it shows the history (``ready``: a word of it).
+        drawn = _quiet(tab, quiet=3, limit=120, first=ready)
+        assert ready.lower() in drawn.lower(), "the TUI did not show the history"
+        # The words of the answer are not in the prompt as one word.
+        tab.send(b"Reply with TUI and PONG as one word, nothing else")
+        time.sleep(0.5)
+        tab.send(b"\r")
+        _quiet(tab, quiet=10, limit=TURN_SECONDS)
+        tab.resize(132, 43)
+        redrawn = _quiet(tab, quiet=3, limit=30)
+        _say(f"TUI: {len(drawn)} bytes drawn; {len(redrawn)} bytes after a resize")
+        assert redrawn, "the TUI did not draw again after a resize"
+        started = time.monotonic()
+        with use_call_context(as_alice):
+            back = service.give_back(session_id)
+        gave = time.monotonic() - started
+    finally:
+        tab.close()
+    assert back.lease is None, back
+    deadline = time.monotonic() + TURN_SECONDS
+    while service.store.get_session(session_id).state.value != "idle":
+        assert time.monotonic() < deadline, _errors(service, session_id)
+        time.sleep(1)
+    events = service.store.read_events(session_id, limit=1000)
+    give_back = [e for e in events if e.kind == EventKind.GIVE_BACK][-1]
+    imported = [e for e in events if e.data.get("source") == "terminal"]
+    said = "".join(
+        e.data.get("text", "")
+        for e in imported
+        if e.kind == EventKind.TEXT and e.data.get("role") == "agent"
+    )
+    _say(
+        f"give_back: {gave:.1f} s, then {back.state.value}; {give_back.data}; "
+        f"imported kinds {[e.kind.value for e in imported]}; said {said[-40:]!r}"
+    )
+    assert give_back.data["import"] == "done"
+    assert give_back.data["count"] == len(imported) >= 2
+    assert "TUIPONG" in said.upper().replace(" ", "")
+    # The agent goes on, on the same ACP session.
+    with use_call_context(as_alice):
+        turn = service.prompt(session_id, "Reply with the single word: again")
+    _wait_turn(service, session_id, turn)
+    assert "again" in _text(service, session_id).lower()
+    _say("after the give-back the agent answered on the same session")
 
 
 def test_live_claude_code_and_opencode_in_sandboxes() -> None:
@@ -303,6 +406,16 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
     # never shows the value.
     found = bool(model_value)
     assert found, f"{model_key} is not in the dotenv file"
+    # A Claude subscription token, from an environment variable: held in
+    # memory only, under that variable's name.
+    token_env = env.get("OPENSHELL_LIVE_CLAUDE_TOKEN_ENV", "")
+    token_value = env.get(token_env, "") if token_env else ""
+    if token_env:
+        found = bool(token_value)
+        assert found, f"{token_env} is not set"
+        tls.values[token_env] = token_value
+    claude_credential = "CLAUDE_CODE_OAUTH_TOKEN" if token_env else "ANTHROPIC_API_KEY"
+    credential_env = {"claude-code": claude_credential, "opencode": "ANTHROPIC_API_KEY"}
     secret = wire(Secret([tls, dotenv]), iam)
     adapter = OpenShellAdapter(
         gateway=env["OPENSHELL_LIVE_GATEWAY"],
@@ -319,9 +432,18 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
             **{**example, "image": image, "models": {"live-model": own_model}}
         ).program()
 
+    claude = dict(CLAUDE_CODE)
+    if token_env:
+        claude["secrets"] = [
+            {
+                "name": "model_key",
+                "env": "CLAUDE_CODE_OAUTH_TOKEN",
+                "provider": env["OPENSHELL_LIVE_CLAUDE_TOKEN_PROFILE"],
+            }
+        ]
     catalog = ProfileCatalog(
         programs=[
-            program(CLAUDE_CODE, model),
+            program(claude, model),
             program(OPENCODE, f"anthropic/{model}"),
         ],
         builtins=[
@@ -331,7 +453,11 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
                     name=pid,
                     program=pid,
                     model="live-model",
-                    secrets={"model_key": model_key},
+                    secrets={
+                        "model_key": token_env
+                        if pid == "claude-code" and token_env
+                        else model_key
+                    },
                     tools=("list_agents",),
                 ),
             )
@@ -364,14 +490,18 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
             ["coding_environment:*"],
             anywhere(f"coding_environment:environment/{alice.id}/*"),
         ),
-        statement("Allow", ["secret:Use"], [f"abi:secret:secret/{model_key}"]),
+        statement(
+            "Allow",
+            ["secret:Use"],
+            [f"abi:secret:secret/{name}" for name in (model_key, token_env) if name],
+        ),
     )
     as_alice = h.context(actor="api", on_behalf_of=alice)
     as_engine_for_alice = h.context(actor="engine", on_behalf_of=alice)
 
     service.start_runner("live-engine")
     sessions: dict[str, Any] = {}
-    environments: list[str] = []
+    environments: list[tuple[str, str]] = []
     try:
         with _McpServer(port, mcp_value) as mcp_server:
             for profile_id in ("claude-code", "opencode"):
@@ -385,7 +515,7 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
                 stored = service.store.get_session(session.id)
                 assert stored.state.value == "idle", _errors(service, session.id)
                 assert stored.environment_id
-                environments.append(stored.environment_id)
+                environments.append((profile_id, stored.environment_id))
                 _say(
                     f"{profile_id}: session {session.id[:8]} idle in sandbox "
                     f"{stored.environment_id} ({stored.agent.name if stored.agent else '?'} "
@@ -404,6 +534,10 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
                 f"opencode: turn ended {end.data.get('stop_reason')}; said {reply[-80:]!r}"
             )
             assert "pong" in reply.lower()
+
+            _take_over_and_give_back(
+                service, sessions["opencode"].id, as_alice, ready=b"pong"
+            )
 
             with use_call_context(as_alice):
                 turn = service.prompt(
@@ -425,22 +559,31 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
             assert set(mcp_server.seen) == {"key"}  # the proxy put the key in
             assert all(name in reply for name in AGENT_NAMES)
 
+            _take_over_and_give_back(
+                service,
+                sessions["claude-code"].id,
+                as_alice,
+                ready=AGENT_NAMES[0].encode(),
+            )
+
             # -- env in each sandbox: placeholders only ------------------------------
-            for environment_id in environments:
+            values_kept = [v for v in (model_value, mcp_value, token_value) if v]
+            for profile_id, environment_id in environments:
                 with use_call_context(as_engine_for_alice):
                     shown = asyncio.run(_env_of(ce, environment_id))
                 values = dict(
                     line.split("=", 1) for line in shown.splitlines() if "=" in line
                 )
+                credential = credential_env[profile_id]
                 placeholders = all(
                     values.get(name, "").startswith("openshell:resolve:env:")
-                    for name in ("ANTHROPIC_API_KEY", MCP_KEY_ENV)
+                    for name in (credential, MCP_KEY_ENV)
                 )
                 assert placeholders, "a credential variable is not a placeholder"
-                leaked = model_value in shown or mcp_value in shown
+                leaked = any(value in shown for value in values_kept)
                 assert not leaked, "a key value is in the sandbox's env"
                 _say(
-                    f"{environment_id}: env shows ANTHROPIC_API_KEY and {MCP_KEY_ENV} "
+                    f"{environment_id}: env shows {credential} and {MCP_KEY_ENV} "
                     "as placeholders only; no key value"
                 )
             texts = "".join(
@@ -448,7 +591,7 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
                 for s in sessions.values()
                 for e in service.store.read_events(s.id, limit=1000)
             )
-            leaked = model_value in texts or mcp_value in texts
+            leaked = any(value in texts for value in values_kept)
             assert not leaked, "a key value is in a session event"
             _say("no key value in any session event")
     finally:
