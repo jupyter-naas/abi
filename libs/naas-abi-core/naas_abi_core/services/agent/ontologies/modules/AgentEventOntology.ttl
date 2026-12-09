@@ -78,6 +78,14 @@ agent:AgentUserMessageReceived a owl:Class ;
         <http://ontology.naas.ai/abi/action/module/UseAgent> ;
     skos:definition "Emitted once when an agent receives a user prompt at the entrypoint (stream/invoke/stream_invoke)."@en .
 
+# AgentRunCancelled: published by discovery once it allowed a caller to cancel a run
+# of a module's agent (discovery:CancelAgentRun); the agent's host then stops it.
+agent:AgentRunCancelled a owl:Class ;
+    rdfs:label "AgentRunCancelled"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/discovery/CancelAgentRun> ;
+    skos:definition "An event recorded when a caller cancels a run of a module's agent, once discovery allowed the cancel."@en .
+
 # ---------------------------------------------------------------------------
 # Identity properties — present on every event for per-user/chat/container querying
 # ---------------------------------------------------------------------------
@@ -118,7 +126,7 @@ agent:agentName a owl:DatatypeProperty ;
     rdfs:label "agent name"@en ;
     rdfs:domain agent:AgentModelCalled, agent:AgentAIMessageEmitted, agent:AgentToolCalled,
                 agent:AgentToolResponded, agent:AgentRouted, agent:AgentInvocationCompleted,
-                agent:AgentUserMessageReceived ;
+                agent:AgentUserMessageReceived, agent:AgentRunCancelled ;
     rdfs:range xsd:string ;
     skos:definition "Name of the Agent that produced the event."@en .
 
@@ -163,3 +171,15 @@ agent:toolArgs a owl:DatatypeProperty ;
     rdfs:domain agent:AgentToolCalled ;
     rdfs:range xsd:string ;
     skos:definition "JSON-serialized arguments the agent passed to the tool."@en .
+
+agent:invocationId a owl:DatatypeProperty ;
+    rdfs:label "invocation id"@en ;
+    rdfs:domain agent:AgentRunCancelled ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the agent run (its invocation) the operation concerned."@en .
+
+agent:moduleId a owl:DatatypeProperty ;
+    rdfs:label "module id"@en ;
+    rdfs:domain agent:AgentRunCancelled ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the module serving the agent."@en .

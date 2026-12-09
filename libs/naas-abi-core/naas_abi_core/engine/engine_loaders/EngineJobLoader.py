@@ -144,9 +144,12 @@ def job_authorizer(
     module_id: str,
     identity: str = ENGINE_IDENTITY,
     workflows: frozenset[str] = frozenset(),
+    events: Any = None,
 ) -> Any:
     """An engine job host's authorizer: the check discovery runs for a module's
-    host (``discovery_service.require_job``), in process.
+    host (``discovery_service.require_job``), in process. An allowed trigger
+    starts its run: recorded, for the caller, as discovery records a module
+    host's (``RunStarted``), when ``events`` (an ``EventService``) is given.
 
     The caller is the one the trigger or cancel message's token names (as of
     when the trigger was stored, with the user it acts for when it names one),
@@ -171,7 +174,10 @@ def job_authorizer(
         host_audience,
     )
     from naas_abi_core.services.discovery.caller import caller_of
-    from naas_abi_core.services.discovery.discovery_service import require_job
+    from naas_abi_core.services.discovery.discovery_service import (
+        require_job,
+        run_started,
+    )
     from naas_abi_core.services.discovery.iam_catalog import CATALOG
     from naas_abi_core.services.iam.guard import ServiceGuard
     from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
@@ -223,6 +229,8 @@ def job_authorizer(
                 f"A job of engine module {module_id!r} is run by the engine, or "
                 "through Nexus for a user: not for another caller",
             )
+        if operation == "trigger":
+            record(caller, job, run_id)
         if operation != "trigger" or caller.on_behalf_of is None:
             return None
         return CallContext(
@@ -231,6 +239,18 @@ def job_authorizer(
             scope=caller.scope,
             trace_id=caller.trace_id,
         )
+
+    def record(caller: CallContext, job: str, run_id: str) -> None:
+        """The run the host starts on this answer; never fails it."""
+        if events is None:
+            return
+        try:
+            with use_call_context(caller):
+                events.emit(
+                    run_started(project, module_id, job, run_id, job in workflows)
+                )
+        except Exception as exc:  # noqa: BLE001 - recording is fail-open
+            logger.warning(f"Engine jobs: could not record a run start: {exc!r}")
 
     async def authorize(operation, job, run_id, headers, stored_at) -> Any:
         return await asyncio.to_thread(
@@ -266,10 +286,14 @@ class EngineJobLoader:
         host_factory: Callable[..., Any] = _default_host,
         host_options: Mapping[str, Any] | None = None,
         iam: Any = None,
+        events: Any = None,
     ) -> None:
         """``iam``: authorizes manual triggers and cancels (discovery:TriggerJob,
-        CancelJobRun); by default the one the modules are wired with."""
+        CancelJobRun); by default the one the modules are wired with.
+        ``events``: where the runs it starts for a caller are recorded
+        (``RunStarted``); None records none."""
         self.iam = iam
+        self.events = events
         self.configuration = configuration
         # The engine's own tokens (nats_credentials): the job host's kernel calls.
         self.credentials = credentials
@@ -447,6 +471,7 @@ class EngineJobLoader:
                             for j in module.jobs
                             if getattr(j, "kind", "") == "workflow"
                         ),
+                        events=self.events,
                     )
                 }
             ),

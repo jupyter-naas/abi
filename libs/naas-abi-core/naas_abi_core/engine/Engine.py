@@ -758,6 +758,9 @@ class Engine(IEngine):
                     iam=self.__services.iam
                     if self.__services.iam_available()
                     else None,
+                    events=self.__services.events
+                    if self.__services.events_available()
+                    else None,
                     credentials=self.__engine_credentials()
                     if self.__configuration.nats is not None
                     else None,
