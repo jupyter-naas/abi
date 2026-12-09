@@ -13,7 +13,7 @@ from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling_core.transforms.serializer.html import HTMLDocSerializer, HTMLParams
 from docling_core.types.doc import ImageRefMode
 from naas_abi_marketplace.domains.operations.modules.document import ABIModule
-from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_demo.abi.document.File import (
+from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_naas_ai.abi.document.File import (
     File,
 )
 from naas_abi_marketplace.domains.operations.modules.document.pipelines.ConvertFileBasePipeline import (
@@ -54,7 +54,9 @@ class PdfToHtmlPipelineConfiguration(ConvertFileBasePipelineConfiguration):
     # Optional vision-LLM image captioning
     image_description_api_key: Annotated[
         str,
-        Field(description="API key for the vision endpoint. Empty disables captioning."),
+        Field(
+            description="API key for the vision endpoint. Empty disables captioning."
+        ),
     ] = ""
     image_description_base_url: Annotated[
         str,
@@ -62,7 +64,9 @@ class PdfToHtmlPipelineConfiguration(ConvertFileBasePipelineConfiguration):
     ] = "https://openrouter.ai/api/v1/chat/completions"
     image_description_model: Annotated[
         str,
-        Field(description="Vision model identifier (e.g. 'google/gemini-2.0-flash-001')."),
+        Field(
+            description="Vision model identifier (e.g. 'google/gemini-2.0-flash-001')."
+        ),
     ] = "google/gemini-2.0-flash-001"
     image_description_prompt: Annotated[
         str,
@@ -82,7 +86,9 @@ class PdfToHtmlPipelineConfiguration(ConvertFileBasePipelineConfiguration):
     ] = 30.0
     image_description_picture_area_threshold: Annotated[
         float,
-        Field(description="Skip pictures whose area is below this fraction of the page."),
+        Field(
+            description="Skip pictures whose area is below this fraction of the page."
+        ),
     ] = 0.05
 
 
@@ -180,7 +186,5 @@ class PdfToHtmlPipeline(ConvertFileBasePipeline):
             '<meta charset="utf-8" />\n'
             f"<title>{title}</title>\n"
             "</head>\n"
-            "<body>\n"
-            + "\n".join(sections)
-            + "\n</body>\n</html>\n"
+            "<body>\n" + "\n".join(sections) + "\n</body>\n</html>\n"
         )

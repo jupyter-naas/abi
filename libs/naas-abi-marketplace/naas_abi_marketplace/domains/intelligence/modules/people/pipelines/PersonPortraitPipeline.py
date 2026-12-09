@@ -17,11 +17,13 @@ import mimetypes
 import re
 import unicodedata
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
 import requests
+from fastapi import APIRouter
 from langchain_core.tools import BaseTool, StructuredTool
 from naas_abi_core.pipeline import Pipeline, PipelineConfiguration, PipelineParameters
 from naas_abi_core.services.object_storage.ObjectStorageService import (
@@ -71,9 +73,12 @@ class PersonPortraitPipelineParameters(PipelineParameters):
     first_name: Annotated[str, Field(min_length=1)]
     last_name: Annotated[str, Field(min_length=1)]
     slug: str | None = Field(
-        default=None, description="Profile slug, e.g. 'alice_dupont' (default: from the name)"
+        default=None,
+        description="Profile slug, e.g. 'alice_dupont' (default: from the name)",
     )
-    source_url: str | None = Field(default=None, description="URL to download the portrait from")
+    source_url: str | None = Field(
+        default=None, description="URL to download the portrait from"
+    )
     source_path: str | None = Field(default=None, description="Local portrait file")
 
     @model_validator(mode="after")
@@ -109,7 +114,11 @@ class PersonPortraitPipeline(Pipeline):
             parameters.first_name, parameters.last_name
         )
         storage_path = write_portrait(
-            config.object_storage, config.datastore_path, person_slug, content, extension
+            config.object_storage,
+            config.datastore_path,
+            person_slug,
+            content,
+            extension,
         )
         name = storage_path.rsplit("/", 1)[-1]
 
@@ -146,5 +155,13 @@ class PersonPortraitPipeline(Pipeline):
             )
         ]
 
-    def as_api(self) -> None:
-        pass
+    def as_api(
+        self,
+        router: APIRouter,
+        route_name: str = "",
+        name: str = "",
+        description: str = "",
+        description_stream: str = "",
+        tags: list[str | Enum] | None = None,
+    ) -> None:
+        """No routes of its own: the engine mounts the default ``run()`` route."""

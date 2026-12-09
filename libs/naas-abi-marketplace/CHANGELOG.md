@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v5.1.1 (2026-12-09)
+
+### Bug Fixes
+
+- **marketplace**: Give as_api overrides Expose's signature and load the document pipelines again
+  ([#1930](https://github.com/jupyter-naas/abi/pull/1930),
+  [`cd56fbe`](https://github.com/jupyter-naas/abi/commit/cd56fbec3c62bfdad067dae05045105267320503))
+
+### Documentation
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+
 ## v5.1.0 (2026-12-03)
 
 ### Features
