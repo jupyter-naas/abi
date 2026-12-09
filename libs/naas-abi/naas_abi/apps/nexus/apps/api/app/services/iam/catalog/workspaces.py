@@ -51,7 +51,13 @@ ACTIONS = (
         description=(
             "Delete a workspace in no organization; in one, DeleteOrganizationWorkspace decides."
         ),
-        events=identity("DeleteWorkspace", "RemoveUserFromWorkspace"),
+        # Its agents and apps are deleted with it, each logged (#1956).
+        events=identity(
+            "ConfigureWorkspaceAgent",
+            "ConfigureWorkspaceApp",
+            "DeleteWorkspace",
+            "RemoveUserFromWorkspace",
+        ),
     ),
     # ``member`` is declared with the organizations: one type, named at the
     # org's or the workspace's level.

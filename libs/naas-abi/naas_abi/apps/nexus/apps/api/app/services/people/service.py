@@ -121,6 +121,17 @@ class _Access:
     def containers(self) -> list[str]:
         return [s.container for s in self.seats if s.kind != CAPABILITY]
 
+    @property
+    def org_role(self) -> str | None:
+        """The organization role the grant gives, as the directory shows it: an admin
+        ("<O> admins"); in "<O> people" alone, the level asked for; None with
+        workspaces only (workspace access grants nothing in the organization)."""
+        if self.grant.org_admin:
+            return "admin"
+        if self.grant.workspaces:
+            return None
+        return self.grant.level
+
 
 # What a change did, to take it back: ``("join", seat)``, ``("level", level before)``.
 _Done = tuple[str, Any]
@@ -308,7 +319,9 @@ class PeopleService:
             )
             # As for a link: an organization's profile only with a grant it gave.
             if organization_id and profile and access is not None:
-                await self.store.write_profile(organization_id, user.id, profile)
+                await self.store.write_profile(
+                    organization_id, user.id, profile, role=access.org_role
+                )
             # Committed before IAM is changed: a row IAM vouches for by asking Nexus.
             await self.store.commit()
             if access is not None:
@@ -413,7 +426,9 @@ class PeopleService:
             and (access.grant.org_admin or not access.grant.workspaces)
         )
         if organization_id and profile and org_granted:
-            await self.store.write_profile(organization_id, user.id, profile)
+            await self.store.write_profile(
+                organization_id, user.id, profile, role=access.org_role if access else None
+            )
             await self.store.commit()
         sent = await self._notify(user, by, access, organization_id=organization_id)
         return CreateOrLinkResult(

@@ -38,7 +38,7 @@ def _adapter(profiles: dict[str, OrganizationMemberProfileRecord] | None = None)
     is what the organization set for them (kept by the fake, as the table would)."""
     kept = dict(profiles or {})
 
-    async def update(org_id, user_id, **fields):
+    async def update(org_id, user_id, *, role=None, **fields):
         current = kept.get(user_id, OrganizationMemberProfileRecord())
         changed = {k: v for k, v in fields.items() if v is not None}
         field_of = {"organization": "organization", "name": "name"}
@@ -137,6 +137,8 @@ def test_admin_edits_the_org_profile_not_the_account() -> None:
         service_line="Audit",
         country="France",
         interest="AI in audit",
+        # The role they hold in the organization, kept on the row its first edit makes.
+        role="member",
     )
 
 
@@ -183,7 +185,7 @@ def test_removing_the_org_avatar_archives_it() -> None:
 
     assert resp.status_code == 200, resp.text
     adapter.set_organization_member_avatar.assert_awaited_once_with(
-        org_id="org-1", user_id="member", avatar=None
+        org_id="org-1", user_id="member", avatar=None, role="member"
     )
     paths = storage.paths()
     assert "naas_abi/my-drive/member/.settings/avatar/avatar_org_org-1.png" not in paths
