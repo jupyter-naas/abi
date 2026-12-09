@@ -8,6 +8,7 @@ the other. The messages are ``naas_abi_proto/agent_session/v1/agent_session.prot
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -17,6 +18,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.LoginPorts import (
     LOGIN_ERRORS_BY_CODE,
     LoginNotFoundError,
+    login_not_found_message,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
     MACHINE_ERRORS_BY_CODE,
@@ -130,11 +132,38 @@ def raise_for_error(code: str, message: str, session_id: str | None) -> None:
         raise error
     raise_authorization_error(code, message)
     # A session on a machine refuses with the machines' codes too
-    # (``MACHINE_OFFLINE``, ``MACHINE_REMOVED``).
-    cls = ERRORS_BY_CODE.get(code) or MACHINE_ERRORS_BY_CODE.get(code)
+    # (``MACHINE_OFFLINE``, ``MACHINE_REMOVED``), and a start or a resume that
+    # names a credential with the logins' (``LOGIN_NOT_IN_PERSON``, ...).
+    cls = (
+        ERRORS_BY_CODE.get(code)
+        or MACHINE_ERRORS_BY_CODE.get(code)
+        or LOGIN_ERRORS_BY_CODE.get(code)
+    )
     if cls is not None:
         raise cls.from_wire(message)
     raise RuntimeError(f"agent_session NATS RPC failed ({code}): {message}")
+
+
+def credential_errors(
+    credential: str | None,
+    then: Callable[[str, str, str | None], None],
+) -> Callable[[str, str, str | None], None]:
+    """``then``, except that a ``NOT_FOUND`` with the message of the login
+    ``credential`` raises ``LoginNotFoundError`` (another user's login id: not
+    found, as one that does not exist)."""
+
+    def raise_error(code: str, message: str, ref: str | None) -> None:
+        if (
+            code == "NOT_FOUND"
+            and credential
+            and message == login_not_found_message(credential)
+        ):
+            error = LoginNotFoundError(credential)
+            error.args = (message,)
+            raise error
+        then(code, message, ref)
+
+    return raise_error
 
 
 def raise_for_start_on_machine(code: str, message: str, machine_id: str | None) -> None:

@@ -62,6 +62,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
     CredentialKind,
     accepted_kinds,
     bearer_credential,
+    key_audience,
 )
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import use_view
 from naas_abi_core.engine.call_context import (
@@ -222,6 +223,9 @@ async def request_call_context(scope: Scope) -> CallContext:
         principal=service_account(NEXUS_IDENTITY) if named else ANONYMOUS.principal,
         on_behalf_of=named,
         scope=credential.scope if credential is not None else None,
+        # A key's audience: what it is (a script's API key, an agent's key),
+        # not a person's own sign-in (an own login is used only in person).
+        audience=key_audience(credential.kind) if credential is not None else None,
         container=view.container
         if view is not None
         else await _workspace_container(

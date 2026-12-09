@@ -326,9 +326,15 @@ class AgentSessionService:
         direct: bool = False,
         repository: str | None = None,
         branch: str | None = None,
+        credential: str | None = None,
     ) -> AgentSession:
         """The session, state ``starting``, at once; the agent starts on the
         serving engine, then takes ``prompt`` if given.
+
+        ``credential``: what the agent runs on, ``organisation`` (the
+        organisation's key) or the id of one of the caller's own logins; None:
+        the first entry of the caller's order that has room. A login is used
+        only for a person's own call (not a module's: ``LOGIN_NOT_IN_PERSON``).
 
         ``machine_id``: run the agent on that enrolled machine of the caller
         (``MACHINE_OFFLINE`` when its node is away; not found when it is not
@@ -349,6 +355,7 @@ class AgentSessionService:
                 "direct": direct,
                 "repository": repository,
                 "branch": branch,
+                "credential": credential,
             },
         )
         return decode((await self._call("start", request)).session)
@@ -388,9 +395,13 @@ class AgentSessionService:
         request = pb.CancelRequest(session_id=session_id)
         return (await self._call("cancel", request)).cancelled
 
-    async def resume(self, session_id: str) -> str:
-        """Start a stopped session's agent again; the session's state."""
-        request = pb.ResumeRequest(session_id=session_id)
+    async def resume(self, session_id: str, *, credential: str | None = None) -> str:
+        """Start a stopped session's agent again; the session's state.
+        ``credential``: as at a start; None: the session's own, else the
+        owner's order."""
+        request = message(
+            pb.ResumeRequest, {"session_id": session_id, "credential": credential}
+        )
         return (await self._call("resume", request)).state
 
     async def close(self, session_id: str) -> AgentSession:

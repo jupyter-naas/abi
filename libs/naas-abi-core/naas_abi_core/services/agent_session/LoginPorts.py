@@ -309,6 +309,57 @@ class LoginNotUsableError(AgentSessionError):
     status = 409
 
 
+class LoginNotInPersonError(AgentSessionError):
+    """A login named for a session that its owner does not start or resume in
+    person: a service account that acts for them (a coordinator, a schedule,
+    Master), a module, or an agent's session key."""
+
+    code = "LOGIN_NOT_IN_PERSON"
+    status = 403
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(
+            message
+            or "A login is used only in a session that its owner starts or "
+            "resumes in person"
+        )
+
+
+class CredentialNotAvailableError(AgentSessionError):
+    """A credential that the session cannot run on: the organisation's key of
+    a profile that has none, a login of a kind the profile does not take, a
+    login for a session on an enrolled machine, or an engine that gives no
+    agent a login."""
+
+    code = "CREDENTIAL_NOT_AVAILABLE"
+    status = 409
+
+
+class CredentialRefused(AgentSessionError):
+    """No credential for this start of the agent: the session's ``error``
+    event has ``event_code`` (``usage_limit``, ``no_credential``,
+    ``login_not_usable``, ``login_not_offered``, ``login_not_in_person``) and,
+    for ``usage_limit``, the earliest reset (``resets_at``)."""
+
+    code = "CREDENTIAL_REFUSED"
+    status = 409
+
+    def __init__(
+        self, event_code: str, message: str, *, resets_at: datetime | None = None
+    ) -> None:
+        super().__init__(message)
+        self.event_code = event_code
+        self.resets_at = resets_at
+
+    def event_data(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"code": self.event_code, "message": str(self)}
+        if self.event_code == "usage_limit":
+            data["resets_at"] = (
+                None if self.resets_at is None else self.resets_at.isoformat()
+            )
+        return data
+
+
 LOGIN_ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
     cls.code: cls
     for cls in (
@@ -323,6 +374,8 @@ LOGIN_ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         LoginKeyNotReadyError,
         LoginConflictError,
         LoginNotUsableError,
+        LoginNotInPersonError,
+        CredentialNotAvailableError,
     )
 }
 

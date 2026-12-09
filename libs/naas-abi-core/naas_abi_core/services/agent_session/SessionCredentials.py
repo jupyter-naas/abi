@@ -1,0 +1,388 @@
+"""The credential of a session's agent: the organisation's key, or one of its
+owner's own logins. See ``AGENTS.md``, "The credential of a session".
+
+* ``check_choice``: a start's or a resume's explicit ``credential``, in the
+  caller's call, before anything is written (a refusal is an error of the
+  call: a login of another user is not found).
+* ``choose``: at each start of the agent (on the runner's thread, with the
+  call context of the start, resume or prompt): the explicit choice, else the
+  session's own credential, else the first entry of the owner's order that
+  has room. A refusal is ``CredentialRefused``: the session's ``error`` event.
+
+**The rules of a login.** A session's agent runs on a login only when all of
+these hold: the session's owner is the login's owner; the call is the owner's
+own, in person (``in_person``); the session's workspace offers
+``agent_session_logins``; the login is ``ok``; the profile's program takes
+that kind of login; the engine's ``CredentialDelivery`` gives logins
+(``takes_logins``). Any other session runs on the organisation's key.
+
+This module imports no adapter.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from naas_abi_core.engine.call_context import CallContext
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    Clock,
+    Profile,
+    Session,
+)
+from naas_abi_core.services.agent_session.LoginPorts import (
+    ORGANISATION,
+    CredentialNotAvailableError,
+    CredentialRefused,
+    Login,
+    LoginNotFoundError,
+    LoginNotInPersonError,
+    LoginNotUsableError,
+    LoginsNotOfferedError,
+    LoginState,
+    LoginToken,
+)
+from naas_abi_core.services.agent_session.LoginService import LoginService
+from naas_abi_core.services.agent_session.ProfilePorts import LoginLaunch
+
+# The service account of Nexus: its calls for a signed-in person are that
+# person's own (a session cookie, or the person's own key).
+NEXUS_ACCOUNT = "api"
+# The audiences of tokens that act for a person without being that person
+# (an agent's session key, a module's delegation).
+DELEGATED_AUDIENCE = "abi:delegated:"
+# The delegation a first party sends the kernel for the user it serves.
+NEXUS_DELEGATION = "abi:delegated:agent"
+# The longest credential a request may name (a login id or ``organisation``).
+MAX_CREDENTIAL = 128
+
+NOT_OFFERED = "Your own logins are not offered in this workspace"
+NO_ORGANISATION_KEY = (
+    "This profile has no organisation key: choose one of your own logins"
+)
+
+
+def in_person(context: CallContext, owner: str) -> bool:
+    """Whether the call is ``owner``'s own, in person: the person's own
+    session credential, or Nexus (``api``) for its signed-in person, in
+    process or over NATS (``api``'s delegation, ``abi:delegated:agent``).
+    Never a service account that acts for them (a coordinator, a schedule,
+    Master, the work service, the engine), a module's delegation, a personal
+    API key or a coding agent's key (their audiences), or a token narrowed to
+    a scope (an agent's session key)."""
+    user = context.user
+    if user is None or not owner or user.id != owner:
+        return False
+    if context.scope is not None or context.delegated_token:
+        return False
+    principal = context.principal
+    nexus = principal.kind == "service_account" and (
+        (principal.name or principal.id) == NEXUS_ACCOUNT
+    )
+    audience = context.audience or ""
+    if audience.startswith(DELEGATED_AUDIENCE):
+        # Only Nexus's own delegation for its person (Nexus calling the
+        # serving engine over NATS); a module's has its own actor.
+        return audience == NEXUS_DELEGATION and nexus
+    if principal.kind == "user":
+        return principal.id == owner
+    return nexus
+
+
+def login_kinds(profile: Profile) -> tuple[str, ...]:
+    """The kinds of login the profile's program takes, in its order."""
+    return tuple(dict.fromkeys(kind for kind, _env, _p, _r in profile.logins))
+
+
+def organisation_key(profile: Profile) -> bool:
+    """Whether the profile runs on the organisation's key: it fills each slot
+    that a login can replace (a profile that takes no login always does)."""
+    filled = {env for env, _provider, _key in profile.secrets}
+    return all(replaces in filled for _k, _e, _p, replaces in profile.logins)
+
+
+@dataclass(frozen=True)
+class Credential:
+    """What a session's agent starts on: ``ref`` is ``organisation`` or a login
+    id; ``login`` is that login's metadata (never its token)."""
+
+    ref: str
+    login: Login | None = None
+
+    @property
+    def is_login(self) -> bool:
+        return self.login is not None
+
+
+ORGANISATION_KEY = Credential(ORGANISATION)
+
+
+def has_room(login: Login, now: datetime) -> bool:
+    """A login a session may start on: ``ok``, and not out until later."""
+    if login.state != LoginState.OK:
+        return False
+    return login.out_until is None or login.out_until <= now
+
+
+class SessionCredentials:
+    """The choice of a session's credential, and its login's token."""
+
+    def __init__(
+        self,
+        *,
+        logins: LoginService,
+        logins_offered: Callable[[str | None], bool],
+        takes_logins: Callable[[], bool],
+        clock: Clock,
+    ) -> None:
+        """``logins_offered(container)``: whether the workspace of the
+        container offers ``agent_session_logins``; ``takes_logins()``: whether
+        the engine's credential delivery gives an agent a login."""
+        self.logins = logins
+        self._offered = logins_offered
+        self._takes_logins = takes_logins
+        self.clock = clock
+
+    def offered(self, container: str | None) -> bool:
+        """Whether the workspace of ``container`` offers own logins."""
+        return bool(self._offered(container))
+
+    # -- at a start or a resume, in the caller's call ---------------------------------
+
+    @staticmethod
+    def checked(credential: str | None) -> str | None:
+        """A request's ``credential``: None, ``organisation`` or a login id."""
+        if credential is None or credential == "":
+            return None
+        if (
+            not isinstance(credential, str)
+            or len(credential) > MAX_CREDENTIAL
+            or not credential.isprintable()
+            or any(ch.isspace() for ch in credential)
+        ):
+            # Never repeated: a token pasted in its place stays out of the text.
+            raise CredentialNotAvailableError(
+                "A credential is 'organisation' or the id of one of your logins"
+            )
+        return credential
+
+    def check_choice(
+        self,
+        credential: str | None,
+        *,
+        profile: Profile,
+        owner: str,
+        container: str | None,
+        machine_id: str | None,
+        context: CallContext,
+    ) -> None:
+        """Refuse an explicit choice that cannot run, before anything is
+        written: a login of anyone but ``owner`` is not found first, whatever
+        else is wrong."""
+        if credential is None:
+            return
+        if credential == ORGANISATION:
+            if not organisation_key(profile):
+                raise CredentialNotAvailableError(NO_ORGANISATION_KEY)
+            return
+        login = self.logins.login_for_session(credential, session_owner=owner)
+        if machine_id:
+            raise CredentialNotAvailableError(
+                "A session on an enrolled machine runs on its node's credentials, "
+                "not on a login"
+            )
+        if login.kind not in login_kinds(profile):
+            raise CredentialNotAvailableError(
+                "This profile does not run on a login of this kind"
+            )
+        if not in_person(context, owner):
+            raise LoginNotInPersonError()
+        if not self._offered(container):
+            raise LoginsNotOfferedError(NOT_OFFERED)
+        if not self._takes_logins():
+            raise CredentialNotAvailableError(
+                "This engine runs no session on a person's own login"
+            )
+
+    # -- at each start of the agent ----------------------------------------------------
+
+    def choose(
+        self,
+        session: Session,
+        profile: Profile,
+        choice: str | None,
+        context: CallContext,
+    ) -> Credential | None:
+        """The credential of this start of the agent; None for a session on an
+        enrolled machine. ``choice``: the start's or the resume's explicit
+        one. Refused (``CredentialRefused``) when none can run."""
+        if session.machine_id:
+            return None
+        kinds = login_kinds(profile)
+        if not kinds:
+            return ORGANISATION_KEY  # its program takes no login
+        org = organisation_key(profile)
+        refusal = self._login_refusal(session, context)
+        if choice == ORGANISATION:
+            return self._organisation(org)
+        if choice is not None:
+            return self._named(session, choice, kinds, refusal)
+        recorded = session.credential
+        if recorded == ORGANISATION and org:
+            return ORGANISATION_KEY
+        if recorded is not None and recorded != ORGANISATION and refusal is None:
+            # The session's own login, while it is its owner's and has room.
+            try:
+                login = self.logins.login_for_session(
+                    recorded, session_owner=session.owner
+                )
+            except LoginNotFoundError:
+                login = None
+            if login is not None and login.kind in kinds:
+                if has_room(login, self.clock.now()):
+                    return Credential(login.id, login)
+                if login.state == LoginState.OUT:
+                    raise self._usage_limit([login])
+        if refusal is not None:
+            # A coordinator, a schedule, Master, a workspace that does not
+            # offer logins: the organisation's key, as for a person with none.
+            if org:
+                return ORGANISATION_KEY
+            raise refusal
+        return self._first_with_room(session, kinds, org)
+
+    def _login_refusal(
+        self, session: Session, context: CallContext
+    ) -> CredentialRefused | None:
+        """Why this start of the agent cannot use a login, or None."""
+        if not in_person(context, session.owner):
+            return CredentialRefused(
+                "login_not_in_person",
+                "This profile runs on its owner's own login, and a login is used "
+                "only when its owner starts or resumes the session in person",
+            )
+        if not self._offered(session.container):
+            return CredentialRefused("login_not_offered", NOT_OFFERED)
+        if not self._takes_logins():
+            return CredentialRefused(
+                "no_credential", "This engine runs no session on a person's own login"
+            )
+        return None
+
+    @staticmethod
+    def _organisation(org: bool) -> Credential:
+        if not org:
+            raise CredentialRefused("no_credential", NO_ORGANISATION_KEY)
+        return ORGANISATION_KEY
+
+    def _named(
+        self,
+        session: Session,
+        login_id: str,
+        kinds: tuple[str, ...],
+        refusal: CredentialRefused | None,
+    ) -> Credential:
+        try:
+            login = self.logins.login_for_session(login_id, session_owner=session.owner)
+        except LoginNotFoundError:
+            raise CredentialRefused(
+                "login_not_usable", f"Login {login_id} not found"
+            ) from None
+        if refusal is not None:
+            raise refusal
+        if login.kind not in kinds:
+            raise CredentialRefused(
+                "login_not_usable", "This profile does not run on a login of this kind"
+            )
+        if has_room(login, self.clock.now()):
+            return Credential(login.id, login)
+        if login.state == LoginState.OUT:
+            raise self._usage_limit([login])
+        raise CredentialRefused(
+            "login_not_usable", f"Login {login.name!r} is {login.state.value}"
+        )
+
+    def _first_with_room(
+        self, session: Session, kinds: tuple[str, ...], org: bool
+    ) -> Credential:
+        """The first entry of the owner's order that has room (of each kind the
+        profile takes, in its order). A person with no login of those kinds
+        runs on the organisation's key."""
+        now = self.clock.now()
+        out: list[Login] = []
+        seen_any = False
+        for kind in kinds:
+            entries = self.logins.order_for_session(kind, session_owner=session.owner)
+            seen_any = seen_any or bool(entries)
+            for entry in entries:
+                if entry == ORGANISATION:
+                    if org:
+                        return ORGANISATION_KEY
+                    continue
+                assert isinstance(entry, Login)
+                if has_room(entry, now):
+                    return Credential(entry.id, entry)
+                if entry.state == LoginState.OUT:
+                    out.append(entry)
+        if not seen_any:
+            return self._organisation(org)
+        if out:
+            raise self._usage_limit(out)
+        raise CredentialRefused(
+            "no_credential",
+            "None of your logins can run this session: paste a token again in "
+            "Account › Logins, or put the organisation key in your order",
+        )
+
+    @staticmethod
+    def _usage_limit(out: list[Login]) -> CredentialRefused:
+        resets = [x.out_until for x in out if x.out_until is not None]
+        earliest = min(resets) if resets else None
+        when = f" until {earliest.isoformat()}" if earliest is not None else ""
+        return CredentialRefused(
+            "usage_limit", f"Usage limit{when}", resets_at=earliest
+        )
+
+    # -- the token ------------------------------------------------------------------
+
+    def launch(
+        self, credential: Credential, session: Session, profile: Profile
+    ) -> LoginLaunch:
+        """The login's grant for ``CredentialDelivery.launch_login``: its token
+        is opened here, for the session's owner only (``open_login``)."""
+        login = credential.login
+        assert login is not None
+        source = next((s for s in profile.logins if s[0] == login.kind), None)
+        if source is None:
+            raise CredentialRefused(
+                "login_not_usable", "This profile does not run on a login of this kind"
+            )
+        kind, env, provider, replaces = source
+        try:
+            token: LoginToken = self.logins.open_login(
+                login.id, session_owner=session.owner
+            )
+        except LoginNotFoundError:
+            raise CredentialRefused(
+                "login_not_usable", f"Login {login.id} not found"
+            ) from None
+        except LoginNotUsableError as exc:
+            raise CredentialRefused("login_not_usable", str(exc)) from None
+        return LoginLaunch(
+            login_id=login.id,
+            kind=kind,
+            owner=login.owner,
+            env=env,
+            provider=provider,
+            replaces=replaces,
+            token=token,
+        )
+
+    def used(self, credential: Credential, session: Session) -> None:
+        if credential.login is not None:
+            self.logins.record_used(
+                credential.login,
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+            )

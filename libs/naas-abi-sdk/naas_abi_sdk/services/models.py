@@ -370,6 +370,7 @@ class AgentSession:
     repository: str | None = None
     branch: str | None = None
     lease: TerminalLease | None = None
+    credential: str | None = None
 
 
 @dataclass
@@ -415,6 +416,8 @@ class ProfileView:
     usable: bool = False
     model_offered: bool = False
     terminal: bool = False
+    logins: list[str] = field(default_factory=list)
+    login_only: bool = False
 
 
 @dataclass

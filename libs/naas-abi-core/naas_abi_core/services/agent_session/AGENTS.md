@@ -46,6 +46,7 @@ agent_session/
 ├── ProfileService.py           # ProfileCatalog (the resolver) and the profile operations, with IAM
 ├── LoginPorts.py               # own logins: Login, states, usage readings, errors, the Logins/LoginStore/LoginSealer/LoginUsageReader ports
 ├── LoginService.py             # add (checked, sealed), list, rename, replace, remove, order, usage; open_login
+├── SessionCredentials.py       # the credential of a session: the organisation's key or its owner's login
 ├── McpKeyPorts.py              # the session key of ABI's MCP tools: its resource, its scope, the McpSessionKey port
 ├── AgentSessionJobs.py         # the sandbox policy reconcile job
 ├── sandbox_policy/
@@ -139,6 +140,7 @@ agent_session/
     ├── agent_session_logins_test.py          # the token checks, the vendor's check, order, usage, open_login
     ├── agent_session_logins_authorization_test.py  # owner only, in process and over NATS
     ├── agent_session_logins_token_search_test.py   # the token in no log, event, document, entry or answer
+    ├── agent_session_login_credential_test.py      # a session on its owner's login: the choice, the owner rules, the stop
     ├── login_support.py                      # a real IAM, an activity log, a fake usage reader
     ├── nats_support.py                       # the service on a local nats-server
     └── support.py
@@ -146,7 +148,7 @@ agent_session/
 
 ## Session
 
-Document `sessions/<session id>` (`_schema` 1), written with `if_version`:
+Document `sessions/<session id>` (`_schema` 2), written with `if_version`:
 id, owner (principal id), workspace id, container (the IAM container of the
 start call), profile id, title, state, ACP session id, agent info (name,
 version, protocol version, `loadSession`), mode, current turn id, open
@@ -156,7 +158,12 @@ machine it runs on (`machine_id`, none on ABI) with its mode (`direct`, the
 mode it got, not the one asked), its sandbox (`environment_id`, an
 environment of `coding_environment`, set at its first start and kept as a
 record after the sandbox goes), and the `repository` and `branch` cloned into
-that sandbox. It also keeps a **copy of its resolved
+that sandbox, and its `credential`: what its agent runs on, `organisation`
+or the id of one of its owner's logins, never a value (none until its agent
+first starts, and on a machine; see
+[The credential of a session](#the-credential-of-a-session)). A document of
+`_schema` 1 reads as 2: a session on ABI that had started ran on the
+organisation's key (`organisation`), any other has none. It also keeps a **copy of its resolved
 profile** (`profile`: the program's command, environment, model, prompt and
 the names of its secrets, never a value): a change or a delete of the profile
 does not change a session that runs, and a resume starts the same agent.
@@ -180,12 +187,12 @@ import of the TUI's turns. Neither holds a terminal byte.
 
 | Operation | What it does |
 |---|---|
-| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
+| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. `content`: text blocks, and `resource_link` blocks to the session's own files ([Files](#files)); links only are a prompt too. |
 | `add_file(session, name, content_type, data, size?)` | Checks `AddFile` (the owner only) and the state (not `closed` or `failed`), writes the file into the session's sandbox, outside its clone, and returns its `resource_link` block, for a next prompt. See [Files](#files). |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
-| `resume(session)` | On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
+| `resume(session, credential?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
 | `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
@@ -265,7 +272,7 @@ effort; the store is the truth.
 | `takeover` | `by`, `turn_cancelled` | the service |
 | `give_back` | `reason` (`button`, `tui_exit`, `no_browser`, `engine_stop`, `close`, `error`), `by`, `import` (`done`, `skipped`, `none`), `count` (the events imported) | the service |
 | `access_request` / `access_answer` | `request_id`, `host`, `port`, `binary`, `rule` (the rule the sandbox proposed: `name`, `host`, `port`, `protocol`, `access`, `binaries`), `container`, `sandbox` / `request_id`, `outcome` (`approved`, `rejected`, `closed`), `scope` (an approval's), `by` (null for `closed`), `reason` (`closed` only) | the service: a connection the sandbox denied ([Access requests](#access-requests)) |
-| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused | the service |
+| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`, and the credential's: `usage_limit`, `no_credential`, `login_not_usable`, `login_not_in_person`, `login_not_offered`, `login_removed`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused; for `usage_limit`, `resets_at` (the earliest reset, when known); for `login_removed`, `reason` (`removed`, `replaced`) | the service |
 
 - `by` is the principal that answered, or `service` for what the service
   closed itself (a turn's end, a restart).
@@ -2079,7 +2086,8 @@ another machine. It does not close a session that is not final.
 A login is one person's own credential for one agent kind. The only kind is
 `claude_code_token` ("Claude subscription"): a token that the person makes
 with `claude setup-token` on their own computer and pastes in Nexus (Account ›
-Logins). This part stores, checks and shows logins; no session uses one yet.
+Logins). A session that its owner starts in person may run on one
+([The credential of a session](#the-credential-of-a-session)).
 
 **Values** (`LoginPorts.py`). `Login` (id, owner, kind, name, times, the
 version of the text confirmed, `key_id`, `state`, the sealed token, the last
@@ -2195,7 +2203,9 @@ a compare-and-set on `version`.
 
 **Activity log.** `agent_session.login.added`, `agent_session.login.token_replaced`
 and `agent_session.login.removed`, with the login id, its kind and its name
-(no token), when the engine has `services.activity_log`.
+(no token), when the engine has `services.activity_log`; and
+`agent_session.login.used` at each start of an agent on a login, with the
+login id, its kind, the session id and the workspace id.
 
 **Feature key.** `agent_session_logins` (Nexus `KNOWN_FEATURE_KEYS`), shipped
 off: a platform admin offers it in Settings. Nexus serves the logins under
@@ -2207,6 +2217,102 @@ off: a platform admin offers it in Settings. Nexus serves the logins under
 stored, no reading) and, when set, `CLAUDE_SUBSCRIPTION_PROFILE_TEST_TOKEN`
 (a token with `user:profile`: stored, with its windows). Each case adds,
 refreshes and removes; the asserts print no value.
+
+## The credential of a session
+
+A session on ABI runs its agent on the **organisation's key** (the secret
+that its profile names for a slot) or on **its owner's own login**
+(`SessionCredentials.py`). A session on an enrolled machine runs on its
+node's credentials: it has none of these (`credential` stays None).
+
+**The credential sources of a profile.** A program's slot may name the
+logins that can fill it in place of its secret (`SecretSlot.logins`, engine
+configuration `secrets[].logins`: `kind`, `env`, `provider`). Claude Code's
+slot `model_key` (`ANTHROPIC_API_KEY`, provider `abi-claude-code`) takes a
+`claude_code_token` as `CLAUDE_CODE_OAUTH_TOKEN`, provider
+`abi-claude-code-subscription` (api.anthropic.com only, from
+`/usr/local/bin/claude`). A slot with a login source is not required in a
+profile: a profile with no key for it runs on a login only. A profile whose
+program has no login source never uses a login. The engine checks at load
+that a login's provider is an agent provider profile of ABI with one
+credential, its own variable. A profile's view gives its `logins` (the kinds)
+and `login_only` (no organisation key).
+
+**The choice.** `start(..., credential=None)` and
+`resume(session_id, *, credential=None)` take `organisation` or the id of
+one of the caller's logins.
+
+* Named: that credential. A start or a resume checks it in the caller's call,
+  before anything is written (`check_choice`): another person's login id, or
+  one that does not exist, is `LoginNotFoundError` (not found, the same
+  answer); a login on a machine or of a kind the profile does not take, or
+  `organisation` for a profile with no key, is `CredentialNotAvailableError`
+  (`CREDENTIAL_NOT_AVAILABLE`, 409); a call that is not the owner's in person
+  is `LoginNotInPersonError` (`LOGIN_NOT_IN_PERSON`, 403); a workspace that
+  does not offer `agent_session_logins` is `LoginsNotOfferedError` (403).
+* None: the session's own credential. A recorded login that has room runs
+  it again. A recorded login that is `out` gives `usage_limit`: the session
+  does not move to another credential by itself (not to the next login, and
+  never to the organisation's key). A recorded login that was removed, or
+  that is not usable for another reason, gives the same choice as a session
+  with no credential: the first entry of the owner's order (Account ›
+  Logins) that has room, a login `ok` and not out, or `organisation`. A
+  person with no login of the kind runs on the organisation's key.
+
+The runner chooses at each start of the agent, **before its sandbox**: a
+refusal makes no sandbox and grants nothing. The choice is saved on the
+session (`credential`). No credential with room: an `error` event
+`usage_limit` with `resets_at` (the earliest reset of the logins that are
+out), else `no_credential`; the session is `failed` (a first start) or stays
+`stopped`.
+
+**The owner rules.** A login is used only when all of these are true; else
+the session runs on the organisation's key (when the profile has one; else
+an `error` event with the rule's code):
+
+* the session's owner is the login's owner (`open_login(session_owner=...)`,
+  and `grant_login` checks the sandbox's owner again);
+* the call is the owner's own, **in person** (`in_person`): the person's own
+  session credential, or Nexus (`api`) for its signed-in person, in process
+  or over NATS (`api`'s delegation, `abi:delegated:agent`). A coordinator, a
+  schedule, Master, the work service, the engine, a module's delegation, a
+  personal API key, a coding agent's key and a token narrowed to a scope (an
+  agent's session key) are not (`login_not_in_person`). Limit: Nexus puts a
+  key's audience on the request's `CallContext`, but `api`'s delegation over
+  NATS does not carry it. On an engine that Nexus calls over NATS, a request
+  made with a personal API key or a coding key thus counts as in person. With
+  `offer_check` on, this cannot occur: logins are offered only on the engine
+  where Nexus's offer check is registered, which serves Nexus in process. It
+  can occur only with `offer_check: false` (single-user development);
+* the session's workspace offers `agent_session_logins`
+  (`login_not_offered`; checked at each prompt too: a prompt after the offer
+  ended is refused with that `error` event, and the agent stops);
+* the login is `ok` and has room (`usage_limit`, `login_not_usable`).
+
+**In the sandbox.** The OpenShell delivery (`takes_logins`) grants the
+login with `coding_environment.grant_login` as the provider type of the
+login source, and does not grant the slot's secret: the sandbox holds the
+login's provider and **no `ANTHROPIC_API_KEY`**. The key a sandbox still
+holds from an earlier start goes first; a start on the key takes a login the
+sandbox still holds away the same way, and so does a start on a login with
+a login's grant that a failed revoke left: the old grant goes before the new
+one, so the old token is not in the sandbox even when the new grant fails. The agent sees a placeholder only;
+the token is opened in the engine, for the session's owner, and is never in
+a document, an event or a log. The local and in-process deliveries give no
+login (`takes_logins` False; the in-memory one records it for tests).
+
+**A removed or replaced token** stops each live agent on it at once
+(`LoginService.on_token_end` -> `AcpRunner.stop_on_login`): its credentials
+are revoked (the login's provider is deleted), an `error` event
+`login_removed` (`reason` `removed` or `replaced`), state `stopped`. The owner
+resumes it on another credential, or on the new token. Only the agents of
+the runner in the same process stop: with `offer_check` on, that is the
+serving engine, where the logins are offered. A standby engine during a
+rollout does not see the event.
+
+**Not yet.** A session waits for a login to have room again (it fails with
+`usage_limit` now). Sessions of a small profile that share one sandbox are
+not built: each session has its own sandbox.
 
 ## Waits
 

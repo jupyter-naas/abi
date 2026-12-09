@@ -142,6 +142,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TurnRunningError,
     WaitNotifier,
 )
+from naas_abi_core.services.agent_session.LoginPorts import CredentialRefused
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     MCP_SERVER_NAME,
     McpKey,
@@ -152,6 +153,10 @@ from naas_abi_core.services.agent_session.paste_files import (
     DEFAULT_MAX_PROMPT_FILES,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    Credential,
+    SessionCredentials,
+)
 from naas_abi_core.services.agent_session.terminal import (
     TerminalHub,
     TerminalLimits,
@@ -293,6 +298,11 @@ class _Live:
     # The launch placement of this agent (its sandbox), once known: a file
     # goes there with no other ``ensure``.
     launch_placement: dict[str, str] | None = None
+    # The credential a start or a resume named (``organisation`` or a login
+    # id; None: the session's own, else the owner's order), and the one this
+    # agent runs on, once chosen (``SessionCredentials``).
+    credential_choice: str | None = None
+    credential: Credential | None = None
 
 
 def _core_version() -> str:
@@ -675,6 +685,9 @@ class AcpRunner:
         # ABI's MCP route, and the keys an agent calls it with.
         self.mcp_keys = mcp_keys
         self.mcp_url = mcp_url
+        # The choice of each agent's credential (the organisation's key or its
+        # owner's own login); None: every agent runs on the organisation's key.
+        self.session_credentials: SessionCredentials | None = None
         self.instance_id: str | None = None
         # Guards _lives, and each live session's stopping, turn and requests.
         self._lock = threading.RLock()
@@ -835,14 +848,16 @@ class AcpRunner:
         prompt: list[dict[str, Any]] | None,
         *,
         placement: dict[str, Any] | None = None,
+        credential: str | None = None,
     ) -> str | None:
         """Run a new session's agent; the first prompt's turn id, if any.
         ``placement``: for a session on a machine, what its first ``status``
-        event says of its mode."""
+        event says of its mode. ``credential``: the start's explicit choice."""
         self._require_loop()
         with self._lock:
             live = self._reserve(session, _current_context())
             live.placement = placement
+            live.credential_choice = credential
             turn_id = self.ids.new("turn") if prompt else None
             live.turn_id, live.turn_content = turn_id, prompt
             live.offer_checked_turn = turn_id  # the start checked the offer
@@ -885,7 +900,9 @@ class AcpRunner:
         self._submit(live, lambda: self._turn(live, turn_id))
         return turn_id
 
-    def resume(self, session: Session) -> SessionState:
+    def resume(self, session: Session, credential: str | None = None) -> SessionState:
+        """Start a stopped session's agent again. ``credential``: the resume's
+        explicit choice (an agent that is live keeps its own)."""
         self._require_loop()
         with self._lock:
             held = self._usable(session.id)
@@ -898,6 +915,7 @@ class AcpRunner:
                 )
             self.check_can_run(session)
             live = self._reserve(session, _current_context())
+            live.credential_choice = credential
         self._submit(live, lambda: self._run_bring_up(live, load=True))
         return SessionState.STARTING
 
@@ -1676,6 +1694,8 @@ class AcpRunner:
             profile = session.profile or self.profiles.resolve(
                 session.profile_id, session.workspace_id
             )
+            # Its credential before its sandbox: a refusal makes none.
+            await self._choose_credential(live, profile)
             # The session's sandbox first: its credentials go to it.
             launch_placement = dict(profile.placement)
             launch_placement.update(await self._sandbox_for(live))
@@ -1828,15 +1848,48 @@ class AcpRunner:
         ``machine_credentials``), from its own store."""
         if live.session.machine_id:
             return {}
+        if live.credential is None:
+            await self._choose_credential(live, profile)
+        credential = live.credential
         if self.credentials is None:
-            if profile.secrets:
+            if profile.secrets or (credential is not None and credential.is_login):
                 raise RuntimeError(
                     "The profile needs secrets, and this engine delivers no credentials"
                 )
             return {}
-        # Before the call: a launch that fails after a grant is revoked too.
+        if credential is None or not credential.is_login:
+            # Before the call: a launch that fails after a grant is revoked too.
+            live.credentials_given = True
+            return await asyncio.to_thread(
+                self.credentials.launch, live.session, profile
+            )
+        chooser = self.session_credentials
+        assert chooser is not None
+        session = live.session
+        grant = await asyncio.to_thread(chooser.launch, credential, session, profile)
         live.credentials_given = True
-        return await asyncio.to_thread(self.credentials.launch, live.session, profile)
+        try:
+            env = await asyncio.to_thread(
+                self.credentials.launch_login, session, profile, grant
+            )
+        finally:
+            del grant  # the token: no reference stays in this frame
+        await asyncio.to_thread(chooser.used, credential, session)
+        return env
+
+    async def _choose_credential(self, live: _Live, profile: Profile) -> None:
+        """The credential of this start of the agent (``SessionCredentials``),
+        recorded on the session. A refusal (``CredentialRefused``) fails the
+        bring-up with its own ``error`` event code."""
+        chooser = self.session_credentials
+        if chooser is None or live.session.machine_id:
+            return
+        credential = await asyncio.to_thread(
+            chooser.choose, live.session, profile, live.credential_choice, live.context
+        )
+        live.credential = credential
+        if credential is not None and live.session.credential != credential.ref:
+            self._save(live, credential=credential.ref)
 
     async def _sandbox_for(self, live: _Live) -> dict[str, str]:
         """The session's sandbox (``SessionSandboxes.ensure``), found or made for
@@ -2264,6 +2317,83 @@ class AcpRunner:
             )
         return refusal
 
+    async def _login_withdrawn(self, live: _Live, turn_id: str) -> bool:
+        """An agent on a login whose workspace no longer offers own logins:
+        the turn is refused (``login_not_offered``) and the agent stops (its
+        login's provider goes). The owner resumes it on another credential."""
+        credential, chooser = live.credential, self.session_credentials
+        if credential is None or not credential.is_login or chooser is None:
+            return False
+        offered = await asyncio.to_thread(chooser.offered, live.session.container)
+        if offered:
+            return False
+        data: dict[str, Any] = {
+            "code": "login_not_offered",
+            "message": "Your own logins are not offered in this workspace any more: "
+            "resume the session on another credential",
+            "turn_id": turn_id,
+        }
+        with self._lock:
+            if live.turn_id == turn_id:
+                live.turn_id = None
+                live.turn_content = None
+            live.stopping = True
+        try:
+            self._emit(live, EventKind.ERROR, data)
+        except _Fenced:
+            pass
+        await self._interrupt(live, "login not offered")
+        return True
+
+    def stop_on_login(self, login_id: str, reason: str) -> list[str]:
+        """Stop at once each live agent that runs on ``login_id`` (its token
+        was removed or replaced): its credentials go (the login's provider is
+        deleted), an ``error`` event (``login_removed``), state ``stopped``.
+        The ids of the sessions stopped. Nothing when no runner runs here."""
+        if not self.running:
+            return []
+        return cast(list[str], self._call(self._stop_on_login(login_id, reason)))
+
+    async def _stop_on_login(self, login_id: str, reason: str) -> list[str]:
+        with self._lock:
+            lives = [
+                live
+                for live in self._lives.values()
+                if not live.stopping
+                and live.credential is not None
+                and live.credential.ref == login_id
+            ]
+            for live in lives:
+                live.stopping = True  # a prompt now starts a new agent
+        message = (
+            "Your login was removed: resume the session on another credential"
+            if reason == "removed"
+            else "Your login's token was replaced: resume the session to use it"
+        )
+
+        async def stop(live: _Live) -> None:
+            with use_call_context(live.context):
+                try:
+                    self._emit(
+                        live,
+                        EventKind.ERROR,
+                        {"code": "login_removed", "reason": reason, "message": message},
+                    )
+                except _Fenced:
+                    pass
+                except Exception as exc:  # noqa: BLE001 - the agent still stops
+                    logger.warning(
+                        f"agent_session {live.session.id}: login_removed not "
+                        f"written ({type(exc).__name__})"
+                    )
+                await self._interrupt(live, "login removed")
+                if self.credentials is not None and live.session.environment_id:
+                    # Once more: a grant that ended after the stop goes too.
+                    await asyncio.to_thread(self._revoke_credentials, live.session)
+
+        await asyncio.gather(*(stop(live) for live in lives))
+        return [live.session.id for live in lives]
+
     def _offer_error(
         self, live: _Live, refusal: AgentSessionError, turn_id: str | None
     ) -> None:
@@ -2317,15 +2447,17 @@ class AcpRunner:
             live.stopping = True
         try:
             await self._stop_connection(live)
-            self._emit(
-                live,
-                EventKind.ERROR,
-                {
+            if isinstance(exc, CredentialRefused):
+                # No credential can run it (a usage limit, no login usable):
+                # its own code, and no agent was started.
+                data = exc.event_data()
+            else:
+                data = {
                     "code": "resume_failed" if load else "start_failed",
                     "message": _message(exc),
                     "stderr": stderr[-STDERR_IN_ERRORS:],
-                },
-            )
+                }
+            self._emit(live, EventKind.ERROR, data)
             self._end_unstarted_turn(live, StopReason.ERROR)
             # A session that never had an agent session is failed (read only):
             # its sandbox goes. One that had stays stopped and readable, and
@@ -2523,6 +2655,8 @@ class AcpRunner:
             refusal = await self._offer_refused(live, "prompt")
             if refusal is not None:
                 self._offer_error(live, refusal, turn_id)
+                return
+            if await self._login_withdrawn(live, turn_id):
                 return
             if live.stopping or live.turn_id != turn_id:
                 return  # cancelled or closed while the offer was read

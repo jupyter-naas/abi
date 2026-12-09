@@ -67,6 +67,17 @@ _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     CODING_AUDIENCE: CODING,
     AGENT_SESSION_AUDIENCE: AGENT_SESSION,
 }
+
+
+def key_audience(kind: CredentialKind) -> str | None:
+    """The audience a request's ``CallContext`` carries for a credential that
+    is not a session (an API key, a coding agent's key, an agent session's
+    key): the call is not its person's own, in person. None for a session."""
+    if kind == SESSION:
+        return None
+    return next((a for a, k in _KIND_OF_AUDIENCE.items() if k == kind), None)
+
+
 # The routes that take no key at all: the account, the credentials' own
 # administration, the codes that enrol a machine (a code makes a key), and a
 # person's own logins (a subscription token is the person's, added in person).

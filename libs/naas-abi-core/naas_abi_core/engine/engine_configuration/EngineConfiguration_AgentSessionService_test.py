@@ -441,6 +441,71 @@ def test_in_a_sandbox_a_slots_provider_has_one_credential_the_slots_own():
             )
 
 
+def test_a_slot_may_take_its_owners_login_and_its_provider_is_checked_too():
+    """Claude Code's slot takes a Claude subscription login, whose provider
+    (``abi-claude-code-subscription``) holds that one variable and reaches
+    only the vendor's host. A login's provider is checked as a slot's."""
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+    )
+    from naas_abi_core.services.agent_session.LoginPorts import CLAUDE_CODE_TOKEN
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    configuration = AgentSessionServiceConfiguration(
+        **sandboxed,
+        programs=[CLAUDE_CODE],
+        profiles=[
+            {
+                "id": "claude-code",
+                "program": "claude-code",
+                "model": "claude-sonnet-5",
+                "secrets": {"model_key": "ANTHROPIC_API_KEY"},
+            }
+        ],
+    )
+    profile = configuration.catalog().resolve("claude-code", None)
+    assert profile.logins == (
+        (
+            CLAUDE_CODE_TOKEN,
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "abi-claude-code-subscription",
+            "ANTHROPIC_API_KEY",
+        ),
+    )
+    [slot] = CLAUDE_CODE["secrets"]
+    for env, provider, match in (
+        ("CLAUDE_CODE_OAUTH_TOKEN", "abi-mcp", "not an OpenShell provider profile"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "abi-claude-code", "must have one credential"),
+        ("OTHER_TOKEN", "abi-claude-code-subscription", "must have one credential"),
+    ):
+        source = {"kind": CLAUDE_CODE_TOKEN, "env": env, "provider": provider}
+        program = {**CLAUDE_CODE, "secrets": [{**slot, "logins": [source]}]}
+        with pytest.raises(ValueError, match=match):
+            AgentSessionServiceConfiguration(**sandboxed, programs=[program])
+
+
+def test_a_login_source_names_a_known_kind_once_and_its_own_variable():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+    )
+
+    [slot] = CLAUDE_CODE["secrets"]
+    [source] = slot["logins"]
+    for logins in (
+        [{**source, "kind": "no_such_kind"}],
+        [source, source],
+        [{**source, "env": "ANTHROPIC_API_KEY"}],  # the slot's own variable
+    ):
+        program = {**CLAUDE_CODE, "secrets": [{**slot, "logins": logins}]}
+        with pytest.raises(ValueError):
+            AgentSessionServiceConfiguration(
+                transport={"adapter": "in_memory"}, programs=[program]
+            )
+
+
 def test_sandbox_policies_take_the_coding_environment_writer_by_default(tmp_path):
     from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreDocumentAdapter import (
         SandboxPolicyStoreDocumentAdapter,

@@ -39,6 +39,16 @@ first (with the user's email and name), and a deployment with no
 In a view (``view_as``), the person's sessions are private: the list
 is empty and a session is a 404.
 
+**Credential.** A start, and a resume (body ``{"credential": ...}``, optional),
+may name what the agent runs on: ``organisation`` (the organisation's key) or
+the id of one of the caller's own logins (``/api/agent-logins``). None: the
+first entry of the caller's order that has room. Another user's login id is a
+404, as one that does not exist; a login in a workspace that does not offer
+own logins is ``LOGINS_NOT_OFFERED`` (403); a call that is not the person's
+own is ``LOGIN_NOT_IN_PERSON`` (403); a profile that cannot run on it is
+``CREDENTIAL_NOT_AVAILABLE`` (409). The session's ``credential`` comes back
+with it: a name or a login id, never a value.
+
 **Terminal takeover.** ``POST /{id}/takeover`` (body ``{"cancel_turn": bool}``)
 runs the agent's own TUI in place of the agent: the session is ``taken_over``,
 with its ``lease``. During a turn the call needs ``cancel_turn`` (else
@@ -110,6 +120,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionNotFoundError,
     SessionState,
 )
+from naas_abi_core.services.agent_session.LoginPorts import LoginNotFoundError
 from naas_abi_core.services.agent_session.MachinePorts import MachineNotFoundError
 from naas_abi_core.services.agent_session.paste_files import (
     FILE_CHUNK_BYTES,
@@ -169,7 +180,7 @@ async def _call(fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """A call of the service in a worker thread, its errors as HTTP."""
     try:
         return await run_in_threadpool(fn, *args, **kwargs)
-    except (SessionNotFoundError, MachineNotFoundError) as exc:
+    except (SessionNotFoundError, MachineNotFoundError, LoginNotFoundError) as exc:
         raise _not_found() from exc
     except AgentSessionError as exc:
         raise HTTPException(
@@ -262,6 +273,8 @@ def session_json(session: Session) -> dict[str, Any]:
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
+        # What its agent runs on: "organisation" or a login id, never a value.
+        "credential": session.credential,
         # While taken over: who holds the agent in its TUI, and since when.
         "lease": None
         if session.lease is None
@@ -319,6 +332,15 @@ class StartRequest(BaseModel):
     # checks both names.
     repository: str | None = Field(default=None, min_length=3, max_length=201)
     branch: str | None = Field(default=None, min_length=1, max_length=200)
+    # What the agent runs on: "organisation" or one of the caller's login ids.
+    credential: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # As a start's; none: the session's own, else the caller's order.
+    credential: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PromptRequest(BaseModel):
@@ -389,6 +411,7 @@ async def start_session(
                 direct=body.direct,
                 repository=body.repository,
                 branch=body.branch,
+                credential=body.credential,
             )
 
     return session_json(await _call(start))
@@ -476,12 +499,15 @@ async def cancel_turn(
 @router.post("/{session_id}/resume", dependencies=[declares("agent_session:Resume")])
 async def resume_session(
     session_id: str,
+    body: ResumeRequest | None = None,
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
 ) -> dict[str, str]:
-    """Start the agent of a ``stopped`` session again (``session/load``)."""
+    """Start the agent of a ``stopped`` session again (``session/load``), on
+    the body's ``credential`` if given."""
     await _session(service, user, session_id)
-    state = await _call(service.resume, session_id)
+    credential = body.credential if body is not None else None
+    state = await _call(service.resume, session_id, credential=credential)
     return {"state": state.value}
 
 

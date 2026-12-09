@@ -89,6 +89,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     RETRYABLE,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
+    credential_errors,
     raise_for_error,
     raise_for_login_error,
     raise_for_machine_error,
@@ -298,6 +299,7 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         direct: bool = False,
         repository: str | None = None,
         branch: str | None = None,
+        credential: str | None = None,
     ) -> Session:
         request = pb.StartRequest(
             workspace_id=workspace_id,
@@ -311,18 +313,22 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             request.repository = repository
         if branch is not None:
             request.branch = branch
+        if credential is not None:
+            request.credential = credential
         if machine_id:
             request.machine_id = machine_id
-            # A machine the caller cannot see: MachineNotFoundError (404).
-            response = self._rpc.call(
-                "start",
-                request,
-                pb.StartResponse,
-                machine_id,
-                raise_error=raise_for_start_on_machine,
-            )
-        else:
-            response = self._rpc.call("start", request, pb.StartResponse, None)
+        # A machine or a login the caller cannot see: MachineNotFoundError,
+        # LoginNotFoundError (404).
+        response = self._rpc.call(
+            "start",
+            request,
+            pb.StartResponse,
+            machine_id or None,
+            raise_error=credential_errors(
+                credential,
+                raise_for_start_on_machine if machine_id else raise_for_error,
+            ),
+        )
         return pb_to_session(response.session)
 
     def prompt(
@@ -344,9 +350,17 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         response = self._rpc.call("cancel", request, pb.CancelResponse, session_id)
         return response.cancelled
 
-    def resume(self, session_id: str) -> SessionState:
+    def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
         request = pb.ResumeRequest(session_id=session_id)
-        response = self._rpc.call("resume", request, pb.ResumeResponse, session_id)
+        if credential is not None:
+            request.credential = credential
+        response = self._rpc.call(
+            "resume",
+            request,
+            pb.ResumeResponse,
+            session_id,
+            raise_error=credential_errors(credential, raise_for_error),
+        )
         return SessionState(response.state)
 
     def close(self, session_id: str) -> Session:

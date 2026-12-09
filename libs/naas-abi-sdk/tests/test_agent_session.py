@@ -195,6 +195,34 @@ def test_a_start_on_a_machine_sends_the_machine_and_the_mode_asked():
     assert (session.machine_id, session.direct) == ("m-1", False)
 
 
+def test_a_start_and_a_resume_send_the_credential_asked():
+    client = AsyncMock()
+    client.start.return_value = pb.StartResponse(
+        session=pb.AgentSession(id="s-1", state="starting", owner="m")
+    )
+    client.get.return_value = pb.GetResponse(
+        session=pb.AgentSession(id="s-1", state="idle", owner="m", credential="l-1")
+    )
+    client.resume.return_value = pb.ResumeResponse(state="starting")
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        await sessions.start(workspace_id="ws-1", profile_id="fake")
+        await sessions.start(workspace_id="ws-1", profile_id="fake", credential="l-1")
+        await sessions.resume("s-1")
+        await sessions.resume("s-1", credential="organisation")
+        return await sessions.get("s-1")
+
+    session = asyncio.run(drive())
+    default, named = (call.args[0] for call in client.start.call_args_list)
+    assert not default.HasField("credential")
+    assert named.credential == "l-1"
+    plain, chosen = (call.args[0] for call in client.resume.call_args_list)
+    assert not plain.HasField("credential")
+    assert chosen.credential == "organisation"
+    assert session.credential == "l-1"
+
+
 def test_a_follow_that_fails_after_its_open_backs_off_then_gives_up():
     from naas_abi_sdk.services.errors import ProviderUnavailable
 

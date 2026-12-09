@@ -9,8 +9,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import Profile, Session
+from naas_abi_core.services.agent_session.LoginPorts import LoginToken
 from naas_abi_core.services.agent_session.ProfilePorts import (
     CredentialDelivery,
+    LoginLaunch,
     refuse_on_machine,
 )
 
@@ -28,17 +30,32 @@ def bearer(key: str | None) -> dict[str, str]:
 
 class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
     """Records what it gives (tests). A slot gets ``values[key name]`` when
-    given, else a placeholder ``credential:<key name>``. The MCP header holds
-    the real key (as the local adapter's). ``rotates``: whether it changes the
-    key under a live agent (a sandbox's provider does; False: the runner
-    restarts the agent between turns)."""
+    given, else a placeholder ``credential:<key name>``; a login gets the
+    placeholder ``login:<login id>``. The MCP header holds the real key (as the
+    local adapter's). ``rotates``: whether it changes the key under a live
+    agent (a sandbox's provider does; False: the runner restarts the agent
+    between turns). ``logins``: whether it gives an agent a login.
+
+    ``held``: what each session's "sandbox" holds now, as a sandbox's
+    providers would (variable -> ``secret:<key>`` or ``login:<id>``), until
+    ``revoke``. ``login_tokens``: the token each session got last (in
+    memory, for the tests' checks; its ``repr`` shows ``***``)."""
 
     def __init__(
-        self, values: Mapping[str, str] | None = None, *, rotates: bool = True
+        self,
+        values: Mapping[str, str] | None = None,
+        *,
+        rotates: bool = True,
+        logins: bool = True,
     ) -> None:
         self.values = dict(values or {})
         self.rotates_live = rotates
+        self.takes_logins = logins
         self.launched: list[tuple[str, tuple[str, ...]]] = []  # (session, key names)
+        # (session, login id, variable, provider, the variable it replaced)
+        self.launched_logins: list[tuple[str, str, str, str, str]] = []
+        self.login_tokens: dict[str, LoginToken] = {}
+        self.held: dict[str, dict[str, str]] = {}
         self.rotated: list[str] = []
         self.revoked: list[str] = []
         # The key each session's agent uses now: the one of its header, or of
@@ -50,10 +67,42 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         refuse_on_machine(session)
         with self._lock:
             self.launched.append((session.id, tuple(k for _, _, k in profile.secrets)))
+            held = self.held.setdefault(session.id, {})
+            for _kind, env, _provider, _replaces in profile.logins:
+                held.pop(env, None)  # a login the agent held goes first
+            for env, _provider, key in profile.secrets:
+                held[env] = f"secret:{key}"
         return {
             env: self.values.get(key, f"credential:{key}")
             for env, _provider, key in profile.secrets
         }
+
+    def launch_login(
+        self, session: Session, profile: Profile, login: LoginLaunch
+    ) -> dict[str, str]:
+        refuse_on_machine(session)
+        if not self.takes_logins:
+            raise NotImplementedError("This adapter gives no agent a login")
+        if login.owner != session.owner:
+            raise PermissionError("A login goes only to its owner's session")
+        env = {
+            name: self.values.get(key, f"credential:{key}")
+            for name, _provider, key in profile.secrets
+            if name != login.replaces
+        }
+        env[login.env] = f"login:{login.login_id}"
+        with self._lock:
+            self.launched_logins.append(
+                (session.id, login.login_id, login.env, login.provider, login.replaces)
+            )
+            self.login_tokens[session.id] = login.token
+            held = self.held.setdefault(session.id, {})
+            held.pop(login.replaces, None)  # the key it replaces goes first
+            for name, _provider, key in profile.secrets:
+                if name != login.replaces:
+                    held[name] = f"secret:{key}"
+            held[login.env] = f"login:{login.login_id}"
+        return env
 
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
         refuse_on_machine(session)
@@ -75,6 +124,7 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         with self._lock:
             self.revoked.append(session.id)
             self.current.pop(session.id, None)
+            self.held.pop(session.id, None)
 
 
 class CredentialDeliveryLocalAdapter(CredentialDelivery):

@@ -135,6 +135,10 @@ message AgentSession {
   optional string branch = 23;
   // While taken over (state taken_over): who holds the TUI.
   optional TerminalLease lease = 24;
+  // What its agent runs on: "organisation" (the organisation's key) or the id
+  // of one of its owner's own logins; never a value. None: not chosen yet, or
+  // a session on an enrolled machine.
+  optional string credential = 25;
 }
 
 // The lease of a terminal takeover: tab ids and times, never a terminal byte.
@@ -192,6 +196,9 @@ message StartRequest {
   optional string repository = 8;
   // On this branch of it: checked out, or made when it does not exist.
   optional string branch = 9;
+  // What its agent runs on: "organisation" or the id of one of the caller's
+  // own logins. None: the first entry of the caller's order that has room.
+  optional string credential = 10;
 }
 
 message StartResponse {
@@ -240,6 +247,8 @@ message CancelResponse {
 message ResumeRequest {
   abi.common.v1.CallContext context = 1;
   string session_id = 2;
+  // As StartRequest.credential. None: the session's own, else the owner's order.
+  optional string credential = 3;
 }
 
 message ResumeResponse {
@@ -494,6 +503,10 @@ message ProfileView {
   bool model_offered = 3;
   // Its program has a TUI: its session may be taken over.
   bool terminal = 4;
+  // The kinds of a person's own login its program may run on, in its order.
+  repeated string logins = 5;
+  // It has no organisation key for a slot a login fills: login only.
+  bool login_only = 6;
 }
 
 message ListProfilesRequest {

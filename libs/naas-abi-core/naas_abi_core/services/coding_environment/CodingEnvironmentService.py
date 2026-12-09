@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
@@ -66,6 +67,22 @@ if TYPE_CHECKING:
 # The owner segment of an environment whose owner this service does not know:
 # only grants on every environment (``environment/*``) reach it.
 UNKNOWN_OWNER = "-"
+# Key-like strings that an error of a login grant never repeats.
+_KEY_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
+
+
+class LoginTokenValue(Protocol):
+    """A person's token, in process only: ``reveal()`` gives it; its ``repr``
+    does not (``agent_session``'s ``LoginToken``)."""
+
+    def reveal(self) -> str: ...
+
+
+def _scrubbed(text: str, value: str) -> str:
+    """``text`` without ``value`` and without ``sk-ant-`` forms."""
+    if value:
+        text = text.replace(value, "***")
+    return _KEY_LIKE.sub("***", text)
 
 
 def _missing(workspace_id: str):
@@ -693,6 +710,54 @@ class CodingEnvironmentService(ServiceBase):
                 label=label,
                 env_var=env_var,
             )
+        finally:
+            del value
+
+    def grant_login(
+        self,
+        *,
+        workspace_id: str,
+        login_owner: str,
+        profile: str,
+        env_var: str,
+        token: LoginTokenValue,
+        label: str,
+    ) -> CredentialGrant:
+        """Give a person's own login (``token``, from ``agent_session``: never
+        from a request) to the one sandbox ``workspace_id``, as ``env_var`` of
+        the provider profile ``profile``: its processes see only a
+        placeholder. Checks ``GrantSecret`` on the environment, and that the
+        environment's owner (as the backend records it: OpenShell's
+        ``abi.owner`` label) is ``login_owner``: a login never reaches another
+        person's sandbox. ``label`` names the login, never its value. In
+        process only: no NATS subject. It never returns the value; its errors
+        are scrubbed of it."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        try:
+            owner = adapter.get_status(workspace_id=workspace_id).owner
+        except WorkspaceNotFoundError:
+            owner = ""
+        if not login_owner or owner != login_owner:
+            raise AccessDeniedError(
+                f"A login goes only to a sandbox of its owner: {workspace_id} is not"
+            )
+        value = token.reveal()
+        try:
+            return adapter.grant_credential(
+                workspace_id=workspace_id,
+                profile=profile,
+                value=value,
+                label=label,
+                env_var=env_var,
+            )
+        except CodingEnvironmentError as exc:
+            raise type(exc)(_scrubbed(str(exc), value), status=exc.status) from None
+        except Exception as exc:  # noqa: BLE001 - never the value in an error
+            raise CodingEnvironmentError(
+                f"The login was not granted to {workspace_id}: "
+                f"{_scrubbed(str(exc), value)[:400]}"
+            ) from None
         finally:
             del value
 
