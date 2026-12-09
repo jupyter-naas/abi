@@ -387,3 +387,44 @@ fail-closed guarantee, and let Access › Audit read the event log.
   `iam-activity-coverage` (every pull request into `main`): both `--check` commands, core's
   `action_types_test` and `action_coverage_test`, Nexus's `action_types_test` and
   `action_coverage_test` (the gate), then the report.
+
+## Implementation (S6 #1868, core services): the kernel services' domain events
+
+Decided on 2026-12-09 (#1868): a domain event where it carries value, a permanent reason
+where the change is internal bookkeeping. Each type is an `abi:LogProcess` subclass in its
+service's `*EventOntology.ttl`, names the actions it realizes (`abi:realizesAction`), is
+named back in their `ActionSpec.events`, and is published with `EventService.emit` (S2's
+actor and trace, appended as the engine, never failing the change) once the change succeeded.
+Payloads hold names, ids, counts and outcomes: never rows, document bodies, file contents,
+comment bodies, tokens or emails.
+
+| Service | Event types (new) | Realize |
+|---|---|---|
+| dataset | `DatasetCreated`, `DatasetWritten` (mode, row count, snapshot, streamed), `DatasetDropped`, `DatasetMaintained` (flush or compact), `DatasetError` (the exception's class only) | `Create`; `Write`, `WriteStream`; `Drop`; `Flush`, `Compact`; all six |
+| document | `CollectionEnsured`, `CollectionDropped`, `DocumentsPut`, `DocumentsDeleted`, `DocumentStoreError` | `EnsureCollection`, `DropCollection`, `Put`, `Delete`; all four |
+| discovery | `ModuleRegistered` (a new instance only), `ModuleUnregistered` (cause `unregistered` or `evicted`), `JobRunChange` (operation `trigger`, `schedule`, `cancel`; written by the engine's broker control) | `Register`; `Unregister`, `Evict`; `TriggerJob`, `ScheduleJob`, `CancelJobRun` |
+| agent | `AgentRunCancelled` | `discovery:CancelAgentRun` |
+| module | `RunStarted` (`ModuleRunEventOntology`, under discovery: kind, module scope, run id; when a job host accepts a run) | `module:RunWorkflow`, `RunPipeline`, `RunJob` |
+| source_control | `RepoChange`, `BranchChange`, `FilesCommitted` (a count, no content), `CommentAdded` (no body), `GitTokenMinted` (never the token) | `EnsureRepo`, `DeleteRepo`, `AddCollaborator`, `SetBranchProtection`; `CreateBranch`, `DeleteBranch`; `UpsertFile`, `UpsertFiles`; `AddComment`; `MintGitToken` |
+| email | `EmailDeleted` | `DeleteSent` |
+| triple_store | (`SchemaRemoved`, `TripleStoreError` linked) | `RemoveSchema`, a new admin action that now guards `remove_schema` |
+| identity | `identity:SignIn`, real sign-ins only: an interactive sign-in (a code exchanged, the built-in login's email code included), succeeded, failed (with its OAuth or token-check code) or refused to a suspended/deleted user, and a refresh refused to such a user (provider, subject, IAM user, method `code`/`refresh`, outcome, reason). A token verification, IAM's token exchange and a successful refresh record nothing: the volume follows sign-ins, not requests | `Authenticate`, `SignIn` |
+| iam | `TokenRevocation`, `ManifestSubmitted` (`IAMEventOntology`); `PrincipalChange` gains `create_user`, `update_user`, `link_user`, published by IAM itself | `RevokeTokens`; `SubmitManifest`; `CreateUser`, `LinkUser` |
+
+- **No loop.** The activity log and the engine's agent memory are stored through the
+  document service in the core's sealed namespaces (`naas_abi_core.*`): the document
+  service publishes nothing for them. The event log is never stored through it.
+- **Services that are not a `ServiceBase`** (discovery, the broker control, the job host,
+  IAM, identity) take an emitter (`emit`); IAM and identity, loaded before the event log,
+  fall back to the process's event service (`engine.context`).
+- **Permanent exemptions** (the registry's reasons): `dataset:QueryUnchecked` (engine-only
+  maintenance SQL), `discovery:Renew` (heartbeat), `coding_environment:EnsureUser` and
+  `source_control:EnsureUser` (idempotent provisioning), `triple_store:HandleViewEvent`
+  (view maintenance), `identity:ProvisionUser`, `UpdateProvisionedUser`,
+  `DeleteProvisionedUser` (called as api inside an audited `AccountChange`), and
+  `iam:ExchangeToken` (per request), `ClaimPendingGrants`, `PutPlacement`,
+  `DeletePlacement`, `PutScope`, `DeleteScope`, `RewriteNames`, `RegisterCatalog`.
+- **The gate** after the core half: 252 write and admin actions (`RemoveSchema` added),
+  100 covered, 152 exempt (108 tagged S6, all `nexus`, and 44 lasting); 107 event types, 82
+  linked, 25 exempt (the 18 Nexus identity events tagged S6, 7 lasting); 0 gaps. No core
+  entry is tagged S6 any more; the Nexus half closes the rest.

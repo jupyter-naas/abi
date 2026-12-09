@@ -143,5 +143,13 @@ CATALOG = ActionCatalog(
             description="Load an ontology into the schema graph under its source.",
             events=event_types(EVENTS, "SchemaLoaded", "TripleStoreError"),
         ),
+        # In process only: no NATS subject. The bookkeeping runs as the engine.
+        service_action(
+            "RemoveSchema",
+            "admin",
+            (SCHEMA,),
+            description="Remove a schema of the schema graph, by its source.",
+            events=event_types(EVENTS, "SchemaRemoved", "TripleStoreError"),
+        ),
     ),
 )

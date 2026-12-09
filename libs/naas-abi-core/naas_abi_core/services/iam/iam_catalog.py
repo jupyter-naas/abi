@@ -23,7 +23,8 @@ from naas_abi_core.services.secret.iam_catalog import SEALS as SECRET_SEALS
 
 SERVICE = "iam"
 SUBJECT_PREFIX = "abi.iam.v1"
-# The records of the administration changes made to IAM (``IAMChangeEventOntology``, #1866).
+# The records of the administration changes made to IAM (``IAMChangeEventOntology``, #1866),
+# and of its own changes no administrator makes (``IAMEventOntology``, #1868).
 EVENTS = "http://ontology.naas.ai/abi/iam/"
 
 
@@ -140,8 +141,21 @@ CATALOG = ActionCatalog(
         _action("Explain", "read", ("principal",), "explain"),
         _action("Simulate", "read", ("principal",)),
         _action("ExchangeToken", "write", ("audience",), "exchange_token"),
-        _action("RevokeTokens", "admin", ("principal",), "revoke_tokens"),
-        _action("CreateUser", "admin", ("principal",), "ensure_user", creates=True),
+        _action(
+            "RevokeTokens",
+            "admin",
+            ("principal",),
+            "revoke_tokens",
+            events=("TokenRevocation",),
+        ),
+        _action(
+            "CreateUser",
+            "admin",
+            ("principal",),
+            "ensure_user",
+            creates=True,
+            events=("PrincipalChange",),
+        ),
         _action(
             "CreateServiceAccount",
             "admin",
@@ -171,7 +185,7 @@ CATALOG = ActionCatalog(
             "resume_principal",
             events=("PrincipalChange",),
         ),
-        _action("LinkUser", "admin", ("principal",)),
+        _action("LinkUser", "admin", ("principal",), events=("PrincipalChange",)),
         # Seeing the product as another person, read-only: decided by
         # ``IAMService.view_as_verdict`` with the rule that the person holds no
         # more than the viewer. In process only: no subject.
@@ -290,7 +304,13 @@ CATALOG = ActionCatalog(
             events=("ServiceAccountChange",),
         ),
         # A module submits its own manifest (builtin.module_bootstrap).
-        _action("SubmitManifest", "write", ("manifest",), "submit_manifest"),
+        _action(
+            "SubmitManifest",
+            "write",
+            ("manifest",),
+            "submit_manifest",
+            events=("ManifestSubmitted",),
+        ),
         _action(
             "ApproveManifest",
             "admin",

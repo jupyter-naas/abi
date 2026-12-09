@@ -1,0 +1,82 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix iam: <http://ontology.naas.ai/abi/iam/> .
+
+# What IAM records of its own changes that are not an administrator's
+# (IAMChangeEventOntology holds those): a principal's tokens revoked, and a
+# module's manifest submitted. Published by IAMService once the change is made.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+
+abi:IAMEventOntology a owl:Ontology ;
+  dc:title "IAM Event Ontology"@en ;
+  dc:description "Events IAM records of its own changes that no administrator makes: the tokens of a principal revoked, and the manifest a module submitted."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.iam" ;
+  abi:ontologyResource "ontologies/modules/IAMEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/IAMEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# TokenRevocation: published after IAMService.revoke_tokens() succeeds.
+iam:TokenRevocation a owl:Class ;
+    rdfs:label "TokenRevocation"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/iam/RevokeTokens> ;
+    skos:definition "An event recorded when every token issued so far to or for a principal stops working (signed out everywhere), with the links and keys revoked with them."@en .
+
+# ManifestSubmitted: published after IAMService.submit_manifest() records a new
+# or rolled-back manifest (pending), or approves it at once (auto approval). A
+# resubmission of a manifest already decided changes nothing and is not recorded.
+iam:ManifestSubmitted a owl:Class ;
+    rdfs:label "ManifestSubmitted"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/iam/SubmitManifest> ;
+    skos:definition "An event recorded when a module submits a permission manifest IAM had not decided on: pending until an administrator approves it, or approved at once when the platform approves automatically."@en .
+
+iam:principalId a owl:DatatypeProperty ;
+    rdfs:label "principal id"@en ;
+    rdfs:domain iam:TokenRevocation, iam:ManifestSubmitted ;
+    rdfs:range xsd:string ;
+    skos:definition "The IAM principal the event is about: whose tokens were revoked, or the module's service account that submitted the manifest."@en .
+
+iam:includeKeys a owl:DatatypeProperty ;
+    rdfs:label "include keys"@en ;
+    rdfs:domain iam:TokenRevocation ;
+    rdfs:range xsd:boolean ;
+    skos:definition "Whether the principal's personal API keys were revoked too (they are kept otherwise)."@en .
+
+iam:keysRevoked a owl:DatatypeProperty ;
+    rdfs:label "keys revoked"@en ;
+    rdfs:domain iam:TokenRevocation ;
+    rdfs:range xsd:integer ;
+    skos:definition "The number of keys (links, coding keys, and personal keys when included) the revocation revoked."@en .
+
+iam:moduleId a owl:DatatypeProperty ;
+    rdfs:label "module id"@en ;
+    rdfs:domain iam:ManifestSubmitted ;
+    rdfs:range xsd:string ;
+    skos:definition "The id of the module that submitted the manifest."@en .
+
+iam:project a owl:DatatypeProperty ;
+    rdfs:label "project"@en ;
+    rdfs:domain iam:ManifestSubmitted ;
+    rdfs:range xsd:string ;
+    skos:definition "The project the module runs in."@en .
+
+iam:manifestSha256 a owl:DatatypeProperty ;
+    rdfs:label "manifest sha256"@en ;
+    rdfs:domain iam:ManifestSubmitted ;
+    rdfs:range xsd:string ;
+    skos:definition "The SHA-256 of the manifest as IAM stores it: its version."@en .
+
+iam:manifestStatus a owl:DatatypeProperty ;
+    rdfs:label "manifest status"@en ;
+    rdfs:domain iam:ManifestSubmitted ;
+    rdfs:range xsd:string ;
+    skos:definition "The manifest's status once submitted: pending (an administrator decides) or approved (approved automatically)."@en .

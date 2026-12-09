@@ -73,6 +73,12 @@ CATALOG = ActionCatalog(
             creates=True,
             events=event_types(EVENTS, "EmailSent", "EmailError"),
         ),
-        _action("DeleteSent", "write", ("message",), "delete_sent"),
+        _action(
+            "DeleteSent",
+            "write",
+            ("message",),
+            "delete_sent",
+            events=event_types(EVENTS, "EmailDeleted"),
+        ),
     ),
 )

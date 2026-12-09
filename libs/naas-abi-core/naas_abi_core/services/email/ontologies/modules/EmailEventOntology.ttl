@@ -10,7 +10,7 @@
 
 email:EmailEventOntology a owl:Ontology ;
   dc:title "Email Event Ontology"@en ;
-  dc:description "Events emitted by the EmailService when messages are sent or fail to send."@en ;
+  dc:description "Events emitted by the EmailService when messages are sent, fail to send, or their kept copies are deleted."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
   owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.email" ;
@@ -31,6 +31,13 @@ email:EmailError a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/email/Send> ;
     skos:definition "An event recorded when sending an email raises an exception."@en .
+
+# EmailDeleted: published after EmailService.delete_sent() succeeds.
+email:EmailDeleted a owl:Class ;
+    rdfs:label "EmailDeleted"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/email/DeleteSent> ;
+    skos:definition "An event recorded when the kept copy of a sent email is deleted (the message itself is not recalled)."@en .
 
 email:to a owl:DatatypeProperty ;
     rdfs:label "to"@en ;
@@ -55,3 +62,9 @@ email:message a owl:DatatypeProperty ;
     rdfs:domain email:EmailError ;
     rdfs:range xsd:string ;
     skos:definition "String representation of the exception raised by the adapter."@en .
+
+email:messageId a owl:DatatypeProperty ;
+    rdfs:label "message id"@en ;
+    rdfs:domain email:EmailDeleted ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the kept copy of a sent message."@en .

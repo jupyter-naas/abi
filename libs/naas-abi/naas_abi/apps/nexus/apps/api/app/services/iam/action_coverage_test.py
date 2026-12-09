@@ -74,12 +74,12 @@ def test_the_generic_records_cover_no_action(report: Coverage):
 def test_a_new_uncovered_action_fails_the_gate(tmp_path: Path):
     """Drop one exemption: the gate names that action."""
     data = yaml.safe_load(EXEMPTIONS_FILE.read_text(encoding="utf-8"))
-    del data["actions"]["email"]["DeleteSent"]
+    del data["actions"]["discovery"]["Renew"]
     trimmed = tmp_path / "exemptions.yaml"
     trimmed.write_text(yaml.safe_dump(data), encoding="utf-8")
     gaps = platform_coverage(trimmed).gaps
     assert gaps == (
-        "action email:DeleteSent (write) names no event type: add one to its "
+        "action discovery:Renew (write) names no event type: add one to its "
         "ActionSpec.events, or exempt it with a reason",
     )
 

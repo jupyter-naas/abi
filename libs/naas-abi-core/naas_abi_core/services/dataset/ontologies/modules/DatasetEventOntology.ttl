@@ -26,3 +26,69 @@ ds:inlinedRecords a owl:DatatypeProperty ;
 ds:thresholdRecords a owl:DatatypeProperty ;
     rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:positiveInteger ;
     skos:definition "Number of unflushed catalog records at or above which the catalog pressure check emits the warning event."@en .
+
+# The changes a dataset write or administration makes (#1868). Published by
+# DatasetService once the change succeeded; DatasetError when the adapter
+# failed it. Metadata only: never the rows.
+
+ds:DatasetCreated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/dataset/Create> ;
+    rdfs:label "Dataset created" ;
+    skos:definition "An event recorded when a dataset is created in its namespace."@en .
+
+ds:DatasetWritten a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/dataset/Write>,
+        <http://ontology.naas.ai/abi/action/dataset/WriteStream> ;
+    rdfs:label "Dataset written" ;
+    skos:definition "An event recorded when rows are committed to a dataset, as one snapshot, from a list of rows or a stream."@en .
+
+ds:DatasetDropped a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/dataset/Drop> ;
+    rdfs:label "Dataset dropped" ;
+    skos:definition "An event recorded when a dataset is dropped from its namespace."@en .
+
+ds:DatasetMaintained a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/dataset/Compact>,
+        <http://ontology.naas.ai/abi/action/dataset/Flush> ;
+    rdfs:label "Dataset maintained" ;
+    skos:definition "An event recorded when a dataset's storage is maintained: its inlined rows flushed to files, or its files compacted."@en .
+
+ds:DatasetError a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/dataset/Compact>,
+        <http://ontology.naas.ai/abi/action/dataset/Create>,
+        <http://ontology.naas.ai/abi/action/dataset/Drop>,
+        <http://ontology.naas.ai/abi/action/dataset/Flush>,
+        <http://ontology.naas.ai/abi/action/dataset/Write>,
+        <http://ontology.naas.ai/abi/action/dataset/WriteStream> ;
+    rdfs:label "Dataset error" ;
+    skos:definition "An event recorded when a dataset change fails in the dataset store."@en .
+
+ds:datasetName rdfs:domain ds:DatasetCreated, ds:DatasetWritten, ds:DatasetDropped, ds:DatasetMaintained, ds:DatasetError .
+ds:namespace rdfs:domain ds:DatasetCreated, ds:DatasetWritten, ds:DatasetDropped, ds:DatasetMaintained, ds:DatasetError .
+
+ds:snapshotId a owl:DatatypeProperty ;
+    rdfs:domain ds:DatasetCreated, ds:DatasetWritten ; rdfs:range xsd:integer ;
+    skos:definition "Identifier of the catalog snapshot the change committed."@en .
+ds:writeMode a owl:DatatypeProperty ;
+    rdfs:domain ds:DatasetWritten ; rdfs:range xsd:string ;
+    skos:definition "How the rows were written: append, replace or upsert."@en .
+ds:rowCount a owl:DatatypeProperty ;
+    rdfs:domain ds:DatasetWritten ; rdfs:range xsd:nonNegativeInteger ;
+    skos:definition "Number of rows the write sent to the dataset."@en .
+ds:streamed a owl:DatatypeProperty ;
+    rdfs:domain ds:DatasetWritten ; rdfs:range xsd:boolean ;
+    skos:definition "Whether the rows came as a stream (WriteStream) rather than one list (Write)."@en .
+ds:operation a owl:DatatypeProperty ;
+    rdfs:domain ds:DatasetMaintained, ds:DatasetError ; rdfs:range xsd:string ;
+    skos:definition "Name of the dataset operation: flush or compact for a maintenance, the failed one for an error (create, write, write_stream, drop, flush, compact)."@en .
+ds:errorType a owl:DatatypeProperty ;
+    rdfs:domain ds:DatasetError ; rdfs:range xsd:string ;
+    skos:definition "Class name of the exception the dataset store raised; its message is not recorded, as it may quote row values."@en .

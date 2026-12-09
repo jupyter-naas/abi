@@ -15,19 +15,32 @@ from typing import Any, TypeVar
 
 Result = TypeVar("Result")
 
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     CallContext,
     current_call_context,
     use_call_context,
 )
+from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
+    AgentRunCancelled,
+)
 from naas_abi_core.services.discovery.caller import run_owner
 from naas_abi_core.services.discovery.discovery_ports import (
+    EventSinkPort,
     RegistryPort,
     RevisionConflict,
 )
 from naas_abi_core.services.discovery.iam_catalog import CATALOG
+from naas_abi_core.services.discovery.ontologies.modules.DiscoveryEventOntology import (
+    ModuleRegistered,
+    ModuleUnregistered,
+)
+from naas_abi_core.services.discovery.ontologies.modules.ModuleRunEventOntology import (
+    RunStarted,
+)
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService, PermissionDeniedError
+from naas_abi_core.services.iam.module_scopes import run_kind
 from naas_abi_core.services.iam.modules import subject_token
 from naas_abi_core.services.iam.names import resource_name
 from naas_abi_proto.discovery.v1 import discovery_pb2 as pb
@@ -237,9 +250,14 @@ class DiscoveryService:
         project: str = "default",
         iam: IIAMService | None = None,
         admin_identities: Iterable[str] = DEFAULT_ADMIN_IDENTITIES,
+        events: EventSinkPort | None = None,
     ):
         """Evicting is ``discovery:Evict``, a policy. ``admin_identities`` only
-        serves a discovery with no IAM, which allows nothing else to evict."""
+        serves a discovery with no IAM, which allows nothing else to evict.
+
+        ``events``: where its domain events are recorded once a change is made
+        (``ModuleRegistered``, ``ModuleUnregistered``, ``AgentRunCancelled``,
+        ``RunStarted``); None records none."""
         if not math.isfinite(lease_seconds) or lease_seconds < 1:
             raise ValueError("lease_seconds must be finite and at least 1")
         if not math.isfinite(snapshot_seconds) or snapshot_seconds < 0:
@@ -248,6 +266,7 @@ class DiscoveryService:
         self.registry, self.lease_seconds, self.clock = registry, lease_seconds, clock
         self.project = project
         self.iam = iam
+        self.events = events
         self.guard = ServiceGuard(CATALOG, lambda: self.iam)
         # The registry as this replica last read or wrote it, and when. Agent
         # polls are allowed from it for snapshot_seconds (see authorize_agent).
@@ -261,6 +280,30 @@ class DiscoveryService:
         # never changes, so a heartbeat checks it without reading the registry.
         self._modules: dict[str, str] = {}
         self._pending: list[tuple[Callable[[pb.RegistryState], Any], Any]] = []
+
+    # -- events -------------------------------------------------------------------
+
+    async def _record(self, event: Any, caller: CallContext | None = None) -> None:
+        """Record ``event`` for the current call, or ``caller`` (whom the
+        provider forwarded), off the loop. Never fails the operation: the
+        registry is the source of truth, its record best effort."""
+        events = self.events
+        if events is None:
+            return
+
+        def emit() -> None:
+            try:
+                if caller is None:
+                    events.emit(event)
+                    return
+                with use_call_context(caller):
+                    events.emit(event)
+            except Exception as exc:  # noqa: BLE001 - recording is fail-open
+                logger.warning(
+                    f"Discovery: could not record {type(event).__name__}: {exc!r}"
+                )
+
+        await asyncio.to_thread(emit)
 
     # -- authorization ------------------------------------------------------------
 
@@ -799,6 +842,10 @@ class DiscoveryService:
                 self._parts(req.descriptor.module_id),
                 _error("PERMISSION_DENIED", "Registering this module is not allowed"),
             )
+        # Whether the last application of ``apply`` added the instance (a write
+        # retried after another replica's applies it again): a repeated
+        # registration of the same instance changes nothing, and records nothing.
+        added = [False]
 
         def apply(state):
             self._validate(req, state)
@@ -807,6 +854,7 @@ class DiscoveryService:
                 (r for r in state.records if r.instance.instance_id == req.instance_id),
                 None,
             )
+            added[0] = record is None
             if record is not None:
                 self._authorize(record, req.lease_token, owner)
                 _require(
@@ -843,7 +891,14 @@ class DiscoveryService:
                 lease_seconds=max(0, record.instance.expires_at - self.clock()),
             )
 
-        return await self._mutate(apply)
+        response = await self._mutate(apply)
+        if added[0]:
+            await self._record(
+                ModuleRegistered(
+                    module_id=req.descriptor.module_id, instance_id=req.instance_id
+                )
+            )
+        return response
 
     async def _require_on_instance(
         self, action: str, instance_id: str, not_found: Callable[[], BaseException]
@@ -896,15 +951,29 @@ class DiscoveryService:
             "Unregister", req.instance_id, _error("INSTANCE_NOT_FOUND", req.instance_id)
         )
 
+        # The module of the instance the last application of ``apply`` removed.
+        removed: list[str] = []
+
         def apply(state):
+            removed.clear()
             for i, record in enumerate(state.records):
                 if record.instance.instance_id == req.instance_id:
                     self._authorize(record, req.lease_token, owner)
+                    removed.append(record.instance.descriptor.module_id)
                     del state.records[i]
                     break
             return pb.UnregisterResponse()
 
-        return await self._mutate(apply)
+        response = await self._mutate(apply)
+        if removed:
+            await self._record(
+                ModuleUnregistered(
+                    module_id=removed[0],
+                    instance_id=req.instance_id,
+                    cause="unregistered",
+                )
+            )
+        return response
 
     async def evict(self, req: pb.EvictRequest, owner: str) -> pb.EvictResponse:
         """Remove a registration whatever its lease: ``discovery:Evict`` on its module.
@@ -944,7 +1013,15 @@ class DiscoveryService:
                     return pb.EvictResponse(instance=evicted)
             raise DiscoveryError("INSTANCE_NOT_FOUND", req.instance_id)
 
-        return await self._mutate(apply)
+        response = await self._mutate(apply)
+        await self._record(
+            ModuleUnregistered(
+                module_id=response.instance.descriptor.module_id,
+                instance_id=req.instance_id,
+                cause="evicted",
+            )
+        )
+        return response
 
     async def get_module(self, req: pb.GetModuleRequest) -> pb.GetModuleResponse:
         _require(
@@ -1067,6 +1144,16 @@ class DiscoveryService:
                 caller,
             )
             response.run_authorized = self.guard.enforcing
+            if operation == "cancel":
+                # Allowed: the agent's host stops the run on this answer.
+                await self._record(
+                    AgentRunCancelled(
+                        module_id=module_id,
+                        agent_name=req.agent_name,
+                        invocation_id=req.invocation_id,
+                    ),
+                    caller,
+                )
         response.caller_identity = run_owner(caller)
         return response
 
@@ -1239,15 +1326,25 @@ class DiscoveryService:
         _require(declared is not None, "JOB_NOT_FOUND", req.job_name)
         response = pb.AuthorizeJobResponse()
         if caller is not None:
+            workflow = declared is not None and declared.kind == "workflow"
+            module_id = record.instance.descriptor.module_id
             await self.require_job(
-                record.instance.descriptor.module_id,
+                module_id,
                 req.job_name,
                 req.operation,
                 req.run_id,
                 caller,
-                workflow=declared is not None and declared.kind == "workflow",
+                workflow=workflow,
             )
             response.caller_identity = run_owner(caller)
+            if req.operation == "trigger":
+                # Allowed: the host starts the run on this answer.
+                await self._record(
+                    run_started(
+                        self.project, module_id, req.job_name, req.run_id, workflow
+                    ),
+                    caller,
+                )
         return response
 
     async def require_job(
@@ -1278,6 +1375,23 @@ class DiscoveryService:
                 )
 
         await asyncio.to_thread(check)
+
+
+def run_started(
+    project: str, module_id: str, job_name: str, run_id: str, workflow: bool
+) -> RunStarted:
+    """The record of a run a job's host starts for a caller: its module scope
+    (``module:RunWorkflow``, ``RunPipeline`` or ``RunJob``), wherever its host
+    asks (discovery for a module's, the engine's authorizer for its own)."""
+    kind = run_kind(job_name, workflow=workflow)
+    return RunStarted(
+        run_kind=kind,
+        module_scope=f"{kind}/{module_id}/{job_name}",
+        module_id=module_id,
+        run_name=job_name,
+        run_id=run_id,
+        project=project,
+    )
 
 
 # A decision that refuses whatever else allows: an explicit Deny, a seal, a
