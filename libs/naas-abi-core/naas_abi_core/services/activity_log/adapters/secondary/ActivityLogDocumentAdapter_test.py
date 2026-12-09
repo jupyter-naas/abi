@@ -713,3 +713,38 @@ def test_over_nats_a_batch_past_one_request_is_cut_to_fit_the_broker(
     stored = adapter.query(actor)
     assert [e.attributes["i"] for e in stored] == list(range(-1, 12))
     assert [e.seq for e in stored] == list(range(1, 14))
+
+
+def test_query_across_orders_by_time_even_where_an_actor_s_seq_does_not(root):
+    """A slow request is recorded once answered, after quicker ones stamped later: its seq
+    comes after theirs, its time before. Read across actors, the time decides (#1916)."""
+    adapter = wired(root)
+    base = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
+    for actor, second in (("user:a", 5), ("user:b", 3), ("user:a", 1)):
+        adapter.record(
+            ActivityEvent(
+                actor_id=actor,
+                event_type="http.request",
+                timestamp=base.replace(second=second),
+                attributes={"second": second},
+            )
+        )
+
+    with adapter.query_across() as events:
+        read = [(e.actor_id, e.seq, e.attributes["second"]) for e in events]
+    assert read == [("user:a", 2, 1), ("user:b", 1, 3), ("user:a", 1, 5)]
+
+
+def test_query_across_narrows_to_more_actors_than_one_query_names(root, monkeypatch):
+    from naas_abi_core.services.activity_log.adapters.secondary import (
+        ActivityLogDocumentAdapter as module,
+    )
+
+    adapter = wired(root)
+    adapter.record_many(
+        [ActivityEvent(actor_id=f"user:{n}", event_type="x") for n in range(4)]
+    )
+    monkeypatch.setattr(module, "MAX_IN_VALUES", 2)
+
+    with adapter.query_across(actors=["user:0", "user:2", "user:3"]) as events:
+        assert sorted(e.actor_id for e in events) == ["user:0", "user:2", "user:3"]

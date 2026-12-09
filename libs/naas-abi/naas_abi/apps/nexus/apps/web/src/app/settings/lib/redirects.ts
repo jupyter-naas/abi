@@ -9,6 +9,9 @@ import {
   SYSTEM_PATH,
   legacyDataPath,
   legacySystemTabPath,
+  movedActivityPath,
+  movedRequestsPath,
+  movedTracesPath,
   systemViewPath,
 } from '../system/system-tabs';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
@@ -46,8 +49,14 @@ export const PLATFORM_SETTINGS_SECTIONS: readonly string[] = [
 
 // `/workspace/<id>/admin/...`, also behind an org's `/org/<slug>` prefix.
 const WORKSPACE_ADMIN = /^(?:\/org\/[^/]+)?\/workspace\/[^/]+\/admin\/(system|events)(?:\/.*)?$/;
-// `/settings/system/<view>[/...]`: Data, Live traffic, Traces and Events were System pages.
+// `/settings/system/<view>[/...]`: Data, Live traffic and Events were System pages.
 const OLD_SYSTEM_PAGE = /^\/settings\/system\/([^/]+)\/?$/;
+// `/settings/activity/{traffic,traces}`: Activity pages until Traces moved to System (#1872).
+const OLD_ACTIVITY_TRACES = /^\/settings\/activity\/(traffic|traces)\/?$/;
+// `/settings/activity/{events,event-store}`: the Activity pages before they were one (#1871).
+const OLD_ACTIVITY_PAGE = /^\/settings\/activity\/(events|event-store)\/?$/;
+// `/settings/activity/log`: the Activity log, Requests since (#1873).
+const OLD_ACTIVITY_LOG = /^\/settings\/activity\/log\/?$/;
 // `/settings/<table slug>[/<row id>]`, the table pages before the Nexus tables page.
 const OLD_TABLE_PAGE = /^\/settings\/([A-Za-z0-9_]+)(\/.*)?$/;
 // `/settings/users/<row id>`, a row of the users table before Users was a page of its own. A
@@ -59,10 +68,15 @@ const OLD_USERS_ROW = /^\/settings\/users\/(user-[^/]+)$/;
  * - `/settings/roles?section=…` (Roles & permissions, split up) → the page of Access it opened,
  *   People & roles to Users (`components/access/access-paths.ts`, `oldAccessRedirect`);
  * - `/workspace/<id>/admin/system?tab=<tab>` → that System page (Access: Platform › Access);
- * - `/workspace/<id>/admin/events` → System's Events page;
+ * - `/workspace/<id>/admin/events` → the Activity page;
  * - `/settings/system/access` → Platform › Access;
  * - `/settings/system/data?service=<name>` → that service's page;
- * - `/settings/system/{traffic,traces,events}` → the same page under `/settings/activity`;
+ * - `/settings/system/events` → the Activity page (`/settings/activity`);
+ * - `/settings/activity/events` → the Activity page, `/settings/activity/event-store` → its
+ *   Types (or the event its `item` named), their query kept (#1871);
+ * - `/settings/activity/log` (the Activity log) → Requests, its actor and event kept (#1873);
+ * - `/settings/system/traffic`, `/settings/activity/traffic` (Live traffic) → Traces' Live mode,
+ *   `/settings/activity/traces` → Traces under System, their query kept;
  * - `/settings/system/jobs` → `/settings/system/orchestrations` (renamed);
  * - `/settings/modules` (Modules & features, removed) → Platform › Access;
  * - `/settings/console` (the Console, removed) → `/settings`;
@@ -88,8 +102,16 @@ export function platformSettingsRedirect(pathname: string, search = ''): string 
   }
   if (pathname === OLD_CONSOLE_PATH || pathname.startsWith(`${OLD_CONSOLE_PATH}/`)) return '/settings';
 
+  const activityTraces = OLD_ACTIVITY_TRACES.exec(pathname)?.[1];
+  if (activityTraces === 'traffic' || activityTraces === 'traces') return movedTracesPath(activityTraces, params);
+
+  const activityPage = OLD_ACTIVITY_PAGE.exec(pathname)?.[1];
+  if (activityPage === 'events' || activityPage === 'event-store') return movedActivityPath(activityPage, params);
+  if (OLD_ACTIVITY_LOG.test(pathname)) return movedRequestsPath(params);
+
   const systemPage = OLD_SYSTEM_PAGE.exec(pathname)?.[1];
   if (systemPage === 'data') return legacyDataPath(params);
+  if (systemPage === 'traffic') return movedTracesPath('traffic', params);
   const renamed = systemPage && Object.hasOwn(RENAMED_SYSTEM_VIEWS, systemPage) ? RENAMED_SYSTEM_VIEWS[systemPage] : null;
   if (renamed) return `${systemViewPath(renamed)}${query}`;
   const activity = ACTIVITY_VIEWS.find((view) => view === systemPage);
