@@ -26,6 +26,7 @@ from naas_abi_core.services.iam.tests.iam_harness import (
 )
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.host.schedules_tick_test import served
 from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.schedules.domain.schedules import OWNER_LOST
 from naas_abi_core.services.work.tests.caps import cap_statements
@@ -83,7 +84,7 @@ def work(h, work_store, object_storage, clock) -> Iterator[WorkService]:
     service = WorkService(host, InMemoryHistory())
     service.set_services(IEngine.Services(iam=h.iam))
     host.start()
-    wait_for(lambda: host.serving)
+    wait_for(lambda: served(host))
     try:
         yield service
     finally:

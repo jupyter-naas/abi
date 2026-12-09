@@ -352,8 +352,8 @@ def test_fencing_releases_the_work_lease_and_restoring_takes_it_again(parts):
     assert parts.order[-1] == "start_work"
     (owner,) = work.start.call_args.args
     assert owner == engine.instance_id
-    # With jobs, the kernel job ticks the schedules; else the work host's own loop does.
-    assert work.start.call_args.kwargs == {"ticks_schedules": not engine.hosts_jobs}
+    # The work host's own loop ticks the schedules; with jobs, after the kernel job.
+    assert work.start.call_args.kwargs == {"job_ticks": engine.hosts_jobs}
     engine.shutdown()
 
 

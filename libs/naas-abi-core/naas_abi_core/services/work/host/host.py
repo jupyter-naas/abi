@@ -18,13 +18,15 @@ engine (`RunService.session_changed`). The sessions it follows are those its wor
 the live ones of their runs at adoption and at each sweep, when it reads each one's state again
 (`WorkspaceWork.follow_up`): a report that comes twice gives the same result, and one the bus lost is late, not lost.
 
-The schedules: the tick (`tick`) fires each due schedule of the due index (`DocumentScheduleJobs`), on the host's loop,
-whatever thread asks for it: the kernel job `work_schedules` each minute in NATS mode, else this host's own loop each
-`tick_seconds` (`tick_in_loop`). Only while it serves; else it does nothing (the job ends SKIPPED). After the fires,
-the tick starts the check of the schedules paused for their owner in a task of its own (`_owners_back`): it never
-holds a fire back. Once its adoption ends and it serves, the host puts the due index right for the whole platform, in
-its adoption's task (`_sync_jobs`): one read of the index, each workspace's schedules, and one read of the schedules'
-numbers; a workspace composed later is put right at its composition.
+The schedules: the tick (`tick`) fires each due schedule of the due index (`DocumentScheduleJobs`), on the host's
+loop, whatever thread asks for it: the kernel job `work_schedules` each minute in NATS mode, and this host's own loop
+at each multiple of `tick_seconds` on the wall clock (`tick_in_loop`): at the minute's start without the job, `after`
+seconds later with it, for a minute whose trigger reached an engine without the work lease (its run ends SKIPPED
+there). Only while it serves; else it does nothing. A tick is safe to repeat: the second one of a minute finds nothing
+due. After the fires, the tick starts the check of the schedules paused for their owner in a task of its own
+(`_owners_back`): it never holds a fire back. Once its adoption ends and it serves, the host puts the due index right
+for the whole platform, in its adoption's task (`_sync_jobs`): one read of the index, each workspace's schedules, and
+one read of the schedules' numbers; a workspace composed later is put right at its composition.
 
 A host that loses the lease (a refused renewal, or a lease that runs out before its renewal) is fenced at once: it
 stops serving, cancels every task on its loop (the calls in flight, the adoption or the sweep, and the domains'
@@ -103,9 +105,10 @@ CALL_SECONDS = 120.0  # an operation that takes longer is given up on
 CANCEL_SECONDS = (
     5.0  # at stop, how long cancelled work has to end before the lease goes
 )
-TICK_SECONDS = (
-    60.0  # without the kernel job, the host's own loop ticks the schedules this often
-)
+TICK_SECONDS = 60.0  # the host's own loop ticks the schedules this often, at the start of each minute
+# With the kernel job, the loop's tick comes this long after the minute's start: the job's run of the minute has
+# fired the due schedules then, unless its trigger reached another engine, which does not hold the work lease.
+TICK_AFTER_JOB_SECONDS = 15.0
 TICK_LIMIT = 500  # the most due schedules one tick fires
 TICK_CALL_SECONDS = (
     210.0  # a tick that takes longer is given up on (the job's timeout is 4 minutes)
@@ -126,6 +129,13 @@ NOT_KNOWN_FENCED = (
     "The work service stopped serving during the call: the call may be done. Read what it changes before you try "
     "again."
 )
+
+
+def next_tick_in(now: float, every: float, after: float) -> float:
+    """Seconds from `now` (a wall-clock timestamp) to the next multiple of `every`, plus `after`: the next tick of
+    the host's own loop. Always more than 0."""
+    start = (now - after) // every * every + after
+    return start + every - now
 
 
 def failed_retry(failures: int) -> timedelta:
@@ -186,12 +196,14 @@ class WorkHost:
         self._tasks = DocumentTaskRepository(store, clock)
         self._due = DocumentScheduleJobs(store, "", clock)
         self._tick_seconds = tick_seconds
+        self._tick_after = 0.0
         self._owners = owners
         self._revision = revision
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._main: Future[None] | None = None
         self._starting = threading.Lock()
+        self._sweeps = 0
         self._reset()
 
     def _reset(self) -> None:
@@ -230,9 +242,11 @@ class WorkHost:
         self._owners = owners
         self._revision = revision
 
-    def tick_in_loop(self, seconds: float | None) -> None:
-        """Before `start`: how often the host's own loop ticks the schedules (without the kernel job); None: never."""
+    def tick_in_loop(self, seconds: float | None, after: float = 0.0) -> None:
+        """Before `start`: the host's own loop ticks the schedules at each multiple of `seconds` on the wall clock,
+        `after` seconds later (`TICK_AFTER_JOB_SECONDS` next to the kernel job); None: never."""
         self._tick_seconds = seconds
+        self._tick_after = after
 
     @property
     def owner(self) -> str:
@@ -251,6 +265,12 @@ class WorkHost:
         if not callable(events):
             raise SessionUnavailable("The agent sessions of runs are not read here.")
         return events(session_id, after_seq)
+
+    @property
+    def sweeps(self) -> int:
+        """How many sweeps ended since the host was built: the first one runs once it serves, then each
+        `sweep_seconds`."""
+        return self._sweeps
 
     @property
     def serving(self) -> bool:
@@ -394,14 +414,14 @@ class WorkHost:
         return self.run(lambda: self.tick(at), TICK_CALL_SECONDS)
 
     async def tick(self, at: datetime | None = None, limit: int = TICK_LIMIT) -> Ticked:
-        """Fires the due schedules, on the loop: at most `limit` entries of the due index whose next check is not
-        after now (or `at`, the time the job was due, when this clock is behind it), oldest first. Each one's
+        """Fires the due schedules, on the loop: at most `limit` entries of the due index whose next check is not after
+        now (or `at`, the time the job was due, when this clock is behind it), oldest first. Each one's
         `Schedules.fire(at=)` runs in its workspace; then its next check is its next due time (`Schedules.next_run`),
         written by CAS, or the entry goes for a schedule gone or paused. A fire that raises keeps its due time (the
-        domain records nothing): its entry's next check moves back by `failed_retry` (by CAS), so that entries that
-        fail each time never fill a tick; one schedule that fails never stops the others. After them, it starts the
-        check of the schedules paused for their owner when one is due (`_start_owner_scan`), in a task of its own: the
-        tick does not wait for it. One tick at a time: a tick while one runs does nothing (`busy`)."""
+        domain records nothing): its entry's next check is the tick's minute plus `failed_retry` (by CAS), so that
+        entries that fail each time never fill a tick; one schedule that fails never stops the others. After them, it
+        starts the check of the schedules paused for their owner when one is due (`_start_owner_scan`), in a task of
+        its own: the tick does not wait for it. One tick at a time: a tick while one runs does nothing (`busy`)."""
         if self._ticking is None:
             self._ticking = asyncio.Lock()
         if self._ticking.locked():
@@ -447,7 +467,9 @@ class WorkHost:
                 retry,
             )
             try:
-                await self._due.failed(entry, max(at, self._clock()) + retry)
+                # From the minute's start: a retry of 1 minute is the next minute's tick, not the one after it.
+                minute = max(at, self._clock()).replace(second=0, microsecond=0)
+                await self._due.failed(entry, minute + retry)
             except asyncio.CancelledError:
                 raise
             except Exception:  # the store fails too: the entry stays due, and the next tick tries again
@@ -688,14 +710,18 @@ class WorkHost:
             self._start_job(self._sweep(term))
 
     def _start_loop_tick(self) -> None:
-        """Without the kernel job: the schedules' tick each `tick_seconds`, in a task of its own, counted as a call."""
+        """The schedules' tick of the host's own loop, in a task of its own, counted as a call: at once when it
+        begins to serve, then at each multiple of `tick_seconds` on the wall clock, `_tick_after` seconds later. The
+        loop looks at it at each renewal of the lease, so it is late by a renewal's interval at most."""
         if (
             self._tick_seconds is None
             or self._looped_tick is not None
             or time.monotonic() < self._next_tick
         ):
             return
-        self._next_tick = time.monotonic() + self._tick_seconds
+        self._next_tick = time.monotonic() + next_tick_in(
+            time.time(), self._tick_seconds, self._tick_after
+        )
         task = asyncio.get_running_loop().create_task(self._loop_tick())
         self._looped_tick = task
         self._calls.add(task)  # type: ignore[arg-type]
@@ -796,6 +822,12 @@ class WorkHost:
 
     async def _sweep(self, term: int) -> None:
         """The sweep rules of each workspace; it ends early when the lease is lost."""
+        try:
+            await self._sweep_workspaces(term)
+        finally:
+            self._sweeps += 1
+
+    async def _sweep_workspaces(self, term: int) -> None:
         now = self._clock()
         for workspace, work in list(self._workspaces.items()):
             if not self._holds(term):

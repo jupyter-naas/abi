@@ -364,8 +364,9 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   after the time the tick was due when this clock is behind it), oldest first. For each one it calls `Schedules.fire`
   of the entry's workspace, then writes `next_check = Schedules.next_run(schedule)` by CAS on the version it read, or
   removes the entry (by CAS) when the schedule is gone or paused. A fire that raises keeps its due time (the domain
-  records nothing), and its entry's next check moves back by CAS, as the entry counts it (`failures`): 1 minute, then
-  doubled at each failure in a row, at most an hour (`failed_retry`). So entries that fail each time never fill a tick
+  records nothing), and its entry's next check moves back by CAS, as the entry counts it (`failures`): the tick's
+  minute plus 1 minute (the next minute's tick), then doubled at each failure in a row, at most an hour
+  (`failed_retry`). So entries that fail each time never fill a tick
   (500) and hold the others back. It is logged with the schedule id, and the other schedules still fire (8 at a
   time). A fire that works starts the count again, and so does a `register` (an edit, a resume). A schedule
   whose next due time cannot be read (a zone the machine's data lost) is checked again after an hour. One tick at a
@@ -379,9 +380,14 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   the work lease its run ends SKIPPED (`ctx.skip`). A run is due at the minute its trigger was stored in, on the
   broker's clock (`JobContext.fired_at`, `due_minute`): a run that starts late, a retry or a clock behind the broker's
   names that minute, and no run is due before its trigger fired (this clock's minute when the job host gives no time).
-  Without
-  NATS (or without jobs), the work lease holder's own loop
-  ticks each minute, next to the sweeps (`WorkService.start(ticks_schedules=True)`, `Engine.__start_work`). The tasks
+  The work lease holder's own loop ticks too, at each minute on the wall clock, next to the sweeps
+  (`WorkHost.tick_in_loop`, `WorkService.start`, `Engine.__start_work`): at the minute's start without NATS (or
+  without jobs), and 15 seconds after it with the job (`WorkService.start(job_ticks=True)`,
+  `TICK_AFTER_JOB_SECONDS`). Why both: the job host gives each trigger to one replica of a durable consumer that
+  every engine shares, so with two engines (replicas, or a deploy handover) about one trigger in two reaches the
+  engine without the lease, which skips it. The loop's tick fires that minute's schedules then, in their minute. When
+  the job's run reached the lease holder, the loop's tick finds nothing due (or another tick runs: `busy`). The loop
+  looks at its tick at each renewal of the lease (every 5 seconds), so a tick is late by 5 seconds at most. The tasks
   a fire makes belong to each schedule's owner.
 - **The due index** (`DocumentScheduleJobs`, the `schedules.ScheduleJobs` adapter): `schedule_jobs/<schedule>` in the
   platform's partition, with `schedule_id`, `cron`, `timezone`, `workspace` (whose `Schedules` fires it) and
@@ -840,8 +846,14 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   still open", a new task once closed; the loop without NATS; no fire without the work lease, and after a handover;
   a fire during a move; a tick from another event loop's thread; `sync_jobs` at the lease start, other workspaces'
   entries and a workspace composed late; an owner check that hangs and fails while the due schedules fire; a fire
-  that raises, tried again later, while the others fire),
-  `WorkScheduleJobs_test.py` (the kernel job on a real `nats-server` and the engine's job host),
+  that raises, tried again at the next minute's tick, while the others fire; the loop's tick times, with the kernel
+  job and without it),
+  `WorkScheduleJobs_test.py` (the kernel job on a real `nats-server` and the engine's job host; two engines that host
+  it, one with the work lease: each due minute fires in its minute, also when its trigger reached the other one).
+  These tests run the host on a fake clock, months ahead of the store's own times (`updated_at`): they wait for the
+  host's first sweep before they start (`served`), as a sweep during a task's create would take the new task's body
+  for one that a stopped write left (it keeps a body that no card names while it is younger than a minute, by those
+  times),
   `WorkService_schedules_test.py` (IAM: each operation without its action, ids of another workspace, a move, a hand
   over, the owner on a move's target project, a project IAM has no container for, nor its workspace, the
   `service:work` cap at `read`, an owner who loses and gets back `work:CreateTask`, a project's delete while it has

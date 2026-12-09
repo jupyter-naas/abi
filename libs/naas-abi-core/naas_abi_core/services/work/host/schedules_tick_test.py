@@ -8,12 +8,19 @@ import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 
 from naas_abi_core.services.work.host.composition import WorkspaceWork
 from naas_abi_core.services.work.host.history import InMemoryHistory
-from naas_abi_core.services.work.host.host import WorkHost, failed_retry
+from naas_abi_core.services.work.host.host import (
+    TICK_AFTER_JOB_SECONDS,
+    TICK_SECONDS,
+    WorkHost,
+    failed_retry,
+    next_tick_in,
+)
 from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
     BoardTaskMaker,
 )
@@ -54,6 +61,13 @@ def wait_for(condition, seconds: float = 20.0) -> None:
         time.sleep(0.02)
 
 
+def served(host: WorkHost) -> bool:
+    """It serves, and its first sweep ended (the next one is 5 minutes later). The sweep keeps a body that no card
+    names while it is younger than a minute, by the store's own times: this fake clock is months ahead of them, so a
+    sweep during a task's create would delete the new body, and the board would not show the task."""
+    return host.serving and host.sweeps > 0
+
+
 def serve(
     work_store,
     object_storage,
@@ -80,7 +94,7 @@ def clock() -> Clock:
 def world(work_store, object_storage, clock) -> Iterator[tuple[WorkService, WorkHost]]:
     service, host = serve(work_store, object_storage, clock)
     host.start()
-    wait_for(lambda: host.serving)
+    wait_for(lambda: served(host))
     try:
         yield service, host
     finally:
@@ -216,7 +230,7 @@ def test_a_fire_that_raises_is_tried_again_later_and_the_others_still_fire(
     assert (second.fired, second.failed) == (1, 0)
     assert made(service, "Digest") != []
     assert made(service, "Report") == []
-    retry = NINE + timedelta(minutes=1, seconds=5)
+    retry = NINE + timedelta(minutes=1)  # the next minute's tick, not the one after it
     assert due(retry) == [(broken, retry, 1)]
 
     clock.at(retry)
@@ -325,7 +339,7 @@ def test_without_the_work_lease_a_process_fires_nothing_and_after_a_handover_the
     first, first_host = serve(work_store, object_storage, clock, lease_seconds=3.0)
     second, second_host = serve(work_store, object_storage, clock, lease_seconds=3.0)
     first_host.start()
-    wait_for(lambda: first_host.serving)
+    wait_for(lambda: served(first_host))
     second_host.start()
     try:
         project = first.create_project(WS, NewProject("web"))
@@ -340,7 +354,7 @@ def test_without_the_work_lease_a_process_fires_nothing_and_after_a_handover_the
 
         first_host.stop()  # a deploy's handover: the lease is released
         assert first.tick_schedules() is None
-        wait_for(lambda: second_host.serving)
+        wait_for(lambda: served(second_host))
         ticked = second.tick_schedules()
         assert ticked is not None and ticked.fired == 1
         assert second.tick_schedules().fired == 0
@@ -357,7 +371,7 @@ def test_without_nats_the_lease_holder_s_loop_ticks_each_due_time(
     service, host = serve(work_store, object_storage, clock, tick_seconds=0.2)
     host.start()
     try:
-        wait_for(lambda: host.serving)
+        wait_for(lambda: served(host))
         project = service.create_project(WS, NewProject("web"))
         schedule = hourly(service, project.id)
 
@@ -388,7 +402,7 @@ def test_at_the_lease_start_the_due_index_is_put_right(
     adoption."""
     service, host = serve(work_store, object_storage, clock)
     host.start()
-    wait_for(lambda: host.serving)
+    wait_for(lambda: served(host))
     project = service.create_project(WS, NewProject("web"))
     schedule = hourly(service, project.id)
     jobs = DocumentScheduleJobs(host._store, WS)
@@ -399,7 +413,7 @@ def test_at_the_lease_start_the_due_index_is_put_right(
     _, again_host = serve(work_store, object_storage, clock)
     again_host.start()
     try:
-        wait_for(lambda: again_host.serving)
+        wait_for(lambda: served(again_host))
         # Put right once it serves, in its adoption's task.
         wait_for(
             lambda: [job.schedule_id for job in again_host.run(jobs.jobs)] == [schedule]
@@ -415,7 +429,7 @@ def test_the_lease_start_sync_keeps_other_workspaces_entries_and_puts_right_a_wo
     workspace whose adoption failed is put right when a call composes it."""
     service, host = serve(work_store, object_storage, clock)
     host.start()
-    wait_for(lambda: host.serving)
+    wait_for(lambda: served(host))
     ours = hourly(service, service.create_project(WS, NewProject("web")).id)
     theirs = hourly(service, service.create_project("ws-2", NewProject("api")).id)
     host.run(lambda: DocumentScheduleJobs(host._store, "ws-2").remove(theirs))
@@ -435,7 +449,7 @@ def test_the_lease_start_sync_keeps_other_workspaces_entries_and_puts_right_a_wo
     again_host.start()
     jobs = DocumentScheduleJobs(again_host._store, WS)
     try:
-        wait_for(lambda: again_host.serving)
+        wait_for(lambda: served(again_host))
         again_host.run_settled()
         wait_for(lambda: again_host.run(jobs.jobs) != [])
         time.sleep(0.2)
@@ -484,7 +498,7 @@ def test_a_check_of_the_owners_that_fails_never_holds_the_fires_back_nor_runs_at
     )
     service = WorkService(host, InMemoryHistory())
     host.start()
-    wait_for(lambda: host.serving)
+    wait_for(lambda: served(host))
     try:
         lost = service.create_project(WS, NewProject("lost"))
         web = service.create_project(WS, NewProject("web"))
@@ -527,3 +541,22 @@ def test_a_check_of_the_owners_that_fails_never_holds_the_fires_back_nor_runs_at
     finally:
         owners.gate.set()
         host.stop()
+
+
+def test_the_loop_ticks_at_each_minute_on_the_wall_clock_and_after_the_job_with_it():
+    """At the minute's start (`after` 0), or `after` seconds later; never at once again."""
+    assert next_tick_in(120.0, 60.0, 0.0) == 60.0
+    assert next_tick_in(125.0, 60.0, 0.0) == 55.0
+    assert next_tick_in(125.0, 60.0, 15.0) == 10.0
+    assert next_tick_in(135.0, 60.0, 15.0) == 60.0
+    assert next_tick_in(170.0, 60.0, 15.0) == 25.0
+
+
+def test_the_loop_ticks_each_minute_with_the_kernel_job_too_after_it():
+    """With the job, its trigger may reach an engine without the work lease: the holder's loop still ticks."""
+    for job_ticks, after in ((False, 0.0), (True, TICK_AFTER_JOB_SECONDS)):
+        host = Mock(spec=WorkHost)
+        WorkService(host, InMemoryHistory()).start(job_ticks=job_ticks)
+        host.tick_in_loop.assert_called_once_with(TICK_SECONDS, after)
+        host.start.assert_called_once_with()
+    assert 0 < TICK_AFTER_JOB_SECONDS < TICK_SECONDS / 2

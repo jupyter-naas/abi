@@ -66,6 +66,7 @@ from naas_abi_core.services.work.host.composition import (
 )
 from naas_abi_core.services.work.host.host import (
     SWEEP_SECONDS,
+    TICK_AFTER_JOB_SECONDS,
     TICK_SECONDS,
     UNAVAILABLE,
     Ticked,
@@ -205,13 +206,17 @@ class WorkService(ServiceBase):
 
     # Life
 
-    def start(self, owner: str | None = None, *, ticks_schedules: bool = True) -> None:
+    def start(self, owner: str | None = None, *, job_ticks: bool = False) -> None:
         """Serves from this process once it holds the work lease. `owner`: this engine's instance id, in the
-        lease. `ticks_schedules`: the host's own loop ticks the schedules each minute; False when the engine's kernel
-        job `work_schedules` does (NATS mode with jobs). Without a host, it builds one on the engine's services."""
+        lease. The host's own loop ticks the schedules each minute; `job_ticks`: the engine's kernel job
+        `work_schedules` ticks them too (NATS mode with jobs), so the loop ticks `TICK_AFTER_JOB_SECONDS` after the
+        minute's start, for a minute whose trigger reached an engine without the work lease. Without a host, it
+        builds one on the engine's services."""
         if self._host is None:
             self._host = self._build_host(owner)
-        self._host.tick_in_loop(TICK_SECONDS if ticks_schedules else None)
+        self._host.tick_in_loop(
+            TICK_SECONDS, TICK_AFTER_JOB_SECONDS if job_ticks else 0.0
+        )
         self._host.start()
 
     def stop(self, timeout: float = 30.0) -> None:

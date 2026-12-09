@@ -61,6 +61,8 @@ class JobContext:
     attempt: int
     trigger: dict[str, str]
     payload: dict[str, Any]
+    # When the broker stored the run's trigger (ISO 8601), as the SDK's JobContext says; "" when not known.
+    fired_at: str = ""
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     logs: list[str] = field(default_factory=list)
     skipped: str | None = None

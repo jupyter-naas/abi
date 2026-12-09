@@ -839,8 +839,9 @@ class Engine(IEngine):
         work = self.__services.work if self.__services.work_available() else None
         if work is not None and hasattr(work, "start"):
             with as_service_account("engine"):
-                # With jobs, the kernel job `work_schedules` ticks the schedules; else the work host's loop does.
-                work.start(self.__instance_id, ticks_schedules=not self.hosts_jobs)
+                # The work host's loop ticks the schedules. With jobs, the kernel job `work_schedules` ticks them too:
+                # its trigger reaches one engine, maybe one without the work lease, so the loop ticks after it.
+                work.start(self.__instance_id, job_ticks=self.hosts_jobs)
 
     def __stop_work(self, timeout: float | None = None) -> None:
         """Before the engine's lease goes: the work lease is released, and a

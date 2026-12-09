@@ -30,6 +30,7 @@ from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.module.jobs import Cron
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import Ticked, WorkHost
+from naas_abi_core.services.work.host.schedules_tick_test import served
 from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
     DocumentScheduleJobs,
 )
@@ -248,7 +249,7 @@ def test_the_job_host_fires_a_schedule_once_per_due_time_and_skips_while_its_tas
         host_options={"fetch_timeout_seconds": 0.2},
     )
     host.start()
-    wait_for(lambda: host.serving)
+    wait_for(lambda: served(host))
     loader.start({WORK_JOBS_OWNER: WorkScheduleJobs(service)}, document_available=True)
     ticks = _Ticks(broker, docs)
     try:
@@ -299,3 +300,79 @@ def test_the_job_host_fires_a_schedule_once_per_due_time_and_skips_while_its_tas
     finally:
         loader.stop()
         host.stop()
+
+
+def _loader(broker: str, docs: Documents) -> EngineJobLoader:
+    return EngineJobLoader(
+        NATSConfiguration(
+            nats_url=broker, discovery=DiscoveryConfiguration(project=PROJECT)
+        ),
+        credentials=TEST_TOKENS.source("engine"),
+        documents_factory=lambda transport, module_id: docs,
+        host_options={"fetch_timeout_seconds": 0.2},
+    )
+
+
+@pytest.mark.integration
+def test_each_due_minute_fires_in_its_minute_when_its_trigger_reaches_an_engine_without_the_work_lease(
+    broker, work_store, object_storage
+):
+    """Two engines host the job on one nats-server, and one of them holds the work lease. The job host gives each
+    trigger to one of them: in the other, the run ends SKIPPED. The holder's own loop ticks after the job's minute
+    (`tick_in_loop(..., after=)`), so each due minute still fires in that minute: its task is "created", never "caught
+    up" a minute or more later."""
+    clock = Clock()
+    holder = WorkHost(
+        work_store, object_storage, lease_seconds=1.0, clock=clock, tick_seconds=None
+    )
+    # The engine's minute (`TICK_SECONDS`, `TICK_AFTER_JOB_SECONDS`), shrunk to half a second for the test.
+    holder.tick_in_loop(0.5, after=0.2)
+    service = WorkService(holder, InMemoryHistory())
+    standby = WorkService(
+        WorkHost(work_store, object_storage, lease_seconds=1.0, clock=clock),
+        InMemoryHistory(),
+    )
+    docs = Documents()
+    engines = [_loader(broker, docs), _loader(broker, docs)]
+    holder.start()
+    wait_for(lambda: served(holder))
+    engines[0].start(
+        {WORK_JOBS_OWNER: WorkScheduleJobs(service)}, document_available=True
+    )
+    engines[1].start(
+        {WORK_JOBS_OWNER: WorkScheduleJobs(standby)}, document_available=True
+    )
+    ticks = _Ticks(broker, docs)
+    try:
+        project = service.create_project(WS, NewProject("web"))
+        schedule = service.create_schedule(
+            project.id, NewSchedule("Report", "* * * * *", "UTC")
+        ).id
+        skipped = 0
+        first = minute = T0.replace(second=0) + timedelta(minutes=1)  # 08:01
+        # Until a trigger reached the engine without the lease (about one in two), at least 3 minutes.
+        for _ in range(40):
+            clock.now = minute + timedelta(seconds=5)
+            record = ticks.run()
+            assert record["status"] in ("SUCCEEDED", "SKIPPED"), record
+            if record.get("skip_reason") == NOT_SERVED:
+                skipped += 1
+
+            def fired(due: datetime = minute) -> bool:
+                last = service.get_schedule(schedule).last_run
+                return last is not None and last.due == due
+
+            wait_for(fired, seconds=10)
+            last = service.get_schedule(schedule).last_run
+            assert last is not None and last.outcome == f"created #{last.task_id}"
+            assert minute <= last.at < minute + timedelta(minutes=1)
+            service.move_task(last.task_id, "done")
+            minute += timedelta(minutes=1)
+            if skipped and minute >= first + timedelta(minutes=3):
+                break
+        assert skipped, "no trigger reached the engine without the work lease"
+        assert len(made(service)) == (minute - first) // timedelta(minutes=1)
+    finally:
+        for engine in engines:
+            engine.stop()
+        holder.stop()
