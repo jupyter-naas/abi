@@ -50,6 +50,7 @@ from naas_abi_core.services.source_control.iam_catalog import CATALOG
 from naas_abi_core.services.source_control.SourceControlPorts import (
     Branch,
     BranchNotFoundError,
+    Proposal,
     Repo,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
@@ -175,13 +176,27 @@ def foreign_office_branch(repo_id: str, name: str | None, workspace_id: str) -> 
     """Whether the branch ``name`` (one the forge gave: a listed branch, a
     proposal's source or target, a run's branch) is an office branch of the
     shared repository that is not ``workspace_id``'s: another workspace's, or
-    one of before workspaces, with no workspace in its name."""
+    one of before workspaces, with no workspace in its name. Case is ignored: on
+    a case-insensitive file system (local git on macOS) ``Documents/<ws>/x`` and
+    ``documents/<ws>/x`` are one ref."""
     if not name or not is_shared_repo(repo_id):
         return False
-    parts = name.split("/")
+    parts = name.casefold().split("/")
     return parts[0] in OFFICE_BRANCH_PREFIXES and (
-        len(parts) < 3 or parts[1] != workspace_segment(workspace_id)
+        len(parts) < 3 or parts[1] != workspace_segment(workspace_id).casefold()
     )
+
+
+def foreign_proposal(repo_id: str, proposal: Proposal, workspace_id: str) -> bool:
+    """Whether a proposal of the shared repository is another workspace's: its
+    source or target is another workspace's office branch. A source that is
+    the proposal's own pull ref (an AGit proposal, one whose fork is gone:
+    Forgejo gives ``refs/pull/<n>/head``) names no branch: the target judges."""
+    own_pull = {f"refs/pull/{proposal.number}/head", f"pull/{proposal.number}/head"}
+    branches = [proposal.target_branch]
+    if proposal.source_branch not in own_pull:
+        branches.append(proposal.source_branch)
+    return any(foreign_office_branch(repo_id, b, workspace_id) for b in branches)
 
 
 def _requested_branch(ref: str) -> str | None:

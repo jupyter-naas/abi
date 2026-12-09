@@ -139,3 +139,79 @@ def test_the_tools_ask_read_code_in_the_workspace(monkeypatch, code) -> None:
         ("ReadCode", "ws-1", ()),
     ] * 3
     assert code == []
+
+
+SHARED = "nexus/shared"
+
+
+class _SharedSourceControl(_SourceControl):
+    """The shared repository, with the office branches of two workspaces."""
+
+    def list_branches(self, repo_id: str) -> list[Any]:
+        names = [
+            "main",
+            "feature/x",
+            "documents/ws-1/notes",
+            "documents/ws-2/plans",
+            "Documents/ws-2/upper",
+            "sheets/WS-2/budget",
+            "apps/before-workspaces",
+        ]
+        return [SimpleNamespace(name=n, protected=False) for n in names]
+
+    def list_proposals(self, repo_id: str, state: str) -> list[Any]:
+        def _p(number: int, source: str, target: str) -> Any:
+            return SimpleNamespace(
+                number=number,
+                title=f"#{number}",
+                state="open",
+                source_branch=source,
+                target_branch=target,
+                author="someone",
+            )
+
+        return [
+            _p(1, "documents/ws-1/notes", "main"),
+            _p(2, "documents/ws-2/plans", "main"),
+            _p(3, "feature/x", "documents/ws-2/plans"),
+            _p(4, "refs/pull/4/head", "sheets/ws-2/budget"),
+            _p(5, "refs/pull/5/head", "main"),
+        ]
+
+
+@pytest.fixture
+def shared(monkeypatch, code) -> None:
+    """The shared repository is the default, and every workspace may read it."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "coding_repo_id", SHARED)
+    monkeypatch.setattr(tools_module, "_default_repo", lambda: SHARED)
+    monkeypatch.setattr(tools_module, "_source_control", lambda: _SharedSourceControl())
+    monkeypatch.setattr(
+        repo_access, "authorize_repo", lambda iam, repo_id, workspace_id, *, write: None
+    )
+
+
+def test_the_shared_repository_lists_no_branch_of_another_workspace(
+    world, shared
+) -> None:
+    """As ``GET /api/coding-environments/branches``: another workspace's office
+    branches (whatever their case) and those of before workspaces are hidden."""
+    listed = _as("member", "list_code_branches", {})
+
+    assert listed["repo_id"] == SHARED
+    assert [b["name"] for b in listed["branches"]] == [
+        "main",
+        "feature/x",
+        "documents/ws-1/notes",
+    ]
+
+
+def test_the_shared_repository_lists_no_pull_request_of_another_workspace(
+    world, shared
+) -> None:
+    """As ``GET /api/code-review/proposals``: a proposal from or into another
+    workspace's office branch is hidden."""
+    listed = _as("member", "list_pull_requests", {"state": "all"})
+
+    assert [p["number"] for p in listed["pull_requests"]] == [1, 5]

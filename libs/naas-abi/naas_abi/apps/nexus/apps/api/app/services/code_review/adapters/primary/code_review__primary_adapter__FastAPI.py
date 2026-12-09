@@ -34,6 +34,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     foreign_office_branch,
+    foreign_proposal,
     grant_write,
     is_pull_ref,
     is_shared_repo,
@@ -384,20 +385,8 @@ async def _own_proposal(
         proposal = await run_in_threadpool(service.get_proposal, repo_id=repo_id, number=number)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
-    if _foreign_proposal(repo_id, proposal, workspace_id):
+    if foreign_proposal(repo_id, proposal, workspace_id):
         raise HTTPException(status_code=404, detail="Proposal not found.")
-
-
-def _foreign_proposal(repo_id: str, proposal: Proposal, workspace_id: str) -> bool:
-    """Whether a proposal of the shared repository is another workspace's: its
-    source or target is another workspace's office branch. A source that is
-    the proposal's own pull ref (an AGit proposal, one whose fork is gone:
-    Forgejo gives ``refs/pull/<n>/head``) names no branch: the target judges."""
-    own_pull = {f"refs/pull/{proposal.number}/head", f"pull/{proposal.number}/head"}
-    branches = [proposal.target_branch]
-    if proposal.source_branch not in own_pull:
-        branches.append(proposal.source_branch)
-    return any(foreign_office_branch(repo_id, b, workspace_id) for b in branches)
 
 
 async def _readable_proposal(
@@ -474,7 +463,7 @@ async def list_proposals(
         proposals = await run_in_threadpool(service.list_proposals, repo_id=repo_id, state=state)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
-    return [_to_proposal(p) for p in proposals if not _foreign_proposal(repo_id, p, workspace_id)]
+    return [_to_proposal(p) for p in proposals if not foreign_proposal(repo_id, p, workspace_id)]
 
 
 @router.post(

@@ -5,6 +5,9 @@ code review surface, through the engine ``source_control`` service (Forgejo in
 production, ``local_git`` in dev), with the same checks: ``ReadCode`` in the
 workspace (``guard("ReadCode")``), then only the repositories the workspace
 owns (``belongs_to_workspace`` for the list, ``authorize_repo`` for a named one).
+On the shared repository, another workspace's office branches, and the pull
+requests from or into one, are left out, as the routes leave them out
+(``repo_access.foreign_office_branch`` and ``foreign_proposal``).
 Editing the open repo's sandbox checkout stays in ``coding_tools``
 (``read_coding_file``, ``write_coding_file``, ``run_in_coding_sandbox``, ...),
 which act on the repo/branch bound by ``context.coding``.
@@ -72,7 +75,7 @@ def _repo_id(repo_id: str) -> str:
 
 
 def _call(fn: Any, repo: str = "") -> Any:
-    """``fn(source_control, in_workspace)`` once the routes' checks pass:
+    """``fn(source_control, in_workspace, workspace_id)`` once the routes' checks pass:
     ``ReadCode`` in the workspace, and ``repo``, when named, one the workspace
     owns and the user may read (``authorize_repo``, ``write=False``).
     ``in_workspace(repo_id)`` says whether the workspace owns a repository."""
@@ -113,7 +116,7 @@ def _call(fn: Any, repo: str = "") -> Any:
             def _in_workspace(repo_id: str) -> bool:
                 return repo_access.belongs_to_workspace(iam, repo_id, workspace_id)
 
-            return fn(source_control, _in_workspace)
+            return fn(source_control, _in_workspace, workspace_id)
 
     return guarded(_FEATURE, _run)
 
@@ -127,7 +130,7 @@ def code_tools() -> list[BaseTool]:
         open_branch = (coding_active_branch.get() or "").strip() or None
         default = _default_repo()
 
-        def _list(source_control: Any, in_workspace: Any) -> Any:
+        def _list(source_control: Any, in_workspace: Any, _workspace_id: str) -> Any:
             repos = [
                 r
                 for r in source_control.list_repos()
@@ -164,8 +167,16 @@ def code_tools() -> list[BaseTool]:
                 "error": "No repo is open and no default is configured. Pass repo_id."
             }
 
-        def _list(source_control: Any, _in_workspace: Any) -> Any:
-            branches = source_control.list_branches(repo_id=repo)
+        def _list(source_control: Any, _in_workspace: Any, workspace_id: str) -> Any:
+            from naas_abi.apps.nexus.apps.api.app.services.coding_environment import (
+                repo_access,
+            )
+
+            branches = [
+                b
+                for b in source_control.list_branches(repo_id=repo)
+                if not repo_access.foreign_office_branch(repo, b.name, workspace_id)
+            ]
             return {
                 "repo_id": repo,
                 "branches": [
@@ -188,8 +199,16 @@ def code_tools() -> list[BaseTool]:
             }
         wanted = state if state in {"open", "closed", "all"} else "open"
 
-        def _list(source_control: Any, _in_workspace: Any) -> Any:
-            proposals = source_control.list_proposals(repo_id=repo, state=wanted)
+        def _list(source_control: Any, _in_workspace: Any, workspace_id: str) -> Any:
+            from naas_abi.apps.nexus.apps.api.app.services.coding_environment import (
+                repo_access,
+            )
+
+            proposals = [
+                p
+                for p in source_control.list_proposals(repo_id=repo, state=wanted)
+                if not repo_access.foreign_proposal(repo, p, workspace_id)
+            ]
             return {
                 "repo_id": repo,
                 "state": wanted,

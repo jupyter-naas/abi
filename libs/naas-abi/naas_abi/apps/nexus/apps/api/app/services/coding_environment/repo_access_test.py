@@ -249,6 +249,11 @@ def test_on_the_shared_repository_a_branch_or_a_full_commit_id_is_served(
         ("documents/ws-1/ours", False),
         ("documents/ws-2/secret", True),
         ("documents/legacy", True),
+        # A case-insensitive file system (local git on macOS) reads one ref for
+        # both spellings: the check ignores case too.
+        ("Documents/ws-2/secret", True),
+        ("SHEETS/WS-2/secret", True),
+        ("Documents/WS-1/ours", False),
     ],
 )
 def test_a_branch_name_the_forge_gives_gets_the_office_check_only(
