@@ -105,7 +105,8 @@ LEVELS = {
 }
 # Platform-level types are reached by the platform admin alone, bar the model
 # list the platform companions carry (the catalog's PLATFORM_ACCESS): the model list,
-# the datasets and the vector collections of the platform, which every workspace role reads.
+# the datasets and the vector collections of the platform, which every workspace role reads
+# (in levels as groups, a level whose features include the action's: not a Viewer, #1926).
 PLATFORM_VIEWER_ACTIONS = {
     "ListProviderModels",
     "GetProviderModel",
@@ -412,21 +413,26 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
 
     if guard.action in OWNER_ONLY_ACTIONS:
         return (False, False, False, False, True, False)
+    at_org = guard.org is not None
+    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
+
+    def by_feature(viewer: bool, member: bool) -> tuple[bool, bool]:
+        # Decided in a workspace, a Viewer and a Member use their level's features
+        # alone (#1926: a Viewer uses apps only, so not datasets nor vectors).
+        if feature is None or at_org:
+            return viewer, member
+        return viewer and feature in VIEWER_FEATURES, member and feature in MEMBER_FEATURES
+
     kind = TYPES_BY_NAME[TYPE_OF[guard.action]]
     if kind.placement == "platform":
         viewer_reads = guard.action in PLATFORM_VIEWER_ACTIONS
-        return (viewer_reads,) * 4 + (True, False)
+        return (*by_feature(viewer_reads, viewer_reads), viewer_reads, viewer_reads, True, False)
     level = LEVEL_OF[guard.action]
     reads = level in ("list", "read")
     writes = reads or level == "write"
-    at_org = guard.org is not None
-    viewer, member = reads, writes
+    viewer, member = by_feature(reads, writes)
     wadmin = writes if at_org else True
     oadmin = True
-    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
-    if feature is not None and not at_org:
-        viewer = viewer and feature in VIEWER_FEATURES
-        member = member and feature in MEMBER_FEATURES
     return (viewer, member, wadmin, oadmin, True, False)
 
 
