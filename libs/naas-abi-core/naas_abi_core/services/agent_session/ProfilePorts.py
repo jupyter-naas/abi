@@ -567,6 +567,21 @@ class OfferCheck(ABC):
         return True
 
 
+class SecretToMachineError(PermissionError):
+    """A secret, a secret grant or a key asked for a session on an enrolled
+    machine: none goes there."""
+
+
+def refuse_on_machine(session: Session) -> None:
+    """``SecretToMachineError`` for a session on an enrolled machine."""
+    if session.machine_id:
+        raise SecretToMachineError(
+            f"Session {session.id} runs on an enrolled machine: no secret, "
+            "secret grant or key goes to a machine (its node gives its own "
+            "credentials)"
+        )
+
+
 class CredentialDelivery(ABC):
     """The credentials of a session's agent process.
 
@@ -581,7 +596,10 @@ class CredentialDelivery(ABC):
     * ``revoke``: the session's credentials end (idle stop, close, failure,
       engine shutdown). It can be done again.
 
-    No value goes to a log, an event or an error.
+    No value goes to a log, an event or an error. **No secret goes to an
+    enrolled machine**: ``launch``, ``mcp_headers`` and ``rotate`` refuse a
+    session on a machine (``refuse_on_machine``), before anything is
+    granted. Its node gives its own machine-local credentials.
     """
 
     # Whether ``rotate`` gives a live agent its new MCP key (a sandbox's

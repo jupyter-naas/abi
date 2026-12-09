@@ -52,6 +52,8 @@ OPERATIONS = (
     "create_profile",
     "update_profile",
     "delete_profile",
+    # Direct mode on enrolled machines (the organisation's switch).
+    "direct_mode",
     # Sandbox policies.
     "get_sandbox_policy",
     "update_sandbox_policy",

@@ -9,7 +9,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import Profile, Session
-from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    CredentialDelivery,
+    refuse_on_machine,
+)
 
 SINGLE_USER_ONLY = (
     "The local credential adapter gives the agent real secret values: it runs "
@@ -44,6 +47,7 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         self._lock = threading.Lock()
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        refuse_on_machine(session)
         with self._lock:
             self.launched.append((session.id, tuple(k for _, _, k in profile.secrets)))
         return {
@@ -52,12 +56,14 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         }
 
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
+        refuse_on_machine(session)
         if key:
             with self._lock:
                 self.current[session.id] = key
         return bearer(key)
 
     def rotate(self, session: Session, key: str) -> bool:
+        refuse_on_machine(session)
         if not self.rotates_live:
             return False
         with self._lock:
@@ -89,6 +95,7 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
         self._secrets = services.secret if services.secret_available() else None
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        refuse_on_machine(session)
         if not profile.secrets:
             return {}
         if self._secrets is None:
@@ -107,9 +114,11 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
         return env
 
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
+        refuse_on_machine(session)
         return bearer(key)
 
     def rotate(self, session: Session, key: str) -> bool:
+        refuse_on_machine(session)
         return False
 
     def revoke(self, session: Session) -> None:

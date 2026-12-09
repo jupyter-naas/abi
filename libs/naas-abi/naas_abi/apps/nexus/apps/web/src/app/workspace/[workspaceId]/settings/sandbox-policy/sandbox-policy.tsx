@@ -115,6 +115,10 @@ function OrganizationRules({ floor, effective }: { floor: SandboxPolicy | null; 
       <p className="sandbox-policy-detail">
         Access requests: {floor.access_requests ? 'on (an agent may ask for another host)' : 'off (the sandbox refuses at once)'}
       </p>
+      <p className="sandbox-policy-detail">
+        Direct mode on enrolled machines:{' '}
+        {floor.direct_on_machines ? 'allowed (an agent may run as its user, with no sandbox)' : 'off (every agent on a machine runs in its sandbox)'}
+      </p>
     </div>
   );
 }

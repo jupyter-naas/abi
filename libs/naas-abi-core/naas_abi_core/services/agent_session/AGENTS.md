@@ -91,6 +91,7 @@ agent_session/
 │   ├── local_paste_files.py                  # a session's files on this host's disk (no symlink followed)
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
 │   ├── AgentTransportMachineAdapter.py       # agents on enrolled machines (node/v1), and the routing
+│   ├── MachinePolicyAdapters.py              # the organisation's switch and the composed policy, for machines
 │   ├── LivePublisherAdapters.py            # bus (default) and in memory
 │   ├── StaticAdapters.py                   # no-op waits, a static offer, fake clock and ids
 │   └── WaitNotifierNotificationAdapter.py  # waits in the owner's "Needs you" inbox
@@ -164,6 +165,7 @@ does not change a session that runs, and a resume starts the same agent.
 | `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
 | `stream(session, after_seq)` | An `EventStream`: stored events after `after_seq`, then live ones, with no gap and no duplicate. |
 | `list_profiles(workspace_id)`, `get_profile(id, workspace_id)` | The built-in and workspace profiles the caller may list (`ProfileView`: the profile, `usable`, `model_offered`). |
+| `direct_mode(workspace_id)` | Whether the organisation of the workspace allows direct mode on enrolled machines (its sandbox policy's `direct_on_machines`): what a start form shows. The caller may use agent sessions in the workspace (`OfferCheck.caller_may_use`). A start checks it again. |
 | `create_profile(id, spec, workspace_id)`, `update_profile(id, spec, workspace_id, version?)`, `delete_profile(id, workspace_id, version?)` | A workspace's own profiles (a workspace admin), with compare-and-set on `version`. A built-in profile is read-only. |
 | `mcp_session(resource)` | For ABI's MCP route, in process: the live session a session key is bound to (the `resource` of the verified key or token). It must be the session's **current** key; else `MCP_KEY_REFUSED` (401). See [ABI's tools](#abis-tools-mcp-and-the-session-key). |
 | `get_sandbox_policy`, `effective_sandbox_policy`, `update_sandbox_policy` | The sandbox policy of the call's container: see [Sandbox policy](#sandbox-policy). |
@@ -323,16 +325,16 @@ effort; the store is the truth.
 | `ProfileResolver` | `ProfileCatalog` (`ProfileService.py`): the engine configuration's programs and built-in profiles, and the workspace profiles of a `ProfileStore` |
 | `ProfileStore` | `ProfileStoreDocumentAdapter` (the same namespace, collection `profiles`, id `<workspace id>:<profile id>`, index `workspace_id`; compare-and-set on `version`), `ProfileStoreInMemoryAdapter`. Contract: `tests/agent_session__profile_store__generic_test.py` |
 | `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses |
-| `CredentialDelivery` | How an agent gets its profile's secrets and its session key (`mcp_headers`, `rotate`; `rotates_live` says whether it can change the key under a live agent): `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment; the real key in the header; no rotation), `CredentialDeliveryOpenShellAdapter` (credentials of the session's sandbox: placeholders only, the key rotates under the live agent; see [Sandboxes](#sandboxes)) |
+| `CredentialDelivery` | How an agent gets its profile's secrets and its session key (`mcp_headers`, `rotate`; `rotates_live` says whether it can change the key under a live agent). Each adapter refuses `launch`, `mcp_headers` and `rotate` for a session on an enrolled machine (`refuse_on_machine`, `SecretToMachineError`) before it grants anything: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment; the real key in the header; no rotation), `CredentialDeliveryOpenShellAdapter` (credentials of the session's sandbox: placeholders only, the key rotates under the live agent; see [Sandboxes](#sandboxes)) |
 | `McpSessionKey` | `McpSessionKeyIAMAdapter` (default: personal keys of the session's owner, made and revoked by the engine's IAM as `engine`), `McpSessionKeyInMemoryAdapter` (tests) |
 | `SessionSandboxes` | `SessionSandboxesOpenShellAdapter`: one sandbox for each session, through `coding_environment` ([Sandboxes](#sandboxes)). None: no sandbox |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
 | `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
-| `DirectModeSwitch` | `DirectModeSwitchStaticAdapter` (default: off). Whether the organisation allows direct mode on enrolled machines |
+| `DirectModeSwitch` | `DirectModeSwitchSandboxPolicyAdapter` (default): the `direct_on_machines` field of the session's organisation's sandbox policy (off with no document, no organisation, or a store that cannot be read). `DirectModeSwitchStaticAdapter` (tests). Whether the organisation allows direct mode on enrolled machines |
 | `AccessRequestStore` | `AccessRequestStoreDocumentAdapter` (the same namespace, collection `access_requests`), `AccessRequestStoreInMemoryAdapter`. Contract: `tests/agent_session__access_request_store__generic_test.py`. See [Access requests](#access-requests) |
 | `AccessRequestInbox` | `AccessRequestInboxNotificationAdapter` (the engine's configuration: the approvers' "Needs you" items), `AccessRequestInboxNoopAdapter` (the service's default), `AccessRequestInboxRecordingAdapter` (tests) |
-| `MachineNetworkPolicy` | `MachineNetworkPolicyStaticAdapter` (default: empty, no egress). The network policy of a jailed session's sandbox |
+| `MachineNetworkPolicy` | `MachineNetworkPolicySandboxPolicyAdapter` (the service binds it to the machine transport: `bind_network_policy`): the composed sandbox policy of the session's organisation, workspace and project, as the node's JSON (see [Sessions on a machine](#sessions-on-a-machine)). `MachineNetworkPolicyStaticAdapter` (tests). An unbound transport sends empty bytes (no egress). The network policy of a jailed session's sandbox |
 
 `SessionStore` contract: `create_session` is create-only; `put_session` is a
 compare-and-set on `session.version`; `append_event` is create-only and its
@@ -508,9 +510,13 @@ no adapter import). Each of these containers holds at most one
 - **The organisation's is the floor**: `blocked` hosts, `may_allow` (the
   boundary: when it is not empty, each host allowed below the organisation
   must be inside it; empty means no boundary), `allowed` hosts and
-  `access_requests` (whether a sandbox may ask for more; on by default).
+  `access_requests` (whether a sandbox may ask for more; on by default) and
+  `direct_on_machines` (whether an agent may run directly as its user, with
+  no sandbox, on the user's own enrolled machine; **off by default**; see
+  [Sessions on a machine](#sessions-on-a-machine)).
 - **A workspace's and a project's** hold `allowed` and `blocked` hosts only.
-  `may_allow` or `access_requests: false` there is `INVALID_REQUEST`.
+  `may_allow`, `access_requests: false` or `direct_on_machines: true` there
+  is `INVALID_REQUEST`.
 
 **Entries.** An `allowed` entry: `host`, `port` (443), `binaries` (absolute
 paths, a glob such as `/usr/bin/*` too, no `.` or `..` segment; none: any
@@ -695,7 +701,8 @@ save):
 
 - `sandbox_policy.updated`, by the person who saved (the actor is the
   call's): `container`, `level`, `version`, `previous_version`, `summary`
-  (for each list, the entries added and removed; `access_requests` when it
+  (for each list, the entries added and removed; `access_requests` and
+  `direct_on_machines` (`{"from": ..., "to": ...}`) when it
   changed), `sandboxes_updated`, `sandboxes_failed`, `sandboxes_pending`.
 - `sandbox_policy.write_failed`, by the engine, **once for each sandbox and
   policy hash** (`SandboxPolicyStore.first_failure`): `sandbox`, `container`,
@@ -1467,7 +1474,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
 | write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `AskUser` (`ask`, in process only): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
-| list | `ListMachines`: each of the caller's machines (`list_machines`) |
+| list | `ListMachines`: each of the caller's machines (`list_machines`); and `direct_mode` (whether the workspace's organisation allows direct mode; the service also asks the workspace's offer) |
 | read | `GetMachine` (`get_machine`): `machine` |
 | write | `EnrolMachine`: `machine/<the call's principal>/-` (creates; `create_enrol_code`, `enrol_machine`); `RemoveMachine` (`remove_machine`): `machine` |
 | admin | `ListAllMachines`: each machine (`list_all_machines`), read only |
@@ -1534,7 +1541,8 @@ and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
 and for machines `create_enrol_code`, `enrol_machine`, `list_machines`,
 `list_all_machines`, `get_machine`, `remove_machine`, and for profiles
 `list_profiles`, `get_profile`, `create_profile`, `update_profile`,
-`delete_profile`, and for sandbox policies `get_sandbox_policy`,
+`delete_profile`, `direct_mode` (the organisation's switch for the
+workspace of the call's container), and for sandbox policies `get_sandbox_policy`,
 `update_sandbox_policy`, `effective_sandbox_policy` (the document of the
 call's container; a `container` field that names another one is
 `INVALID_REQUEST`), and for access requests `answer_access`,
@@ -1665,9 +1673,10 @@ Server-Sent Events (`GET /api/agent-sessions/{id}/stream`: `id` = `seq`,
 `event` = kind, resume from `Last-Event-ID`). The session page is
 `/workspace/<workspace id>/agent-sessions/<session id>`. See the "Agent
 sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`. The
-profiles are under `/api/agent-sessions/profiles`, and ABI's MCP route is
-`/api/agent-sessions/mcp` (routers mounted first, so `profiles` and `mcp` are
-never read as a session id).
+profiles are under `/api/agent-sessions/profiles`, the organisation's switch
+for a workspace is `GET /api/agent-sessions/direct-mode?workspace_id=`, and
+ABI's MCP route is `/api/agent-sessions/mcp` (routers mounted first, so
+`profiles`, `direct-mode` and `mcp` are never read as a session id).
 
 ## Machines
 
@@ -1750,7 +1759,9 @@ again.
 
 **Direct mode** runs the agent as the owner, with no sandbox. A session gets
 it only when the call asks for it **and** the organisation allows it
-(`DirectModeSwitch`, off by default) **and** the machine's node runs with
+(`DirectModeSwitch`: the `direct_on_machines` field of the organisation's
+sandbox policy, changed with `UpdateSandboxPolicy` by its admins, off by
+default, each change in the activity log) **and** the machine's node runs with
 `--allow-direct` (its heartbeat's `direct_allowed`); else it runs jailed. The
 first `starting` status of a session on a machine says where it runs
 (`detail`, `machine_id`, `direct`) and, for a call that asked direct mode and
@@ -1771,7 +1782,10 @@ non-secret environment values, the working folder, the owner, the session
 id, the mode, the sandbox image (`placement["image"]`), the names of the
 credentials it may use (`placement["credentials"]`, comma separated: names
 only), and for a jailed session the network policy (`MachineNetworkPolicy`,
-JSON; empty: no egress). **Never a secret, a key or a token**: the machine
+JSON; empty: no egress). **Never a secret, a key or a token**: the runner
+delivers no credential and mints no MCP key for a session on a machine, and
+each `CredentialDelivery` adapter refuses one (`SecretToMachineError`: no
+`grant_secret`, no `grant_credential`); the machine
 adapter refuses a launch spec (`check_no_secret`) before anything goes to
 the node when an environment name looks like a secret (a part such as
 `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PWD`, `CREDENTIAL`, with or
@@ -1779,6 +1793,22 @@ without an underscore before it: `PGPASSWORD`, `MYSQL_PWD`), or when a
 value, the command or an argument holds one (a URL with a password, an ABI
 key, and the common forms of provider keys: `sk-`, `ghp_`, `AKIA`, ...). The
 rule is wide on purpose: a refused name is the safe side.
+
+**The network policy of a jailed session** (`MachinePolicyAdapters.py`):
+the composer's policy for the session's organisation, workspace and project
+(from its container; `SandboxPolicyService.machine_policy`), with no grant
+(access requests and live policy changes do not reach a machine: the policy
+is the one of the `open`). As the node reads it (`naas_abi_sdk/node/policy.py`):
+`allowed`, each composed rule but ABI's own (`SOURCE_ABI`: the MCP endpoint
+and the forge, which no session on a machine uses), with its name, host
+(`*.` and a domain too), port, binaries, protocol and access; `blocked`, the
+host patterns of the platform's blocks and of every level, with no port or
+port 443 (the node refuses a machine-local credential whose provider needs
+one); `allowed_ips`, `PUBLIC_ADDRESSES`, for **every** allowed rule, the
+platform's too: on a person's machine no name reaches their private
+network. No rule and no block: empty bytes. Sorted keys: the same inputs
+give the same bytes. A container that does not parse fails the open (no
+policy is left out in silence). A direct session gets no policy (no sandbox).
 
 **What the node refuses** (`abi-node`, `naas_abi_sdk/node/AGENTS.md`): a
 caller that is not its owner (`PERMISSION_DENIED`), direct mode without
@@ -2113,7 +2143,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   workspace's and a project's admin, a viewer, the writes after a save with
   their counts, a write that meets another writer, a failure recorded once,
   the reconcile (and its thread without NATS), and `sandbox_policy.updated`
-  by the person.
+  by the person. For machines: the organisation's `direct_on_machines` (off
+  by default, its changes in the summary, refused below the organisation, a
+  store that cannot be read is off), `direct_mode` (the offer's check, the
+  call's workspace), and the composed network policy of a machine's sandbox
+  (ABI's rules left out, blocks, public addresses only, the node reads it).
   `sandbox_policy/SandboxPolicyComposer_test.py` and
   `SandboxPolicyPorts_test.py`: the composer (blocks, ABI's rules, the
   boundary, grants, names, the hash) and the checks and matching.
@@ -2249,7 +2283,9 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `agent_session_on_machines_test.py`, on the real node: a session on a
   machine runs a turn and a cancel; a lost node ends the turn `interrupted`
   and a resume loads the session in the same sandbox; the 8 combinations of
-  direct mode; a direct session whose direct mode was turned off (the
+  direct mode, with the organisation's real switch (its stored sandbox
+  policy); the composed network policy in `OpenRequest.network_policy` and in
+  the machine's sandbox (none for a direct session); a direct session whose direct mode was turned off (the
   organisation, the node) does not start again; each new direct process is
   audited; another user and the admin get 404 in process and over NATS, and
   a workspace the caller cannot see is not a missing machine; offline and

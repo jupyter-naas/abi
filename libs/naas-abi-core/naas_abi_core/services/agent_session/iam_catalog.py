@@ -86,7 +86,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=6,
+    version=7,
     resource_types=(
         ResourceType(
             "session",
@@ -171,6 +171,9 @@ CATALOG = ActionCatalog(
             "list",
             (MACHINE,),
             "list_machines",
+            # Whether the organisation of a workspace allows direct mode on
+            # one's machines; the service checks the workspace's offer too.
+            "direct_mode",
             description="List one's enrolled machines.",
         ),
         _action(

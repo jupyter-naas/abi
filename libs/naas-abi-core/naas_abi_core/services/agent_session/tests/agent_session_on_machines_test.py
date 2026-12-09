@@ -4,8 +4,10 @@ this process, and the service on its NATS primary (a real ``nats-server``).
 
 A start on a machine, a turn, a cancel; a node lost during a turn (the turn
 ends ``interrupted``), the node back, a resume with ``session/load`` in the same
-sandbox; the direct-mode rule in its 8 cases, its event and its audit; a
-direct session whose direct mode was turned off; who may start on a machine,
+sandbox; the direct-mode rule in its 8 cases (with the organisation's real
+switch: its sandbox policy's ``direct_on_machines``), its event and its
+audit; a direct session whose direct mode was turned off; the composed
+network policy at the node and in the machine's sandbox; who may start on a machine,
 in process and over NATS; ``MACHINE_OFFLINE``; the node's ``close_session``,
 again when the node comes back; no secret to a node; and machines off. Needs
 ``nats-server`` on ``PATH`` and the ``openshell`` package (core's ``openshell``
@@ -36,9 +38,6 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachi
 from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
     CredentialDeliveryInMemoryAdapter,
 )
-from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-    DirectModeSwitchStaticAdapter,
-)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     InvalidContentError,
@@ -56,6 +55,12 @@ from naas_abi_core.services.agent_session.MachinePorts import (
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionStarted,
     AgentSessionStartedDirectly,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    PUBLIC_ADDRESSES,
+    AllowedHost,
+    HostPattern,
+    SandboxPolicyDocument,
 )
 from naas_abi_core.services.agent_session.tests.abi_node import (
     FAKE_AGENT_ARGS,
@@ -85,7 +90,12 @@ from naas_abi_core.services.iam.IAMPorts import (
 )
 from naas_abi_core.services.iam.names import anywhere
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
-from naas_abi_core.services.iam.tests.iam_harness import NEXUS, statement, workspace
+from naas_abi_core.services.iam.tests.iam_harness import (
+    NEXUS,
+    org,
+    statement,
+    workspace,
+)
 
 # The fake ACP agent as a process: what a node runs. A profile for machines
 # names its sandbox image by digest (the node refuses another one).
@@ -138,7 +148,8 @@ class Rig:
             credentials=CredentialDeliveryInMemoryAdapter(),
         )
         self.service = self.world.service
-        self.service.direct_switch = DirectModeSwitchStaticAdapter(org_allows)
+        # The organisation's real switch: its sandbox policy document.
+        self.set_org_switch(org_allows)
         iam, h = self.world.iam, self.world.h
         iam._register_catalog(NEXUS)
         self.ws = h.register("ws-1")
@@ -160,6 +171,15 @@ class Rig:
         self.node: AbiNode | None = None
         if node:
             self.start_node(allow_direct)
+
+    def set_org_switch(self, on: bool) -> None:
+        """The organisation's ``direct_on_machines``, as its admin saves it."""
+        self.put_policy(org("org-1"), direct_on_machines=on)
+
+    def put_policy(self, container: str, **fields: Any) -> None:
+        store = self.service.policy_ops.store
+        current = store.get(container) or SandboxPolicyDocument(container=container)
+        store.put(current.but(**fields))
 
     def start_node(self, allow_direct: bool = False) -> AbiNode:
         self.node = AbiNode(
@@ -391,7 +411,7 @@ def test_a_direct_session_does_not_start_again_once_direct_mode_is_off(
         try:
             session = _stopped_direct_session(rig)
             if turned_off == "organisation":
-                rig.service.direct_switch = DirectModeSwitchStaticAdapter(False)
+                rig.set_org_switch(False)
             else:
                 rig.node.allow_direct = False  # abi-node up without --allow-direct
             rig.node.come_back()
@@ -579,3 +599,51 @@ def test_no_key_and_no_secret_go_to_the_node(rig):
     assert "ANTHROPIC_API_KEY" not in dict(opened.env)
     # Nothing is delivered from the workspace's secrets.
     assert rig.service.runner.credentials.launched == []
+
+
+# -- the network policy of a machine's sandbox ---------------------------------------------
+
+
+def test_the_composed_network_policy_reaches_the_node_and_its_sandbox(rig):
+    import json
+
+    rig.put_policy(org("org-1"), blocked=(HostPattern("*.bad.example"),))
+    rig.put_policy(
+        rig.ws,
+        allowed=(
+            AllowedHost("docs.example.com", binaries=("/usr/bin/curl",)),
+            AllowedHost("x.bad.example"),  # the floor blocks it
+        ),
+    )
+    session = rig.start()
+    wait_state(rig.service, session.id, "idle")
+    opened = rig.node.opens[-1]
+    data = json.loads(opened.network_policy)
+    assert [e["host"] for e in data["allowed"]] == ["docs.example.com"]
+    assert data["blocked"] == ["*.bad.example"]
+    # In the machine's sandbox: the rule, for its binary, public addresses only.
+    from naas_abi_sdk.node.jailed import sandbox_name
+
+    sandbox = rig.node.fake.sandboxes[
+        (rig.node.jailed.workspace, sandbox_name(session.id))
+    ]
+    rules = sandbox.spec.policy.network_policies
+    endpoints = [e for rule in rules.values() for e in rule.endpoints]
+    assert [e.host for e in endpoints] == ["docs.example.com"]
+    assert list(endpoints[0].allowed_ips) == list(PUBLIC_ADDRESSES)
+    assert [b.path for rule in rules.values() for b in rule.binaries] == [
+        "/usr/bin/curl"
+    ]
+
+
+def test_a_direct_session_gets_no_network_policy(tmp_path):
+    with nats_server() as url:
+        rig = Rig(tmp_path, url, org_allows=True, allow_direct=True)
+        try:
+            rig.put_policy(rig.ws, allowed=(AllowedHost("docs.example.com"),))
+            session = rig.start(direct=True)
+            wait_state(rig.service, session.id, "idle")
+            assert rig.node.opens[-1].direct is True
+            assert rig.node.opens[-1].network_policy == b""  # no sandbox
+        finally:
+            rig.close()

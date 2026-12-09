@@ -41,7 +41,8 @@ subject names the machine.
 container (``workspace_of``), never a request field: a call outside a
 workspace, or a ``workspace_id`` that names another one, is
 ``INVALID_REQUEST``. A spec's fields are checked as a Nexus request's are
-(``spec_from_input``).
+(``spec_from_input``). ``direct_mode`` reads the same workspace: whether its
+organisation allows direct mode on enrolled machines.
 """
 
 from __future__ import annotations
@@ -356,6 +357,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.ListProfilesRequest,
                 pb.ListProfilesResponse,
                 self._list_profiles,
+            ),
+            "direct_mode": (
+                pb.DirectModeRequest,
+                pb.DirectModeResponse,
+                self._direct_mode,
             ),
             "get_profile": (
                 pb.GetProfileRequest,
@@ -727,6 +733,12 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             workspace_id=profile_workspace(req.workspace_id)
         )
         return pb.ListProfilesResponse(items=[view_to_pb(v) for v in views])
+
+    def _direct_mode(self, req: pb.DirectModeRequest) -> pb.DirectModeResponse:
+        allowed = self._sessions.direct_mode(
+            workspace_id=profile_workspace(req.workspace_id)
+        )
+        return pb.DirectModeResponse(organisation_allows=allowed)
 
     def _get_profile(self, req: pb.GetProfileRequest) -> pb.GetProfileResponse:
         view = self._sessions.get_profile(

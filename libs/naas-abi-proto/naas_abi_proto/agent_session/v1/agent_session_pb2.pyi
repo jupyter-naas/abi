@@ -662,6 +662,22 @@ class DeleteProfileResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class DirectModeRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class DirectModeResponse(_message.Message):
+    __slots__ = ("error", "organisation_allows")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ORGANISATION_ALLOWS_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    organisation_allows: bool
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., organisation_allows: bool = ...) -> None: ...
+
 class AllowedHost(_message.Message):
     __slots__ = ("host", "port", "binaries", "protocol", "access", "note")
     HOST_FIELD_NUMBER: _ClassVar[int]
@@ -687,7 +703,7 @@ class HostPattern(_message.Message):
     def __init__(self, host: _Optional[str] = ..., port: _Optional[int] = ...) -> None: ...
 
 class SandboxPolicyDocument(_message.Message):
-    __slots__ = ("container", "allowed", "blocked", "may_allow", "access_requests", "version", "updated_by", "updated_at")
+    __slots__ = ("container", "allowed", "blocked", "may_allow", "access_requests", "version", "updated_by", "updated_at", "direct_on_machines")
     CONTAINER_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_FIELD_NUMBER: _ClassVar[int]
     BLOCKED_FIELD_NUMBER: _ClassVar[int]
@@ -696,6 +712,7 @@ class SandboxPolicyDocument(_message.Message):
     VERSION_FIELD_NUMBER: _ClassVar[int]
     UPDATED_BY_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    DIRECT_ON_MACHINES_FIELD_NUMBER: _ClassVar[int]
     container: str
     allowed: _containers.RepeatedCompositeFieldContainer[AllowedHost]
     blocked: _containers.RepeatedCompositeFieldContainer[HostPattern]
@@ -704,7 +721,8 @@ class SandboxPolicyDocument(_message.Message):
     version: int
     updated_by: str
     updated_at: _timestamp_pb2.Timestamp
-    def __init__(self, container: _Optional[str] = ..., allowed: _Optional[_Iterable[_Union[AllowedHost, _Mapping]]] = ..., blocked: _Optional[_Iterable[_Union[HostPattern, _Mapping]]] = ..., may_allow: _Optional[_Iterable[_Union[HostPattern, _Mapping]]] = ..., access_requests: bool = ..., version: _Optional[int] = ..., updated_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    direct_on_machines: bool
+    def __init__(self, container: _Optional[str] = ..., allowed: _Optional[_Iterable[_Union[AllowedHost, _Mapping]]] = ..., blocked: _Optional[_Iterable[_Union[HostPattern, _Mapping]]] = ..., may_allow: _Optional[_Iterable[_Union[HostPattern, _Mapping]]] = ..., access_requests: bool = ..., version: _Optional[int] = ..., updated_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., direct_on_machines: bool = ...) -> None: ...
 
 class SandboxPolicyRule(_message.Message):
     __slots__ = ("name", "host", "port", "binaries", "protocol", "access", "source", "note")

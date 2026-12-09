@@ -5,6 +5,7 @@
  * a reconnect, or the events that `session/load` sends again) changes nothing, so no
  * event shows two times. An event kind the page does not know becomes a small generic row.
  */
+import { placementOf, type SessionPlacement } from './run-on';
 import type { SessionEvent, SessionState } from './types';
 
 export type ToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | string;
@@ -198,6 +199,8 @@ export interface SessionView {
   requests: Record<string, AgentRequest>;
   /** The ids of the requests that wait for an answer, oldest first. */
   openRequests: string[];
+  /** Where a session on an enrolled machine runs: its first `starting` status (null on ABI). */
+  placement: SessionPlacement | null;
 }
 
 export function emptyView(state: SessionState | null = null): SessionView {
@@ -210,6 +213,7 @@ export function emptyView(state: SessionState | null = null): SessionView {
     tools: {},
     requests: {},
     openRequests: [],
+    placement: null,
   };
 }
 
@@ -518,6 +522,11 @@ function addStatus(view: SessionView, event: SessionEvent): SessionView {
   const state = str(event.data.state);
   const detail = strOrNull(event.data.detail);
   let next: SessionView = STATES.has(state) ? { ...view, state: state as SessionState } : view;
+  // The first start on a machine says where it runs; a resume's status does not change it.
+  if (next.placement === null) {
+    const placement = placementOf(event);
+    if (placement) next = { ...next, placement };
+  }
   if (state === 'stopped' || state === 'closed' || state === 'failed') {
     // A stopped session keeps its sandbox: its access requests stay open.
     next = closeRequests(next, null, state !== 'stopped');

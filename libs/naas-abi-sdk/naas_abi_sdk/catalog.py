@@ -24,6 +24,7 @@ OPERATIONS = {
         "create_profile",
         "update_profile",
         "delete_profile",
+        "direct_mode",
         "get_sandbox_policy",
         "update_sandbox_policy",
         "effective_sandbox_policy",

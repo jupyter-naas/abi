@@ -316,6 +316,7 @@ def _every_route(session_id: str) -> list[tuple[str, str, Any]]:
             {"session_id": session_id, "decision": "reject"},
         ),
         ("GET", f"{PREFIX}/{session_id}/access-rights", None),
+        ("GET", f"{PREFIX}/direct-mode?workspace_id=ws-1", None),
     ]
 
 
@@ -370,3 +371,35 @@ def test_an_unknown_workspace_is_a_404(world):
     ada = world.as_("ada")
     assert ada.get(f"{PREFIX}/sandbox-policy/workspaces/nowhere").status_code == 404
     assert ada.get(f"{PREFIX}/access-requests?workspace_id=nowhere").status_code == 404
+
+
+# -- direct mode on enrolled machines ---------------------------------------------------------
+
+
+def test_the_org_admin_turns_direct_mode_on_and_a_member_reads_it(world):
+    olga, alice, ada = world.as_("olga"), world.as_("alice"), world.as_("ada")
+    url = f"{PREFIX}/direct-mode?workspace_id=ws-1"
+    assert alice.get(url).json() == {"organisation_allows": False}
+    assert olga.get(ORG).json()["policy"]["direct_on_machines"] is False
+
+    saved = olga.put(ORG, {"direct_on_machines": True, "if_version": 0})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["policy"]["direct_on_machines"] is True
+    assert olga.get(ORG).json()["policy"]["direct_on_machines"] is True
+    answer = alice.get(url)
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"organisation_allows": True}
+    # A workspace's document has no such field: the body is refused.
+    refused = ada.put(WS1, {"allowed": [], "direct_on_machines": True})
+    assert refused.status_code == 422, refused.text
+    # A save without it turns it off.
+    assert olga.put(ORG, {"blocked": [], "if_version": 1}).status_code == 200
+    assert alice.get(url).json() == {"organisation_allows": False}
+
+
+def test_direct_mode_is_a_404_for_another_workspace(world):
+    # carol is a member of ws-2 only.
+    assert world.as_("carol").get(f"{PREFIX}/direct-mode?workspace_id=ws-1").status_code in (
+        403,
+        404,
+    )

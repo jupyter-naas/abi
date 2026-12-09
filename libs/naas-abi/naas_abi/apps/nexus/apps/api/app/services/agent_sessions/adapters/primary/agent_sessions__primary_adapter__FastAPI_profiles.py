@@ -12,10 +12,15 @@ engine configuration's, read-only) and the workspace's own.
 * ``PATCH /profiles/{id}?workspace_id=``: the fields given change, the others
   stay; ``version`` in the body is a compare-and-set (``PROFILE_CONFLICT``,
   409, when the profile changed since);
-* ``DELETE /profiles/{id}?workspace_id=[&version=]``.
+* ``DELETE /profiles/{id}?workspace_id=[&version=]``;
+* ``GET /direct-mode?workspace_id=``: ``{"organisation_allows": bool}``,
+  whether the workspace's organisation allows direct mode on enrolled
+  machines (its sandbox policy's ``direct_on_machines``): the start form
+  offers "direct" only then, and only on a machine whose node allows it. A
+  start checks both again.
 
-This router is mounted before the sessions' router, so ``/profiles`` is never
-read as a session id. As the sessions' routes, each is a 404 unless the engine
+This router is mounted before the sessions' router, so ``/profiles`` and
+``/direct-mode`` are never read as a session id. As the sessions' routes, each is a 404 unless the engine
 has the service and the caller may use the feature ``agent_session`` in the
 workspace. Each call runs in the container of the workspace that
 ``workspace_id`` names: the service reads the workspace from that container,
@@ -156,6 +161,18 @@ async def list_profiles(
     container = await _workspace(user, workspace_id)
     views = await _in(container, service.list_profiles, workspace_id=workspace_id)
     return {"items": [view_json(v) for v in views]}
+
+
+@router.get("/direct-mode", dependencies=[declares("agent_session:ListMachines")])
+async def direct_mode(
+    workspace_id: str = WorkspaceId,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessions = Depends(_service),
+) -> dict[str, Any]:
+    """Whether the workspace's organisation allows direct mode on enrolled machines."""
+    container = await _workspace(user, workspace_id)
+    allowed = await _in(container, service.direct_mode, workspace_id=workspace_id)
+    return {"organisation_allows": bool(allowed)}
 
 
 @router.get("/profiles/{profile_id}", dependencies=[declares("agent_session:GetProfile")])

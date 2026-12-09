@@ -8,7 +8,11 @@ these routes call it, in process or over NATS (its NATS client).
 
 * ``GET``/``PUT /sandbox-policy/organizations/{org_id}``: the organisation's
   document: ``blocked``, ``may_allow`` (the boundary; empty: none),
-  ``allowed`` and ``access_requests`` (on or off).
+  ``allowed``, ``access_requests`` (on or off) and ``direct_on_machines``
+  (whether an agent may run directly as its user, with no sandbox, on the
+  user's own enrolled machine; off unless set; a ``PUT`` without it turns
+  it off). Each change of it is in the activity log
+  (``sandbox_policy.updated``, its ``summary``).
 * ``GET``/``PUT /sandbox-policy/workspaces/{workspace_id}``: the workspace's
   document: ``allowed`` and ``blocked``.
 * ``GET /sandbox-policy/workspaces/{workspace_id}/effective``: what its
@@ -203,6 +207,7 @@ def policy_json(document: SandboxPolicyDocument) -> dict[str, Any]:
         "blocked": [_pattern_json(e) for e in document.blocked],
         "may_allow": [_pattern_json(e) for e in document.may_allow],
         "access_requests": document.access_requests,
+        "direct_on_machines": document.direct_on_machines,
         "version": document.version,
         "updated_by": document.updated_by or None,
         "updated_at": document.updated_at.isoformat() if document.updated_at else None,
@@ -324,6 +329,8 @@ class OrganizationPolicyIn(WorkspacePolicyIn):
 
     may_allow: list[PatternIn] = Field(default_factory=list, max_length=MAX_ENTRIES)
     access_requests: bool = True
+    # Direct mode on the people's enrolled machines: off unless sent.
+    direct_on_machines: bool = False
 
 
 class AnswerAccessIn(BaseModel):
@@ -345,6 +352,7 @@ def _document(container: str, body: WorkspacePolicyIn) -> SandboxPolicyDocument:
         document = document.but(
             may_allow=tuple(e.entry() for e in body.may_allow),
             access_requests=body.access_requests,
+            direct_on_machines=body.direct_on_machines,
         )
     return document
 

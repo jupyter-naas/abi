@@ -54,7 +54,10 @@ from naas_abi_core.services.agent_session.paste_files import (
     PASTES_FOLDER,
     new_file_id,
 )
-from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    CredentialDelivery,
+    refuse_on_machine,
+)
 
 # Where a sandbox's files are, and where a repository is cloned
 # (``/sandbox/<name>``): coding_environment's OpenShell adapter.
@@ -270,6 +273,8 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         return session.environment_id
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        # Before anything: no grant_secret for a session on a machine.
+        refuse_on_machine(session)
         if not profile.secrets:
             return {}
         environment = self._environment(session)
@@ -290,6 +295,7 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         return None
 
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
+        refuse_on_machine(session)
         if not key:
             return {}
         environment = self._environment(session)
@@ -314,6 +320,7 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         return {MCP_KEY_HEADER: f"Bearer {placeholder}"}
 
     def rotate(self, session: Session, key: str) -> bool:
+        refuse_on_machine(session)
         if not session.environment_id:
             return False
         service = self.service

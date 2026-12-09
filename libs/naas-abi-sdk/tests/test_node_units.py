@@ -699,6 +699,26 @@ def test_a_policy_allows_its_hosts_but_blocked_ones():
     assert parsed.blocks("api.example.org") and not parsed.blocks("example.org")
 
 
+def test_the_address_ranges_limit_every_rule_and_a_wildcard_host_is_kept():
+    raw = {
+        "allowed": [
+            {"host": "*.cdn.example.com", "binaries": ["/**"], "name": "abi_ws_1"},
+            {
+                "host": "pypi.org",
+                "binaries": ["/usr/bin/python3"],
+                "allowed_ips": ["151.101.0.0/16"],
+            },
+        ],
+        "blocked": [],
+        "allowed_ips": ["8.0.0.0/7", "2000::/3"],
+    }
+    parsed = policy.parse_policy(json.dumps(raw).encode())
+    wildcard, pypi = parsed.rules()
+    assert wildcard.host == "*.cdn.example.com"
+    assert wildcard.allowed_ips == ("8.0.0.0/7", "2000::/3")
+    assert pypi.allowed_ips == ("151.101.0.0/16",)  # its own
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -707,6 +727,11 @@ def test_a_policy_allows_its_hosts_but_blocked_ones():
         b'{"allow": []}',
         b'{"blocked": ["bad host"]}',
         b'{"allowed": [{"host": "x"}]}',
+        # A limit the node does not know is never left out in silence.
+        b'{"allowed": [{"host": "x", "binaries": ["/b"], "public_only": true}]}',
+        b'{"allowed_ips": ["not a range"]}',
+        b'{"allowed_ips": "8.0.0.0/7"}',
+        b'{"allowed": [{"host": "x", "binaries": ["/b"], "allowed_ips": ["999.0.0.0/8"]}]}',
     ],
 )
 def test_a_policy_the_node_cannot_read_is_refused(data):

@@ -27,6 +27,7 @@ import { Notice } from '@/components/ui/notice';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { useAuthStore } from '@/stores/auth';
+import { cn } from '@/lib/utils';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import {
   admit,
@@ -43,6 +44,7 @@ import {
   type AttachmentAction,
 } from '@/lib/agent-sessions/attachments';
 import { openRequests } from '@/lib/agent-sessions/reducer';
+import { placementText } from '@/lib/agent-sessions/run-on';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
@@ -397,6 +399,20 @@ export function AgentSessionView({
         <div className="agent-session-header-text">
           <h1 className="agent-session-title">{title}</h1>
           {subtitle && <p className="agent-session-subtitle">{subtitle}</p>}
+          {view.placement && (
+            <p
+              className={cn(
+                'agent-session-placement',
+                (view.placement.direct || view.placement.directRefused.length > 0) && 'text-amber-700 dark:text-amber-400',
+              )}
+              data-testid="agent-session-placement"
+              data-direct={view.placement.direct ? '' : undefined}
+              data-refused={view.placement.directRefused.length ? '' : undefined}
+              title={`Machine ${view.placement.machineId}`}
+            >
+              {placementText(view.placement)}
+            </p>
+          )}
         </div>
         <div className="agent-session-header-actions">
           {view.usage.context && <UsageMeter used={view.usage.context.used} size={view.usage.context.size} cost={view.usage.cost} />}

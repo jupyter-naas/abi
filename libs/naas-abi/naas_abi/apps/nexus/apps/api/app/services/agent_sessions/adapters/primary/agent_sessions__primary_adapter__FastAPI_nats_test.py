@@ -31,7 +31,11 @@ from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (  # noqa: E501
     AgentSessionSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    SandboxPolicyDocument,
+)
 from naas_abi_core.services.agent_session.tests.nats_support import Served as ServedOverNats
+from naas_abi_core.services.iam.names import container_name
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
@@ -169,6 +173,21 @@ def test_a_workspace_profile_is_made_and_patched_over_nats(over_nats):
     assert patched.status_code == 200, patched.text
     body = patched.json()
     assert (body["version"], body["tools"], body["prompt"]) == (2, ["ask"], "Be brief.")
+
+
+def test_the_organisations_direct_mode_switch_goes_over_nats(over_nats):
+    """``direct_mode`` reaches the serving engine's service in the workspace's
+    container, and reads the organisation's stored switch."""
+    _nexus, service, served = over_nats
+    alice = served.client("alice")  # a member of ws-1
+    url = f"{PREFIX}/direct-mode?workspace_id=ws-1"
+    answer = alice.get(url)
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"organisation_allows": False}
+    org_container = container_name("nexus", "organization", "org-1")
+    store = service.policy_ops.store
+    store.put(SandboxPolicyDocument(container=org_container, direct_on_machines=True))
+    assert alice.get(url).json() == {"organisation_allows": True}
 
 
 def test_sandbox_policies_and_access_requests_go_over_nats(over_nats):

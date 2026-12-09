@@ -23,6 +23,7 @@
 //   abi.svc.agent_session.v1.create_profile
 //   abi.svc.agent_session.v1.update_profile
 //   abi.svc.agent_session.v1.delete_profile
+//   abi.svc.agent_session.v1.direct_mode
 //   abi.svc.agent_session.v1.get_sandbox_policy
 //   abi.svc.agent_session.v1.update_sandbox_policy
 //   abi.svc.agent_session.v1.effective_sandbox_policy
@@ -515,6 +516,21 @@ message DeleteProfileResponse {
   abi.common.v1.CallError error = 1;
 }
 
+// Whether the organisation of a workspace allows direct mode on its people's
+// enrolled machines (its sandbox policy's `direct_on_machines`): what a start
+// form shows. The caller may use agent sessions in the workspace. A start
+// checks it again, with the machine's node and the start's `direct`.
+message DirectModeRequest {
+  abi.common.v1.CallContext context = 1;
+  // The workspace of context.container (empty: read from it).
+  string workspace_id = 2;
+}
+
+message DirectModeResponse {
+  abi.common.v1.CallError error = 1;
+  bool organisation_allows = 2;
+}
+
 // -- sandbox policies ------------------------------------------------------------
 //
 // The hosts the agents' sandboxes may reach. One document per container: an
@@ -557,6 +573,10 @@ message SandboxPolicyDocument {
   int64 version = 6;
   optional string updated_by = 7;
   optional google.protobuf.Timestamp updated_at = 8;
+  // Whether an agent may run directly as its user, with no sandbox, on the
+  // user's own enrolled machine (an organisation's only; false: never). The
+  // node's --allow-direct and the start's `direct` are needed too.
+  bool direct_on_machines = 9;
 }
 
 // One rule of a composed policy.

@@ -439,6 +439,7 @@ def sandbox_policy_to_pb(document: SandboxPolicyDocument) -> pb.SandboxPolicyDoc
         blocked=[pattern_to_pb(e) for e in document.blocked],
         may_allow=[pattern_to_pb(e) for e in document.may_allow],
         access_requests=document.access_requests,
+        direct_on_machines=document.direct_on_machines,
         version=document.version,
     )
     if document.updated_by:
@@ -457,6 +458,7 @@ def pb_to_sandbox_policy(message: pb.SandboxPolicyDocument) -> SandboxPolicyDocu
         access_requests=message.access_requests
         if message.HasField("access_requests")
         else True,
+        direct_on_machines=message.direct_on_machines,
         version=message.version,
         updated_by=_optional(message, "updated_by") or "",
         updated_at=message.updated_at.ToDatetime(tzinfo=UTC)

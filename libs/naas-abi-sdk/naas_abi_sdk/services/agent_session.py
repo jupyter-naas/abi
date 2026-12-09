@@ -2,7 +2,9 @@
 get, events, ``follow`` (the events from a ``seq``, then live ones) and
 ``add_file`` (a file in the session's sandbox, for a next prompt); and the
 agent profiles of a workspace (``list_profiles``, ``get_profile``,
-``create_profile``, ``update_profile``, ``delete_profile``); and the sandbox
+``create_profile``, ``update_profile``, ``delete_profile``); whether the
+workspace's organisation allows direct mode on enrolled machines
+(``direct_mode``); and the sandbox
 policy of the call's container (``get_sandbox_policy``,
 ``update_sandbox_policy``, ``effective_sandbox_policy``); and the access
 requests of the sandboxes (``answer_access``, ``list_access_requests``).
@@ -314,6 +316,14 @@ class AgentSessionService:
         ``usable`` (the caller may start with it) and ``model_offered``."""
         request = pb.ListProfilesRequest(workspace_id=workspace_id)
         return [decode(v) for v in (await self._call("list_profiles", request)).items]
+
+    async def direct_mode(self, *, workspace_id: str) -> bool:
+        """Whether the organisation of the workspace allows direct mode on
+        its people's enrolled machines (its sandbox policy's
+        ``direct_on_machines``). A start checks it again, with the machine's
+        node and the start's ``direct``."""
+        request = pb.DirectModeRequest(workspace_id=workspace_id)
+        return (await self._call("direct_mode", request)).organisation_allows
 
     async def get_profile(
         self, profile_id: str, *, workspace_id: str, stored: bool = False

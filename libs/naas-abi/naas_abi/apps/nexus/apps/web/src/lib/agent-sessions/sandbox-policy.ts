@@ -36,6 +36,9 @@ export interface SandboxPolicy {
   blocked: HostPatternEntry[];
   may_allow: HostPatternEntry[];
   access_requests: boolean;
+  /** The organization's only: an agent may run directly as its user, with no sandbox, on the
+   *  user's own enrolled machine (the machine's node and the session must ask for it too). */
+  direct_on_machines: boolean;
   /** The version read (0: none stored yet): a save sends it back. */
   version: number;
   updated_by: string | null;
@@ -150,6 +153,8 @@ export interface WorkspacePolicyInput {
 export interface OrganizationPolicyInput extends WorkspacePolicyInput {
   may_allow: HostPatternEntry[];
   access_requests: boolean;
+  /** Off unless sent: a save without it turns direct mode off. */
+  direct_on_machines: boolean;
 }
 
 const POLICY_API = `${AGENT_SESSIONS_API}/sandbox-policy`;
@@ -324,6 +329,7 @@ export interface PolicyDraft {
   blocked: HostPatternEntry[];
   may_allow: HostPatternEntry[];
   access_requests: boolean;
+  direct_on_machines: boolean;
 }
 
 export function draftOf(policy: SandboxPolicy): PolicyDraft {
@@ -332,6 +338,8 @@ export function draftOf(policy: SandboxPolicy): PolicyDraft {
     blocked: policy.blocked,
     may_allow: policy.may_allow,
     access_requests: policy.access_requests,
+    // An API without the field: off.
+    direct_on_machines: policy.direct_on_machines === true,
   };
 }
 
