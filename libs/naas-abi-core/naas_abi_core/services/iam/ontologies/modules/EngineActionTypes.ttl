@@ -1450,7 +1450,7 @@
     abi:iamAction "source_control:UpsertFiles" ;
     abi:actionLevel "write" .
 
-# triple_store: 15 actions.
+# triple_store: 16 actions.
 
 <http://ontology.naas.ai/abi/action/triple_store/ClearGraph> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1550,6 +1550,14 @@
     skos:definition "A run of the IAM action triple_store:Remove, a write action on graph."@en ;
     abi:iamAction "triple_store:Remove" ;
     abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/triple_store/RemoveSchema> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "triple_store:RemoveSchema"@en ;
+    skos:definition "A run of the IAM action triple_store:RemoveSchema, a admin action on schema."@en ;
+    rdfs:comment "Remove a schema of the schema graph, by its source."@en ;
+    abi:iamAction "triple_store:RemoveSchema" ;
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/triple_store/Subscribe> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

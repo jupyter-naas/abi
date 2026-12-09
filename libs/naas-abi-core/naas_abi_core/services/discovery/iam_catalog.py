@@ -33,6 +33,15 @@ AGENT_EVENTS = event_types(
     "AgentRouted",
     "AgentInvocationCompleted",
 )
+# Discovery's own event types (``ontologies/modules/DiscoveryEventOntology.ttl``),
+# and the agent run's cancel, an agent event type (``AgentEventOntology.ttl``).
+EVENTS = "http://ontology.naas.ai/abi/discovery/"
+MODULE_REGISTERED = event_types(EVENTS, "ModuleRegistered")
+MODULE_UNREGISTERED = event_types(EVENTS, "ModuleUnregistered")
+JOB_RUN_CHANGE = event_types(EVENTS, "JobRunChange")
+AGENT_RUN_CANCELLED = event_types(
+    "http://ontology.naas.ai/abi/agent/", "AgentRunCancelled"
+)
 
 
 def _action(
@@ -90,10 +99,16 @@ CATALOG = ActionCatalog(
     actions=(
         _action("ListModules", "list", ("module",), "list_modules"),
         _action("GetModule", "read", ("module",), "get_module"),
-        _action("Register", "write", ("module",), "register"),
+        _action("Register", "write", ("module",), "register", events=MODULE_REGISTERED),
         _action("Renew", "write", ("module",), "renew"),
-        _action("Unregister", "write", ("module",), "unregister"),
-        _action("Evict", "admin", ("module",), "evict"),
+        _action(
+            "Unregister",
+            "write",
+            ("module",),
+            "unregister",
+            events=MODULE_UNREGISTERED,
+        ),
+        _action("Evict", "admin", ("module",), "evict", events=MODULE_UNREGISTERED),
         _action("ListAgents", "list", ("agent",)),
         _action(
             "InvokeAgent",
@@ -110,15 +125,39 @@ CATALOG = ActionCatalog(
             "abi.agent.*.*.*.*.v1.status",
             "abi.agent.*.*.*.*.v1.event",
         ),
-        _action("CancelAgentRun", "write", ("run",), "abi.agent.*.*.*.*.v1.cancel"),
+        _action(
+            "CancelAgentRun",
+            "write",
+            ("run",),
+            "abi.agent.*.*.*.*.v1.cancel",
+            events=AGENT_RUN_CANCELLED,
+        ),
         _action("ChatModel", "read", ("model",), "abi.mod.*.*.*.model.*.chat"),
         _action("ListApps", "list", ("app",)),
         _action("OpenApp", "read", ("app",), "abi.mod.*.*.*.app.*.http"),
         _action("ListJobs", "list", ("job",)),
-        _action("TriggerJob", "write", ("job", "workflow"), "abi.jobs.*.trigger.>"),
-        _action("ScheduleJob", "write", ("job",), "abi.jobs.*.schedule.>"),
+        _action(
+            "TriggerJob",
+            "write",
+            ("job", "workflow"),
+            "abi.jobs.*.trigger.>",
+            events=JOB_RUN_CHANGE,
+        ),
+        _action(
+            "ScheduleJob",
+            "write",
+            ("job",),
+            "abi.jobs.*.schedule.>",
+            events=JOB_RUN_CHANGE,
+        ),
         _action("ListJobRuns", "list", ("job_run",)),
         _action("GetJobRun", "read", ("job_run",)),
-        _action("CancelJobRun", "write", ("job_run",), "abi.jobs.*.cancel.>"),
+        _action(
+            "CancelJobRun",
+            "write",
+            ("job_run",),
+            "abi.jobs.*.cancel.>",
+            events=JOB_RUN_CHANGE,
+        ),
     ),
 )

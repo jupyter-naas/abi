@@ -76,17 +76,15 @@ def test_the_identity_events_are_event_types_the_gate_checks(report: Coverage):
     assert f"{NEXUS}CreateWorkspace" in report.events_linked
 
 
-def test_no_nexus_entry_is_left_for_s6():
-    """#1868 closed the gaps of the nexus catalog and of Nexus's event types: what
-    stays exempt there has a lasting reason."""
+def test_no_entry_is_left_for_s6():
+    """#1868 closed the gaps of every catalog and event type: what stays exempt has
+    a lasting reason."""
     data = yaml.safe_load(EXEMPTIONS_FILE.read_text(encoding="utf-8"))
-    tagged = [n for n, r in data["actions"]["nexus"].items() if r.startswith("S6 #1868")]
-    tagged += [
-        n
-        for n, r in data["events"].items()
-        if r.startswith("S6 #1868") and (n.startswith("nexus:") or n.startswith("abi:nexus/"))
-    ]
-    assert tagged == []
+    reasons = {
+        **{f"{s}:{n}": r for s, entries in data["actions"].items() for n, r in entries.items()},
+        **data["events"],
+    }
+    assert [n for n, r in reasons.items() if r.startswith("S6")] == []
 
 
 def test_the_generic_records_cover_no_action(report: Coverage):
@@ -99,12 +97,12 @@ def test_the_generic_records_cover_no_action(report: Coverage):
 def test_a_new_uncovered_action_fails_the_gate(tmp_path: Path):
     """Drop one exemption: the gate names that action."""
     data = yaml.safe_load(EXEMPTIONS_FILE.read_text(encoding="utf-8"))
-    del data["actions"]["email"]["DeleteSent"]
+    del data["actions"]["discovery"]["Renew"]
     trimmed = tmp_path / "exemptions.yaml"
     trimmed.write_text(yaml.safe_dump(data), encoding="utf-8")
     gaps = platform_coverage(trimmed).gaps
     assert gaps == (
-        "action email:DeleteSent (write) names no event type: add one to its "
+        "action discovery:Renew (write) names no event type: add one to its "
         "ActionSpec.events, or exempt it with a reason",
     )
 

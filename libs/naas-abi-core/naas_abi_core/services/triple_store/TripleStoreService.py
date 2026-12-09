@@ -1224,10 +1224,20 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         return kept
 
     def remove_schema(self, filepath: str):
+        """Remove the schema stored under ``filepath`` (a file path, or a source
+        such as ``module/<module id>/<path>``) from the schema graph: its triples
+        no other source asserts, and its bookkeeping.
+
+        The caller needs ``triple_store:RemoveSchema`` on ``schema/<source>``; the
+        bookkeeping reads and writes the shared schema graph as the engine, as
+        ``load_schema_content`` does.
+        """
+        self._guard.require("RemoveSchema", SCHEMA, path_parts(filepath) or [filepath])
         logger.debug(f"Removing schema: {filepath}")
 
         try:
-            self._do_remove_schema(filepath)
+            with self._schema_content_lock, as_service_account("engine"):
+                self._do_remove_schema(filepath)
         except Exception as exc:
             self.__publish_event(
                 TripleStoreError(
@@ -1250,7 +1260,7 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
                     WHERE {{
                         GRAPH <{self.__schema_graph!s}> {{
                             ?s a internal:Schema ;
-                               internal:filePath "{filepath}" ;
+                               internal:filePath "{_sparql_string(filepath)}" ;
                                internal:content ?content .
                         }}
                     }}

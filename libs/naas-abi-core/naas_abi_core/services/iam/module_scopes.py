@@ -36,6 +36,7 @@ from naas_abi_core.services.iam.catalog import (
     ActionSpec,
     CatalogError,
     ResourceType,
+    event_types,
 )
 from naas_abi_core.services.iam.names import PLATFORM, resource_name
 
@@ -75,6 +76,22 @@ ALL_RUNS_ACTION: dict[str, str] = {
 
 # A module's own catalog, beside its module class.
 CATALOG_FILE = "iam_catalog.yaml"
+
+# A pipeline is a job of kind workflow named ``pipeline.<slug>``
+# (``EngineProcessBridge``); any other job of that kind is a workflow.
+PIPELINE_PREFIX = "pipeline."
+
+# The event type a started run records (``ModuleRunEventOntology.ttl``, beside
+# discovery, which hosts the jobs): one for the three run actions, its kind as data.
+RUN_EVENTS = event_types("http://ontology.naas.ai/abi/module/", "RunStarted")
+
+
+def run_kind(name: str, *, workflow: bool) -> str:
+    """The module scope type of a module's job ``name``: ``pipeline`` or
+    ``workflow`` for a job of kind workflow, else ``job``."""
+    if not workflow:
+        return JOB
+    return PIPELINE if name.startswith(PIPELINE_PREFIX) else WORKFLOW
 
 
 def _type(name: str, description: str) -> ResourceType:
@@ -128,11 +145,15 @@ CATALOG = ActionCatalog(
             events=AGENT_EVENTS,
         ),
         _action("OpenApp", "read", APP, "Open the app, its links and grants."),
-        _action("RunWorkflow", "write", WORKFLOW, "Start the workflow."),
+        _action(
+            "RunWorkflow", "write", WORKFLOW, "Start the workflow.", events=RUN_EVENTS
+        ),
         _action(
             "ReadWorkflowRuns", "read", WORKFLOW, "Read one's own runs of the workflow."
         ),
-        _action("RunPipeline", "write", PIPELINE, "Start the pipeline."),
+        _action(
+            "RunPipeline", "write", PIPELINE, "Start the pipeline.", events=RUN_EVENTS
+        ),
         _action(
             "ReadPipelineRuns", "read", PIPELINE, "Read one's own runs of the pipeline."
         ),
@@ -148,7 +169,7 @@ CATALOG = ActionCatalog(
             PIPELINE,
             "Read every run of the pipeline (its input, result and logs), whoever started it.",
         ),
-        _action("RunJob", "write", JOB, "Start the job."),
+        _action("RunJob", "write", JOB, "Start the job.", events=RUN_EVENTS),
         _action(
             "ReadJobRuns",
             "read",

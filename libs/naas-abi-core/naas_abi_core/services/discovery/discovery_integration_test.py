@@ -40,6 +40,9 @@ def test_registry_auth_expiry_restart_and_sdk_dependency_runner(broker):  # noqa
 
         class Provider(BaseModule):
             module_id = "research"
+            # This file sits next to discovery's own ontologies/ folder: the test
+            # modules send none (else they would need the triple_store service).
+            ontologies = ()
             agents = (AgentDescriptor("Researcher", "Find facts"),)
 
             async def run(self):
@@ -48,6 +51,7 @@ def test_registry_auth_expiry_restart_and_sdk_dependency_runner(broker):  # noqa
 
         class Consumer(BaseModule):
             module_id = "consumer"
+            ontologies = ()
             dependencies = ModuleDependencies(modules=("research",))
 
             async def run(self):

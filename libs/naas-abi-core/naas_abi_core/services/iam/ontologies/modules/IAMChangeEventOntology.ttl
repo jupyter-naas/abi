@@ -92,15 +92,19 @@ iam:ServiceAccountChange a owl:Class ;
         <http://ontology.naas.ai/abi/action/iam/RevokeKey> ;
     skos:definition "An administration change that creates a service account, or creates, rotates or revokes one of its keys."@en .
 
-# PrincipalChange: a principal suspended, resumed or deleted.
+# PrincipalChange: a principal suspended, resumed or deleted; a user created
+# (its first sign-in, or its profile refreshed) or linked to one more identity,
+# which IAM records itself (operations create_user, update_user, link_user).
 iam:PrincipalChange a owl:Class ;
     rdfs:label "PrincipalChange"@en ;
     rdfs:subClassOf abi:AdminChange ;
     abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/CreateUser>,
         <http://ontology.naas.ai/abi/action/iam/DeletePrincipal>,
+        <http://ontology.naas.ai/abi/action/iam/LinkUser>,
         <http://ontology.naas.ai/abi/action/iam/ResumePrincipal>,
         <http://ontology.naas.ai/abi/action/iam/SuspendPrincipal> ;
-    skos:definition "An administration change that suspends, resumes or deletes an IAM principal."@en .
+    skos:definition "An administration change to an IAM principal: suspended, resumed or deleted; a user created or its profile refreshed, or linked to one more identity."@en .
 
 # ManifestApproval: a module's manifest approved or rejected.
 iam:ManifestApproval a owl:Class ;
