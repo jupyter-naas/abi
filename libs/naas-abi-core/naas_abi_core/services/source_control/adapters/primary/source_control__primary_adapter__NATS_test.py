@@ -279,6 +279,12 @@ class _StubAdapter(ISourceControlAdapter):
             raise BranchNotFoundError(f"branch '{name}' not found")
         del repo["branches"][name]
 
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        repo = self._repo(repo_id)
+        if name not in repo["branches"]:
+            raise BranchNotFoundError(f"branch '{name}' not found")
+        return Branch(name=name, commit_sha=repo["branches"][name])
+
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
         self._repo(repo_id)
         return Diff(
@@ -1201,3 +1207,25 @@ def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():
 def test_stop_without_start_is_a_noop():
     adapter = SourceControlPrimaryAdapterNATS(_StubAdapter(), SECRET)
     asyncio.run(adapter.stop())  # must not raise
+
+
+def test_get_branch_round_trip_and_not_found():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    stub.create_branch(repo_id="alice/proj", name="feature", from_ref="main")
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "get_branch",
+        source_control_pb2.GetBranchRequest(repo_id="alice/proj", name="feature"),
+        source_control_pb2.GetBranchResponse,
+    )
+    assert not response.HasField("error")
+    assert response.branch.name == "feature" and response.branch.commit_sha
+    missing = _call(
+        adapter,
+        "get_branch",
+        source_control_pb2.GetBranchRequest(repo_id="alice/proj", name="nope"),
+        source_control_pb2.GetBranchResponse,
+    )
+    assert missing.error.code == "BRANCH_NOT_FOUND"

@@ -1288,3 +1288,42 @@ def test_a_collaborator_check_that_fails_counts_as_a_collaboration() -> None:
         ]
     )
     assert _adapter(session).list_user_repos(username="alice") == ["abi/flaky"]
+
+
+def test_list_branches_reads_every_page() -> None:
+    """Forgejo gives a page at a time (30 by default, 50 at most)."""
+    pages = {
+        1: [{"name": f"b{i}", "commit": {"id": f"{i:040x}"}} for i in range(50)],
+        2: [{"name": "documents/ws-1/last", "commit": {"id": "f" * 40}}],
+    }
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url, "json": json})
+            page = int(url.rsplit("page=", 1)[1])
+            return FakeResponse(200, pages.get(page, []))
+
+    names = [b.name for b in _adapter(Paged([])).list_branches(repo_id="abi/mono")]
+    assert len(names) == 51 and names[-1] == "documents/ws-1/last"
+
+
+def test_get_branch_reads_one_branch_by_name() -> None:
+    from naas_abi_core.services.source_control.SourceControlPorts import (
+        BranchNotFoundError,
+    )
+
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/abi/mono/branches/documents/ws-1/x",
+                FakeResponse(
+                    200, {"name": "documents/ws-1/x", "commit": {"id": "a" * 40}}
+                ),
+            )
+        ]
+    )
+    branch = _adapter(session).get_branch(repo_id="abi/mono", name="documents/ws-1/x")
+    assert branch.name == "documents/ws-1/x" and branch.commit_sha == "a" * 40
+    with pytest.raises(BranchNotFoundError):
+        _adapter(FakeSession([])).get_branch(repo_id="abi/mono", name="nope")
