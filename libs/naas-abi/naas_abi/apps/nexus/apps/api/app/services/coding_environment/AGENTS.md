@@ -49,8 +49,10 @@ Decision:
   (a URL of the person's, a submodule) never gets the token. git's own credential
   cache answers before it, for an hour (less than a token's life): one token for many
   fetches and pushes; a token refused is erased from it. Each start that builds
-  sends the clone URL again (`repo_url`, with no credential): Coder keeps a
-  parameter's last value, and a workspace of before kept one with a token in it. The
+  sends the clone URL again (`repo_url`, with no credential,
+  `repo_access.repo_url_for_build`): Coder keeps a parameter's last value, and a
+  workspace of before kept one with a token in it. A forge that does not answer
+  sends none, never a guessed URL, and the start goes on. The
   templates also take any credential out of the URL they are given. A checkout of
   before whose `origin` carries a credential (`http(s)://…@…`) gets it moved to the URL
   with no credential; an `origin` the person set stays. The helper
@@ -104,7 +106,9 @@ Decision:
   revoked and nothing changes; running (it raised after Coder took the build, which
   holds the new key), the move is recorded; anything else (`provisioning` is also a
   workspace still stopping, whose start Coder refused) or a status unreadable is
-  unknown: the new key stays, unrecorded. A URL that could not be recorded keeps its old key until the next start,
+  unknown: the new key stays, unrecorded. The cost of that choice: a start that
+  raised after Coder took the build keeps the old `sidecar_base` (the agent does not
+  reach its sidecar) until the next stop and start, which moves it. A URL that could not be recorded keeps its old key until the next start,
   whose mint revokes the unrecorded key (one key per sidecar URL). The code
   section's start route does it, and the office runtimes when they start a stopped
   workspace or bounce a dark one. A running workspace keeps its container, and so its
@@ -131,6 +135,9 @@ Consequences:
   `ref`: the guard names branches, not commits. Finding another workspace's commit
   ids needs a way in that the guard closes.
 - A person's laptop token lives a working day (`git_token_ttl_seconds`).
+- Known limit: `/git-credential` sends no `password_expiry_utc`. git's cache keeps a
+  token an hour; with `git_token_ttl_seconds` under an hour, it may hold a token the
+  forge already deleted, until a 401 erases it and git asks again.
 - Known limit (B9, the forge side): Forgejo cannot limit reads by branch, so a person
   who is a collaborator of the shared repository (a Code environment opened on it)
   reads every workspace's office branches through git. One repository for each

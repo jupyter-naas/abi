@@ -37,6 +37,7 @@ a new organization or workspace are written as ``api`` for no user.
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1936,14 +1937,38 @@ class Memberships:
 
         return await self._run(work)
 
+    async def _holders_below(self, scope: str) -> list[str]:
+        """The principals holding a role at ``scope`` or at any container below
+        it, however deep."""
+
+        def work(iam: Any) -> list[str]:
+            children: dict[str, list[str]] = defaultdict(list)
+            for container in iam.list_containers():
+                if container.parent:
+                    children[container.parent].append(container.name)
+            found, todo = [], [scope]
+            while todo:
+                name = todo.pop()
+                found.append(name)
+                todo.extend(children.get(name, []))
+            return found
+
+        scopes = await self._run(work)
+        return [
+            member.principal_id
+            for members in (await self.members_of(scopes)).values()
+            for member in members
+        ]
+
     async def drop_scope(self, org_id: str | None, workspace_id: str | None) -> None:
         """Forget a deleted workspace (or, with no workspace, organization): IAM
         deletes its container, with what it owns, every attachment at it and
         below it, and every container below it."""
         if workspace_id:
             scope = workspace_container(org_id, workspace_id)
-            # Who held a role there loses what it reached: followed once it is gone.
-            held = [member.principal_id for member in await self.members(scope)]
+            # Who held a role there, or in a container below it, loses what it
+            # reached: followed once it is gone.
+            held = await self._holders_below(scope)
             await self._run(lambda iam: iam.delete_container(SERVICE, WORKSPACE, workspace_id))
             await self._run(lambda iam: self._follow(*held))
             await self._run(lambda iam: self._forget_platform_files(iam, workspace_id))
@@ -1952,12 +1977,7 @@ class Memberships:
             await self._notify(scope, dropped=True)
             return
         if org_id:
-            scopes = [org_container(org_id), *await self.containers_in(org_id)]
-            held_in_org = [
-                member.principal_id
-                for members in (await self.members_of(scopes)).values()
-                for member in members
-            ]
+            held_in_org = await self._holders_below(org_container(org_id))
             await self._run(lambda iam: iam.delete_container(SERVICE, ORGANIZATION, org_id))
             await self._run(lambda iam: self._follow(*held_in_org))
             self._authz.forget_workspaces()  # its workspaces went with it

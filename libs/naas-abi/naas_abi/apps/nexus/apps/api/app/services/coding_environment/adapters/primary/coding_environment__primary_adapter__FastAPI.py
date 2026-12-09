@@ -63,9 +63,11 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access im
     RepoNameTaken,
     RepoNotInWorkspace,
     belongs_to_workspace,
+    clone_url,
     foreign_office_branch,
     grant_write,
     place_created_repo,
+    repo_url_for_build,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     authorize_repo as authorize_repo_now,
@@ -261,16 +263,6 @@ def office_project(label: str | None) -> tuple[str, str] | None:
 def environment_token_label(environment_id: str) -> str:
     """What the git tokens of an environment are named for: revoked with it."""
     return f"env-{environment_id}"[:40]
-
-
-def clone_url(sc: SourceControlService, repo_id: str) -> str:
-    """The URL a runtime clones ``repo_id`` from: the local git root's own, or
-    the forge's, with no credential in it (a URL is written to the checkout's
-    ``.git/config``)."""
-    repo = next((item for item in sc.list_repos() if f"{item.owner}/{item.name}" == repo_id), None)
-    if repo and repo.clone_url.startswith("file:"):
-        return repo.clone_url
-    return f"{settings.coding_git_clone_scheme}://{settings.coding_git_clone_host}/{repo_id}.git"
 
 
 def _prepare_clone(
@@ -1491,12 +1483,8 @@ async def start_environment(
         current = await run_in_threadpool(service.get_status, workspace_id=environment_id)
         builds = current.phase in (PHASE_STOPPED, PHASE_ERROR)
         params: dict[str, str] = {}
-        if builds and row is not None and row.repo_id and source_control is not None:
-            # A build reads the clone URL again: a workspace of before kept one
-            # with a token in it (Coder keeps a parameter's last value).
-            params["repo_url"] = await run_in_threadpool(
-                clone_url, source_control, str(row.repo_id)
-            )
+        if builds and row is not None:
+            params.update(await repo_url_for_build(source_control, row.repo_id))
         if builds and row is not None and row.sidecar_base:
             # The build names the container after the owner's account now: its
             # agent moves to that sidecar once the start succeeded.

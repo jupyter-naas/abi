@@ -45,6 +45,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts impor
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     ensure_shared_repo,
+    repo_url_for_build,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.sidecar_binding import (
     start_rebinding,
@@ -2374,10 +2375,7 @@ async def _ensure_runtime_impl(
                 status: WorkspaceStatus = await run_in_threadpool(
                     coding.get_status, workspace_id=existing.id
                 )
-                start_params = _sidecar_start_params(existing.sidecar_secret) or {}
-                # A build reads the clone URL again: a workspace of before kept
-                # one with a token in it (Coder keeps a parameter's last value).
-                start_params["repo_url"] = await run_in_threadpool(_git_clone_url, sc, repo_id)
+                start_params = _sidecar_start_params(existing.sidecar_secret)
                 if status.phase in ("stopped", "stopping"):
                     # The build names the container after the owner's account and
                     # the workspace's real name (one of before may be
@@ -2392,7 +2390,10 @@ async def _ensure_runtime_impl(
                             coder_username=coder_username, name=status.name or name
                         ),
                         label=label,
-                        params=start_params,
+                        params={
+                            **(start_params or {}),
+                            **await repo_url_for_build(sc, repo_id),
+                        },
                     )
                 # The adapter is authoritative: a local runtime moves ports
                 # across restarts, so a stored base can be stale (or a Coder
@@ -2441,7 +2442,10 @@ async def _ensure_runtime_impl(
                                 coder_username=coder_username, name=status.name or name
                             ),
                             label=label,
-                            params=start_params,
+                            params={
+                                **(start_params or {}),
+                                **await repo_url_for_build(sc, repo_id),
+                            },
                         )
                         sidecar_ready = await run_in_threadpool(
                             _wait_for_sidecar,

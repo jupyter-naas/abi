@@ -715,7 +715,10 @@ Decision:
   Forgejo lists it with scope `all` (an older bootstrap's, found by its last eight
   characters among the admin's tokens, `fj_token_scopes`); an operator's own token is
   kept and recorded as `own`, and one Forgejo does not describe is kept and read again
-  at the next start.
+  at the next start. Known limits: the lookup signs in with `FORGEJO_ADMIN_PASSWORD`,
+  so once that password is changed in Forgejo the answer is always "not described"
+  and an older `all` token is never replaced (replace it by hand); and a token minted
+  with an older list of scopes than `FJ_SCOPES` is kept.
 - Coder admin tokens live 30 days (`CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"`).
   `coding-init` mints a new one at each start when the stored one ends within ten
   days, Coder refuses it, or it has the one-year lifetime of before

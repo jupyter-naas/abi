@@ -144,8 +144,11 @@ Decision:
   proposal's author. `merge` by the author needs, when the target branch requires
   approvals (`required_approvals`, its protection rules matched as Forgejo's globs:
   `*` stops at `/`, `**` does not), that many approvals by others: each other
-  reviewer's latest review counts once, and the author's own never count
-  (`MergeBlockedError`). Forgejo enforces the same once it acts as the user.
+  reviewer's latest verdict (approved, changes requested; a comment or a pending
+  review changes none) counts once, and the author's own never count
+  (`MergeBlockedError`). Known limit: the rule match is case-sensitive and takes
+  `[...]` and `{a,b}` as literal text, where Forgejo does not; a rule that uses them
+  is not counted here, and Forgejo still checks it at the merge. Forgejo enforces the same once it acts as the user.
 
 Consequences:
 

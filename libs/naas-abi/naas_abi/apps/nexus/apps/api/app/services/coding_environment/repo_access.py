@@ -187,6 +187,33 @@ def foreign_office_branch(repo_id: str, ref: str | None, workspace_id: str) -> b
     return False
 
 
+def clone_url(sc: SourceControlService, repo_id: str) -> str:
+    """The URL a runtime clones ``repo_id`` from: the local git root's own, or
+    the forge's, with no credential in it (a URL is written to the checkout's
+    ``.git/config``)."""
+    repo = next((item for item in sc.list_repos() if f"{item.owner}/{item.name}" == repo_id), None)
+    if repo and repo.clone_url.startswith("file:"):
+        return repo.clone_url
+    return f"{settings.coding_git_clone_scheme}://{settings.coding_git_clone_host}/{repo_id}.git"
+
+
+async def repo_url_for_build(
+    sc: SourceControlService | None, repo_id: str | None
+) -> dict[str, str]:
+    """``{"repo_url": <clone URL with no credential>}`` for a start that builds a
+    workspace: Coder keeps a parameter's last value, and a workspace of before
+    kept one with a token in it. Nothing when the forge does not answer: the
+    start goes on (the template takes any credential out of the URL it kept),
+    never with a guessed URL."""
+    if sc is None or not repo_id:
+        return {}
+    try:
+        return {"repo_url": await run_in_threadpool(clone_url, sc, repo_id)}
+    except Exception as exc:  # noqa: BLE001 - the start does not need the forge
+        logger.warning(f"The clone URL of {repo_id} was not read, the start goes on: {exc}")
+        return {}
+
+
 def grant_write(sc: SourceControlService, repo_id: str, username: str) -> None:
     """Make ``username`` a writer of ``repo_id``: an admin action, done as ``api``
     once ``authorize_repo(..., write=True)`` passed."""
