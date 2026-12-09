@@ -39,6 +39,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     MAX_LOGINS,
     MAX_TOKEN,
     ORGANISATION,
+    TOKEN_CHECKS_PER_MINUTE,
     USAGE_REFRESH_SECONDS,
     AcknowledgementRequiredError,
     InvalidLoginError,
@@ -61,6 +62,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     StoredLoginNotFound,
     TokenCheckFailedError,
     TokenRejectedError,
+    TooManyTokenChecksError,
     UsageResult,
     UsageStatus,
 )
@@ -140,6 +142,9 @@ class LoginService(Logins):
         self._owner_locks: dict[str, threading.Lock] = {}
         # login id -> the time of its last vendor call (this process).
         self._usage_calls: dict[str, datetime] = {}
+        # owner -> the times of their token checks in the last minute (this
+        # process): an add and a token replaced each make one vendor call.
+        self._token_checks: dict[str, list[datetime]] = {}
         self._lock = threading.Lock()
 
     # -- who ----------------------------------------------------------------------
@@ -220,9 +225,27 @@ class LoginService(Logins):
 
     # -- add and replace (in process only) -------------------------------------------
 
-    def _read_usage(self, kind: str, token: LoginToken) -> UsageResult:
+    def _count_token_check(self, owner: str) -> None:
+        """One more token check of ``owner``, or ``TooManyTokenChecksError``
+        with no vendor call: at most ``TOKEN_CHECKS_PER_MINUTE`` in a minute.
+        A refused or failed check counts too."""
+        now = self.clock.now()
+        with self._lock:
+            recent = [
+                at
+                for at in self._token_checks.get(owner, ())
+                if (now - at).total_seconds() < 60
+            ]
+            if len(recent) >= TOKEN_CHECKS_PER_MINUTE:
+                self._token_checks[owner] = recent
+                raise TooManyTokenChecksError()
+            recent.append(now)
+            self._token_checks[owner] = recent
+
+    def _read_usage(self, owner: str, kind: str, token: LoginToken) -> UsageResult:
         """The check of a token: one usage reading. A rejected token or no
         answer stores nothing."""
+        self._count_token_check(owner)
         result = self.usage.read(kind, token)
         if result.status == UsageStatus.REJECTED:
             raise TokenRejectedError()
@@ -271,7 +294,7 @@ class LoginService(Logins):
             )
         if len(self._check_name(owner, kind, name)) >= MAX_LOGINS:
             raise LoginLimitError(f"At most {MAX_LOGINS} logins of one kind")
-        result = self._read_usage(kind, token)
+        result = self._read_usage(owner, kind, token)
         now = self.clock.now()
         login_id = self._new_id()
         sealed, key_id = self.sealer.seal(
@@ -302,12 +325,18 @@ class LoginService(Logins):
         self._activity(LOGIN_ADDED, login)
         return self._view(login, key_id)
 
-    def replace_token(self, login_id: str, token: str | LoginToken) -> Login:
-        """A new token for the login, checked as at an add. A rejected token
-        or no answer changes nothing."""
+    def replace_token(
+        self, login_id: str, token: str | LoginToken, *, name: str | None = None
+    ) -> Login:
+        """A new token for the login, checked as at an add; with ``name``, the
+        login is renamed in the same write. A refused name, a rejected token
+        or no answer changes nothing: the name is checked before the token."""
         token = checked_token(token)
         login = self._check("UpdateLogin", login_id)
-        result = self._read_usage(login.kind, token)
+        if name is not None:
+            name = checked_name(name)
+            self._check_name(login.owner, login.kind, name, but=login.id)
+        result = self._read_usage(login.owner, login.kind, token)
         sealed, key_id = self.sealer.seal(
             token, login_id=login.id, owner=login.owner, kind=login.kind
         )
@@ -315,6 +344,7 @@ class LoginService(Logins):
 
         def change(current: Login) -> Login:
             return current.but(
+                name=current.name if name is None else name,
                 sealed=sealed,
                 key_id=key_id,
                 state=LoginState.OK,
@@ -326,7 +356,13 @@ class LoginService(Logins):
                 updated_at=now,
             )
 
-        login = self._write(login, change)
+        if name is None:
+            login = self._write(login, change)
+        else:
+            with self._owner_lock(login.owner):
+                # Again under the owner's lock: a rename may have come first.
+                self._check_name(login.owner, login.kind, name, but=login.id)
+                login = self._write(login, change)
         self._activity(LOGIN_TOKEN_REPLACED, login)
         return self._view(login, key_id)
 

@@ -38,6 +38,9 @@ MAX_LOGIN_NAME = 100
 MAX_LOGINS = 20
 # At most one vendor call a minute for each login (``refresh_usage``).
 USAGE_REFRESH_SECONDS = 60
+# Token checks (an add or a token replaced: one vendor call each) of one owner
+# in one minute, in one process.
+TOKEN_CHECKS_PER_MINUTE = 5
 
 # The text a user confirms when they add a token, and its version. A new
 # version of the text needs a new confirmation at the next add.
@@ -270,6 +273,28 @@ class TokenCheckFailedError(AgentSessionError):
         super().__init__(message or "Could not check the token, try again")
 
 
+class TooManyTokenChecksError(AgentSessionError):
+    """Too many token checks of one owner in a minute: no vendor call."""
+
+    code = "TOO_MANY_CHECKS"
+    status = 429
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(
+            message or "Too many token checks: wait a minute, then try again"
+        )
+
+
+class LoginKeyNotReadyError(AgentSessionError):
+    """The sealing key is being made by another process: nothing is stored."""
+
+    code = "LOGIN_KEY_NOT_READY"
+    status = 503
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or "Logins are being set up, try again")
+
+
 class LoginConflictError(AgentSessionError):
     """A write that kept losing to other writes of the same login."""
 
@@ -294,6 +319,8 @@ LOGIN_ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         LoginsNotOfferedError,
         TokenRejectedError,
         TokenCheckFailedError,
+        TooManyTokenChecksError,
+        LoginKeyNotReadyError,
         LoginConflictError,
         LoginNotUsableError,
     )

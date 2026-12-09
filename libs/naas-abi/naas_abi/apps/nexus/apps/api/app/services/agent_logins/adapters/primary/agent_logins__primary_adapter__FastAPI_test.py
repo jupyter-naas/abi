@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, Request
@@ -69,9 +70,12 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     ACKNOWLEDGEMENT_VERSION,
     CLAUDE_CODE_TOKEN,
     ORGANISATION,
+    TOKEN_CHECKS_PER_MINUTE,
+    Logins,
     UsageStatus,
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
 
@@ -363,3 +367,107 @@ def test_in_a_view_the_logins_are_private(world, monkeypatch):
 def test_a_session_only_an_api_key_adds_no_login():
     kinds = accepted_kinds(PREFIX)
     assert SESSION in kinds and API_KEY not in kinds
+
+
+def test_a_refresh_the_caller_may_not_make_keeps_the_list(world, monkeypatch):
+    """A refused refresh of one login (a Deny on ``UpdateLogin`` while
+    ``ListLogins`` stays allowed) skips that login: the list still loads."""
+    _, service, _, client = world
+    login = _add(client).json()
+
+    def denied(login_id: str):
+        raise PermissionDeniedError(
+            "agent_session:UpdateLogin", f"agent_session:login/alice/{login_id}"
+        )
+
+    monkeypatch.setattr(service.logins, "refresh_usage", denied)
+    listed = _send(client, "alice", "GET", f"{PREFIX}?refresh=true")
+    assert listed.status_code == 200, listed.text
+    assert [x["id"] for x in listed.json()["logins"]] == [login["id"]]
+
+
+class RemoteLogins(Logins):
+    """The logins of a remote engine (as its NATS client): the port's calls
+    only, none that takes a token."""
+
+    def __init__(self, inner: Logins) -> None:
+        self.inner = inner
+
+    def list_logins(self, *, kind=None):
+        return self.inner.list_logins(kind=kind)
+
+    def get_login(self, login_id):
+        return self.inner.get_login(login_id)
+
+    def rename_login(self, login_id, name):
+        return self.inner.rename_login(login_id, name)
+
+    def remove_login(self, login_id):
+        return self.inner.remove_login(login_id)
+
+    def set_order(self, kind, entries):
+        return self.inner.set_order(kind, entries)
+
+    def refresh_usage(self, login_id):
+        return self.inner.refresh_usage(login_id)
+
+
+def test_with_a_remote_engine_a_token_is_not_taken(world):
+    """A Nexus whose ``agent_session`` is a client of a remote engine has no
+    call that takes a token: an add or a token replaced is a clear 501; a
+    rename still works."""
+    nexus, service, usage, client = world
+    login = _add(client).json()
+    remote = TestClient(build_app(nexus, SimpleNamespace(logins=RemoteLogins(service.logins))))
+    added = _add(remote, name="Other")
+    assert added.status_code == 501
+    assert added.json()["detail"]["code"] == "LOGINS_IN_PROCESS_ONLY"
+    replaced = _send(
+        remote, "alice", "PATCH", f"{PREFIX}/{login['id']}", {"token": fake_token("y")}
+    )
+    assert replaced.status_code == 501
+    assert fake_token("y") not in replaced.text
+    renamed = _send(remote, "alice", "PATCH", f"{PREFIX}/{login['id']}", {"name": "Home"})
+    assert renamed.status_code == 200 and renamed.json()["name"] == "Home"
+    assert len(usage.calls) == 1
+
+
+def test_a_name_taken_with_a_new_token_changes_nothing(world):
+    nexus, service, usage, client = world
+    _add(client, name="Work")
+    login = _add(client, name="Home").json()
+    calls = len(usage.calls)
+    both = _send(
+        client,
+        "alice",
+        "PATCH",
+        f"{PREFIX}/{login['id']}",
+        {"name": "work", "token": fake_token("y")},
+    )
+    assert both.status_code == 409
+    assert both.json()["detail"]["code"] == "LOGIN_NAME_TAKEN"
+    assert len(usage.calls) == calls
+    owner = principal_of(nexus, "alice")
+    assert service.logins.open_login(login["id"], session_owner=owner).reveal() == fake_token()
+    assert service.logins.store.get_login(login["id"]).name == "Home"
+    ok = _send(
+        client,
+        "alice",
+        "PATCH",
+        f"{PREFIX}/{login['id']}",
+        {"name": "Laptop", "token": fake_token("y")},
+    )
+    assert ok.status_code == 200 and ok.json()["name"] == "Laptop"
+    assert service.logins.open_login(login["id"], session_owner=owner).reveal() == fake_token("y")
+
+
+def test_too_many_token_checks_are_429_with_no_vendor_call(world):
+    _, _, usage, client = world
+    for i in range(TOKEN_CHECKS_PER_MINUTE):
+        assert _add(client, name=f"Login {i}").status_code == 201
+    calls = len(usage.calls)
+    refused = _add(client, name="One more")
+    assert refused.status_code == 429
+    assert refused.json()["detail"]["code"] == "TOO_MANY_CHECKS"
+    assert len(usage.calls) == calls
+    assert _add(client, who="bob", name="Bob's").status_code == 201

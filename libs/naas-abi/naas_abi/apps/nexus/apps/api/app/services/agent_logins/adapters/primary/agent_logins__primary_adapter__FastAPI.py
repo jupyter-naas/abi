@@ -10,8 +10,12 @@ makes with ``claude setup-token`` on their own computer and pastes here.
   reads each login's usage again (at most once a minute for each login).
 * ``POST /``: add a login (``kind``, ``name``, ``token``, ``acknowledged``: the
   version of the text confirmed). The service checks the token with one usage
-  reading, seals it and stores it; a rejected token is not stored.
-* ``PATCH /{id}``: rename it (``name``) and/or replace its token (``token``).
+  reading, seals it and stores it; a rejected token is not stored. At most
+  ``TOKEN_CHECKS_PER_MINUTE`` checks of one person in a minute (429
+  ``TOO_MANY_CHECKS``, no vendor call). Adding a login and replacing a token
+  need the service in this process: with a client of a remote engine, 501.
+* ``PATCH /{id}``: rename it (``name``) and/or replace its token (``token``),
+  in one write: a refused name or token changes nothing.
 * ``DELETE /{id}``: remove it and its sealed token.
 * ``PUT /order``: the order of one kind (``kind``, ``entries``).
 * ``POST /{id}/usage``: read its usage again (once a minute at most).
@@ -89,6 +93,22 @@ router = APIRouter(dependencies=[Depends(get_current_user_required)], route_clas
 
 def _not_found() -> HTTPException:
     return HTTPException(status_code=404, detail=NOT_FOUND)
+
+
+def _in_process(service: AgentSessions, method: str) -> Callable[..., Any]:
+    """A call that takes a token: only on the serving engine in this process.
+    A client of a remote engine has none (no subject carries a token): 501."""
+    fn = getattr(service.logins, method, None)
+    if not callable(fn):
+        raise HTTPException(
+            status_code=501,
+            detail={
+                "code": "LOGINS_IN_PROCESS_ONLY",
+                "message": "A token is added only where the agent session "
+                "service runs in this process",
+            },
+        )
+    return fn
 
 
 def _service(
@@ -249,8 +269,10 @@ def _listing(service: AgentSessions, refresh: bool) -> LoginListOut:
         for login in found.logins:
             try:
                 service.logins.refresh_usage(login.id)
-            except (AgentSessionError, ResourceNotFoundError):
-                continue  # removed meanwhile, or changed: the list says so
+            except (AgentSessionError, ResourceNotFoundError, PermissionDeniedError):
+                # Removed meanwhile, changed, or a refresh the caller may not
+                # make: the list shows the last reading.
+                continue
         found = service.logins.list_logins()
     return LoginListOut(
         logins=[LoginOut.of(x) for x in found.logins],
@@ -303,7 +325,7 @@ async def add_login(
         raise _not_found()
     body = await _body(request, AddLoginIn)
     login = await _call(
-        service.logins.add_login,  # type: ignore[attr-defined]
+        _in_process(service, "add_login"),
         body.kind,
         body.name,
         body.token,
@@ -312,13 +334,19 @@ async def add_login(
     return LoginOut.of(login)
 
 
-def _change(service: AgentSessions, login_id: str, body: ChangeLoginIn) -> Login:
-    login = None
-    if body.token is not None:
-        login = service.logins.replace_token(login_id, body.token)  # type: ignore[attr-defined]
+def _change(
+    service: AgentSessions,
+    replace_token: Callable[..., Login] | None,
+    login_id: str,
+    body: ChangeLoginIn,
+) -> Login:
+    """A rename, a token replaced, or both in one write of the service: a
+    refused name or token changes nothing."""
+    if body.token is not None and replace_token is not None:
+        return replace_token(login_id, body.token, name=body.name)
     if body.name is not None:
-        login = service.logins.rename_login(login_id, body.name)
-    return login if login is not None else service.logins.get_login(login_id)
+        return service.logins.rename_login(login_id, body.name)
+    return service.logins.get_login(login_id)
 
 
 @router.patch(
@@ -335,7 +363,8 @@ async def change_login(
     if viewing():
         raise _not_found()
     body = await _body(request, ChangeLoginIn)
-    return LoginOut.of(await _call(_change, service, login_id, body))
+    replace = _in_process(service, "replace_token") if body.token is not None else None
+    return LoginOut.of(await _call(_change, service, replace, login_id, body))
 
 
 @router.delete(

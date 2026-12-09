@@ -7,6 +7,14 @@
   service, by name (``SEALING_KEY_SECRET``), and makes it at its first use when
   it is missing. Its prefix is sealed to the engine (``secret/iam_catalog.py``):
   no policy opens it to anyone else. ``SealingKeyInMemory`` is for tests.
+- A key is never written over. The secret service has no create-only write,
+  so the first write is behind a claim in the Document Service (a create-only
+  document, ``login_key_claims/sealing-key``). Only the process that holds the
+  claim writes the key; another one waits for that key. A claim with no key
+  after ``KEY_CLAIM_LEASE_SECONDS`` (its maker stopped) is taken over with a
+  compare-and-set. The limit: a maker that stops for longer than the lease
+  between its last check of the claim and its write can still write over the
+  key of the process that took the claim over.
 - ``key_id``: the first 8 hex digits of the SHA-256 of the key. A token sealed
   under another key is unreadable: its owner pastes it again.
 
@@ -31,6 +39,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from naas_abi_core.services.agent_session.LoginPorts import (
+    LoginKeyNotReadyError,
     LoginSealer,
     LoginToken,
     LoginUnreadable,
@@ -44,6 +53,15 @@ SEALING_KEY_PREFIX = "agent_session_logins/"
 SEALING_KEY_SECRET = f"{SEALING_KEY_PREFIX}sealing-key"
 # How long a process keeps the key it read before it reads it again.
 KEY_CACHE_SECONDS = 300.0
+# The claim of the first write of the key (Document Service, the sessions'
+# namespace): no key in it, only who made the claim and when.
+KEY_CLAIMS = "login_key_claims"
+KEY_CLAIM_ID = "sealing-key"
+# After this time, a claim with no key is taken over: its maker stopped.
+KEY_CLAIM_LEASE_SECONDS = 120.0
+# How long a process waits for the key of the claim's holder.
+KEY_WAIT_SECONDS = 10.0
+KEY_WAIT_STEP_SECONDS = 0.1
 _AAD_LABEL = "abi.agent_session.login"
 _AAD_VERSION = 1
 
@@ -106,28 +124,49 @@ class SealingKeyInMemory(SealingKeySource):
 class SealingKeySecretService(SealingKeySource):
     """The key in the core secret service, read and made as the engine
     (``internal_call``): its prefix is sealed to the engine. ``secrets``: the
-    secret service, or the engine's once wired (``wire_services``)."""
+    secret service, or the engine's once wired (``wire_services``).
+    ``claims``: the Document Service bound to the sessions' namespace, or the
+    engine's once wired: the claim of the first write of the key."""
 
     def __init__(
         self,
         secrets: Any = None,
+        claims: Any = None,
         *,
         name: str = SEALING_KEY_SECRET,
         cache_seconds: float = KEY_CACHE_SECONDS,
+        lease_seconds: float = KEY_CLAIM_LEASE_SECONDS,
+        wait_seconds: float = KEY_WAIT_SECONDS,
         monotonic: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         if not name.startswith(SEALING_KEY_PREFIX):
             raise ValueError(f"The sealing key lives under {SEALING_KEY_PREFIX}")
         self._secrets = secrets
+        self._claims = claims
         self._name = name
         self._cache_seconds = cache_seconds
+        self._lease_seconds = lease_seconds
+        self._wait_seconds = wait_seconds
         self._monotonic = monotonic
+        self._wall = wall
+        self._sleep = sleep
         self._cached: tuple[bytes, float] | None = None
         self._lock = threading.Lock()
+        self._claims_ensured = False
 
     def wire_services(self, services: Any) -> None:
         if self._secrets is None and services.secret_available():
             self._secrets = services.secret
+        if self._claims is None and services.document_available():
+            from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
+                NAMESPACE,
+            )
+            from naas_abi_core.services.iam.enforcement import own_storage
+
+            self._claims = own_storage(services.document.for_namespace(NAMESPACE))
+            self._claims_ensured = False
 
     def _read(self) -> bytes | None:
         from naas_abi_core.services.iam.enforcement import internal_call
@@ -141,23 +180,122 @@ class SealingKeySecretService(SealingKeySource):
         return decode_key(value)
 
     def current(self, *, create: bool) -> bytes | None:
-        from naas_abi_core.services.iam.enforcement import internal_call
-
         with self._lock:
             cached = self._cached
             if cached is not None and self._monotonic() < cached[1]:
                 return cached[0]
             key = self._read()
             if key is None and create:
-                with internal_call():
-                    self._secrets.set(self._name, encode_key(os.urandom(KEY_BYTES)))
-                # Read it back: another process may have stored its own first.
-                key = self._read()
-                if key is None:
-                    raise RuntimeError("The login sealing key could not be stored")
+                key = self._make()
             if key is not None:
                 self._cached = (key, self._monotonic() + self._cache_seconds)
             return key
+
+    # -- the first write, behind a claim ------------------------------------------------
+
+    def _claim_store(self) -> Any:
+        from naas_abi_core.services.document.DocumentPort import (
+            CollectionSpec,
+        )
+
+        claims = self._claims
+        if claims is None:
+            raise RuntimeError(
+                "The login sealing key is missing and there is no Document "
+                "Service to claim its first write"
+            )
+        if not self._claims_ensured:
+            claims.ensure_collection(CollectionSpec(name=KEY_CLAIMS, fields=()))
+            self._claims_ensured = True
+        return claims
+
+    def _make(self) -> bytes:
+        """The key, made by this process when it gets the claim; else the key
+        of the claim's holder. Never a write over a stored key."""
+        from naas_abi_core.services.document.DocumentPort import (
+            DocumentNotFound,
+            VersionConflict,
+        )
+        from naas_abi_core.services.iam.enforcement import internal_call
+
+        claims = self._claim_store()
+        me = os.urandom(8).hex()
+        with internal_call():
+            try:
+                claims.put(
+                    KEY_CLAIMS,
+                    KEY_CLAIM_ID,
+                    {"by": me, "at": self._wall()},
+                    if_version=0,
+                )
+            except VersionConflict:
+                if not self._stale(self._claim(claims)):
+                    # Its holder is making the key: wait for it.
+                    key = self._wait_for_key()
+                    if key is not None:
+                        return key
+                self._take_over(claims, me)
+            # This process holds the claim. A key stored by an earlier holder
+            # is kept.
+            key = self._read()
+            if key is not None:
+                return key
+            try:
+                holder = claims.get(KEY_CLAIMS, KEY_CLAIM_ID)
+            except DocumentNotFound:
+                holder = None
+            if holder is None or holder.data.get("by") != me:
+                raise LoginKeyNotReadyError()
+            self._secrets.set(self._name, encode_key(os.urandom(KEY_BYTES)))
+        key = self._read()
+        if key is None:
+            raise RuntimeError("The login sealing key could not be stored")
+        return key
+
+    def _wait_for_key(self) -> bytes | None:
+        """The key of the claim's holder, once it is stored; None after
+        ``wait_seconds``."""
+        deadline = self._monotonic() + self._wait_seconds
+        while True:
+            key = self._read()
+            if key is not None or self._monotonic() >= deadline:
+                return key
+            self._sleep(KEY_WAIT_STEP_SECONDS)
+
+    @staticmethod
+    def _claim(claims: Any) -> Any:
+        from naas_abi_core.services.document.DocumentPort import DocumentNotFound
+
+        try:
+            return claims.get(KEY_CLAIMS, KEY_CLAIM_ID)
+        except DocumentNotFound:
+            raise LoginKeyNotReadyError() from None
+
+    def _stale(self, claim: Any) -> bool:
+        """Whether the claim is older than the lease: its maker stopped, or
+        it made a key that was removed since."""
+        at = claim.data.get("at")
+        age = self._wall() - at if isinstance(at, (int, float)) else float("inf")
+        return age >= self._lease_seconds
+
+    def _take_over(self, claims: Any, me: str) -> None:
+        """Take a claim whose holder made no key within the lease (compare-
+        and-set); else ``LoginKeyNotReadyError``: the holder is still on it,
+        or another process took it over first."""
+        from naas_abi_core.services.document.DocumentPort import VersionConflict
+
+        claim = self._claim(claims)
+        if not self._stale(claim):
+            raise LoginKeyNotReadyError()
+        try:
+            claims.put(
+                KEY_CLAIMS,
+                KEY_CLAIM_ID,
+                {"by": me, "at": self._wall()},
+                if_version=claim.version,
+            )
+        except VersionConflict:
+            raise LoginKeyNotReadyError() from None
 
 
 class LoginSealerAesGcmAdapter(LoginSealer):

@@ -2091,7 +2091,7 @@ holds its sealed token (`sealed` is None).
 | `list_logins()` | the caller's logins, oldest first, and their orders |
 | `get_login(id)`, `rename_login(id, name)`, `remove_login(id)` | a name is unique for an owner, case ignored, at most 100 characters |
 | `add_login(kind, name, token, *, acknowledged)` | in process only (see below) |
-| `replace_token(id, token)` | in process only; checked and sealed again, with a new nonce |
+| `replace_token(id, token, *, name=None)` | in process only; checked and sealed again, with a new nonce; with `name`, renamed in the same write (a name taken is refused before the vendor call, and nothing changes) |
 | `set_order(kind, entries)` | each of the caller's logins of `kind` once, and `organisation` at most once |
 | `refresh_usage(id)` | one vendor call a minute at most for a login |
 | `open_login(id, *, session_owner)` | in process only: the token, for a session of its owner |
@@ -2117,6 +2117,13 @@ the token:
   over 1 MiB): nothing is stored; `TokenCheckFailedError`
   (`TOKEN_CHECK_FAILED`, 503, "Could not check the token, try again").
 
+**The limit of token checks.** An add and a token replaced each make one
+vendor call. One owner makes at most `TOKEN_CHECKS_PER_MINUTE` (5) in a
+minute, a refused or failed check included; one more is
+`TooManyTokenChecksError` (`TOO_MANY_CHECKS`, 429) with no vendor call. The
+count is kept in each process: N processes that serve one owner allow N
+times the limit.
+
 The first login of a kind makes its order (that login only: `organisation` is
 added by the person); a new one goes at the end; a removal takes it out.
 
@@ -2134,7 +2141,18 @@ each write, bound by its associated data to the login id, the owner and the
 kind (`["abi.agent_session.login",1,id,owner,kind]`): a sealed token copied to
 another login does not open. The key is one 32-byte key in the secret service,
 `agent_session_logins/sealing-key` (base64url), made at first use as the
-engine and read back (so two engines that race keep one key). The prefix
+engine. A key is never written over. The secret service has no create-only
+write, so the first write is behind a claim: the create-only document
+`login_key_claims/sealing-key` in the sessions' namespace (who and when, no
+key). Only the process that makes the claim writes the key, then reads it
+back. Another process that finds no key and loses the claim waits for that
+key (`KEY_WAIT_SECONDS`, 10 s), then answers `LoginKeyNotReadyError`
+(`LOGIN_KEY_NOT_READY`, 503, "try again"), and never writes. A claim with no
+key after `KEY_CLAIM_LEASE_SECONDS` (120 s; its maker stopped) is taken over
+with a compare-and-set on its version. The limit: a maker that stops for
+longer than the lease between its last check of the claim and its write can
+still write over the key of the process that took the claim over. With no
+Document Service, a stored key is read but a missing one is not made. The prefix
 `agent_session_logins/` is sealed to the engine (`secret/iam_catalog.py`): no
 person, the platform admin included, reads it. `key_id` is the first 8 hex
 digits of the key's SHA-256. A login sealed under another key is
@@ -2639,11 +2657,15 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `agent_session__login_sealer__generic_test.py` and
   `adapters/secondary/LoginSealerAdapters_test.py` (a round trip, bound to the
   login, the owner and the kind, another key, a new nonce, the key made once
-  and sealed to the engine); `agent_session__login_usage__generic_test.py` and
+  and sealed to the engine; two key sources that find no key at once keep one
+  key with one write; a claim of another process is waited for and never
+  written over; a claim with no key after the lease is taken over; no
+  Document Service makes no key); `agent_session__login_usage__generic_test.py` and
   `adapters/secondary/LoginUsageReaderAdapters_test.py` (each answer's status,
   no redirect, the 1 MiB cap, no answer); `agent_session_logins_test.py` (the
   token checks, the vendor's check at an add, the text, the offer, names, the
-  order, replace, remove, the activity log, the usage throttle and states,
+  order, replace, a name taken with a new token changes nothing, the limit of
+  token checks, remove, the activity log, the usage throttle and states,
   `open_login`, another key); `agent_session_logins_authorization_test.py`
   (the owner with no policy, another user, the admin and a granted account get
   404, in process and over NATS); `agent_session_logins_token_search_test.py`.

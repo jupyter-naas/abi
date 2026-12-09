@@ -19,6 +19,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     CLAUDE_CODE_TOKEN,
     MAX_TOKEN,
     ORGANISATION,
+    TOKEN_CHECKS_PER_MINUTE,
     AcknowledgementRequiredError,
     InvalidLoginError,
     LoginNameTakenError,
@@ -30,6 +31,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     LoginToken,
     TokenCheckFailedError,
     TokenRejectedError,
+    TooManyTokenChecksError,
     UsageStatus,
 )
 from naas_abi_core.services.agent_session.LoginService import (
@@ -222,6 +224,57 @@ def test_a_new_token_is_checked_and_sealed_again(world):
     assert world.token_of(world.alice, login.id).reveal() == fake_token("y")
     kinds = [e.event_type for e in world.activity.events]
     assert kinds == [LOGIN_ADDED, LOGIN_TOKEN_REPLACED]
+
+
+def test_a_new_token_and_a_name_taken_change_nothing(world):
+    """A rename with a new token is one write: a name taken is refused
+    before the vendor's check, and the token stays."""
+    world.add(world.alice, "Work")
+    login = world.add(world.alice, "Home")
+    calls = len(world.usage.calls)
+    with as_user(world.alice), pytest.raises(LoginNameTakenError):
+        world.service.logins.replace_token(login.id, fake_token("y"), name="work")
+    assert len(world.usage.calls) == calls
+    stored = world.service.logins.store.get_login(login.id)
+    assert stored.name == "Home"
+    assert world.token_of(world.alice, login.id).reveal() == fake_token()
+    assert LOGIN_TOKEN_REPLACED not in [e.event_type for e in world.activity.events]
+    with as_user(world.alice):
+        both = world.service.logins.replace_token(
+            login.id, fake_token("y"), name="Laptop"
+        )
+    assert both.name == "Laptop"
+    assert world.token_of(world.alice, login.id).reveal() == fake_token("y")
+
+
+def test_token_checks_are_limited_for_each_owner(world):
+    """Each add or token replaced is one vendor call: at most
+    ``TOKEN_CHECKS_PER_MINUTE`` of one owner in a minute; one more is refused
+    with no vendor call. A refused check counts too; another owner is not
+    limited by them; a minute later the owner may check again."""
+    login = world.add(world.alice, "First")
+    world.usage.status = UsageStatus.REJECTED
+    with as_user(world.alice), pytest.raises(TokenRejectedError):
+        world.service.logins.replace_token(login.id, fake_token("r"))
+    world.usage.status = UsageStatus.OK
+    for i in range(TOKEN_CHECKS_PER_MINUTE - 2):
+        world.add(world.alice, f"Login {i}")
+    calls = len(world.usage.calls)
+    with pytest.raises(TooManyTokenChecksError) as refused:
+        add(world, fake_token("x"), name="One more")
+    assert refused.value.status == 429
+    assert refused.value.code == "TOO_MANY_CHECKS"
+    with as_user(world.alice), pytest.raises(TooManyTokenChecksError):
+        world.service.logins.replace_token(login.id, fake_token("y"))
+    assert len(world.usage.calls) == calls
+    assert [
+        x.name
+        for x in world.service.logins.store.logins_of(world.alice.id)
+        if x.name == "One more"
+    ] == []
+    world.add(world.bob, "Bob's")
+    world.clock.advance(60)
+    world.add(world.alice, "A minute later")
 
 
 def test_a_removal_deletes_the_sealed_token(world):
