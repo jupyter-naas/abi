@@ -11,11 +11,13 @@ import datetime
 import os
 import sqlite3
 import threading
+from collections.abc import Sequence
 
 from naas_abi_core.services.event.EventFilter import build_where
 from naas_abi_core.services.event.EventPort import (
     EventTypeSummary,
     IEventAdapter,
+    NewEvent,
     StoredEvent,
 )
 
@@ -85,6 +87,39 @@ class EventSQLiteAdapter(IEventAdapter):
             timestamp=timestamp,
             payload=payload,
         )
+
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        stored: list[StoredEvent] = []
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                for event in events:
+                    cur = self._conn.execute(
+                        "INSERT INTO events (id, event_type, timestamp, payload) "
+                        "VALUES (?, ?, ?, ?)",
+                        (
+                            event.event_id,
+                            event.event_type,
+                            event.timestamp,
+                            event.payload,
+                        ),
+                    )
+                    seq = cur.lastrowid
+                    assert seq is not None, "sqlite did not assign a seq on INSERT"
+                    stored.append(
+                        StoredEvent(
+                            id=event.event_id,
+                            event_type=event.event_type,
+                            seq=seq,
+                            timestamp=event.timestamp,
+                            payload=event.payload,
+                        )
+                    )
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
+        return stored
 
     # ------------------------------------------------------------------
     # query

@@ -67,6 +67,7 @@ from naas_abi_core.services.event.EventPort import (
     IEventAdapter,
     IEventService,
     InvalidEventError,
+    NewEvent,
 )
 from naas_abi_core.services.event.EventService import EventService
 from naas_abi_core.services.iam.guard import authorization_error_code
@@ -193,6 +194,11 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
             name="append",
             subject=f"{SUBJECT_PREFIX}.append",
             handler=self._handle_append,
+        )
+        await service.add_endpoint(
+            name="append_many",
+            subject=f"{SUBJECT_PREFIX}.append_many",
+            handler=self._handle_append_many,
         )
         await service.add_endpoint(
             name="query",
@@ -336,6 +342,32 @@ class EventPrimaryAdapterNATS(ServiceWithTransfers):
             payload=req.payload,
         )
         return event_pb2.AppendResponse(event=event_to_pb(stored))
+
+    async def _handle_append_many(self, request: Request) -> None:
+        await self._handle(
+            request,
+            event_pb2.AppendManyRequest,
+            event_pb2.AppendManyResponse,
+            self._call_append_many,
+        )
+
+    def _call_append_many(
+        self, req: event_pb2.AppendManyRequest
+    ) -> event_pb2.AppendManyResponse:
+        stored = self._adapter.append_stored_many(
+            [
+                NewEvent(
+                    event_id=event.event_id,
+                    event_type=event.event_type,
+                    timestamp=event.timestamp,
+                    payload=event.payload,
+                )
+                for event in req.events
+            ]
+        )
+        return event_pb2.AppendManyResponse(
+            events=event_pb2.StoredEvents(events=[event_to_pb(row) for row in stored])
+        )
 
     async def _handle_query(self, request: Request) -> None:
         await self._handle(

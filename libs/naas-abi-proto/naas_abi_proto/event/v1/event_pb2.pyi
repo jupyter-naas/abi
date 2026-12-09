@@ -50,6 +50,34 @@ class AppendResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, event: _Optional[_Union[StoredEvent, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class NewEvent(_message.Message):
+    __slots__ = ("event_id", "event_type", "timestamp", "payload")
+    EVENT_ID_FIELD_NUMBER: _ClassVar[int]
+    EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    TIMESTAMP_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    event_id: str
+    event_type: str
+    timestamp: str
+    payload: bytes
+    def __init__(self, event_id: _Optional[str] = ..., event_type: _Optional[str] = ..., timestamp: _Optional[str] = ..., payload: _Optional[bytes] = ...) -> None: ...
+
+class AppendManyRequest(_message.Message):
+    __slots__ = ("context", "events")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    events: _containers.RepeatedCompositeFieldContainer[NewEvent]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., events: _Optional[_Iterable[_Union[NewEvent, _Mapping]]] = ...) -> None: ...
+
+class AppendManyResponse(_message.Message):
+    __slots__ = ("events", "error")
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    events: StoredEvents
+    error: _common_pb2.CallError
+    def __init__(self, events: _Optional[_Union[StoredEvents, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
 class QueryRequest(_message.Message):
     __slots__ = ("context", "event_type", "since_seq", "until_seq", "since_timestamp", "until_timestamp", "json_filter", "limit", "newest_first", "search")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
