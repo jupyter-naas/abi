@@ -678,6 +678,168 @@ class DeleteProfileResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class UsageWindow(_message.Message):
+    __slots__ = ("name", "utilization", "resets_at")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    UTILIZATION_FIELD_NUMBER: _ClassVar[int]
+    RESETS_AT_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    utilization: float
+    resets_at: _timestamp_pb2.Timestamp
+    def __init__(self, name: _Optional[str] = ..., utilization: _Optional[float] = ..., resets_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class UsageReading(_message.Message):
+    __slots__ = ("read_at", "windows", "extra_usage")
+    READ_AT_FIELD_NUMBER: _ClassVar[int]
+    WINDOWS_FIELD_NUMBER: _ClassVar[int]
+    EXTRA_USAGE_FIELD_NUMBER: _ClassVar[int]
+    read_at: _timestamp_pb2.Timestamp
+    windows: _containers.RepeatedCompositeFieldContainer[UsageWindow]
+    extra_usage: bool
+    def __init__(self, read_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., windows: _Optional[_Iterable[_Union[UsageWindow, _Mapping]]] = ..., extra_usage: bool = ...) -> None: ...
+
+class Login(_message.Message):
+    __slots__ = ("id", "owner", "kind", "name", "state", "created_at", "updated_at", "token_set_at", "acknowledged_at", "acknowledgement_version", "key_id", "out_until", "reading", "usage_available", "usage_checked_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    OWNER_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_SET_AT_FIELD_NUMBER: _ClassVar[int]
+    ACKNOWLEDGED_AT_FIELD_NUMBER: _ClassVar[int]
+    ACKNOWLEDGEMENT_VERSION_FIELD_NUMBER: _ClassVar[int]
+    KEY_ID_FIELD_NUMBER: _ClassVar[int]
+    OUT_UNTIL_FIELD_NUMBER: _ClassVar[int]
+    READING_FIELD_NUMBER: _ClassVar[int]
+    USAGE_AVAILABLE_FIELD_NUMBER: _ClassVar[int]
+    USAGE_CHECKED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    owner: str
+    kind: str
+    name: str
+    state: str
+    created_at: _timestamp_pb2.Timestamp
+    updated_at: _timestamp_pb2.Timestamp
+    token_set_at: _timestamp_pb2.Timestamp
+    acknowledged_at: _timestamp_pb2.Timestamp
+    acknowledgement_version: int
+    key_id: str
+    out_until: _timestamp_pb2.Timestamp
+    reading: UsageReading
+    usage_available: bool
+    usage_checked_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., owner: _Optional[str] = ..., kind: _Optional[str] = ..., name: _Optional[str] = ..., state: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., token_set_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., acknowledged_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., acknowledgement_version: _Optional[int] = ..., key_id: _Optional[str] = ..., out_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reading: _Optional[_Union[UsageReading, _Mapping]] = ..., usage_available: bool = ..., usage_checked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class LoginOrder(_message.Message):
+    __slots__ = ("kind", "entries")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    entries: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, kind: _Optional[str] = ..., entries: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ListLoginsRequest(_message.Message):
+    __slots__ = ("context", "kind")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    kind: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., kind: _Optional[str] = ...) -> None: ...
+
+class ListLoginsResponse(_message.Message):
+    __slots__ = ("error", "logins", "orders")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    LOGINS_FIELD_NUMBER: _ClassVar[int]
+    ORDERS_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    logins: _containers.RepeatedCompositeFieldContainer[Login]
+    orders: _containers.RepeatedCompositeFieldContainer[LoginOrder]
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., logins: _Optional[_Iterable[_Union[Login, _Mapping]]] = ..., orders: _Optional[_Iterable[_Union[LoginOrder, _Mapping]]] = ...) -> None: ...
+
+class GetLoginRequest(_message.Message):
+    __slots__ = ("context", "login_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    LOGIN_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    login_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., login_id: _Optional[str] = ...) -> None: ...
+
+class GetLoginResponse(_message.Message):
+    __slots__ = ("error", "login")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    LOGIN_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    login: Login
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., login: _Optional[_Union[Login, _Mapping]] = ...) -> None: ...
+
+class RenameLoginRequest(_message.Message):
+    __slots__ = ("context", "login_id", "name")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    LOGIN_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    login_id: str
+    name: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., login_id: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
+
+class RenameLoginResponse(_message.Message):
+    __slots__ = ("error", "login")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    LOGIN_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    login: Login
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., login: _Optional[_Union[Login, _Mapping]] = ...) -> None: ...
+
+class RemoveLoginRequest(_message.Message):
+    __slots__ = ("context", "login_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    LOGIN_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    login_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., login_id: _Optional[str] = ...) -> None: ...
+
+class RemoveLoginResponse(_message.Message):
+    __slots__ = ("error",)
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class SetLoginOrderRequest(_message.Message):
+    __slots__ = ("context", "kind", "entries")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    kind: str
+    entries: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., kind: _Optional[str] = ..., entries: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SetLoginOrderResponse(_message.Message):
+    __slots__ = ("error", "order")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ORDER_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    order: LoginOrder
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., order: _Optional[_Union[LoginOrder, _Mapping]] = ...) -> None: ...
+
+class RefreshLoginUsageRequest(_message.Message):
+    __slots__ = ("context", "login_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    LOGIN_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    login_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., login_id: _Optional[str] = ...) -> None: ...
+
+class RefreshLoginUsageResponse(_message.Message):
+    __slots__ = ("error", "login")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    LOGIN_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    login: Login
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., login: _Optional[_Union[Login, _Mapping]] = ...) -> None: ...
+
 class DirectModeRequest(_message.Message):
     __slots__ = ("context", "workspace_id")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

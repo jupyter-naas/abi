@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         AccessRequest,
         AccessRequestPage,
     )
+    from naas_abi_core.services.agent_session.LoginPorts import Logins
     from naas_abi_core.services.agent_session.MachinePorts import Machines
     from naas_abi_core.services.agent_session.ProfilePorts import (
         AgentProfile,
@@ -784,6 +785,8 @@ class AgentSessions(ABC):
 
     # Enrolled machines: their codes, enrolment, list and removal.
     machines: Machines
+    # The caller's own logins (never a token).
+    logins: Logins
 
     @abstractmethod
     def start(
@@ -1231,7 +1234,7 @@ class Clock(ABC):
     def now(self) -> datetime: ...
 
 
-IdKind = Literal["session", "turn", "request", "machine", "mcp_key", "tab"]
+IdKind = Literal["session", "turn", "request", "machine", "mcp_key", "tab", "login"]
 
 
 class Ids(ABC):

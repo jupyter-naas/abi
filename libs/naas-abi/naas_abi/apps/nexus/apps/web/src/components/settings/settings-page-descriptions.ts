@@ -107,6 +107,7 @@ export const ACCOUNT_PAGE_DESCRIPTIONS: Record<string, string> = {
   '/account/security': 'Password and sign-in',
   '/account/notifications': 'What you are told, and how',
   '/account/machines': 'Your computers that run agent sessions',
+  '/account/logins': 'Your own subscription logins for agent sessions',
 };
 
 /** The pickers atop the column: what each picks and what it drives (shown after a pause). */

@@ -27,6 +27,9 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from naas_abi_core.services.agent_session.iam_catalog import (
+    LOGIN_SELF_ACTIONS as AGENT_SESSION_LOGIN_SELF_ACTIONS,
+)
+from naas_abi_core.services.agent_session.iam_catalog import (
     MACHINE_SELF_ACTIONS as AGENT_SESSION_MACHINE_SELF_ACTIONS,
 )
 from naas_abi_core.services.iam.catalog import (
@@ -189,6 +192,12 @@ PLATFORM_TYPES: tuple[_PlatformRow, ...] = (
         "agent_session",
         ("machine/${principal.id}", "machine/${principal.id}/*"),
         self_=AGENT_SESSION_MACHINE_SELF_ACTIONS,
+    ),
+    # A user's own logins: list, read, add, change, remove. Never a token.
+    _PlatformRow(
+        "agent_session",
+        ("login/${principal.id}", "login/${principal.id}/*"),
+        self_=AGENT_SESSION_LOGIN_SELF_ACTIONS,
     ),
     _PlatformRow(
         "iam",

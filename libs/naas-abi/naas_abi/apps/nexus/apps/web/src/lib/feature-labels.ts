@@ -19,6 +19,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   orchestrations: 'Orchestrations',
   notifications: 'Notifications',
   agent_session: 'Agent sessions',
+  agent_session_logins: 'Own logins',
   vectors: 'Vectors',
   work: 'Work',
 };

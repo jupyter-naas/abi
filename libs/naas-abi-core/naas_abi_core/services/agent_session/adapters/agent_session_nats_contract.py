@@ -14,6 +14,10 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ERRORS_BY_CODE,
     SessionNotFoundError,
 )
+from naas_abi_core.services.agent_session.LoginPorts import (
+    LOGIN_ERRORS_BY_CODE,
+    LoginNotFoundError,
+)
 from naas_abi_core.services.agent_session.MachinePorts import (
     MACHINE_ERRORS_BY_CODE,
     MachineNotFoundError,
@@ -68,6 +72,14 @@ OPERATIONS = (
     # Access requests.
     "answer_access",
     "list_access_requests",
+    # Own logins: never a token (adding one and replacing its token are in
+    # process only).
+    "list_logins",
+    "get_login",
+    "rename_login",
+    "remove_login",
+    "set_login_order",
+    "refresh_login_usage",
 )
 
 # The header that carries the caller's engine token (``engine.nats_auth``).
@@ -148,6 +160,19 @@ def raise_for_machine_error(code: str, message: str, machine_id: str | None) -> 
         error.args = (message,)
         raise error
     cls = MACHINE_ERRORS_BY_CODE.get(code)
+    if cls is not None:
+        raise cls.from_wire(message)
+    raise_for_error(code, message, None)
+
+
+def raise_for_login_error(code: str, message: str, login_id: str | None) -> None:
+    """As ``raise_for_error``, for a login: ``LoginNotFoundError`` for
+    ``NOT_FOUND`` on a login, the logins' own refusals by their code."""
+    if code == "NOT_FOUND" and login_id:
+        error = LoginNotFoundError(login_id)
+        error.args = (message,)
+        raise error
+    cls = LOGIN_ERRORS_BY_CODE.get(code)
     if cls is not None:
         raise cls.from_wire(message)
     raise_for_error(code, message, None)

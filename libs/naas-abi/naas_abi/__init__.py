@@ -215,6 +215,9 @@ FeatureKey = Literal[
     "notifications",
     # Agent sessions (/api/agent-sessions). Opt-in: not in _ALL_FEATURES.
     "agent_session",
+    # A person's own logins for agent sessions (/api/agent-logins). Opt-in: not in
+    # _ALL_FEATURES.
+    "agent_session_logins",
     # The workspace's vector collections (the engine's vector store).
     "vectors",
     # Work: projects, tasks and workflows (the core work service). Opt-in: not in

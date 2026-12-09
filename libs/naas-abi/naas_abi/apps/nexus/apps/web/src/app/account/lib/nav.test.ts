@@ -21,6 +21,16 @@ describe('accountSettingsNavFor', () => {
     ]);
   });
 
+  it('lists Logins only when the platform offers it', () => {
+    expect(labels(accountSettingsNavFor({ logins: true }))).toEqual(['Profile', 'Appearance', 'Logins']);
+    expect(labels(accountSettingsNavFor({ machines: true, logins: true }))).toEqual([
+      'Profile',
+      'Appearance',
+      'Machines',
+      'Logins',
+    ]);
+  });
+
   it('keeps the static list as the default, with no feature', () => {
     expect(accountSettingsNavVisible).toEqual(accountSettingsNavFor());
   });

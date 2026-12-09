@@ -300,6 +300,70 @@ def test_the_events_before_an_unreadable_one_are_given_first():
     assert got == [1, 2]
 
 
+def test_login_calls_send_their_values_and_read_metadata_only():
+    client = AsyncMock()
+    login = pb.Login(
+        id="l-1",
+        owner="alice",
+        kind="claude_code_token",
+        name="Work",
+        state="ok",
+        acknowledgement_version=1,
+        key_id="0a1b2c3d",
+        usage_available=True,
+        reading=pb.UsageReading(
+            windows=[pb.UsageWindow(name="five_hour", utilization=42.0)],
+            extra_usage=False,
+        ),
+    )
+    login.created_at.GetCurrentTime()
+    login.reading.read_at.GetCurrentTime()
+    order = pb.LoginOrder(kind="claude_code_token", entries=["organisation", "l-1"])
+    client.list_logins.return_value = pb.ListLoginsResponse(
+        logins=[login], orders=[order]
+    )
+    client.get_login.return_value = pb.GetLoginResponse(login=login)
+    client.rename_login.return_value = pb.RenameLoginResponse(login=login)
+    client.remove_login.return_value = pb.RemoveLoginResponse()
+    client.set_login_order.return_value = pb.SetLoginOrderResponse(order=order)
+    client.refresh_login_usage.return_value = pb.RefreshLoginUsageResponse(login=login)
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        listed = await sessions.list_logins(kind="claude_code_token")
+        await sessions.get_login("l-1")
+        await sessions.rename_login("l-1", "Home")
+        await sessions.remove_login("l-1")
+        ordered = await sessions.set_login_order(
+            "claude_code_token", ["organisation", "l-1"]
+        )
+        refreshed = await sessions.refresh_login_usage("l-1")
+        return listed, ordered, refreshed
+
+    (logins, orders), ordered, refreshed = asyncio.run(drive())
+    assert [(x.id, x.name, x.state, x.key_id) for x in logins] == [
+        ("l-1", "Work", "ok", "0a1b2c3d")
+    ]
+    assert logins[0].reading.windows[0].name == "five_hour"
+    assert logins[0].reading.windows[0].utilization == 42.0
+    assert logins[0].reading.extra_usage is False and logins[0].usage_available is True
+    assert [(o.kind, o.entries) for o in orders] == [
+        ("claude_code_token", ["organisation", "l-1"])
+    ]
+    assert ordered.entries == ["organisation", "l-1"] and refreshed.id == "l-1"
+    assert client.list_logins.call_args.args[0].kind == "claude_code_token"
+    assert client.rename_login.call_args.args[0].name == "Home"
+    assert list(client.set_login_order.call_args.args[0].entries) == [
+        "organisation",
+        "l-1",
+    ]
+    assert client.remove_login.call_args.args[0].login_id == "l-1"
+    # No operation adds a login or takes a token.
+    assert not any(
+        hasattr(sessions, name) for name in ("add_login", "replace_token", "open_login")
+    )
+
+
 def test_sandbox_policy_calls_send_the_document_and_read_the_answers():
     client = AsyncMock()
     stored = pb.SandboxPolicyDocument(

@@ -499,6 +499,47 @@ class AccessRequestRecord:
 
 
 @dataclass
+class UsageWindow:
+    name: str = ""
+    utilization: float = 0.0  # percent: 100 or more is the limit
+    resets_at: datetime | None = None
+
+
+@dataclass
+class UsageReading:
+    read_at: datetime | None = None
+    windows: list[UsageWindow] = field(default_factory=list)
+    extra_usage: bool | None = None
+
+
+@dataclass
+class AgentLogin:
+    """One of the caller's own logins: metadata only, never its token."""
+
+    id: str = ""
+    owner: str = ""
+    kind: str = ""
+    name: str = ""
+    state: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    token_set_at: datetime | None = None
+    acknowledged_at: datetime | None = None
+    acknowledgement_version: int = 0
+    key_id: str = ""
+    out_until: datetime | None = None
+    reading: UsageReading | None = None
+    usage_available: bool = False
+    usage_checked_at: datetime | None = None
+
+
+@dataclass
+class AgentLoginOrder:
+    kind: str = ""
+    entries: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Project:
     id: int = 0
     workspace_id: str = ""
@@ -758,6 +799,10 @@ DTO_TYPES = {
     "abi.agent_session.v1.ProfileSpec": ProfileSpec,
     "abi.agent_session.v1.AgentProfile": AgentProfile,
     "abi.agent_session.v1.ProfileView": ProfileView,
+    "abi.agent_session.v1.UsageWindow": UsageWindow,
+    "abi.agent_session.v1.UsageReading": UsageReading,
+    "abi.agent_session.v1.Login": AgentLogin,
+    "abi.agent_session.v1.LoginOrder": AgentLoginOrder,
     "abi.agent_session.v1.AllowedHost": AllowedHost,
     "abi.agent_session.v1.HostPattern": HostPattern,
     "abi.agent_session.v1.SandboxPolicyDocument": SandboxPolicyDocument,

@@ -68,8 +68,14 @@ _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     AGENT_SESSION_AUDIENCE: AGENT_SESSION,
 }
 # The routes that take no key at all: the account, the credentials' own
-# administration, and the codes that enrol a machine (a code makes a key).
-SESSION_ONLY_PREFIXES = ("/api/auth/", "/api/iam/", "/api/machines/codes")
+# administration, the codes that enrol a machine (a code makes a key), and a
+# person's own logins (a subscription token is the person's, added in person).
+SESSION_ONLY_PREFIXES = (
+    "/api/auth/",
+    "/api/iam/",
+    "/api/machines/codes",
+    "/api/agent-logins",
+)
 GATEWAY_PREFIX = "/api/v1/"
 API_PREFIX = "/api/"
 # ABI's MCP route for the agents of agent sessions: their session keys only.

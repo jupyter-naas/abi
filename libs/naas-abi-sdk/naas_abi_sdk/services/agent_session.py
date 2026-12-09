@@ -7,7 +7,10 @@ workspace's organisation allows direct mode on enrolled machines
 (``direct_mode``); and the sandbox
 policy of the call's container (``get_sandbox_policy``,
 ``update_sandbox_policy``, ``effective_sandbox_policy``); and the access
-requests of the sandboxes (``answer_access``, ``list_access_requests``).
+requests of the sandboxes (``answer_access``, ``list_access_requests``); and the caller's
+own logins (``list_logins``, ``get_login``, ``rename_login``, ``remove_login``,
+``set_login_order``, ``refresh_login_usage``): metadata only. No call adds a
+login or replaces its token: that is in process only, in Nexus.
 
 The serving engine runs the agents; every call goes to it over NATS. The
 caller is the module (or the user it acts for); a session is personal to it.
@@ -47,6 +50,8 @@ from naas_abi_sdk.services.errors import (
 from naas_abi_sdk.services.models import (
     AccessRequestPage,
     AccessRequestRecord,
+    AgentLogin,
+    AgentLoginOrder,
     AgentProfile,
     AgentSession,
     AgentSessionEvent,
@@ -599,6 +604,45 @@ class AgentSessionService:
         if version is not None:
             request.version = version
         await self._call("delete_profile", request)
+
+    # -- own logins (metadata only) ------------------------------------------------
+
+    async def list_logins(
+        self, *, kind: str | None = None
+    ) -> tuple[builtins.list[AgentLogin], builtins.list[AgentLoginOrder]]:
+        """The caller's own logins, oldest first, and their order of each kind."""
+        request = pb.ListLoginsRequest()
+        if kind is not None:
+            request.kind = kind
+        response = await self._call("list_logins", request)
+        return (
+            [decode(x) for x in response.logins],
+            [decode(o) for o in response.orders],
+        )
+
+    async def get_login(self, login_id: str) -> AgentLogin:
+        request = pb.GetLoginRequest(login_id=login_id)
+        return decode((await self._call("get_login", request)).login)
+
+    async def rename_login(self, login_id: str, name: str) -> AgentLogin:
+        request = pb.RenameLoginRequest(login_id=login_id, name=name)
+        return decode((await self._call("rename_login", request)).login)
+
+    async def remove_login(self, login_id: str) -> None:
+        await self._call("remove_login", pb.RemoveLoginRequest(login_id=login_id))
+
+    async def set_login_order(
+        self, kind: str, entries: builtins.list[str]
+    ) -> AgentLoginOrder:
+        """Each of the caller's logins of ``kind`` once, and ``organisation``
+        at most once."""
+        request = pb.SetLoginOrderRequest(kind=kind, entries=list(entries))
+        return decode((await self._call("set_login_order", request)).order)
+
+    async def refresh_login_usage(self, login_id: str) -> AgentLogin:
+        """Read the login's usage again: one vendor call a minute at most."""
+        request = pb.RefreshLoginUsageRequest(login_id=login_id)
+        return decode((await self._call("refresh_login_usage", request)).login)
 
     # -- sandbox policies ---------------------------------------------------------
     # The policy of the call's container (an organisation, a workspace, a

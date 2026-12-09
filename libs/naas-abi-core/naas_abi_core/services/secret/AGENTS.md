@@ -15,7 +15,7 @@ secret/
 ├── SecretPorts.py     # ISecretService, ISecretAdapter, SecretAuthenticationError
 ├── Secret.py          # public service
 ├── Secret_test.py
-├── iam_catalog.py     # IAM action catalog and seals (idp/, iam/ keys)
+├── iam_catalog.py     # IAM action catalog and seals (idp/, iam/, agent_session_logins/ keys)
 ├── Secret_authorization_test.py  # authorization contract
 ├── adaptors/secondary/
 │   ├── Base64Secret.py
@@ -130,7 +130,12 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   the engine (the sealed `iam/` secrets hold IAM's signing keys), wherever a
   placement puts them (`abi:secret:secret/idp%2F*` and `abi:*/secret:secret/idp%2F*`,
   `names.anywhere`); no policy opens them to
-  anyone else.
+  anyone else. `agent_session_logins/` keys belong to the engine as well: the
+  key that seals the people's own logins (`agent_session_logins/sealing-key`,
+  made at first use by the agent session service, as the engine; see the
+  "Logins" section of `services/agent_session/AGENTS.md`). A person, the
+  platform admin included, gets nothing for it, and does not see it listed.
+  Back it up with the documents: without it, each stored login is unreadable.
 * The endpoint's allowlist (`NATS RPC adapters` below) is checked first, so
   a module granted `secret:*` still reaches only its own prefix.
 

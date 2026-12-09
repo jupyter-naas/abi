@@ -21,6 +21,12 @@ that a level or a Deny that keeps someone from the feature holds for every
 caller of the service (a work run's start, a call over NATS), not only for the
 agent session routes, which check it too.
 
+``logins_offered``: people's own logins (the feature ``agent_session_logins``).
+With no container, whether the platform offers it (``feature_exists``): adding a
+login checks it, as logins are a person's own. With a container, whether the
+workspace's offer names it too: an organisation that turns it off stops its
+members' logins there.
+
 The offer is read on Nexus's loop, where its database sessions live, from the
 service's worker thread, which waits. An offer this cannot read raises: the
 service then refuses (it fails closed).
@@ -44,6 +50,7 @@ from naas_abi_core.services.agent_session.ProfilePorts import OfferCheck
 from naas_abi_core.services.iam import names as core_names
 
 FEATURE = "agent_session"
+LOGINS_FEATURE = "agent_session_logins"
 # How long the service waits for a workspace's offer before it refuses.
 READ_SECONDS = 10.0
 USE_FEATURE = "nexus:UseFeature"
@@ -128,6 +135,17 @@ class WorkspaceOfferCheck(OfferCheck):
             return None
         return models_of(self._offer(workspace)).default
 
+    def logins_offered(self, container: str | None) -> bool:
+        if not authz.feature_exists(LOGINS_FEATURE):
+            return False
+        if container is None:
+            return True
+        workspace = workspace_container_of(container)
+        if workspace is None:
+            return False
+        offer = self._offer(workspace)
+        return offer is None or LOGINS_FEATURE in offer.features
+
     def caller_may_use(self, container: str | None) -> bool:
         """Whether the call's caller may use the feature in the workspace of
         ``container`` (IAM, as the call's context: a person through ``api``)."""
@@ -164,6 +182,7 @@ def install(service: Any, loop: asyncio.AbstractEventLoop, *, offer_check: bool 
 
 __all__ = [
     "FEATURE",
+    "LOGINS_FEATURE",
     "NOT_SERVING",
     "OfferNotReadError",
     "WorkspaceOfferCheck",

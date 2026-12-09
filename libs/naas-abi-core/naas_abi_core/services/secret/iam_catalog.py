@@ -1,8 +1,9 @@
 """secret's action catalog and its seals.
 
 One ``secret/<key>`` per key, opaque, placed by key prefix. ``idp/`` keys are
-the built-in IdP's and ``iam/`` keys the engine's, sealed in code: no policy
-opens them to anyone else, wherever a placement puts them.
+the built-in IdP's, and ``iam/`` and ``agent_session_logins/`` keys the
+engine's (IAM's keys; the key that seals the users' own logins), sealed in
+code: no policy opens them to anyone else, wherever a placement puts them.
 """
 
 from __future__ import annotations
@@ -49,4 +50,6 @@ SEALS: tuple[Seal, ...] = (
     # Sealed at any placement: the platform's and every container's.
     *(Seal(p, "idp", module_id="idp") for p in anywhere("secret:secret/idp%2F*")),
     *(Seal(p, "engine") for p in anywhere("secret:secret/iam%2F*")),
+    # The key that seals the users' own logins (agent_session).
+    *(Seal(p, "engine") for p in anywhere("secret:secret/agent_session_logins%2F*")),
 )

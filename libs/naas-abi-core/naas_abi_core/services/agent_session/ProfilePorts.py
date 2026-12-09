@@ -603,6 +603,14 @@ class OfferCheck(ABC):
         features keeps no one from it."""
         return True
 
+    def logins_offered(self, container: str | None) -> bool:
+        """Whether people may use their own logins (the feature
+        ``agent_session_logins``): with ``container`` None, whether the
+        platform offers it (adding a login checks it); else whether the
+        workspace of ``container`` offers it too. A host that does not know
+        the feature offers it nowhere."""
+        return False
+
 
 class SecretToMachineError(PermissionError):
     """A secret, a secret grant or a key asked for a session on an enrolled

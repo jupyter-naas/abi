@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { User, Palette, Key, Shield, Bell, Laptop } from 'lucide-react';
+import { User, Palette, Key, Shield, Bell, Laptop, KeyRound } from 'lucide-react';
 
 export type AccountSettingsNavItem = {
   href: string;
@@ -8,7 +8,7 @@ export type AccountSettingsNavItem = {
   /** When false, keep the route but hide the item from account nav. */
   enabled?: boolean;
   /** Listed only when the platform offers this feature (the probe of its API). */
-  feature?: 'notifications' | 'machines';
+  feature?: 'notifications' | 'machines' | 'logins';
 };
 
 export const accountSettingsNav: AccountSettingsNavItem[] = [
@@ -19,14 +19,16 @@ export const accountSettingsNav: AccountSettingsNavItem[] = [
   { href: '/account/security', label: 'Security', icon: Shield, enabled: false },
   { href: '/account/notifications', label: 'Notifications', icon: Bell, feature: 'notifications' },
   { href: '/account/machines', label: 'Machines', icon: Laptop, feature: 'machines' },
+  { href: '/account/logins', label: 'Logins', icon: KeyRound, feature: 'logins' },
 ];
 
 /** The items listed, given the features the platform offers. */
 export function accountSettingsNavFor({
   notifications = false,
   machines = false,
-}: { notifications?: boolean; machines?: boolean } = {}): AccountSettingsNavItem[] {
-  const offered = { notifications, machines };
+  logins = false,
+}: { notifications?: boolean; machines?: boolean; logins?: boolean } = {}): AccountSettingsNavItem[] {
+  const offered = { notifications, machines, logins };
   return accountSettingsNav.filter(
     (item) => item.enabled !== false && (item.feature === undefined || offered[item.feature])
   );

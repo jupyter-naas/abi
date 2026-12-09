@@ -48,6 +48,12 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     # not in the default enabled_features; the platform admin offers it in Platform
     # settings › Access › Features.
     "agent_session",
+    # People's own logins for agent sessions (a Claude subscription token each person
+    # adds in Account › Logins; the core agent_session service, /api/agent-logins).
+    # Ships off: not in the default enabled_features; the platform admin offers it in
+    # Platform settings › Access › Features. An organisation that turns it off in its
+    # offer stops its members' logins there; the tokens stay with their owners.
+    "agent_session_logins",
     # The workspace's vector collections: list, inspect, search; owners and admins write.
     "vectors",
     # Work: projects, tasks and workflows (the core work service). Ships off: not in the

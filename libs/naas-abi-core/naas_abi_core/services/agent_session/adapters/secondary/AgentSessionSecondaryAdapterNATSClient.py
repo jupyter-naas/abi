@@ -7,7 +7,9 @@ call's user; the service's refusals come back as the same exceptions
 (``raise_for_error``). Calls are never replayed: a timeout can hide a
 completed operation. ``close(session_id)`` closes a session;
 ``close_connection()`` closes the client's NATS connection (the engine does it
-at shutdown). ``machines`` calls the machine operations on the same connection.
+at shutdown). ``machines`` calls the machine operations on the same connection,
+and ``logins`` the caller's own logins (metadata only: no call adds a login or
+replaces its token).
 
 ``stream`` follows a session over a ``follow`` transfer stream: stored events
 after ``after_seq``, then live ones (``FollowStream``). The first ``open`` is
@@ -70,7 +72,9 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     pb_to_access_request,
     pb_to_effective,
     pb_to_event,
+    pb_to_login,
     pb_to_machine,
+    pb_to_order,
     pb_to_profile,
     pb_to_sandbox_policy,
     pb_to_session,
@@ -86,6 +90,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
     raise_for_error,
+    raise_for_login_error,
     raise_for_machine_error,
     raise_for_start_on_machine,
 )
@@ -108,6 +113,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
     TerminalSize,
     TerminalStream,
+)
+from naas_abi_core.services.agent_session.LoginPorts import (
+    Login,
+    LoginList,
+    LoginOrder,
+    Logins,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
     EnrolCode,
@@ -262,6 +273,7 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         )
         self.reconnect_seconds = reconnect_seconds
         self.machines = MachinesNATSClient(self._rpc)
+        self.logins = LoginsNATSClient(self._rpc)
 
     def close_connection(self) -> None:
         """Close this client's NATS connection (never a session)."""
@@ -711,6 +723,63 @@ class MachinesNATSClient(Machines):
             "remove_machine", request, pb.RemoveMachineResponse, machine_id
         )
         return pb_to_machine(response.machine)
+
+
+class LoginsNATSClient(Logins):
+    """The caller's own logins on a remote serving engine: metadata only.
+    Adding a login and replacing its token are in process only."""
+
+    def __init__(self, rpc: _AgentSessionRPC) -> None:
+        self._rpc = rpc
+
+    def _call(
+        self, operation: str, request: Any, response_cls: Any, login_id: str | None
+    ) -> Any:
+        return self._rpc.call(
+            operation,
+            request,
+            response_cls,
+            login_id,
+            raise_error=raise_for_login_error,
+        )
+
+    def list_logins(self, *, kind: str | None = None) -> LoginList:
+        request = pb.ListLoginsRequest()
+        if kind is not None:
+            request.kind = kind
+        response = self._call("list_logins", request, pb.ListLoginsResponse, None)
+        return LoginList(
+            logins=[pb_to_login(x) for x in response.logins],
+            orders={o.kind: tuple(o.entries) for o in response.orders},
+        )
+
+    def get_login(self, login_id: str) -> Login:
+        request = pb.GetLoginRequest(login_id=login_id)
+        response = self._call("get_login", request, pb.GetLoginResponse, login_id)
+        return pb_to_login(response.login)
+
+    def rename_login(self, login_id: str, name: str) -> Login:
+        request = pb.RenameLoginRequest(login_id=login_id, name=name)
+        response = self._call("rename_login", request, pb.RenameLoginResponse, login_id)
+        return pb_to_login(response.login)
+
+    def remove_login(self, login_id: str) -> None:
+        request = pb.RemoveLoginRequest(login_id=login_id)
+        self._call("remove_login", request, pb.RemoveLoginResponse, login_id)
+
+    def set_order(self, kind: str, entries: builtins.list[str]) -> LoginOrder:
+        request = pb.SetLoginOrderRequest(kind=kind, entries=list(entries))
+        response = self._call(
+            "set_login_order", request, pb.SetLoginOrderResponse, None
+        )
+        return pb_to_order("", response.order)
+
+    def refresh_usage(self, login_id: str) -> Login:
+        request = pb.RefreshLoginUsageRequest(login_id=login_id)
+        response = self._call(
+            "refresh_login_usage", request, pb.RefreshLoginUsageResponse, login_id
+        )
+        return pb_to_login(response.login)
 
 
 class _GiveUp(Exception):

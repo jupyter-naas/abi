@@ -1,0 +1,104 @@
+/* Account > Logins: the API keys page's styles, and these. */
+.account-logins-kind {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.account-logins-muted {
+  color: var(--muted-foreground-hex);
+  font-size: var(--font-size-xs);
+}
+
+.account-logins-state {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--muted-foreground-hex);
+  white-space: nowrap;
+}
+
+.account-logins-state-ok {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.account-logins-state-rejected,
+.account-logins-state-unreadable {
+  color: var(--destructive-hex);
+  border-color: var(--destructive-hex);
+}
+
+.account-logins-usage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.account-logins-window {
+  display: grid;
+  grid-template-columns: 7rem 6rem 3rem auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-logins-meter {
+  height: 6px;
+  background: var(--border-hex);
+  overflow: hidden;
+}
+
+.account-logins-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-primary);
+}
+
+.account-logins-actions,
+.account-logins-inline-form {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-logins-add,
+.account-logins-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.account-logins-ack-text {
+  white-space: pre-line;
+  font-size: var(--font-size-sm);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hex);
+}
+
+.account-logins-ack {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-logins-order {
+  margin-top: var(--space-4);
+}
+
+.account-logins-order-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
+}
+
+.account-logins-order-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

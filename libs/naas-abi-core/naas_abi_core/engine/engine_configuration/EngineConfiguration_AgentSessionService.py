@@ -620,6 +620,10 @@ class AgentSessionServiceConfiguration(BaseModel):
     )
     # OpenShell's OCSF records to the activity log: off unless set.
     ocsf_receiver: OcsfReceiverConfiguration | None = None
+    # People's own logins (the feature agent_session_logins): how their usage is
+    # read. ``anthropic``: the vendor's usage endpoint; ``static``: a fake answer
+    # (tests, development without a real token).
+    logins_usage: Literal["anthropic", "static"] = "anthropic"
 
     @model_validator(mode="after")
     def valid_profiles(self) -> AgentSessionServiceConfiguration:
@@ -802,7 +806,41 @@ class AgentSessionServiceConfiguration(BaseModel):
             sandbox_audit=self.ocsf_receiver.settings()
             if self.ocsf_receiver is not None
             else None,
+            **self._logins(),
         )
+
+    def _logins(self) -> dict[str, Any]:
+        """The logins' store (as the sessions'), their sealing key (the secret
+        service with the document store, else in this process) and their
+        usage reader."""
+        from naas_abi_core.services.agent_session.adapters.secondary.LoginSealerAdapters import (
+            LoginSealerAesGcmAdapter,
+            SealingKeyInMemory,
+            SealingKeySecretService,
+        )
+        from naas_abi_core.services.agent_session.adapters.secondary.LoginStoreDocumentAdapter import (
+            LoginStoreDocumentAdapter,
+        )
+        from naas_abi_core.services.agent_session.adapters.secondary.LoginStoreInMemoryAdapter import (
+            LoginStoreInMemoryAdapter,
+        )
+        from naas_abi_core.services.agent_session.adapters.secondary.LoginUsageReaderAdapters import (
+            LoginUsageReaderAnthropicAdapter,
+            LoginUsageReaderStaticAdapter,
+        )
+
+        document = self.store == "document"
+        return {
+            "login_store": LoginStoreDocumentAdapter()
+            if document
+            else LoginStoreInMemoryAdapter(),
+            "login_sealer": LoginSealerAesGcmAdapter(
+                SealingKeySecretService() if document else SealingKeyInMemory()
+            ),
+            "login_usage": LoginUsageReaderAnthropicAdapter()
+            if self.logins_usage == "anthropic"
+            else LoginUsageReaderStaticAdapter(),
+        }
 
     def _credentials(self) -> Any:
         if self.credentials == "none":
@@ -843,10 +881,13 @@ class AgentSessionServiceConfiguration(BaseModel):
         """Where the sessions and the agents live (single-serving-engine ADR)."""
         reasons = []
         if self.store == "in_memory":
-            reasons.append("sessions, profiles and enrolled machines in this process")
+            reasons.append(
+                "sessions, profiles, enrolled machines and logins in this process"
+            )
         elif document:
             reasons.append(
-                f"sessions, profiles and enrolled machines in the document service: {document}"
+                "sessions, profiles, enrolled machines and logins in the document "
+                f"service: {document}"
             )
         transport = self.transport.local_storage()
         if transport:

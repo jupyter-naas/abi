@@ -26,6 +26,13 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
     TerminalLease,
 )
+from naas_abi_core.services.agent_session.LoginPorts import (
+    Login,
+    LoginOrder,
+    LoginState,
+    UsageReading,
+    UsageWindow,
+)
 from naas_abi_core.services.agent_session.MachinePorts import Machine, MachineState
 from naas_abi_core.services.agent_session.ProfilePorts import (
     AgentProfile,
@@ -624,3 +631,92 @@ def pb_to_access_request(message: pb.AccessRequestRecord) -> AccessRequest:
         updated_at=at("updated_at"),
         decided_at=at("decided_at"),
     )
+
+
+# -- own logins: metadata only (no message carries a token) -------------------------
+
+
+def reading_to_pb(reading: UsageReading) -> pb.UsageReading:
+    message = pb.UsageReading()
+    message.read_at.FromDatetime(reading.read_at)
+    for window in reading.windows:
+        item = message.windows.add(name=window.name, utilization=window.utilization)
+        if window.resets_at is not None:
+            item.resets_at.FromDatetime(window.resets_at)
+    if reading.extra_usage is not None:
+        message.extra_usage = reading.extra_usage
+    return message
+
+
+def pb_to_reading(message: pb.UsageReading) -> UsageReading:
+    return UsageReading(
+        read_at=message.read_at.ToDatetime(tzinfo=UTC),
+        windows=tuple(
+            UsageWindow(
+                name=w.name,
+                utilization=w.utilization,
+                resets_at=w.resets_at.ToDatetime(tzinfo=UTC)
+                if w.HasField("resets_at")
+                else None,
+            )
+            for w in message.windows
+        ),
+        extra_usage=message.extra_usage if message.HasField("extra_usage") else None,
+    )
+
+
+def login_to_pb(login: Login) -> pb.Login:
+    message = pb.Login(
+        id=login.id,
+        owner=login.owner,
+        kind=login.kind,
+        name=login.name,
+        state=login.state.value,
+        acknowledgement_version=login.acknowledgement_version,
+        key_id=login.key_id,
+        usage_available=login.usage_available,
+    )
+    message.created_at.FromDatetime(login.created_at)
+    message.updated_at.FromDatetime(login.updated_at)
+    message.token_set_at.FromDatetime(login.token_set_at)
+    message.acknowledged_at.FromDatetime(login.acknowledged_at)
+    if login.out_until is not None:
+        message.out_until.FromDatetime(login.out_until)
+    if login.reading is not None:
+        message.reading.CopyFrom(reading_to_pb(login.reading))
+    if login.usage_checked_at is not None:
+        message.usage_checked_at.FromDatetime(login.usage_checked_at)
+    return message
+
+
+def pb_to_login(message: pb.Login) -> Login:
+    def at(name: str) -> Any:
+        if not message.HasField(name):
+            return None
+        return getattr(message, name).ToDatetime(tzinfo=UTC)
+
+    return Login(
+        id=message.id,
+        owner=message.owner,
+        kind=message.kind,
+        name=message.name,
+        state=LoginState(message.state),
+        created_at=message.created_at.ToDatetime(tzinfo=UTC),
+        updated_at=message.updated_at.ToDatetime(tzinfo=UTC),
+        token_set_at=message.token_set_at.ToDatetime(tzinfo=UTC),
+        acknowledged_at=message.acknowledged_at.ToDatetime(tzinfo=UTC),
+        acknowledgement_version=message.acknowledgement_version,
+        key_id=message.key_id,
+        out_until=at("out_until"),
+        reading=pb_to_reading(message.reading) if message.HasField("reading") else None,
+        usage_available=message.usage_available,
+        usage_checked_at=at("usage_checked_at"),
+    )
+
+
+def order_to_pb(kind: str, entries: Iterable[str]) -> pb.LoginOrder:
+    return pb.LoginOrder(kind=kind, entries=list(entries))
+
+
+def pb_to_order(owner: str, message: pb.LoginOrder) -> LoginOrder:
+    return LoginOrder(owner=owner, kind=message.kind, entries=tuple(message.entries))

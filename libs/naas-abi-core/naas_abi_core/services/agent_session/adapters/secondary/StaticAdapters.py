@@ -70,9 +70,12 @@ class OfferCheckStaticAdapter(OfferCheck):
         models: Iterable[str] | None = None,
         default: str | None = None,
         usable: bool = True,
+        logins: bool = True,
     ) -> None:
-        """``usable``: whether every caller may use the feature."""
+        """``usable``: whether every caller may use the feature. ``logins``:
+        whether people's own logins are offered (``agent_session_logins``)."""
         self.feature = feature
+        self.logins = logins
         self.models = None if models is None else frozenset(models)
         self.default = default
         self.usable = usable
@@ -91,6 +94,10 @@ class OfferCheckStaticAdapter(OfferCheck):
 
     def caller_may_use(self, container: str | None) -> bool:
         return self.usable
+
+    def logins_offered(self, container: str | None) -> bool:
+        self.asked.append(("logins", container))
+        return self.logins
 
 
 class DirectModeSwitchStaticAdapter(DirectModeSwitch):
@@ -134,7 +141,15 @@ class SequentialIds(Ids):
     def __init__(self) -> None:
         self._counters = {
             kind: itertools.count(1)
-            for kind in ("session", "turn", "request", "machine", "mcp_key", "tab")
+            for kind in (
+                "session",
+                "turn",
+                "request",
+                "machine",
+                "mcp_key",
+                "tab",
+                "login",
+            )
         }
         self._lock = threading.Lock()
 
