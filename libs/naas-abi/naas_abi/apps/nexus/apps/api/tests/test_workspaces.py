@@ -5,8 +5,11 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.avatar_store_test import Mem
 
 class TestWorkspaceMembers:
     async def test_invite_update_and_remove_member(
-        self, client, test_user, second_user, test_workspace
+        self, client, test_user, second_user, test_workspace, monkeypatch
     ):
+        # Accepting writes the person's drive profile: an in-memory store stands in
+        # for the engine's object storage.
+        monkeypatch.setattr(app.state, "object_storage", MemoryStorage(), raising=False)
         invite_response = await client.post(
             f"/api/workspaces/{test_workspace['id']}/members/invite",
             json={"email": second_user["email"], "role": "member"},
@@ -14,17 +17,33 @@ class TestWorkspaceMembers:
         )
         assert invite_response.status_code == 200
         invite_data = invite_response.json()
-        assert invite_data["status"] == "invited"
-        assert "member_id" in invite_data
+        # The account exists already: it is asked first, and holds nothing until it
+        # accepts (#905).
+        assert invite_data["status"] == "pending"
+        assert invite_data["member"] is None
+        invitation_id = invite_data["invitation"]["id"]
+
+        not_yet = await client.patch(
+            f"/api/workspaces/{test_workspace['id']}/members/{second_user['id']}",
+            json={"role": "admin"},
+            headers=test_user["headers"],
+        )
+        assert not_yet.status_code == 404
+
+        accept_response = await client.post(
+            f"/api/invitations/received/{invitation_id}/accept",
+            headers=second_user["headers"],
+        )
+        assert accept_response.status_code == 200, accept_response.text
 
         duplicate_response = await client.post(
             f"/api/workspaces/{test_workspace['id']}/members/invite",
             json={"email": second_user["email"], "role": "member"},
             headers=test_user["headers"],
         )
-        # Re-inviting is how an admin resends an invite: the role is kept.
-        assert duplicate_response.status_code == 200
-        assert duplicate_response.json()["status"] == "already_member"
+        # A member is not invited again: the role is kept.
+        assert duplicate_response.status_code == 409, duplicate_response.text
+        assert duplicate_response.json()["detail"] == "Already a member"
 
         update_response = await client.patch(
             f"/api/workspaces/{test_workspace['id']}/members/{second_user['id']}",
