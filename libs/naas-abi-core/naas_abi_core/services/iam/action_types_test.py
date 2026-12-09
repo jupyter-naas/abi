@@ -44,24 +44,10 @@ LOG_PROCESS = URIRef(f"{ABI}LogProcess")
 BFO_PROCESS = URIRef("http://purl.obolibrary.org/obo/BFO_0000015")
 PREFIXES = f"PREFIX abi: <{ABI}>\nPREFIX rdfs: <{RDFS}>\n"
 
-# Event types no catalog action authorizes, so they realize none (yet): the
-# bus has no catalog (an internal transport, not enforced), and no action
-# guards ``TripleStoreService.remove_schema``. The coverage gate (#1867) and
-# its gaps (#1868) decide what becomes of them.
-UNLINKED = {
-    f"{ABI}bus/BusMessagePublished",
-    f"{ABI}bus/BusMessageEnqueued",
-    f"{ABI}bus/BusError",
-    f"{ABI}triple_store/SchemaRemoved",
-}
-# IAM's own records of enforcement (#1865), which name the action instead: an
-# ActionPerformed is typed with its action class, an ActionDenied names the
-# action it refused (``abi:actionClass``). Neither realizes one action type.
-ACTION_RECORDS = {f"{ABI}ActionPerformed", f"{ABI}ActionDenied"}
-# What every administration change record carries (#1866): its subclasses realize
-# the actions; it is recorded itself only for an earlier release's operation no
-# subclass names (the audit_logs copy), which realizes no action.
-GENERIC = {f"{ABI}AdminChange"}
+# Which event types realize no action, and which write or admin actions name no
+# event type, each with its reason, is the coverage gate's (#1867): one registry,
+# Nexus's services/iam/action_coverage_exemptions.yaml, where every catalog is in
+# reach.
 
 
 @pytest.fixture(scope="module")
@@ -245,14 +231,6 @@ def test_every_spec_event_is_a_log_process(graph: Graph):
     log_processes = _log_processes(graph)
     for catalog, spec in _registered():
         assert set(spec.events) <= log_processes, catalog.qualified(spec.name)
-
-
-def test_every_log_process_realizes_an_action_but_the_known_gaps(graph: Graph):
-    linked = {str(s) for s in graph.subjects(URIRef(REALIZES_ACTION), None)}
-    log_processes = _log_processes(graph)
-    assert log_processes - linked == UNLINKED | ACTION_RECORDS | GENERIC
-    assert len(log_processes) == 59
-    assert len(linked) == 52
 
 
 def test_the_iam_changes_realize_the_iam_actions_they_record(graph: Graph):

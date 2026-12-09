@@ -325,3 +325,65 @@ fail-closed guarantee, and let Access › Audit read the event log.
   types, named by `audit_labels()` ("Other change"). The routes keep the audit's gate
   (`require_superadmin`); nothing widens who reads the changes.
 - `GET /api/iam-admin/audit` stays for API clients; no page reads it any more.
+
+## Implementation (S5, #1867): the coverage gate
+
+- **The rules** (core, `services/iam/action_coverage.py`, `coverage()`), over a set of
+  catalogs and a graph of event ontologies:
+  - every `write` and `admin` action names a domain event type in `ActionSpec.events`, or
+    is exempt with a reason. S3's `abi:ActionPerformed` and `abi:ActionDenied` do not count
+    (`GENERIC_RECORDS`): they record every action, so counting them would empty the gate;
+  - every `abi:LogProcess` class (its subclasses' subclasses included) and every event type
+    published from code only declares `abi:realizesAction`, every value a registered
+    action, or is exempt with a reason;
+  - an action naming an event type that no loaded ontology defines is a gap;
+  - an exemption is stale, so a gap, when it names no registered write or admin action, no
+    known event type, or something covered or linked now; an empty reason is a gap.
+- **What it reads** (naas_abi, Nexus's `services/iam/action_coverage.py`): only naas_abi
+  reaches every catalog. The catalogs: the engine's 18 (`engine_catalogs`), `nexus`, and
+  the `iam_catalog.yaml` the modules of the installed `naas_abi` and `naas_abi_marketplace`
+  packages declare (`find_module_catalogs`, none today), each with the
+  `ontologies/**/*EventOntology.ttl` beside it. The event types: the `*EventOntology.ttl`
+  of the kernel services, of Nexus's services and of those modules, plus the types Nexus
+  publishes from code with no `abi:LogProcess` class in an event ontology
+  (`published_event_types`): the 18 identity and access events (`identity_events`,
+  `nexus:IdentityAndAccessProcess` subclasses of NexusPlatformOntology, typed
+  `abi:Process` there) and the tracker's `AnalyticsEventRecorded`. A new code-only event
+  type is added to that list (the gate cannot find a Python class nobody imports).
+- **The exemptions: one YAML registry**, Nexus's
+  `services/iam/action_coverage_exemptions.yaml`: actions by service (`<Action>: <reason>`),
+  event types by `abi:` / `nexus:` name (`<type>: <reason>`), sorted (a test keeps them so),
+  a duplicate key refused. Chosen over an `exempt_reason` on `ActionSpec` because:
+  - event types need exemptions too, and they live in Turtle: a field on `ActionSpec`
+    would cover half the gate and put the other half elsewhere;
+  - an exemption is a review decision about coverage, not a property of the action: on
+    `ActionSpec` it would travel in the catalog format, on the wire and in what a module
+    manifest hashes;
+  - one file, one line per entry with its reason, reads in one diff.
+  The list of unlinked event types in core's `action_types_test` (and its 59 / 52 counts)
+  is removed: the registry is the one place.
+- **The reasons.** Every reason starting `S6 #1868:` is a gap #1868 closes (a domain event,
+  a link, or a lasting reason instead): #1868's work list is exactly those entries. The
+  others are lasting: the log's own writes (`event:Append`, `activity_log:Record`, decision
+  6) and its cursor (`event:SetCursor`); service lifecycle (`vector_store:Initialize`,
+  `Close`, `activity_log:Shutdown`); deprecated actions that authorize nothing (six of
+  `nexus`); S3's generic records, S4's "Other change", the bus (no catalog) and the
+  frontend tracker's analytics (no action authorizes it). Sixteen **reads levelled
+  `admin`** (`cache:Describe`, `coding_environment:ListAllEnvironments` and fourteen
+  `nexus` `Get…`, `List…`, `Preview…`, `Read…Analytics`) are exempt as changing nothing and
+  flagged in their reason; their level is not changed here (it decides who holds them).
+- **Today** (`python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage`):
+  251 write and admin actions checked (117 of the engine, 134 of `nexus`), 62 covered by a
+  domain event, 189 exempt (161 tagged S6, 28 lasting); 83 event types checked (64
+  `abi:LogProcess` classes, 19 published from code), 57 linked, 26 exempt (19 tagged S6,
+  7 lasting).
+- **No link added in S5.** Within S4's rule (a type realizing a core action is core's,
+  one realizing a `nexus` action is Nexus's), no existing event type records an uncovered
+  action. The candidates need a decision first and are #1868's: the 18 identity
+  events (their Turtle classes are `abi:Process`, outside the event ontologies), and the
+  `nexus` actions whose call records a core event type (`iam/PolicyChange` for the offer
+  and feature-access edits, `ObjectPut`, `CollectionEnsured`…).
+- **CI.** No workflow ran the action-type tests before. `pull_request.yml` gains the job
+  `iam-activity-coverage` (every pull request into `main`): both `--check` commands, core's
+  `action_types_test` and `action_coverage_test`, Nexus's `action_types_test` and
+  `action_coverage_test` (the gate), then the report.
