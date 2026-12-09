@@ -78,6 +78,10 @@ describe('platformSettingsGroups', () => {
     // The detail of a feature, as a workspace's Features group (#1911): an organization's, picked atop.
     expect(items('Features')).toEqual([
       ['Datasets', '/settings/features/datasets'],
+      ['Files', '/settings/features/files'],
+      ['Models', '/settings/features/models'],
+      ['Ontologies', '/settings/features/ontologies'],
+      ['Search', '/settings/features/search'],
       ['Vectors', '/settings/features/vectors'],
     ]);
     expect(items('System')).toEqual([
@@ -162,7 +166,7 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    expect(ids(platformAdmin)).toHaveLength(46);
+    expect(ids(platformAdmin)).toHaveLength(50);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -188,7 +192,14 @@ describe('what the caller sees', () => {
       'access-modules',
       'access-audit',
     ]);
-    expect(ids(systemReader).filter((id) => id.startsWith('features-'))).toEqual(['features-datasets', 'features-vectors']);
+    expect(ids(systemReader).filter((id) => id.startsWith('features-'))).toEqual([
+      'features-datasets',
+      'features-files',
+      'features-models',
+      'features-ontologies',
+      'features-search',
+      'features-vectors',
+    ]);
     expect(ids(systemReader)).not.toContain('users');
     expect(ids(systemReader)).not.toContain('drives');
     expect(ids(systemReader)).toContain('tables');
@@ -199,7 +210,7 @@ describe('what the caller sees', () => {
     expect(groups.map((group) => group.label)).toEqual(GROUPS);
     expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations']);
     expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
-    expect(groups[2].items.map((item) => item.label)).toEqual(['Datasets', 'Vectors']);
+    expect(groups[2].items.map((item) => item.label)).toEqual(['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors']);
   });
 
   it('shows Users to whoever IAM lets list the users, and nothing else to them', () => {
@@ -236,7 +247,12 @@ describe('platformFeaturePage', () => {
     expect(platformFeaturePage('datasets', 'org:org-1')).toBe('/settings/features/datasets?org=org-1');
     expect(platformFeaturePage('vectors', 'new-organizations')).toBe('/settings/features/vectors?org=new-organizations');
     expect(platformFeaturePage('datasets', 'platform')).toBeNull();
-    expect(platformFeaturePage('chat', 'org:org-1')).toBeNull();
+    // Chat's page is Models, the ontology's Ontologies, as a workspace's (#1913).
+    expect(platformFeaturePage('chat', 'org-limit:org-1')).toBe('/settings/features/models?org=org-1');
+    expect(platformFeaturePage('ontology', 'new-organizations')).toBe('/settings/features/ontologies?org=new-organizations');
+    expect(platformFeaturePage('search', 'org-limit:org-1')).toBe('/settings/features/search?org=org-1');
+    expect(platformFeaturePage('files', 'org-limit:org-1')).toBe('/settings/features/files?org=org-1');
+    expect(platformFeaturePage('graph', 'org:org-1')).toBeNull();
   });
 });
 

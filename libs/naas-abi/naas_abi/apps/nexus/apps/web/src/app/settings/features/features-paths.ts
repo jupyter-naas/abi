@@ -12,9 +12,14 @@ import { PLATFORM_TARGET, orgIdOf } from '@/lib/access-model/target';
 
 export const PLATFORM_FEATURES_PATH = '/settings/features';
 
-/** The page of each feature that has one, by feature key. */
+/** The page of each feature that has one, by feature key (`chat`'s is Models, `ontology`'s
+ *  Ontologies, as a workspace's `FEATURE_PAGES`). */
 export const PLATFORM_FEATURE_PAGES: Readonly<Record<string, string>> = {
   datasets: `${PLATFORM_FEATURES_PATH}/datasets`,
+  files: `${PLATFORM_FEATURES_PATH}/files`,
+  chat: `${PLATFORM_FEATURES_PATH}/models`,
+  ontology: `${PLATFORM_FEATURES_PATH}/ontologies`,
+  search: `${PLATFORM_FEATURES_PATH}/search`,
   vectors: `${PLATFORM_FEATURES_PATH}/vectors`,
 };
 

@@ -163,7 +163,7 @@ describe('who sees what in Settings', () => {
     expect(platform.column.Resources).toContain('Drives');
     expect(platform.column.Access).toEqual(PLATFORM_ACCESS);
     // A feature's detail, as a workspace's Features group (#1911).
-    expect(platform.column.Features).toEqual(['Datasets', 'Vectors']);
+    expect(platform.column.Features).toEqual(['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors']);
     expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Orchestrations', 'Layers', 'Diagrams']));
     // A policy's page and a person's keep the Platform column.
     expect((await seenBy(root, '/settings/access/policies/builtin.owner')).column.Access).toEqual(PLATFORM_ACCESS);
@@ -173,7 +173,7 @@ describe('who sees what in Settings', () => {
     expect(organization.column).toEqual({
       Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
-      Features: ['Datasets', 'Vectors'],
+      Features: ['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors'],
     });
   });
 
@@ -211,7 +211,7 @@ describe('who sees what in Settings', () => {
     expect(organization.column).toEqual({
       Organization: ['General', 'Branding', 'Workspaces', 'Users'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
-      Features: ['Datasets', 'Vectors'],
+      Features: ['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors'],
     });
   });
 
@@ -340,7 +340,7 @@ describe('who sees what in Settings', () => {
     expect(Object.keys(platform.column)).toEqual(PLATFORM_GROUPS);
     expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations']);
     expect(platform.column.Access).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
-    expect(platform.column.Features).toEqual(['Datasets', 'Vectors']);
+    expect(platform.column.Features).toEqual(['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors']);
     expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Layers', 'Diagrams']));
     expect(platform.column.Resources).toContain('Models');
   });
