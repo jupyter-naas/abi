@@ -308,3 +308,12 @@ class AppRepoPublisherPort(ABC):
         body: str,
     ) -> AppSubmission:
         """Create ``branch`` from the base branch with one commit under ``target_path``."""
+
+
+class AppSubmissionLogPort(ABC):
+    """Where a project sent for review is recorded (``apps:AppProjectSubmitted``)."""
+
+    @abstractmethod
+    def submitted(self, key: AppProjectKey, submission: AppSubmission) -> None:
+        """Record that ``key`` was sent for review as ``submission``. Best effort:
+        the review branch is already open, a lost record never undoes it."""

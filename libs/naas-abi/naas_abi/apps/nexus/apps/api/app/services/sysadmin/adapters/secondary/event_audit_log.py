@@ -4,8 +4,11 @@ the IAM admin, the accounts, the views as someone and the access pages.
 Each record is an ``abi:AdminChange`` of the kind of change it is (``event_class``):
 ``abi:iam/PolicyChange``, ``abi:iam/GroupMembershipChange``... for an IAM change
 (prefix ``iam.``), ``abi:sysadmin/ResourceChange``, ``abi:sysadmin/JobChange``... for
-the System app's (``sysadmin.``). Each type realizes the IAM actions it records
-(``abi:realizesAction``, ADR docs/adr/20261209_activity_permissions_bridge.md, S4).
+the System app's (``sysadmin.``), ``abi:organization/DomainChange`` for an
+organization's domains (``organization.``) and ``abi:settings/ConfigurationChange``
+for the settings' configuration (``settings.``, #1868). Each type realizes the IAM
+actions it records (``abi:realizesAction``, ADR
+docs/adr/20261209_activity_permissions_bridge.md, S4 and S6).
 
 Written **synchronously**, outside IAM's batched action log (#1865): a change is
 recorded ``requested`` before it runs, and when the event log cannot record it
@@ -36,6 +39,12 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.accounts.ontologies.modules.AccountEventOntology import (  # noqa: E501
     AccountChange,
 )
+from naas_abi.apps.nexus.apps.api.app.services.organizations.ontologies.modules.OrganizationEventOntology import (  # noqa: E501
+    DomainChange,
+)
+from naas_abi.apps.nexus.apps.api.app.services.settings.ontologies.modules.SettingsEventOntology import (  # noqa: E501
+    ConfigurationChange,
+)
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.ontologies.modules.SysadminEventOntology import (  # noqa: E501
     AgentRunChange,
     JobChange,
@@ -60,9 +69,17 @@ from naas_abi_core.services.iam.ontologies.modules.IAMChangeEventOntology import
     ServiceAccountChange,
     ViewAsSession,
 )
+from naas_abi_core.services.iam.ontologies.modules.IAMEventOntology import (
+    ManifestSubmitted,
+    TokenRevocation,
+)
 
 IAM_PREFIX = "iam."
 SYSADMIN_PREFIX = "sysadmin."
+# Nexus's own administration changes (#1868): an organization's domains, and the
+# configuration a workspace or the platform keeps in its settings.
+ORGANIZATION_PREFIX = "organization."
+SETTINGS_PREFIX = "settings."
 ACTION_PREFIX = SYSADMIN_PREFIX
 # What history shows as the actor of a record an older release wrote for the
 # deployment's ABI_API_KEY, which had no user. Every record now names its user.
@@ -129,6 +146,33 @@ SYSADMIN_OPERATIONS: dict[str, ChangeClass] = {
     "reveal": ResourceReveal,
 }
 
+# An organization's administration (``services/organizations``), by operation.
+ORGANIZATION_OPERATIONS: dict[str, ChangeClass] = {
+    "add_domain": DomainChange,
+    "verify_domain": DomainChange,
+    "update_domain": DomainChange,
+    "remove_domain": DomainChange,
+}
+# The settings' configuration changes (secrets, servers, ABI servers, provider
+# models, the default repository), by operation.
+SETTINGS_OPERATIONS: dict[str, ChangeClass] = dict.fromkeys(
+    (
+        "create_secret",
+        "update_secret",
+        "delete_secret",
+        "import_secrets",
+        "create_server",
+        "update_server",
+        "delete_server",
+        "create_abi_server",
+        "update_abi_server",
+        "delete_abi_server",
+        "update_provider_model",
+        "set_default_repo",
+    ),
+    ConfigurationChange,
+)
+
 IAM_TYPES: tuple[ChangeClass, ...] = (
     PolicyChange,
     PolicyAttachmentChange,
@@ -171,6 +215,14 @@ def event_class(prefix: str, service: str, operation: str) -> ChangeClass:
         for start, kind in IAM_OPERATION_PREFIXES:
             if operation.startswith(start):
                 return kind
+    elif prefix == ORGANIZATION_PREFIX:
+        found = ORGANIZATION_OPERATIONS.get(operation)
+        if found is not None:
+            return found
+    elif prefix == SETTINGS_PREFIX:
+        found = SETTINGS_OPERATIONS.get(operation)
+        if found is not None:
+            return found
     elif prefix == SYSADMIN_PREFIX:
         by_service = SYSADMIN_SERVICES.get(service)
         if by_service is not None:
@@ -181,16 +233,63 @@ def event_class(prefix: str, service: str, operation: str) -> ChangeClass:
     raise UnknownAdminOperation(prefix, service, operation)
 
 
+ORGANIZATION_TYPES: tuple[ChangeClass, ...] = (DomainChange,)
+SETTINGS_TYPES: tuple[ChangeClass, ...] = (ConfigurationChange,)
+_TYPES_OF: dict[str, tuple[ChangeClass, ...]] = {
+    IAM_PREFIX: IAM_TYPES,
+    SYSADMIN_PREFIX: SYSADMIN_TYPES,
+    ORGANIZATION_PREFIX: ORGANIZATION_TYPES,
+    SETTINGS_PREFIX: SETTINGS_TYPES,
+}
+
+
 def types_of(prefix: str) -> tuple[str, ...]:
-    """The type IRIs of a history: the IAM changes, or the System app's."""
-    kinds = IAM_TYPES if prefix == IAM_PREFIX else SYSADMIN_TYPES
-    return tuple(str(kind._class_uri) for kind in kinds)
+    """The type IRIs of a history: the IAM changes, the System app's, an
+    organization's or the settings'."""
+    return tuple(str(kind._class_uri) for kind in _TYPES_OF[prefix])
 
 
 def audit_types() -> tuple[str, ...]:
     """Every administration change type, as Access › Audit lists them: the IAM
-    changes, the System app's, then the other changes (``OTHER_CHANGE``)."""
-    return (*types_of(IAM_PREFIX), *types_of(SYSADMIN_PREFIX), OTHER_CHANGE)
+    changes, the System app's, the organizations', the settings', then the other
+    changes (``OTHER_CHANGE``)."""
+    return (
+        *types_of(IAM_PREFIX),
+        *types_of(SYSADMIN_PREFIX),
+        *types_of(ORGANIZATION_PREFIX),
+        *types_of(SETTINGS_PREFIX),
+        OTHER_CHANGE,
+    )
+
+
+# IAM's own records Access › Audit shows beside the changes (#1868): a principal
+# signed out everywhere (IAMService.revoke_tokens) and a module's permission
+# manifest submitted (IAMService.submit_manifest). Core publishes them, not
+# through an audit log: no operation and no phase, so the change history
+# (EventAdminAuditLog.history) does not read them; Access › Audit's view of the
+# event log (audit_event_types) lists them.
+IAM_EVENT_TYPES: tuple[type, ...] = (TokenRevocation, ManifestSubmitted)
+
+
+def audit_event_types() -> tuple[str, ...]:
+    """What Access › Audit's view of the event log shows: the IAM changes and IAM's
+    own records, the System app's, the organizations', the settings', then the
+    other changes."""
+    changes = audit_types()
+    iam = types_of(IAM_PREFIX)
+    return (
+        *iam,
+        *(str(kind._class_uri) for kind in IAM_EVENT_TYPES),
+        *changes[len(iam) :],
+    )
+
+
+def audit_event_labels() -> dict[str, str]:
+    """The name Access › Audit gives each type of its view of the event log."""
+    return {
+        **{uri: uri.rstrip("/").rsplit("/", 1)[-1] for uri in audit_event_types()},
+        OTHER_CHANGE: OTHER_CHANGE_LABEL,
+    }
 
 
 def audit_labels() -> dict[str, str]:

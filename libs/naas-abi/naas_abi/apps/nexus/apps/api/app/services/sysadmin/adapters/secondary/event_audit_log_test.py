@@ -10,7 +10,9 @@ from pathlib import Path
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
     IAM_PREFIX,
+    ORGANIZATION_PREFIX,
     OTHER_CHANGE,
+    SETTINGS_PREFIX,
     SYSADMIN_PREFIX,
     EventAdminAuditLog,
     UnknownAdminOperation,
@@ -173,9 +175,17 @@ def test_the_audit_reads_both_families_and_the_other_changes(events):
     assert asyncio.run(iam.history(types=(f"{ABI}ActionPerformed",))) == []
 
 
-def test_the_audit_types_are_both_families_then_the_other_changes():
+def test_the_audit_types_are_every_family_then_the_other_changes():
     types = audit_types()
-    assert types == (*types_of(IAM_PREFIX), *types_of(SYSADMIN_PREFIX), OTHER_CHANGE)
+    assert types == (
+        *types_of(IAM_PREFIX),
+        *types_of(SYSADMIN_PREFIX),
+        *types_of(ORGANIZATION_PREFIX),
+        *types_of(SETTINGS_PREFIX),
+        OTHER_CHANGE,
+    )
+    assert f"{ABI}organization/DomainChange" in types
+    assert f"{ABI}settings/ConfigurationChange" in types
     assert OTHER_CHANGE == f"{ABI}AdminChange"
     labels = audit_labels()
     assert set(labels) == set(types)
@@ -217,8 +227,85 @@ def test_the_system_operations_map_by_service_then_operation():
     assert set(types_of(SYSADMIN_PREFIX)).isdisjoint(types_of(IAM_PREFIX))
 
 
+def test_the_audits_view_of_the_log_adds_iams_own_records_to_the_changes():
+    """#1868: a sign-out everywhere and a manifest submitted are Access › Audit's, after
+    the IAM changes; the change history keeps to the changes."""
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        audit_event_labels,
+        audit_event_types,
+    )
+
+    iam = types_of(IAM_PREFIX)
+    shown = audit_event_types()
+    assert shown[: len(iam) + 2] == (
+        *iam,
+        f"{ABI}iam/TokenRevocation",
+        f"{ABI}iam/ManifestSubmitted",
+    )
+    assert [t for t in shown if t not in audit_types()] == [
+        f"{ABI}iam/TokenRevocation",
+        f"{ABI}iam/ManifestSubmitted",
+    ]
+    assert set(audit_types()) < set(shown)
+    labels = audit_event_labels()
+    assert labels[f"{ABI}iam/TokenRevocation"] == "TokenRevocation"
+    assert labels[OTHER_CHANGE] == "Other change"
+
+
+def test_the_organization_and_settings_operations_map_to_their_change_types():
+    """#1868: an organization's domains and the settings' configuration."""
+
+    def iri(prefix: str, operation: str) -> str:
+        return str(event_class(prefix, "any", operation)._class_uri)
+
+    for operation in ("add_domain", "verify_domain", "update_domain", "remove_domain"):
+        assert iri(ORGANIZATION_PREFIX, operation) == f"{ABI}organization/DomainChange"
+    for operation in ("create_secret", "import_secrets", "delete_abi_server", "set_default_repo"):
+        assert iri(SETTINGS_PREFIX, operation) == f"{ABI}settings/ConfigurationChange"
+    with pytest.raises(UnknownAdminOperation):
+        event_class(SETTINGS_PREFIX, "secrets", "add_domain")
+    with pytest.raises(UnknownAdminOperation):
+        event_class(ORGANIZATION_PREFIX, "organizations", "update_billing")
+
+
+def test_a_configuration_change_is_recorded_and_read_back_in_the_audit(events):
+    settings = EventAdminAuditLog(lambda: events, prefix=SETTINGS_PREFIX)
+    organization = EventAdminAuditLog(lambda: events, prefix=ORGANIZATION_PREFIX)
+    asyncio.run(
+        settings.record(
+            AuditRecord(
+                AdminAction("u1", "secrets", "create_secret", "OPENAI_KEY", detail="in ws1"),
+                "succeeded",
+            )
+        )
+    )
+    asyncio.run(
+        organization.record(
+            AuditRecord(AdminAction("u1", "organizations", "add_domain", "o1"), "requested")
+        )
+    )
+    stored = _stored(events)
+    assert [t.rsplit("/", 2)[-2:] for t, _ in stored] == [
+        ["settings", "ConfigurationChange"],
+        ["organization", "DomainChange"],
+    ]
+    (change,) = asyncio.run(settings.history())
+    assert (change.operation, change.resource_id, change.detail) == (
+        "create_secret",
+        "OPENAI_KEY",
+        "in ws1",
+    )
+    assert len(asyncio.run(settings.history(types=audit_types()))) == 2
+
+
 # The calls that name an audited operation, and the position of the operation in them.
-_OPERATION_ARGUMENT = {"_change": 1, "_audited": 1, "_set_offer": 3, "AdminAction": 2}
+_OPERATION_ARGUMENT = {
+    "_change": 1,
+    "_audited": 1,
+    "_set_offer": 3,
+    "AdminAction": 2,
+    "audited_change": 2,
+}
 _SOURCES = {
     IAM_PREFIX: (
         "iam_admin/service.py",
@@ -231,7 +318,18 @@ _SOURCES = {
         "sysadmin/jobs_service.py",
         "sysadmin/agents_service.py",
     ),
+    ORGANIZATION_PREFIX: (
+        "organizations/adapters/primary/organizations__primary_adapter__FastAPI.py",
+    ),
+    SETTINGS_PREFIX: (
+        "secrets/adapters/primary/secrets__primary_adapter__FastAPI.py",
+        "workspaces/adapters/primary/workspaces__primary_adapter__FastAPI.py",
+        "providers/adapters/primary/providers__primary_adapter__FastAPI.py",
+        "coding_environment/adapters/primary/coding_environment__primary_adapter__FastAPI.py",
+        "../api/endpoints/abi.py",
+    ),
 }
+_AT_LEAST = {IAM_PREFIX: 20, SYSADMIN_PREFIX: 8, ORGANIZATION_PREFIX: 4, SETTINGS_PREFIX: 12}
 
 
 def _strings(node: ast.AST, constants: dict[str, str]) -> list[str]:
@@ -276,9 +374,9 @@ def _operations(path: Path) -> list[tuple[str, str]]:
     return found
 
 
-@pytest.mark.parametrize("prefix", [IAM_PREFIX, SYSADMIN_PREFIX])
+@pytest.mark.parametrize("prefix", list(_SOURCES))
 def test_every_operation_the_code_audits_has_its_type(prefix):
     operations = [op for source in _SOURCES[prefix] for op in _operations(SERVICES / source)]
-    assert len(operations) >= (20 if prefix == IAM_PREFIX else 8)
+    assert len(operations) >= _AT_LEAST[prefix]
     for service, operation in operations:
         event_class(prefix, service, operation)

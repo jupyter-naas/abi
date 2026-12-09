@@ -1,0 +1,50 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix apps: <http://ontology.naas.ai/abi/apps/> .
+
+# An app project of a workspace submitted for review (Apps › editor › Submit): its
+# files pushed to a review branch of the app's source repository, where someone
+# reviews and merges it. Recorded once the branch is pushed.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+
+abi:AppProjectEventOntology a owl:Ontology ;
+  dc:title "App Project Event Ontology"@en ;
+  dc:description "Events recorded for the app projects of a workspace: a project submitted for review."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi.apps.nexus.apps.api.app.services.apps" ;
+  abi:ontologyResource "ontologies/modules/AppProjectEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/AppProjectEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# AppProjectSubmitted: an app project pushed to a review branch.
+apps:AppProjectSubmitted a owl:Class ;
+    rdfs:label "AppProjectSubmitted"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/SubmitAppProject> ;
+    skos:definition "An app project of a workspace submitted for review: its files pushed to a review branch of the app's source repository."@en .
+
+apps:workspaceId a owl:DatatypeProperty ; rdfs:domain apps:AppProjectSubmitted ;
+    rdfs:range xsd:string ; rdfs:label "workspace id"@en ;
+    skos:definition "Identifier of the workspace the app project belongs to."@en .
+apps:appSlug a owl:DatatypeProperty ; rdfs:domain apps:AppProjectSubmitted ;
+    rdfs:range xsd:string ; rdfs:label "app slug"@en ;
+    skos:definition "Slug of the app project within its workspace."@en .
+apps:reviewBranch a owl:DatatypeProperty ; rdfs:domain apps:AppProjectSubmitted ;
+    rdfs:range xsd:string ; rdfs:label "review branch"@en ;
+    skos:definition "Branch of the source repository the project was pushed to for review."@en .
+apps:targetPath a owl:DatatypeProperty ; rdfs:domain apps:AppProjectSubmitted ;
+    rdfs:range xsd:string ; rdfs:label "target path"@en ;
+    skos:definition "Path of the app in the source repository."@en .
+apps:commitSha a owl:DatatypeProperty ; rdfs:domain apps:AppProjectSubmitted ;
+    rdfs:range xsd:string ; rdfs:label "commit sha"@en ;
+    skos:definition "Commit pushed to the review branch, when known."@en .
+apps:reviewUrl a owl:DatatypeProperty ; rdfs:domain apps:AppProjectSubmitted ;
+    rdfs:range xsd:string ; rdfs:label "review url"@en ;
+    skos:definition "Where the submission is reviewed (its change proposal), when the repository opened one."@en .

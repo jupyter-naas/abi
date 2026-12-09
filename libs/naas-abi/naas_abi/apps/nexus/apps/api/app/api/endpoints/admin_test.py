@@ -914,6 +914,61 @@ def test_the_audit_types_are_the_administration_changes_named_as_access_names_th
     }
 
 
+TOKEN_REVOCATION = f"{ABI}iam/TokenRevocation"
+MANIFEST_SUBMITTED = f"{ABI}iam/ManifestSubmitted"
+
+
+def test_the_audit_shows_iams_sign_outs_and_manifests_beside_the_changes(monkeypatch) -> None:
+    """#1868: core's iam/TokenRevocation and iam/ManifestSubmitted are Access › Audit's:
+    listed in its types, read in its view of the log."""
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+    from naas_abi_core.services.iam.ontologies.modules.IAMEventOntology import (
+        ManifestSubmitted,
+        TokenRevocation,
+    )
+
+    monkeypatch.setattr(
+        admin,
+        "_registered_event_types",
+        lambda: {
+            KEY_VALUE_SET: "KeyValueSet",
+            TOKEN_REVOCATION: "TokenRevocation",
+            MANIFEST_SUBMITTED: "ManifestSubmitted",
+        },
+    )
+    stored = [
+        SimpleNamespace(
+            event_type=TOKEN_REVOCATION, count=1, last_seq=5, last_timestamp="2026-12-09"
+        )
+    ]
+    monkeypatch.setattr(admin, "_event_service", lambda: _FakeEvents([], stored))
+    client = _client(superadmin=True, auth_service=AsyncMock())
+
+    body = client.get("/api/admin/audit/events/types").json()
+    assert [(t["uri"], t["label"], t["count"]) for t in body] == [
+        (MANIFEST_SUBMITTED, "ManifestSubmitted", 0),
+        (TOKEN_REVOCATION, "TokenRevocation", 1),
+    ]
+
+    def numbered(seq, event):
+        event._seq = seq
+        return event
+
+    events = _FilteringEvents(
+        [
+            _log(1, actor_user_id="usr_a"),
+            numbered(2, TokenRevocation(principal_id="usr_b", actor_id="usr_a")),
+            numbered(3, ManifestSubmitted(principal_id="sa_module", actor_id="sa_module")),
+        ]
+    )
+    _engine_with(monkeypatch, events)
+    recent = client.get("/api/admin/audit/events/recent")
+    assert recent.status_code == 200, recent.text
+    assert [e["_seq"] for e in recent.json()] == [2, 3]
+
+
 class _StoredLog:
     """Stored records read as a frame's summary reads them, its filter applied."""
 

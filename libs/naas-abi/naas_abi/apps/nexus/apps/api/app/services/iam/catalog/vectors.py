@@ -17,6 +17,11 @@ is ``admin`` too).
 """
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import (
+    COLLECTION_DELETED,
+    COLLECTION_ENSURED,
+    DOCUMENTS_DELETED,
+)
 from naas_abi_core.services.iam.catalog import PlatformAccess
 
 TYPES = (
@@ -44,12 +49,30 @@ ACTIONS = (
     # Nearest neighbours by vector, by a stored vector's id, or by text.
     action("SearchVectorCollection", "read", "vector_collection", feature="vectors"),
     # Writes from a workspace: its owners and admins.
-    action("CreateVectorCollection", "admin", "vector_collection_write", feature="vectors"),
-    action("DeleteCollectionVectors", "admin", "vector_collection_write", feature="vectors"),
+    action(
+        "CreateVectorCollection",
+        "admin",
+        "vector_collection_write",
+        feature="vectors",
+        events=COLLECTION_ENSURED,
+    ),
+    action(
+        "DeleteCollectionVectors",
+        "admin",
+        "vector_collection_write",
+        feature="vectors",
+        events=DOCUMENTS_DELETED,
+    ),
     # The embedding model a collection placed in the workspace records (#1748).
     action("SetVectorCollectionModel", "admin", "vector_collection_write", feature="vectors"),
     # Dropping a collection with every vector in it: the platform admin's.
-    action("DeleteVectorCollection", "admin", "vector_collection", feature="vectors"),
+    action(
+        "DeleteVectorCollection",
+        "admin",
+        "vector_collection",
+        feature="vectors",
+        events=COLLECTION_DELETED,
+    ),
 )
 
 # What every workspace viewer and member may ask of the platform's collections; the

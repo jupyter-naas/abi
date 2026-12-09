@@ -343,3 +343,75 @@ def test_publish_with_nothing_changed_is_refused() -> None:
             title="t",
             body="b",
         )
+
+
+# -- event log: a project sent for review (#1868) -----------------------------------
+
+
+def test_a_submission_is_an_app_project_submitted_in_the_event_log(tmp_path: Path) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.apps.ontologies.modules.AppProjectEventOntology import (  # noqa: E501
+        AppProjectSubmitted,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.secondary.event_log import (  # noqa: E501
+        AppSubmissionLogEvents,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
+        AppProjectKey,
+        AppSubmission,
+    )
+    from naas_abi_core.engine.call_context import CallContext, use_call_context, user
+    from naas_abi_core.services.event.adapters.secondary.EventSQLiteAdapter import (
+        EventSQLiteAdapter,
+    )
+    from naas_abi_core.services.event.EventService import EventService
+
+    events = EventService(adapter=EventSQLiteAdapter(str(tmp_path / "events.sqlite")))
+    log = AppSubmissionLogEvents(lambda: events)
+    with use_call_context(CallContext(principal=user("alice"))):
+        log.submitted(
+            AppProjectKey("ws-1", "team-map"),
+            AppSubmission(
+                branch="nexus-apps/ws-1/team-map",
+                url="https://git.example/tree/nexus-apps/ws-1/team-map",
+                commit_sha="c0ffee",
+                pull_request_url="https://git.example/pull/7",
+                target_path="src/plans/apps/team-map",
+            ),
+        )
+
+    (record,) = events.query(AppProjectSubmitted)
+    fields = {
+        name: getattr(record, name)
+        for name in (
+            "workspace_id",
+            "app_slug",
+            "review_branch",
+            "target_path",
+            "commit_sha",
+            "review_url",
+            "actor_user_id",
+        )
+    }
+    assert fields == {
+        "workspace_id": "ws-1",
+        "app_slug": "team-map",
+        "review_branch": "nexus-apps/ws-1/team-map",
+        "target_path": "src/plans/apps/team-map",
+        "commit_sha": "c0ffee",
+        "review_url": "https://git.example/pull/7",
+        "actor_user_id": "alice",
+    }
+
+
+def test_no_event_log_no_record() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.secondary.event_log import (  # noqa: E501
+        AppSubmissionLogEvents,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
+        AppProjectKey,
+        AppSubmission,
+    )
+
+    AppSubmissionLogEvents(lambda: None).submitted(
+        AppProjectKey("ws-1", "demo"), AppSubmission(branch="b", url=None, commit_sha=None)
+    )

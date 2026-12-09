@@ -92,3 +92,19 @@ def workspace_activity():
     store = InMemoryActivityStore()
     with use_activity_service(WorkspaceActivityService(store, IamReadAccess())):
         yield store
+
+
+@pytest.fixture(autouse=True)
+def admin_changes(monkeypatch):
+    """Nexus's own administration changes (``services/audit.audited_change``: the
+    settings' configuration, an organization's domains) are recorded in memory,
+    never in an event log: the log, whose ``records`` a test reads (``fail`` refuses
+    every record, as an event log that cannot record does)."""
+    from naas_abi.apps.nexus.apps.api.app.services import audit
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_resources import (  # noqa: E501
+        InMemoryAuditLog,
+    )
+
+    log = InMemoryAuditLog()
+    monkeypatch.setattr(audit, "audit_log", lambda prefix: log)
+    return log

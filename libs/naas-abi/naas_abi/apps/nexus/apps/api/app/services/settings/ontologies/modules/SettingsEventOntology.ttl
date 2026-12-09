@@ -1,0 +1,45 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix settings: <http://ontology.naas.ai/abi/settings/> .
+
+# The changes an administrator makes to a workspace's configuration in its
+# settings (secrets, servers, ABI servers, provider models, the default
+# repository): recorded like every other abi:AdminChange (requested, then
+# succeeded or failed; no record, no change). A secret's value is never recorded.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+
+abi:SettingsEventOntology a owl:Ontology ;
+  dc:title "Settings Event Ontology"@en ;
+  dc:description "Events recorded for the configuration changes an administrator makes in a workspace's or the platform's settings: secrets, servers, ABI servers, provider models, the default repository."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMChangeEventOntology>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi.apps.nexus.apps.api.app.services.settings" ;
+  abi:ontologyResource "ontologies/modules/SettingsEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/SettingsEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# ConfigurationChange: a secret, a server, an ABI server, a provider model or the
+# default repository created, changed or deleted.
+settings:ConfigurationChange a owl:Class ;
+    rdfs:label "ConfigurationChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/CreateAbiServer>,
+        <http://ontology.naas.ai/abi/action/nexus/CreateSecret>,
+        <http://ontology.naas.ai/abi/action/nexus/CreateServer>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAbiServer>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteSecret>,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteServer>,
+        <http://ontology.naas.ai/abi/action/nexus/ImportSecrets>,
+        <http://ontology.naas.ai/abi/action/nexus/SetDefaultRepo>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAbiServer>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateProviderModel>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateSecret>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateServer> ;
+    skos:definition "An administration change to the configuration a workspace or the platform keeps in its settings: a secret, a server, an ABI server, a provider model or the default repository created, changed or deleted. A secret's value is never part of the record."@en .

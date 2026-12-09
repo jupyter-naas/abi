@@ -8,6 +8,11 @@ the owners' and admins' to read (#1346), so their list and get actions are
 """
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import (
+    DOMAIN_CHANGE,
+    GROUP_MEMBERSHIP_CHANGE,
+    identity,
+)
 
 TYPES = (
     # An organization sits at the platform. A built-in role attached at
@@ -36,8 +41,14 @@ ACTIONS = (
     action("ListOrganizations", "list", "organization"),
     action("GetOrganization", "read", "organization"),
     # Checked on the new organization's name, ``abi:nexus:organization/<new id>``.
-    action("CreateOrganization", "write", "organization", creates=True),
-    action("UpdateOrganization", "admin", "organization"),
+    action(
+        "CreateOrganization",
+        "write",
+        "organization",
+        creates=True,
+        events=identity("CreateOrganization"),
+    ),
+    action("UpdateOrganization", "admin", "organization", events=identity("UpdateOrganization")),
     # Deprecated (#1585): no route asks for it; it stays the action IAM's
     # ``delete_container`` checks (Nexus calls it as ``api``).
     action(
@@ -54,6 +65,7 @@ ACTIONS = (
         "admin",
         "organization_record",
         description="Delete an organization (the platform admin's).",
+        events=identity("DeleteOrganization", "RemoveUserFromOrganization"),
     ),
     # Deleting one of its workspaces is the organization's admins' (on the organization).
     action(
@@ -61,18 +73,29 @@ ACTIONS = (
         "admin",
         "organization",
         description="Delete a workspace of the organization (its admins).",
+        events=identity("DeleteWorkspace", "RemoveUserFromWorkspace"),
     ),
     # The org's full workspace catalog, every workspace and its memberships.
     action("ListOrganizationCatalog", "admin", "organization"),
     action("ListOrganizationMembers", "admin", "member"),
-    action("InviteOrganizationMember", "admin", "member"),
-    action("UpdateOrganizationMember", "admin", "member"),
-    action("RemoveOrganizationMember", "admin", "member"),
+    action(
+        "InviteOrganizationMember",
+        "admin",
+        "member",
+        events=(*GROUP_MEMBERSHIP_CHANGE, *identity("AddUserToOrganization", "CreateUser")),
+    ),
+    action(
+        "UpdateOrganizationMember",
+        "admin",
+        "member",
+        events=(*GROUP_MEMBERSHIP_CHANGE, *identity("AddUserToOrganization")),
+    ),
+    action("RemoveOrganizationMember", "admin", "member", events=GROUP_MEMBERSHIP_CHANGE),
     action("ListOrganizationDomains", "admin", "domain"),
-    action("AddOrganizationDomain", "admin", "domain"),
-    action("VerifyOrganizationDomain", "admin", "domain"),
-    action("UpdateOrganizationDomain", "admin", "domain"),
-    action("RemoveOrganizationDomain", "admin", "domain"),
+    action("AddOrganizationDomain", "admin", "domain", events=DOMAIN_CHANGE),
+    action("VerifyOrganizationDomain", "admin", "domain", events=DOMAIN_CHANGE),
+    action("UpdateOrganizationDomain", "admin", "domain", events=DOMAIN_CHANGE),
+    action("RemoveOrganizationDomain", "admin", "domain", events=DOMAIN_CHANGE),
     action("GetBilling", "admin", "billing"),
     action("UpdateBilling", "admin", "billing"),
     action("GetRoleFeatures", "admin", "role_features"),

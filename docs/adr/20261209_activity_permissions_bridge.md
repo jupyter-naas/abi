@@ -428,3 +428,65 @@ comment bodies, tokens or emails.
   100 covered, 152 exempt (108 tagged S6, all `nexus`, and 44 lasting); 107 event types, 82
   linked, 25 exempt (the 18 Nexus identity events tagged S6, 7 lasting); 0 gaps. No core
   entry is tagged S6 any more; the Nexus half closes the rest.
+
+## Implementation (S6, #1868): Nexus's write actions name their events
+
+- **The identity events get their classes.** `identity_events/ontologies/modules/
+  IdentityEventOntology.ttl` makes each of the 18 `nexus:` identity and access events an
+  `abi:LogProcess` and links it to the actions whose call commits it (`CreateUser` ←
+  `InviteUser`, `InviteOrganizationMember`, `InviteWorkspaceMember`; `DeleteWorkspace` ←
+  `DeleteWorkspace`, `DeleteOrganizationWorkspace`; `ConfigureWorkspaceAgent` ← the agent
+  actions and `CreateWorkspace`…). They leave `published_event_types`, which keeps the
+  tracker's `AnalyticsEventRecorded` only. Five are exempt as never published:
+  `AddUserToWorkspace`, `ChangeWorkspaceMemberRole` and `ChangeOrganizationMemberRole` (the
+  memberships are IAM's since #1583, recorded as `iam/GroupMembershipChange`),
+  `ConfigureOrganizationRoleFeatures` (IAM policies now) and `ConfigureWorkspaceApp` (boot
+  seed only).
+- **Every route behind a linked event writes through the ORM.** The accounts' rename,
+  platform role and deletion were bulk statements the capture cannot see: they are ORM
+  writes now, and a row retired (`deleted_at` set) is a `DeleteUser`, not an `UpdateUser`.
+  Bulk writes left, none behind a linked action: the organization lock (a no-op on each
+  organization deletion), the undo of a failed invitation and an account's activation
+  (`people`), the sign-in writes (`oidc`), the feature overrides' text SQL, and the
+  database's `ON DELETE CASCADE` of a workspace's agent and app rows.
+- **Personal values stay out of the log.** As for a user and an agent, an identity event
+  of an organization names its changed contact and address fields (`contact_email`,
+  `website`, `address_line1`, `address_line2`, `postal_code`, `city`, `country`) and of a
+  member's organization profile (`name`, `avatar`, `organization_name`, `service_line`,
+  `country`, `interest`, `job_title`, `bio`) but never logs their values in
+  `changes_json`.
+- **(B) A Nexus action names the engine event its call records.** S4's rule (a type
+  realizing a core action is core's) is relaxed for links only: a `nexus` action whose call
+  goes through a kernel service names that service's event, and the link lives on Nexus's
+  side, in `iam/ontologies/modules/NexusActionEventOntology.ttl` (triples only, no class):
+  `ObjectPut` / `ObjectDeleted` ← the file actions, `CollectionEnsured`,
+  `CollectionDeleted`, `DocumentsDeleted` ← the vector actions, `iam/PolicyChange` ←
+  `AssignOntology`, `UpdateMapsAccess`, `UpdateResourceAccess`, and
+  `iam/GroupMembershipChange` ← the six member actions. The core test still proves its own
+  links over the core files; Nexus's test proves an event a `nexus` action names is defined
+  by Nexus or the engine, both ways.
+- **New types, all `abi:AdminChange` recorded first through `run_audited` (fail closed: no
+  record, 503, nothing changed)** through `services/audit.audited_change`:
+
+  | Type | Defined in | Operations | Realizes |
+  |---|---|---|---|
+  | `abi:settings/ConfigurationChange` | Nexus `settings/ontologies/modules/SettingsEventOntology` | `create_secret`, `update_secret`, `delete_secret`, `import_secrets`, `create_server`, `update_server`, `delete_server`, `create_abi_server`, `update_abi_server`, `delete_abi_server`, `update_provider_model`, `set_default_repo` | the matching `nexus` actions |
+  | `abi:organization/DomainChange` | Nexus `organizations/ontologies/modules/OrganizationEventOntology` | `add_domain`, `verify_domain`, `update_domain`, `remove_domain` | `nexus:Add`, `Verify`, `Update`, `RemoveOrganizationDomain` |
+
+  They are audit types (prefixes `settings.` and `organization.`), so Access › Audit lists
+  them. A record names the field changed, never a secret's value or a key.
+- **A project sent for review** is an `abi:apps/AppProjectSubmitted` (`abi:LogProcess`,
+  `apps/ontologies/modules/AppProjectEventOntology`): the branch, target path, commit and
+  review link, emitted once the branch is open (best effort: the review branch is never
+  undone for a lost record), through the service's `AppSubmissionLogPort`.
+- **Lasting exemptions.** Content authoring (38: what a member writes in the workspace,
+  its record is the content itself, `ActionPerformed` records each run); high volume (4:
+  chat messages, model calls, files read into a conversation, skills marked used);
+  ephemeral (6: caches refreshed, presence, a project runtime started or evaluated);
+  deprecated (5 more: the app actions, `UpdateRoleFeatures`, `UpdateWorkflow`);
+  `SetSearchScope` gone (410); `UpdateBilling` not implemented (501: its type comes with
+  billing); `SetVectorCollectionModel` (the collection's model, a property the vector store
+  keeps with the collection).
+- **Today**, with the core half (both halves of #1868): 252 actions checked, 152 covered,
+  100 exempt; 110 event types checked, 98 linked, 12 exempt. No reason is tagged S6 any
+  more: every exemption left is a lasting one. Gaps: 0.

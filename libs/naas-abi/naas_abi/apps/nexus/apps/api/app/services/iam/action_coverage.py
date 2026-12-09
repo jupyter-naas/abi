@@ -71,22 +71,14 @@ def event_ontologies() -> list[Path]:
 
 def published_event_types() -> tuple[str, ...]:
     """The event types published from code with no ``abi:LogProcess`` class in an
-    event ontology: Nexus's identity and access events (their classes are
-    ``nexus:IdentityAndAccessProcess`` subclasses of NexusPlatformOntology) and
-    the frontend tracker's analytics event. A new one is added here."""
+    event ontology: the frontend tracker's analytics event. A new one is added here.
+    (Nexus's identity and access events have theirs since #1868:
+    ``identity_events/ontologies/modules/IdentityEventOntology.ttl``.)"""
     from naas_abi.apps.nexus.apps.api.app.services.analytics.ontologies.AnalyticsEventOntology import (  # noqa: E501
         AnalyticsEventRecorded,
     )
-    from naas_abi.apps.nexus.apps.api.app.services.identity_events.events import (
-        EVENT_CLASSES,
-    )
 
-    return tuple(
-        sorted(
-            {str(kind._class_uri) for kind in EVENT_CLASSES.values()}
-            | {str(AnalyticsEventRecorded._class_uri)}
-        )
-    )
+    return (str(AnalyticsEventRecorded._class_uri),)
 
 
 def platform_coverage(exemptions_file: Path = EXEMPTIONS_FILE) -> Coverage:
