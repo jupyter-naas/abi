@@ -9,7 +9,7 @@ The tokens are made at run time (``fake_token``): none sits in the source."""
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import timedelta
@@ -200,7 +200,7 @@ class Rig:
         return self.wait(session.id, SessionState.IDLE)
 
     def wait(self, session_id: str, *states: SessionState) -> Session:
-        return wait_for(
+        return wait_for(  # type: ignore[return-value]  # never None: it waits
             lambda: (
                 stored
                 if (stored := self.service.store.get_session(session_id)).state
@@ -237,22 +237,30 @@ def rig(tmp_path):
 # (the work service, the engine), Master's, a module's delegation, a token
 # narrowed to a scope (an agent's session key).
 SERVICES = ("work", "engine", "master")
-NOT_IN_PERSON = {
-    **{name: (lambda rig, u, name=name: rig.for_service(name, u)) for name in SERVICES},
-    "module delegation": lambda rig, u: replace(
-        for_user(u), audience="abi:delegated:agent", delegated_token="t"
-    ),
-    "scoped key": lambda rig, u: replace(
-        for_user(u),
+
+
+def _for_service(name: str) -> Callable[[Rig, PrincipalRecord], CallContext]:
+    return lambda rig, user: rig.for_service(name, user)
+
+
+def _module_delegation(rig: Rig, user: PrincipalRecord) -> CallContext:
+    return replace(for_user(user), audience="abi:delegated:agent", delegated_token="t")
+
+
+def _scoped_key(rig: Rig, user: PrincipalRecord) -> CallContext:
+    return replace(
+        for_user(user),
         audience="abi:delegated:agent-session",
         scope=(
-            {
-                "effect": "Allow",
-                "actions": ["agent_session:*"],
-                "resources": ["*"],
-            },
+            {"effect": "Allow", "actions": ["agent_session:*"], "resources": ["*"]},
         ),
-    ),
+    )
+
+
+NOT_IN_PERSON: dict[str, Callable[[Rig, PrincipalRecord], CallContext]] = {
+    **{name: _for_service(name) for name in SERVICES},
+    "module delegation": _module_delegation,
+    "scoped key": _scoped_key,
 }
 
 
