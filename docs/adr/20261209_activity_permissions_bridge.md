@@ -408,7 +408,7 @@ comment bodies, tokens or emails.
 | source_control | `RepoChange`, `BranchChange`, `FilesCommitted` (a count, no content), `CommentAdded` (no body), `GitTokenMinted` (never the token) | `EnsureRepo`, `DeleteRepo`, `AddCollaborator`, `SetBranchProtection`; `CreateBranch`, `DeleteBranch`; `UpsertFile`, `UpsertFiles`; `AddComment`; `MintGitToken` |
 | email | `EmailDeleted` | `DeleteSent` |
 | triple_store | (`SchemaRemoved`, `TripleStoreError` linked) | `RemoveSchema`, a new admin action that now guards `remove_schema` |
-| identity | `identity:SignIn` (provider, subject, IAM user, method `token`/`code`/`refresh`, outcome `signed_in` or the refused user's status) | `Authenticate`, `SignIn` |
+| identity | `identity:SignIn`, real sign-ins only: an interactive sign-in (a code exchanged, the built-in login's email code included), succeeded, failed (with its OAuth or token-check code) or refused to a suspended/deleted user, and a refresh refused to such a user (provider, subject, IAM user, method `code`/`refresh`, outcome, reason). A token verification, IAM's token exchange and a successful refresh record nothing: the volume follows sign-ins, not requests | `Authenticate`, `SignIn` |
 | iam | `TokenRevocation`, `ManifestSubmitted` (`IAMEventOntology`); `PrincipalChange` gains `create_user`, `update_user`, `link_user`, published by IAM itself | `RevokeTokens`; `SubmitManifest`; `CreateUser`, `LinkUser` |
 
 - **No loop.** The activity log and the engine's agent memory are stored through the

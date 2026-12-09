@@ -1,4 +1,4 @@
-# onto2py-source-sha256: db766b67da0c97e03a80a0731239763d2320693a2a7d855e893367278fb2bfea
+# onto2py-source-sha256: 82d007c91566ab435267625775bf141b7d436fafed904b4162276546590b6796
 from __future__ import annotations
 
 import contextlib
@@ -325,6 +325,7 @@ class SignIn(LogProcess, RDFEntity):
         "method": "http://ontology.naas.ai/abi/identity/method",
         "outcome": "http://ontology.naas.ai/abi/identity/outcome",
         "provider": "http://ontology.naas.ai/abi/identity/provider",
+        "reason": "http://ontology.naas.ai/abi/identity/reason",
         "span_id": "http://ontology.naas.ai/abi/spanId",
         "subject": "http://ontology.naas.ai/abi/identity/subject",
         "trace_id": "http://ontology.naas.ai/abi/traceId",
@@ -347,7 +348,7 @@ class SignIn(LogProcess, RDFEntity):
         Annotated[
             str,
             Field(
-                description="The provider's id of the person (the token's sub claim)."
+                description="The provider's id of the person (the token's sub claim), when the sign-in got as far as a verified token."
             ),
         ]
         | None
@@ -355,7 +356,9 @@ class SignIn(LogProcess, RDFEntity):
     user_id: (
         Annotated[
             str,
-            Field(description="The IAM principal id of the user the token resolved."),
+            Field(
+                description="The IAM principal id of the user the sign-in resolved or refused, when known."
+            ),
         ]
         | None
     ) = None
@@ -363,7 +366,7 @@ class SignIn(LogProcess, RDFEntity):
         Annotated[
             str,
             Field(
-                description="How the sign-in came: token (an ID token presented to authenticate), code (a relying party's authorization code exchanged), refresh (a session refreshed)."
+                description="How the sign-in came: code (an interactive sign-in, a relying party's authorization code exchanged), or refresh (a session refresh refused because its user is suspended or deleted)."
             ),
         ]
         | None
@@ -372,7 +375,16 @@ class SignIn(LogProcess, RDFEntity):
         Annotated[
             str,
             Field(
-                description="signed_in, or the status that refused the user (suspended, deleted)."
+                description="signed_in, failed (see reason), or the status that refused the user (suspended, deleted)."
+            ),
+        ]
+        | None
+    ) = None
+    reason: (
+        Annotated[
+            str,
+            Field(
+                description="For a failed sign-in, its code: the provider's OAuth error (invalid_grant...), the token check that refused it, or the kind of failure. Never the error's message."
             ),
         ]
         | None

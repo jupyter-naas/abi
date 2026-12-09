@@ -22,7 +22,8 @@ SUBJECT_PREFIX = "abi.identity.v1"
 # The namespace of its event types (``ActionSpec.events``); each names the actions
 # it realizes (``abi:realizesAction``) in ``ontologies/modules/IdentityEventOntology.ttl``.
 EVENTS = "http://ontology.naas.ai/abi/identity/"
-# A sign-in, whichever way it came: a token authenticated, a code exchanged, a refresh.
+# A person's interactive sign-in (a code exchanged: SignIn and Authenticate), its
+# failure, or a refresh refused to a suspended user; never a token verification.
 SIGN_IN_EVENTS = event_types(EVENTS, "SignIn")
 
 
