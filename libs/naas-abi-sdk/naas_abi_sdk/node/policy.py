@@ -15,10 +15,13 @@ JSON, UTF-8. Empty bytes: no egress at all. Otherwise an object::
 ``host``, or ``*.`` and a domain for one label under it; ``binaries`` by
 absolute path; ``port`` 443, ``protocol`` ``rest`` and ``access``
 ``read-write`` by default; ``allowed_ips``, the address ranges it may
-resolve to). ``blocked`` names hosts that no entry may reach: an allowed
-entry it matches is dropped, and a machine-local credential whose provider
-needs such a host is refused. ``*.<domain>`` matches every name under
-``<domain>``, not the domain itself. ``allowed_ips`` (top level): the
+resolve to). ``allowed`` is final: the engine composes it (its blocks, with
+their ports, are already applied) and the node does not filter it again, so
+a session's sandbox on a machine gets the rules it gets on the platform.
+``blocked`` names the hosts that the policy blocks on the providers' port
+(443, or every port): a machine-local credential whose provider needs such a
+host is refused. ``*.<domain>`` matches every name under ``<domain>``, not
+the domain itself. ``allowed_ips`` (top level): the
 address ranges of every allowed entry that names none of its own (the
 engine sends the public addresses only, so no name reaches the person's
 private network). Unknown keys, at the top and in an entry, are refused, so
@@ -58,6 +61,7 @@ class NetworkPolicy:
     blocked: tuple[str, ...] = field(default=())
 
     def blocks(self, host: str) -> bool:
+        """Whether ``blocked`` names the host (a provider's endpoint)."""
         name = host.lower().rstrip(".")
         for pattern in self.blocked:
             if pattern.startswith("*."):
@@ -68,8 +72,8 @@ class NetworkPolicy:
         return False
 
     def rules(self) -> list[EgressRule]:
-        """The allowed entries that no blocked host matches."""
-        return [rule for rule in self.allowed if not self.blocks(rule.host)]
+        """The allowed entries, as the engine composed them."""
+        return list(self.allowed)
 
 
 def parse_policy(data: bytes) -> NetworkPolicy:

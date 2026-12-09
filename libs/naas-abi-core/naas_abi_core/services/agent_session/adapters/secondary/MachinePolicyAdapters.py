@@ -10,16 +10,21 @@
   ``OpenRequest.network_policy`` JSON (``naas_abi_sdk/node/policy.py``):
 
   - ``allowed``: each composed rule, except ABI's own (``SOURCE_ABI``: its MCP
-    endpoint and the forge for git; neither reaches a machine's session);
+    endpoint and the forge for git; neither reaches a machine's session). It
+    is final: the composer applied the blocks, each on its own port, and the
+    node does not filter it again (a block on :443 keeps a rule on :22, as on
+    the platform);
   - ``blocked``: the host patterns that the platform and every level block,
-    with no port or port 443 (the node refuses a machine-local credential
-    whose provider needs one of them);
+    with no port or port 443: for the node's check of machine-local
+    credentials only (it refuses one whose provider needs such a host);
   - ``allowed_ips``: ``PUBLIC_ADDRESSES``, for **every** allowed rule. On a
     person's machine no name reaches a private address (their home or office
     network, their other computers), not even a rule of the platform's base.
 
   No rule and no block: empty bytes (no egress). A policy that cannot be
-  composed raises: the start fails, it never runs with a policy left out.
+  composed, or that is larger than a node takes (``NODE_MAX_POLICY_BYTES``,
+  ``NetworkPolicyTooLargeError``), raises: the start fails with the reason,
+  it never runs with a policy left out.
 
 Both read the documents as the engine (no IAM check: the session's start was
 checked already). Access requests and live policy changes do not reach a
@@ -49,6 +54,24 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 # The port of a provider's endpoint: a block on another port does not refuse a
 # machine-local credential.
 PROVIDER_PORT = 443
+
+# The largest network policy a node reads (the SDK's
+# ``naas_abi_sdk.node.policy.MAX_POLICY_BYTES``; the SDK is an extra of core, so
+# it is not imported here: a test checks that the two are the same).
+NODE_MAX_POLICY_BYTES = 256 * 1024
+
+
+class NetworkPolicyTooLargeError(ValueError):
+    """The composed network policy is larger than a machine's node takes."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__(
+            f"The network policy of this session is {size} bytes, and a "
+            f"machine's node takes at most {NODE_MAX_POLICY_BYTES} bytes "
+            f"({NODE_MAX_POLICY_BYTES // 1024} KiB): remove allowed hosts from the "
+            "sandbox policy of the organization, the workspace or the project"
+        )
+        self.size = size
 
 
 class MachinePolicySource(Protocol):
@@ -121,7 +144,10 @@ def policy_json(
         "blocked": hosts,
         "allowed_ips": list(PUBLIC_ADDRESSES),
     }
-    return json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+    encoded = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+    if len(encoded) > NODE_MAX_POLICY_BYTES:
+        raise NetworkPolicyTooLargeError(len(encoded))
+    return encoded
 
 
 class MachineNetworkPolicySandboxPolicyAdapter(MachineNetworkPolicy):

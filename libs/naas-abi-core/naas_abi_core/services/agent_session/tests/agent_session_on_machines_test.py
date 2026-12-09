@@ -636,6 +636,77 @@ def test_the_composed_network_policy_reaches_the_node_and_its_sandbox(rig):
     ]
 
 
+def test_a_block_on_one_port_keeps_a_rule_on_another_port_on_the_machine(rig):
+    """The machine's sandbox gets the composer's rules: a block of github.com
+    on :443 keeps an allowed github.com on :22 (git over ssh), as on the
+    platform."""
+    import json
+
+    from naas_abi_sdk.node.jailed import sandbox_name
+
+    rig.put_policy(org("org-1"), blocked=(HostPattern("github.com", port=443),))
+    rig.put_policy(
+        rig.ws,
+        allowed=(
+            AllowedHost(
+                "github.com",
+                port=22,
+                protocol="tcp",
+                access="full",
+                binaries=("/usr/bin/ssh",),
+            ),
+        ),
+    )
+    session = rig.start()
+    wait_state(rig.service, session.id, "idle")
+    data = json.loads(rig.node.opens[-1].network_policy)
+    assert [(e["host"], e["port"]) for e in data["allowed"]] == [("github.com", 22)]
+    assert data["blocked"] == ["github.com"]  # for machine-local credentials
+    sandbox = rig.node.fake.sandboxes[
+        (rig.node.jailed.workspace, sandbox_name(session.id))
+    ]
+    rules = sandbox.spec.policy.network_policies
+    endpoints = [e for rule in rules.values() for e in rule.endpoints]
+    assert [(e.host, e.port) for e in endpoints] == [("github.com", 22)]
+
+
+def test_a_policy_larger_than_a_node_takes_fails_the_start_before_the_open(rig):
+    from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+        NODE_MAX_POLICY_BYTES,
+        MachineNetworkPolicySandboxPolicyAdapter,
+    )
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        ComposedSandboxPolicy,
+        PolicyRule,
+    )
+
+    long_path = "/opt/" + "tools/" * 60 + "bin"
+    rules = tuple(
+        PolicyRule(
+            name=f"r{i}",
+            host=f"h{i}.example.com",
+            port=443,
+            binaries=tuple(f"{long_path}/b{j}" for j in range(4)),
+        )
+        for i in range(250)
+    )
+
+    class Large:
+        def machine_policy(self, placement):
+            return ComposedSandboxPolicy(rules=rules), ()
+
+    rig.machine_transport.network_policy = MachineNetworkPolicySandboxPolicyAdapter(
+        Large()
+    )
+    opens = len(rig.node.opens)
+    session = rig.start()
+    wait_state(rig.service, session.id, "failed")
+    errors = of_kind(rig.service, session.id, EventKind.ERROR)
+    assert errors[-1].data["code"] == "start_failed"
+    assert f"at most {NODE_MAX_POLICY_BYTES} bytes" in errors[-1].data["message"]
+    assert len(rig.node.opens) == opens  # nothing went to the node
+
+
 def test_a_direct_session_gets_no_network_policy(tmp_path):
     with nats_server() as url:
         rig = Rig(tmp_path, url, org_allows=True, allow_direct=True)

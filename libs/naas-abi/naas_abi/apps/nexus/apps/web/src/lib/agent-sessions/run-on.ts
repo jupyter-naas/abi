@@ -71,7 +71,8 @@ const REFUSED: Record<string, string> = {
 
 /** The placement, in words for the session page. */
 export function placementText(placement: SessionPlacement, machineName?: string | null): string {
-  const where = machineName ? `on your machine ${machineName}` : 'on your machine';
+  // The owner's machine; a viewer who cannot read it (another user) gets no name.
+  const where = machineName ? `on the machine ${machineName}` : 'on an enrolled machine';
   if (placement.direct) return `Runs directly as you ${where}, with no sandbox.`;
   if (placement.directRefused.length) {
     return `Runs in a sandbox ${where}: direct mode was asked, and ${placement.directRefused

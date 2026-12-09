@@ -215,6 +215,20 @@ export function AgentSessionView({
     };
   }, [api, sessionId, accessRequestCount, viewOnly, accessRights]);
 
+  // The name of the machine the session runs on (the owner reads it; for another viewer, no name).
+  const placementMachine = view.placement?.machineId ?? null;
+  const [machineName, setMachineName] = useState<string | null>(null);
+  useEffect(() => {
+    setMachineName(null);
+    if (!placementMachine) return;
+    const controller = new AbortController();
+    api
+      .machine(placementMachine, controller.signal)
+      .then((machine) => setMachineName(machine.name || null))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [api, placementMachine]);
+
   const workspaceId = session?.workspace_id ?? null;
   const sendAccessAnswer: SendAccessAnswer = useCallback(
     async (requestId, decision, scope) => {
@@ -410,7 +424,7 @@ export function AgentSessionView({
               data-refused={view.placement.directRefused.length ? '' : undefined}
               title={`Machine ${view.placement.machineId}`}
             >
-              {placementText(view.placement)}
+              {placementText(view.placement, machineName)}
             </p>
           )}
         </div>

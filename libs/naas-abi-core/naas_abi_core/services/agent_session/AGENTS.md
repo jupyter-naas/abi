@@ -1801,14 +1801,22 @@ the composer's policy for the session's organisation, workspace and project
 is the one of the `open`). As the node reads it (`naas_abi_sdk/node/policy.py`):
 `allowed`, each composed rule but ABI's own (`SOURCE_ABI`: the MCP endpoint
 and the forge, which no session on a machine uses), with its name, host
-(`*.` and a domain too), port, binaries, protocol and access; `blocked`, the
-host patterns of the platform's blocks and of every level, with no port or
-port 443 (the node refuses a machine-local credential whose provider needs
-one); `allowed_ips`, `PUBLIC_ADDRESSES`, for **every** allowed rule, the
+(`*.` and a domain too), port, binaries, protocol and access. It is final:
+the composer applied the blocks, each on its own port (a block of a host on
+:443 keeps an allowed rule of that host on :22), and the node does not filter
+it again, so a machine's sandbox gets the rules that the effective policy
+page shows. `blocked`, the host patterns of the platform's blocks and of
+every level, with no port or port 443: only for the node's check of
+machine-local credentials (it refuses one whose provider needs such a host).
+`allowed_ips`, `PUBLIC_ADDRESSES`, for **every** allowed rule, the
 platform's too: on a person's machine no name reaches their private
 network. No rule and no block: empty bytes. Sorted keys: the same inputs
 give the same bytes. A container that does not parse fails the open (no
-policy is left out in silence). A direct session gets no policy (no sandbox).
+policy is left out in silence), and so does a policy larger than a node
+reads (`NODE_MAX_POLICY_BYTES`, 256 KiB, the SDK's `MAX_POLICY_BYTES`:
+`NetworkPolicyTooLargeError`, whose message names the size, the limit and
+what to remove; the session's `start_failed` error carries it, and nothing
+goes to the node). A direct session gets no policy (no sandbox).
 
 **What the node refuses** (`abi-node`, `naas_abi_sdk/node/AGENTS.md`): a
 caller that is not its owner (`PERMISSION_DENIED`), direct mode without

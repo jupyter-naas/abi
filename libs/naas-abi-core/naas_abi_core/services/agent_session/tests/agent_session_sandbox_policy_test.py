@@ -837,6 +837,43 @@ def test_a_machines_network_policy_is_the_composed_one_with_public_addresses_onl
     assert other["blocked"] == []
 
 
+def test_a_machines_network_policy_has_the_size_limit_of_the_node():
+    from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
+        NODE_MAX_POLICY_BYTES,
+        NetworkPolicyTooLargeError,
+        policy_json,
+    )
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        ComposedSandboxPolicy,
+        PolicyRule,
+    )
+
+    node_policy = pytest.importorskip("naas_abi_sdk.node.policy")
+    assert NODE_MAX_POLICY_BYTES == node_policy.MAX_POLICY_BYTES
+
+    def rules(count: int) -> ComposedSandboxPolicy:
+        path = "/opt/" + "tools/" * 60 + "bin"
+        return ComposedSandboxPolicy(
+            rules=tuple(
+                PolicyRule(
+                    name=f"r{i}",
+                    host=f"h{i}.example.com",
+                    port=443,
+                    binaries=tuple(f"{path}/b{j}" for j in range(4)),
+                )
+                for i in range(count)
+            )
+        )
+
+    small = policy_json(rules(10), ())
+    assert len(small) <= NODE_MAX_POLICY_BYTES
+    node_policy.parse_policy(small)  # the node reads it
+    with pytest.raises(NetworkPolicyTooLargeError) as raised:
+        policy_json(rules(250), ())
+    assert raised.value.size > NODE_MAX_POLICY_BYTES
+    assert "262144 bytes (256 KiB)" in str(raised.value)
+
+
 def test_a_machines_network_policy_with_nothing_allowed_is_empty(tmp_path):
     from naas_abi_core.services.agent_session.adapters.secondary.MachinePolicyAdapters import (
         MachineNetworkPolicySandboxPolicyAdapter,

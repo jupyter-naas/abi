@@ -26,10 +26,10 @@ describe('the placement of a session on a machine', () => {
 
   it('says where it runs, and why a direct start runs in a sandbox', () => {
     const base = { machineId: 'm-1', detail: null };
-    expect(placementText({ ...base, direct: true, directRefused: [] })).toBe('Runs directly as you on your machine, with no sandbox.');
-    expect(placementText({ ...base, direct: false, directRefused: [] }, 'laptop')).toBe('Runs in a sandbox on your machine laptop.');
+    expect(placementText({ ...base, direct: true, directRefused: [] })).toBe('Runs directly as you on an enrolled machine, with no sandbox.');
+    expect(placementText({ ...base, direct: false, directRefused: [] }, 'laptop')).toBe('Runs in a sandbox on the machine laptop.');
     expect(placementText({ ...base, direct: false, directRefused: ['organisation'] })).toBe(
-      'Runs in a sandbox on your machine: direct mode was asked, and your organization does not allow direct mode.',
+      'Runs in a sandbox on an enrolled machine: direct mode was asked, and your organization does not allow direct mode.',
     );
     expect(placementText({ ...base, direct: false, directRefused: ['organisation', 'machine'] })).toContain(
       "your organization does not allow direct mode; the machine's node does not allow it (abi-node up --allow-direct)",

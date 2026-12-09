@@ -184,6 +184,9 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
       } while (cursor);
       return items;
     },
+    /** One of the caller's machines (`GET /api/machines/{id}`): its name, for the session page. */
+    machine: (machineId: string, signal?: AbortSignal) =>
+      call<Machine>(`/api/machines/${encodeURIComponent(machineId)}`, { signal }),
     repos: (workspaceId: string, signal?: AbortSignal) =>
       call<RepoItem[]>(`/api/coding-environments/repos${query({ workspace_id: workspaceId })}`, { signal }),
     branches: (workspaceId: string, repoId: string, signal?: AbortSignal) =>

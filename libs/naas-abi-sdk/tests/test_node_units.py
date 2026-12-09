@@ -686,16 +686,27 @@ def test_no_policy_is_no_egress():
     assert policy.parse_policy(b"").rules() == []
 
 
-def test_a_policy_allows_its_hosts_but_blocked_ones():
+def test_the_allowed_rules_are_the_engines_and_blocked_names_provider_hosts():
+    # The engine composed "allowed" with its blocks and their ports (a block
+    # on :443 keeps a rule on :22): the node does not filter it again.
     raw = {
         "allowed": [
             {"host": "pypi.org", "binaries": ["/usr/bin/python3"]},
-            {"host": "files.example.org", "binaries": ["/usr/bin/curl"]},
+            {
+                "host": "git.example.org",
+                "port": 22,
+                "protocol": "tcp",
+                "access": "full",
+                "binaries": ["/usr/bin/ssh"],
+            },
         ],
         "blocked": ["*.example.org"],
     }
     parsed = policy.parse_policy(json.dumps(raw).encode())
-    assert [r.host for r in parsed.rules()] == ["pypi.org"]
+    assert [(r.host, r.port) for r in parsed.rules()] == [
+        ("pypi.org", 443),
+        ("git.example.org", 22),
+    ]
     assert parsed.blocks("api.example.org") and not parsed.blocks("example.org")
 
 
