@@ -144,7 +144,12 @@ def _error(exc: RPCError) -> ServiceError:
     if exc.code == "BUSY":
         response = exc.response
         task_id = None
-        if response is not None and response.HasField("busy_detail"):
+        # Only the replies of operations that can be BUSY have the field: another one gives no task id.
+        if (
+            response is not None
+            and "busy_detail" in response.DESCRIPTOR.fields_by_name
+            and response.HasField("busy_detail")
+        ):
             detail = response.busy_detail
             if detail.HasField("task_id"):
                 task_id = detail.task_id

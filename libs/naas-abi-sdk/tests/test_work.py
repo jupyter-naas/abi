@@ -16,6 +16,7 @@ from naas_abi_sdk.services.errors import NotFound, PermissionDenied
 from naas_abi_sdk.services.models import BoardWorkflow, Project, Task, TaskDetail
 from naas_abi_sdk.services.work import (
     MAX_FILE_SIZE,
+    WorkBusy,
     WorkConflict,
     WorkInvalid,
     WorkResultUnknown,
@@ -188,6 +189,23 @@ def test_a_version_conflict_carries_the_stored_version():
     with pytest.raises(WorkConflict) as conflict:
         asyncio.run(_work(engine).update_task(7, title="x"))
     assert conflict.value.version is None
+
+
+def test_a_busy_refusal_is_work_busy_with_or_without_its_detail():
+    """BUSY carries the open task's id where the reply has the field; on a reply
+    without it, it is still WorkBusy, with no id (never a protobuf error)."""
+    busy = pb.RunScheduleResponse()
+    busy.error.code, busy.error.message = "BUSY", "open"
+    busy.busy_detail.task_id = 12
+    engine = Engine(run_schedule=[RPCError("BUSY", "open", response=busy)])
+    with pytest.raises(WorkBusy) as refused:
+        asyncio.run(_work(engine).run_schedule(3))
+    assert refused.value.task_id == 12
+
+    engine = Engine(update_task=[_refused("BUSY", "open")])
+    with pytest.raises(WorkBusy) as refused:
+        asyncio.run(_work(engine).update_task(7, title="x"))
+    assert refused.value.task_id is None
 
 
 @pytest.mark.parametrize(
