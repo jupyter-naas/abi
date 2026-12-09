@@ -23,7 +23,7 @@ activity log and the apps opened in a view are "Private content" to "Apps opened
 | `reads_by_post.py` | `READS_BY_POST`: the reads Nexus takes by POST, one list, each entry with its reason and what a view does with it (read by the route matrix test and by the guard) |
 | `active.py` | `viewing()`, `current_view()`, `use_view()`: the view of the request being served, in a `ContextVar` set by the identity middleware, for the code that must behave differently in a view |
 | `views.py` | A view and a workspace as the JSON the web reads |
-| `runtime.py` | `RUNTIME` builds the service (engine IAM, Nexus's database, `SqlAdminAuditLog(prefix="iam.")`, the links, a clock tests set); `running_view`, `is_viewing`, `end_on_sign_out`, `audited_open`; tests `configure` another |
+| `runtime.py` | `RUNTIME` builds the service (engine IAM, Nexus's database, `default_audit_log("iam.")`, the event log, #1866), the links, a clock tests set); `running_view`, `is_viewing`, `end_on_sign_out`, `audited_open`; tests `configure` another |
 | `adapters/secondary/sql.py` | `ViewStore` on `view_as_views` (migration `0069_view_as.sql`), `users`, `auth_sessions`, `workspaces`, `organizations` |
 | `adapters/secondary/links.py` | `ViewLinks` on `apps/links.py`: revokes the links a view made when it ends |
 | `adapters/secondary/engine.py` | `ViewIam` on the engine's IAM, as the viewer; the person's workspaces are `MEMBERSHIPS`' (a role held there, or the organization-wide one an organization's owner or admin holds) |
@@ -248,7 +248,7 @@ links of `apps/links.py`). The link is the person's, within these limits:
 
 ## Audit
 
-Through the IAM admin's log (`SqlAdminAuditLog(prefix="iam.")`, `run_audited`), so the records show in Platform
+Through the IAM admin's log (the event log, `abi:iam/ViewAsSession`, `run_audited`, #1866), so the records show in Platform
 settings › Access › Audit, beside IAM's:
 
 - `iam.view_as_start`: the actor is the viewer, the resource the person (IAM id), the detail the workspace, the
