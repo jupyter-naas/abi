@@ -129,9 +129,17 @@ OntologyCatalog = Callable[[Any, str], Awaitable[OntologyListing | None]]
 # The deployment's datasets as ``(namespace, name)``, as the caller lists them (Settings ›
 # Datasets): the namespaces an offer may close.
 DatasetCatalog = Callable[[], Awaitable[list[tuple[str, str]]]]
-# The vector collections an offer may close, as the caller lists them: those placed in no
-# workspace (a workspace's own are always its own).
+# The vector collections an offer may give or close, as the caller lists them: those placed
+# in no workspace (a workspace's own are always its own).
 VectorCatalog = Callable[[], Awaitable[list[str]]]
+# Whose each dataset namespace is (``datasets/owners.Owner``: ``.kind``, ``.id``; None for
+# nobody's), and the namespaces the deployment shares, in lower case (#1935).
+DatasetOwners = Callable[[list[str]], Awaitable[Mapping[str, Any]]]
+SharedDatasets = Callable[[], frozenset[str]]
+# What the deployment says of each namespace (``datasets/namespaces.py``): ``{namespace:
+# {"label": ..., "description": ...}}``, the namespaces it says nothing of left out.
+DatasetAbout = Callable[[list[str]], Mapping[str, Mapping[str, str | None]]]
+GIVES = "Only who holds it gives it (the platform admin)."
 
 
 def is_container(target: str) -> bool:
@@ -534,6 +542,153 @@ def dataset_rows(
     return rows
 
 
+def _source(owner: Any, key: str, workspace_id: str, shared: frozenset[str], given: bool) -> Any:
+    """Why a workspace may use a namespace: ``own`` (placed in it or declared its),
+    ``person`` (a person's own), ``workspace`` (another workspace's), ``shared``, ``given``;
+    None when it does not."""
+    if owner is not None:
+        if owner.kind == "workspace":
+            return "own" if owner.id == workspace_id else "workspace"
+        return "person"
+    if key in shared:
+        return "shared"
+    return "given" if given else None
+
+
+def given_dataset_rows(
+    tables: Sequence[tuple[str, str]],
+    given: Iterable[str],
+    closed: Iterable[str],
+    closed_above: Iterable[str],
+    *,
+    workspace_id: str,
+    shared: frozenset[str],
+    owners: Mapping[str, Any],
+    editable: bool,
+    givable: Callable[[str], bool],
+    above: str | None,
+) -> list[dict[str, Any]]:
+    """The Datasets rows of a workspace's own page, by namespace (A to Z): every namespace
+    the caller lists (and any given or closed one it lost), its tables, why the workspace
+    uses it (``source``: ``own``, ``shared``, ``given``; ``person`` and ``workspace`` for
+    another's own; None), whether it is given whole (``given``), used (``offered``), closed
+    above, and what the caller may do: give it (``givable``: who holds it, the platform
+    admin), take it back or close it (``editable``: who may change "<W> access"). A
+    workspace's own namespace is always used: no row changes it. ``datasets`` lists each
+    namespace's tables the same way, each given, closed or not."""
+    counts = Counter(namespace for namespace, _name in tables)
+    given_ns, given_ds = _closures(given)
+    here, here_datasets = _closures(closed)
+    ceiling, ceiling_datasets = _closures(closed_above)
+    named = [given_datasets.split_entry(e)[0] for e in [*given, *closed_above, *closed]]
+    known = {ns.lower(): ns for ns in [*named, *counts]}
+    who_above = above or "the organization"
+    rows: list[dict[str, Any]] = []
+    for key in sorted(known):
+        namespace = known[key]
+        whole = key in given_ns
+        some = whole or any(ns == key for ns, _n in given_ds)
+        source = _source(owners.get(namespace), key, workspace_id, shared, some)
+        own = source == "own"
+        is_above = key in ceiling
+        reaches = source in ("shared", "given") or (source in ("person", "workspace") and some)
+        offered = own or (reaches and not is_above and key not in here)
+        row_editable = editable and not own and not is_above
+        reason = None
+        if own:
+            reason = "The workspace's own: always used."
+        elif is_above:
+            reason = f"Not offered by {who_above}: open it there first."
+        elif not editable:
+            reason = "Only who may change this access policy changes it."
+        # A dataset of a namespace closed here is not picked alone: reopen the namespace.
+        dataset_editable = row_editable and key not in here
+        datasets: list[dict[str, Any]] = []
+        for name in sorted({name for ns, name in tables if ns.lower() == key}):
+            pair = (key, name.lower())
+            one_given = whole or pair in given_ds
+            one_above = pair in ceiling_datasets
+            datasets.append(
+                {
+                    "name": name,
+                    "given": one_given,
+                    "offered": own
+                    or (
+                        offered
+                        and not one_above
+                        and pair not in here_datasets
+                        and (one_given or source == "shared")
+                    ),
+                    "closed_above": is_above or one_above,
+                    "editable": dataset_editable and not one_above,
+                    "givable": dataset_editable
+                    and not whole
+                    and not one_above
+                    and givable(f"{namespace}/{name}"),
+                    "reason": f"Not offered by {who_above}: open it there first."
+                    if one_above and not is_above
+                    else None,
+                }
+            )
+        rows.append(
+            {
+                "namespace": namespace,
+                "tables": sum(n for ns, n in counts.items() if ns.lower() == key),
+                "datasets": datasets,
+                "available": any(ns.lower() == key for ns in counts),
+                "source": source,
+                "given": whole,
+                "offered": offered,
+                "closed_above": is_above,
+                "editable": row_editable,
+                "givable": row_editable and not whole and givable(namespace),
+                "reason": reason,
+            }
+        )
+    return rows
+
+
+def given_vector_rows(
+    collections: Sequence[str],
+    given: Iterable[str],
+    closed: Iterable[str],
+    closed_above: Iterable[str],
+    *,
+    editable: bool,
+    givable: Callable[[str], bool],
+    above: str | None,
+) -> list[dict[str, Any]]:
+    """The Vectors rows of a workspace's own page, A to Z: each collection placed in no
+    workspace that the caller lists (and any given or closed one it lost), whether it is
+    given (``given``) and used (``offered``: given, closed neither here nor above), and what
+    the caller may do: give it (``givable``: who holds it, the platform admin), take it back
+    (``editable``)."""
+    gifts, here, ceiling, known = set(given), set(closed), set(closed_above), set(collections)
+    who_above = above or "the organization"
+    rows: list[dict[str, Any]] = []
+    for name in sorted(known | gifts | here | ceiling):
+        is_above = name in ceiling
+        reason = None
+        if is_above:
+            reason = f"Not offered by {who_above}: open it there first."
+        elif not editable:
+            reason = "Only who may change this access policy changes it."
+        row_editable = editable and not is_above
+        rows.append(
+            {
+                "collection": name,
+                "available": name in known,
+                "given": name in gifts,
+                "offered": name in gifts and name not in here and not is_above,
+                "closed_above": is_above,
+                "editable": row_editable,
+                "givable": row_editable and name not in gifts and givable(name),
+                "reason": reason,
+            }
+        )
+    return rows
+
+
 def vector_rows(
     collections: Sequence[str],
     closed: Iterable[str],
@@ -702,6 +857,9 @@ class FeatureAccessService:
         ontology_catalog: OntologyCatalog | None = None,
         dataset_catalog: DatasetCatalog | None = None,
         vector_catalog: VectorCatalog | None = None,
+        dataset_owners: DatasetOwners | None = None,
+        shared_datasets: SharedDatasets | None = None,
+        dataset_about: DatasetAbout | None = None,
     ) -> None:
         self._gateway = gateway
         self._store = store
@@ -712,6 +870,9 @@ class FeatureAccessService:
         self._ontology_catalog = ontology_catalog
         self._dataset_catalog = dataset_catalog
         self._vector_catalog = vector_catalog
+        self._dataset_owners = dataset_owners
+        self._shared_datasets = shared_datasets or (lambda: frozenset())
+        self._dataset_about = dataset_about or (lambda _names: {})
 
     # -- reading --------------------------------------------------------------------
 
@@ -1356,30 +1517,53 @@ class FeatureAccessService:
         record = await self._defaults_of(org_container(org))
         return getattr(record, "access_policy_id", None)
 
+    @staticmethod
+    def _gives(workspace_id: str, edited_id: str | None, access_id: str | None) -> bool:
+        """Whether a Datasets or Vectors page edits a workspace's own "<W> access", whose
+        given section it writes (#1935). An organization's page, the platform's and another
+        policy of the workspace close only: a given statement is a workspace bound's."""
+        return (
+            not is_container(workspace_id)
+            and workspace_id not in (PLATFORM, DEFAULT_ORGANIZATION)
+            and edited_id is not None
+            and edited_id == access_id
+        )
+
+    async def _dataset_tables(self, workspace_id: str) -> tuple[list[tuple[str, str]], str | None]:
+        if self._dataset_catalog is None:
+            return [], "This deployment lists no dataset."
+        try:
+            return list(await self._dataset_catalog()), None
+        except Exception:  # noqa: BLE001 - said on the page, the offer still read
+            _log.warning(f"Datasets of {workspace_id} not listed", exc_info=True)
+            return [], "The datasets could not be listed."
+
     async def read_datasets(
         self, user: Any, workspace_id: str, policy_id: str | None = None
     ) -> dict[str, Any]:
-        """The dataset namespaces of the deployment and whether the workspace (or the
-        organization: ``workspace_id`` its container) uses each: every one unless "<W>
-        access" (or "<O> access" above it) closes it; and whether the caller may change
-        them. ``policy_id``: another policy of the workspace, what it closes for its
-        holders; the namespaces "<W> access" (or the organization) closes are closed above
-        it."""
+        """The dataset namespaces of the deployment and whether the workspace uses each.
+
+        On a workspace's own page ("<W> access"): its own namespaces (always), the shared
+        ones and those its offer gives, less what it or "<O> access" above it closes
+        (``given_dataset_rows``); and what the caller may give (who holds it), take back or
+        close. On an organization's page (``workspace_id`` its container), or another
+        policy of the workspace (``policy_id``), what it closes (``dataset_rows``): a
+        namespace "<W> access" (or the organization) closes is closed above it."""
         container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
         edited_id = await self._edited_id(container, record, policy_id)
         ceiling_id = await self._ceiling_id(container, workspace_id)
         session = self._gateway.bind(user)
-        tables: list[tuple[str, str]] = []
-        error: str | None = None
-        if self._dataset_catalog is None:
-            error = "This deployment lists no dataset."
-        else:
+        tables, error = await self._dataset_tables(workspace_id)
+        gives = self._gives(workspace_id, edited_id, access_id)
+        owners: Mapping[str, Any] = {}
+        if gives and self._dataset_owners is not None:
+            names = sorted({ns for ns, _n in tables})
             try:
-                tables = list(await self._dataset_catalog())
-            except Exception:  # noqa: BLE001 - said on the page, the closures still read
-                _log.warning(f"Datasets of {workspace_id} not listed", exc_info=True)
-                error = "The datasets could not be listed."
+                owners = await self._dataset_owners(names)
+            except Exception:  # noqa: BLE001 - shown without owners, said on the page
+                _log.warning(f"Dataset owners of {workspace_id} not read", exc_info=True)
+                error = error or "Whose each namespace is could not be read."
 
         def snapshot() -> dict[str, Any]:
             access = self._gateway.policy(access_id) if access_id else None
@@ -1405,6 +1589,36 @@ class FeatureAccessService:
                     "iam:UpdatePolicy", policy_resource(edited.id, container)
                 ).allowed
             )
+            above_name = above.name if above is not None else None
+            if gives:
+                grantable = session.grantable(PLATFORM) if editable else []
+                rows = given_dataset_rows(
+                    tables,
+                    offer.datasets,
+                    offer.datasets_closed,
+                    above_closed,
+                    workspace_id=workspace_id,
+                    shared=self._shared_datasets(),
+                    owners=owners,
+                    editable=editable,
+                    givable=lambda entry: holds_statements(
+                        grantable, given_datasets.statements(given=[entry])
+                    ),
+                    above=above_name,
+                )
+            else:
+                rows = dataset_rows(
+                    tables,
+                    offer.datasets_closed,
+                    above_closed,
+                    editable=editable,
+                    above=above_name,
+                )
+            said = self._dataset_about([row["namespace"] for row in rows])
+            for row in rows:
+                about = said.get(row["namespace"]) or {}
+                row["label"] = about.get("label")
+                row["description"] = about.get("description")
             return {
                 "workspace_id": workspace_id,
                 "scope": container,
@@ -1412,13 +1626,8 @@ class FeatureAccessService:
                 "policy": _ref(edited) if edited is not None else None,
                 "ceiling": _ref(above) if above is not None else None,
                 "editable": editable,
-                "rows": dataset_rows(
-                    tables,
-                    offer.datasets_closed,
-                    above_closed,
-                    editable=editable,
-                    above=above.name if above is not None else None,
-                ),
+                "gives": gives,
+                "rows": rows,
                 "error": error,
             }
 
@@ -1431,13 +1640,19 @@ class FeatureAccessService:
         changes: Mapping[str, bool],
         policy_id: str | None = None,
     ) -> dict[str, Any]:
-        """Use (or stop using) dataset namespaces (``{namespace: offered}``), in one write
-        of "<W> access" (or "<O> access") as the caller: closing writes the namespace in
-        ``OfferDatasetsDeny``, reopening takes it out (any spelling). A namespace the
-        organization closes is not reopened here (``ValueError``: 422); IAM's own rules
-        apply to the write. ``policy_id``: another policy of the workspace, within "<W>
-        access" (a namespace it closes is not reopened there either). Answers the datasets
-        after."""
+        """Use (or stop using) dataset namespaces or single datasets (``{entry: offered}``),
+        in one write of "<W> access" (or "<O> access") as the caller.
+
+        On a workspace's own page (#1935): using one the workspace is not given gives it
+        (``GivenDatasets``; IAM's held check: only who holds it, the platform admin) and
+        reopens it where closed; using a shared one reopens it. Stopping takes a given one
+        back (a workspace admin may), and closes a shared one or a dataset of a namespace
+        used whole (``OfferDatasetsDeny``). A workspace's own namespace is always used
+        (``ValueError``: 422). Elsewhere (an organization's page, another policy of the
+        workspace: ``policy_id``) it closes and reopens only. A namespace the organization
+        (or "<W> access", for another policy) closes is not reopened here (``ValueError``:
+        422); IAM's own rules apply to the write: reopening lifts a Deny of the bound, the
+        platform admin's alone. Answers the datasets after."""
         if not changes:
             raise ValueError("Name a dataset namespace to change")
         bad = [ns for ns in changes if not given_datasets.valid_entry(ns)]
@@ -1462,6 +1677,9 @@ class FeatureAccessService:
                     raise ValueError(
                         f"{', '.join(blocked)}: not offered by {above.name}; open it there first."
                     )
+        if self._gives(workspace_id, edited_id, access_id):
+            await self._give_datasets(user, workspace_id, access_id, changes)
+            return await self.read_datasets(user, workspace_id, policy_id)
 
         def change(offer: Offer) -> Offer:
             closed = set(offer.datasets_closed)
@@ -1504,14 +1722,86 @@ class FeatureAccessService:
         _log.info(f"Datasets of {workspace_id}: {dict(changes)}")
         return await self.read_datasets(user, workspace_id, policy_id)
 
+    async def _give_datasets(
+        self, user: Any, workspace_id: str, access_id: str | None, changes: Mapping[str, bool]
+    ) -> None:
+        """``set_datasets`` on a workspace's own "<W> access": give, take back, close."""
+        shared = self._shared_datasets()
+        namespaces = sorted({given_datasets.split_entry(e)[0] for e in changes})
+        owners = await self._dataset_owners(namespaces) if self._dataset_owners else {}
+        own = sorted(
+            entry
+            for entry in changes
+            if (owner := owners.get(given_datasets.split_entry(entry)[0])) is not None
+            and owner.kind == "workspace"
+            and owner.id == workspace_id
+        )
+        if own:
+            raise ValueError(f"{', '.join(own)}: the workspace's own, always used.")
+
+        def lower(entries: Iterable[str]) -> set[str]:
+            return {e.lower() for e in entries}
+
+        def change(offer: Offer) -> Offer:
+            given, closed = set(offer.datasets), set(offer.datasets_closed)
+            for entry, on in changes.items():
+                namespace, name = given_datasets.split_entry(entry)
+                key = namespace.lower()
+                in_given = {e for e in given if given_datasets.split_entry(e)[0].lower() == key}
+                whole = any(given_datasets.split_entry(e)[1] is None for e in in_given)
+                is_shared = key in shared
+                if name is None:
+                    if on:
+                        # Reopened where closed, then given whole unless shared.
+                        closed = {
+                            e for e in closed if given_datasets.split_entry(e)[0].lower() != key
+                        }
+                        if not is_shared and not whole:
+                            given = (given - in_given) | {namespace}
+                    elif in_given:
+                        # Taken back: a narrowing, any admin of the workspace's. Its
+                        # closures stay (lifting a Deny is the platform admin's).
+                        given -= in_given
+                    elif is_shared:
+                        closed = {e for e in closed if e.lower() != key} | {namespace}
+                    continue
+                if any(e.lower() == key for e in closed):
+                    if on:
+                        raise ValueError(
+                            f"{entry}: its namespace {namespace} is not offered; offer it first."
+                        )
+                    continue  # closed already, with its namespace
+                if on:
+                    closed = {e for e in closed if e.lower() != entry.lower()}
+                    if not is_shared and not whole and entry.lower() not in lower(in_given):
+                        given.add(entry)
+                elif entry.lower() in lower(in_given):
+                    given = {e for e in given if e.lower() != entry.lower()}
+                elif whole or is_shared:
+                    closed.add(entry)
+            return replace(offer, datasets=frozenset(given), datasets_closed=frozenset(closed))
+
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.datasets",
+            workspace_id,
+            change,
+            detail=",".join(f"{'+' if on else '-'}{ns}" for ns, on in sorted(changes.items())),
+        )
+        _log.info(f"Datasets of {workspace_id}: {dict(changes)}")
+
     async def read_vectors(
         self, user: Any, workspace_id: str, policy_id: str | None = None
     ) -> dict[str, Any]:
         """The vector collections the caller lists that belong to no workspace, and whether
-        the workspace (or the organization: ``workspace_id`` its container) uses each: every
-        one unless "<W> access" (or "<O> access" above it) closes it; and whether the caller
-        may change them. A workspace's own collections are not rows: no offer closes them.
-        ``policy_id``: another policy of the workspace, what it closes for its holders."""
+        the workspace uses each. On a workspace's own page ("<W> access"): those its offer
+        gives (``GivenVectors``), less what it or "<O> access" above it closes, and what
+        the caller may give (who holds it, the platform admin) or take back
+        (``given_vector_rows``). On an organization's page (``workspace_id`` its container)
+        or another policy of the workspace (``policy_id``), what it closes. A workspace's
+        own collections are not rows: always its own."""
         container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
         edited_id = await self._edited_id(container, record, policy_id)
@@ -1527,6 +1817,8 @@ class FeatureAccessService:
             except Exception:  # noqa: BLE001 - said on the page, the closures still read
                 _log.warning(f"Vector collections of {workspace_id} not listed", exc_info=True)
                 error = "The vector collections could not be listed."
+
+        gives = self._gives(workspace_id, edited_id, access_id)
 
         def snapshot() -> dict[str, Any]:
             access = self._gateway.policy(access_id) if access_id else None
@@ -1550,6 +1842,28 @@ class FeatureAccessService:
                     "iam:UpdatePolicy", policy_resource(edited.id, container)
                 ).allowed
             )
+            above_name = above.name if above is not None else None
+            if gives:
+                grantable = session.grantable(PLATFORM) if editable else []
+                rows = given_vector_rows(
+                    collections,
+                    offer.vectors,
+                    offer.vectors_closed,
+                    above_closed,
+                    editable=editable,
+                    givable=lambda name: holds_statements(
+                        grantable, given_vectors.statements(given=[name])
+                    ),
+                    above=above_name,
+                )
+            else:
+                rows = vector_rows(
+                    collections,
+                    offer.vectors_closed,
+                    above_closed,
+                    editable=editable,
+                    above=above_name,
+                )
             return {
                 "workspace_id": workspace_id,
                 "scope": container,
@@ -1557,13 +1871,8 @@ class FeatureAccessService:
                 "policy": _ref(edited) if edited is not None else None,
                 "ceiling": _ref(above) if above is not None else None,
                 "editable": editable,
-                "rows": vector_rows(
-                    collections,
-                    offer.vectors_closed,
-                    above_closed,
-                    editable=editable,
-                    above=above.name if above is not None else None,
-                ),
+                "gives": gives,
+                "rows": rows,
                 "error": error,
             }
 
@@ -1577,11 +1886,13 @@ class FeatureAccessService:
         policy_id: str | None = None,
     ) -> dict[str, Any]:
         """Use (or stop using) vector collections (``{collection: offered}``), in one write
-        of "<W> access" (or "<O> access") as the caller: closing writes the collection in
-        ``OfferVectorsDeny``, reopening takes it out. A collection the organization closes is
-        not reopened here (``ValueError``: 422); IAM's own rules apply to the write.
-        ``policy_id``: another policy of the workspace, within "<W> access". Answers the
-        collections after."""
+        of "<W> access" (or "<O> access") as the caller. On a workspace's own page (#1935):
+        using one gives it (``GivenVectors``; IAM's held check: only who holds it, the
+        platform admin) and reopens it where closed; stopping takes it back (a workspace
+        admin may). Elsewhere (an organization's page, another policy: ``policy_id``),
+        closing writes the collection in ``OfferVectorsDeny``, reopening takes it out. A
+        collection the organization closes is not reopened here (``ValueError``: 422); IAM's
+        own rules apply to the write. Answers the collections after."""
         if not changes:
             raise ValueError("Name a vector collection to change")
         bad = [name for name in changes if not given_vectors.valid_name(name)]
@@ -1606,14 +1917,22 @@ class FeatureAccessService:
                         f"{', '.join(blocked)}: not offered by {above.name}; open it there first."
                     )
 
+        gives = self._gives(workspace_id, edited_id, access_id)
+
         def change(offer: Offer) -> Offer:
-            closed = set(offer.vectors_closed)
+            given, closed = set(offer.vectors), set(offer.vectors_closed)
             for name, on in changes.items():
                 if on:
                     closed.discard(name)
-                else:
+                    if gives:
+                        given.add(name)
+                elif not gives:
                     closed.add(name)
-            return replace(offer, vectors_closed=frozenset(closed))
+                elif name in given:
+                    # Taken back: a narrowing. Its closure stays (lifting a Deny is the
+                    # platform admin's).
+                    given.discard(name)
+            return replace(offer, vectors=frozenset(given), vectors_closed=frozenset(closed))
 
         await self._set_offer(
             user,

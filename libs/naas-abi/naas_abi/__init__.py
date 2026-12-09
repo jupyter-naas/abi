@@ -569,6 +569,12 @@ class NexusConfig(BaseModel):
     # Files: the limits of a folder archive (``files.archive``: max_files,
     # max_bytes, max_concurrent, max_per_user).
     files: FilesConfig = Field(default_factory=FilesConfig)
+    # Datasets (#1935): the namespaces every workspace reads, what the deployment declares
+    # of its modules' namespaces (whose, label, description), and the tables modules record
+    # theirs in. Checked by Nexus's ``Settings`` (``services/datasets/namespaces.py``).
+    shared_dataset_namespaces: list[str] = Field(default_factory=list)
+    dataset_namespaces: list[str | dict[str, Any]] = Field(default_factory=list)
+    dataset_namespace_registries: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # Settings the Nexus ``Settings`` also reads from the environment. Passing
@@ -582,6 +588,10 @@ class NexusConfig(BaseModel):
 # has no ``files:``.
 _ENV_OVERRIDABLE_NEXUS_FIELDS = (
     "files",
+    # The datasets' declarations: ``SHARED_DATASET_NAMESPACES`` and the others (JSON).
+    "shared_dataset_namespaces",
+    "dataset_namespaces",
+    "dataset_namespace_registries",
     "secret_key",
     "secrets_encryption_key",
     "environment",

@@ -634,13 +634,27 @@ async def test_the_offer_has_no_ontologies_where_the_deployment_lists_none(nexus
 
 # -- the dataset namespaces a workspace (or an organization) does not use --------------
 
-DATASET_TABLES = [("timesheets", "hours"), ("timesheets", "days"), ("hr", "pay")]
+# ``timesheets`` and ``hr`` the deployment shares; ``sales`` no one's (given, or not used);
+# ``lab`` Alpha's own (placed in it).
+DATASET_TABLES = [
+    ("timesheets", "hours"),
+    ("timesheets", "days"),
+    ("hr", "pay"),
+    ("sales", "orders"),
+    ("lab", "runs"),
+]
+SHARED_DATASETS = frozenset({"timesheets", "hr"})
 
 
 @pytest.fixture
 def datasets(nexus_db, audit) -> FeatureAccessService:
+    from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import Owner
+
     async def dataset_catalog() -> list[tuple[str, str]]:
         return list(DATASET_TABLES)
+
+    async def dataset_owners(namespaces: list[str]) -> dict[str, Owner | None]:
+        return {ns: Owner("workspace", "alpha") if ns == "lab" else None for ns in namespaces}
 
     return FeatureAccessService(
         EngineIamGateway(),
@@ -650,6 +664,13 @@ def datasets(nexus_db, audit) -> FeatureAccessService:
         defaults_of=CONTAINER_DEFAULTS.record_of,
         features=lambda: FEATURES,
         dataset_catalog=dataset_catalog,
+        dataset_owners=dataset_owners,
+        shared_datasets=lambda: SHARED_DATASETS,
+        dataset_about=lambda names: {
+            ns: {"label": "Hours", "description": "Time sheets, by week."}
+            for ns in names
+            if ns == "timesheets"
+        },
     )
 
 
@@ -663,9 +684,9 @@ class TestDatasets:
         self, nexus, acme, datasets, audit
     ):
         state = await datasets.read_datasets("olivia", "alpha")
-        assert state["editable"] and state["error"] is None
+        assert state["editable"] and state["error"] is None and state["gives"]
         assert state["access_policy"]["id"] == acme.access_policy_id
-        assert [row["namespace"] for row in state["rows"]] == ["hr", "timesheets"]
+        assert [row["namespace"] for row in state["rows"]] == ["hr", "lab", "sales", "timesheets"]
         rows = _dataset_rows(state)
         assert (rows["timesheets"]["tables"], rows["hr"]["tables"]) == (2, 1)
         # Each namespace lists its datasets, A to Z, each offered or not (Settings › Datasets
@@ -673,7 +694,21 @@ class TestDatasets:
         assert [d["name"] for d in rows["timesheets"]["datasets"]] == ["days", "hours"]
         assert all(d["offered"] and d["editable"] for d in rows["timesheets"]["datasets"])
         assert [d["name"] for d in rows["hr"]["datasets"]] == ["pay"]
-        assert all(row["offered"] and row["editable"] for row in rows.values())
+        shared = [rows["hr"], rows["timesheets"]]
+        assert all(r["source"] == "shared" and r["offered"] and r["editable"] for r in shared)
+        # Its own namespace is always used; one no one shares or gives it is not.
+        assert (rows["lab"]["source"], rows["lab"]["offered"], rows["lab"]["editable"]) == (
+            "own",
+            True,
+            False,
+        )
+        assert (rows["sales"]["source"], rows["sales"]["offered"]) == (None, False)
+        # What the deployment says of a namespace comes with its row.
+        assert (rows["timesheets"]["label"], rows["timesheets"]["description"]) == (
+            "Hours",
+            "Time sheets, by week.",
+        )
+        assert (rows["hr"]["label"], rows["hr"]["description"]) == (None, None)
 
         state = await datasets.set_datasets("olivia", "alpha", {"hr": False})
         assert not _dataset_rows(state)["hr"]["offered"]
@@ -727,12 +762,45 @@ class TestDatasets:
             await datasets.set_datasets("olivia", "alpha", {"timesheets": True})
 
     @pytest.mark.asyncio
-    async def test_a_closed_namespace_gone_from_the_deployment_is_still_listed(
+    async def test_a_given_namespace_gone_from_the_deployment_is_still_listed(
         self, nexus, acme, datasets
     ):
-        await datasets.set_datasets("olivia", "alpha", {"archive": False})
+        await datasets.set_datasets("root", "alpha", {"archive": True})
         row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["archive"]
-        assert (row["tables"], row["available"], row["offered"]) == (0, False, False)
+        assert (row["tables"], row["available"], row["given"]) == (0, False, True)
+
+    @pytest.mark.asyncio
+    async def test_only_who_holds_a_namespace_gives_it_and_an_admin_takes_it_back(
+        self, nexus, acme, datasets, audit
+    ):
+        """#1935: a namespace no one shares is used where an offer gives it. Giving is
+        IAM's held check (the platform admin); taking back is a narrowing, the workspace
+        admin's."""
+        row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["sales"]
+        assert row["editable"] and not row["givable"]
+        with pytest.raises(PermissionDeniedError):
+            await datasets.set_datasets("olivia", "alpha", {"sales": True})
+        assert offer_of(_access(nexus, acme).document).datasets == frozenset()
+
+        assert _dataset_rows(await datasets.read_datasets("root", "alpha"))["sales"]["givable"]
+        state = await datasets.set_datasets("root", "alpha", {"sales": True})
+        row = _dataset_rows(state)["sales"]
+        assert (row["source"], row["given"], row["offered"]) == ("given", True, True)
+        assert offer_of(_access(nexus, acme).document).datasets == {"sales"}
+        # The shared ones stay shared: reopened where closed, never given.
+        assert offer_of(_access(nexus, acme).document).datasets_closed == frozenset()
+
+        state = await datasets.set_datasets("olivia", "alpha", {"sales": False})
+        assert not _dataset_rows(state)["sales"]["offered"]
+        assert offer_of(_access(nexus, acme).document).datasets == frozenset()
+        # One dataset of a namespace no one shares is given alone too.
+        await datasets.set_datasets("root", "alpha", {"sales/orders": True})
+        row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["sales"]
+        assert row["offered"] and not row["given"]
+        assert [d["given"] for d in row["datasets"]] == [True]
+        # Its own namespace is no row to change.
+        with pytest.raises(ValueError, match="own"):
+            await datasets.set_datasets("olivia", "alpha", {"lab": False})
 
     @pytest.mark.asyncio
     async def test_a_namespace_is_offered_whole_or_dataset_by_dataset(self, nexus, acme, datasets):
@@ -822,26 +890,36 @@ def _vector_rows(state: dict) -> dict[str, dict]:
 
 class TestVectors:
     @pytest.mark.asyncio
-    async def test_every_collection_is_offered_until_the_workspace_closes_it(
+    async def test_a_collection_is_used_where_given_and_only_who_holds_it_gives_it(
         self, nexus, acme, vectors, audit
     ):
         state = await vectors.read_vectors("olivia", "alpha")
-        assert state["editable"] and state["error"] is None
+        assert state["editable"] and state["error"] is None and state["gives"]
         assert [row["collection"] for row in state["rows"]] == ["archive", "docs"]
-        assert all(r["offered"] and r["editable"] and r["available"] for r in state["rows"])
-
-        state = await vectors.set_vectors("olivia", "alpha", {"docs": False})
-        assert not _vector_rows(state)["docs"]["offered"]
-        assert offer_of(_access(nexus, acme).document).vectors_closed == {"docs"}
-        # One policy, sections apart: the features are kept.
-        assert offer_of(_access(nexus, acme).document).features == {"chat", "files"}
-        assert audit.phases("workspace-offer.vectors") == ["requested", "succeeded"]
-
-        # Reopening lifts a Deny of the workspace's bound: the platform admin's alone (IAM).
+        assert all(
+            not r["offered"] and r["editable"] and r["available"] and not r["givable"]
+            for r in state["rows"]
+        )
+        # Giving is IAM's held check: the platform admin's, not the workspace admin's.
         with pytest.raises(PermissionDeniedError):
             await vectors.set_vectors("olivia", "alpha", {"docs": True})
+        assert _vector_rows(await vectors.read_vectors("root", "alpha"))["docs"]["givable"]
         state = await vectors.set_vectors("root", "alpha", {"docs": True})
-        assert _vector_rows(state)["docs"]["offered"]
+        assert _vector_rows(state)["docs"]["offered"] and _vector_rows(state)["docs"]["given"]
+        assert offer_of(_access(nexus, acme).document).vectors == {"docs"}
+        # One policy, sections apart: the features are kept.
+        assert offer_of(_access(nexus, acme).document).features == {"chat", "files"}
+        assert audit.phases("workspace-offer.vectors") == [
+            "requested",
+            "failed",
+            "requested",
+            "succeeded",
+        ]
+
+        # Taking it back is a narrowing: the workspace admin's.
+        state = await vectors.set_vectors("olivia", "alpha", {"docs": False})
+        assert not _vector_rows(state)["docs"]["offered"]
+        assert offer_of(_access(nexus, acme).document).vectors == frozenset()
         assert offer_of(_access(nexus, acme).document).vectors_closed == frozenset()
 
     @pytest.mark.asyncio
@@ -857,12 +935,12 @@ class TestVectors:
             await vectors.set_vectors("olivia", "alpha", {"docs": True})
 
     @pytest.mark.asyncio
-    async def test_a_closed_collection_gone_from_the_deployment_is_still_listed(
+    async def test_a_given_collection_gone_from_the_deployment_is_still_listed(
         self, nexus, acme, vectors
     ):
-        await vectors.set_vectors("olivia", "alpha", {"old_index": False})
+        await vectors.set_vectors("root", "alpha", {"old_index": True})
         row = _vector_rows(await vectors.read_vectors("olivia", "alpha"))["old_index"]
-        assert (row["available"], row["offered"]) == (False, False)
+        assert (row["available"], row["given"], row["offered"]) == (False, True, True)
 
     @pytest.mark.asyncio
     async def test_a_collection_must_be_named_and_plain(self, nexus, acme, vectors):

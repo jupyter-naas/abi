@@ -37,8 +37,10 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | `workspace_models.py` | The chat models a workspace uses (its offer's `OfferModels`, `*` every one, and `OfferDefaultModel`; ADR `20261126_models_in_the_offer`): `WorkspaceModels` (`model_for` switches to the default, `require` refuses), `models_in_workspace`/`models_in_container` (the offer cache), `for_turn`/`set_for_turn`/`models_for_turn` (the turn's), `turn_llm_model` (by provider: switch, the engine's, or refuse), `install_substitute` (the engine's model registry asks it for a remote module's turn) |
 | `models_offer.py` | Startup, once: every model (`*`) into each recorded access policy that names none (`iam_migrations` `models_offer_v1`) |
 | `graphs_offer.py` | Startup, once: each workspace's graph assignment into its offer, the `workspace.<ws>.graphs.read|write` policies and their per-person attachments deleted (`iam_migrations` `graphs_offer_v1`); `configured_graphs` for a seeded workspace made later |
-| `given_vectors.py` | The vector collections a workspace's offer closes: `OfferVectorsDeny` (`statements`, `closed_of`, `valid_name`), field `vectors_closed`, applied by Nexus (`services/vectors/access.py`; ADR `20261202_vector_collections_in_workspaces`) |
-| `given_maps.py` | The Maps items a workspace's offer gives it without owning them, and the deployment items it closes: `GivenMaps`, `GivenBasemaps`, `OfferMapsDeny`, `OfferBasemapsDeny` (`statements`, `fields_of` from a `MapsAssignment`, `assignment_of` back, `with_item`, `summary`) |
+| `given_vectors.py` | The vector collections a workspace's offer gives and closes: `GivenVectors` (Nexus's names) with its kernel half `GivenVectorData`, `OfferVectorsDeny` (`statements`, `given_of`, `closed_of`, `valid_name`), fields `vectors` and `vectors_closed`, applied by Nexus (`services/vectors/access.py`; ADR `20261202_vector_collections_in_workspaces`, #1935) |
+| `given_datasets.py` | The dataset namespaces (or single datasets) a workspace's offer gives and closes: `GivenDatasets` with its kernel half `GivenDatasetData`, `OfferDatasetsDeny` (`statements`, `given_of`, `closed_of`, `valid_entry`), fields `datasets` and `datasets_closed`, applied by Nexus (`services/datasets/access.py`; ADR `20261125_offer_gives_outside_resources`, "Datasets", #1935) |
+| `given_data_offer.py` | Startup, once: what every member of each workspace listed at the kernel of the datasets and collections becomes given (`iam_migrations` `given_data_v1`), then the closures that then say nothing go (`given_data_v1_tidy`); maps are not moved |
+| `given_maps.py` | The Maps items a workspace's offer gives it without owning them, and the deployment items it closes: `GivenMaps`, `GivenBasemaps`, `OfferMapsDeny`, `OfferBasemapsDeny` (`statements`, `fields_of` from a `MapsAssignment`, `assignment_of` back, `with_item`, `with_mode` and `mode_of`: every deployment item or those named, `summary`) |
 | `maps_offer.py` | Startup, once: what each workspace may use per `maps_grants` into its offer (`iam_migrations` `maps_offer_v1`); `maps_grants` kept for a workspace whose access policy is no allow-list yet |
 | `container_defaults.py` | Each organization's and workspace's access policy and groups ("Access policies and default groups"): "<O> access", "<O> admins", "<O> people"; "<W> access" (W's bound), "<W> workspace", "<W> admins"; made with it (`ContainerDefaults.org_created`, `workspace_created`, in the creating request's transaction through the adapters' `container_defaults()`), forgotten with it (`dropped`); `grouped` / `grouped_record` (whether its people are groups, #1585); a container recorded before #1585 keeps its "<X> members" and admins in step with the roles (`sync_scope`); recorded in the table `container_defaults`; `migrate` gives those that predate them theirs, at every start, once recorded as `container_defaults_v1` |
 | `access_model.py` | Startup, once, after `container_defaults_v1`: per-person attachments become groups, with the report of every access change, compared after the start ("The access move"; `migrate_access`, `complete_report`, `iam_migrations` `access_model_v1`; `abi iam migrate-access --dry-run`, `migrate_from_cli`) |
@@ -763,16 +765,20 @@ chain from an old-grammar world (`testing.LegacyNexusIam`) through their move an
   query, describe and preview agree on a namespace: `GET /datasets/` keeps what `ListDatasets` allows on
   `dataset/<ns>/<name>` and on `dataset/<ns>` (two batched `filter` calls, whatever the number of datasets);
   `QueryDataset` is checked on `dataset/<ns>` and on every dataset, and its namespace, that the SQL reads
-  (`<other_ns>.<name>` included: `services/datasets/access.py`); describe and preview are guarded on
-  `dataset/<ns>/<name>` and also require their action on `dataset/<ns>`. A Deny on `dataset/<ns>` therefore hides
+  (`<other_ns>.<name>` included: `services/datasets/access.py`); the guards of describe and preview decide the
+  workspace (`dataset/-`) and the route requires the action on `dataset/<ns>/<name>` and on `dataset/<ns>`, after
+  `access` keeps the workspace to what it uses (its own, shared, given; not closed). A Deny on `dataset/<ns>` therefore hides
   the namespace from all four. The Datasets agent's tools and the Sheets agent's dataset import make the same checks
   in the turn's workspace, and every query runs in the caller's call context, so the kernel decides it too.
 - **Kernel resources need placements.** Nexus places what it creates and registers `placement_source`s for
   what exists, applied at every boot and when a workspace is created (`on_workspace_created`). Two
   platform-level exceptions are deployment grants (`iam.set_platform_grants`, stored in the platform policies so any process's regeneration keeps them): the shared repository that
   slides, documents, sheets and code use (viewers read, members write) and the kernel dataset namespaces the
-  deployment shares (`shared_dataset_namespaces`, read for every role; none by default, names only, so the
-  engine's own namespaces such as the event archive are never reached by a workspace role). Nexus's own `dataset` type is `PLATFORM_ACCESS` of its catalog, not a grant. The shared repository separates workspaces by Nexus's branch naming only; a per-workspace
+  deployment shares (`shared_dataset_namespaces`, read for every role, the kernel's names and Nexus's; none by
+  default, names only, so the engine's own namespaces such as the event archive are never reached by a workspace
+  role). Nexus's own `dataset/-` and `vector_collection/-` (a workspace's own) are `PLATFORM_ACCESS` of its
+  catalog; no namespace or collection is open by default (#1935): a workspace's offer gives the others
+  (`GivenDatasets`, `GivenVectors`, each with its kernel half). The shared repository separates workspaces by Nexus's branch naming only; a per-workspace
   repository is the way to make IAM enforce it.
 - **Roles are for users, and only users Nexus knows become IAM users.** An id from a request path never
   creates an IAM principal; a `usr_` id must name a user record, never a service account or a group. A

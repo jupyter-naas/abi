@@ -82,3 +82,27 @@ one. So a workspace has collections of its own besides those it is offered.
 
 `vectors` is no longer a Viewer's by default: the Member level uses it, the Viewer level does not
 (`levels.VIEWER_FEATURES` is apps only). Decision 1 reads "used by the Member level".
+
+## Amendment (2026-12-09, #1935): given, not open by default
+
+Decision 3 showed every collection placed in no workspace unless an offer closed it (a viewer grant on
+`vector_collection/*` at Nexus's level), and decision 4 let an offer only close. Now:
+
+- **What workspace W shows**: a collection placed in W, always (decided in W on `vector_collection/-`: the
+  workspace's own, its feature, the caller's membership and level); one placed in another workspace, never; any
+  other (the platform's, an organization's) **where W's offer gives it** and neither W nor its organization closes
+  it. A collection made after the deploy is shown nowhere until it is given or created in a workspace.
+- **Catalog version 25.** The default `vector_collection/*` viewer grant goes; `PLATFORM_ACCESS` keeps
+  `vector_collection/-`. The routes' guards of describe, vectors and search decide the workspace on `-`; the route
+  then decides the collection (`access.require_shown`).
+- **Section `GivenVectors`** (`iam/given_vectors.py`, `Offer.vectors`): an Allow of the four read actions on
+  `abi:nexus:vector_collection/<name>`, and its kernel half `GivenVectorData`, the vector store's reads on
+  `abi:vector_store:collection/<name>` and `abi:vector_store:vector/<name>/*`: given to W's people while they belong
+  to W, within their level. Only who holds a collection gives it (the platform admin); a workspace admin takes it
+  back. Settings › Vectors on a workspace's own page gives and takes back (`"gives": true`); an organization's page
+  still closes only.
+- **Migration** (`given_data_v1`, with the datasets'): each workspace is given the collections placed in no
+  workspace that every member listed at the kernel, less those closed in W or above; then W's closures that say
+  nothing (of a collection not given) go. As the Consequences above say, a platform collection reached workspace
+  roles only where the kernel let it, so for most deployments nothing is given and nothing changes.
+

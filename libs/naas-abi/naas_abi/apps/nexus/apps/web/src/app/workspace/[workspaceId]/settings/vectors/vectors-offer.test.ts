@@ -182,4 +182,31 @@ describe('the vectors offer model', () => {
     expect(rowNote(row({ collection: 'gone', available: false }))).toBe('No longer in the vector store: closed here only.');
     expect(vectorOfferExportRow(BEFORE.rows[2])).toEqual(['payroll', 'No', 'Yes']);
   });
+
+  it('on a workspace\'s own page, gives what the caller holds and takes back what is given', () => {
+    const rows = [
+      row({ collection: 'docs', given: true }),
+      row({ collection: 'kb', offered: false, givable: true }),
+      row({ collection: 'lab', offered: false, givable: false }),
+    ];
+    expect(bulkChanges(rows, ['docs', 'kb', 'lab'], true)).toEqual({ kb: true });
+    expect(bulkChanges(rows, ['docs', 'kb', 'lab'], false)).toEqual({ docs: false });
+    expect(rowNote(rows[2])).toBe('Only who holds it gives it (the platform admin).');
+  });
+});
+
+describe('the vectors offer page that gives', () => {
+  it('takes a given collection back, and keeps one the caller cannot give read-only', async () => {
+    const given = state(
+      [row({ collection: 'docs', given: true }), row({ collection: 'lab', offered: false, givable: false })],
+      { gives: true }
+    );
+    const api = { read: vi.fn().mockResolvedValue(given), save: vi.fn().mockResolvedValue(given) };
+    const m = await render(api);
+    expect(box(m, 'lab')?.disabled).toBe(true);
+    await m.click(box(m, 'docs'));
+    await m.flush();
+    expect(api.save).toHaveBeenCalledWith('ws1', { docs: false }, null);
+    expect(notice(m)).toBe('docs: taken back.');
+  });
 });

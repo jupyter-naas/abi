@@ -108,9 +108,10 @@ def test_a_stranger_and_a_hidden_collection_are_refused(agent_world) -> None:
             "member", "search_vector_collection", collection=name, query="north"
         )
         assert hidden["status"] == 403
+    # A collection the workspace is not given is not offered there, existing or not.
     assert (
         _run("member", "describe_vector_collection", collection="nowhere")["status"]
-        == 404
+        == 403
     )
 
 

@@ -4,9 +4,12 @@ A collection is a platform-wide resource of the kernel (``vector_store:collectio
 placed in a workspace when Nexus made it there (a conversation's file index, a
 collection created from the workspace). So the Nexus type is platform-level
 (``abi:nexus:vector_collection/<name>``), as datasets are: the workspace a request
-names carries the ``vectors`` feature and the caller's membership; the roles'
-platform companions reach the collections (``PLATFORM_ACCESS``), and the kernel then
-decides each call as the caller (``VectorStoreService``).
+names carries the ``vectors`` feature and the caller's membership. No role reaches a
+collection by itself (#1935): a workspace's people read the collections its offer gives
+(``GivenVectors``, ``iam/given_vectors.py``), and Nexus decides the workspace's own
+(placed in it) on ``vector_collection/-``, "the workspace's own", which every role's
+platform companions reach (``PLATFORM_ACCESS``). The kernel then decides each call as the
+caller (``VectorStoreService``).
 
 Changing collections from a workspace (create one, delete its vectors, set the
 embedding model of one placed in it) is
@@ -52,9 +55,10 @@ ACTIONS = (
     action("DeleteVectorCollection", "admin", "vector_collection", feature="vectors"),
 )
 
-# What every workspace viewer and member may ask of the platform's collections; the
-# kernel answers with those placed in their workspaces and those the deployment
-# shares, no other.
+# What a workspace's viewers and members do with its own collections (``vector_collection/-``,
+# "the workspace's own", decided in the workspace a request names) and with those its offer
+# gives; the kernel then answers as the caller.
+OWN = "-"
 VIEWER_ACTIONS = (
     "ListVectorCollections",
     "GetVectorCollection",
@@ -62,4 +66,4 @@ VIEWER_ACTIONS = (
     "SearchVectorCollection",
 )
 
-PLATFORM_ACCESS = (PlatformAccess(("vector_collection/*",), viewer=VIEWER_ACTIONS),)
+PLATFORM_ACCESS = (PlatformAccess((f"vector_collection/{OWN}",), viewer=VIEWER_ACTIONS),)

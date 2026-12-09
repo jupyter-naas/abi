@@ -20,7 +20,7 @@ import { Loading } from '@/components/ui/spinner';
 import { useNow } from '@/app/settings/system/data/data-ui';
 import { NamespaceCard, TableCard } from './dataset-cards';
 import { NamespacesDatabase } from './namespaces-database';
-import { datasetsTotals, filterDatasets, filterParts, groupByNamespace, plural } from './datasets-model';
+import { datasetsTotals, filterDatasets, filterParts, groupByNamespace, namespaceAbout, plural } from './datasets-model';
 import type { DatasetInfo, DatasetsFilters, DatasetsScope } from './datasets-types';
 import './datasets.css';
 
@@ -101,6 +101,8 @@ export function DatasetsDashboard({
   const parts = filterParts(namespace ? { namespaces: [], query: filters.query } : filters);
   const filtered = parts.length > 0;
   const inNamespace = namespace ? tables.filter((t) => t.namespace === namespace) : tables;
+  // What the deployment says of the namespace opened: its label and description.
+  const about = namespace ? namespaceAbout(inNamespace) : { label: null, description: null };
 
   let body: ReactNode;
   if (loading && tables.length === 0) body = <Loading label="Loading tables…" />;
@@ -184,8 +186,10 @@ export function DatasetsDashboard({
     <div className="datasets-dashboard" data-scope={scope}>
       <PageHeader
         leading={namespace && onBack ? <SettingsBackButton label="Datasets" onClick={onBack} /> : undefined}
-        title={title ?? namespace ?? 'Datasets'}
-        description={description ?? (namespace ? `The tables of ${namespace}` : DESCRIPTION[scope])}
+        title={title ?? (namespace ? (about.label ?? namespace) : 'Datasets')}
+        description={
+          description ?? (namespace ? (about.description ?? `The tables of ${namespace}`) : DESCRIPTION[scope])
+        }
         // What the gallery below holds, after the sidebar's filters.
         badge={
           loading && tables.length === 0

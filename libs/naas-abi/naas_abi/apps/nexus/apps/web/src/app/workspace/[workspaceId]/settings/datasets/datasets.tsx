@@ -32,8 +32,11 @@ import {
   bulkDatasetChanges,
   datasetKey,
   datasetSortValue,
+  datasetSwitchable,
   namespaceSummary,
   rowNote,
+  rowSwitchable,
+  sourceLabel,
   type DatasetRow,
   type DatasetsState,
 } from './datasets-model';
@@ -52,8 +55,11 @@ const BULK_ACTIONS = onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
 /**
  * Settings › Datasets: the datasets a workspace uses (or, on an organization, that its workspaces
  * may use), by namespace, laid out as Settings › Users; a namespace unfolds its datasets, as a
- * module its items in Access › Modules. Unchecking closes a namespace in "<W> access"
- * ("<O> access"); a namespace closed above stays read-only. A table of switches: each change is
+ * module its items in Access › Modules. On a workspace's own page, each row says why it is used
+ * (its own, shared, given): checking gives a namespace (the platform admin's: who holds it),
+ * unchecking takes a given one back or closes a shared one; its own is always used. Elsewhere
+ * unchecking closes a namespace in "<W> access" ("<O> access"); a namespace closed above stays
+ * read-only. A namespace's label and description are the deployment's (`dataset_namespaces`). A table of switches: each change is
  * saved at once, and said; the namespaces selected change together, asked first.
  */
 export function DatasetsOffer({
@@ -141,8 +147,13 @@ export function DatasetsOffer({
     }
   };
 
+  // A workspace's own page gives and takes back; elsewhere, offering reopens and closes.
+  const gives = !!state?.gives;
   const toggle = (row: DatasetRow, on: boolean) =>
-    void save({ [row.namespace]: on }, `${row.namespace}: ${on ? 'offered whole' : 'not offered'}.`);
+    void save(
+      { [row.namespace]: on },
+      `${row.namespace}: ${on ? (gives && row.source !== 'shared' ? 'given whole' : 'offered whole') : gives && row.given ? 'taken back' : 'not offered'}.`
+    );
   /** One dataset of an offered namespace, closed or reopened alone (as a module's item). */
   const toggleDataset = (row: DatasetRow, name: string, on: boolean) =>
     void save({ [datasetKey(row.namespace, name)]: on }, `${row.namespace}.${name}: ${on ? 'offered' : 'not offered'}.`);
@@ -155,9 +166,11 @@ export function DatasetsOffer({
   };
   /** The selected namespaces a batch change does not fit: those that cannot change here. */
   const skipped = () =>
-    rows.filter((row) => selection.selected.has(row.namespace) && !row.editable).length +
+    rows.filter((row) => selection.selected.has(row.namespace) && !rowSwitchable(row)).length +
     rows.flatMap((row) =>
-      (row.datasets ?? []).filter((dataset) => selection.selected.has(datasetKey(row.namespace, dataset.name)) && !dataset.editable)
+      (row.datasets ?? []).filter(
+        (dataset) => selection.selected.has(datasetKey(row.namespace, dataset.name)) && !datasetSwitchable(row, dataset)
+      )
     ).length;
 
   const exportShown = (format: UsersExportFormat) => {
@@ -255,10 +268,10 @@ export function DatasetsOffer({
                     selection={selection}
                     // The namespaces shown, and the datasets of those unfolded, that may change.
                     keys={shown.flatMap((row) => [
-                      ...(row.editable ? [row.namespace] : []),
+                      ...(rowSwitchable(row) ? [row.namespace] : []),
                       ...(isUnfolded(row)
                         ? (row.datasets ?? [])
-                            .filter((dataset) => dataset.editable)
+                            .filter((dataset) => datasetSwitchable(row, dataset))
                             .map((dataset) => datasetKey(row.namespace, dataset.name))
                         : []),
                     ])}
@@ -282,7 +295,7 @@ export function DatasetsOffer({
                         selection={selection}
                         rowKey={row.namespace}
                         label={row.namespace}
-                        disabled={saving || !row.editable}
+                        disabled={saving || !rowSwitchable(row)}
                       />
                       <td>
                         {names.length > 0 ? (
@@ -300,13 +313,21 @@ export function DatasetsOffer({
                         ) : (
                           <span className="font-medium text-foreground">{row.namespace}</span>
                         )}
+                        {row.label || row.description ? (
+                          <p className="workspace-features-note" data-namespace-about={row.namespace}>
+                            {[row.label, row.description].filter(Boolean).join(' · ')}
+                          </p>
+                        ) : null}
                       </td>
                       <td className="tabular-nums text-muted-foreground">{row.tables}</td>
+                      <td className="text-xs text-muted-foreground" data-namespace-source={row.namespace}>
+                        {sourceLabel(row)}
+                      </td>
                       <td>
                         <span className="inline-flex items-center gap-2">
                           <Checkbox
                             checked={on}
-                            disabled={!row.editable || saving}
+                            disabled={!rowSwitchable(row) || saving}
                             aria-label={`Offer all of ${row.namespace}`}
                             data-offered={row.namespace}
                             onCheckedChange={(checked) => toggle(row, checked)}
@@ -326,14 +347,15 @@ export function DatasetsOffer({
                             selection={selection}
                             rowKey={datasetKey(row.namespace, dataset.name)}
                             label={`${row.namespace}.${dataset.name}`}
-                            disabled={saving || !dataset.editable}
+                            disabled={saving || !datasetSwitchable(row, dataset)}
                           />
                           <td className="access-offer-indent-1 text-sm text-foreground">{dataset.name}</td>
+                          <td />
                           <td />
                           <td>
                             <Checkbox
                               checked={dataset.offered}
-                              disabled={!dataset.editable || saving}
+                              disabled={!datasetSwitchable(row, dataset) || saving}
                               aria-label={`Offer ${row.namespace}.${dataset.name}`}
                               data-offered-dataset={datasetKey(row.namespace, dataset.name)}
                               onCheckedChange={(checked) => toggleDataset(row, dataset.name, checked)}

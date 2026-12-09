@@ -88,6 +88,7 @@ describe('DatasetsOffer', () => {
       '',
       'Namespace',
       'Datasets',
+      'Source',
       'Offered',
     ]);
     expect([...m.host.querySelectorAll('tr[data-namespace]')].map((tr) => tr.getAttribute('data-namespace'))).toEqual([
@@ -212,7 +213,7 @@ describe('the datasets offer API', () => {
 describe('the datasets model', () => {
   it('sends only what changed, and exports as the table shows', () => {
     expect(changesFrom(BEFORE.rows, { finance: true, hr: true })).toEqual({ hr: true });
-    expect(datasetExportRow(BEFORE.rows[2])).toEqual(['payroll', '2', 'No', 'Yes']);
+    expect(datasetExportRow(BEFORE.rows[2])).toEqual(['payroll', '2', '', 'No', 'Yes']);
   });
 
   it('a batch change names the editable rows it changes', () => {
@@ -291,5 +292,47 @@ describe('namespaceSummary', () => {
     expect(namespaceSummary(row({ namespace: 'n', datasets }))).toBe('2 of 3 datasets');
     expect(namespaceSummary(row({ namespace: 'n', datasets: [entry('a')] }))).toBe('Whole namespace');
     expect(namespaceSummary(row({ namespace: 'n', offered: false, datasets }))).toBe('Not offered');
+  });
+
+  it('says why a workspace uses each namespace, what the deployment says of it, and who gives it', async () => {
+    const given = state(
+      [
+        row({ namespace: 'crm', source: 'given', given: true, label: 'CRM', description: 'Accounts, nightly.' }),
+        row({ namespace: 'lab', source: 'own', editable: false, reason: "The workspace's own: always used." }),
+        row({ namespace: 'market', source: null, offered: false, givable: false }),
+        row({ namespace: 'ref', source: 'shared' }),
+      ],
+      { gives: true }
+    );
+    const api = { read: vi.fn().mockResolvedValue(given), save: vi.fn().mockResolvedValue(given) };
+    const m = await render(api);
+    const source = (ns: string) => m.host.querySelector(`[data-namespace-source="${ns}"]`)?.textContent;
+    expect([source('crm'), source('lab'), source('market'), source('ref')]).toEqual([
+      'Given',
+      'Its own',
+      'Not given',
+      'Shared',
+    ]);
+    expect(m.host.querySelector('[data-namespace-about="crm"]')?.textContent).toBe('CRM · Accounts, nightly.');
+    expect(m.host.querySelector('[data-namespace-about="ref"]')).toBeNull();
+    // Its own is always used; a namespace the caller does not hold is not theirs to give.
+    expect(box(m, 'lab')?.disabled).toBe(true);
+    expect(box(m, 'market')?.disabled).toBe(true);
+    expect(m.host.querySelector('tr[data-namespace="market"]')?.textContent).toContain('Only who holds it gives it');
+    // A given one is taken back.
+    await m.click(box(m, 'crm'));
+    await m.flush();
+    expect(api.save).toHaveBeenCalledWith('ws1', { crm: false }, null);
+    expect(notice(m)).toBe('crm: taken back.');
+  });
+
+  it('gives a namespace where the caller holds it, and batches only what may change', () => {
+    const rows = [
+      row({ namespace: 'crm', source: null, offered: false, givable: true }),
+      row({ namespace: 'market', source: null, offered: false, givable: false }),
+      row({ namespace: 'ref', source: 'shared', offered: false }),
+    ];
+    expect(bulkChanges(rows, ['crm', 'market', 'ref'], true)).toEqual({ crm: true, ref: true });
+    expect(datasetExportRow(rows[2])).toEqual(['ref', '1', 'Shared', 'No', 'No']);
   });
 });
