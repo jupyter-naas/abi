@@ -76,7 +76,8 @@ class ProjectResponse(_Response):
     allowed: list[str] = Field(
         default_factory=list,
         description="The caller's actions on the project (GetProject, UpdateProject, "
-        "DeleteProject) and CreateTask when it may make a task in it.",
+        "DeleteProject), CreateTask when it may make a task in it, and CreateSchedule "
+        "when it may make a schedule in it.",
     )
 
 
@@ -484,7 +485,9 @@ class ScheduleRunResponse(_Response):
 
 class ScheduleResponse(_Response):
     """``paused_reason``: why the work service paused it (its owner no longer works on
-    its project), null for one paused by hand. ``next_run``: null while paused."""
+    its project), null for one paused by hand. ``next_run``: null while paused.
+    ``owner_name``: the owner's name, for a caller who may list the workspace's members
+    (else null); ``owner_is_you``: the caller owns it."""
 
     id: int
     project_id: int
@@ -511,6 +514,13 @@ class ScheduleResponse(_Response):
     latest_task: int | None
     files: list[ScheduleFileResponse]
     version: int
+    owner_name: str | None = None
+    owner_is_you: bool = False
+    allowed: list[str] = Field(
+        default_factory=list,
+        description="The caller's actions on the schedule (GetSchedule, UpdateSchedule, "
+        "DeleteSchedule).",
+    )
 
 
 class ScheduleList(BaseModel):

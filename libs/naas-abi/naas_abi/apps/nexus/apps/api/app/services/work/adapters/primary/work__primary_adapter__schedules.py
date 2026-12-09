@@ -38,6 +38,12 @@ while the task of the last run is open. A 422 ``INVALID`` of a ``cron``, a
 route reads them with the domain's rules (``NativeCron``) before it calls the
 service, which reads them again.
 
+Each schedule in an answer carries the caller's actions on it (``allowed``:
+``GetSchedule``, ``UpdateSchedule``, ``DeleteSchedule``), so the page shows only the
+controls that work, and its owner's name (``owner_name``, as the notes name people:
+``work__primary_adapter__people``) with ``owner_is_you``. A write's answer still
+succeeds when IAM fails after the write (``allowed`` is then empty).
+
 Each write records one change in the workspace's activity (``work_schedule``, as
 ``<project id>/<schedule id>`` of the project it is in after the write). A run now
 that the board refuses is recorded too (its last run says why), before its 422.
@@ -45,7 +51,8 @@ that the board refuses is recorded too (its last run says why), before its 422.
 
 from __future__ import annotations
 
-from typing import Protocol, cast
+from collections.abc import Sequence
+from typing import Any, Protocol, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
@@ -58,6 +65,9 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
     KernelRoute,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__allowed as may,
+)
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__FastAPI import (  # noqa: E501
     ERRORS,
     OCTET_STREAM,
@@ -72,6 +82,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     _project,
     _require_feature,
     _service,
+    _written_allowed,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__models import (  # noqa: E501
     CRON,
@@ -88,10 +99,15 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     SchedulePreviewResponse,
     ScheduleResponse,
 )
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__people import (  # noqa: E501
+    PeopleNames,
+    get_people_names,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import WORK_SCHEDULE
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
 )
+from naas_abi_core.engine.call_context import call_subject
 from naas_abi_core.services.work.schedules.adapters.secondary.native_cron import NativeCron
 from naas_abi_core.services.work.schedules.domain.models import InvalidSchedule
 from naas_abi_core.services.work.WorkPorts import (
@@ -192,6 +208,41 @@ def _stored(service: ScheduleWork, schedule_id: int):
     return lambda: service.get_schedule(schedule_id)
 
 
+async def _out(
+    user: User, people: PeopleNames, found: Sequence[Schedule], *, written: bool = False
+) -> list[ScheduleResponse]:
+    """The schedules (of one workspace), each with the caller's actions on it and its
+    owner's name. ``written``: the answer of a write (a failure of ``allowed`` gives
+    ``[]``, never an error)."""
+    if not found:
+        return []
+    workspace_id = found[0].workspace_id
+
+    def decide() -> Any:
+        return may.for_schedules(user, workspace_id, [(s.project_id, s.id) for s in found])
+
+    allowed = await _written_allowed("schedule", found[0].id, decide) if written else await decide()
+    names = await people(user, workspace_id, [s.owner_id for s in found])
+    me = call_subject()
+    return [
+        ScheduleResponse.model_validate(s).model_copy(
+            update={
+                "allowed": allowed.get(s.id, []),
+                "owner_name": names.get(s.owner_id) if s.owner_id else None,
+                "owner_is_you": s.owner_id is not None and s.owner_id == me,
+            }
+        )
+        for s in found
+    ]
+
+
+async def _one(
+    user: User, people: PeopleNames, schedule: Schedule, *, written: bool = False
+) -> ScheduleResponse:
+    (out,) = await _out(user, people, [schedule], written=written)
+    return out
+
+
 # -- lists, a preview and a create ---------------------------------------------------
 
 
@@ -204,11 +255,12 @@ async def list_workspace_schedules(
     workspace_id: str = WorkspaceId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleList:
     """The schedules of the workspace's projects that the caller may list."""
     await _require_feature(user, workspace_id)
     found = await _call(service.list_schedules, workspace_id)
-    return ScheduleList(items=[ScheduleResponse.model_validate(s) for s in found])
+    return ScheduleList(items=await _out(user, people, found))
 
 
 @router.get(
@@ -250,11 +302,12 @@ async def list_project_schedules(
     project_id: int = ProjectId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleList:
     """The project's schedules that the caller may list."""
     project = await _project(service, user, project_id)
     found = await _call(service.list_schedules, project.workspace_id, project_id)
-    return ScheduleList(items=[ScheduleResponse.model_validate(s) for s in found])
+    return ScheduleList(items=await _out(user, people, found))
 
 
 @router.post(
@@ -268,6 +321,7 @@ async def create_schedule(
     project_id: int = ProjectId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleResponse:
     """A schedule of the project, whose owner is the caller: each run's task is
     theirs."""
@@ -290,7 +344,7 @@ async def create_schedule(
     )
     created = await _call(service.create_schedule, project_id, new)
     await _changed(created, "created", created.title)
-    return ScheduleResponse.model_validate(created)
+    return await _one(user, people, created, written=True)
 
 
 # -- a schedule ----------------------------------------------------------------------
@@ -305,9 +359,10 @@ async def get_schedule(
     schedule_id: int = ScheduleId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleResponse:
     """The schedule, its next run, its last run and its files."""
-    return ScheduleResponse.model_validate(await _schedule(service, user, schedule_id))
+    return await _one(user, people, await _schedule(service, user, schedule_id))
 
 
 @router.patch(
@@ -320,6 +375,7 @@ async def update_schedule(
     schedule_id: int = ScheduleId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleResponse:
     """Change the fields the body names, empty those ``clear`` names. ``project_id``
     moves it to another project of its workspace (``CreateSchedule`` there too; its
@@ -356,7 +412,7 @@ async def update_schedule(
     else:
         summary = "Edited"
     await _changed(updated, "updated", summary)
-    return ScheduleResponse.model_validate(updated)
+    return await _one(user, people, updated, written=True)
 
 
 @router.delete(
@@ -385,12 +441,13 @@ async def pause_schedule(
     schedule_id: int = ScheduleId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleResponse:
     """No run until it is resumed."""
     await _schedule(service, user, schedule_id)
     paused = await _call(service.pause_schedule, schedule_id, stored=_stored(service, schedule_id))
     await _changed(paused, "paused")
-    return ScheduleResponse.model_validate(paused)
+    return await _one(user, people, paused, written=True)
 
 
 @router.post(
@@ -402,6 +459,7 @@ async def resume_schedule(
     schedule_id: int = ScheduleId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleResponse:
     """Its next run is its first due time after now. Refused (422) while its owner
     does not work on its project: hand it over first."""
@@ -410,7 +468,7 @@ async def resume_schedule(
         service.resume_schedule, schedule_id, stored=_stored(service, schedule_id)
     )
     await _changed(resumed, "resumed")
-    return ScheduleResponse.model_validate(resumed)
+    return await _one(user, people, resumed, written=True)
 
 
 @router.post(
@@ -423,6 +481,7 @@ async def run_schedule(
     schedule_id: int = ScheduleId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleResponse:
     """Run now: a task for its owner, under the rules of a due run. A 409 ``BUSY``
     (with ``task_id``) while the task of its last run is open; a 422 when the board
@@ -436,7 +495,7 @@ async def run_schedule(
         raise
     outcome = ran.last_run.outcome if ran.last_run is not None else ""
     await _changed(ran, "run", f"Ran now: {outcome}" if outcome else "Ran now")
-    return ScheduleResponse.model_validate(ran)
+    return await _one(user, people, ran, written=True)
 
 
 @router.post(
@@ -449,6 +508,7 @@ async def hand_over_schedule(
     schedule_id: int = ScheduleId,
     user: User = Depends(get_current_user_required),
     service: ScheduleWork = Depends(_schedules),
+    people: PeopleNames = Depends(get_people_names),
 ) -> ScheduleResponse:
     """It, and the tasks its runs make from now on, belong to ``owner_id`` (a
     principal id, as a schedule's ``owner_id`` gives it), who must work on its project
@@ -461,7 +521,7 @@ async def hand_over_schedule(
         stored=_stored(service, schedule_id),
     )
     await _changed(handed, "updated", "Handed over")
-    return ScheduleResponse.model_validate(handed)
+    return await _one(user, people, handed, written=True)
 
 
 # -- files ---------------------------------------------------------------------------
