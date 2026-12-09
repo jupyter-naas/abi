@@ -33,6 +33,18 @@ class CodingEnvironmentAdapterCoderConfiguration(BaseModel):
     admin_token_lifetime_seconds: int = Field(default=30 * 86400, ge=86400)
     admin_token_renew_before_seconds: int = Field(default=10 * 86400, ge=3600)
 
+    @model_validator(mode="after")
+    def _outlives_its_renewal_window(
+        self,
+    ) -> "CodingEnvironmentAdapterCoderConfiguration":
+        # A token no longer-lived than the window would be renewed at each check.
+        if self.admin_token_lifetime_seconds <= self.admin_token_renew_before_seconds:
+            raise ValueError(
+                "admin_token_lifetime_seconds must be more than "
+                "admin_token_renew_before_seconds"
+            )
+        return self
+
 
 class CodingEnvironmentAdapterCodeServerConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")

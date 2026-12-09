@@ -68,12 +68,17 @@ def _clone_environment(
     if not token or not repo_url.startswith(("http://", "https://")):
         return None
     basic = base64.b64encode(f"{username}:{token}".encode()).decode()
+    # One more entry after the engine's own (a CA bundle, a proxy), kept.
+    try:
+        count = max(0, int(os.environ.get("GIT_CONFIG_COUNT", "0")))
+    except ValueError:
+        count = 0
     return {
         **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "http.extraHeader",
-        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "http.extraHeader",
+        f"GIT_CONFIG_VALUE_{count}": f"Authorization: Basic {basic}",
     }
 
 

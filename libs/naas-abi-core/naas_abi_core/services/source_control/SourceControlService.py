@@ -732,10 +732,15 @@ class SourceControlService(ServiceBase):
         )
         if required <= 0:
             return
+        # Each reviewer's latest review counts, once: a second approval adds
+        # nothing, and one its reviewer replaced (changes requested) is none.
+        latest: dict[str, str] = {}
+        for review in self._adapter.list_reviews(repo_id=repo_id, number=number):
+            latest[review.author] = review.state
         approvals = sum(
             1
-            for review in self._adapter.list_reviews(repo_id=repo_id, number=number)
-            if review.state == REVIEW_APPROVED and review.author != actor
+            for author, state in latest.items()
+            if state == REVIEW_APPROVED and author != actor
         )
         if approvals < required:
             raise MergeBlockedError(

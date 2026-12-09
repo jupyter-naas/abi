@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import fnmatch
 import functools
 import posixpath
 import re
@@ -437,11 +436,28 @@ class ForgejoAdapter(ISourceControlAdapter):
             for repo in items:
                 owner = str((repo.get("owner") or {}).get("login") or "")
                 full_name = str(repo.get("full_name") or "")
-                if full_name and owner.lower() != username.lower():
+                # Collaborations only: a repository reached through a team is
+                # none, and remove_collaborator cannot take it away.
+                if (
+                    full_name
+                    and owner.lower() != username.lower()
+                    and self._is_collaborator(full_name, username)
+                ):
                     repo_ids.append(full_name)
             if len(items) < 50:
                 return repo_ids
             page += 1
+
+    def _is_collaborator(self, repo_id: str, username: str) -> bool:
+        try:
+            self._request(
+                "GET", self._repo(repo_id, f"/collaborators/{_seg(username)}")
+            )
+        except SourceControlError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        return True
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -952,7 +968,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         required = 0
         for rule in rules if isinstance(rules, list) else []:
             pattern = str(rule.get("rule_name") or rule.get("branch_name") or "")
-            if pattern and fnmatch.fnmatchcase(branch, pattern):
+            if pattern and _glob_match(pattern, branch):
                 required = max(required, int(rule.get("required_approvals") or 0))
         return required
 
@@ -1277,6 +1293,27 @@ def _user_lock(username: str) -> threading.Lock:
     """One lock per forge user, for the calls that reset its password."""
     with _USER_LOCKS_GUARD:
         return _USER_LOCKS.setdefault(username.lower(), threading.Lock())
+
+
+def _glob_match(pattern: str, name: str) -> bool:
+    """A branch protection rule's glob, as Forgejo reads it: ``*`` and ``?``
+    stop at ``/``, ``**`` crosses it."""
+    regex = ""
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            regex += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            regex += "[^/]*"
+            i += 1
+        elif pattern[i] == "?":
+            regex += "[^/]"
+            i += 1
+        else:
+            regex += re.escape(pattern[i])
+            i += 1
+    return re.fullmatch(regex, name) is not None
 
 
 def _token_label(label: str) -> str:
