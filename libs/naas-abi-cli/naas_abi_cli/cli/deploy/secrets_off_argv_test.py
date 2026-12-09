@@ -219,6 +219,8 @@ case "$(basename "$0") $*" in
   *"generate-access-token"*) echo "__FORGEJO_TOKEN__" ;;
   *"/users/login"*) echo '{"session_token": "__SESSION__"}' ;;
   *"/keys/tokens"*) echo '{"key": "__CODER_KEY__"}' ;;
+  *"/tokens?limit"*)
+    [ -n "$TOKEN_SCOPES" ] && printf '[{"token_last_eight":"%s","scopes":["%s"]}]' "$TOKEN_LAST8" "$TOKEN_SCOPES" ;;
   *PATCH*) [ -n "$FAIL_PATCH" ] && exit 22 ;;
 esac
 exit 0
@@ -337,6 +339,30 @@ def test_the_coder_token_renewal_keeps_every_secret_off_the_command_line(
     assert not [args for args, _ in calls if args[0] == "docker"]
     tokens = (tmp_path / "coding.env").read_text(encoding="utf-8")
     assert f"CODER_ADMIN_TOKEN={CODER_KEY}" in tokens
+
+
+OPERATOR_TOKEN = "0123456789abcdef0123456789abcdefaabbccdd"
+
+
+@pytest.mark.parametrize("listed, replaced", [("", False), ("write:repository", False), ("all", True)])
+def test_an_admin_token_the_script_did_not_mint_stays(
+    tmp_path: Path, listed: str, replaced: bool
+) -> None:
+    """A FORGEJO_ADMIN_TOKEN with no scopes line beside it is replaced only
+    when Forgejo lists it with scope ``all`` (an older bootstrap's): an
+    operator's own token stays, and so does one Forgejo does not describe."""
+    (tmp_path / "coding.env").write_text(
+        f"FORGEJO_ADMIN_TOKEN={OPERATOR_TOKEN}\n", encoding="utf-8"
+    )
+    calls = _bootstrap(
+        tmp_path, "operator", TOKEN_SCOPES=listed, TOKEN_LAST8=OPERATOR_TOKEN[-8:]
+    )
+    for args, _ in calls:
+        assert not any(OPERATOR_TOKEN in arg for arg in args), args
+        assert not any(CODING_SECRETS["FORGEJO_ADMIN_PASSWORD"] in arg for arg in args), args
+    tokens = (tmp_path / "coding.env").read_text(encoding="utf-8")
+    assert (f"FORGEJO_ADMIN_TOKEN={FORGEJO_TOKEN}" in tokens) is replaced
+    assert (f"FORGEJO_ADMIN_TOKEN={OPERATOR_TOKEN}" in tokens) is not replaced
 
 
 def test_the_forgejo_admin_gets_its_password_once(tmp_path: Path) -> None:
