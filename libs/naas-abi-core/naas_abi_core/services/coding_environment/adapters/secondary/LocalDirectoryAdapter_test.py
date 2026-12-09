@@ -407,3 +407,24 @@ def test_local_directory_clones_with_a_token_it_never_writes_down(
     assert "tok-secret" not in config and header not in config
     record = (checkout / ".abi" / "workspace.json").read_text()
     assert "tok-secret" not in record
+
+
+def test_the_clone_header_keeps_the_engines_own_git_config_entries(monkeypatch) -> None:
+    """An engine run with ``GIT_CONFIG_*`` entries (a CA bundle) keeps them:
+    the header is one more entry."""
+    from naas_abi_core.services.coding_environment.adapters.secondary import (
+        LocalDirectoryAdapter as module,
+    )
+
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/etc/ssl/corp.pem")
+    env = module._clone_environment("http://forge:3000/abi/demo.git", ("u", "tok"))
+    assert env is not None
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == (
+        "http.sslCAInfo",
+        "/etc/ssl/corp.pem",
+    )
+    assert env["GIT_CONFIG_KEY_1"] == "http.extraHeader"
+    assert env["GIT_CONFIG_VALUE_1"].startswith("Authorization: Basic ")

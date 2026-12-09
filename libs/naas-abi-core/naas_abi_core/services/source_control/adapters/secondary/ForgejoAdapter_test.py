@@ -1004,13 +1004,15 @@ def test_list_user_repos_reads_them_as_the_user_and_skips_their_own() -> None:
                         ],
                     ),
                 ],
-            )
+            ),
+            ("GET", "/collaborators/alice", [FakeResponse(204)] * 60),
         ]
     )
     repos = _adapter(session).list_user_repos(username="alice")
     assert repos[-1] == "abi/last" and len(repos) == 51
     assert "alice/own" not in repos
-    assert all(c["headers"]["Sudo"] == "alice" for c in session.calls)
+    listed = [c for c in session.calls if "/user/repos" in c["url"]]
+    assert all(c["headers"]["Sudo"] == "alice" for c in listed)
 
 
 def test_required_approvals_reads_the_rules_that_match_the_branch() -> None:
@@ -1209,3 +1211,59 @@ def test_one_user_the_sweep_cannot_act_as_does_not_stop_it() -> None:
     forge.request = request  # type: ignore[method-assign]
     assert _adapter(forge).sweep_git_tokens() == 1  # type: ignore[arg-type]
     assert ("alice", "11") in forge.deleted
+
+
+
+def test_list_user_repos_keeps_collaborations_only() -> None:
+    """A repository the user reaches through a team is no collaboration:
+    remove_collaborator cannot take it away, so it is never counted dropped."""
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/user/repos",
+                FakeResponse(
+                    200,
+                    [
+                        {"full_name": "abi/shared-with-alice", "owner": {"login": "abi"}},
+                        {"full_name": "abi/through-a-team", "owner": {"login": "abi"}},
+                    ],
+                ),
+            ),
+            ("GET", "/repos/abi/shared-with-alice/collaborators/alice", FakeResponse(204)),
+        ]
+    )
+    assert _adapter(session).list_user_repos(username="alice") == ["abi/shared-with-alice"]
+
+
+@pytest.mark.parametrize(
+    "branch, required",
+    [
+        ("release/1", 2),
+        ("release/1/hotfix", 3),
+        ("release/1/x", 0),
+        ("main", 1),
+        ("mainline", 0),
+    ],
+)
+def test_protection_rules_match_branches_as_forgejo_globs_do(
+    branch: str, required: int
+) -> None:
+    """``*`` stops at ``/``, ``**`` does not (Forgejo's glob)."""
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/abi/proj/branch_protections",
+                FakeResponse(
+                    200,
+                    [
+                        {"rule_name": "main", "required_approvals": 1},
+                        {"rule_name": "release/*", "required_approvals": 2},
+                        {"rule_name": "release/**/hotfix", "required_approvals": 3},
+                    ],
+                ),
+            )
+        ]
+    )
+    assert _adapter(session).required_approvals(repo_id="abi/proj", branch=branch) == required

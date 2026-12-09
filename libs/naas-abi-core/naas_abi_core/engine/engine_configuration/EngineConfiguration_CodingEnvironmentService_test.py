@@ -128,3 +128,20 @@ def test_coding_environment_configuration_coder_requires_admin_token():
                 "wildcard_access_url": "*.coder.example.com",
             },
         )
+
+
+@pytest.mark.parametrize("renew_before", [30 * 86400, 40 * 86400])
+def test_the_coder_admin_token_outlives_its_renewal_window(renew_before: int) -> None:
+    """A lifetime no longer than the renewal window would mint a new owner
+    token at each hourly check."""
+    with pytest.raises(Exception, match="admin_token_lifetime_seconds"):
+        CodingEnvironmentAdapterConfiguration(
+            adapter="coder",
+            config={
+                "access_url": "https://coder.example.com",
+                "wildcard_access_url": "*.coder.example.com",
+                "admin_token": "admin-token",
+                "admin_token_lifetime_seconds": 30 * 86400,
+                "admin_token_renew_before_seconds": renew_before,
+            },
+        )
