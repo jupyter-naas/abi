@@ -62,7 +62,7 @@ async def read(service: WorkspaceActivityService, user: str, workspace: str = "w
 @pytest.mark.parametrize(("user", "workspace"), [("stranger", "ws-1"), ("member2", "ws-1")])
 async def test_only_the_workspaces_members_read_its_activity(world, user, workspace) -> None:
     _, service = world
-    await service.record("ws-1", "created", "task", "t-1", "Task", actor_id="member")
+    await service.record("ws-1", "created", "slides", "t-1", "Deck", actor_id="member")
     response = await read(service, user, workspace)
     assert response.status_code == 403
 
@@ -70,9 +70,9 @@ async def test_only_the_workspaces_members_read_its_activity(world, user, worksp
 async def test_a_change_reads_with_its_resources_label(world) -> None:
     _, service = world
     await service.record(
-        "ws-1", "created", "task", "t-1", "Write spec", label="Write spec", actor_id="member"
+        "ws-1", "created", "slides", "t-1", "Write spec", label="Write spec", actor_id="member"
     )
-    await service.record("ws-1", "created", "task", "t-2", "Older", actor_id="member")
+    await service.record("ws-1", "created", "slides", "t-2", "Older", actor_id="member")
     entries = (await read(service, "member")).json()["entries"]
     assert [(e["resource_id"], e["resource_label"]) for e in entries] == [
         ("t-2", ""),
@@ -117,14 +117,14 @@ async def test_a_deny_on_one_deck_or_file_hides_its_changes(world) -> None:
         ("slides", "pitch"),
         ("file", "hr/pay.csv"),
         ("file", "docs/readme.md"),
-        ("task", "t-1"),
+        ("slides", "t-1"),
     ):
         await service.record("ws-1", "created", kind, rid, actor_id="owner")
     seen = {
         (e["resource_type"], e["resource_id"])
         for e in (await read(service, "member")).json()["entries"]
     }
-    assert seen == {("slides", "pitch"), ("file", "docs/readme.md"), ("task", "t-1")}
+    assert seen == {("slides", "pitch"), ("file", "docs/readme.md"), ("slides", "t-1")}
     owner = {
         (e["resource_type"], e["resource_id"])
         for e in (await read(service, "owner")).json()["entries"]
@@ -135,11 +135,13 @@ async def test_a_deny_on_one_deck_or_file_hides_its_changes(world) -> None:
 async def test_this_page_and_paging_through_the_api(world) -> None:
     _, service = world
     for i in range(3):
-        await service.record("ws-1", "created", "task", f"t-{i}", actor_id="member")
+        await service.record("ws-1", "created", "slides", f"t-{i}", actor_id="member")
     await service.record("ws-1", "updated", "graph", OURS, actor_id="member")
-    first = (await read(service, "member", limit=2, resource_type="task")).json()
+    first = (await read(service, "member", limit=2, resource_type="slides")).json()
     assert [e["resource_id"] for e in first["entries"]] == ["t-2", "t-1"]
-    rest = await read(service, "member", limit=2, resource_type="task", before=first["next_before"])
+    rest = await read(
+        service, "member", limit=2, resource_type="slides", before=first["next_before"]
+    )
     assert [e["resource_id"] for e in rest.json()["entries"]] == ["t-0"]
     assert rest.json()["next_before"] is None
     page = (await read(service, "member", resource_type="graph", resource_id=OURS)).json()

@@ -31,6 +31,9 @@ from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.coding_environment.adapters.secondary.CodingEnvironmentSecondaryAdapterNATSClient import (
     CodingEnvironmentSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    ISandboxAdapter,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
 )
@@ -203,16 +206,29 @@ class EngineNATSDependencies:
                 )
             )
         if owners.coding_environment_available():
-            values["coding_environment"] = CodingEnvironmentService(
-                self._adapter(
-                    owners.coding_environment,
-                    CodingEnvironmentSecondaryAdapterNATSClient,
+            if isinstance(owners.coding_environment.adapter, ISandboxAdapter):
+                # The owner itself when it runs sandboxes (OpenShell): its
+                # in-process calls (a clone or a purpose at provision,
+                # open_process, grant_secret, grant_credential,
+                # use_mcp_endpoint, sandbox_policy_writer) have no NATS
+                # subject, and agent_session needs them in this engine. As for
+                # IAM, its checks read the caller's CallContext in this process.
+                values["coding_environment"] = owners.coding_environment
+            else:
+                values["coding_environment"] = CodingEnvironmentService(
+                    self._adapter(
+                        owners.coding_environment,
+                        CodingEnvironmentSecondaryAdapterNATSClient,
+                    )
                 )
-            )
         if owners.agent_session_available():
             # The owner itself, as IAM: it checks the caller's CallContext in
             # this process, and its runner is this engine's.
             values["agent_session"] = owners.agent_session
+        if owners.work_available():
+            # The owner itself too: it checks the caller's CallContext in this
+            # process.
+            values["work"] = owners.work
         if owners.source_control_available():
             values["source_control"] = SourceControlService(
                 self._adapter(
@@ -243,7 +259,10 @@ class EngineNATSDependencies:
                 elif not local_route:
                     local_route = True
                     routes.append(self._client(SecretSecondaryAdapterNATSClient))
-            values["secret"] = Secret(routes)
+            # ``use`` (a credential of one sandbox) stays in this engine: the
+            # owner checks the caller's ``secret:Use`` and reads its adapters,
+            # so a user who may use a key without reading it can.
+            values["secret"] = Secret(routes, use_in=owners.secret)
         if owners.triple_store_available():
             values["triple_store"] = RemoteTripleStoreService(
                 self._adapter(
@@ -322,6 +341,7 @@ class EngineNATSDependencies:
         emit_message_events: bool,
         secret_routes: Sequence[ISecretAdapter | None] = (None,),
         agent_session: bool = False,
+        work: bool = False,
     ) -> IEngine.Services:
         """A client engine's services: the serving engine's, through NATS.
 
@@ -332,7 +352,8 @@ class EngineNATSDependencies:
         ``secret_routes`` is the configured secret fanout in order: an upstream
         ``nats_rpc`` adapter, or None for one the serving engine exposes.
         ``agent_session``: ``services.agent_session`` is configured; the client
-        then reaches the serving engine's sessions.
+        then reaches the serving engine's sessions. ``work``: ``services.work`` is
+        configured; the client then reaches the serving engine's work service.
         """
         from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
             ModelRegistryNATSClient,
@@ -384,6 +405,12 @@ class EngineNATSDependencies:
             values["agent_session"] = self._client(
                 AgentSessionSecondaryAdapterNATSClient
             )
+        if work:
+            from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
+                WorkSecondaryAdapterNATSClient,
+            )
+
+            values["work"] = self._client(WorkSecondaryAdapterNATSClient)
         if cache_tiers:
             values["cache"] = CacheService(
                 adapters=[
@@ -410,8 +437,10 @@ class EngineNATSDependencies:
         for client in reversed(clients):
             try:
                 # A client whose ``close`` is a domain operation (agent sessions)
-                # names its connection teardown ``close_connection``.
-                getattr(client, "close_connection", client.close)()
+                # names its connection teardown ``close_connection``; a client
+                # with no ``close`` at all (work) too.
+                teardown = getattr(client, "close_connection", None) or client.close
+                teardown()
             except Exception as exc:  # noqa: BLE001 - close every owned transport
                 logger.warning(
                     f"Error closing domain transport {type(client).__name__}: {exc}"

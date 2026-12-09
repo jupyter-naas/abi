@@ -1,6 +1,6 @@
 """The environment of a process the engine starts for someone else.
 
-A workspace runtime or a coding harness gets an allow-list of the engine's
+A workspace runtime or an agent session's program gets an allow-list of the engine's
 variables (where to find programs, the locale, the terminal, the network's
 proxies and certificate authorities), never the engine's whole environment:
 its keys, database URLs and service credentials stay with the engine.

@@ -868,6 +868,7 @@ resource_types:
     platform_companions: false  # true (a container type): a role attached at one brings the platform companions
     no_membership_roles: false  # true (a container type): a built-in role attached at ${my workspaces} gives nothing at one
     parents: []                 # a container type: the containers it sits in ("<service>:<type>", "-" the platform); empty: any
+    parent_roles: false         # true (a container type in containers): the built-in roles of its parent count in it
     personal: false             # true: the id starts with the owner's principal id
     policy_only: false          # true: no built-in role holds it, a policy grants it
     description: A named graph, by IRI. `default` is the default graph.
@@ -920,7 +921,18 @@ service's actions or types in its roles (`roles.py`):
   checks and the listings alike); a customer policy there still applies, within the
   container's bound (Nexus's `organization`: its people hold a view policy, its admins
   their roles attached at it). On the wire, `ResourceType.no_membership_roles` (field 12).
-  `parents` on a container type:
+  `parent_roles` on a container type whose parents are containers: it is a part of its
+  parent, so a built-in role attached at the parent (or reached there through
+  `${my workspaces}`) counts at it and at what it holds, as if attached there
+  (`roles._role_statements` adds `${scope}/<service>:<type>/*/<service>:<held type>/*`, and
+  `${scope}/<service>:<type>/*` for the container's own actions). What a part holds may be
+  of another service: the parts of every catalog (`roles._parts`) apply to the types of each
+  catalog (a work `project` holds the agent sessions of its runs:
+  `${scope}/work:project/*/agent_session:session/${principal.id}/*`). A role attached at the
+  container itself is unchanged, and a role of another parent reaches nothing in it. Only
+  the built-in roles change: a customer policy names what it reaches (the work service's
+  `project`: a workspace's Viewer reads its projects' boards). On the wire,
+  `ResourceType.parent_roles` (field 13). `parents` on a container type:
   the containers it may sit in (`<service>:<type>`, `-` for the platform; empty: any):
   registering one elsewhere is refused, and "Grant only what you hold" counts its names
   there only (`grants.universe`), so a create action granted with `*` (Nexus's
@@ -1238,6 +1250,24 @@ attachment per scope.
   group or with an invitation). Core IAM has no feature logic; that a feature outside
   Nexus's `enabled_features` is usable by nobody, the platform admin included, is Nexus's
   rule, applied before it asks IAM (`services/iam/authz.py` there).
+- **The work service's account.** `work` holds `builtin.work`: `agent_session:GetSession`,
+  `ReadEvents` and `Cancel` on `abi:*/work:project/*/agent_session:session/*` (sid
+  `RunSessions`), and nothing else. The work service reads the agent session of a run and
+  cancels its turn as `work`, after its own check on the task (`work:GetTask`,
+  `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
+  (`CANCELS_FOR_OWNERS`, in process only). It is not a first-party account: it vouches for no user.
+- **Built-in account names are reserved.** `create_service_account` refuses each name of
+  `roles.SERVICE_ACCOUNTS`. IAM makes a built-in account with a fixed id
+  (`roles.builtin_account_id(name)`, the same in every engine), so two engines that boot at
+  once make one account (the second create fails, and boot reads the account; an attach
+  another engine made first is kept). Boot adopts the stored account of a built-in name
+  that IAM made: one of the first boot (`roles.FIRST_BOOT_ACCOUNTS`: `engine`, `api`,
+  `idp`), one with the fixed id, or one that holds its built-in policy. No one detaches a
+  built-in policy from its built-in account (`detach_policy`: 409), so that mark stays. An
+  account someone made under that name before it was built in gets none of the built-in
+  rights: boot renames it `<name>-previous-<id>` (with its rights and keys, which go by
+  id), logs a warning, and makes the built-in account. An admin can then delete the
+  renamed account like any other.
 - **First-party accounts.** `builtin.engine`, `builtin.api` and `builtin.job` are
   enumerated: one statement per service, each with a `sid` saying what needs it. The
   engine holds IAM's administration and the kernel services; `api` holds `nexus:*`, the
@@ -1858,7 +1888,9 @@ iam.require("triple_store:Query", name, not_found=lambda: GraphNotFound(iri))
 allowed = iam.filter("triple_store:ListGraphs", names).allowed
 iam.authorize(action, resource)  # Decision
 iam.allows_every(action, "triple_store", "graph")  # a safe shortcut: False when unsure
-iam.explain(action, resource, principal_id=...)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
+iam.explain(
+    action, resource, principal_id=...
+)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
 iam.grantable(scope)  # what the caller may grant there (needs no permission)
 iam.grantable(scope, parent=policy_id)  # ... in a sub-policy of policy_id
 iam.grantable(
@@ -2039,6 +2071,7 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   | `abi:delegated:preview` | App-project preview links | Only `/app-preview/…` for that project |
   | `abi:delegated:coding` | A coding environment's agent, for the user who owns the environment | Nexus's OpenAI gateway only, narrowed to the environment's workspace and repo |
   | `abi:delegated:api-key` | A personal API key | Nexus REST routes not marked session-only |
+  | `abi:delegated:agent-session` | An agent session's key (only that key buys it: no session token, no vouched user), for the session's owner, bound to the session | Nexus's MCP route of agent sessions (`/api/agent-sessions/mcp`) only, and there only while the key is its session's current one |
 
   Delegated tokens are never a session: session-only routes (account, IAM
   administration, API-key management, logout) require `abi:session` exactly.
@@ -2046,7 +2079,10 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   token of that principal issued at or before it is refused, by the verifier
   (`iam.verifier()`, `token_revoked`) and by the authorizer (a context whose
   `token_issued_at` is at or before it is `suspended`), and the principal's grants
-  and coding keys are revoked (their personal API keys too with `include_keys`).
+  and the keys that end with its tokens (coding keys, agent session keys) are revoked
+  (their personal API keys too with `include_keys`). A running agent session does
+  not learn of it: its agent's ABI tools get 401 until its next key renewal or start
+  of the agent.
   The rule: a token is refused when its issue instant (`abi_iat_us`; without it,
   `iat`) is at or before the floor of its subject or of its actor. The floor is the
   issuer's clock when the revocation ran, to the microsecond, and both are compared
@@ -2122,7 +2158,11 @@ add a permission.
 - **Personal keys** (`kind=personal`, user principals): `audience` `abi:delegated:api-key`
   (default; five active, a year at most, a year by default) or `abi:delegated:coding`
   with its environment as `resource` (fifty active; made for one environment, narrowed to
-  its workspace and repo, revoked with the environment). A personal key is a credential of the person who made it: it can never
+  its workspace and repo, revoked with the environment) or `abi:delegated:agent-session`
+  with its session as `resource` (`agent_session/<session id>/<reference>`; fifty
+  active; it always expires, in one day at most; made and revoked by the engine for the
+  session's agent, narrowed to the session and its workspace; see
+  `services/agent_session/AGENTS.md`). A personal key is a credential of the person who made it: it can never
   do more than they can, its own `scope` (full access, read only, or custom statements)
   narrows further, and it carries no IdP groups (a role held only through a mapped group
   claim does not reach the owner's keys until it is a stored membership). **Grants**
@@ -2138,12 +2178,14 @@ add a permission.
 - **Where a key may be used** (Nexus side in Nexus's AGENTS.md): a personal key is accepted on
   Nexus `/api/*` but not on the account (`/api/auth/`) or key management (`/api/iam/`)
   routes, so a key can neither make another key nor widen itself, and not on the WebSocket;
-  a coding key only at the OpenAI gateway. The engine's own HTTP routes (`/agents`,
+  a coding key only at the OpenAI gateway; an agent session's key only on the agent
+  sessions' MCP route. The engine's own HTTP routes (`/agents`,
   `/pipelines`, `/workflows`, `/tools`) take the deployment's `ABI_API_KEY` only: they make
   no IAM decision of their own, so a key's limit would not bound them. A service key
   serves its account over NATS only.
 - **Revocation**: see "Tokens". A password change or `revoke_all_user_tokens` revokes
-  sessions, links and coding keys; API keys stay unless `include_keys`.
+  sessions, links, coding keys and agent session keys; API keys stay unless
+  `include_keys`.
 
 ## Service accounts, keys, tokens and manifests
 

@@ -91,6 +91,27 @@ jobs:
           UV_PYTHON: ${{ matrix.python-version }}
           DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
         run: make test-work-core
+      - name: Install pinned native NATS server
+        run: |
+          curl --fail --location --retry 3 -o /tmp/nats-server.tar.gz https://github.com/nats-io/nats-server/releases/download/v2.14.7/nats-server-v2.14.7-linux-amd64.tar.gz
+          echo "e5c20b1cb2c0566b54c544312e91e011f9e130c5c80f16a14f4cf28ef30b8be2  /tmp/nats-server.tar.gz" | sha256sum --check
+          tar -xzf /tmp/nats-server.tar.gz -C /tmp
+          sudo install /tmp/nats-server-v2.14.7-linux-amd64/nats-server /usr/local/bin/nats-server
+          nats-server --version
+      - name: Run the work routes, and their live changes across two API processes
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
+          # A test skipped for want of nats-server fails instead.
+          ABI_REQUIRE_NATS_SERVER: '1'
+        run: make test-work-nexus
+      - name: Run Workspace Tasks' retirement at start on SQLite and PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
+          # A PostgreSQL test skipped for want of the DSN fails instead.
+          NEXUS_TEST_REQUIRE_POSTGRES: '1'
+        run: make test-nexus-tasks-retirement
       - name: Run the event log and activity log on PostgreSQL
         env:
           UV_PYTHON: ${{ matrix.python-version }}

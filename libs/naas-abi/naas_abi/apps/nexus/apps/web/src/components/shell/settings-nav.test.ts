@@ -46,11 +46,22 @@ describe('workspace settings nav', () => {
   });
 
   it('lists every entry the caller may use', () => {
+    const every = resources({ features: [...resources().features, 'agent_session'] });
     expect(
-      labels(visibleSettingsGroups(resources(), undefined, SETTINGS_GROUPS, { access: IAM, readsAnalytics: true }))
+      labels(visibleSettingsGroups(every, undefined, SETTINGS_GROUPS, { access: IAM, readsAnalytics: true }))
     ).toEqual(
       SETTINGS_GROUPS.flatMap((group) => group.items.map((item) => item.label))
     );
+  });
+
+  it('shows Access › Sandbox policy (the link of an access request) only with agent sessions', () => {
+    const item = settingsItemFor('/workspace/ws-1/settings/sandbox-policy');
+    expect(item?.label).toBe('Sandbox policy');
+    expect(item?.feature).toBe('agent_session');
+    const shown = (features: string[]) => labels(visibleSettingsGroups(resources({ features }), undefined, SETTINGS_GROUPS));
+    expect(shown(['settings'])).not.toContain('Sandbox policy');
+    expect(shown(['settings', 'agent_session'])).toContain('Sandbox policy');
+    expect(settingsItemShown(item!, null, { agent_session: false })).toBe(false);
   });
 
   it('has no Drives: they are listed in Platform Settings › Drives', () => {
@@ -76,6 +87,8 @@ describe('workspace settings nav', () => {
       ['Features', '/settings/features'],
       ['Core Services', '/settings/core-services'],
       ['Modules', '/settings/modules'],
+      // With the workspace's resources unknown, the feature is assumed.
+      ['Sandbox policy', '/settings/sandbox-policy'],
     ]);
     // Groups sit with the people, under Users.
     const general = visibleSettingsGroups(null, undefined, SETTINGS_GROUPS, { access: IAM }).find((g) => g.label === 'General');

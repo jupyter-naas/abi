@@ -12,8 +12,11 @@ import grpc
 import pytest
 from naas_abi_core import logger
 from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+    AGENT_BINARIES,
     GIT_PROFILE,
     GIT_TOKEN_ENV,
+    MCP_KEY_ENV,
+    MCP_PROFILE,
     OpenShellAdapter,
     _port_error,
 )
@@ -176,6 +179,7 @@ def test_a_sandbox_is_made_in_the_workspace_of_its_abi_workspace(gateway):
         "abi-claude-code",
         "abi-codex",
         "abi-opencode",
+        "abi-opencode-anthropic",
         GIT_PROFILE,
     }
     made = state.sandboxes[(workspace, sandbox)]
@@ -266,11 +270,181 @@ def test_the_git_token_is_a_credential_of_the_forge_and_the_clone_sees_a_placeho
     assert provider.metadata.annotations["abi.git-token"] == "abi-alice-1"
     assert state.attached[(workspace, sandbox)] == [provider.metadata.name]
     (clone,) = state.clones
-    assert clone[-2:] == ["http://forge.test:3000/acme/proj.git", "/sandbox/proj"]
+    assert clone[-3:] == ["http://forge.test:3000/acme/proj.git", "/sandbox/proj", ""]
     assert TOKEN_VALUE not in " ".join(clone)
     assert "$ABI_GIT_TOKEN" in clone[5]  # the helper reads the placeholder
     assert adapter.git_token_names(workspace_id=status.id) == ["abi-alice-1"]
     assert TOKEN_VALUE not in repr(git)
+
+
+def test_the_clone_takes_the_branch_after_the_repository(gateway):
+    address, state = gateway
+    git = GitCredential(name="abi-alice-1", username="abi", token=TOKEN_VALUE)
+    _adapter(address).provision_sandbox(
+        _request(repository="acme/proj", git=git, branch="feat/one")
+    )
+    (clone,) = state.clones
+    assert clone[-3:] == [
+        "http://forge.test:3000/acme/proj.git",
+        "/sandbox/proj",
+        "feat/one",
+    ]
+    # The script checks the branch out, or makes it, after "--".
+    assert 'checkout --quiet -b "$5" --' in clone[2]
+
+
+@pytest.mark.parametrize(
+    "branch", ["-b", "a..b", "x y", "x;rm", "feat/.hidden", "x.lock", "", "a/"]
+)
+def test_a_bad_branch_is_refused_before_anything_is_made(gateway, branch):
+    address, state = gateway
+    git = GitCredential(name="abi-alice-1", username="abi", token=TOKEN_VALUE)
+    with pytest.raises(InvalidRequestError):
+        _adapter(address).provision_sandbox(
+            _request(repository="acme/proj", git=git, branch=branch)
+        )
+    assert state.sandboxes == {} and state.providers == {}
+
+
+def test_a_branch_needs_a_repository(gateway):
+    address, state = gateway
+    with pytest.raises(InvalidRequestError):
+        _adapter(address).provision_sandbox(_request(branch="main"))
+    assert state.sandboxes == {}
+
+
+def _profile(state: FakeState, workspace: str, profile_id: str) -> Any:
+    return state.profiles[(workspace, profile_id)]
+
+
+def test_the_mcp_endpoint_is_on_the_allow_list_with_its_own_profile(gateway):
+    address, state = gateway
+    adapter = _adapter(address)
+    adapter.use_mcp_endpoint("https://api.example.com/api/agent-sessions/mcp")
+    status = adapter.provision_sandbox(_request())
+    workspace, sandbox = status.id.split(".")
+    profile = _profile(state, workspace, MCP_PROFILE)
+    (endpoint,) = profile.endpoints
+    assert (endpoint.host, endpoint.port) == ("api.example.com", 443)
+    (credential,) = profile.credentials
+    assert list(credential.env_vars) == [MCP_KEY_ENV]
+    assert credential.stable_placeholder and credential.auth_style == "bearer"
+    assert sorted(b.path for b in profile.binaries) == sorted(AGENT_BINARIES)
+    rules = state.sandboxes[(workspace, sandbox)].spec.policy.network_policies
+    rule = rules["abi_mcp"]
+    assert [(e.host, e.port) for e in rule.endpoints] == [("api.example.com", 443)]
+    assert sorted(b.path for b in rule.binaries) == sorted(AGENT_BINARIES)
+
+
+def test_without_an_mcp_endpoint_there_is_no_mcp_profile_or_rule(gateway):
+    address, state = gateway
+    status = _adapter(address).provision_sandbox(_request())
+    workspace, sandbox = status.id.split(".")
+    assert (workspace, MCP_PROFILE) not in state.profiles
+    rules = state.sandboxes[(workspace, sandbox)].spec.policy.network_policies
+    assert "abi_mcp" not in rules
+
+
+@pytest.mark.parametrize(
+    "url", ["ftp://host/mcp", "https://user:pw@host/mcp", "not a url", "https:///mcp"]
+)
+def test_a_bad_mcp_endpoint_is_refused(gateway, url):
+    address, _ = gateway
+    with pytest.raises(InvalidRequestError):
+        _adapter(address).use_mcp_endpoint(url)
+
+
+def test_a_workspace_made_before_the_mcp_endpoint_gets_its_profile_at_the_grant(
+    gateway,
+):
+    address, state = gateway
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+    workspace, _ = status.id.split(".")
+    assert (workspace, MCP_PROFILE) not in state.profiles
+    adapter.use_mcp_endpoint("http://host.openshell.internal:9879/mcp")
+    grant = adapter.grant_credential(
+        workspace_id=status.id,
+        profile=MCP_PROFILE,
+        value=SECRET_VALUE,
+        label="agent_session/s1",
+        env_var=MCP_KEY_ENV,
+    )
+    assert grant.env_vars == (MCP_KEY_ENV,)
+    (endpoint,) = _profile(state, workspace, MCP_PROFILE).endpoints
+    assert (endpoint.host, endpoint.port) == ("host.openshell.internal", 9879)
+
+
+def test_a_credential_gets_a_new_value_under_the_same_stable_placeholder(
+    gateway, log_lines
+):
+    address, state = gateway
+    adapter = _adapter(address)
+    adapter.use_mcp_endpoint("https://api.example.com/mcp")
+    status = adapter.provision_sandbox(_request())
+    grant = adapter.grant_credential(
+        workspace_id=status.id,
+        profile=MCP_PROFILE,
+        value="first-key-value",
+        label="agent_session/s1",
+        env_var=MCP_KEY_ENV,
+    )
+    before = adapter.credential_placeholder(workspace_id=status.id, env_var=MCP_KEY_ENV)
+    assert before.startswith("openshell:resolve:env:s") and before.endswith(MCP_KEY_ENV)
+    adapter.update_credential(
+        workspace_id=status.id, provider=grant.provider, value="second-key-value"
+    )
+    workspace, _ = status.id.split(".")
+    provider = state.providers[(workspace, grant.provider)]
+    assert dict(provider.credentials) == {MCP_KEY_ENV: "second-key-value"}
+    assert state.updates == [grant.provider]
+    after = adapter.credential_placeholder(workspace_id=status.id, env_var=MCP_KEY_ENV)
+    assert after == before
+    assert not any("key-value" in line for line in log_lines)
+
+
+def test_a_placeholder_is_read_only_when_it_is_one(gateway):
+    address, _ = gateway
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+    with pytest.raises(CodingEnvironmentError, match="no placeholder") as caught:
+        adapter.credential_placeholder(workspace_id=status.id, env_var="PATH")
+    assert "/usr" not in str(caught.value)  # never what the variable holds
+    with pytest.raises(InvalidRequestError):
+        adapter.credential_placeholder(workspace_id=status.id, env_var="A;B")
+
+
+def test_a_credential_of_another_sandbox_is_neither_changed_nor_revoked(gateway):
+    address, state = gateway
+    adapter = _adapter(address)
+    mine = adapter.provision_sandbox(_request())
+    other = adapter.provision_sandbox(_request("other"))
+    grant = adapter.grant_credential(
+        workspace_id=other.id, profile="abi-claude-code", value=SECRET_VALUE, label="K"
+    )
+    with pytest.raises(WorkspaceNotFoundError):
+        adapter.update_credential(
+            workspace_id=mine.id, provider=grant.provider, value="x"
+        )
+    adapter.revoke_credential(workspace_id=mine.id, provider=grant.provider)
+    workspace, sandbox = other.id.split(".")
+    assert state.attached[(workspace, sandbox)] == [grant.provider]
+    assert state.updates == []
+
+
+def test_revoke_detaches_and_deletes_a_credential_and_does_no_harm_twice(gateway):
+    address, state = gateway
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+    grant = adapter.grant_credential(
+        workspace_id=status.id, profile="abi-claude-code", value=SECRET_VALUE, label="K"
+    )
+    adapter.revoke_credential(workspace_id=status.id, provider=grant.provider)
+    workspace, sandbox = status.id.split(".")
+    assert state.attached[(workspace, sandbox)] == []
+    assert (workspace, grant.provider) not in state.providers
+    adapter.revoke_credential(workspace_id=status.id, provider=grant.provider)
+    adapter.revoke_credential(workspace_id="not-an-id", provider=grant.provider)
 
 
 def test_delete_removes_the_sandbox_and_its_providers_and_does_no_harm_twice(gateway):
@@ -658,3 +832,69 @@ def test_a_kill_from_another_task_leaves_the_exit_to_the_reader(gateway):
     items, code = asyncio.run(run())
     assert items[0].data == b"start\n"
     assert items[-1].stream == "exit" and items[-1].exit_code == 143 == code
+
+
+def test_a_public_only_rule_gets_the_public_addresses():
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        PUBLIC_ADDRESSES,
+        ComposedSandboxPolicy,
+        PolicyRule,
+    )
+
+    message = OpenShellAdapter.policy_message(
+        ComposedSandboxPolicy(
+            rules=(
+                PolicyRule(
+                    "abi_ws_1",
+                    "a.example.com",
+                    443,
+                    ("/usr/bin/curl",),
+                    public_only=True,
+                ),
+                PolicyRule("abi_git", "forge.example.org", 443, ("/usr/bin/git",)),
+            )
+        )
+    )
+    (limited,) = message.network_policies["abi_ws_1"].endpoints
+    (forge,) = message.network_policies["abi_git"].endpoints
+    assert list(limited.allowed_ips) == list(PUBLIC_ADDRESSES)
+    assert list(forge.allowed_ips) == []
+
+
+# -- the platform's blocks ------------------------------------------------------------
+
+
+def test_the_configured_blocks_are_in_the_policy_base():
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        HostPattern,
+    )
+
+    adapter = _adapter(
+        "127.0.0.1:1",
+        blocked=[
+            {"host": "HOST.openshell.internal"},
+            {"host": "localhost", "port": 5432},
+            {"host": "host.openshell.internal"},
+        ],
+    )
+    base = adapter.policy_base()
+    assert base.blocked == (
+        HostPattern("host.openshell.internal"),
+        HostPattern("localhost", 5432),
+    )
+    assert _adapter("127.0.0.1:1").policy_base().blocked == ()
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"host": "10.0.0.1"},
+        {"host": "*.com"},
+        {"host": "example.com", "port": 0},
+        {"host": "example.com", "binaries": ["/usr/bin/curl"]},
+        "example.com",
+    ],
+)
+def test_a_bad_block_is_refused_at_start(item):
+    with pytest.raises(InvalidRequestError):
+        _adapter("127.0.0.1:1", blocked=[item])

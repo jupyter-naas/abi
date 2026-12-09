@@ -4,7 +4,13 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
+
+if TYPE_CHECKING:
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        SandboxPolicySource,
+        SandboxPolicyWriter,
+    )
 
 # ---------------------------------------------------------------------------
 # Normalized, backend-agnostic DTOs
@@ -37,6 +43,9 @@ class WorkspaceStatus:
     owner: str = ""
     template: str = ""
     created_at: str | None = None  # ISO 8601
+    # What made it, when the engine marked it (``provision(purpose=)``, in
+    # process only): an agent session's sandbox, for example. Empty otherwise.
+    purpose: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,9 +118,53 @@ class InvalidRequestError(CodingEnvironmentError):
 _ENVIRONMENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
 
 
+# A purpose: lowercase letters, digits and ``-`` (a label value).
+_PURPOSE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+
+
+def purpose_ok(purpose: object) -> bool:
+    """What made an environment (``provision(purpose=)``): 1 to 40 lowercase
+    letters, digits and ``-``, starting with a letter or a digit."""
+    return isinstance(purpose, str) and bool(_PURPOSE.fullmatch(purpose))
+
+
 def environment_name_ok(name: object) -> bool:
     """Lowercase letters, digits and ``-``, starting with a letter or a digit."""
     return isinstance(name, str) and bool(_ENVIRONMENT_NAME.fullmatch(name))
+
+
+def repository_ok(repository: object) -> bool:
+    """``<owner>/<name>``: two segments of letters, digits, ``.``, ``_``, ``-``,
+    none starting with ``.`` or ``-`` (git and a shell read none as an option)."""
+    if not isinstance(repository, str) or repository.count("/") != 1:
+        return False
+    return all(
+        part
+        and len(part) <= 100
+        and part[0] not in ".-"
+        and all(c.isascii() and (c.isalnum() or c in "._-") for c in part)
+        for part in repository.split("/")
+    )
+
+
+# A branch: segments of letters, digits, ``.``, ``_``, ``-`` split by ``/``.
+_BRANCH_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+
+
+def branch_name_ok(branch: object) -> bool:
+    """A git branch name that git and a shell take as it is: segments of
+    letters, digits, ``.``, ``_`` and ``-``, split by ``/``; no segment starts
+    with ``.`` or ``-`` or ends with ``.lock`` or ``.``; no ``..``; at most
+    200 characters; not ``HEAD`` and not under ``refs/`` (git reads those as
+    other refs). Stricter than ``git check-ref-format --branch``."""
+    if not isinstance(branch, str) or not 0 < len(branch) <= 200 or ".." in branch:
+        return False
+    if branch == "HEAD" or branch.startswith("refs/"):
+        return False
+    return all(
+        _BRANCH_SEGMENT.fullmatch(part) and not part.endswith((".lock", "."))
+        for part in branch.split("/")
+    )
 
 
 class ICodingEnvironmentAdapter(ABC):
@@ -312,9 +365,11 @@ class GitCredential:
 @dataclass(frozen=True)
 class SandboxRequest:
     """What ``provision_sandbox`` makes: one sandbox of ``owner`` in the ABI
-    ``organization`` and ``workspace`` (ids; empty for none), from a
-    template, with an optional clone of ``repository`` (``<owner>/<name>``)
-    into ``/sandbox/<name>``."""
+    ``organization`` and ``workspace`` (ids; empty for none), and in the work
+    ``project`` when the call names one, from a template, with an optional
+    clone of ``repository`` (``<owner>/<name>``) into ``/sandbox/<name>``, on
+    ``branch`` when given (checked out, or made from the default branch when
+    the repository has no such branch)."""
 
     owner: str
     organization: str
@@ -323,6 +378,11 @@ class SandboxRequest:
     name: str
     repository: str | None = None
     git: GitCredential | None = None
+    branch: str | None = None
+    # The engine's mark of what made it (``WorkspaceStatus.purpose``).
+    purpose: str | None = None
+    # The work project of the call's container (its sandbox policy applies).
+    project: str = ""
 
 
 @dataclass(frozen=True)
@@ -355,7 +415,9 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
     @abstractmethod
     def find_sandbox(self, request: SandboxRequest) -> WorkspaceStatus | None:
         """The sandbox that ``provision_sandbox(request)`` would make, when it
-        exists: the same owner, ABI workspace and name. None otherwise."""
+        exists: the same owner, ABI workspace, work project (none when the
+        request names none) and name. None otherwise: a sandbox of another
+        project is never taken again, since its policy is that project's."""
 
     @abstractmethod
     def grant_credential(
@@ -374,6 +436,52 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         the value."""
 
     @abstractmethod
+    def update_credential(
+        self, *, workspace_id: str, provider: str, value: str
+    ) -> None:
+        """A new value of a credential that ``grant_credential`` attached to the
+        sandbox (``provider``, its grant's). A profile whose credential has a
+        stable placeholder gives it to the processes that run, under the same
+        placeholder. No error or log holds the value."""
+
+    @abstractmethod
+    def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+        """Detach and delete a credential of the sandbox. Safe to repeat."""
+
+    @abstractmethod
+    def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
+        """Each credential that ``grant_credential`` attached to the sandbox
+        and that is still there (no value). An unknown sandbox has none."""
+
+    @abstractmethod
+    def credential_placeholder(self, *, workspace_id: str, env_var: str) -> str:
+        """The placeholder that the sandbox's processes see in ``env_var`` (an
+        attached credential's): what a process puts where the value goes."""
+
+    @abstractmethod
+    def use_mcp_endpoint(self, url: str) -> None:
+        """ABI's MCP endpoint as a sandbox reaches it (``http(s)://host[:port]/...``):
+        new sandboxes may reach it, and its provider profile (``abi-mcp``) is
+        given to their workspaces."""
+
+    @abstractmethod
     def git_token_names(self, *, workspace_id: str) -> list[str]:
         """The names of the git tokens that the sandbox holds, which its
         deletion revokes. An unknown sandbox has none."""
+
+    # -- the sandbox policy (not abstract: a backend with no policy has none) --
+
+    def sandbox_policy_writer(self) -> SandboxPolicyWriter | None:
+        """The writer of the sandboxes' network policies (``agent_session``'s
+        sandbox policy), or None when this backend writes none."""
+        return None
+
+    def use_sandbox_policy(self, source: SandboxPolicySource) -> None:
+        """Where a new sandbox's policy comes from, and whom a start tells:
+        the engine's sandbox policy service."""
+        return
+
+    def sandbox_started(self, *, workspace_id: str) -> None:
+        """A sandbox starts, or is taken again: its policy is written again.
+        Never raises."""
+        return

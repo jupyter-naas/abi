@@ -78,3 +78,60 @@ def test_agent_sessions_are_a_service_group():
         "agent_session:GetSession",
         "agent_session:ListAllSessions",
     }
+
+
+def test_work_is_a_service_group_with_its_projects():
+    group = levels.group("service:work")
+    assert group is not None and group.label == "Work"
+    actions = {a.action for a in group.actions}
+    assert actions >= {
+        "work:ListTasks",
+        "work:CreateTask",
+        "work:ApproveStage",
+        "work:UpdateWorkflow",
+        "work:ListProjects",
+        "work:CreateProject",
+        "work:UpdateProject",
+        "work:DeleteProject",
+    }
+    assert group.resources() == ["${scope}/work:*"]
+    assert group.choices("cap") == ["none", "read", "write", "admin"]
+
+
+def test_a_read_cap_on_work_refuses_the_project_writes_to_an_admin():
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+    from naas_abi_core.services.iam.IAMService import IAMService
+    from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+    from naas_abi_core.services.work.iam_catalog import CATALOG
+
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    iam._register_catalog(NEXUS)
+    iam._register_catalog(CATALOG)
+    h = IAMHarness(iam)
+    workspace = h.register()
+    with as_service_account("engine"):
+        project = iam.register_container("work", "project", "7", parent=workspace).name
+    admin = h.user("ada")
+    h.attach("builtin.admin", admin.id, workspace)
+    with as_service_account("engine"):
+        cap = iam.create_policy(
+            "Work read only",
+            {
+                "version": "2026-10-13",
+                "statements": levels.statements({"service:work": "read"}, "cap"),
+            },
+        )
+        iam.attach_policy(cap.id, admin.id, workspace)
+
+    def allowed(action: str, name: str) -> bool:
+        return h.allowed(f"work:{action}", name, admin)
+
+    assert not allowed("CreateProject", f"{workspace}/work:project/8")
+    assert not allowed("UpdateProject", project)
+    assert not allowed("DeleteProject", project)
+    assert not allowed("CreateTask", f"{project}/work:task/-")
+    assert allowed("GetProject", project)
+    assert allowed("ListProjects", project)
+    assert allowed("GetTask", f"{project}/work:task/3")

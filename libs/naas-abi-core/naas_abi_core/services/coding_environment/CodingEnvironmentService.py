@@ -34,7 +34,10 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceNotFoundError,
     WorkspaceStatus,
     WorkspaceTemplate,
+    branch_name_ok,
     environment_name_ok,
+    purpose_ok,
+    repository_ok,
 )
 from naas_abi_core.services.coding_environment.iam_catalog import CATALOG
 from naas_abi_core.services.coding_environment.ontologies.modules.CodingEnvironmentEventOntology import (
@@ -55,6 +58,10 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 
 if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        SandboxPolicySource,
+        SandboxPolicyWriter,
+    )
 
 # The owner segment of an environment whose owner this service does not know:
 # only grants on every environment (``environment/*``) reach it.
@@ -65,31 +72,32 @@ def _missing(workspace_id: str):
     return lambda: WorkspaceNotFoundError(f"Workspace {workspace_id} not found")
 
 
-def _repository_ok(repository: object) -> bool:
-    """``<owner>/<name>``: two segments of letters, digits, ``.``, ``_``, ``-``."""
-    if not isinstance(repository, str) or repository.count("/") != 1:
-        return False
-    return all(
-        part
-        and not part.startswith(".")
-        and all(c.isalnum() or c in "._-" for c in part)
-        for part in repository.split("/")
-    )
-
-
-def _placement() -> tuple[str, str]:
-    """The ABI organization and workspace ids of the call's container (empty
-    for none): where a sandbox is made."""
+def _placement() -> tuple[str, str, str]:
+    """The ABI organization, workspace and work project ids of the call's
+    container (empty for none): where a sandbox is made."""
     container = current_call_context().container
     if not container or container == UNRESOLVED:
-        return "", ""
+        return "", "", ""
     try:
         steps = parse_container(container)
     except ValueError:
-        return "", ""
+        return "", "", ""
     organization = next((s.value for s in steps if s.type == "organization"), "")
     workspace = next((s.value for s in steps if s.type == "workspace"), "")
-    return organization, workspace
+    project = next(
+        (s.value for s in steps if s.service == "work" and s.type == "project"), ""
+    )
+    return organization, workspace, project
+
+
+def _same_purpose(existing: WorkspaceStatus, purpose: str | None) -> None:
+    """An existing sandbox is adopted only for the purpose that marked it: a
+    sandbox that the engine did not mark is never taken for one of its own,
+    nor the reverse."""
+    if existing.purpose != (purpose or ""):
+        raise WorkspaceNameConflictError(
+            f"Workspace '{existing.name}' already exists for another use"
+        )
 
 
 class CodingEnvironmentService(ServiceBase):
@@ -252,6 +260,8 @@ class CodingEnvironmentService(ServiceBase):
         params: dict[str, str] | None = None,
         user_id: str | None = None,
         repository: str | None = None,
+        branch: str | None = None,
+        purpose: str | None = None,
     ) -> WorkspaceStatus:
         """Provision an environment for the call's principal, placed in the
         container of the call. ``user_id`` is ignored once the service checks.
@@ -259,16 +269,33 @@ class CodingEnvironmentService(ServiceBase):
         A sandbox adapter clones ``repository`` (``<owner>/<name>`` of the
         platform's forge) into ``/sandbox/<name>`` with a git token minted for
         the principal (``source_control``), revoked when the environment is
-        deleted."""
+        deleted; on ``branch`` when given (checked out, or made). An existing
+        environment of the same name keeps its clone and its branch.
+
+        ``purpose`` (in process only: no NATS field sets it) marks a sandbox
+        that the engine makes for its own use, such as an agent session's
+        (``WorkspaceStatus.purpose``): a sweep of the engine deletes only the
+        environments that carry its mark. An existing environment of the same
+        name with another mark is ``WorkspaceNameConflictError``."""
         if not environment_name_ok(name):
             raise InvalidRequestError(
                 "An environment's name is lowercase letters, digits and '-', "
                 "starting with a letter or a digit"
             )
-        if repository is not None and not _repository_ok(repository):
+        if repository is not None and not repository_ok(repository):
             raise InvalidRequestError("A repository is <owner>/<name>")
+        if branch is not None and (repository is None or not branch_name_ok(branch)):
+            raise InvalidRequestError(
+                "A branch is letters, digits, '.', '_', '-' and '/', with a repository"
+            )
         if repository is not None and not isinstance(self._adapter, ISandboxAdapter):
             raise InvalidRequestError("This adapter does not clone a repository")
+        if purpose is not None and (
+            not purpose_ok(purpose) or not isinstance(self._adapter, ISandboxAdapter)
+        ):
+            raise InvalidRequestError(
+                "A purpose is lowercase letters, digits and '-', for a sandbox"
+            )
         owner = user_id or ""
         if self._guard.enforcing:
             principal = self._principal()
@@ -288,6 +315,8 @@ class CodingEnvironmentService(ServiceBase):
                     template_id=template_id,
                     name=name,
                     repository=repository,
+                    branch=branch,
+                    purpose=purpose,
                 )
             else:
                 status = self._adapter.provision(
@@ -335,18 +364,24 @@ class CodingEnvironmentService(ServiceBase):
         template_id: str,
         name: str,
         repository: str | None,
+        branch: str | None = None,
+        purpose: str | None = None,
     ) -> WorkspaceStatus:
-        organization, workspace = _placement()
+        organization, workspace, project = _placement()
         request = SandboxRequest(
             owner=owner,
             organization=organization,
             workspace=workspace,
+            project=project,
             template_id=template_id,
             name=name,
             repository=repository,
+            branch=branch,
+            purpose=purpose,
         )
         existing = adapter.find_sandbox(request)
         if existing is not None:
+            _same_purpose(existing, purpose)
             # Idempotent ensure, in the call's own place: this owner's sandbox
             # of this name in this ABI workspace. It keeps its clone: a
             # repository asked now is not cloned into it.
@@ -361,6 +396,7 @@ class CodingEnvironmentService(ServiceBase):
             existing = adapter.find_sandbox(request)
             if existing is None:
                 raise
+            _same_purpose(existing, purpose)
             return self._adopt_sandbox(existing)
         except BaseException:
             # The adapter left no sandbox and no provider: the token goes too.
@@ -371,7 +407,22 @@ class CodingEnvironmentService(ServiceBase):
     def _adopt_sandbox(self, existing: WorkspaceStatus) -> WorkspaceStatus:
         if existing.phase in (PHASE_STOPPED, "stopping"):
             return self.start(workspace_id=existing.id)
-        return self.get_status(workspace_id=existing.id)
+        status = self.get_status(workspace_id=existing.id)
+        self._sandbox_started(existing.id)
+        return status
+
+    def _sandbox_started(self, workspace_id: str) -> None:
+        """A sandbox starts or is taken again: the backend writes its sandbox
+        policy again (never raises)."""
+        if not isinstance(self._adapter, ISandboxAdapter):
+            return
+        try:
+            self._adapter.sandbox_started(workspace_id=workspace_id)
+        except Exception as exc:  # noqa: BLE001 - the start goes on
+            logger.warning(
+                f"coding_environment: the policy of {workspace_id} was not "
+                f"written at its start ({type(exc).__name__})"
+            )
 
     def _mint_git_credential(self) -> GitCredential:
         """A revocable git token of the call's principal (``source_control``
@@ -428,6 +479,7 @@ class CodingEnvironmentService(ServiceBase):
     ) -> WorkspaceStatus:
         self._check("Start", workspace_id)
         status = self._adapter.start(workspace_id=workspace_id, params=params)
+        self._sandbox_started(workspace_id)
         self.__publish_event(
             WorkspaceStarted(workspace_id=workspace_id, phase=status.phase)
         )
@@ -547,17 +599,6 @@ class CodingEnvironmentService(ServiceBase):
         except Exception:  # noqa: BLE001
             return None
 
-    def get_harness_binding(self, *, workspace_id: str) -> str | None:
-        """Return OpenCode (or other harness) base URL when configured."""
-        fn = getattr(self._adapter, "get_harness_binding", None)
-        if not callable(fn):
-            return None
-        try:
-            self._check("GetAccess", workspace_id)
-            return fn(workspace_id=workspace_id)
-        except Exception:  # noqa: BLE001
-            return None
-
     # -- sandboxes ---------------------------------------------------------------
 
     def _sandbox_adapter(self) -> ISandboxAdapter:
@@ -626,6 +667,97 @@ class CodingEnvironmentService(ServiceBase):
             )
         finally:
             del value
+
+    def grant_credential(
+        self,
+        *,
+        workspace_id: str,
+        profile: str,
+        env_var: str,
+        value: str,
+        label: str,
+    ) -> CredentialGrant:
+        """Give the caller's own credential ``value`` (not a secret of the
+        secret service: a key that the caller made, such as an agent session's
+        MCP key) to the one sandbox ``workspace_id``, as ``env_var`` of the
+        provider profile ``profile``: its processes see only a placeholder.
+        ``label`` says where the value comes from, never the value. Checks
+        ``GrantSecret`` on the environment. In process only: no NATS subject."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        try:
+            return adapter.grant_credential(
+                workspace_id=workspace_id,
+                profile=profile,
+                value=value,
+                label=label,
+                env_var=env_var,
+            )
+        finally:
+            del value
+
+    def rotate_credential(
+        self, *, workspace_id: str, provider: str, value: str
+    ) -> None:
+        """A new value of a credential the sandbox holds (``CredentialGrant.provider``).
+        A credential with a stable placeholder (``abi-mcp``) reaches the
+        processes that run, under the placeholder they hold. Checks
+        ``GrantSecret``. In process only."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        try:
+            adapter.update_credential(
+                workspace_id=workspace_id, provider=provider, value=value
+            )
+        finally:
+            del value
+
+    def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+        """Detach and delete a credential of the sandbox. Checks
+        ``GrantSecret``. Safe to repeat. In process only."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        adapter.revoke_credential(workspace_id=workspace_id, provider=provider)
+
+    def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
+        """The credentials granted to the sandbox (``grant_secret``,
+        ``grant_credential``) that are still attached: no value. Checks
+        ``GrantSecret``. In process only: the engine finds what to revoke after
+        a restart."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        return adapter.credential_grants(workspace_id=workspace_id)
+
+    def credential_placeholder(self, *, workspace_id: str, env_var: str) -> str:
+        """The placeholder the sandbox's processes see in ``env_var``: what a
+        caller gives a process where the credential goes (a header). Checks
+        ``Exec``. In process only."""
+        adapter = self._sandbox_adapter()
+        self._check("Exec", workspace_id)
+        return adapter.credential_placeholder(
+            workspace_id=workspace_id, env_var=env_var
+        )
+
+    def sandbox_policy_writer(self) -> SandboxPolicyWriter | None:
+        """The backend's writer of the sandboxes' network policies, or None
+        (a backend with no policy, the NATS client). In process only, for the
+        engine's ``agent_session``."""
+        if not isinstance(self._adapter, ISandboxAdapter):
+            return None
+        return self._adapter.sandbox_policy_writer()
+
+    def use_sandbox_policy(self, source: SandboxPolicySource) -> None:
+        """Where a new sandbox's policy comes from (``agent_session``'s
+        sandbox policy service). In process only."""
+        if isinstance(self._adapter, ISandboxAdapter):
+            self._adapter.use_sandbox_policy(source)
+
+    def use_mcp_endpoint(self, url: str) -> None:
+        """ABI's MCP endpoint as a sandbox reaches it: on the allow-list of new
+        sandboxes, for the agent binaries, with its provider profile
+        (``abi-mcp``). The engine's ``agent_session`` sets it from its
+        ``mcp_url``. In process only, for the engine's own wiring."""
+        self._sandbox_adapter().use_mcp_endpoint(url)
 
     def wait_until_ready(
         self,

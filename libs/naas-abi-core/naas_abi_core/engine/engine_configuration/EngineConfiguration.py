@@ -97,6 +97,12 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_VectorStoreSe
     VectorStoreAdapterQdrantInMemoryConfiguration,
     VectorStoreServiceConfiguration,
 )
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_WorkService import (
+    WorkServiceConfiguration,
+)
+from naas_abi_core.engine.engine_configuration.utils.RetiredKeys import (
+    warn_retired_key,
+)
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.secret.SecretPorts import ISecretAdapter
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -206,6 +212,8 @@ class ServicesConfiguration(BaseModel):
     )
     # Agent sessions (ACP agents): off unless configured.
     agent_session: AgentSessionServiceConfiguration | None = None
+    # The work service (projects, the board, runs, workflows): off unless configured.
+    work: WorkServiceConfiguration | None = None
     # In-app notifications, web push and delayed email; off until the
     # platform offers the feature (the gate Nexus sets).
     notification: NotificationServiceConfiguration = Field(
@@ -269,6 +277,12 @@ class ServicesConfiguration(BaseModel):
             if self.agent_session is None:
                 return None
             return self.agent_session.local_storage(
+                document=self.document.document_adapter.local_storage()
+            )
+        if name == "work":
+            if self.work is None:
+                return None
+            return self.work.local_storage(
                 document=self.document.document_adapter.local_storage()
             )
         if name == "notification":
@@ -613,18 +627,6 @@ class NATSConfiguration(BaseModel):
         return data
 
 
-class OpencodeProviderConfiguration(BaseModel):
-    id: str
-    key: str
-    type: Literal["api"] = "api"
-    metadata: dict[str, str] = Field(default_factory=dict)
-
-
-class OpencodeConfiguration(BaseModel):
-    auth_file_path: str = "~/.local/share/opencode/auth.json"
-    providers: list[OpencodeProviderConfiguration] = Field(default_factory=list)
-
-
 class FirstPassConfiguration(BaseModel):
     """This is a first pass configuration that is used to load the secret service.
 
@@ -775,8 +777,6 @@ class EngineConfiguration(BaseModel):
 
     default_agent: str = "naas_abi AbiAgent"
 
-    opencode: OpencodeConfiguration = OpencodeConfiguration()
-
     # Validated here, used only by `abi dev up` in NATS mode (EngineConfiguration_Dev).
     dev: DevConfiguration = Field(default_factory=DevConfiguration)
 
@@ -791,6 +791,16 @@ class EngineConfiguration(BaseModel):
                 self.modules.append(
                     ModuleConfig(module=module, enabled=True, config={})
                 )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retired_opencode(cls, data: Any) -> Any:
+        """``opencode:`` configured the OpenCode harness, which agent sessions
+        replaced: accepted and ignored."""
+        if isinstance(data, dict) and "opencode" in data:
+            data = {k: v for k, v in data.items() if k != "opencode"}
+            warn_retired_key("opencode")
+        return data
 
     @model_validator(mode="after")
     def validate_modules(self) -> Self:

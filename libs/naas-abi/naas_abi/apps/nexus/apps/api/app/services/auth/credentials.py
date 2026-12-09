@@ -10,11 +10,15 @@ only where it belongs:
 | api-key   | a personal API key (``abi_pk_``) or the ``abi:delegated:api-key`` | ``/api/*`` but the session-only routes       |
 |           | token it is exchanged for                                         |                                              |
 | coding    | a coding environment's key or its ``abi:delegated:coding`` token  | the OpenAI gateway, ``/api/v1/*``            |
+| agent-    | an agent session's MCP key or its ``abi:delegated:agent-session`` | ABI's MCP route of agent sessions,           |
+| session   | token                                                             | ``/api/agent-sessions/mcp``, and nothing else|
 
 Everything else is refused here: an app-html link, a preview link, a remote app
 grant (they open their own routes, ``apps/links.py``), an agent delegation (it
 is for the kernel and the module hosts). None of them is a session: the browser
 or an app's JavaScript can read them, a coding agent runs in a container.
+An agent session's key works on its MCP route only, and that route takes no
+other kind: the route checks that the key is its session's current one.
 Nexus signs no token itself: it has no login, and ``secret_key`` signs
 nothing.
 
@@ -35,6 +39,7 @@ import jwt
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.engine.nats_auth import (
+    AGENT_SESSION_AUDIENCE,
     API_KEY_AUDIENCE,
     CODING_AUDIENCE,
     PERSONAL_KEY_PREFIX,
@@ -50,25 +55,31 @@ from naas_abi_core.services.iam.IAMPorts import (
     TokenExchange,
 )
 
-CredentialKind = Literal["session", "api-key", "coding"]
+CredentialKind = Literal["session", "api-key", "coding", "agent-session"]
 SESSION: CredentialKind = "session"
 API_KEY: CredentialKind = "api-key"
 CODING: CredentialKind = "coding"
+AGENT_SESSION: CredentialKind = "agent-session"
 
 _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     SESSION_AUDIENCE: SESSION,
     API_KEY_AUDIENCE: API_KEY,
     CODING_AUDIENCE: CODING,
+    AGENT_SESSION_AUDIENCE: AGENT_SESSION,
 }
 # The routes that take no key at all: the account, the credentials' own
 # administration, and the codes that enrol a machine (a code makes a key).
 SESSION_ONLY_PREFIXES = ("/api/auth/", "/api/iam/", "/api/machines/codes")
 GATEWAY_PREFIX = "/api/v1/"
 API_PREFIX = "/api/"
+# ABI's MCP route for the agents of agent sessions: their session keys only.
+AGENT_SESSION_MCP_PATH = "/api/agent-sessions/mcp"
 
 
 def accepted_kinds(path: str) -> frozenset[CredentialKind]:
     """The kinds of credential the route at ``path`` accepts."""
+    if path in (AGENT_SESSION_MCP_PATH, AGENT_SESSION_MCP_PATH + "/"):
+        return frozenset({AGENT_SESSION})
     if path.startswith(GATEWAY_PREFIX):
         return frozenset({SESSION, API_KEY, CODING})
     if path.startswith(SESSION_ONLY_PREFIXES):
@@ -88,7 +99,7 @@ class Credential:
     # The token's ``abi_scope``: a list of Allow statements that narrows what
     # the user may do through it (None: not narrowed).
     scope: tuple[dict[str, Any], ...] | None = None
-    # What it is bound to: a coding environment's sidecar.
+    # What it is bound to: a coding environment's sidecar, an agent session.
     resource: str | None = None
     token_id: str | None = None
     # When the token it came from expires (epoch seconds); None for a cookie.

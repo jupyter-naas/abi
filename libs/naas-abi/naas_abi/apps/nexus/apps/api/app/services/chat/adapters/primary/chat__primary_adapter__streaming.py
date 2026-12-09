@@ -563,35 +563,20 @@ async def stream_chat_response(
                             coding_active_branch.set(branch)
                         if request.workspace_id:
                             try:
-                                from naas_abi import ABIModule
                                 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__FastAPI import (
                                     lookup_code_bindings,
                                 )
-                                from naas_abi_core.services.agent.context import (
-                                    coding_harness_base,
-                                )
 
-                                coding_service = (
-                                    ABIModule.get_instance().engine.services.coding_environment
-                                )
-                                (
-                                    ws_base,
-                                    ws_secret,
-                                    harness_base,
-                                    _env_id,
-                                ) = await lookup_code_bindings(
+                                ws_base, ws_secret, _env_id = await lookup_code_bindings(
                                     db,
                                     workspace_id=str(request.workspace_id),
                                     user_id=str(current_user.id),
                                     repo_id=repo_id,
                                     branch=branch or "main",
-                                    service=coding_service,
                                 )
                                 if ws_base and ws_secret:
                                     coder_workspace_base.set(ws_base)
                                     coder_workspace_secret.set(ws_secret)
-                                if harness_base:
-                                    coding_harness_base.set(harness_base)
                             except Exception:
                                 logger.warning(
                                     "Failed to bind coding runtime for %s",

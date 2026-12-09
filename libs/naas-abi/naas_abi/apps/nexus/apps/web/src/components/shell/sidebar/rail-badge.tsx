@@ -8,6 +8,7 @@
 import { cn } from '@/lib/utils';
 import type { SidebarSection } from '@/stores/workspace';
 import { failuresBadge, useWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
+import { useWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
 
 export type RailBadge = {
   /** What it shows: a count ("3", "50+"). */
@@ -24,11 +25,22 @@ export function orchestrationsBadge(text: string | null): RailBadge | null {
   return { text, title: `${text} failed ${text === '1' ? 'run' : 'runs'} since you last looked` };
 }
 
+/** The person's agent sessions that wait for them (a permission, a question), as a badge. */
+export function agentSessionsBadge(text: string | null): RailBadge | null {
+  if (!text) return null;
+  return { text, title: `${text} ${text === '1' ? 'session waits' : 'sessions wait'} for you` };
+}
+
 /** Every section's badge in the current workspace. */
 export function useRailBadges(): RailBadges {
   const orchestrations = useWorkspaceOrchestrations();
-  const badge = orchestrationsBadge(failuresBadge(orchestrations?.failures ?? null));
-  return badge ? { orchestrations: badge } : {};
+  const agentSessions = useWorkspaceAgentSessions();
+  const badges: RailBadges = {};
+  const failed = orchestrationsBadge(failuresBadge(orchestrations?.failures ?? null));
+  if (failed) badges.orchestrations = failed;
+  const waiting = agentSessionsBadge(agentSessions?.waiting ?? null);
+  if (waiting) badges['agent-sessions'] = waiting;
+  return badges;
 }
 
 /** The item's accessible name, its badge said after it. */

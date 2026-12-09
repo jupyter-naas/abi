@@ -81,6 +81,21 @@ async def test_a_project_of_another_workspace_is_not_found():
         await acme.instructions_for(42)
 
 
+async def test_a_deleted_project_is_gone_and_its_listeners_hear_it(catalog):
+    heard = []
+    catalog.on_change(lambda: heard.append("changed"))
+    web = await catalog.add_project("web")
+    heard.clear()
+
+    deleted = await catalog.delete_project(web.id)
+
+    assert deleted == web
+    assert await catalog.projects() == []
+    assert heard == ["changed"]
+    with pytest.raises(ProjectNotFound):
+        await catalog.delete_project(web.id)
+
+
 async def test_listeners_hear_about_every_change(catalog):
     changes = []
     catalog.on_change(lambda: changes.append(1))

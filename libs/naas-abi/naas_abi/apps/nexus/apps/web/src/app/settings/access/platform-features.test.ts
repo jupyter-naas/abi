@@ -33,7 +33,7 @@ const state = (rows: FeatureRow[]): FeatureAccessState =>
     features: rows,
   }) as FeatureAccessState;
 
-const BEFORE = state([row('chat', 'Chat', 'everyone'), row('sheets', 'Sheets', 'nobody'), row('tasks', 'Tasks', 'nobody')]);
+const BEFORE = state([row('chat', 'Chat', 'everyone'), row('sheets', 'Sheets', 'nobody'), row('vectors', 'Vectors', 'nobody')]);
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -43,7 +43,7 @@ afterEach(async () => {
 
 describe('Platform › Access › Features, the platform picked', () => {
   it('lists every feature, offered or not, and offers one at once', async () => {
-    const save = vi.fn(async () => state([row('chat', 'Chat', 'everyone'), row('sheets', 'Sheets', 'everyone'), row('tasks', 'Tasks', 'nobody')]));
+    const save = vi.fn(async () => state([row('chat', 'Chat', 'everyone'), row('sheets', 'Sheets', 'everyone'), row('vectors', 'Vectors', 'nobody')]));
     const api = { read: vi.fn(async () => BEFORE), save } as unknown as FeatureAccessApi;
     mounted = await mount(PlatformFeatures, { api });
     await mounted.flush();

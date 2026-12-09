@@ -134,3 +134,70 @@ class AgentSessionClient:
         return await self._transport.call(
             "abi.svc.agent_session.v1.delete_profile", request, pb.DeleteProfileResponse
         )
+
+    async def direct_mode(self, request: pb.DirectModeRequest) -> pb.DirectModeResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.direct_mode", request, pb.DirectModeResponse
+        )
+
+    async def take_over(self, request: pb.TakeOverRequest) -> pb.TakeOverResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.take_over", request, pb.TakeOverResponse
+        )
+
+    async def give_back(self, request: pb.GiveBackRequest) -> pb.GiveBackResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.give_back", request, pb.GiveBackResponse
+        )
+
+    async def attach_terminal(
+        self, request: pb.AttachTerminalRequest
+    ) -> pb.AttachTerminalResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.attach_terminal",
+            request,
+            pb.AttachTerminalResponse,
+        )
+
+    async def get_sandbox_policy(
+        self, request: pb.GetSandboxPolicyRequest
+    ) -> pb.GetSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.get_sandbox_policy",
+            request,
+            pb.GetSandboxPolicyResponse,
+        )
+
+    async def update_sandbox_policy(
+        self, request: pb.UpdateSandboxPolicyRequest
+    ) -> pb.UpdateSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.update_sandbox_policy",
+            request,
+            pb.UpdateSandboxPolicyResponse,
+        )
+
+    async def effective_sandbox_policy(
+        self, request: pb.EffectiveSandboxPolicyRequest
+    ) -> pb.EffectiveSandboxPolicyResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.effective_sandbox_policy",
+            request,
+            pb.EffectiveSandboxPolicyResponse,
+        )
+
+    async def answer_access(
+        self, request: pb.AnswerAccessRequest
+    ) -> pb.AnswerAccessResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.answer_access", request, pb.AnswerAccessResponse
+        )
+
+    async def list_access_requests(
+        self, request: pb.ListAccessRequestsRequest
+    ) -> pb.ListAccessRequestsResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_access_requests",
+            request,
+            pb.ListAccessRequestsResponse,
+        )

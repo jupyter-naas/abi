@@ -142,13 +142,24 @@ def test_without_nats_only_the_serving_process_runs_agents():
     # with the same configuration never does.
     engine = _bare_engine(nats=None)
     engine.serve_agent_sessions()
-    engine.services.agent_session.start_runner.assert_called_once_with("engine-1")
+    # No job host without NATS: the runner runs the sandbox policy reconcile.
+    engine.services.agent_session.start_runner.assert_called_once_with(
+        "engine-1", reconcile=True
+    )
 
 
 def test_with_nats_the_lease_decides():
     engine = _bare_engine(nats=MagicMock())
     engine.serve_agent_sessions()
     engine.services.agent_session.start_runner.assert_not_called()
+
+
+def test_with_nats_the_job_host_runs_the_reconcile_and_not_the_runner():
+    engine = _bare_engine(nats=MagicMock())
+    engine._Engine__start_agent_sessions()  # type: ignore[attr-defined]
+    engine.services.agent_session.start_runner.assert_called_once_with(
+        "engine-1", reconcile=False
+    )
 
 
 def test_the_api_process_serves_agent_sessions(monkeypatch):
@@ -163,9 +174,12 @@ def test_the_api_process_serves_agent_sessions(monkeypatch):
         def serve_agent_sessions(self) -> None:
             calls.append("serve_agent_sessions")
 
+        def serve_work(self) -> None:
+            calls.append("serve_work")
+
     monkeypatch.setattr(api, "Engine", FakeEngine)
     api.LazyEngine().get()
-    assert calls == ["load", "serve_agent_sessions"]
+    assert calls == ["load", "serve_agent_sessions", "serve_work"]
 
 
 def test_the_example_programs_are_valid_and_profiles_are_checked_at_load():
@@ -197,11 +211,19 @@ def test_the_example_programs_are_valid_and_profiles_are_checked_at_load():
     claude = catalog.resolve("claude-code", None)
     assert claude.env["ANTHROPIC_MODEL"] == "claude-sonnet-5"
     assert claude.env["DISABLE_AUTOUPDATER"] == "1" and claude.mode == "default"
-    assert claude.secrets == (("ANTHROPIC_API_KEY", "anthropic", "ANTHROPIC_API_KEY"),)
+    assert claude.secrets == (
+        ("ANTHROPIC_API_KEY", "abi-claude-code", "ANTHROPIC_API_KEY"),
+    )
+    assert claude.env["MCP_TOOL_TIMEOUT"] == "600000"
+    assert claude.env["CLAUDE_CODE_EXECUTABLE"] == "/usr/local/bin/claude"
     assert "ANTHROPIC_API_KEY" not in claude.env  # a name, never a value in env
     opencode = catalog.resolve("opencode", None)
     assert (
         '"model":"anthropic/claude-sonnet-5"' in opencode.env["OPENCODE_CONFIG_CONTENT"]
+    )
+    assert '"mcp_timeout":600000' in opencode.env["OPENCODE_CONFIG_CONTENT"]
+    assert opencode.secrets == (
+        ("ANTHROPIC_API_KEY", "abi-opencode-anthropic", "ANTHROPIC_API_KEY"),
     )
     # A profile whose model its program does not run: refused at load.
     with pytest.raises(ValueError, match="does not run the model"):
@@ -248,6 +270,88 @@ def test_development_settings_need_single_user_development():
     assert service.mcp_url.endswith("/api/agent-sessions/mcp")
 
 
+def test_session_keys_come_from_the_engines_iam_and_live_eight_hours_by_default():
+    from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+        McpSessionKeyIAMAdapter,
+        McpSessionKeyInMemoryAdapter,
+    )
+
+    base = {
+        "store": "in_memory",
+        "live": "in_memory",
+        "transport": {"adapter": "in_memory"},
+    }
+    service = AgentSessionServiceConfiguration(**base).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyIAMAdapter)
+    assert service.runner.settings.mcp_key_seconds == 8 * 3600
+    service = AgentSessionServiceConfiguration(
+        **base, mcp_keys="in_memory", mcp_key_seconds=3600
+    ).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyInMemoryAdapter)
+    assert service.runner.settings.mcp_key_seconds == 3600
+    assert (
+        AgentSessionServiceConfiguration(**base, mcp_keys="none").load().mcp_keys
+        is None
+    )
+    # IAM allows a day at most; less than ten minutes would renew all the time.
+    for seconds in (599, 86401):
+        with pytest.raises(ValueError):
+            AgentSessionServiceConfiguration(**base, mcp_key_seconds=seconds)
+
+
+def test_a_configured_engine_gives_its_agents_the_mcp_server_with_a_session_key(
+    tmp_path,
+):
+    """``load()`` wires the session keys: an agent whose profile has tools gets
+    ABI's MCP server in ``session/new``, with the key its delivery gives."""
+    import json
+
+    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+    from naas_abi_core.services.agent_session.tests.support import (
+        of_kind,
+        wait_state,
+        wait_turn_end,
+    )
+
+    mcp_url = "https://api.example.com/api/agent-sessions/mcp"
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        live="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        programs=[FAKE_PROGRAM],
+        profiles=[
+            {
+                "id": "tooled",
+                "program": "fake",
+                "model": "fake-model",
+                "tools": ["list_agents"],
+            }
+        ],
+        credentials="in_memory",
+        mcp_url=mcp_url,
+        mcp_keys="in_memory",
+        offer_check=False,
+        single_user_development=True,
+    ).load()
+    service.start_runner("engine-1")
+    try:
+        session = service.start(workspace_id="ws-1", profile_id="tooled")
+        wait_state(service, session.id, "idle")
+        stored = service.store.get_session(session.id)
+        assert stored.mcp_key is not None
+        assert service.mcp_keys.is_active(stored.mcp_key.key_id)
+        turn = service.prompt(session.id, "servers")
+        wait_turn_end(service, session.id, turn)
+        said = json.loads(of_kind(service, session.id, EventKind.TEXT)[-1].data["text"])
+        assert said["mcp_servers"] == [
+            {"name": "abi", "url": mcp_url, "headers": ["Authorization"]}
+        ]
+        service.close(session.id)
+        assert not service.mcp_keys.is_active(stored.mcp_key.key_id)
+    finally:
+        service.stop_runner()
+
+
 def test_a_profile_runs_locally_only_in_single_user_development():
     local = {"id": "here", "program": "fake", "model": "fake-model", "runs": "local"}
     with pytest.raises(ValueError, match="single-user development"):
@@ -289,3 +393,262 @@ def test_a_program_names_its_machine_credentials():
             transport={"adapter": "in_memory"},
             programs=[{**FAKE_PROGRAM, "machine_credentials": ["not a name"]}],
         )
+
+
+def test_in_a_sandbox_each_slot_names_an_openshell_provider_profile_of_abi():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+        OPENCODE,
+    )
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    AgentSessionServiceConfiguration(**sandboxed, programs=[CLAUDE_CODE, OPENCODE])
+    for provider in ("anthropic", "abi-mcp", "abi-forgejo-git"):
+        slot = {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": provider}
+        program = {**CLAUDE_CODE, "secrets": [slot]}
+        with pytest.raises(ValueError, match="not an OpenShell provider profile"):
+            AgentSessionServiceConfiguration(**sandboxed, programs=[program])
+        # Outside a sandbox the provider is not used: no check.
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, programs=[program]
+        )
+
+
+def test_in_a_sandbox_a_slots_provider_has_one_credential_the_slots_own():
+    """A slot's secret reaches only its provider's hosts: a provider with
+    several vendors' keys and hosts (``abi-opencode``), or whose credential is
+    another variable, is refused at load."""
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        OPENCODE,
+    )
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    assert OPENCODE["secrets"][0]["provider"] == "abi-opencode-anthropic"
+    for env, provider in (
+        ("ANTHROPIC_API_KEY", "abi-opencode"),  # three vendors' hosts
+        ("OPENAI_API_KEY", "abi-claude-code"),  # its credential is another variable
+    ):
+        slot = {"name": "model_key", "env": env, "provider": provider}
+        with pytest.raises(ValueError, match="must have one credential"):
+            AgentSessionServiceConfiguration(
+                **sandboxed, programs=[{**OPENCODE, "secrets": [slot]}]
+            )
+
+
+def test_sandbox_policies_take_the_coding_environment_writer_by_default(tmp_path):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreDocumentAdapter import (
+        SandboxPolicyStoreDocumentAdapter,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterCodingEnvironmentAdapter import (
+        SandboxPolicyWriterCodingEnvironmentAdapter,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+    ).load()
+    assert isinstance(service.policy_ops.store, SandboxPolicyStoreDocumentAdapter)
+    assert isinstance(
+        service.policy_ops.writer, SandboxPolicyWriterCodingEnvironmentAdapter
+    )
+    assert service.policy_ops.max_write_attempts == 3
+    assert service.sandbox_policy_reconcile_seconds == 300
+    assert service.policy_ops.write_workers == 8
+    assert service.policy_ops.apply_seconds == 5.0
+    from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+        AccessRequestInboxNotificationAdapter,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreDocumentAdapter import (
+        AccessRequestStoreDocumentAdapter,
+    )
+
+    assert isinstance(service.access_ops.store, AccessRequestStoreDocumentAdapter)
+    assert isinstance(service.access_ops.inbox, AccessRequestInboxNotificationAdapter)
+    assert service.access_watchers.scan_seconds == 30.0
+    assert service.access_watchers.poll_seconds == 5.0
+    assert service.access_request_watchers is True
+    # Not wired to a coding environment: no sandbox to write.
+    assert service.policy_ops.writer.live_sandboxes(None) == []
+
+
+@pytest.mark.parametrize("backend", ["none", "no_writer", "raises"])
+def test_an_unwired_writer_warns_once_and_has_no_reconcile_job(tmp_path, backend):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterCodingEnvironmentAdapter import (
+        SandboxPolicyWriterCodingEnvironmentAdapter,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+    ).load()
+    writer = service.policy_ops.writer
+    assert isinstance(writer, SandboxPolicyWriterCodingEnvironmentAdapter)
+    # Before the wiring, the job list is the configured one.
+    assert service.sandbox_policy_reconcile_interval() == 300
+    services = MagicMock()
+    services.coding_environment_available.return_value = backend != "none"
+    if backend == "no_writer":
+        services.coding_environment.sandbox_policy_writer.return_value = None
+    if backend == "raises":
+        services.coding_environment.sandbox_policy_writer.side_effect = RuntimeError
+    warnings: list[str] = []
+    from naas_abi_core import logger
+
+    sink = logger.add(lambda m: warnings.append(str(m)), level="WARNING")
+    try:
+        writer.wire_services(services)
+    finally:
+        logger.remove(sink)
+    assert [w for w in warnings if "stored but not enforced" in w]
+    assert len(warnings) == 1
+    assert writer.wired is False
+    assert service.sandbox_policy_reconcile_interval() is None
+
+
+def test_a_wired_writer_keeps_its_reconcile_job(tmp_path):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+        SandboxPolicyWriterInMemoryAdapter,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+    ).load()
+    backend = SandboxPolicyWriterInMemoryAdapter()
+    services = MagicMock()
+    services.coding_environment.sandbox_policy_writer.return_value = backend
+    service.policy_ops.writer.wire_services(services)
+    assert service.policy_ops.writer.wired is True
+    assert backend.source is service.policy_ops
+    assert service.sandbox_policy_reconcile_interval() == 300
+
+
+def test_sandbox_policy_settings(tmp_path):
+    from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+        SandboxPolicyStoreInMemoryAdapter,
+    )
+
+    loaded = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        sandbox_policy={
+            "writer": "none",
+            "max_write_attempts": 5,
+            "write_workers": 2,
+            "apply_seconds": 3.5,
+            "access_request_scan_seconds": 60,
+            "access_request_poll_seconds": 2,
+        },
+    ).load()
+    assert isinstance(loaded.policy_ops.store, SandboxPolicyStoreInMemoryAdapter)
+    assert loaded.policy_ops.max_write_attempts == 5
+    assert loaded.policy_ops.write_workers == 2
+    assert loaded.policy_ops.apply_seconds == 3.5
+    assert loaded.sandbox_policy_reconcile_seconds is None  # no job
+    assert loaded.access_watchers.scan_seconds == 60.0
+    assert loaded.access_watchers.poll_seconds == 2.0
+    assert loaded.access_request_watchers is False  # no writer: nothing to follow
+    with pytest.raises(ValueError):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            sandbox_policy={"access_request_scan_seconds": 1},
+        )
+    with pytest.raises(ValueError):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            sandbox_policy={"access_request_poll_seconds": 0.5},
+        )
+    with pytest.raises(ValueError):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            sandbox_policy={"reconcile_seconds": 1},
+        )
+    with pytest.raises(ValueError):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, sandbox_policy={"writer": "openshell"}
+        )
+    with pytest.raises(ValueError):  # not below the NATS deadline of a save
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, sandbox_policy={"apply_seconds": 10}
+        )
+
+
+def test_the_ocsf_receiver_is_off_unless_configured(tmp_path):
+    transport = {"adapter": "in_memory", "config": {"state_root": str(tmp_path)}}
+    assert (
+        AgentSessionServiceConfiguration(transport=transport).load().sandbox_audit
+        is None
+    )
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport=transport,
+        ocsf_receiver={
+            "token_secret": "OPENSHELL_OTLP_TOKEN",
+            "path": "/collector/openshell/",
+            "max_body_bytes": 1024 * 1024,
+            "abi_identities": ["abi-operator"],
+        },
+    ).load()
+    receiver = service.sandbox_audit
+    assert receiver is not None
+    assert receiver.logs_path == "/collector/openshell/v1/logs"
+    assert receiver.max_body_bytes == 1024 * 1024
+    assert receiver.settings.token_secret == "OPENSHELL_OTLP_TOKEN"
+    # The receiver's marks share the policies' store; its sandboxes, their writer.
+    assert receiver.abi_identities() == ("abi-operator",)
+
+
+def test_the_ocsf_receiver_names_its_token_secret_and_a_path_outside_the_api():
+    transport = {"adapter": "in_memory"}
+    for bad in (
+        {"token_secret": "Bearer a token value"},  # a value, not a name
+        {"token_secret": "T", "path": "/api/otlp"},
+        {"token_secret": "T", "path": "/idp/otlp"},
+        {"token_secret": "T", "path": "otlp"},
+        {"token_secret": "T", "path": "/a/../b"},
+        {"token_secret": "T", "max_body_bytes": 10},
+        {"path": "/otlp"},  # no secret
+    ):
+        with pytest.raises(ValueError):
+            AgentSessionServiceConfiguration(transport=transport, ocsf_receiver=bad)
+
+
+def test_the_ocsf_receiver_reads_its_token_from_the_secret_service(tmp_path):
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        ocsf_receiver={"token_secret": "OPENSHELL_OTLP_TOKEN"},
+    ).load()
+    services = MagicMock()
+    services.secret_available.return_value = True
+    services.secret.get.side_effect = lambda name: (
+        "made-for-this-test" if name == "OPENSHELL_OTLP_TOKEN" else None
+    )
+    service.set_services(services)
+    assert service.sandbox_audit is not None
+    assert service.sandbox_audit.authorized("Bearer made-for-this-test")
+    assert not service.sandbox_audit.authorized("Bearer other")
+
+
+def test_the_reconcile_job_runs_every_configured_interval(tmp_path):
+    from naas_abi_core.services.agent_session.AgentSessionJobs import (
+        RECONCILE_JOB,
+        AgentSessionJobs,
+    )
+
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        sandbox_policy={"writer": "in_memory", "reconcile_seconds": 120},
+    ).load()
+    jobs = AgentSessionJobs(service, service.sandbox_policy_reconcile_seconds)
+    (descriptor,) = jobs.jobs
+    assert descriptor.name == RECONCILE_JOB
+    assert [t.spec for t in descriptor.triggers] == ["120s"]
+    context = MagicMock()
+    assert jobs.reconcile(context) == {"checked": 0, "repaired": 0, "failed": 0}

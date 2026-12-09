@@ -39,7 +39,7 @@ import contextlib
 import re
 import threading
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any, TypeVar
 
 from google.protobuf.message import DecodeError, Message
@@ -56,7 +56,10 @@ from naas_abi_core.engine.call_context import current_call_context
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentConnection,
     AgentTransport,
+    FileTarget,
+    InvalidContentError,
     LaunchSpec,
+    TerminalSize,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
     Machine,
@@ -83,6 +86,7 @@ STATUS_SECONDS = 10.0
 # The largest ``input`` request: far below the broker's message limit.
 INPUT_BYTES = 256 * 1024
 STDERR_TAIL_BYTES = 4096
+NO_FILES_ON_MACHINES = "A session on an enrolled machine takes no file yet"
 # How long ``close`` waits for the node to report the end of a killed process.
 CLOSE_WAIT_SECONDS = 10.0
 # How long ``read`` waits, at the end of the output, for the exit status and
@@ -473,13 +477,9 @@ class AgentTransportMachineAdapter(AgentTransport):
         check_seconds: float = CHECK_SECONDS,
         status_seconds: float = STATUS_SECONDS,
     ) -> None:
-        if network_policy is None:
-            from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-                MachineNetworkPolicyStaticAdapter,
-            )
-
-            network_policy = MachineNetworkPolicyStaticAdapter()
-        self.network_policy = network_policy
+        # None until the service binds the organisations' policies
+        # (``bind_network_policy``); an unbound transport sends no egress.
+        self.network_policy: MachineNetworkPolicy | None = network_policy
         self.open_timeout = open_timeout
         self.call_timeout = call_timeout
         self.check_seconds = check_seconds
@@ -499,6 +499,12 @@ class AgentTransportMachineAdapter(AgentTransport):
         in a thread) and whether it is online (``MachineService.heard_from``:
         memory only, it runs on the caller's loop)."""
         self._machine, self._online = machine, online
+
+    def bind_network_policy(self, network_policy: MachineNetworkPolicy) -> None:
+        """The sandbox policies' composer (``AgentSessionService``), unless the
+        transport was made with a network policy of its own."""
+        if self.network_policy is None:
+            self.network_policy = network_policy
 
     def attach(self, nc: Any, loop: asyncio.AbstractEventLoop) -> None:
         with self._lock:
@@ -525,7 +531,12 @@ class AgentTransportMachineAdapter(AgentTransport):
 
     # -- AgentTransport ---------------------------------------------------------------
 
-    async def open(self, spec: LaunchSpec) -> AgentConnection:
+    async def open(
+        self, spec: LaunchSpec, *, terminal: TerminalSize | None = None
+    ) -> AgentConnection:
+        if terminal is not None:
+            # A node runs ACP processes only: no PTY (no takeover on a machine).
+            raise ValueError("The machine transport opens no terminal")
         if not spec.machine_id:
             raise ValueError("A launch spec on a machine names its machine")
         if self._machine is None:
@@ -546,7 +557,7 @@ class AgentTransportMachineAdapter(AgentTransport):
                 f"Machine {machine.name or machine.id} is offline: start abi-node up on it"
             )
         policy = b""
-        if not spec.direct:
+        if not spec.direct and self.network_policy is not None:
             policy = await asyncio.to_thread(self.network_policy.for_session, spec)
         request = pb.OpenRequest(
             session_id=spec.session_id,
@@ -612,6 +623,22 @@ class AgentTransportMachineAdapter(AgentTransport):
                 pb.KillResponse,
                 self.call_timeout,
             )
+
+    # -- a person's files ---------------------------------------------------------------
+
+    # ``node/v1`` has no operation that writes a file: a session on a machine
+    # takes none. Its node removes the session's folder at ``close_session``.
+
+    def paste_folder(self, target: FileTarget) -> str | None:
+        return None
+
+    async def put_file(
+        self, target: FileTarget, *, name: str, chunks: AsyncIterator[bytes]
+    ) -> str:
+        raise InvalidContentError(NO_FILES_ON_MACHINES)
+
+    async def remove_files(self, target: FileTarget) -> None:
+        return None
 
     # -- sessions on a node -------------------------------------------------------------
 
@@ -703,10 +730,26 @@ class AgentTransportRoutingAdapter(AgentTransport):
     ) -> None:
         self.default, self.on_machines = default, machines
 
-    async def open(self, spec: LaunchSpec) -> AgentConnection:
+    async def open(
+        self, spec: LaunchSpec, *, terminal: TerminalSize | None = None
+    ) -> AgentConnection:
         if spec.machine_id:
-            return await self.on_machines.open(spec)
-        return await self.default.open(spec)
+            return await self.on_machines.open(spec, terminal=terminal)
+        return await self.default.open(spec, terminal=terminal)
+
+    def _for(self, target: FileTarget) -> AgentTransport:
+        return self.on_machines if target.machine_id else self.default
+
+    def paste_folder(self, target: FileTarget) -> str | None:
+        return self._for(target).paste_folder(target)
+
+    async def put_file(
+        self, target: FileTarget, *, name: str, chunks: AsyncIterator[bytes]
+    ) -> str:
+        return await self._for(target).put_file(target, name=name, chunks=chunks)
+
+    async def remove_files(self, target: FileTarget) -> None:
+        await self._for(target).remove_files(target)
 
     def wire_services(self, services: Any) -> None:
         wire = getattr(self.default, "wire_services", None)

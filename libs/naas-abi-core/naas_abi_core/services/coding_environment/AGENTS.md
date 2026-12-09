@@ -7,6 +7,9 @@ Provision and manage coding workspaces through interchangeable providers.
 ## Files
 
 - `CodingEnvironmentPorts.py`: port, value types, and domain errors.
+- `adapters/secondary/OpenShellSandboxPolicyWriter.py`: the sandbox policy
+  writer of the OpenShell adapter (`UpdateConfig`), and the sandboxes'
+  draft policies (the access requests of `agent_session`).
 - `CodingEnvironmentService.py`: service orchestration and event publication.
 - `CodingEnvironmentFactory.py`: composition helpers.
 - `adapters/primary/`: NATS RPC server.
@@ -42,7 +45,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
 | read | `GetStatus`, `GetLogs`: `environment` |
-| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key): `environment`, in process only (no NATS subject) |
+| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 
 - **Resources.** `environment/<owner principal id>/<environment id>` is personal,
@@ -67,8 +70,8 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
   environment is then placed in the container of the call. A container IAM does
   not know is refused as not found.
 - `list_environments` keeps the caller's own; `list_all_environments` needs the
-  admin `ListAllEnvironments`. `get_runtime_binding` and `get_harness_binding`
-  return a credential, so they need `GetAccess` (None when denied).
+  admin `ListAllEnvironments`. `get_runtime_binding` returns a credential, so
+  it needs `GetAccess` (None when denied).
 - Wire codes `PERMISSION_DENIED` and `NOT_FOUND`; an invisible environment is
   `WORKSPACE_NOT_FOUND`.
 - Audit events go through `EventService.emit`.
@@ -91,21 +94,19 @@ OpenShellAdapter (sandboxes, below), CoderAdapter, CodeServerComposeAdapter, Loc
   it serves one user (another user's `provision` is `AccessDeniedError`). Its
   checkouts stay under `workspaces_root/<user>/<name>`, an existing directory is
   never replaced, and it clones only the platform's forge: an `<owner>/<name>` of
-  the local git root (`repos_root`) or of `forge_url`. The sidecar and the
-  OpenCode harness start with an allow-listed environment
-  (`naas_abi_core.utils.process_environment`) and a home of their own under
-  `workspaces_root/<user>/.home/<name>`, never the engine's; the harness gets
-  its own provider credentials file there (`opencode.providers`).
-  Tests: `adapters/secondary/LocalDirectoryAdapter_test.py`.
+  the local git root (`repos_root`) or of `forge_url`. The sidecar starts with
+  an allow-listed environment (`naas_abi_core.utils.process_environment`) and a
+  home of its own under `workspaces_root/<user>/.home/<name>`, never the
+  engine's: the engine's environment (its provider keys included) does not
+  reach it. Tests: `adapters/secondary/LocalDirectoryAdapter_test.py`.
+- **Retired settings.** The adapter no longer starts a coding harness (agent
+  sessions replaced it). `harness`, `harness_port_start`, `harness_port_end`,
+  `opencode_bin`, `opencode_model` and `opencode_startup_timeout` in its
+  configuration are accepted and ignored, with one warning each per process
+  (`engine_configuration/utils/RetiredKeys.py`); remove them.
 - **A failed provision leaves nothing.** Once `provision` has made the checkout,
-  any failure (port, clone, sidecar, harness, the record) stops what it started
-  and removes the checkout and the home, with the harness credentials in it: the
-  name provisions again.
-- **The harness's provider credentials come from `opencode.providers` only.**
-  The engine's environment (its provider keys included) does not reach the
-  harness. With no provider configured, the harness still starts and passes its
-  health check, but every prompt fails on provider authentication: the adapter
-  and `OpencodeAgent` log a warning when they start it without credentials.
+  any failure (port, clone, sidecar, the record) stops what it started and
+  removes the checkout and the home: the name provisions again.
 - **Network settings pass.** The allow-list keeps proxies (`HTTP(S)_PROXY`,
   `ALL_PROXY`, `NO_PROXY`) and certificate authorities (`SSL_CERT_FILE`,
   `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`).
@@ -142,6 +143,8 @@ coding_environment_adapter:
     egress:                                    # the allow-list
       - host: pypi.org
         binaries: [/usr/bin/python3]
+    blocked:                                   # the platform's blocks (host, port: none for every port)
+      - host: host.openshell.internal
 ```
 
 - **Identity.** One mTLS client certificate. The CA, the certificate and the
@@ -170,10 +173,21 @@ coding_environment_adapter:
   `find_user` return the principal id (no accounts in the gateway);
   `get_access` raises `NotImplementedError` (no editor URL).
 - **A second provision** of the same name, by the same owner, in the same ABI
-  workspace, gives the existing sandbox (`find_sandbox`), started if it was
-  stopped. A sandbox of another workspace is never adopted. The existing
+  workspace and work project, gives the existing sandbox (`find_sandbox`),
+  started if it was stopped. A sandbox of another workspace, or of another
+  project (or none), is never adopted: the project is part of the sandbox's
+  name when the request names one, and `find_sandbox` checks the
+  `abi.project` annotation too. So each sandbox keeps its own project's
+  policy, and a block of one project always applies to its sandboxes. The existing
   sandbox keeps its clone: a `repository` asked again is not cloned, and no
   token is minted.
+- **A purpose** (`provision(purpose=...)`, in process only: no NATS field sets
+  it) marks a sandbox that the engine makes for its own use: the label
+  `abi.purpose`, read back as `WorkspaceStatus.purpose` (`agent_session` marks
+  its sessions' sandboxes `agent-session`, and its sweep deletes only those).
+  A second provision adopts a sandbox only with the same purpose, or both
+  with none; else `WorkspaceNameConflictError`. A purpose is 1 to 40
+  lowercase letters, digits and `-`.
 - **Images.** A template is an image pinned by digest
   (`<name>@sha256:<digest>`); a reference without a digest is refused, in the
   configuration and in the constructor. ABI's agent image is
@@ -188,13 +202,97 @@ coding_environment_adapter:
 - **Policy.** The adapter writes the whole policy at create: files read-write
   on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
   `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
-  the endpoints of the attached providers (for their binaries). There are no
-  access requests yet: a denied host stays denied.
+  the endpoints of the attached providers (for their binaries). The network
+  part is the **composed sandbox policy** of the sandbox's organisation,
+  workspace and project (`agent_session`'s `AGENTS.md`, "Sandbox policy"):
+  `policy_base()` gives the base (the `egress` list as the platform's rules
+  `abi_egress_<i>`, which a block removes; the forge `abi_git` and the MCP
+  endpoint `abi_mcp` as ABI's own, which no block removes; the `blocked`
+  list as the platform's blocks, checked at start as a `blocked` entry of a
+  sandbox policy; a `public_only` rule, of an entry or a grant, is written
+  with `allowed_ips` = `PUBLIC_ADDRESSES`, so its host never reaches a private
+  address), and
+  `composed_policy(placement)` asks the bound `SandboxPolicySource`
+  (`use_sandbox_policy`). With no source, or no document, the policy is the
+  one of earlier versions. The fixed part (filesystem, Landlock, process) is
+  the same in each sandbox: the gateway refuses to change it on a live one.
+  A denied connection becomes a pending chunk of the sandbox's draft policy:
+  `agent_session`'s access requests (see "Drafts" below).
+- **Project label.** A sandbox provisioned for a work project
+  (`SandboxRequest.project`, set by the service from a `work:project` step of
+  the call's container) has the label and annotation `abi.project`, besides
+  `abi.org` and `abi.workspace`. A sandbox outside a workspace has none.
+- **A policy that is not composed** at create (the Document Service is down,
+  for example) is a `ProvisionFailedError` that names the sandbox: nothing is
+  made.
+- **Policy writer** (`OpenShellSandboxPolicyWriter.py`, the adapter's
+  `sandbox_policy_writer()`; `agent_session` binds its source to it):
+  - `live_sandboxes(container)` selects by labels: `abi.managed=true` and
+    `abi.org` for an organisation, the workspace's OpenShell workspace for a
+    workspace, and `abi.project` too for a project. It skips sandboxes that
+    are deleting, a workspace not found, and sandboxes that are not ABI's.
+    Each `LiveSandbox` has `backend_id`, the gateway's sandbox id
+    (`metadata.id`): OpenShell's OCSF records name a sandbox by it
+    (`agent_session/AGENTS.md`, "OpenShell's records").
+  - `gateway_identities()` is the subject (CN) of ABI's client certificate
+    (`OpenShellAdapter.operator_subject`, read from the secret once, with
+    `cryptography`), as the gateway's records name ABI's calls: `<CN>` when
+    ABI is an mTLS operator (an `Admin`), `user:<CN>` when it is not (a
+    `User`: the Docker driver with no OIDC, checked on a live gateway). The
+    OCSF receiver drops the gateway's records of ABI's own calls. A
+    certificate that cannot be read gives none, and a warning without it.
+  - `write(sandbox, policy)` calls `UpdateConfig` with the **full** policy
+    (never a merge), `expected_resource_version` = the sandbox's
+    `metadata.resource_version` as read, and the annotation
+    `abi.policy-hash` = the composed hash. `ABORTED` (another writer changed
+    the sandbox) and `NOT_FOUND` are a `PolicyWriteConflict`: the service
+    reads the sandbox again, composes again and writes again, with a limit.
+  - **A start writes the policy**: the service calls the adapter's
+    `sandbox_started` after a start and when it takes a running sandbox again
+    (`_adopt_sandbox`). It never raises.
+  - **Drafts** (the connections a sandbox denied, for `agent_session`'s
+    access requests): `drafts(sandbox)` reads the pending chunks
+    (`GetDraftPolicy`, `status_filter: pending`) as `DraftChunk`s: the host,
+    port, protocol and access of the proposed rule's first endpoint (an
+    access preset `READ_ONLY`, `READ_WRITE`, `FULL`; `tcp` is `full`), its
+    binaries, the binary that tried, the review token. A sandbox that is gone
+    has none. `approve_draft(sandbox, chunk)` (`ApproveDraftChunk` with the
+    chunk's review token: OpenShell merges the rule) and
+    `reject_draft(sandbox, chunk_id, reason)` (`RejectDraftChunk`); a chunk
+    that is not pending (`NOT_FOUND`, `FAILED_PRECONDITION`) is
+    `DraftNotPending`. `watch_drafts(sandbox, after_cursor)` follows
+    `WatchSandbox` (`follow_events`, `resume_after_cursor`): it gives the
+    cursor of each `draft_policy_update`, and its `cursor` is the last event
+    read, to resume after a dropped stream.
+  - The SDK's `OpenShellClient.update_policy` sends the request;
+    `named_rules` and `policy_of` build the policy from named rules. The fake
+    gateway (`naas_abi_sdk.openshell.fake_gateway`) has `UpdateConfig`: the
+    compare-and-set (`ABORTED`), a change of the fixed part
+    (`FAILED_PRECONDITION`), the reserved `_provider_` names
+    (`INVALID_ARGUMENT`), and `conflicts` and `failing_updates` for tests;
+    and the drafts: `propose` (a pending chunk and its
+    `draft_policy_update`), `GetDraftPolicy`, `ApproveDraftChunk` (the
+    review token checked, the rule merged), `RejectDraftChunk`,
+    `WatchSandbox` (resumes after a cursor; `cut_watches` drops the next
+    streams with `UNAVAILABLE`).
+  - **Binaries in OpenShell 0.1.10** (read in its source and docs, not
+    checked on a live gateway): each `network_policies` rule needs a
+    `binaries` list, and only the listed binaries reach its endpoints. A rule
+    with **no binaries lets no process through** (the supervisor's Rego
+    `binary_allowed` needs a match). A **glob path is accepted**: `*` is one
+    path component, `**` any depth, matched against the process's path and
+    its ancestors (`glob.match` with `/`). `/**` lets any binary through, so
+    ABI writes `/**` for an allowed entry that names no binary, and a
+    document that names binaries narrows the rule to them.
 - **Provider profiles.** `naas_abi_sdk/openshell/profiles/*.yaml`, imported
   into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
   (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
-  back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key) and
-  `abi-forgejo-git`. A profile names binaries by their real path: OpenShell
+  back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key, and
+  the three hosts: for a person's own grant), `abi-opencode-anthropic` (an
+  Anthropic key, api.anthropic.com only: the model key slot of agent
+  sessions' OpenCode program) and `abi-forgejo-git`, and `abi-mcp` (ABI's MCP route: a bearer credential
+  `ABI_MCP_KEY` with a **stable placeholder**, its endpoint the host of the
+  MCP URL; imported once `use_mcp_endpoint` sets it). A profile names binaries by their real path: OpenShell
   checks the kernel path of the process, not a link, so the image puts the real
   `claude`, `codex` and `opencode` binaries at `/usr/local/bin`.
 - **Grants (`grant_secret`).** The service checks `GrantSecret` on the
@@ -205,6 +303,41 @@ coding_environment_adapter:
   `openshell:resolve:env:...`; the proxy puts the value in at the profile's
   endpoints only. A second grant of the same variable replaces the first. The
   value is never returned, logged or in an error (gRPC error texts are scrubbed).
+- **A caller's own credential** (in process only, for the engine's
+  `agent_session`; see its `AGENTS.md`, "Sandboxes"):
+  - `grant_credential(workspace_id, profile, env_var, value, label)`: a value
+    that the caller made (an agent session's MCP key), not a secret of the
+    secret service, in a provider of `profile` attached to this one sandbox
+    (`GrantSecret`). `label` says where it comes from, never the value.
+  - `rotate_credential(workspace_id, provider, value)`: a new value of that
+    provider (`GrantSecret`), with OpenShell's `UpdateProvider`.
+    `RotateProviderCredential` is not used: it takes no value (it starts a
+    refresh that the gateway owns). A credential with a stable placeholder
+    keeps it, and a process that runs sends the new value at its next request
+    (checked live: about 8 seconds). A provider of another sandbox is never
+    changed.
+  - `revoke_credential(workspace_id, provider)`: detach and delete it
+    (`GrantSecret`); safe to repeat.
+  - `credential_grants(workspace_id)`: the credentials granted to the sandbox
+    that are still attached (`grant_secret` and `grant_credential`: its
+    providers of kind `grant`), each with its provider, profile and
+    variable, never a value (`GrantSecret`). An unknown sandbox has none. An
+    engine that starts after a crash finds there what to revoke.
+  - `credential_placeholder(workspace_id, env_var)`: the placeholder that the
+    sandbox's processes see in `env_var` (`Exec`), read from the sandbox. A
+    stable placeholder (`openshell:resolve:env:s<hex>_NAME`) is resolved only
+    in that form: give that text to a process (a header), not the bare
+    `openshell:resolve:env:NAME`. The text is checked to be a placeholder; an
+    error never shows it.
+  - `use_mcp_endpoint(url)`: ABI's MCP route as a sandbox reaches it. Its host
+    goes on the allow-list of new sandboxes for the agent binaries, and the
+    `abi-mcp` profile's endpoint becomes that host and port.
+- **Branches.** `provision(repository=..., branch=...)` checks out `branch`
+  after the clone, or makes it from the default branch when the repository
+  has none of that name. The name is checked (`branch_name_ok`: segments of
+  letters, digits, `.`, `_`, `-`, split by `/`, no `..`, no segment that ends
+  with `.lock` or `.`, not `HEAD` and not under `refs/`) and given after `--`.
+  A branch needs a repository.
 - **Git.** `git_url` is the forge's root (`http(s)://host[:port]`; a sub-path
   is refused). `provision(repository="<owner>/<name>")` needs the caller's forge
   user (Nexus calls `source_control.ensure_user` first; else
@@ -245,10 +378,15 @@ coding_environment_adapter:
   goes too, in all three cases. A command that clears its environment escapes
   the mark. `resize` needs stdin open. A background child that keeps stdout open
   makes the gateway end the exec with code 74.
-- **In process only.** `open_process` and `grant_secret` have no NATS subject:
+- **In process only.** `open_process`, `grant_secret`, `grant_credential`,
+  `rotate_credential`, `revoke_credential`, `credential_grants`,
+  `credential_placeholder` and `use_mcp_endpoint` have no NATS subject, and
+  no NATS field sets `provision`'s `purpose`:
   the NATS client and a service on another adapter raise
   `NotImplementedError`. An agent session service runs in the engine that owns
-  the adapter and speaks ACP over the `SandboxProcess` stream.
+  the adapter and speaks ACP over the `SandboxProcess` stream. In NATS mode
+  that engine's dependency container holds this service itself, not its NATS
+  client, when the adapter runs sandboxes (`EngineNATSDependencies.build`).
 - **Tests.** `adapters/secondary/OpenShellAdapter_test.py` runs against
   `naas_abi_sdk/openshell/fake_gateway.py`, a gRPC servicer in the test process (local
   processes stand for the sandbox's): no Docker. The generic contract is
@@ -287,6 +425,17 @@ Engine configuration can also construct adapters, including `nats_rpc`.
 ```bash
 uv run pytest libs/naas-abi-core/naas_abi_core/services/coding_environment/ --import-mode=importlib
 ```
+
+`adapters/secondary/OpenShellSandboxPolicyWriter_test.py` runs the policy
+writer against the fake gateway: the composed policy and the `abi.project`
+label at create, a save that reaches only its container's sandboxes, a
+compare-and-set lost and written again, the reconcile of an old hash, a
+failing gateway recorded once, a start, the fixed part refused, the
+gateway's sandbox id, and ABI's identity from a certificate made in the
+test; the pending chunks, an approval (a stale review token refused, the
+rule merged) and a rejection, and a watch that drops and resumes after
+its cursor. It runs
+in CI with the kernel services over a real broker (`standalone_sdk.yml`).
 
 ## Adding a new adapter
 

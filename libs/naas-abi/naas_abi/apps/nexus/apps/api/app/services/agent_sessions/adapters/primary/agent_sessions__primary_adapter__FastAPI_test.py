@@ -10,8 +10,12 @@ and gets every later event once, and a stopped session resumes with
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,10 +38,13 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     wait_for,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
+from naas_abi_core.engine.call_context import call_subject
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (  # noqa: E501
     EVENTS,
     NAMESPACE,
 )
+from naas_abi_core.services.agent_session.AgentSessionPorts import SessionSandbox, SessionSandboxes
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.MachinePorts import Machine, NodeFacts
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
@@ -259,6 +266,9 @@ def test_open_streams_are_bounded(world, served, monkeypatch):
 
 # -- refusals (the test client: no stream is read) --------------------------------------
 
+# A route's body that is one uploaded file (multipart), not JSON.
+FILE = ("a.txt", b"a", "text/plain")
+
 
 def _routes(sid: str, request_id: str = "r-1") -> list[tuple[str, str, dict | None]]:
     return [
@@ -269,6 +279,7 @@ def _routes(sid: str, request_id: str = "r-1") -> list[tuple[str, str, dict | No
         ("POST", f"{PREFIX}/{sid}/answers/{request_id}", {"option_id": "allow"}),
         ("POST", f"{PREFIX}/{sid}/cancel", None),
         ("POST", f"{PREFIX}/{sid}/resume", None),
+        ("POST", f"{PREFIX}/{sid}/files", FILE),
         ("POST", f"{PREFIX}/{sid}/close", None),
         ("GET", f"{PREFIX}/{sid}/events", None),
         ("GET", f"{PREFIX}/{sid}/stream", None),
@@ -285,8 +296,11 @@ def _bodies_checked_later(sid: str) -> list[tuple[str, str, dict | None]]:
     ]
 
 
-def _send(client: TestClient, user: str, method: str, url: str, body: dict | None):
-    return client.request(method, url, json=body, headers={"X-Test-User": user})
+def _send(client: TestClient, user: str, method: str, url: str, body: Any):
+    headers = {"X-Test-User": user}
+    if isinstance(body, tuple):
+        return client.request(method, url, files={"file": body}, headers=headers)
+    return client.request(method, url, json=body, headers=headers)
 
 
 def _started(client: TestClient, user: str = "alice") -> str:
@@ -371,6 +385,8 @@ def test_a_platform_admin_reads_a_session_and_may_not_act_on_it(world):
     assert _send(client, "root", "GET", f"{PREFIX}/{sid}", None).status_code == 200
     assert _send(client, "root", "GET", f"{PREFIX}/{sid}/events", None).status_code == 200
     refused = _send(client, "root", "POST", f"{PREFIX}/{sid}/prompt", {"content": "text"})
+    assert refused.status_code == 403
+    refused = _send(client, "root", "POST", f"{PREFIX}/{sid}/files", FILE)
     assert refused.status_code == 403
 
 
@@ -502,3 +518,187 @@ def test_a_start_on_a_machine_where_machines_are_off_is_a_422(world):
     assert refused.status_code == 422, refused.text
     for bad in ({"machine_id": ""}, {"machine_id": "m" * 257}, {"direct": "maybe"}):
         assert _send(client, "alice", "POST", PREFIX, {**body, **bad}).status_code == 422
+
+
+class _Forge:
+    """A forge: ``ensure_user`` makes the forge user of the call's subject (as
+    ``source_control`` does)."""
+
+    def __init__(self) -> None:
+        self.users: set[str] = set()
+        self.calls: list[dict[str, str | None]] = []
+
+    def ensure_user(self, *, email: str, username: str, external_id: str | None = None) -> str:
+        self.calls.append({"email": email, "username": username, "external_id": external_id})
+        subject = call_subject()
+        assert subject is not None
+        self.users.add(subject)
+        return subject
+
+
+class _CloningSandboxes(SessionSandboxes):
+    """A sandbox that clones the session's repository with its owner's git token,
+    which needs the owner's forge user (as ``coding_environment`` does)."""
+
+    def __init__(self, forge: _Forge, workdir: str) -> None:
+        self.forge, self.workdir = forge, workdir
+        self.cloned: list[tuple[str, str | None]] = []
+
+    def ensure(self, session) -> SessionSandbox:
+        if session.repository is not None:
+            if session.owner not in self.forge.users:
+                raise RuntimeError("Cloning a repository needs the caller's forge user")
+            self.cloned.append((session.repository, session.branch))
+        return SessionSandbox(environment_id=f"env-{session.id}", workdir=self.workdir)
+
+    def delete(self, session) -> None:
+        return None
+
+    def sweep(self, keep) -> list[str]:
+        return []
+
+
+def test_a_start_with_a_repository_ensures_the_forge_user_of_a_user_who_has_none(tmp_path):
+    forge = _Forge()
+    sandboxes = _CloningSandboxes(forge, str(tmp_path))
+    with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        service = build_service(tmp_path, nexus, documents, sandboxes=sandboxes)
+        service.start_runner("engine-1")
+        try:
+            client = TestClient(build_app(nexus, service, source_control=forge))
+            body = {"workspace_id": "ws-1", "profile_id": "fake", "repository": "acme/app"}
+            assert forge.users == set()  # alice has no forge user yet
+            started = _send(client, "alice", "POST", PREFIX, {**body, "branch": "feat/x"})
+            assert started.status_code == 201, started.text
+            sid = started.json()["id"]
+            wait_for(lambda: _state(client, sid) == "idle", what="idle")
+            assert sandboxes.cloned == [("acme/app", "feat/x")]
+            # With the user's email and a forge name made from the user's name.
+            assert forge.calls == [
+                {"email": "alice@example.com", "username": "alice", "external_id": "alice"}
+            ]
+            # A start with no repository makes no forge user.
+            plain = _send(
+                client, "bob", "POST", PREFIX, {"workspace_id": "ws-1", "profile_id": "fake"}
+            )
+            assert plain.status_code == 201, plain.text
+            assert len(forge.calls) == 1
+            # No source control: a repository is refused at once, with no session.
+            before = len(service.store.list_sessions(workspace_id="ws-1").items)
+            bare = TestClient(build_app(nexus, service))
+            refused = _send(bare, "alice", "POST", PREFIX, body)
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["detail"]["code"] == "SOURCE_CONTROL_UNAVAILABLE"
+            assert len(service.store.list_sessions(workspace_id="ws-1").items) == before
+        finally:
+            service.stop_runner()
+
+
+# -- files ------------------------------------------------------------------------------
+
+
+def _path(link: dict) -> Path:
+    return Path(unquote(urlparse(link["uri"]).path))
+
+
+def test_a_file_is_added_and_a_prompt_links_to_it(world):
+    nexus, service, _ = world
+    client = TestClient(build_app(nexus, service))
+    sid = _started(client)
+    wait_for(lambda: service.get(sid).state.value == "idle", what="idle")
+    data = bytes(range(256)) * 1000
+    added = _send(
+        client, "alice", "POST", f"{PREFIX}/{sid}/files", ("My notes.pdf", data, "application/pdf")
+    )
+    assert added.status_code == 201, added.text
+    link = added.json()
+    assert link["type"] == "resource_link" and link["name"] == "My-notes.pdf"
+    assert link["mimeType"] == "application/pdf" and link["size"] == len(data)
+    assert _path(link).read_bytes() == data
+    # Links only are a prompt; with text, the fake agent reads each file.
+    prompted = _send(
+        client,
+        "alice",
+        "POST",
+        f"{PREFIX}/{sid}/prompt",
+        {"content": [{"type": "text", "text": "files"}, link]},
+    )
+    assert prompted.status_code == 202, prompted.text
+    turn = prompted.json()["turn_id"]
+    wait_for(
+        lambda: any(
+            e.kind.value == "turn_end" and e.data["turn_id"] == turn
+            for e in service.events(sid, limit=1000)
+        ),
+        what="the turn's end",
+    )
+    said = [e.data["text"] for e in service.events(sid, limit=1000) if e.kind.value == "text"]
+    assert said[-1] == f"My-notes.pdf {len(data)} {hashlib.sha256(data).hexdigest()}"
+    events = _send(client, "alice", "GET", f"{PREFIX}/{sid}/events?limit=500", None).json()
+    message = [e for e in events["items"] if e["kind"] == "user_message"][-1]
+    assert message["data"]["content"][1] == link
+    only_links = _send(client, "alice", "POST", f"{PREFIX}/{sid}/prompt", {"content": [link]})
+    assert only_links.status_code == 202, only_links.text
+    # A link outside the session's files is the service's INVALID_REQUEST.
+    wait_for(lambda: service.get(sid).state.value == "idle", what="idle")
+    elsewhere = {**link, "uri": "file:///etc/passwd", "name": "passwd"}
+    refused = _send(client, "alice", "POST", f"{PREFIX}/{sid}/prompt", {"content": [elsewhere]})
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "INVALID_REQUEST"
+    # Another block shape is FastAPI's 422.
+    image = {"type": "image", "data": "", "mimeType": "image/png"}
+    assert (
+        _send(client, "alice", "POST", f"{PREFIX}/{sid}/prompt", {"content": [image]}).status_code
+        == 422
+    )
+
+
+def test_a_file_over_the_limit_is_a_413_and_a_closed_session_a_409(tmp_path):
+    with sessions_iam() as nexus, document_root(tmp_path, "sqlite") as documents:
+        settings = RunnerSettings(idle_check_seconds=0, max_file_bytes=1024)
+        service = build_service(tmp_path, nexus, documents, settings=settings)
+        service.start_runner("engine-1")
+        try:
+            client = TestClient(build_app(nexus, service))
+            sid = _started(client)
+            url = f"{PREFIX}/{sid}/files"
+            big = _send(client, "alice", "POST", url, ("big.bin", b"x" * 1025, None))
+            assert big.status_code == 413, big.text
+            assert big.json()["detail"]["code"] == "FILE_TOO_BIG"
+            assert (
+                _send(client, "alice", "POST", url, ("ok.bin", b"x" * 1024, None)).status_code
+                == 201
+            )
+            assert _send(client, "alice", "POST", f"{PREFIX}/{sid}/close", None).status_code == 200
+            closed = _send(client, "alice", "POST", url, FILE)
+            assert closed.status_code == 409 and closed.json()["detail"]["code"] == "SESSION_CLOSED"
+        finally:
+            service.stop_runner()
+
+
+def test_a_body_over_the_limit_is_a_413_before_it_is_read(tmp_path, monkeypatch):
+    from starlette.requests import Request
+
+    with sessions_iam() as nexus, document_root(tmp_path, "sqlite") as documents:
+        settings = RunnerSettings(idle_check_seconds=0, max_file_bytes=1024)
+        service = build_service(tmp_path, nexus, documents, settings=settings)
+        service.start_runner("engine-1")
+        try:
+            client = TestClient(build_app(nexus, service))
+            sid = _started(client)
+            url = f"{PREFIX}/{sid}/files"
+
+            async def never_read(self, **kwargs):
+                raise AssertionError("the body was read")
+
+            with monkeypatch.context() as patched:
+                patched.setattr(Request, "form", never_read)
+                big = _send(client, "alice", "POST", url, ("big.bin", b"x" * 70_000, None))
+            assert big.status_code == 413, big.text
+            assert big.json()["detail"]["code"] == "FILE_TOO_BIG"
+            # Not one file part: refused, and nothing written.
+            for body in ({"file": "a"}, None):
+                bad = _send(client, "alice", "POST", url, body)
+                assert bad.status_code == 422, bad.text
+            assert _send(client, "alice", "POST", url, FILE).status_code == 201
+        finally:
+            service.stop_runner()

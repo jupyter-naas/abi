@@ -1,0 +1,551 @@
+"""NATS primary adapter of ``work``: the serving engine's work service (``Work``), over request and reply, and its
+file bytes over a ``transfer/v1`` stream.
+
+Each call is authenticated (``nats_rpc.authenticate_request``) and runs as the verified caller, on the domain's
+worker pool. The caller is never read from a request field. The service checks IAM itself, on the stored resource,
+as for an in-process caller: a request names a resource by its id only.
+
+Refusals go on the wire by code (``work_nats_contract``): ``NOT_FOUND``, ``PERMISSION_DENIED``,
+``INVALID_ARGUMENT``, ``VERSION_CONFLICT`` (with ``conflict_detail.stored_version`` when the service knows it),
+``UNAVAILABLE`` (retryable: this engine does not hold the work lease, and did nothing) and ``RESULT_UNKNOWN``. A
+fault of the service is ``INTERNAL``, logged here.
+
+**Files.** A file's bytes (25 MB at most) never travel in one message. ``add_file`` is an upload on the transfer
+stream: its ``open`` checks ``AddFile`` on the task (``check_add_file``) before a byte is spooled; its ``start``
+adds the file, and its one frame is the ``File``. ``read_file`` gives the ``File``, then the bytes in frames of
+``FILE_FRAME_BYTES``. The transfers belong to this engine (``nats_sessions.owned_by``): at a handover ``open`` goes
+to the next engine and the open transfers finish here.
+
+**A run's events.** ``run_events`` is a transfer on a stream of its own (``EVENTS_PREFIX``), with the limits of
+``agent_session``'s follows (they are long reads): ``RUN_EVENTS_MAX_SESSIONS`` on this engine, and
+``RUN_EVENTS_MAX_CALLER_SESSIONS`` for one caller. Its ``open`` checks ``GetTask`` as the caller, and that the run has a
+session. Its producer (``follow_frames``) reads ``Work.run_events`` as the opener: the events of the run's current
+stay only, the session read as the work service's account, on a thread of its own. Its frames are ``agent_session``'s
+``FollowFrame``; the last one has ``end`` once the stay's last event is sent, or once the caller may no longer read
+the task. When the engine drains (``stop_accepting``), each stream ends without ``end``: the client opens it again,
+after the last ``seq`` it got, on the next serving engine.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import AsyncIterator, Callable
+from functools import partial
+from typing import Any
+
+import nats
+from google.protobuf.message import DecodeError, Message
+from naas_abi_proto.work.v1 import work_pb2 as pb
+from nats.micro.request import Request
+
+from naas_abi_core import logger
+from naas_abi_core.engine.nats_auth import TokenVerifier
+from naas_abi_core.engine.nats_dispatch import DomainRPCDispatcher
+from naas_abi_core.engine.nats_rpc import (
+    RequestPayloadError,
+    authenticate_request,
+    request_payload,
+    respond_protobuf,
+)
+from naas_abi_core.engine.nats_tracing import TracedService, add_traced_service
+from naas_abi_core.engine.nats_transfer import ServiceWithTransfers, TransferHost
+from naas_abi_core.proto.common.v1 import common_pb2
+from naas_abi_core.services.agent_session.adapters.primary.agent_session__primary_adapter__NATS import (
+    follow_frames,
+)
+from naas_abi_core.services.work.adapters.work_codec import (
+    from_pb,
+    to_pb,
+    workflow_definition,
+)
+from naas_abi_core.services.work.adapters.work_nats_contract import (
+    ADD_FILE,
+    ELEMENT,
+    EVENTS_PREFIX,
+    INTERNAL,
+    OPERATIONS,
+    READ_FILE,
+    RUN_EVENTS,
+    SERVICE_NAME,
+    SERVICE_VERSION,
+    SUBJECT_PREFIX,
+    TRANSFER_PREFIX,
+    element_of,
+    error_of,
+)
+from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
+from naas_abi_core.services.work.WorkPorts import Work, WorkInvalid, WorkNotFound
+
+__all__ = ["WorkPrimaryAdapterNATS"]
+
+# The frames of a file's bytes, read in this size.
+FILE_FRAME_BYTES = 1024 * 1024
+# Transfers at once: on the host, and for one caller (an actor acting for one user).
+FILE_MAX_SESSIONS = 32
+FILE_MAX_CALLER_SESSIONS = 8
+# The streams of runs' events at once (long reads, as agent_session's follows): on the host, and for one caller.
+RUN_EVENTS_MAX_SESSIONS = 256
+RUN_EVENTS_MAX_CALLER_SESSIONS = 32
+
+
+def _transfer_error(exc: Exception) -> tuple[str, str] | None:
+    refused = error_of(exc)
+    return (refused[0], refused[1]) if refused is not None else None
+
+
+class WorkPrimaryAdapterNATS(ServiceWithTransfers):
+    """Serves ``Work`` (the serving engine's ``WorkService``)."""
+
+    def __init__(self, work: Work, verifier: TokenVerifier) -> None:
+        self._work = work
+        self._verifier = verifier
+        self._dispatch = DomainRPCDispatcher(SERVICE_NAME)
+        self._service: TracedService | None = None
+        self._transfer = TransferHost(
+            TRANSFER_PREFIX,
+            verifier,
+            self._transfer_frames,
+            operations=(ADD_FILE, READ_FILE),
+            uploads=(ADD_FILE,),
+            authorize=self._authorize_transfer,
+            chunk_bytes=1024 * 1024,
+            max_sessions=FILE_MAX_SESSIONS,
+            max_caller_sessions=FILE_MAX_CALLER_SESSIONS,
+            max_upload_bytes=MAX_FILE_SIZE,
+            error_mapper=_transfer_error,
+        )
+        # Set when the engine drains or stops: every stream of a run's events ends.
+        self._draining = threading.Event()
+        self._events = TransferHost(
+            EVENTS_PREFIX,
+            verifier,
+            self._event_frames,
+            operations=(RUN_EVENTS,),
+            checked=(RUN_EVENTS,),
+            authorize=self._authorize_run_events,
+            chunk_bytes=1024 * 1024,
+            max_sessions=RUN_EVENTS_MAX_SESSIONS,
+            max_caller_sessions=RUN_EVENTS_MAX_CALLER_SESSIONS,
+            error_mapper=_transfer_error,
+        )
+        self._calls: dict[str, tuple[Any, Any, Callable[[Any], Any]]] = {
+            "list_projects": (
+                pb.ListProjectsRequest,
+                pb.ListProjectsResponse,
+                self._list_projects,
+            ),
+            "get_project": (
+                pb.GetProjectRequest,
+                pb.GetProjectResponse,
+                self._get_project,
+            ),
+            "create_project": (
+                pb.CreateProjectRequest,
+                pb.CreateProjectResponse,
+                self._create_project,
+            ),
+            "update_project": (
+                pb.UpdateProjectRequest,
+                pb.UpdateProjectResponse,
+                self._update_project,
+            ),
+            "delete_project": (
+                pb.DeleteProjectRequest,
+                pb.DeleteProjectResponse,
+                self._delete_project,
+            ),
+            "board": (pb.BoardRequest, pb.BoardResponse, self._board),
+            "get_task": (pb.GetTaskRequest, pb.GetTaskResponse, self._get_task),
+            "create_task": (
+                pb.CreateTaskRequest,
+                pb.CreateTaskResponse,
+                self._create_task,
+            ),
+            "update_task": (
+                pb.UpdateTaskRequest,
+                pb.UpdateTaskResponse,
+                self._update_task,
+            ),
+            "move_task": (pb.MoveTaskRequest, pb.MoveTaskResponse, self._move_task),
+            "archive_task": (
+                pb.ArchiveTaskRequest,
+                pb.ArchiveTaskResponse,
+                self._archive_task,
+            ),
+            "unarchive_task": (
+                pb.UnarchiveTaskRequest,
+                pb.UnarchiveTaskResponse,
+                self._unarchive_task,
+            ),
+            "delete_task": (
+                pb.DeleteTaskRequest,
+                pb.DeleteTaskResponse,
+                self._delete_task,
+            ),
+            "add_note": (pb.AddNoteRequest, pb.AddNoteResponse, self._add_note),
+            "link_tasks": (
+                pb.LinkTasksRequest,
+                pb.LinkTasksResponse,
+                self._link_tasks,
+            ),
+            "unlink_tasks": (
+                pb.UnlinkTasksRequest,
+                pb.UnlinkTasksResponse,
+                self._unlink_tasks,
+            ),
+            "remove_file": (
+                pb.RemoveFileRequest,
+                pb.RemoveFileResponse,
+                self._remove_file,
+            ),
+            "approve_stage": (
+                pb.ApproveStageRequest,
+                pb.ApproveStageResponse,
+                self._approve_stage,
+            ),
+            "start_run": (pb.StartRunRequest, pb.StartRunResponse, self._start_run),
+            "stop_run": (pb.StopRunRequest, pb.StopRunResponse, self._stop_run),
+            "list_workflows": (
+                pb.ListWorkflowsRequest,
+                pb.ListWorkflowsResponse,
+                self._list_workflows,
+            ),
+            "get_workflow": (
+                pb.GetWorkflowRequest,
+                pb.GetWorkflowResponse,
+                self._get_workflow,
+            ),
+            "create_workflow": (
+                pb.CreateWorkflowRequest,
+                pb.CreateWorkflowResponse,
+                self._create_workflow,
+            ),
+            "update_workflow": (
+                pb.UpdateWorkflowRequest,
+                pb.UpdateWorkflowResponse,
+                self._update_workflow,
+            ),
+            "delete_workflow": (
+                pb.DeleteWorkflowRequest,
+                pb.DeleteWorkflowResponse,
+                self._delete_workflow,
+            ),
+            "set_default_workflow": (
+                pb.SetDefaultWorkflowRequest,
+                pb.SetDefaultWorkflowResponse,
+                self._set_default_workflow,
+            ),
+        }
+        assert set(self._calls) == set(OPERATIONS)
+
+    async def start(self, nc: nats.NATS) -> None:
+        """Register the service on ``nc`` (connected). Again: nothing."""
+        if self._service is not None:
+            return
+        service = await add_traced_service(
+            nc,
+            name=SERVICE_NAME,
+            version=SERVICE_VERSION,
+            description="ABI kernel work service, exposed over NATS RPC (v1).",
+        )
+        for operation in OPERATIONS:
+            await service.add_endpoint(
+                name=operation,
+                subject=f"{SUBJECT_PREFIX}.{operation}",
+                handler=partial(self._handle, operation),
+            )
+        self._service = service
+        await self._transfer.start(nc)
+        await self._events.start(nc)
+
+    async def stop_accepting(self) -> None:
+        """New calls and streams go to the next engine; the streams of runs' events end (their clients open them
+        again there), the calls received and the file transfers finish here."""
+        await self._events.stop_accepting()
+        await super().stop_accepting()
+        self._draining.set()
+
+    async def sessions_finished(self) -> None:
+        await super().sessions_finished()
+        await self._events.sessions_finished()
+
+    async def stop(self) -> None:
+        self._draining.set()
+        await self._events.stop()
+        await super().stop()
+
+    # -- request and reply -------------------------------------------------------------
+
+    async def _handle(self, operation: str, request: Request) -> None:
+        request_cls, response_cls, call = self._calls[operation]
+        caller = await authenticate_request(request, self._verifier, response_cls)
+        if caller is None:
+            return
+        parsed = request_cls()
+        try:
+            parsed.ParseFromString(await request_payload(request))
+        except RequestPayloadError as exc:
+            await self._refuse(request, response_cls, exc.code, exc.message)
+            return
+        except DecodeError:
+            await self._refuse(
+                request, response_cls, "INVALID_ARGUMENT", "invalid protobuf request"
+            )
+            return
+        try:
+            # Sync service calls on the domain's workers, as the verified caller.
+            response = await self._dispatch.call(call, parsed, caller)
+        except Exception as exc:  # noqa: BLE001 - a handler never crashes the service
+            refused = error_of(exc)
+            if refused is None:
+                logger.opt(exception=True).error(
+                    f"WorkPrimaryAdapterNATS: unexpected error on {request.subject!r}"
+                )
+                refused = (INTERNAL, "internal error", False, None)
+            code, message, retryable, stored_version = refused
+            await self._refuse(
+                request,
+                response_cls,
+                code,
+                message,
+                retryable=retryable,
+                stored_version=stored_version,
+                element=element_of(exc),
+            )
+            return
+        await respond_protobuf(request, response, response_cls)
+
+    @staticmethod
+    async def _refuse(
+        request: Request,
+        response_cls: Callable[..., Message],
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        stored_version: int | None = None,
+        element: str | None = None,
+    ) -> None:
+        response: Any = response_cls(
+            error=common_pb2.CallError(code=code, message=message, retryable=retryable)
+        )
+        if stored_version is not None:
+            response.conflict_detail.stored_version = stored_version
+        if element is not None and ELEMENT in response.DESCRIPTOR.fields_by_name:
+            setattr(response, ELEMENT, element)
+        await respond_protobuf(request, response, response_cls)
+
+    # -- projects (worker threads, the caller's CallContext) ---------------------------
+
+    def _list_projects(self, req: pb.ListProjectsRequest) -> pb.ListProjectsResponse:
+        projects = self._work.list_projects(req.workspace_id)
+        return pb.ListProjectsResponse(
+            projects=[to_pb(p, pb.Project) for p in projects]
+        )
+
+    def _get_project(self, req: pb.GetProjectRequest) -> pb.GetProjectResponse:
+        project = self._work.get_project(req.project_id)
+        return pb.GetProjectResponse(project=to_pb(project, pb.Project))
+
+    def _create_project(self, req: pb.CreateProjectRequest) -> pb.CreateProjectResponse:
+        project = self._work.create_project(req.workspace_id, from_pb(req.project))
+        return pb.CreateProjectResponse(project=to_pb(project, pb.Project))
+
+    def _update_project(self, req: pb.UpdateProjectRequest) -> pb.UpdateProjectResponse:
+        project = self._work.update_project(req.project_id, from_pb(req.changes))
+        return pb.UpdateProjectResponse(project=to_pb(project, pb.Project))
+
+    def _delete_project(self, req: pb.DeleteProjectRequest) -> pb.DeleteProjectResponse:
+        self._work.delete_project(req.project_id)
+        return pb.DeleteProjectResponse()
+
+    # -- tasks -------------------------------------------------------------------------
+
+    def _board(self, req: pb.BoardRequest) -> pb.BoardResponse:
+        board = self._work.board(
+            req.workspace_id,
+            project_id=req.project_id if req.HasField("project_id") else None,
+            stage=req.stage if req.HasField("stage") else None,
+            archived=req.archived,
+            task_ids=tuple(req.task_ids),
+        )
+        return pb.BoardResponse(
+            tasks=[to_pb(t, pb.Task) for t in board.tasks],
+            states=[to_pb(s, pb.TaskState) for s in board.states],
+        )
+
+    def _get_task(self, req: pb.GetTaskRequest) -> pb.GetTaskResponse:
+        detail = self._work.get_task(req.task_id)
+        return pb.GetTaskResponse(detail=to_pb(detail, pb.TaskDetail))
+
+    def _create_task(self, req: pb.CreateTaskRequest) -> pb.CreateTaskResponse:
+        task = self._work.create_task(req.project_id, from_pb(req.task))
+        return pb.CreateTaskResponse(task=to_pb(task, pb.Task))
+
+    def _update_task(self, req: pb.UpdateTaskRequest) -> pb.UpdateTaskResponse:
+        task = self._work.update_task(req.task_id, from_pb(req.changes))
+        return pb.UpdateTaskResponse(task=to_pb(task, pb.Task))
+
+    def _move_task(self, req: pb.MoveTaskRequest) -> pb.MoveTaskResponse:
+        task = self._work.move_task(
+            req.task_id, req.stage, req.before if req.HasField("before") else None
+        )
+        return pb.MoveTaskResponse(task=to_pb(task, pb.Task))
+
+    def _archive_task(self, req: pb.ArchiveTaskRequest) -> pb.ArchiveTaskResponse:
+        return pb.ArchiveTaskResponse(
+            task=to_pb(self._work.archive_task(req.task_id), pb.Task)
+        )
+
+    def _unarchive_task(self, req: pb.UnarchiveTaskRequest) -> pb.UnarchiveTaskResponse:
+        return pb.UnarchiveTaskResponse(
+            task=to_pb(self._work.unarchive_task(req.task_id), pb.Task)
+        )
+
+    def _delete_task(self, req: pb.DeleteTaskRequest) -> pb.DeleteTaskResponse:
+        self._work.delete_task(req.task_id)
+        return pb.DeleteTaskResponse()
+
+    def _add_note(self, req: pb.AddNoteRequest) -> pb.AddNoteResponse:
+        note = self._work.add_note(req.task_id, req.body)
+        return pb.AddNoteResponse(note=to_pb(note, pb.TaskNote))
+
+    def _link_tasks(self, req: pb.LinkTasksRequest) -> pb.LinkTasksResponse:
+        link = self._work.link_tasks(req.task_id, req.other_id, req.kind or "starts")
+        return pb.LinkTasksResponse(link=to_pb(link, pb.TaskLink))
+
+    def _unlink_tasks(self, req: pb.UnlinkTasksRequest) -> pb.UnlinkTasksResponse:
+        self._work.unlink_tasks(req.task_id, req.other_id)
+        return pb.UnlinkTasksResponse()
+
+    def _remove_file(self, req: pb.RemoveFileRequest) -> pb.RemoveFileResponse:
+        removed = self._work.remove_file(req.task_id, req.file_id)
+        return pb.RemoveFileResponse(file=to_pb(removed, pb.TaskFile))
+
+    def _approve_stage(self, req: pb.ApproveStageRequest) -> pb.ApproveStageResponse:
+        task = self._work.approve_stage(
+            req.task_id, req.stage if req.HasField("stage") else None
+        )
+        return pb.ApproveStageResponse(task=to_pb(task, pb.Task))
+
+    # -- runs --------------------------------------------------------------------------
+
+    def _start_run(self, req: pb.StartRunRequest) -> pb.StartRunResponse:
+        run = self._work.start_run(req.task_id, req.agent)
+        return pb.StartRunResponse(run=to_pb(run, pb.TaskRun))
+
+    def _stop_run(self, req: pb.StopRunRequest) -> pb.StopRunResponse:
+        run = self._work.stop_run(req.task_id, req.run_id)
+        return pb.StopRunResponse(run=to_pb(run, pb.TaskRun))
+
+    # -- workflows ---------------------------------------------------------------------
+
+    def _list_workflows(self, req: pb.ListWorkflowsRequest) -> pb.ListWorkflowsResponse:
+        workflows = self._work.list_workflows(req.workspace_id)
+        return pb.ListWorkflowsResponse(
+            workflows=[to_pb(w, pb.BoardWorkflow) for w in workflows]
+        )
+
+    def _get_workflow(self, req: pb.GetWorkflowRequest) -> pb.GetWorkflowResponse:
+        workflow = self._work.get_workflow(req.workspace_id, req.workflow_id)
+        return pb.GetWorkflowResponse(workflow=to_pb(workflow, pb.BoardWorkflow))
+
+    def _create_workflow(
+        self, req: pb.CreateWorkflowRequest
+    ) -> pb.CreateWorkflowResponse:
+        workflow = self._work.create_workflow(
+            req.workspace_id,
+            name=req.name if req.HasField("name") else None,
+            copy_of=req.copy_of if req.HasField("copy_of") else None,
+        )
+        return pb.CreateWorkflowResponse(workflow=to_pb(workflow, pb.BoardWorkflow))
+
+    def _update_workflow(
+        self, req: pb.UpdateWorkflowRequest
+    ) -> pb.UpdateWorkflowResponse:
+        try:
+            definition = workflow_definition(req.definition)
+        except ValueError as exc:  # not one JSON object
+            raise WorkInvalid(f"The workflow is not a JSON object: {exc}") from None
+        workflow = self._work.update_workflow(
+            req.workspace_id, req.workflow_id, definition, req.version
+        )
+        return pb.UpdateWorkflowResponse(workflow=to_pb(workflow, pb.BoardWorkflow))
+
+    def _delete_workflow(
+        self, req: pb.DeleteWorkflowRequest
+    ) -> pb.DeleteWorkflowResponse:
+        self._work.delete_workflow(req.workspace_id, req.workflow_id)
+        return pb.DeleteWorkflowResponse()
+
+    def _set_default_workflow(
+        self, req: pb.SetDefaultWorkflowRequest
+    ) -> pb.SetDefaultWorkflowResponse:
+        workflow = self._work.set_default_workflow(req.workspace_id, req.workflow_id)
+        return pb.SetDefaultWorkflowResponse(workflow=to_pb(workflow, pb.BoardWorkflow))
+
+    # -- files (transfer/v1) -------------------------------------------------------------
+
+    def _authorize_transfer(self, operation: str, metadata: bytes) -> None:
+        """At the ``open`` of an upload, as the caller: may it add a file to that task? Before any byte is spooled."""
+        request = pb.AddFile.FromString(metadata)
+        check = getattr(self._work, "check_add_file", None)
+        if callable(check):
+            check(request.task_id)
+
+    def _transfer_frames(
+        self, operation: str, metadata: bytes, source: Any
+    ) -> AsyncIterator[bytes]:
+        if operation == ADD_FILE:
+            return self._add_file(pb.AddFile.FromString(metadata), source)
+        return self._read_file(pb.ReadFile.FromString(metadata))
+
+    async def _add_file(self, request: pb.AddFile, source: Any) -> AsyncIterator[bytes]:
+        data = await asyncio.to_thread(source.read) if source is not None else b""
+        if len(data) != request.size:
+            raise WorkInvalid(
+                f"The upload has {len(data)} bytes, not the {request.size} its open named."
+            )
+        # As the transfer's opener: asyncio.to_thread copies its CallContext.
+        added = await asyncio.to_thread(
+            self._work.add_file,
+            request.task_id,
+            request.name,
+            request.content_type,
+            data,
+        )
+        yield to_pb(added, pb.TaskFile).SerializeToString()
+
+    async def _read_file(self, request: pb.ReadFile) -> AsyncIterator[bytes]:
+        content = await asyncio.to_thread(
+            self._work.read_file, request.task_id, request.file_id
+        )
+        yield to_pb(content.file, pb.TaskFile).SerializeToString()
+        data = content.data
+        for offset in range(0, len(data), FILE_FRAME_BYTES):
+            yield data[offset : offset + FILE_FRAME_BYTES]
+
+    # -- a run's events (transfer/v1 on EVENTS_PREFIX) ------------------------------------
+
+    def _authorize_run_events(self, operation: str, metadata: bytes) -> None:
+        """At the ``open``, as the caller: ``GetTask``, and the run has a session."""
+        request = pb.ReadRunEvents.FromString(metadata)
+        detail = self._work.get_task(request.task_id)
+        run = next((r for r in detail.runs if r.id == request.run_id), None)
+        if run is None or run.session_id is None:
+            raise WorkNotFound(
+                f"No run {request.run_id} with a session on task #{request.task_id}"
+            )
+
+    def _event_frames(
+        self, operation: str, metadata: bytes, source: Any
+    ) -> AsyncIterator[bytes]:
+        request = pb.ReadRunEvents.FromString(metadata)
+        return follow_frames(
+            lambda: self._work.run_events(
+                request.task_id, request.run_id, max(0, request.after_seq)
+            ),
+            self._draining,
+            "work-run-events",
+        )

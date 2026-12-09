@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -120,15 +121,27 @@ class WorkspaceService:
         one below the organization their org role (owner, admin) carries; a platform
         admin's is admin everywhere (``builtin.platform_admin`` covers every container,
         with no group of the workspace)."""
+        return (await self.roles_in(workspace_id, [user_id])).get(user_id)
+
+    async def roles_in(self, workspace_id: str, user_ids: Sequence[str]) -> dict[str, str]:
+        """``get_workspace_role`` of each of ``user_ids`` that holds one in the workspace:
+        one read of the platform admins, then one of each person's roles."""
         scope = await self._scope(workspace_id)
-        if scope is None:
-            return None
-        if user_id in await self.memberships.platform_admins():
-            return "admin"
+        if scope is None or not user_ids:
+            return {}
+        admins = await self.memberships.platform_admins()
         org = org_of(scope)
-        held = await self.memberships.roles_of(user_id)
-        wide = held.get(org_below(org)) if org is not None else None
-        return best([r for r in (held.get(scope), wide) if r])
+        found: dict[str, str] = {}
+        for user_id in dict.fromkeys(user_ids):
+            if user_id in admins:
+                found[user_id] = "admin"
+                continue
+            held = await self.memberships.roles_of(user_id)
+            wide = held.get(org_below(org)) if org is not None else None
+            role = best([r for r in (held.get(scope), wide) if r])
+            if role is not None:
+                found[user_id] = role
+        return found
 
     async def effective_roles(
         self, user_id: str, workspaces: list[WorkspaceRecord]

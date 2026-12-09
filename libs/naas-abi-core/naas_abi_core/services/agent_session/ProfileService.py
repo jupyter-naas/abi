@@ -227,7 +227,12 @@ class ProfileService:
             profile=profile,
             usable=self.allowed("UseProfile", container, profile.id),
             model_offered=self._model_offered(container, profile.spec.model),
+            terminal=self._has_terminal(profile),
         )
+
+    def _has_terminal(self, profile: AgentProfile) -> bool:
+        program = self.catalog.programs.get(profile.spec.program)
+        return program is not None and bool(program.terminal)
 
     # -- operations ---------------------------------------------------------------
 
@@ -241,9 +246,15 @@ class ProfileService:
             profiles = [p for p, n in zip(profiles, names) if n in allowed]
         return [self._view(p, container) for p in profiles]
 
-    def get(self, profile_id: str, workspace_id: str) -> ProfileView:
+    def get(
+        self, profile_id: str, workspace_id: str, *, stored: bool = False
+    ) -> ProfileView:
+        """The profile a start uses; ``stored``: the workspace's stored one,
+        which ``update`` and ``delete`` change (also one a built-in hides)."""
         workspace, container = self.scope(workspace_id)
         self.require("GetProfile", container, profile_id)
+        if stored:
+            return self._view(self._stored(profile_id, workspace), container)
         return self._view(self.catalog.profile(profile_id, workspace), container)
 
     def _stored(self, profile_id: str, workspace: str | None) -> AgentProfile:

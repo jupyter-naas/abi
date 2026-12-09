@@ -14,6 +14,8 @@ services:
     offer_check: true          # false: no offer check (single-user development only)
     credentials: local         # none, in_memory, local (single-user development only)
     mcp_url: https://api.example.com/api/agent-sessions/mcp
+    mcp_keys: iam              # the session keys of the ABI tools (iam, in_memory, none)
+    mcp_key_seconds: 28800     # a key's life (8 h, a day at most): renewed at half of it
     programs:                  # the agent programs a profile may run (none by default)
       - id: claude-code
         command: claude-agent-acp
@@ -25,7 +27,7 @@ services:
         mcp_timeout_env: MCP_TOOL_TIMEOUT
         mcp_timeout_ms: 600000
         models: {claude-sonnet-5: claude-sonnet-5}
-        secrets: [{name: model_key, env: ANTHROPIC_API_KEY, provider: anthropic}]
+        secrets: [{name: model_key, env: ANTHROPIC_API_KEY, provider: abi-claude-code}]
         machine_credentials: []  # on an enrolled machine: more of its node's credentials
     profiles:                  # built-in profiles (none by default)
       - id: claude-code
@@ -36,7 +38,23 @@ services:
         secrets: {model_key: ANTHROPIC_API_KEY}
     max_live_agents: 8
     idle_stop_seconds: 1800
+    no_browser_seconds: 600    # a taken-over TUI with no browser tab is given back
+    terminal_buffer_bytes: 262144  # the last TUI output kept in memory for a new tab
+    max_terminal_streams: 64   # browser tabs on taken-over TUIs, per engine
     machines: false            # true: sessions may run on enrolled machines
+    sandbox_policy:            # the network policy of the sandboxes
+      writer: coding_environment  # the coding environment's backend (OpenShell), in_memory or none
+      reconcile_seconds: 300   # the job that writes the policies a save missed
+      max_write_attempts: 3    # writes of one sandbox that meet another writer
+      write_workers: 8         # the sandboxes a save writes at a time
+      apply_seconds: 5         # a save answers after this at most; the writes go on
+      access_request_scan_seconds: 30  # the watchers of the sandboxes' drafts: their scan
+      access_request_poll_seconds: 5   # how often they read each sandbox's pending drafts
+    ocsf_receiver:             # OpenShell's OCSF records to the activity log (off unless set)
+      path: /otlp/openshell    # Nexus serves POST <path>/v1/logs (OTLP/HTTP, protobuf)
+      token_secret: OPENSHELL_OTLP_TOKEN  # the name of the secret that holds the bearer token
+      max_body_bytes: 4194304  # 413 above
+      abi_identities: []       # more gateway subjects that are ABI's own calls
 ```
 
 ``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
@@ -45,7 +63,22 @@ service's ``AGENTS.md``, "Programs").
 Each open wait (a permission request, a question) goes to the owner's "Needs
 you" inbox when the engine has ``services.notification``; with no such
 service, waits send nothing. There is no key for it, and this service never
-makes the engine load ``notification``.
+makes the engine load ``notification``. The same goes for the access requests
+of the sandboxes: each pending one is a "Needs you" item for the users who
+hold ``ApproveAccess`` on the session's container.
+
+Agents in an OpenShell sandbox, one for each session (``AGENTS.md``,
+"Sandboxes"): ``transport.adapter: openshell`` and ``credentials: openshell``,
+with the engine's ``coding_environment`` on its OpenShell adapter:
+
+```yaml
+    transport:
+      adapter: openshell
+      config:
+        template: agents        # a template of coding_environment's adapter
+        name_prefix: agent-     # the sandbox of a session: <prefix><session id>
+    credentials: openshell
+```
 
 With ``machines: true``, a session started with a ``machine_id`` runs on that
 enrolled machine's node over NATS (``AgentTransportMachineAdapter``); every
@@ -54,6 +87,7 @@ other session uses ``transport``. It needs the engine's NATS.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
@@ -65,7 +99,7 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     Program,
     SecretSlot,
 )
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     # The ACP library loads only when the service is configured.
@@ -91,8 +125,19 @@ class AgentTransportInMemoryConfiguration(BaseModel):
     state_root: str = "storage/agent_sessions"
 
 
+class AgentTransportOpenShellConfiguration(BaseModel):
+    """Agents in an OpenShell sandbox, one for each session, made from
+    ``template`` by the engine's ``coding_environment``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template: str = Field(min_length=1)
+    name_prefix: str = Field(default="agent-", pattern=r"^[a-z0-9][a-z0-9-]{0,40}$")
+    ready_timeout_seconds: float = Field(default=300.0, gt=0)
+
+
 class AgentTransportConfiguration(GenericLoader):
-    adapter: Literal["local_process", "in_memory", "custom"]
+    adapter: Literal["local_process", "in_memory", "openshell", "custom"]
     config: dict[str, Any] | None = None
 
     @model_validator(mode="after")
@@ -107,7 +152,20 @@ class AgentTransportConfiguration(GenericLoader):
                 raise ValueError(SINGLE_USER_ONLY)
         elif self.adapter == "in_memory":
             AgentTransportInMemoryConfiguration(**(self.config or {}))
+        elif self.adapter == "openshell":
+            AgentTransportOpenShellConfiguration(**(self.config or {}))
         return self
+
+    def sandboxes(self) -> Any:
+        """The sessions' sandboxes of the ``openshell`` transport, else None."""
+        if self.adapter != "openshell":
+            return None
+        from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+            SessionSandboxesOpenShellAdapter,
+        )
+
+        config = AgentTransportOpenShellConfiguration(**(self.config or {}))
+        return SessionSandboxesOpenShellAdapter(**config.model_dump())
 
     def load(self) -> AgentTransport:
         if self.adapter == "local_process":
@@ -124,6 +182,12 @@ class AgentTransportConfiguration(GenericLoader):
 
             in_memory = AgentTransportInMemoryConfiguration(**(self.config or {}))
             return AgentTransportInMemoryAdapter(state_root=in_memory.state_root)
+        if self.adapter == "openshell":
+            from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+                AgentTransportOpenShellAdapter,
+            )
+
+            return AgentTransportOpenShellAdapter()
         return super().load()
 
     def local_storage(self) -> str | None:
@@ -132,6 +196,8 @@ class AgentTransportConfiguration(GenericLoader):
             return f"agent processes and their folders under {root}"
         if self.adapter == "in_memory":
             return "this process"
+        if self.adapter == "openshell":
+            return None  # in OpenShell sandboxes, through coding_environment
         return self.custom_local_storage()
 
 
@@ -173,6 +239,11 @@ class AgentProgramConfiguration(BaseModel):
     # On an enrolled machine: the node's credentials (``abi-node credential add
     # NAME``) its agent gets, besides the filled secret slots' variables.
     machine_credentials: list[str] = Field(default_factory=list)
+    # The program's own TUI for a takeover: the argument list with
+    # ``{session_id}``, and its first-run settings (environment). None: the
+    # sessions of its profiles cannot be taken over.
+    terminal: list[str] = Field(default_factory=list)
+    terminal_env: dict[str, str] = Field(default_factory=dict)
     name: str = ""
 
     def program(self) -> Program:
@@ -201,6 +272,8 @@ class AgentProgramConfiguration(BaseModel):
             ),
             allowed_env=tuple(self.allowed_env),
             machine_credentials=tuple(self.machine_credentials),
+            terminal=tuple(self.terminal),
+            terminal_env=dict(self.terminal_env),
             name=self.name or self.id,
         )
 
@@ -260,6 +333,25 @@ class AgentProfileConfiguration(BaseModel):
 
 # Example programs (``AGENTS.md``, "Programs"): ABI's agent image puts the real
 # binaries at /usr/local/bin. Set ``image`` to that image, pinned by digest.
+# What the Claude Code TUI asks at its first run, answered in ``~/.claude.json``
+# (merged, so the TUI's own keys stay): onboarding done, a theme, the session
+# folder trusted, and the API key approved (its last 20 characters: in a
+# sandbox, the placeholder's). No secret value.
+CLAUDE_TUI_SEED = (
+    'const fs=require("fs"),p=process.env.HOME+"/.claude.json";'
+    'const j=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};'
+    'j.hasCompletedOnboarding=true;j.theme=j.theme||"dark";'
+    "j.lastOnboardingVersion=j.lastOnboardingVersion||j.firstStartVersion||"
+    '"0.0.0";'
+    "const d=process.cwd();j.projects=j.projects||{};"
+    "j.projects[d]=Object.assign(j.projects[d]||{},"
+    "{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true});"
+    'const k=process.env.ANTHROPIC_API_KEY||"";'
+    "if(k){const r=j.customApiKeyResponses||{approved:[],rejected:[]};"
+    "const s=k.slice(-20);if(!r.approved.includes(s))r.approved.push(s);"
+    "j.customApiKeyResponses=r;}"
+    "fs.writeFileSync(p,JSON.stringify(j,null,2));"
+)
 CLAUDE_CODE: dict[str, Any] = {
     "id": "claude-code",
     "name": "Claude Code",
@@ -277,10 +369,27 @@ CLAUDE_CODE: dict[str, Any] = {
     "mcp_timeout_env": "MCP_TOOL_TIMEOUT",
     "mcp_timeout_ms": 600000,
     "models": {"claude-sonnet-5": "claude-sonnet-5"},
+    # The provider type of ABI's Claude Code profile: the key reaches only
+    # api.anthropic.com, and only from /usr/local/bin/claude.
     "secrets": [
-        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "anthropic"}
+        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "abi-claude-code"}
     ],
     "allowed_env": ["BASH_DEFAULT_TIMEOUT_MS"],
+    # The TUI of a takeover (checked live with claude-code 2.1.333). Its first
+    # run asks questions that only ``~/.claude.json`` answers: the seed merges
+    # them in first, then the TUI resumes the session ($1, never in the script
+    # text) in mode ``default`` (without the flag it starts in ``auto``).
+    "terminal": [
+        "/bin/sh",
+        "-c",
+        (
+            'node -e "$CLAUDE_TUI_SEED" && exec /usr/local/bin/claude --resume "$1" '
+            "--permission-mode default"
+        ),
+        "claude-tui",
+        "{session_id}",
+    ],
+    "terminal_env": {"CLAUDE_TUI_SEED": CLAUDE_TUI_SEED, "COLORTERM": "truecolor"},
 }
 OPENCODE: dict[str, Any] = {
     "id": "opencode",
@@ -294,14 +403,174 @@ OPENCODE: dict[str, Any] = {
         "autoupdate": False,
         "share": "disabled",
         "permission": {"bash": "ask", "edit": "ask"},
+        # A call of an ABI tool may wait for a person: the MCP timeout (ms).
+        "experimental": {"mcp_timeout": 600000},
     },
     "config_model_key": "model",
+    # OpenCode's ``instructions`` key takes files only: the profile's prompt
+    # goes in the first prompt.
     "prompt_method": "first_prompt",
+    # The TUI of a takeover, on the same session: checked live with
+    # opencode-ai 1.19.6 (no first-run question, the configuration above).
+    "terminal": ["/usr/local/bin/opencode", "--session", "{session_id}"],
+    "terminal_env": {"COLORTERM": "truecolor"},
     "models": {"claude-sonnet-5": "anthropic/claude-sonnet-5"},
+    # Anthropic only: the key reaches api.anthropic.com alone (``abi-opencode``
+    # has three vendors' keys and hosts, so a slot cannot use it).
     "secrets": [
-        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "anthropic"}
+        {
+            "name": "model_key",
+            "env": "ANTHROPIC_API_KEY",
+            "provider": "abi-opencode-anthropic",
+        }
     ],
 }
+
+
+class SandboxPolicyConfiguration(BaseModel):
+    """The sandbox policies (``agent_session/AGENTS.md``, "Sandbox policy").
+    ``writer``: where the composed policies go: the engine's coding
+    environment's backend (its OpenShell adapter; nothing with another
+    backend), ``in_memory`` (tests) or ``none`` (documents only).
+    ``reconcile_seconds``: how often the reconcile job writes the policy of
+    each sandbox whose policy hash is not the composed one.
+    ``write_workers``: the sandboxes a save writes at a time.
+    ``apply_seconds``: how long a save waits for its writes before it
+    answers; below the 10 s NATS deadline of the call, which also holds the
+    store's read and write. ``access_request_scan_seconds``: how often the
+    serving engine looks for new live sandboxes to follow, and closes the
+    access requests of the sessions and sandboxes that ended (no watcher
+    with the writer ``none``). ``access_request_poll_seconds``: how often the
+    watchers read the pending drafts of each followed sandbox (OpenShell
+    0.1.10 sends no draft update on its stream)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    writer: Literal["coding_environment", "in_memory", "none"] = "coding_environment"
+    reconcile_seconds: int = Field(default=300, ge=10, le=24 * 3600)
+    max_write_attempts: int = Field(default=3, ge=1, le=10)
+    write_workers: int = Field(default=8, ge=1, le=64)
+    apply_seconds: float = Field(default=5.0, gt=0, le=8)
+    access_request_scan_seconds: int = Field(default=30, ge=5, le=3600)
+    access_request_poll_seconds: float = Field(default=5.0, ge=1, le=3600)
+
+    def store(self, kind: str) -> Any:
+        if kind == "document":
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreDocumentAdapter import (
+                SandboxPolicyStoreDocumentAdapter,
+            )
+
+            return SandboxPolicyStoreDocumentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+            SandboxPolicyStoreInMemoryAdapter,
+        )
+
+        return SandboxPolicyStoreInMemoryAdapter()
+
+    def writer_adapter(self) -> Any:
+        if self.writer == "coding_environment":
+            from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterCodingEnvironmentAdapter import (
+                SandboxPolicyWriterCodingEnvironmentAdapter,
+            )
+
+            return SandboxPolicyWriterCodingEnvironmentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyWriterInMemoryAdapter import (
+            SandboxPolicyWriterInMemoryAdapter,
+        )
+
+        return SandboxPolicyWriterInMemoryAdapter()
+
+    def access_request_store(self, kind: str) -> Any:
+        if kind == "document":
+            from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreDocumentAdapter import (
+                AccessRequestStoreDocumentAdapter,
+            )
+
+            return AccessRequestStoreDocumentAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestStoreInMemoryAdapter import (
+            AccessRequestStoreInMemoryAdapter,
+        )
+
+        return AccessRequestStoreInMemoryAdapter()
+
+    def access_request_inbox(self) -> Any:
+        from naas_abi_core.services.agent_session.adapters.secondary.AccessRequestInboxAdapters import (
+            AccessRequestInboxNotificationAdapter,
+        )
+        from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+            SandboxPolicyService,
+        )
+
+        return AccessRequestInboxNotificationAdapter(SandboxPolicyService.name)
+
+
+#: The receiver's path: absolute, of plain segments.
+_RECEIVER_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+")
+
+
+class OcsfReceiverConfiguration(BaseModel):
+    """The receiver of OpenShell's OCSF records (``agent_session/AGENTS.md``,
+    "OpenShell's records"). ``path``: Nexus serves ``POST <path>/v1/logs``,
+    outside ``/api``. ``token_secret``: the **name** of the secret that holds
+    the bearer token the gateway sends (its value is never in the
+    configuration). ``abi_identities``: gateway subjects whose records are
+    ABI's own calls, besides the subject of the coding environment's client
+    certificate: ``<subject>`` for an mTLS operator (``Admin``),
+    ``user:<subject>`` for another mTLS client (``User``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = "/otlp/openshell"
+    token_secret: str
+    max_body_bytes: int = Field(
+        default=4 * 1024 * 1024, ge=64 * 1024, le=64 * 1024 * 1024
+    )
+    abi_identities: list[str] = Field(default_factory=list)
+    sandbox_cache_seconds: float = Field(default=300.0, ge=1, le=3600)
+    sandbox_refresh_seconds: float = Field(default=10.0, ge=1, le=3600)
+
+    @field_validator("path")
+    @classmethod
+    def valid_path(cls, value: str) -> str:
+        path = value.rstrip("/")
+        if (
+            not _RECEIVER_PATH.fullmatch(path)
+            or "//" in path
+            or any(part in (".", "..") for part in path.split("/"))
+            or path == "/api"
+            or path.startswith(("/api/", "/idp"))
+        ):
+            raise ValueError(
+                "services.agent_session.ocsf_receiver.path: an absolute path such as "
+                "/otlp/openshell, outside /api and /idp"
+            )
+        return path
+
+    @field_validator("token_secret")
+    @classmethod
+    def valid_secret_name(cls, value: str) -> str:
+        from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
+
+        if not SECRET_KEY_PATTERN.fullmatch(value):
+            raise ValueError(
+                "services.agent_session.ocsf_receiver.token_secret: the name of a "
+                "secret, never its value"
+            )
+        return value
+
+    def settings(self) -> Any:
+        from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+            SandboxAuditSettings,
+        )
+
+        return SandboxAuditSettings(
+            path=self.path,
+            token_secret=self.token_secret,
+            max_body_bytes=self.max_body_bytes,
+            abi_identities=tuple(self.abi_identities),
+            sandbox_cache_seconds=self.sandbox_cache_seconds,
+            sandbox_refresh_seconds=self.sandbox_refresh_seconds,
+        )
 
 
 class AgentSessionServiceConfiguration(BaseModel):
@@ -319,9 +588,14 @@ class AgentSessionServiceConfiguration(BaseModel):
     # The workspaces' offer, checked at each start, resume and prompt. Without
     # the host's adapter (Nexus registers it at its start) every one is refused.
     offer_check: bool = True
-    credentials: Literal["none", "in_memory", "local"] = "none"
+    credentials: Literal["none", "in_memory", "local", "openshell"] = "none"
     # ABI's MCP route as an agent sees it (its sessions' ABI tools).
     mcp_url: str | None = None
+    # The session keys an agent calls the MCP route with: the engine's IAM
+    # (personal keys of the session's owner), in memory (tests), or none (no
+    # ABI tools). A key lives ``mcp_key_seconds`` (renewed at half of it).
+    mcp_keys: Literal["iam", "in_memory", "none"] = "iam"
+    mcp_key_seconds: int = Field(default=8 * 3600, ge=600, le=24 * 3600)
     max_live_agents: int = Field(default=8, ge=1)
     idle_stop_seconds: float = Field(default=1800.0, gt=0)
     idle_check_seconds: float = Field(default=30.0, gt=0)
@@ -329,8 +603,23 @@ class AgentSessionServiceConfiguration(BaseModel):
     text_merge_bytes: int = Field(default=4096, ge=1)
     max_event_bytes: int = Field(default=256 * 1024, ge=4096)
     stream_poll_seconds: float = Field(default=15.0, gt=0)
+    # Terminal takeover: a TUI with no browser tab for this long is given back;
+    # the output kept in memory for a tab that attaches; the terminal streams
+    # (tabs) of one engine.
+    no_browser_seconds: float = Field(default=600.0, gt=0)
+    terminal_buffer_bytes: int = Field(default=256 * 1024, ge=0, le=4 * 1024 * 1024)
+    max_terminal_streams: int = Field(default=64, ge=1)
+    # A person's files in a session's sandbox: the size of one (25 MB), and
+    # the links of one prompt.
+    max_file_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
+    max_prompt_files: int = Field(default=10, ge=0, le=100)
     # Sessions on enrolled machines (their nodes, over NATS): off by default.
     machines: bool = False
+    sandbox_policy: SandboxPolicyConfiguration = Field(
+        default_factory=SandboxPolicyConfiguration
+    )
+    # OpenShell's OCSF records to the activity log: off unless set.
+    ocsf_receiver: OcsfReceiverConfiguration | None = None
 
     @model_validator(mode="after")
     def valid_profiles(self) -> AgentSessionServiceConfiguration:
@@ -348,12 +637,54 @@ class AgentSessionServiceConfiguration(BaseModel):
             )
 
             raise ValueError(SINGLE_USER_ONLY)
+        sandboxed = self.transport.adapter == "openshell"
+        if (self.credentials == "openshell") != sandboxed:
+            raise ValueError(
+                "services.agent_session: credentials: openshell goes with "
+                "transport.adapter: openshell (the secrets go to the session's sandbox)"
+            )
+        if sandboxed:
+            self._check_slot_providers()
         if self.mcp_url is not None and not self.mcp_url.startswith(
             ("https://", "http://")
         ):
             raise ValueError("services.agent_session.mcp_url: an http(s) URL")
         self.catalog()  # each program and profile checked here, not at the first start
         return self
+
+    def _check_slot_providers(self) -> None:
+        """In a sandbox, a slot's secret is granted as its ``provider``: one of
+        ABI's OpenShell provider profiles for an agent (not the forge's or the
+        MCP endpoint's), with one credential, the slot's ``env``. So the
+        secret reaches only that provider's hosts: a profile with several
+        vendors' keys (``abi-opencode``) would let a key reach another
+        vendor's host. Checked at load, not at each start."""
+        from naas_abi_sdk.openshell.client import load_profiles
+
+        profiles = {
+            str(profile.get("id", "")): profile
+            for profile in load_profiles(None)
+            if profile.get("category") == "agent"
+        }
+        for program in self.programs:
+            for slot in program.secrets:
+                where = f"services.agent_session.programs[{program.id}].secrets[{slot.name}]"
+                profile = profiles.get(slot.provider)
+                if profile is None:
+                    raise ValueError(
+                        f"{where}: provider {slot.provider!r} is not an OpenShell "
+                        f"provider profile of ABI for an agent "
+                        f"({', '.join(sorted(profiles))})"
+                    )
+                credentials = profile.get("credentials") or []
+                if len(credentials) != 1 or slot.env not in (
+                    credentials[0].get("env_vars") or []
+                ):
+                    raise ValueError(
+                        f"{where}: provider {slot.provider!r} must have one "
+                        f"credential, {slot.env}: a slot's secret reaches only "
+                        f"its provider's hosts"
+                    )
 
     def catalog(self) -> Any:
         from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
@@ -365,10 +696,6 @@ class AgentSessionServiceConfiguration(BaseModel):
         )
 
     def load(self) -> AgentSessionService:
-        from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
-            CredentialDeliveryInMemoryAdapter,
-            CredentialDeliveryLocalAdapter,
-        )
         from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
             LivePublisherBusAdapter,
             LivePublisherInMemoryAdapter,
@@ -439,21 +766,78 @@ class AgentSessionServiceConfiguration(BaseModel):
                 text_merge_seconds=self.text_merge_ms / 1000,
                 text_merge_bytes=self.text_merge_bytes,
                 max_event_bytes=self.max_event_bytes,
+                mcp_key_seconds=float(self.mcp_key_seconds),
+                no_browser_seconds=self.no_browser_seconds,
+                terminal_buffer_bytes=self.terminal_buffer_bytes,
+                max_terminal_streams=self.max_terminal_streams,
+                max_file_bytes=self.max_file_bytes,
+                max_prompt_files=self.max_prompt_files,
             ),
             stream_poll_seconds=self.stream_poll_seconds,
             machine_store=MachineStoreDocumentAdapter()
             if self.store == "document"
             else MachineStoreInMemoryAdapter(),
             offer_check=self.offer_check,
-            credentials=None
-            if self.credentials == "none"
-            else CredentialDeliveryInMemoryAdapter()
-            if self.credentials == "in_memory"
-            else CredentialDeliveryLocalAdapter(
-                single_user_development=self.single_user_development
-            ),
+            credentials=self._credentials(),
             mcp_url=self.mcp_url,
+            sandboxes=self.transport.sandboxes(),
+            mcp_keys=self._mcp_keys(),
+            sandbox_policies=self.sandbox_policy.store(self.store),
+            sandbox_policy_writer=self.sandbox_policy.writer_adapter(),
+            sandbox_policy_write_attempts=self.sandbox_policy.max_write_attempts,
+            sandbox_policy_write_workers=self.sandbox_policy.write_workers,
+            sandbox_policy_apply_seconds=self.sandbox_policy.apply_seconds,
+            sandbox_policy_reconcile_seconds=None
+            if self.sandbox_policy.writer == "none"
+            else self.sandbox_policy.reconcile_seconds,
+            access_requests=self.sandbox_policy.access_request_store(self.store),
+            access_request_inbox=self.sandbox_policy.access_request_inbox(),
+            access_request_scan_seconds=float(
+                self.sandbox_policy.access_request_scan_seconds
+            ),
+            access_request_poll_seconds=float(
+                self.sandbox_policy.access_request_poll_seconds
+            ),
+            access_request_watchers=self.sandbox_policy.writer != "none",
+            sandbox_audit=self.ocsf_receiver.settings()
+            if self.ocsf_receiver is not None
+            else None,
         )
+
+    def _credentials(self) -> Any:
+        if self.credentials == "none":
+            return None
+        if self.credentials == "in_memory":
+            from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+                CredentialDeliveryInMemoryAdapter,
+            )
+
+            return CredentialDeliveryInMemoryAdapter()
+        if self.credentials == "openshell":
+            from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+                CredentialDeliveryOpenShellAdapter,
+            )
+
+            return CredentialDeliveryOpenShellAdapter()
+        from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+            CredentialDeliveryLocalAdapter,
+        )
+
+        return CredentialDeliveryLocalAdapter(
+            single_user_development=self.single_user_development
+        )
+
+    def _mcp_keys(self) -> Any:
+        from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+            McpSessionKeyIAMAdapter,
+            McpSessionKeyInMemoryAdapter,
+        )
+
+        if self.mcp_keys == "none":
+            return None
+        if self.mcp_keys == "in_memory":
+            return McpSessionKeyInMemoryAdapter()
+        return McpSessionKeyIAMAdapter()
 
     def local_storage(self, *, document: str | None = None) -> str | None:
         """Where the sessions and the agents live (single-serving-engine ADR)."""

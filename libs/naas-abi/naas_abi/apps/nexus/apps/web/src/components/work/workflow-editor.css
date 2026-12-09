@@ -1,0 +1,516 @@
+/* The workflow editor: its canvas (xyflow, in the app's tokens, light and dark) and its side
+   panel. Backward edges are amber; a refused element is red. */
+
+.work-flow-canvas {
+  --work-flow-back: #d97706;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  outline: none;
+}
+
+:root.dark .work-flow-canvas,
+[data-theme='dark'] .work-flow-canvas {
+  --work-flow-back: #f59e0b;
+}
+
+.work-flow-canvas .react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-dots-color-default: var(--border-hex);
+  --xy-controls-button-background-color-default: var(--card-hex);
+  --xy-controls-button-background-color-hover-default: var(--muted-bg-hex);
+  --xy-controls-button-color-default: var(--muted-foreground-hex);
+  --xy-controls-button-color-hover-default: var(--foreground-hex);
+  --xy-controls-button-border-color-default: var(--border-hex);
+  --xy-connectionline-stroke-default: var(--workspace-accent, var(--color-primary));
+  --xy-connectionline-stroke-width-default: 1.5;
+}
+
+/* The columns are cards of their own: the node wrapper only carries the focus. */
+.work-flow-canvas .react-flow__node {
+  cursor: pointer;
+}
+
+.work-flow-canvas .react-flow__node.draggable {
+  cursor: grab;
+}
+
+.work-flow-canvas .react-flow__node.dragging {
+  z-index: 10 !important;
+  cursor: grabbing;
+}
+
+.work-flow-canvas .react-flow__node:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: 3px;
+}
+
+.work-flow-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  height: 100%;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--border-hex);
+  background: var(--card-hex);
+  color: var(--foreground-hex);
+}
+
+.work-flow-card-selected {
+  border-color: var(--workspace-accent, var(--color-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 30%, transparent);
+}
+
+.work-flow-card-flagged {
+  border-color: var(--destructive-hex);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive-hex) 35%, transparent);
+}
+
+.work-flow-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.work-flow-card-label {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-flow-card-id {
+  overflow: hidden;
+  font-family: var(--font-mono, monospace);
+  font-size: 10.5px;
+  color: var(--muted-foreground-hex);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-flow-card-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-height: 18px;
+}
+
+.work-flow-mark {
+  padding: 0 var(--space-1);
+  background: var(--muted-bg-hex);
+  font-size: 10.5px;
+  color: var(--muted-foreground-hex);
+}
+
+.work-flow-card-agents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-flow-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 26px;
+  padding: 0 var(--space-2);
+  background: var(--muted-bg-hex);
+  font-size: var(--font-size-xs);
+}
+
+.work-flow-agent-label {
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-flow-agent-detail {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+}
+
+.work-flow-agent-none {
+  border: 1px dashed var(--border-hex);
+  background: transparent;
+  color: var(--muted-foreground-hex);
+}
+
+.work-flow-canvas .work-flow-handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--card-hex);
+  background: var(--muted-foreground-hex);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.work-flow-canvas .react-flow__node.connectable:hover .work-flow-handle,
+.work-flow-canvas .react-flow__node.connectable.selected .work-flow-handle,
+.work-flow-canvas .react-flow__handle.connectingfrom,
+.work-flow-canvas .react-flow__handle.connectingto {
+  opacity: 1;
+}
+
+.work-flow-canvas .react-flow__handle.connectingto {
+  background: var(--workspace-accent, var(--color-primary));
+}
+
+.work-flow-canvas .work-flow-edge {
+  stroke: var(--muted-foreground-hex);
+  stroke-width: 1.5;
+}
+
+.work-flow-canvas .work-flow-edge-back {
+  stroke: var(--work-flow-back);
+}
+
+.work-flow-canvas .work-flow-edge-you {
+  stroke-dasharray: 5 4;
+}
+
+.work-flow-canvas .work-flow-edge-selected {
+  stroke: var(--workspace-accent, var(--color-primary));
+  stroke-width: 2.25;
+}
+
+.work-flow-canvas .work-flow-edge-flagged {
+  stroke: var(--destructive-hex);
+  stroke-width: 2.25;
+}
+
+.work-flow-canvas .react-flow__edge:hover .work-flow-edge {
+  stroke-width: 2.25;
+}
+
+.work-flow-edge-label {
+  position: absolute;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-hex);
+  background: var(--card-hex);
+  font-size: 10.5px;
+  color: var(--muted-foreground-hex);
+  white-space: nowrap;
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.work-flow-edge-label-selected {
+  border-color: var(--workspace-accent, var(--color-primary));
+  color: var(--foreground-hex);
+}
+
+.work-flow-edge-label-flagged {
+  border-color: var(--destructive-hex);
+  color: var(--destructive-hex);
+}
+
+/* The side panel. */
+
+.work-flow-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--border-hex);
+  background: var(--card-hex);
+}
+
+.work-flow-panel-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.work-flow-panel-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-flow-panel-kind {
+  font-size: 10.5px;
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground-hex);
+}
+
+.work-flow-panel-name {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-flow-panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+}
+
+.work-flow-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-flow-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.work-flow-section-title {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex);
+}
+
+.work-flow-hint {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-flow-toggle .work-flow-hint {
+  padding-left: var(--space-6);
+}
+
+.work-flow-fixed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.work-flow-mono {
+  font-family: var(--font-mono, monospace);
+}
+
+.work-flow-number {
+  width: 96px;
+  text-align: right;
+}
+
+.work-flow-prompt {
+  min-height: 96px;
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-xs);
+}
+
+.work-flow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.work-flow-actions > select {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-flow-remove {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-flow-list {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-hex);
+  list-style: none;
+}
+
+.work-flow-list > li + li {
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-flow-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  color: var(--foreground-hex);
+}
+
+.work-flow-list-row:hover {
+  background: var(--muted-bg-hex);
+}
+
+.work-flow-list-row:focus-visible,
+.work-flow-chip:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: -2px;
+}
+
+.work-flow-list-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.work-flow-list-name {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-flow-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-flow-chip {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-hex);
+  background: var(--muted-bg-hex);
+  font-size: var(--font-size-xs);
+  color: var(--foreground-hex);
+}
+
+.work-flow-chip-back {
+  border-color: color-mix(in srgb, #d97706 50%, var(--border-hex));
+}
+
+.work-flow-chip-flags {
+  color: var(--muted-foreground-hex);
+}
+
+.work-flow-direction {
+  padding: 0 var(--space-1);
+  background: var(--muted-bg-hex);
+  font-weight: var(--font-weight-medium);
+}
+
+.work-flow-direction-back {
+  background: color-mix(in srgb, #d97706 15%, transparent);
+  color: #b45309;
+}
+
+.work-flow-by {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.work-flow-radio {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.work-flow-recipe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The editor's frame: its bar, the notices, then the canvas and the panel side by side (on a
+   phone, the panel under the canvas). */
+
+.work-flow-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.work-flow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+}
+
+.work-flow-bar-count {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-flow-bar-dirty {
+  padding: 0 var(--space-2);
+  background: color-mix(in srgb, #d97706 15%, transparent);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: #b45309;
+}
+
+.work-flow-bar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.work-flow-show {
+  margin-left: var(--space-2);
+  height: auto;
+}
+
+.work-flow-main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 420px;
+  border: 1px solid var(--border-hex);
+  background: var(--background-hex);
+}
+
+.work-flow-main-panel {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+}
+
+@media (max-width: 767px) {
+  /* The page scrolls: the canvas keeps its height, the panel goes under it at its full length. */
+  .work-flow-editor,
+  .work-flow-main {
+    flex: none;
+  }
+
+  .work-flow-main,
+  .work-flow-main-panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(360px, 1fr) auto;
+  }
+
+  .work-flow-panel {
+    border-top: 1px solid var(--border-hex);
+    border-left: 0;
+  }
+
+  .work-flow-panel-body {
+    overflow-y: visible;
+  }
+}

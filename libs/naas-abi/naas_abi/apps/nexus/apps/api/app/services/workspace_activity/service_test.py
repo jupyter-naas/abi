@@ -84,17 +84,30 @@ async def test_saves_in_a_burst_are_one_change_and_others_are_not() -> None:
     assert len(store.entries) == 4
 
 
+async def test_once_keeps_nothing_for_a_resource_with_a_change_already() -> None:
+    store = InMemoryActivityStore()
+    svc = service(store, clock=Clock())
+    await svc.record("ws-1", "created", "work_task", "1/7", "Nightly", label="Nightly", once=True)
+    # A repeated create (the same idempotency key) gives back the same task: no second row.
+    await svc.record("ws-1", "created", "work_task", "1/7", "Nightly", label="Nightly", once=True)
+    await svc.record("ws-1", "updated", "work_task", "1/7", "Edited", actor_id="a")
+    await svc.record("ws-1", "created", "work_task", "1/7", "Nightly", label="Nightly", once=True)
+    assert [e.action for e in store.entries] == ["created", "updated"]
+
+
 async def test_a_change_keeps_its_resources_label_and_later_changes_inherit_it() -> None:
     store = InMemoryActivityStore()
     clock = Clock()
     svc = service(store, clock=clock)
-    await svc.record("ws-1", "created", "task", "t-1", "Write spec", label="Write spec")
-    await svc.record("ws-1", "updated", "task", "t-1", "Commented", actor_id="a")
+    await svc.record("ws-1", "created", "work_task", "t-1", "Write spec", label="Write spec")
+    await svc.record("ws-1", "updated", "work_task", "t-1", "Commented", actor_id="a")
     # A burst renames the resource: the one change carries the new label.
-    await svc.record("ws-1", "updated", "task", "t-1", "Renamed", label="Final spec", actor_id="a")
-    await svc.record("ws-1", "deleted", "task", "t-1")
+    await svc.record(
+        "ws-1", "updated", "work_task", "t-1", "Renamed", label="Final spec", actor_id="a"
+    )
+    await svc.record("ws-1", "deleted", "work_task", "t-1")
     # A change recorded before labels were stored has none to hand down.
-    await svc.record("ws-1", "deleted", "task", "t-old")
+    await svc.record("ws-1", "deleted", "work_task", "t-old")
     assert [(e.action, e.resource_id, e.label) for e in store.entries] == [
         ("created", "t-1", "Write spec"),
         ("updated", "t-1", "Final spec"),
@@ -105,7 +118,7 @@ async def test_a_change_keeps_its_resources_label_and_later_changes_inherit_it()
 
 async def test_a_label_is_trimmed_and_bounded() -> None:
     store = InMemoryActivityStore()
-    await service(store).record("ws-1", "created", "task", "t-1", label=f"  {'x' * 600}  ")
+    await service(store).record("ws-1", "created", "work_task", "t-1", label=f"  {'x' * 600}  ")
     assert store.entries[0].label == "x" * 255
 
 
@@ -116,7 +129,7 @@ class Broken(InMemoryActivityStore):
 
 async def test_a_failing_store_never_breaks_the_write(caplog) -> None:
     with use_activity_service(service(Broken())):
-        assert await recorded("made", "ws-1", "created", "task", "t-1", "Task") == "made"
+        assert await recorded("made", "ws-1", "created", "work_task", "t-1", "Task") == "made"
     assert "workspace activity not recorded" in caplog.text
 
 
@@ -125,7 +138,25 @@ async def test_an_unknown_action_or_type_is_not_recorded() -> None:
     svc = service(store)
     await svc.record("ws-1", "viewed", "graph", "urn:g")
     await svc.record("ws-1", "created", "secret", "s-1")
+    # Workspace Tasks was removed: its type is not recorded any more.
+    await svc.record("ws-1", "created", "task", "t-1")
     assert store.entries == []
+
+
+async def test_a_change_of_a_removed_type_is_never_shown() -> None:
+    """Workspace Tasks' rows (type ``task``) stay in the table; no reader knows them."""
+    store = InMemoryActivityStore()
+    svc = service(store)
+    await _seed(svc, 1)
+    await svc.record("ws-1", "updated", "graph", "urn:g", actor_id="a")
+    old = store.entries[0]
+    store.entries.insert(
+        0, old.__class__(**{**old.__dict__, "id": "e-old", "resource_type": "task"})
+    )
+    page = await svc.page("alice", "ws-1")
+    assert {e.resource_type for e in page.entries} == {"work_task", "graph"}
+    with pytest.raises(InvalidActivityQuery):
+        await svc.page("alice", "ws-1", resource_type="task")
 
 
 async def test_the_recorder_names_the_calls_user() -> None:
@@ -133,9 +164,9 @@ async def test_the_recorder_names_the_calls_user() -> None:
     user = Principal(id="alice", kind="user")
     with use_activity_service(service(store)):
         with use_call_context(ctx().__class__(principal=user, on_behalf_of=None)):
-            await record_activity("ws-1", "created", "task", "t-1", "Task")
-        await record_activity("ws-1", "created", "task", "t-2", "Task", actor_id="bob")
-        await record_activity(None, "created", "task", "t-3")  # no workspace: nothing
+            await record_activity("ws-1", "created", "work_task", "t-1", "Task")
+        await record_activity("ws-1", "created", "work_task", "t-2", "Task", actor_id="bob")
+        await record_activity(None, "created", "work_task", "t-3")  # no workspace: nothing
     assert [(e.resource_id, e.actor_id) for e in store.entries] == [
         ("t-1", "alice"),
         ("t-2", "bob"),
@@ -144,7 +175,7 @@ async def test_the_recorder_names_the_calls_user() -> None:
 
 async def _seed(svc: WorkspaceActivityService, n: int, *, resource_id=None) -> None:
     for i in range(n):
-        await svc.record("ws-1", "created", "task", resource_id or f"t-{i}", actor_id="a")
+        await svc.record("ws-1", "created", "work_task", resource_id or f"t-{i}", actor_id="a")
 
 
 async def test_pages_go_back_in_time_with_the_cursor() -> None:
@@ -175,8 +206,8 @@ async def test_this_page_reads_one_resource_and_other_workspaces_stay_apart() ->
     await svc.record("ws-2", "updated", "graph", "urn:g", actor_id="a")
     page = await svc.page("alice", "ws-1", resource_type="graph", resource_id="urn:g")
     assert [(e.workspace_id, e.resource_id) for e in page.entries] == [("ws-1", "urn:g")]
-    typed = await svc.page("alice", "ws-1", resource_type="task")
-    assert {e.resource_type for e in typed.entries} == {"task"}
+    typed = await svc.page("alice", "ws-1", resource_type="work_task")
+    assert {e.resource_type for e in typed.entries} == {"work_task"}
 
 
 @pytest.mark.parametrize(

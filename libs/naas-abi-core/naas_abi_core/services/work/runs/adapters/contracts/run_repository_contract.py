@@ -11,6 +11,8 @@ from naas_abi_core.services.work.runs.domain.models import (
     Run,
     RunChanged,
     RunStatus,
+    StopDue,
+    StopKind,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.store.ops import new_op_id, op_document_id
@@ -49,6 +51,7 @@ ENDED = run(
     base_remote="origin/main",
     asked_at=T0 + timedelta(minutes=30),
     reminded_at=T0 + timedelta(minutes=58),
+    stop_due=StopDue(StopKind.BASE, "the base was refused", "in_progress|x"),
 )
 
 

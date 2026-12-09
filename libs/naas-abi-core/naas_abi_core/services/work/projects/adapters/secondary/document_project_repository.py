@@ -129,6 +129,19 @@ class DocumentProjectRepository:
             )
         return await self._put(project, if_version=project.version or there.version)
 
+    async def delete_project(self, project: Project) -> None:
+        there = await self._store.get(PROJECTS, str(project.id))
+        if there is None or there.data["workspace"] != self._workspace:
+            raise ProjectNotFound(project.id)
+        try:
+            await self._store.delete(
+                PROJECTS, str(project.id), if_version=project.version or there.version
+            )
+        except VersionConflict as conflict:
+            raise ProjectChanged(
+                f"{project.name} was saved since it was read: read it again."
+            ) from conflict
+
     async def project(self, project_id: int) -> Project | None:
         stored = await self._store.get(PROJECTS, str(project_id))
         return (

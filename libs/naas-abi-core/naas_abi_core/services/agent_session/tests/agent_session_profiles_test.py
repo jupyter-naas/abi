@@ -612,6 +612,11 @@ def test_a_builtin_added_later_hides_a_stored_profile_that_stays_reachable(
         ("fake", True),
         ("mine", True),
     ]
+    # ``stored`` reads the stored copy, which an update changes.
+    hidden = after.get_profile("mine", workspace_id="ws-1", stored=True).profile
+    assert (hidden.builtin, hidden.version, hidden.spec.prompt) == (False, 1, "Stored.")
+    with pytest.raises(ProfileReadOnlyError):
+        after.get_profile("fake", workspace_id="ws-1", stored=True)
     # Its admin still changes and deletes the stored copy.
     updated = after.update_profile(
         "mine", spec_of(FAKE, prompt="Changed."), workspace_id="ws-1", version=1
@@ -757,3 +762,71 @@ def test_a_member_start_with_a_model_not_offered_is_refused(world):
     # The check read the session's container: the call's.
     assert ("model", ws_1) in service.offers.asked
     assert service.store.list_sessions(state=SessionState.STARTING).items == []
+
+
+class _PerCaller(OfferCheckStaticAdapter):
+    """The workspace offers the feature; only the callers in ``users`` may use it.
+    It reads the caller from the call's context, as Nexus's adapter does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.users: set[str] = set()
+        self.callers: list[tuple[str | None, str | None]] = []
+
+    def caller_may_use(self, container: str | None) -> bool:
+        from naas_abi_core.engine.call_context import current_call_context
+
+        caller = current_call_context().on_behalf_of
+        self.callers.append((caller.id if caller else None, container))
+        return caller is not None and caller.id in self.users
+
+
+def test_a_caller_kept_from_the_feature_starts_resumes_prompts_and_answers_nothing(
+    world,
+):
+    """The workspace offers agent sessions, but a level or a Deny keeps the member
+    from the feature: every caller of the service is refused, not only the routes'."""
+    service, h, ws_1, _ws_2 = world
+    member = h.user("max")
+    h.attach(MEMBER, member.id, scope=ws_1)
+    offers = _PerCaller()
+    service.register_offer_check(offers)
+    offers.users.add(member.id)
+    with _in(h, ws_1, member):
+        session = service.start(workspace_id="ws-1", profile_id="fake")
+        wait_state(service, session.id, "idle")
+    assert offers.callers[-1] == (member.id, ws_1)
+
+    offers.users.clear()
+    with _in(h, ws_1, member):
+        with pytest.raises(PermissionDeniedError, match="may not use agent sessions"):
+            service.start(workspace_id="ws-1", profile_id="fake")
+        for call in (
+            lambda: service.prompt(session.id, "text"),
+            lambda: service.resume(session.id),
+            lambda: service.answer(session.id, "r-1", None),  # type: ignore[arg-type]
+        ):
+            with pytest.raises(
+                PermissionDeniedError, match="may not use agent sessions"
+            ):
+                call()
+        # Reads stay.
+        assert service.get(session.id).id == session.id
+    assert len(service.store.list_sessions().items) == 1
+    # The check read the session's container, the start call's.
+    assert set(offers.callers[1:]) == {(member.id, ws_1)}
+
+
+def test_a_use_check_that_fails_refuses(world):
+    service, h, ws_1, _ws_2 = world
+    member = h.user("max")
+    h.attach(MEMBER, member.id, scope=ws_1)
+
+    class Failing(OfferCheckStaticAdapter):
+        def caller_may_use(self, container: str | None) -> bool:
+            raise RuntimeError("IAM is away")
+
+    service.register_offer_check(Failing())
+    with _in(h, ws_1, member), pytest.raises(PermissionDeniedError):
+        service.start(workspace_id="ws-1", profile_id="fake")
+    assert service.store.list_sessions().items == []

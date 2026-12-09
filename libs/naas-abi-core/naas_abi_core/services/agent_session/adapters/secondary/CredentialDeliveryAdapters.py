@@ -9,7 +9,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import Profile, Session
-from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    CredentialDelivery,
+    refuse_on_machine,
+)
 
 SINGLE_USER_ONLY = (
     "The local credential adapter gives the agent real secret values: it runs "
@@ -25,16 +28,26 @@ def bearer(key: str | None) -> dict[str, str]:
 
 class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
     """Records what it gives (tests). A slot gets ``values[key name]`` when
-    given, else a placeholder ``credential:<key name>``."""
+    given, else a placeholder ``credential:<key name>``. The MCP header holds
+    the real key (as the local adapter's). ``rotates``: whether it changes the
+    key under a live agent (a sandbox's provider does; False: the runner
+    restarts the agent between turns)."""
 
-    def __init__(self, values: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self, values: Mapping[str, str] | None = None, *, rotates: bool = True
+    ) -> None:
         self.values = dict(values or {})
+        self.rotates_live = rotates
         self.launched: list[tuple[str, tuple[str, ...]]] = []  # (session, key names)
         self.rotated: list[str] = []
         self.revoked: list[str] = []
+        # The key each session's agent uses now: the one of its header, or of
+        # its last rotation (the agent's MCP calls read it).
+        self.current: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        refuse_on_machine(session)
         with self._lock:
             self.launched.append((session.id, tuple(k for _, _, k in profile.secrets)))
         return {
@@ -43,16 +56,25 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         }
 
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
+        refuse_on_machine(session)
+        if key:
+            with self._lock:
+                self.current[session.id] = key
         return bearer(key)
 
     def rotate(self, session: Session, key: str) -> bool:
+        refuse_on_machine(session)
+        if not self.rotates_live:
+            return False
         with self._lock:
             self.rotated.append(session.id)
+            self.current[session.id] = key
         return True
 
     def revoke(self, session: Session) -> None:
         with self._lock:
             self.revoked.append(session.id)
+            self.current.pop(session.id, None)
 
 
 class CredentialDeliveryLocalAdapter(CredentialDelivery):
@@ -61,6 +83,8 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
     into the agent process's environment, and the real MCP key into its
     header. It cannot change a key under a live agent (``rotate`` is False:
     the runner restarts the agent between turns)."""
+
+    rotates_live = False
 
     def __init__(self, *, single_user_development: bool = False) -> None:
         if not single_user_development:
@@ -71,6 +95,7 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
         self._secrets = services.secret if services.secret_available() else None
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        refuse_on_machine(session)
         if not profile.secrets:
             return {}
         if self._secrets is None:
@@ -89,9 +114,11 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
         return env
 
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
+        refuse_on_machine(session)
         return bearer(key)
 
     def rotate(self, session: Session, key: str) -> bool:
+        refuse_on_machine(session)
         return False
 
     def revoke(self, session: Session) -> None:

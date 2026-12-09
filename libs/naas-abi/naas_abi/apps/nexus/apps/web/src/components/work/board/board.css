@@ -1,0 +1,441 @@
+/* Work board: the filter bar, the Columns and List views, the cards and rows, and the
+   "Move to…" dialog. The page frame is in app/workspace/[workspaceId]/work/work.css. */
+
+/* -- the filter bar ------------------------------------------------------------------- */
+
+.work-board-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.work-board-search {
+  width: 220px;
+}
+
+.work-board-project {
+  width: auto;
+  min-width: 140px;
+  max-width: 220px;
+  height: 32px;
+  font-size: var(--font-size-xs);
+}
+
+.work-board-bar [aria-pressed][data-on] {
+  border-color: var(--workspace-accent, var(--color-primary));
+  color: var(--foreground-hex);
+  background: var(--color-primary-subtle);
+}
+
+.work-board-bar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.work-board-views {
+  display: flex;
+  border: 1px solid var(--border-hex);
+}
+
+/* -- the frame of the views ----------------------------------------------------------- */
+
+.work-board-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.work-board-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.work-board-notice,
+.work-board-empty {
+  margin: var(--space-4);
+}
+
+/* -- the Columns view ----------------------------------------------------------------- */
+
+.work-columns {
+  display: flex;
+  flex: 1;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-x: auto;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--space-4);
+}
+
+.work-column {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: min(272px, 85vw);
+  min-height: 0;
+  scroll-snap-align: start;
+  transition: opacity 120ms ease;
+}
+
+.work-column-refuses {
+  opacity: 0.4;
+}
+
+.work-column-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-2);
+}
+
+.work-column-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold, 600);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted-foreground-hex);
+}
+
+.work-column-count {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-column-cards {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 80px;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  list-style: none;
+  background: var(--muted-bg-hex);
+  transition: box-shadow 120ms ease;
+}
+
+.work-column-over {
+  box-shadow: inset 0 0 0 2px var(--workspace-accent, var(--color-primary));
+}
+
+.work-column-empty {
+  padding: var(--space-3);
+  font-size: var(--font-size-xs);
+  text-align: center;
+  color: var(--muted-foreground-hex);
+}
+
+.work-column-more {
+  margin-top: var(--space-1);
+}
+
+.work-card-item {
+  flex-shrink: 0;
+}
+
+.work-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-hex);
+  background: var(--card-hex, #ffffff);
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.work-card:hover {
+  border-color: var(--muted-foreground-hex);
+}
+
+.work-card:focus-visible,
+.work-card-selected {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: -2px;
+}
+
+.work-card-dragging {
+  opacity: 0.35;
+}
+
+.work-card-overlay {
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  cursor: grabbing;
+}
+
+.work-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.work-card-id {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground-hex);
+}
+
+.work-card-project {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground-hex);
+}
+
+.work-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.work-card-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.work-card-needs,
+.work-row-needs {
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--workspace-accent, var(--color-primary-hover));
+}
+
+/* -- the List view -------------------------------------------------------------------- */
+
+.work-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.work-list-space {
+  position: relative;
+}
+
+.work-list-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  will-change: transform;
+}
+
+/* One height for every row and header: the list puts only the rows in sight in the page
+   (LIST_ROW_PX in list-view.tsx). */
+.work-list-group,
+.work-list-row {
+  box-sizing: border-box;
+  height: 40px;
+}
+
+.work-list-group {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: 0 var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.work-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--border-hex);
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+  background: var(--background-hex, #ffffff);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.work-list-row:hover {
+  background: var(--muted-bg-hex);
+}
+
+.work-list-row:focus-visible,
+.work-list-selected {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: -2px;
+}
+
+.work-list-over {
+  box-shadow: inset 0 2px 0 var(--workspace-accent, var(--color-primary));
+}
+
+.work-list-overlay {
+  border: 1px solid var(--border-hex);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+
+.work-row-fold {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: center;
+  width: 20px;
+}
+
+.work-row-fold[data-depth='1'] {
+  width: 40px;
+  justify-content: flex-end;
+}
+
+.work-row-fold-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground-hex);
+  cursor: pointer;
+}
+
+.work-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-list-row .work-card-marks {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.work-list-row .work-row-needs {
+  max-width: 260px;
+}
+
+.work-row-stage {
+  flex-shrink: 0;
+  width: 96px;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground-hex);
+}
+
+/* -- dialogs -------------------------------------------------------------------------- */
+
+.work-move-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-move-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  color: var(--foreground-hex);
+  cursor: pointer;
+}
+
+.work-move-choice:hover:not(:disabled),
+.work-move-choice:focus-visible {
+  outline: none;
+  background: var(--muted-bg-hex);
+}
+
+.work-move-choice:disabled {
+  cursor: not-allowed;
+  color: var(--muted-foreground-hex);
+}
+
+.work-move-key {
+  width: 16px;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground-hex);
+}
+
+.work-move-label {
+  flex: 1;
+}
+
+.work-move-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+}
+
+.work-dialog-hint {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+@media (max-width: 767px) {
+  .work-board-bar {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .work-board-search {
+    width: 100%;
+  }
+
+  .work-board-bar-end {
+    margin-left: 0;
+  }
+
+  .work-columns {
+    padding: var(--space-2) var(--space-3) var(--space-3);
+  }
+
+  .work-list {
+    padding: 0 var(--space-2) var(--space-3);
+  }
+
+  .work-list-row .work-card-marks,
+  .work-list-row .work-card-project {
+    display: none;
+  }
+
+  .work-list-row .work-row-needs {
+    max-width: 40%;
+  }
+
+  .work-row-stage {
+    width: auto;
+    max-width: 88px;
+  }
+}

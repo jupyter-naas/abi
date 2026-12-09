@@ -1,0 +1,6 @@
+/* A task at full size. The page frame (.work-page) is in ../../work.css; the panel's own
+   styles are in components/work/task-panel/task-panel.css. */
+
+.work-task-gone {
+  flex: 1;
+}

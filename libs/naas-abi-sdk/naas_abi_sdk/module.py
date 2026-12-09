@@ -67,6 +67,7 @@ if TYPE_CHECKING:
         SourceControlService,
         TripleStoreService,
         VectorStoreService,
+        WorkService,
     )
 
 
@@ -123,6 +124,7 @@ class ServicesProxy(_ServicesAccess):
     vector_store: VectorStoreService
     model_registry: ModelRegistryService
     notification: NotificationService
+    work: WorkService
     bus: BusClient
 
     def __getattr__(self, name: str):

@@ -1,0 +1,103 @@
+"""Who may read a work change in the workspace's activity: the work service's own checks.
+
+A change is kept for a reader who may use the feature ``work`` in the workspace and:
+
+- ``work_project`` (a project's id): ``work:GetProject`` on the project;
+- ``work_task`` (``<project id>/<task id>``, the project the task was stored in when
+  the route recorded it): ``work:ListTasks`` on the task in that project, as the board
+  lists it;
+- ``work_workflow`` (a workflow's id, which counts per workspace): ``work:GetWorkflow``
+  on the workflow of this workspace.
+
+A project is the IAM container IAM registered for it: one registered in another
+workspace gives nothing. A deleted project's container is gone: its name is built
+in this workspace, as the work service builds it, so the changes of a deleted project
+stay readable to whoever may still read the workspace's projects. An id that is not a
+number gives nothing. The decisions are IAM's, for the reader's call; none reads the
+work service, so a change shows while the service is unavailable.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from naas_abi.apps.nexus.apps.api.app.services.iam import authz, runtime
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
+    WORK_PROJECT,
+    WORK_TASK,
+    WORK_WORKFLOW,
+)
+from naas_abi_core.engine.call_context import use_call_context
+from naas_abi_core.services.iam.names import container_name, resource_name
+from naas_abi_core.services.work.iam_catalog import PROJECT, SERVICE, TASK, WORKFLOW
+from starlette.concurrency import run_in_threadpool
+
+FEATURE = "work"
+TYPES = (WORK_PROJECT, WORK_TASK, WORK_WORKFLOW)
+_ACTION = {
+    WORK_PROJECT: f"{SERVICE}:GetProject",
+    WORK_TASK: f"{SERVICE}:ListTasks",
+    WORK_WORKFLOW: f"{SERVICE}:GetWorkflow",
+}
+
+
+def _number(value: str) -> str | None:
+    return value if value.isascii() and value.isdigit() else None
+
+
+def _project(iam: Any, workspace: str, project_id: str) -> str | None:
+    """The project's IAM container in ``workspace``; None for one of another workspace."""
+    found = iam.container(SERVICE, PROJECT, project_id)
+    if found is None:
+        return container_name(SERVICE, PROJECT, project_id, parent=workspace)
+    return found if found.startswith(workspace + "/") else None
+
+
+def _name(iam: Any, resource_type: str, workspace: str, resource_id: str) -> str | None:
+    """The IAM resource of a change's resource, in ``workspace``; None for an id that
+    names none there."""
+    if resource_type == WORK_PROJECT:
+        project = _number(resource_id)
+        return _project(iam, workspace, project) if project else None
+    if resource_type == WORK_TASK:
+        project_part, sep, task_part = resource_id.partition("/")
+        project, task = _number(project_part), _number(task_part)
+        if not sep or project is None or task is None:
+            return None
+        container = _project(iam, workspace, project)
+        return resource_name(SERVICE, TASK, task, container=container) if container else None
+    if resource_type == WORK_WORKFLOW:
+        workflow = _number(resource_id)
+        return resource_name(SERVICE, WORKFLOW, workflow, container=workspace) if workflow else None
+    return None
+
+
+async def readable(
+    resource_type: str, user: Any, workspace_id: str, resource_ids: Iterable[str]
+) -> set[str]:
+    """The ids of ``resource_type`` the user may read in the workspace's activity."""
+    ids = set(resource_ids)
+    if resource_type not in TYPES or not ids:
+        return set()
+    workspace = await authz.AUTHZ.container_of(workspace_id)
+    if workspace is None:
+        return set()
+    if not await authz.AUTHZ.allowed("UseFeature", user=user, workspace=workspace_id, id=FEATURE):
+        return set()
+    ctx = authz.AUTHZ.context(user)
+
+    def run() -> set[str]:
+        iam = runtime.iam()
+        with use_call_context(ctx):
+            names: dict[str, set[str]] = {}
+            for one in ids:
+                name = _name(iam, resource_type, workspace, one)
+                if name is not None:
+                    names.setdefault(name, set()).add(one)
+            if not names:
+                return set()
+            allowed = iam.filter(_ACTION[resource_type], list(names)).allowed
+        return {one for name in allowed for one in names.get(name, ())}
+
+    return await run_in_threadpool(run)

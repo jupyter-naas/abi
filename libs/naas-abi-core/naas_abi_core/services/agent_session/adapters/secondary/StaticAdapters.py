@@ -7,11 +7,11 @@ import itertools
 import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     EventKind,
+    IdKind,
     Ids,
     LaunchSpec,
     Session,
@@ -69,10 +69,13 @@ class OfferCheckStaticAdapter(OfferCheck):
         feature: bool = True,
         models: Iterable[str] | None = None,
         default: str | None = None,
+        usable: bool = True,
     ) -> None:
+        """``usable``: whether every caller may use the feature."""
         self.feature = feature
         self.models = None if models is None else frozenset(models)
         self.default = default
+        self.usable = usable
         self.asked: list[tuple[str, str | None]] = []  # (what, container)
 
     def feature_offered(self, container: str | None) -> bool:
@@ -85,6 +88,9 @@ class OfferCheckStaticAdapter(OfferCheck):
 
     def default_model(self, container: str | None) -> str | None:
         return self.default
+
+    def caller_may_use(self, container: str | None) -> bool:
+        return self.usable
 
 
 class DirectModeSwitchStaticAdapter(DirectModeSwitch):
@@ -128,10 +134,10 @@ class SequentialIds(Ids):
     def __init__(self) -> None:
         self._counters = {
             kind: itertools.count(1)
-            for kind in ("session", "turn", "request", "machine")
+            for kind in ("session", "turn", "request", "machine", "mcp_key", "tab")
         }
         self._lock = threading.Lock()
 
-    def new(self, kind: Literal["session", "turn", "request", "machine"]) -> str:
+    def new(self, kind: IdKind) -> str:
         with self._lock:
             return f"{kind}{next(self._counters[kind]):04d}"

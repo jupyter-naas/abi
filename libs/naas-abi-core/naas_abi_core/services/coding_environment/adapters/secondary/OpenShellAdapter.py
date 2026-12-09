@@ -35,6 +35,25 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from naas_abi_core import logger
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    InvalidContentError,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
+    compose,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    PUBLIC_ADDRESSES,
+    SOURCE_ABI,
+    SOURCE_PLATFORM,
+    ComposedSandboxPolicy,
+    HostPattern,
+    Placement,
+    PolicyBase,
+    PolicyRule,
+    SandboxPolicySource,
+    SandboxPolicyWriter,
+    check_pattern,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     DEFAULT_PROCESS_ENVIRONMENT,
     PHASE_ERROR,
@@ -57,6 +76,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceNotFoundError,
     WorkspaceStatus,
     WorkspaceTemplate,
+    branch_name_ok,
     env_name_ok,
 )
 from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
@@ -74,15 +94,19 @@ from naas_abi_sdk.openshell.client import (
     image_reference_ok,
     label_value,
     load_profiles,
+    named_rules,
+    policy_of,
     random_name,
-    sandbox_policy,
     short_name,
     stubs,
 )
 
 __all__ = [
+    "AGENT_BINARIES",
     "GIT_PROFILE",
     "GIT_TOKEN_ENV",
+    "MCP_KEY_ENV",
+    "MCP_PROFILE",
     "PROCESS_MARKER_ENV",
     "PROFILES_DIR",
     "OpenShellAdapter",
@@ -96,6 +120,19 @@ __all__ = [
 GIT_PROFILE = "abi-forgejo-git"
 GIT_TOKEN_ENV = "ABI_GIT_TOKEN"
 
+#: Provider profile of ABI's MCP endpoint (an agent session's key), and the
+#: variable that holds its placeholder in the sandbox.
+MCP_PROFILE = "abi-mcp"
+MCP_KEY_ENV = "ABI_MCP_KEY"
+#: The agent programs of ABI's image (``docker/images/agent-sandbox``): the
+#: binaries that may reach ABI's MCP endpoint.
+AGENT_BINARIES = (
+    "/usr/local/bin/claude",
+    "/usr/local/bin/codex",
+    "/usr/local/bin/opencode",
+)
+_PLACEHOLDER = re.compile(r"openshell:resolve:env:[A-Za-z0-9_]{1,200}")
+
 #: One host of the configured allow-list (``naas_abi_sdk.openshell.EgressRule``).
 OpenShellEgressRule = EgressRule
 
@@ -108,6 +145,8 @@ LABEL_OWNER = "abi.owner"
 LABEL_ENVIRONMENT = "abi.environment"
 LABEL_SANDBOX = "abi.sandbox"
 LABEL_KIND = "abi.kind"
+LABEL_PURPOSE = "abi.purpose"
+LABEL_PROJECT = "abi.project"
 ANNOTATION_OWNER = "abi.owner"
 ANNOTATION_ORG = "abi.org"
 ANNOTATION_WORKSPACE = "abi.workspace"
@@ -118,6 +157,9 @@ ANNOTATION_GIT_TOKEN = "abi.git-token"
 ANNOTATION_SECRET = "abi.secret"
 ANNOTATION_PROFILE = "abi.profile"
 ANNOTATION_ENV_VAR = "abi.env-var"
+ANNOTATION_PROJECT = "abi.project"
+# The hash of the sandbox policy ABI wrote last (the reconcile job compares it).
+ANNOTATION_POLICY_HASH = "abi.policy-hash"
 
 # OpenShell names a workspace and a sandbox with a DNS label of at most 19
 # characters (``short_name``).
@@ -132,6 +174,15 @@ git config --global "credential.$1.helper" "$2"
 git config --global "credential.$1.useHttpPath" false
 # A link that stays silent for a minute fails the clone.
 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 clone --quiet -- "$3" "$4"
+# The branch ($5, checked by the service): the remote's, or a new one.
+if [ -n "$5" ]; then
+  cd "$4"
+  if git rev-parse --verify --quiet "refs/remotes/origin/$5" >/dev/null; then
+    git checkout --quiet -B "$5" --track "origin/$5" --
+  else
+    git checkout --quiet -b "$5" --
+  fi
+fi
 """
 
 _PHASES = {
@@ -223,6 +274,38 @@ def _egress(
         raise InvalidRequestError(str(exc)) from None
 
 
+def _blocked(
+    items: Sequence[HostPattern | Mapping[str, Any]],
+) -> tuple[HostPattern, ...]:
+    """The platform's blocks: host patterns (``host``, and a ``port`` or
+    none for every port), as a ``blocked`` entry of a sandbox policy."""
+    found: list[HostPattern] = []
+    for index, item in enumerate(items):
+        if isinstance(item, HostPattern):
+            pattern = item
+        elif isinstance(item, Mapping) and set(item) <= {"host", "port"}:
+            pattern = HostPattern(host=item.get("host", ""), port=item.get("port"))
+        else:
+            raise InvalidRequestError(f"blocked[{index}]: a host and a port at most")
+        try:
+            checked = check_pattern(pattern, f"blocked[{index}]")
+        except InvalidContentError as exc:
+            raise InvalidRequestError(str(exc)) from None
+        if checked not in found:
+            found.append(checked)
+    return tuple(found)
+
+
+def _mcp_target(url: str) -> tuple[str, int]:
+    """The host and port of ABI's MCP endpoint (``http(s)://host[:port]/...``)."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise InvalidRequestError("The MCP endpoint is an http(s) URL")
+    if parts.username or parts.password:
+        raise InvalidRequestError("The MCP endpoint's URL holds no credential")
+    return parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+
+
 def _git_target(git_url: str | None) -> tuple[str, int, str] | None:
     """The forge's host, port and base URL (``scheme://host[:port]``)."""
     if not git_url:
@@ -256,6 +339,7 @@ class OpenShellAdapter(ISandboxAdapter):
         client_key_secret: str,
         templates: Sequence[OpenShellTemplate | Mapping[str, Any]],
         egress: Sequence[EgressRule | Mapping[str, Any]] = (),
+        blocked: Sequence[HostPattern | Mapping[str, Any]] = (),
         git_url: str | None = None,
         server_name: str | None = None,
         ready_timeout_seconds: float = 120.0,
@@ -272,8 +356,10 @@ class OpenShellAdapter(ISandboxAdapter):
                     "The gateway's TLS material is named by secret keys, never given"
                 )
         self._tls_keys = (ca_cert_secret, client_cert_secret, client_key_secret)
+        self._operator_subject: str | None = None
         self._templates = _templates(templates)
         self._egress = _egress(egress)
+        self._blocked = _blocked(blocked)
         self._git = _git_target(git_url)
         self._clone_timeout = clone_timeout_seconds
         self._secret_reader = secret_reader
@@ -287,7 +373,22 @@ class OpenShellAdapter(ISandboxAdapter):
             aio_channel_factory=aio_channel_factory,
             **({"sleep": sleep} if sleep is not None else {}),
         )
+        self._mcp: tuple[str, int] | None = None
         self._profiles = load_profiles(self._git[:2] if self._git else None)
+        self._policy_source: SandboxPolicySource | None = None
+        self._policy_writer: SandboxPolicyWriter | None = None
+
+    def use_mcp_endpoint(self, url: str) -> None:
+        """ABI's MCP endpoint: new sandboxes may reach it from the agent
+        binaries, and its profile (``abi-mcp``) goes to each workspace. A
+        workspace made ready before gets the profile at its next use."""
+        target = _mcp_target(url)
+        if target == self._mcp:
+            return
+        _egress([EgressRule(host=target[0], port=target[1], binaries=AGENT_BINARIES)])
+        self._mcp = target
+        self._profiles = load_profiles(self._git[:2] if self._git else None, mcp=target)
+        self._client.forget_workspaces()
 
     # -- connection -------------------------------------------------------------
 
@@ -323,8 +424,38 @@ class OpenShellAdapter(ISandboxAdapter):
         ca, cert, key = (self._pem(name) for name in self._tls_keys)
         return ca, cert, key
 
+    def operator_subject(self) -> str:
+        """The subject (common name) of ABI's client certificate: the gateway
+        names an mTLS operator's calls with it in its records. '' when it
+        cannot be read (logged, without the certificate): read again at the
+        next call, as the secret service may not be wired yet. Only a subject
+        that was read is kept."""
+        if not self._operator_subject:
+            subject = ""
+            try:
+                from cryptography import x509
+                from cryptography.x509.oid import NameOID
+
+                certificate = x509.load_pem_x509_certificate(
+                    self._pem(self._tls_keys[1])
+                )
+                names = certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+                subject = str(names[0].value) if names else ""
+            except Exception as exc:  # noqa: BLE001 - the records name an unknown identity
+                logger.warning(
+                    "coding_environment: the subject of the OpenShell client "
+                    f"certificate was not read ({type(exc).__name__})"
+                )
+            self._operator_subject = subject
+        return self._operator_subject
+
     def close(self) -> None:
         self._client.close()
+
+    @property
+    def client(self) -> OpenShellClient:
+        """The gateway connection, shared with the sandbox policy writer."""
+        return self._client
 
     def _rpc(self, method: str, request: Any, *, scrub: str | None = None) -> Any:
         """One unary call, its gRPC error as a port error. ``scrub`` is a value
@@ -365,6 +496,12 @@ class OpenShellAdapter(ISandboxAdapter):
 
     # -- names ---------------------------------------------------------------------
 
+    @classmethod
+    def parse_environment(cls, workspace_id: str) -> tuple[str, str]:
+        """An environment id as its OpenShell workspace and sandbox names, or
+        ``WorkspaceNotFoundError``."""
+        return cls._parse(workspace_id)
+
     @staticmethod
     def _parse(workspace_id: str) -> tuple[str, str]:
         """An environment id: ``<OpenShell workspace>.<sandbox>``."""
@@ -383,11 +520,96 @@ class OpenShellAdapter(ISandboxAdapter):
 
     # -- the sandbox policy ------------------------------------------------------------
 
+    def policy_base(self) -> PolicyBase:
+        """What every sandbox gets before the sandbox policy documents: the
+        configured ``egress`` (the platform's, which a ``blocked`` entry
+        removes), ABI's MCP endpoint for the agent binaries and the forge for
+        ``/usr/bin/git`` (ABI's own, which no entry removes), and the
+        configured ``blocked`` patterns (the platform's blocks)."""
+        mcp = (
+            [
+                EgressRule(
+                    host=self._mcp[0],
+                    port=self._mcp[1],
+                    binaries=AGENT_BINARIES,
+                    name="abi_mcp",
+                )
+            ]
+            if self._mcp is not None
+            else []
+        )
+        rules = named_rules(
+            [*self._egress, *mcp], git=self._git[:2] if self._git else None
+        )
+        platform = len(self._egress)
+        return PolicyBase(
+            rules=tuple(
+                PolicyRule(
+                    name=rule.name,
+                    host=rule.host,
+                    port=rule.port,
+                    binaries=rule.binaries,
+                    protocol=rule.protocol,
+                    access=rule.access,
+                    source=SOURCE_PLATFORM if index < platform else SOURCE_ABI,
+                )
+                for index, rule in enumerate(rules)
+            ),
+            blocked=self._blocked,
+        )
+
+    @staticmethod
+    def policy_message(policy: ComposedSandboxPolicy) -> Any:
+        """The whole OpenShell policy of a composed one: files read-write on
+        /sandbox and /tmp, the network rules of ``policy``. A ``public_only``
+        rule gets ``allowed_ips``: the public addresses, so its host never
+        reaches a private one (OpenShell 0.1.10 lets a name through to a
+        private address when a rule names no addresses). The attached
+        providers add their own endpoints for their binaries."""
+        return policy_of(
+            [
+                EgressRule(
+                    host=rule.host,
+                    port=rule.port,
+                    binaries=rule.binaries,
+                    protocol=rule.protocol,
+                    access=rule.access,
+                    name=rule.name,
+                    allowed_ips=PUBLIC_ADDRESSES if rule.public_only else (),
+                )
+                for rule in policy.rules
+            ]
+        )
+
+    def composed_policy(self, placement: Placement) -> ComposedSandboxPolicy:
+        """The policy of a new sandbox at ``placement``: the sandbox policy
+        service's (``use_sandbox_policy``), else the base alone."""
+        if self._policy_source is not None:
+            return self._policy_source.policy_for(placement)
+        return compose(self.policy_base())
+
     def policy(self) -> Any:
-        """The whole policy of a new sandbox: files read-write on /sandbox and
-        /tmp, no network but the allow-list and the forge for git. The
-        attached providers add their own endpoints for their binaries."""
-        return sandbox_policy(self._egress, git=self._git[:2] if self._git else None)
+        """The whole policy of a new sandbox with no sandbox policy document:
+        files read-write on /sandbox and /tmp, no network but the allow-list,
+        ABI's MCP endpoint and the forge for git."""
+        return self.policy_message(compose(self.policy_base()))
+
+    def use_sandbox_policy(self, source: SandboxPolicySource) -> None:
+        self._policy_source = source
+
+    def sandbox_policy_writer(self) -> SandboxPolicyWriter:
+        if self._policy_writer is None:
+            from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellSandboxPolicyWriter import (
+                OpenShellSandboxPolicyWriter,
+            )
+
+            self._policy_writer = OpenShellSandboxPolicyWriter(self)
+        return self._policy_writer
+
+    def sandbox_started(self, *, workspace_id: str) -> None:
+        source = self._policy_source
+        if source is not None:
+            source.sandbox_started(workspace_id)
 
     # -- the port: users and templates ------------------------------------------------
 
@@ -448,10 +670,12 @@ class OpenShellAdapter(ISandboxAdapter):
             )
         if request.git is not None and not _GIT_USER.fullmatch(request.git.username):
             raise InvalidRequestError("Bad git user name")
+        if request.branch is not None and (
+            request.repository is None or not branch_name_ok(request.branch)
+        ):
+            raise InvalidRequestError("A branch is a valid name, with a repository")
         workspace = self._ensure_workspace(request.organization, request.workspace)
-        sandbox = short_name(
-            "e", request.organization, request.workspace, request.owner, request.name
-        )
+        sandbox = self._sandbox_name(request)
         if self._sandbox(workspace, sandbox) is not None:
             raise WorkspaceNameConflictError(
                 f"Workspace '{request.name}' already exists"
@@ -463,13 +687,36 @@ class OpenShellAdapter(ISandboxAdapter):
             LABEL_OWNER: label_value(request.owner),
             LABEL_ENVIRONMENT: label_value(request.name),
         }
+        if request.purpose:
+            labels[LABEL_PURPOSE] = label_value(request.purpose)
+        project = self._project(request)
+        if project:
+            labels[LABEL_PROJECT] = label_value(project)
+        try:
+            composed = self.composed_policy(
+                Placement(
+                    organization=request.organization,
+                    workspace=request.workspace,
+                    project=project,
+                )
+            )
+        except CodingEnvironmentError:
+            raise
+        except Exception as exc:  # the store's error, as the port's
+            raise ProvisionFailedError(
+                f"The sandbox policy of {sandbox} was not composed "
+                f"({type(exc).__name__}): try again"
+            ) from exc
         annotations = {
             ANNOTATION_OWNER: request.owner,
             ANNOTATION_ORG: request.organization,
             ANNOTATION_WORKSPACE: request.workspace,
             ANNOTATION_ENVIRONMENT: request.name,
             ANNOTATION_TEMPLATE: request.template_id,
+            ANNOTATION_POLICY_HASH: composed.hash,
         }
+        if project:
+            annotations[ANNOTATION_PROJECT] = project
         if request.repository:
             annotations[ANNOTATION_REPOSITORY] = request.repository
         made: list[str] = []  # the providers this call made
@@ -498,7 +745,7 @@ class OpenShellAdapter(ISandboxAdapter):
                     workspace,
                     sandbox,
                     image=image,
-                    policy=self.policy(),
+                    policy=self.policy_message(composed),
                     providers=providers,
                     labels=labels,
                     annotations=annotations,
@@ -509,7 +756,11 @@ class OpenShellAdapter(ISandboxAdapter):
                     self._client.wait_provider(workspace, sandbox, provider)
             if request.repository is not None and request.git is not None:
                 self._clone(
-                    workspace, sandbox, request.repository, request.git.username
+                    workspace,
+                    sandbox,
+                    request.repository,
+                    request.git.username,
+                    request.branch,
                 )
         except WorkspaceNameConflictError:
             # Made meanwhile by another call: it stays; what this call made goes.
@@ -523,21 +774,42 @@ class OpenShellAdapter(ISandboxAdapter):
             raise ProvisionFailedError(f"Sandbox {sandbox} disappeared")
         return self._status(workspace, found)
 
+    @staticmethod
+    def _project(request: SandboxRequest) -> str:
+        """The work project of a request: a project is in a workspace."""
+        return request.project if request.workspace else ""
+
+    @classmethod
+    def _sandbox_name(cls, request: SandboxRequest) -> str:
+        """The sandbox of an owner's environment name in its ABI workspace,
+        and in its work project when the request names one: the same name in
+        two projects is two sandboxes, each with its project's policy."""
+        parts = [request.organization, request.workspace, request.owner, request.name]
+        project = cls._project(request)
+        if project:
+            parts.append(f"project:{project}")
+        return short_name("e", *parts)
+
     def find_sandbox(self, request: SandboxRequest) -> WorkspaceStatus | None:
         workspace = short_name("w", request.organization, request.workspace)
-        sandbox = short_name(
-            "e", request.organization, request.workspace, request.owner, request.name
-        )
-        found = self._sandbox(workspace, sandbox)
+        found = self._sandbox(workspace, self._sandbox_name(request))
+        annotations = found.metadata.annotations if found is not None else {}
         if (
             found is None
-            or found.metadata.annotations.get(ANNOTATION_OWNER) != request.owner
+            or annotations.get(ANNOTATION_OWNER) != request.owner
+            # Never another project's sandbox: its policy is that project's.
+            or annotations.get(ANNOTATION_PROJECT, "") != self._project(request)
         ):
             return None
         return self._status(workspace, found)
 
     def _clone(
-        self, workspace: str, sandbox: str, repository: str, username: str
+        self,
+        workspace: str,
+        sandbox: str,
+        repository: str,
+        username: str,
+        branch: str | None = None,
     ) -> None:
         assert self._git is not None
         _host, _port, base = self._git
@@ -562,6 +834,7 @@ class OpenShellAdapter(ISandboxAdapter):
                     helper,
                     f"{base}/{repository}.git",
                     f"{SANDBOX_HOME}/{name}",
+                    branch or "",
                 ],
                 env=DEFAULT_PROCESS_ENVIRONMENT,
                 timeout=self._clone_timeout,
@@ -648,6 +921,7 @@ class OpenShellAdapter(ISandboxAdapter):
             owner=annotations.get(ANNOTATION_OWNER, ""),
             template=annotations.get(ANNOTATION_TEMPLATE, ""),
             created_at=created,
+            purpose=meta.labels.get(LABEL_PURPOSE, ""),
         )
 
     def get_status(self, *, workspace_id: str) -> WorkspaceStatus:
@@ -709,8 +983,7 @@ class OpenShellAdapter(ISandboxAdapter):
         if not value:
             raise InvalidRequestError("An empty secret is not granted")
         try:
-            with _ported():
-                found = self._client.provider_profile(workspace, profile)
+            found = self._provider_profile(workspace, profile)
         except WorkspaceNotFoundError:
             raise InvalidRequestError(f"Unknown provider profile {profile}") from None
         names = [v for c in found.credentials for v in c.env_vars]
@@ -788,6 +1061,98 @@ class OpenShellAdapter(ISandboxAdapter):
     def _detach(self, workspace: str, sandbox: str, provider: str) -> None:
         with _ported():
             self._client.detach(workspace, sandbox, provider)
+
+    def _provider_profile(self, workspace: str, profile: str) -> Any:
+        """A provider profile of the workspace. One of ABI's that it does not
+        hold yet (the MCP endpoint's, set after the workspace was made) is
+        imported first."""
+        try:
+            with _ported():
+                return self._client.provider_profile(workspace, profile)
+        except WorkspaceNotFoundError:
+            if not any(p.get("id") == profile for p in self._profiles):
+                raise
+        with _ported():
+            self._client.import_profiles(workspace, self._profiles)
+            return self._client.provider_profile(workspace, profile)
+
+    def _grant(self, workspace: str, sandbox: str, provider: str) -> Any:
+        """A credential grant of the sandbox (``grant_credential``'s provider),
+        or ``WorkspaceNotFoundError``: never another sandbox's provider."""
+        for found in self._providers(workspace, sandbox, kind="grant"):
+            if found.metadata.name == provider:
+                return found
+        raise WorkspaceNotFoundError(f"Credential {provider} not found")
+
+    def update_credential(
+        self, *, workspace_id: str, provider: str, value: str
+    ) -> None:
+        workspace, sandbox = self._parse(workspace_id)
+        if not value:
+            raise InvalidRequestError("An empty credential is not granted")
+        found = self._grant(workspace, sandbox, provider)
+        env_var = found.metadata.annotations.get(ANNOTATION_ENV_VAR, "")
+        with _ported():
+            self._client.update_provider(
+                workspace,
+                provider,
+                profile=found.type,
+                credentials={env_var: value},
+                scrub=value,
+            )
+        logger.info(
+            f"coding_environment: credential {provider} of {workspace_id} has a new "
+            f"value ({env_var})"
+        )
+
+    def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            self._grant(workspace, sandbox, provider)
+        except WorkspaceNotFoundError:
+            return  # gone already, with its sandbox or before
+        self._detach(workspace, sandbox, provider)
+        self._delete_providers(workspace, [provider])
+
+    def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._providers(workspace, sandbox, kind="grant")
+        except WorkspaceNotFoundError:
+            return []
+        grants = []
+        for provider in found:
+            annotations = provider.metadata.annotations
+            env_var = annotations.get(ANNOTATION_ENV_VAR, "")
+            grants.append(
+                CredentialGrant(
+                    workspace_id=workspace_id,
+                    provider=provider.metadata.name,
+                    profile=annotations.get(ANNOTATION_PROFILE, "") or provider.type,
+                    env_vars=(env_var,) if env_var else (),
+                )
+            )
+        return grants
+
+    def credential_placeholder(self, *, workspace_id: str, env_var: str) -> str:
+        workspace, sandbox = self._parse(workspace_id)
+        if not env_name_ok(env_var):
+            raise InvalidRequestError(f"Bad environment variable {env_var!r}")
+        with _ported():
+            code, out, _err = self._client.exec(
+                workspace,
+                sandbox,
+                ["printenv", "--", env_var],
+                env=DEFAULT_PROCESS_ENVIRONMENT,
+                timeout=30,
+            )
+        shown = out.decode(errors="replace").strip()
+        if code != 0 or not _PLACEHOLDER.fullmatch(shown):
+            # Never the text: a value that is not a placeholder may be a secret.
+            raise CodingEnvironmentError(
+                f"The sandbox {workspace_id} has no placeholder in {env_var}"
+            )
+        return shown
 
     def git_token_names(self, *, workspace_id: str) -> list[str]:
         try:

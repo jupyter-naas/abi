@@ -1,15 +1,18 @@
 """A remote module drives a session through the SDK (``services.agent_session``),
-over NATS, with the fake ACP agent: start, prompt, answer a permission, and
-follow the events, from the start and from a ``seq``."""
+over NATS, with the fake ACP agent: start, prompt, answer a permission, follow
+the events, from the start and from a ``seq``, and add a file that a prompt
+links to."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from contextlib import aclosing
 
 from naas_abi_sdk.call_context import inside
 from naas_abi_sdk.client import ABIClient
 from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
+from naas_abi_sdk.services.agent_session import TerminalEnded, TerminalStatus
 
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent_session.tests.nats_support import (
@@ -68,6 +71,25 @@ async def _drive(url: str) -> None:
         stored = await sessions.events(session.id, limit=1000)
         assert [e.seq for e in stored][: len(seen)] == [e.seq for e in seen]
 
+        # A file in the sandbox; a prompt links to it and the agent reads it.
+        data = bytes(range(256)) * 4096
+        link = await sessions.add_file(
+            session.id,
+            name="notes 1.bin",
+            data=data,
+            content_type="application/octet-stream",
+        )
+        assert link["type"] == "resource_link" and link["name"] == "notes-1.bin"
+        assert link["size"] == len(data) and link["uri"].startswith("file:///")
+        turn = await sessions.prompt(
+            session.id, [{"type": "text", "text": "files"}, link]
+        )
+        seen = await _until_turn_end(sessions, session.id, turn, seen[-1].seq)
+        said = "".join(e.data["text"] for e in seen if e.kind == "text")
+        assert said == f"notes-1.bin {len(data)} {hashlib.sha256(data).hexdigest()}"
+        message = next(e for e in seen if e.kind == "user_message")
+        assert message.data["content"][1] == link
+
         page = await sessions.list(workspace_id="ws-1")
         assert [s.id for s in page.items] == [session.id]
         closed = await sessions.close(session.id)
@@ -83,6 +105,92 @@ def test_a_module_starts_prompts_answers_and_follows_through_the_sdk(tmp_path):
         served = Served(service, url)
         try:
             asyncio.run(_drive(url))
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+async def _take_over(url: str, timeout: float = 10.0) -> None:
+    client = ABIClient(url, TEST_TOKENS.token(MODULE), timeout=timeout)
+    sessions = ServicesProxy(
+        client, ModuleDependencies(services=("agent_session",)), MODULE
+    ).agent_session
+    try:
+        with inside(workspace_container("ws-1")):
+            session = await sessions.start(
+                workspace_id="ws-1", profile_id="fake-tui", prompt="hello"
+            )
+        for _ in range(300):
+            if (await sessions.get(session.id)).state == "idle":
+                break
+            await asyncio.sleep(0.05)
+        with inside(workspace_container("ws-1")):
+            views = await sessions.list_profiles(workspace_id="ws-1")
+        profiles = {v.profile.id: v.terminal for v in views if v.profile}
+        assert profiles == {"fake": False, "fake-tui": True}
+        taken = await sessions.take_over(session.id)
+        assert taken.state == "taken_over"
+        assert taken.lease is not None and taken.lease.holder == MODULE
+        async with await sessions.attach_terminal(session.id, cols=100, rows=30) as tab:
+            screen = bytearray()
+            status = await asyncio.wait_for(tab.receive(), 10)
+            assert isinstance(status, TerminalStatus)
+            assert status.writer is True and status.holder == MODULE
+
+            async def until(text: bytes) -> None:
+                while text not in screen:
+                    message = await asyncio.wait_for(tab.receive(), 10)
+                    if isinstance(message, bytes):
+                        screen.extend(message)
+
+            await until(b"> ")
+            assert await tab.send(b"/size\r")
+            await until(b"30 100")
+            await tab.give_back()
+            while not tab.ended:
+                await asyncio.wait_for(tab.receive(), 10)
+            ended = await tab.receive()
+            assert isinstance(ended, TerminalEnded) and ended.reason == "button"
+        back = await sessions.get(session.id)
+        assert back.state == "idle" and back.lease is None
+    finally:
+        await client.close()
+
+
+def test_a_module_takes_a_session_over_through_the_sdk(tmp_path):
+    from naas_abi_core.services.agent_session.tests.support import FAKE, FAKE_TUI
+
+    with nats_server() as url:
+        service = build(tmp_path, profiles=(FAKE, FAKE_TUI))
+        service.start_runner("engine-1")
+        served = Served(service, url)
+        try:
+            asyncio.run(_take_over(url))
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+def test_the_sdk_waits_for_a_slow_takeover_and_give_back(tmp_path):
+    """``take_over`` and ``give_back`` have their own deadline, longer than
+    the client's (here 2 s)."""
+    from naas_abi_core.services.agent_session.tests.support import FAKE, FAKE_TUI
+
+    with nats_server() as url:
+        service = build(tmp_path, profiles=(FAKE, FAKE_TUI))
+        service.start_runner("engine-1")
+        runner = service.runner
+        for name in ("_replay", "_bring_up"):
+            real = getattr(runner, name)
+
+            async def slow(*args, _real=real, **kwargs):
+                await asyncio.sleep(2.5)
+                return await _real(*args, **kwargs)
+
+            setattr(runner, name, slow)
+        served = Served(service, url)
+        try:
+            asyncio.run(_take_over(url, timeout=2.0))
         finally:
             served.stop()
             service.stop_runner()

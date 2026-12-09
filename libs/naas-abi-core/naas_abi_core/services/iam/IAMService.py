@@ -37,6 +37,7 @@ from naas_abi_core.engine.call_context import (
     Principal as CallPrincipal,
 )
 from naas_abi_core.engine.nats_auth import (
+    AGENT_SESSION_AUDIENCE,
     API_KEY_AUDIENCE,
     APP_AUDIENCE,
     CODING_AUDIENCE,
@@ -3617,6 +3618,7 @@ class IAMService(IIAMService, PolicySource):
             scope,
             restricts_caller=lambda: self._caller_is(principal_id),
         )
+        self._refuse_builtin_detach(policy_id, principal_id, scope)
         detached = self.store.detach(policy_id, principal_id, scope)
         if detached:
             if policy_id in roles.ROLES:
@@ -4891,8 +4893,8 @@ class IAMService(IIAMService, PolicySource):
 
     def revoke_tokens(self, principal_id: str, *, include_keys: bool = False) -> None:
         """Every token issued so far to or for ``principal_id`` stops working
-        (the next verification refuses it), and so do its links and coding
-        keys, which would otherwise mint new ones. Personal API keys are kept
+        (the next verification refuses it), and so do its links, coding keys
+        and agent sessions' MCP keys, which would otherwise mint new ones. Personal API keys are kept
         unless ``include_keys``: changing a password is no reason to break a
         script. Needs ``iam:RevokeTokens``, which every user holds on
         themselves.
@@ -4914,7 +4916,7 @@ class IAMService(IIAMService, PolicySource):
             ends = (
                 include_keys
                 or key.kind == "grant"
-                or (key.kind == "personal" and key.audience == CODING_AUDIENCE)
+                or (key.kind == "personal" and key.audience in _ENDED_WITH_TOKENS)
             )
             if ends and key.revoked_at is None:
                 self.store.revoke_key(key.key_id, now)
@@ -5157,10 +5159,13 @@ class IAMService(IIAMService, PolicySource):
           ``ci/*`` and ``machine/*`` keys expire in 90 days unless told
           otherwise, module keys never do.
         * A user's key is ``personal`` (default): an API key for
-          ``abi:delegated:api-key``, or a coding environment's with
-          ``audience=abi:delegated:coding`` and the environment as ``resource``.
-          It always expires, in a year at most (the default). Five active API
-          keys, fifty coding keys.
+          ``abi:delegated:api-key``, a coding environment's with
+          ``audience=abi:delegated:coding`` and the environment as ``resource``,
+          or an agent session's MCP key with
+          ``audience=abi:delegated:agent-session`` and the session as
+          ``resource``. It always expires, in a year at most (the default); an
+          agent session's key says when, a day at most. Five active API keys,
+          fifty coding keys, fifty agent session keys.
         * ``kind="grant"``: the link of an app or a preview (audience app or
           preview), always expiring, in 8 hours at most.
 
@@ -5789,13 +5794,80 @@ class IAMService(IIAMService, PolicySource):
         self._retire_policies()
         for name, policy_id in roles.SERVICE_ACCOUNTS.items():
             record = self.store.find_service_account(name)
+            if record is not None and not self._made_by_iam(record, policy_id):
+                # Someone made an account of this name before it was built in: it gets
+                # none of the built-in account's rights, and gives the name up.
+                self._rename_previous(record)
+                record = None
             if record is None:
-                record = self.store.create_principal(
-                    PrincipalRecord(id=new_id("sa"), kind="service_account", name=name)
-                )
+                record = self._make_builtin_account(name)
             if self._find_attachment(policy_id, record.id, None) is None:
-                self.store.attach(Attachment(new_id("att"), policy_id, record.id))
+                try:
+                    self.store.attach(Attachment(new_id("att"), policy_id, record.id))
+                except IAMConflictError:
+                    pass  # another engine that boots now attached it
         self._changed()
+
+    def _made_by_iam(self, record: PrincipalRecord, policy_id: str) -> bool:
+        """An account of a built-in name that IAM made: one the first boot made, one
+        with the built-in id, or one that holds its built-in policy (no one detaches it
+        from the built-in account: ``detach_policy``)."""
+        return (
+            record.name in roles.FIRST_BOOT_ACCOUNTS
+            or record.id == roles.builtin_account_id(record.name or "")
+            or self._find_attachment(policy_id, record.id, None) is not None
+        )
+
+    def _make_builtin_account(self, name: str) -> PrincipalRecord:
+        """Its id is the same in every engine: when two engines boot at once, one makes
+        it and the other reads it."""
+        try:
+            return self.store.create_principal(
+                PrincipalRecord(
+                    id=roles.builtin_account_id(name), kind="service_account", name=name
+                )
+            )
+        except IAMConflictError:
+            found = self.store.find_service_account(name)
+            if found is None or found.id != roles.builtin_account_id(name):
+                raise
+            return found
+
+    def _refuse_builtin_detach(
+        self, policy_id: str, principal_id: str, scope: str | None
+    ) -> None:
+        """A built-in account keeps its built-in policy: boot reads it as the mark of
+        the account IAM made (``_made_by_iam``)."""
+        if scope is not None:
+            return
+        try:
+            record = self._get_principal(principal_id)
+        except IAMNotFoundError:
+            return
+        if (
+            record.kind == "service_account"
+            and roles.SERVICE_ACCOUNTS.get(record.name or "") == policy_id
+        ):
+            raise IAMConflictError(
+                f"The built-in service account {record.name!r} keeps {policy_id}"
+            )
+
+    def _rename_previous(self, record: PrincipalRecord) -> None:
+        """An account that holds a name before it was built in: boot renames it to
+        ``<name>-previous-<id>`` and keeps it as it was (its id, rights and keys go
+        with it). Callers that reach it by its id still do; the name is the built-in
+        account's from now on. An admin deletes the renamed account, or keeps it."""
+        base = f"{record.name}-previous-{record.id}"
+        renamed, n = base, 1
+        while self.store.find_service_account(renamed) is not None:
+            n += 1
+            renamed = f"{base}-{n}"
+        self.store.update_principal(replace(record, name=renamed))
+        logger.warning(
+            f"IAM: the service account {record.name!r} ({record.id}) was not made by "
+            f"IAM, and {record.name!r} is now a built-in account: it is renamed "
+            f"{renamed!r}, with its rights and keys, and the built-in account is made."
+        )
 
     def _retire_policies(self) -> None:
         for policy_id in roles.RETIRED_POLICIES:
@@ -6284,8 +6356,19 @@ def _platform_companion(
 
 # Keys a principal may hold at once, per bucket: a service account's keys, a
 # user's API keys, coding keys (one per environment), grants (one per open link).
-_KEY_LIMITS = {"service": 5, "api-key": 5, "coding": 50, "grant": 1000}
+_KEY_LIMITS = {
+    "service": 5,
+    "api-key": 5,
+    "coding": 50,
+    "agent-session": 50,
+    "grant": 1000,
+}
 _PERSONAL_YEAR = timedelta(days=365)
+# An agent session's MCP key: its runner renews it long before this.
+_AGENT_SESSION_KEY_LIFE = timedelta(days=1)
+# The personal keys that ``revoke_tokens`` ends with the tokens: each would
+# otherwise buy new tokens for an agent that acts for the user.
+_ENDED_WITH_TOKENS = (CODING_AUDIENCE, AGENT_SESSION_AUDIENCE)
 _GRANT_LIFE = timedelta(hours=8)
 _GRANT_RETENTION = timedelta(days=1)
 
@@ -6303,7 +6386,11 @@ class _KeySpec:
             return "service"
         if self.kind == "grant":
             return "grant"
-        return "coding" if self.audience == CODING_AUDIENCE else "api-key"
+        if self.audience == CODING_AUDIENCE:
+            return "coding"
+        if self.audience == AGENT_SESSION_AUDIENCE:
+            return "agent-session"
+        return "api-key"
 
     @property
     def limit(self) -> int:
@@ -6333,6 +6420,12 @@ class _KeySpec:
                 raise ValueError("A grant always expires: say when")
             if requested > now + _GRANT_LIFE:
                 raise ValueError("A grant lasts at most 8 hours")
+            return requested
+        if self.audience == AGENT_SESSION_AUDIENCE:
+            if requested is None:
+                raise ValueError("An agent session's key always expires: say when")
+            if requested > now + _AGENT_SESSION_KEY_LIFE:
+                raise ValueError("An agent session's key lasts one day at most")
             return requested
         if requested is None:
             return now + _PERSONAL_YEAR
@@ -6373,10 +6466,14 @@ def _key_spec(
             raise ValueError("A grant's audience is app or preview")
         return _KeySpec("grant", audience, resource, narrowed)
     audience = audience or API_KEY_AUDIENCE
-    if audience not in (API_KEY_AUDIENCE, CODING_AUDIENCE):
-        raise ValueError("A personal key's audience is api-key or coding")
+    if audience not in (API_KEY_AUDIENCE, CODING_AUDIENCE, AGENT_SESSION_AUDIENCE):
+        raise ValueError(
+            "A personal key's audience is api-key, coding or agent-session"
+        )
     if audience == CODING_AUDIENCE and not resource:
         raise ValueError("A coding key names its environment: say the resource")
+    if audience == AGENT_SESSION_AUDIENCE and not resource:
+        raise ValueError("An agent session's key names its session: say the resource")
     return _KeySpec("personal", audience, resource, narrowed)
 
 
@@ -6395,6 +6492,8 @@ def _call_principal(record: PrincipalRecord) -> CallPrincipal:
 def _check_service_account_name(name: str) -> None:
     if not name or len(name) > 255 or name != name.strip():
         raise ValueError(f"Invalid service account name {name!r}")
+    if name in roles.SERVICE_ACCOUNTS:
+        raise ValueError(f"{name!r} is the name of a built-in service account")
     if _PRINCIPAL_ID.match(name) or any(
         name.startswith(prefix + "_") for prefix in KIND_PREFIXES.values()
     ):

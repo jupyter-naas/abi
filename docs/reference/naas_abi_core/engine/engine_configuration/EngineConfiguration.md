@@ -57,9 +57,6 @@
 - `TelemetryConfiguration`
   - OpenTelemetry export settings: `enabled`, `otlp_endpoint`, `service_name`, `sample_ratio`, `ui_url`, `query_url`.
 
-- `OpencodeProviderConfiguration`, `OpencodeConfiguration`
-  - Opencode authentication configuration: `auth_file_path`, `providers`.
-
 - `FirstPassConfiguration`
   - Minimal schema used for the first pass to load the secret service (`services.secret` only).
 
@@ -75,7 +72,8 @@
 
 - `EngineConfiguration`
   - Top-level configuration model:
-    - `api`, `deploy`, `services`, `global_config`, `nats`, `telemetry`, `modules`, `default_agent`, `opencode`, `dev`.
+    - `api`, `deploy`, `services`, `global_config`, `nats`, `telemetry`, `modules`, `default_agent`, `dev`.
+    - A top-level `opencode` section is retired: accepted, ignored, and named in one warning per process.
   - Methods:
     - `ensure_default_modules() -> None`: ensures default modules are present in `modules`:
       - `naas_abi_core.modules.templatablesparqlquery`

@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.retired_features import drop_retired_features
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 
 
@@ -208,8 +209,6 @@ FeatureKey = Literal[
     "documents",
     # Business sheets (Forgejo HTML workbook + XLSX export).
     "sheets",
-    # Workspace tasks (weekly iterations, board view). Owners and admins by default.
-    "tasks",
     "orchestrations",
     # The inbox, the bell and web push. Opt-in, read at the platform only: not in
     # _ALL_FEATURES.
@@ -218,6 +217,9 @@ FeatureKey = Literal[
     "agent_session",
     # The workspace's vector collections (the engine's vector store).
     "vectors",
+    # Work: projects, tasks and workflows (the core work service). Opt-in: not in
+    # _ALL_FEATURES.
+    "work",
 ]
 
 # Default catalog (excludes opt-in features like "code").
@@ -237,7 +239,6 @@ _ALL_FEATURES: list[FeatureKey] = [
     "slides",
     "documents",
     "sheets",
-    "tasks",
     "orchestrations",
     "vectors",
 ]
@@ -251,6 +252,9 @@ class FeatureFlagsConfig(BaseModel):
     """Feature access policy exposed to Nexus frontend."""
 
     model_config = ConfigDict(extra="forbid")
+
+    # A feature Nexus no longer has (``tasks``) is accepted, removed and warned about.
+    _drop_retired_features = model_validator(mode="before")(drop_retired_features)
 
     enabled_features: list[FeatureKey] = Field(
         default_factory=_default_enabled_features
@@ -607,6 +611,14 @@ def nexus_settings_kwargs(nexus_config: NexusConfig) -> dict[str, Any]:
     return settings_kwargs
 
 
+# Module settings of removed features: still accepted (the configuration forbids unknown
+# keys), ignored, and warned about once by the process.
+REMOVED_MODULE_SETTINGS: dict[str, str] = {
+    "opencode_coding_agent": "the OpenCode coding agent was removed; agent sessions replace it.",
+}
+_warned_removed_settings: set[str] = set()
+
+
 class ABIModule(BaseModule):
     # ``api(app)`` mounts the Nexus API, which checks every caller itself
     # (sessions, personal keys, its public sign-in and branding pages).
@@ -727,7 +739,6 @@ class ABIModule(BaseModule):
                             - "naas_abi CodeAgent"
                             - "naas_abi SettingsAgent"
                             - "naas_abi AgentCatalogAgent"
-                            - "naas_abi TasksAgent"
                             - "naas_abi SkillsAgent"
                           apps:
                             - example.module:dashboard
@@ -776,13 +787,32 @@ class ABIModule(BaseModule):
         # leftover named graph so a reload does not keep stale catalog triples.
         run_nexus_platform_pipeline: bool = True
 
-        # The OpenCode Coding agent (agents/CodingAgent.py) is a module agent
-        # only when this is set. It runs in the caller's own coding sandbox,
-        # never on the API host.
-        opencode_coding_agent: bool = False
+        # Deprecated: the OpenCode coding agent was removed (agent sessions replace
+        # it). A configuration that still sets it starts, with a warning; it does
+        # nothing (``_drop_removed_settings``).
 
         # Canonical nexus runtime settings (passed to app.core.config.Settings).
         nexus_config: NexusConfig = Field(default_factory=NexusConfig)
+
+        @model_validator(mode="before")
+        @classmethod
+        def _drop_removed_settings(cls, data: Any) -> Any:
+            """Settings of removed features, accepted, dropped and warned about once."""
+            if not isinstance(data, dict):
+                return data
+            found = [key for key in REMOVED_MODULE_SETTINGS if key in data]
+            if not found:
+                return data
+            data = {key: value for key, value in data.items() if key not in found}
+            for key in found:
+                if key not in _warned_removed_settings:
+                    _warned_removed_settings.add(key)
+                    logger.warning(
+                        f"naas_abi configuration: {key} is deprecated: "
+                        f"{REMOVED_MODULE_SETTINGS[key]} It does nothing and can be "
+                        "removed from the configuration."
+                    )
+            return data
 
     def on_initialized(self):
         # Fail the boot, not the twentieth deck. Slides ignore the model the

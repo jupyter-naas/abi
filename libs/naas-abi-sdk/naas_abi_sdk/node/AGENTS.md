@@ -102,13 +102,22 @@ used (`images.json` in the state folder), when no other container uses them.
 ## Network policy (`OpenRequest.network_policy`)
 
 UTF-8 JSON. Empty bytes: no egress. Otherwise
-`{"allowed": [EgressRule, ...], "blocked": ["host", "*.domain"]}`: `allowed`
-entries as `naas_abi_sdk.openshell.EgressRule` (`host`, `binaries` by absolute
-path, `port` 443, `protocol` `rest`, `access` `read-write` by default);
-`blocked` drops a matching allowed entry and refuses a credential whose
-provider profile needs a blocked host. Unknown keys are refused. At most
-256 KiB. The providers' endpoints are allowed by the gateway for the
-providers' binaries.
+`{"allowed": [EgressRule, ...], "blocked": ["host", "*.domain"], "allowed_ips": ["CIDR", ...]}`:
+`allowed` entries as `naas_abi_sdk.openshell.EgressRule` (`host`, or `*.` and
+a domain for one label under it; `binaries` by absolute path, `port` 443,
+`protocol` `rest`, `access` `read-write` by default, `name`, and its own
+`allowed_ips`). `allowed` is final: the engine composed it with its blocks,
+each on its own port, and the node does not filter it again (a block of a
+host on 443 keeps a rule of that host on 22). `blocked` (the hosts blocked
+on the providers' port 443 or on every port) refuses a credential whose
+provider profile needs a blocked host; `allowed_ips` (top
+level) limits every allowed entry that names no address range of its own:
+the host connects only when it resolves into one of them. The engine sends
+the organisation's composed sandbox policy, with the public addresses only
+as `allowed_ips`, so no name reaches the person's private network. Unknown
+keys, at the top and in an entry, are refused: a newer engine's rule or limit
+is never left out in silence. At most 256 KiB. The providers' endpoints are
+allowed by the gateway for the providers' binaries.
 
 ## Credentials
 

@@ -17,9 +17,11 @@ import pytest
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     Served,
     SseReader,
+    ask_access,
     build_app,
     build_service,
     document_root,
+    place_session,
     sessions_iam,
     wait_for,
 )
@@ -29,7 +31,11 @@ from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (  # noqa: E501
     AgentSessionSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+    SandboxPolicyDocument,
+)
 from naas_abi_core.services.agent_session.tests.nats_support import Served as ServedOverNats
+from naas_abi_core.services.iam.names import container_name
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
@@ -151,3 +157,79 @@ def test_the_routes_of_a_client_engine_run_a_session_over_nats(over_nats):
     page = alice.get(f"{PREFIX}/{sid}/events?limit=500").json()["items"]
     assert [e["seq"] for e in page] == list(range(1, total + 1))
     assert [s["id"] for s in alice.get(f"{PREFIX}?workspace_id=ws-1").json()["items"]] == [sid]
+
+
+def test_a_workspace_profile_is_made_and_patched_over_nats(over_nats):
+    """The PATCH reads the stored profile (``get_profile`` with ``stored``) over
+    NATS, and changes only the fields given."""
+    _nexus, _service, served = over_nats
+    ada = served.client("ada")  # a Workspace Admin of ws-1
+    url = f"{PREFIX}/profiles/mine?workspace_id=ws-1"
+    created = ada.post(
+        url, json={"name": "Mine", "program": "fake", "model": "fake-model", "tools": ["ask"]}
+    )
+    assert created.status_code == 201, created.text
+    patched = ada.patch(url, json={"prompt": "Be brief."})
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert (body["version"], body["tools"], body["prompt"]) == (2, ["ask"], "Be brief.")
+
+
+def test_the_organisations_direct_mode_switch_goes_over_nats(over_nats):
+    """``direct_mode`` reaches the serving engine's service in the workspace's
+    container, and reads the organisation's stored switch."""
+    _nexus, service, served = over_nats
+    alice = served.client("alice")  # a member of ws-1
+    url = f"{PREFIX}/direct-mode?workspace_id=ws-1"
+    answer = alice.get(url)
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"organisation_allows": False}
+    org_container = container_name("nexus", "organization", "org-1")
+    store = service.policy_ops.store
+    store.put(SandboxPolicyDocument(container=org_container, direct_on_machines=True))
+    assert alice.get(url).json() == {"organisation_allows": True}
+
+
+def test_sandbox_policies_and_access_requests_go_over_nats(over_nats):
+    """The policy and access request routes of a client engine reach the serving
+    engine's service over NATS, in the container of the route's workspace."""
+    nexus, service, served = over_nats
+    ada, alice = served.client("ada"), served.client("alice")  # ada: a Workspace Admin of ws-1
+    url = f"{PREFIX}/sandbox-policy/workspaces/ws-1"
+
+    read = ada.get(url)
+    assert read.status_code == 200, read.text
+    assert read.json()["policy"]["version"] == 0
+    saved = ada.put(url, json={"allowed": [{"host": "api.example.com"}], "if_version": 0})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["policy"]["container"] == nexus.workspace("org-1", "ws-1")
+    stale = ada.put(url, json={"allowed": [], "if_version": 0})
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "SANDBOX_POLICY_CONFLICT"
+    refused = alice.put(url, json={"allowed": [], "if_version": 1})
+    assert refused.status_code == 403, refused.text
+    effective = ada.get(f"{url}/effective")
+    assert "api.example.com" in {r["host"] for r in effective.json()["rules"]}
+
+    session = place_session(nexus, service, "w1.nats")
+    request = ask_access(service, session, "files.example.com")
+    listed = ada.get(f"{PREFIX}/access-requests?workspace_id=ws-1&state=pending")
+    assert listed.status_code == 200, listed.text
+    assert [i["id"] for i in listed.json()["items"]] == [request]
+    assert alice.get(f"{PREFIX}/access-requests?workspace_id=ws-1").status_code == 403
+
+    # Made in another workspace (where ada is an admin too): not found there.
+    nexus.grant("ada", "admin", nexus.workspace("org-1", "ws-2"))
+    elsewhere = ada.post(
+        f"{PREFIX}/access-requests/{request}/answer?workspace_id=ws-2",
+        json={"session_id": session.id, "decision": "reject"},
+    )
+    assert elsewhere.status_code == 404, elsewhere.text
+
+    answer = f"{PREFIX}/access-requests/{request}/answer?workspace_id=ws-1"
+    approved = ada.post(answer, json={"session_id": session.id, "decision": "approve"})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["state"] == "approved" and approved.json()["scope"] == "sandbox"
+    again = ada.post(answer, json={"session_id": session.id, "decision": "reject"})
+    assert again.status_code == 409, again.text
+    rights = alice.get(f"{PREFIX}/{session.id}/access-rights")
+    assert rights.json() == {"approve": False, "allow_in_workspace": False, "reject": True}

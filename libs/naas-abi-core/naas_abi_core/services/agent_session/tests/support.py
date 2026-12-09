@@ -40,6 +40,15 @@ T = TypeVar("T")
 
 FAKE = Profile(id="fake", command="fake-acp-agent", mode="default", name="Fake")
 FAKE_NO_MODE = Profile(id="fake-auto", command="fake-acp-agent", name="Fake (auto)")
+# The fake agent with its TUI: a terminal takeover runs ``--tui <ACP session id>``.
+FAKE_TUI = Profile(
+    id="fake-tui",
+    command="fake-acp-agent",
+    mode="default",
+    name="Fake TUI",
+    terminal=("fake-acp-agent", "--tui", "{session_id}"),
+    terminal_env={"FAKE_TUI_FIRST_RUN": "done"},
+)
 # Every test program runs one model, given in this environment variable.
 FAKE_MODEL = "fake-model"
 FAKE_MODEL_ENV = "FAKE_MODEL"
@@ -61,6 +70,8 @@ def program_of(profile: Profile, **changes: Any) -> Program:
             for i, (env, provider, _key) in enumerate(profile.secrets)
         ),
         "name": profile.name,
+        "terminal": profile.terminal,
+        "terminal_env": dict(profile.terminal_env),
     }
     fields.update(changes)
     return Program(**fields)
@@ -116,12 +127,23 @@ def build(
     stream_poll_seconds: float = 15.0,
     offers: Any = None,
     credentials: Any = None,
+    sandboxes: Any = None,
+    mcp_url: str | None = None,
+    mcp_keys: Any = None,
+    sandbox_policies: Any = None,
+    sandbox_policy_writer: Any = None,
+    sandbox_policy_write_attempts: int = 3,
+    sandbox_audit: Any = None,
+    **options: Any,
 ) -> AgentSessionService:
-    """``offers``: every workspace offers everything unless given."""
+    """``offers``: every workspace offers everything unless given;
+    ``options``: the service's other arguments (the access requests')."""
     return AgentSessionService(
         store=store or SessionStoreInMemoryAdapter(),
         transport=transport
-        or AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents")),
+        or AgentTransportInMemoryAdapter(
+            state_root=str(tmp_path / "agents"), files_root=str(tmp_path / "files")
+        ),
         publisher=publisher or LivePublisherInMemoryAdapter(),
         waits=waits or WaitNotifierRecordingAdapter(),
         profiles=profiles
@@ -133,6 +155,14 @@ def build(
         stream_poll_seconds=stream_poll_seconds,
         offers=offers if offers is not None else OfferCheckStaticAdapter(),
         credentials=credentials,
+        sandboxes=sandboxes,
+        mcp_url=mcp_url,
+        mcp_keys=mcp_keys,
+        sandbox_policies=sandbox_policies,
+        sandbox_policy_writer=sandbox_policy_writer,
+        sandbox_policy_write_attempts=sandbox_policy_write_attempts,
+        sandbox_audit=sandbox_audit,
+        **options,
     )
 
 

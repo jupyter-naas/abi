@@ -251,6 +251,10 @@ class _Read:
     committed: bool = False
 
 
+# The reads of a card and its body that `get` makes, at most, while saves change the body between the two.
+_READS = 3
+
+
 class DocumentTaskRepository:
     """TaskRepository on the work service's documents (see the module's docstring)."""
 
@@ -266,9 +270,18 @@ class DocumentTaskRepository:
 
     async def get(self, task_id: int) -> Task | None:
         read = await self._read(task_id)
-        if read is None or read.effect is None:
-            return None
-        return await self._task(read)
+        for _ in range(_READS):
+            if read is None or read.effect is None:
+                return None
+            task = await self._task(read)
+            if task is not None:
+                return task
+            # A save between the two reads wrote a new body and deleted the one this card names: read the card again.
+            again = await self._read(task_id)
+            if again is None or again.card.version == read.card.version:
+                return None
+            read = again
+        return None
 
     async def of_agent(self, agent: AgentLink) -> Task | None:
         reservation = await self._store.get(AGENTS, agent.session_id)
@@ -287,13 +300,39 @@ class DocumentTaskRepository:
         tasks = []
         for card in sorted(cards, key=lambda card: card.data["task"]):
             read = self._resolve(card, by_id.get(card.data.get("parent_id") or -1))
-            if read.effect is None or read.effect["body"] not in bodies:
+            if read.effect is None:
+                continue
+            if read.effect["body"] not in bodies:
+                # A save between the two reads replaced the body: read the task again, as `get` does.
+                again = await self.get(card.data["task"])
+                if again is not None:
+                    tasks.append(again)
                 continue
             tasks.append(
                 task_of(
                     read.effect, bodies[read.effect["body"]], project_id, card.version
                 )
             )
+        return tasks
+
+    async def of_family(self, task_id: int) -> list[Task]:
+        # The card of the task, then its subtasks' by `parent_id` (indexed): never the rest of its project.
+        first = await self._read(task_id)
+        if first is None:
+            return []
+        card = first.card
+        children = await self._store.all(CARDS, [("parent_id", "eq", task_id)])
+        reads = [first, *(self._resolve(child, card) for child in children)]
+        tasks = []
+        for read in sorted(reads, key=lambda r: r.card.data["task"]):
+            if read.effect is None:
+                continue
+            task = await self._task(read)
+            if task is None:
+                # A save between the two reads replaced the body: read the task again, as `get` does.
+                task = await self.get(read.card.data["task"])
+            if task is not None:
+                tasks.append(task)
         return tasks
 
     async def with_key(self, idempotency_key: str) -> Task | None:

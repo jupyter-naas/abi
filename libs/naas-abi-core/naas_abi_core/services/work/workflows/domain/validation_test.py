@@ -642,3 +642,51 @@ def test_an_id_with_a_trailing_newline_never_passes_for_its_plain_twin():
 
     with pytest.raises(InvalidWorkflow, match="a-z"):
         validate(twins, ())
+
+
+def _refused(workflow: Workflow, others=(LEAN_SUBTASKS,)) -> InvalidWorkflow:
+    with pytest.raises(InvalidWorkflow) as refused:
+        validate(workflow, list(others))
+    return refused.value
+
+
+def test_a_refusal_names_the_element_an_editor_marks():
+    """The first column too many, an agent, an edge, or the workflow's own fields."""
+    columns = tuple(Column(f"c{i}", f"C {i}") for i in range(16))
+    assert (
+        _refused(replace(LEAN, columns=(*LEAN.columns, *columns))).element
+        == "column:c11"
+    )
+    assert _refused(replace(LEAN, name=" ")).element == "workflow"
+    assert (
+        _refused(
+            replace(LEAN, edges=(*LEAN.edges, Edge("done", "todo", approves=True)))
+        ).element
+        == "edge:done:todo"
+    )
+    landing_elsewhere = replace(
+        LEAN,
+        columns=(
+            LEAN.columns[0],
+            replace(LEAN.columns[1], agents=(BUILD, replace(LANDING, id="early"))),
+            *LEAN.columns[2:],
+        ),
+    )
+    assert _refused(landing_elsewhere).element == "agent:early"
+    too_many = replace(
+        LEAN,
+        columns=(
+            LEAN.columns[0],
+            replace(
+                LEAN.columns[1],
+                agents=tuple(
+                    replace(REVIEW, id=f"r{i}", label=f"R {i}") for i in range(5)
+                ),
+            ),
+            *LEAN.columns[2:],
+        ),
+    )
+    assert _refused(too_many).element == "agent:r4"
+    assert (
+        _refused(replace(LEAN, columns=(Column("Bad", "Bad"),))).element == "column:Bad"
+    )

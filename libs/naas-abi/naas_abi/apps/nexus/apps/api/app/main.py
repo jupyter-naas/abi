@@ -647,6 +647,23 @@ def _start_notifications() -> None:
         log.exception("Unable to start the notification live relay")
 
 
+def _start_work_changes() -> None:
+    """Subscribe this process's work hub to the board changes on the bus, for the SSE
+    streams of ``/api/work/workspaces/{id}/changes``. With no work service or no bus,
+    nothing to do: the stream answers 503 and the board updates on reload only."""
+    from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+        work__primary_adapter__changes as work_changes,
+    )
+
+    try:
+        work_changes.start_on_engine()
+        # uvicorn waits for the open responses before the shutdown: the streams end
+        # at the exit signal.
+        work_changes.stop_on_exit()
+    except Exception:  # noqa: BLE001 - the rest of Nexus starts
+        logging.getLogger(__name__).exception("Unable to start the work board changes")
+
+
 def _install_workspace_models() -> None:
     """The engine asks Nexus which chat model a remote module's turn uses in the
     workspace it runs in (its offer's Models section, ``iam/workspace_models``). Read on
@@ -742,6 +759,28 @@ async def _place_workspace_resources() -> None:
         logging.getLogger(__name__).exception("Nexus could not place its workspaces' resources")
 
 
+async def _retire_workspace_tasks() -> None:
+    """Archive Workspace Tasks' rows to the engine's object storage and drop its tables
+    (``core/workspace_tasks_archive.py``), as Nexus's own service account. Never stops the
+    start: what fails is logged, and the next start tries again."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_tasks_archive import (
+        retire_workspace_tasks,
+    )
+    from naas_abi_core.engine.call_context import as_service_account
+
+    def storage():  # noqa: ANN202 - the engine's ObjectStorageService, None without an engine
+        try:
+            from naas_abi import ABIModule
+
+            return ABIModule.get_instance().engine.services.object_storage
+        except Exception:  # noqa: BLE001 - standalone Nexus: no object storage
+            return None
+
+    with as_service_account("api"):
+        await retire_workspace_tasks(async_engine, storage)
+
+
 async def _startup(app: FastAPI) -> None:
     """Application startup handler."""
     configure_logging()
@@ -762,6 +801,9 @@ async def _startup(app: FastAPI) -> None:
         print(f"✗ Database initialization failed: {e}")
         print("  API will not start without database connection.")
         raise
+
+    # Workspace Tasks was removed: its tables are archived to object storage, then dropped.
+    await _retire_workspace_tasks()
 
     await _move_secrets_to_the_secrets_key(app)
 
@@ -874,6 +916,7 @@ async def _startup(app: FastAPI) -> None:
     # web app's base URL for its email links, and the relay of its live changes to each
     # person's Socket.IO room (services/notifications).
     _start_notifications()
+    _start_work_changes()
 
     # Pre-populate the agent class registry in the background so the first
     # GET /agents/ request returns instantly from cache instead of waiting
@@ -929,6 +972,11 @@ async def _shutdown(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import stop_analytics_jobs
 
     stop_analytics_jobs()
+    from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+        work__primary_adapter__changes as work_changes,
+    )
+
+    work_changes.HUB.stop()
 
 
 @asynccontextmanager
@@ -1177,6 +1225,14 @@ def _configure_middleware(app: FastAPI) -> None:
     app.add_middleware(RemoteAppPreflight)
     # A remote app's path holds its grant: never print it in the access log.
     redact_grants_in_access_log()
+
+    # OpenShell's OCSF records (POST <path>/v1/logs), when the engine's agent_session
+    # has a receiver: outside the user API (its sign-in, its activity log, its CORS).
+    from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__OTLP import (  # noqa: E501
+        OcsfReceiverMiddleware,
+    )
+
+    app.add_middleware(OcsfReceiverMiddleware)
 
     # Outermost: one span per request, around everything else (no-op unless the
     # engine config enables telemetry).
