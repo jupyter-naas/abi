@@ -115,7 +115,11 @@ _GIT_NAMESPACES = frozenset(
         "merge-requests",
     }
 )
+# git's pseudo-ref syntax (``HEAD``, ``ORIG_HEAD``, ``AUTO_MERGE``, ...), and the
+# same names in any case: a case-insensitive file system (local git on macOS)
+# reads ``.git/orig_head`` as ``.git/ORIG_HEAD``. ``ahead`` is no pseudo-ref.
 _PSEUDO_REF = re.compile(r"[A-Z_]*HEAD|AUTO_MERGE")
+_PSEUDO_REF_ANY_CASE = re.compile(r"(?:[a-z]+_)*head|auto_merge", re.IGNORECASE)
 # A full commit id (SHA-1 or SHA-256): a branch of that name comes before the
 # commit, in git and in Forgejo (contents, ``old_ref_name``), and would hide it.
 # Short ids stay allowed (a date is a common segment): they are not served on
@@ -127,13 +131,17 @@ def new_branch_name_ok(name: object) -> bool:
     """A name a new branch may take: a valid ref (``ref_ok``) whose first
     segment is no git ref namespace (``pull``, ``notes``, ``tags``, ...; in any
     case, for file systems that ignore it) and no pseudo-ref (``HEAD``,
-    ``ORIG_HEAD``, ``FETCH_HEAD``, ...), and no segment that is a full commit
+    ``ORIG_HEAD``, ``FETCH_HEAD``, ..., in any case too), and no segment that is a full commit
     id (40 or 64 hex digits)."""
     if not isinstance(name, str) or not ref_ok(name):
         return False
     segments = name.split("/")
     first = segments[0]
-    if first.lower() in _GIT_NAMESPACES or _PSEUDO_REF.fullmatch(first):
+    if (
+        first.lower() in _GIT_NAMESPACES
+        or _PSEUDO_REF.fullmatch(first)
+        or _PSEUDO_REF_ANY_CASE.fullmatch(first)
+    ):
         return False
     return not any(_FULL_COMMIT_SEGMENT.fullmatch(s) for s in segments)
 

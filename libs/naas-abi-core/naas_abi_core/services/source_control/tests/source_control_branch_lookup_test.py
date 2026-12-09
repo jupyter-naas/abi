@@ -35,6 +35,12 @@ from naas_abi_core.services.source_control.SourceControlService import (
         "FETCH_HEAD",
         "MERGE_HEAD",
         "AUTO_MERGE",
+        # In any case: a case-insensitive file system (local git on macOS) reads
+        # ``.git/orig_head`` as ``.git/ORIG_HEAD``.
+        "head",
+        "orig_head",
+        "Fetch_Head",
+        "auto_merge",
         "refs/heads/x",
         "heads/x",
         "tags/v1",
@@ -53,7 +59,16 @@ def test_a_new_branch_may_not_take_a_name_git_resolves_elsewhere(name: str) -> N
 
 @pytest.mark.parametrize(
     "name",
-    ["main", "feature/x", "changes/new-api", "documents/ws-1/x", "pulls", "head"],
+    [
+        "main",
+        "feature/x",
+        "changes/new-api",
+        "documents/ws-1/x",
+        "pulls",
+        "ahead",
+        "overhead",
+        "head-count",
+    ],
 )
 def test_a_new_branch_takes_any_other_name(name: str) -> None:
     assert new_branch_name_ok(name)
