@@ -57,6 +57,7 @@ ts:SchemaLoaded a owl:Class ;
 ts:SchemaRemoved a owl:Class ;
     rdfs:label "SchemaRemoved"@en ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/triple_store/RemoveSchema> ;
     skos:definition "An event recorded when a schema file is successfully removed from the triple store."@en .
 
 ts:TripleStoreError a owl:Class ;
@@ -72,7 +73,8 @@ ts:TripleStoreError a owl:Class ;
         <http://ontology.naas.ai/abi/action/triple_store/Query>,
         <http://ontology.naas.ai/abi/action/triple_store/QueryStream>,
         <http://ontology.naas.ai/abi/action/triple_store/QueryView>,
-        <http://ontology.naas.ai/abi/action/triple_store/Remove> ;
+        <http://ontology.naas.ai/abi/action/triple_store/Remove>,
+        <http://ontology.naas.ai/abi/action/triple_store/RemoveSchema> ;
     skos:definition "An event recorded when a triple-store mutation operation raises an exception."@en .
 
 ts:graphName a owl:DatatypeProperty ;
