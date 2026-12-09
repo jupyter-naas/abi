@@ -2339,13 +2339,19 @@ reads it. `LoginPorts.limit_signal(data)` gives a `LimitSignal` (`rejected`,
 **Out.** After a rate-limit error the runner reads the login's usage at
 once (`LoginService.limit_reached`, no one-minute guard). A window at 100 %
 or more makes the login `out` until that window's `resets_at` (the latest of
-the full windows; a full window with no reset: one hour). A reading with no
-full window is a **throttle**: nothing is marked, and the turn fails as
-before (`acp_error`). A token with no reading (a setup token has no
-`user:profile` scope) uses the signal: `rejected` makes the login `out`
-until `resetsAt`, else one hour. A login whose `out_until` has come has room
-again (`Login.at(now)`: it reads as `ok` at once, and the next reading
-writes it). Activity log: `agent_session.login.out` (login id, kind,
+the full windows; a full window with no reset: one hour). The signal's
+`rejected` with a `resetsAt` still to come also makes it `out` until then,
+whatever the reading: the vendor refused the turn for a limit, also one of a
+window that the reading does not show (a model's own window). Else it is a
+**throttle** (no `rateLimit`, not `rejected`, or a reset that has passed):
+nothing is marked, and the turn fails as before (`acp_error`). A token with
+no reading (a setup token has no `user:profile` scope) uses the signal:
+`rejected` makes the login `out` until `resetsAt`, else one hour. An `out`
+login stays `out` until its `out_until`: a later reading below 100 % does not
+end it early, for the same reason. A login whose `out_until` has come has
+room again (`Login.at(now)`: it reads as `ok` at once, and the next reading
+writes it). A reading made with a token that the owner replaced meanwhile is
+dropped: it never marks the new token. Activity log: `agent_session.login.out` (login id, kind,
 `out_until`) when a login goes out or its reset changes.
 
 **Readings while in use.** Every `USAGE_WATCH_SECONDS` (300) the runner
@@ -2379,7 +2385,8 @@ own prompt again):
   the serving engine (`sessions_waiting(now)`, the index `wait_until` only).
   A NATS job could run on an engine with no runner.
 * It runs as the engine on behalf of the owner, with `moving`: never on the
-  organisation's key, unless the session already ran on it.
+  organisation's key. A later restart of that agent (a key renewal, the end
+  of a terminal takeover) keeps `moving` and the login it runs on.
 * It is safe to run twice: each run claims the wait with a compare-and-set
   write that clears it; the run that loses does nothing. An engine at its
   capacity puts the wait back.
@@ -2387,8 +2394,15 @@ own prompt again):
   model or `agent_session_logins` refuses the continuation with its `error`
   event.
 * Still no room: it waits again, until the next reset.
+* A first start that the offer refuses at the continuation is `failed` (no
+  ACP session and no wait: it cannot start again).
+* The person's prompt to send again is read back from the events (newest
+  first, any age). Not found: an `error` event (`internal_error`, "send it
+  again"), and the agent starts with no prompt.
 * The owner can resume earlier, on any credential (`resume(credential=...)`);
-  any start, prompt or close clears the wait.
+  any start, prompt or close clears the wait. A resume that finds no login
+  with room waits again, and keeps the prompt of the wait it came from (the
+  continue prompt, or the person's prompt).
 
 ## Waits
 
@@ -2884,7 +2898,13 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   a token with no reading, the wait and the continuation at the reset on a
   fake clock, run twice at once, never `organisation`, the feature off during
   the wait, an early resume, a first start that waits, the 5-minute reading,
-  the token search).
+  the token search; the vendor's `rejected` over a reading, the person's next
+  prompt after a switch, a restart after a continuation stays on the login, a
+  reading of a replaced token, a continued first start that the offer
+  refuses, an early resume still out keeps the continue prompt, the prompt to
+  send again among old events or not found). Live:
+  `agent_session_login_credential_live_test.py` (`AGENT_LOGIN_SESSION_LIVE_TEST=1`;
+  its second case is the 5-minute reading on a real token).
 - Store and transport contracts: see "Ports".
 
 ## Adding an adapter

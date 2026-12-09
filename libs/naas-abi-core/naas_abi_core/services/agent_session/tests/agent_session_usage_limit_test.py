@@ -29,6 +29,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.session_codec impor
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    SessionEvent,
     SessionState,
     UsageWait,
 )
@@ -233,11 +234,15 @@ def test_a_full_window_makes_the_login_out_until_its_reset():
     assert full_until(both.reading) == later
     out = with_result(_login(), both, T0)
     assert (out.state, out.out_until) == (LoginState.OUT, later)
-    # A reading below the limit is a short throttle: nothing; an out login
-    # is ``ok`` again.
+    # A reading below the limit is a short throttle: nothing. An out login
+    # stays out until its time (the limit can be one the reading does not
+    # show); then it is ``ok`` again.
     low = _reading(UsageWindow("five_hour", 99.9, soon))
     assert with_result(_login(), low, T0).state == LoginState.OK
-    back = with_result(out, low, T0)
+    kept = with_result(out, low, T0)
+    assert (kept.state, kept.out_until) == (LoginState.OUT, later)
+    after = later + timedelta(seconds=1)
+    back = with_result(out, low, after)
     assert (back.state, back.out_until) == (LoginState.OK, None)
     # A full window with no reset: out for an hour.
     none = _reading(UsageWindow("five_hour", 100.0))
@@ -255,6 +260,17 @@ def test_with_no_reading_the_agents_word_decides():
     # No word, or not ``rejected``: a throttle.
     for signal in (None, LimitSignal(), LimitSignal(resets_at=later)):
         assert with_result(_login(), no_scope, T0, signal).state == LoginState.OK
+    # The vendor's ``rejected`` with a reset to come wins over a reading with
+    # no full window (a limit of a window the reading does not show); with no
+    # reset, or one that has passed, the reading decides: a throttle.
+    low = _reading(UsageWindow("five_hour", 20.0, T0 + timedelta(hours=4)))
+    out = with_result(_login(), low, T0, rejected)
+    assert (out.state, out.out_until) == (LoginState.OUT, later)
+    for signal in (
+        LimitSignal(rejected=True),
+        LimitSignal(rejected=True, resets_at=T0),
+    ):
+        assert with_result(_login(), low, T0, signal).state == LoginState.OK
     # A refused token is ``rejected``, whatever the agent said.
     refused = with_result(_login(), UsageResult(UsageStatus.REJECTED), T0, rejected)
     assert refused.state == LoginState.REJECTED
@@ -333,9 +349,12 @@ def test_at_the_limit_the_login_is_out_and_the_session_moves_and_continues(rig):
 
 
 @pytest.mark.parametrize("word", ["throttle", "limit"])
-def test_a_throttle_with_no_window_at_its_limit_marks_nothing(rig, word):
-    """Below 100 %, a rate limit is a short throttle: the turn fails as any
-    error, the login stays ``ok``, the agent stays on it."""
+def test_a_throttle_with_no_window_at_its_limit_marks_nothing(rig, monkeypatch, word):
+    """Below 100 %, and with no ``rejected`` whose reset is still to come, a
+    rate limit is a short throttle: the turn fails as any error, the login
+    stays ``ok``, the agent stays on it."""
+    past = rig.world.clock.now() - timedelta(minutes=1)
+    monkeypatch.setenv("FAKE_ACP_LIMIT_RESETS_AT", str(int(past.timestamp())))
     first, _second = _two_logins(rig)
     session = rig.started()
     _low(rig)
@@ -347,6 +366,27 @@ def test_a_throttle_with_no_window_at_its_limit_marks_nothing(rig, word):
     assert _stored_login(rig, first.id).state == LoginState.OK
     assert [x[1] for x in rig.delivery.launched_logins] == [first.id]
     assert _activity(rig, LOGIN_OUT) == [] and _activity(rig, LOGIN_MOVED) == []
+
+
+def test_the_vendors_rejected_wins_over_a_reading_with_no_full_window(rig, monkeypatch):
+    """The vendor refused the turn for a limit that the reading does not show
+    (a model's own window, say): the login is ``out`` until the reset it gave,
+    the session moves, and a later reading below 100 % does not end it early."""
+    resets = rig.world.clock.now() + timedelta(hours=2)
+    monkeypatch.setenv("FAKE_ACP_LIMIT_RESETS_AT", str(int(resets.timestamp())))
+    first, second = _two_logins(rig)
+    session = rig.started()
+    _low(rig)
+    _prompt(rig, session.id, "limit")
+    moved = _idle_after(rig, session.id, 2)
+    assert moved.credential == second.id
+    stored = _stored_login(rig, first.id)
+    assert (stored.state, stored.out_until) == (LoginState.OUT, resets)
+    rig.world.clock.advance(61)
+    with rig.as_(rig.world.alice):  # the owner's own refresh: below 100 %
+        rig.service.logins.refresh_usage(first.id)
+    stored = _stored_login(rig, first.id)
+    assert (stored.state, stored.out_until) == (LoginState.OUT, resets)
 
 
 def test_a_token_with_no_usage_scope_goes_out_on_the_agents_word(rig, monkeypatch):
@@ -490,6 +530,180 @@ def test_a_first_start_that_waits_starts_at_the_reset_with_its_prompt(rig):
     texts = [m["content"][0]["text"] for m in _messages(rig, session.id)]
     assert texts == ["hello there", "hello there"]
     assert "source" not in _messages(rig, session.id)[-1]
+
+
+def test_after_a_switch_the_persons_next_prompt_is_the_persons(rig):
+    """The service's continue prompt is its own turn's only: the person's
+    next prompt on the same agent has no ``source``."""
+    _first, second = _two_logins(rig)
+    session = rig.started()
+    _full(rig)
+    _prompt(rig, session.id, "limit")
+    moved = _idle_after(rig, session.id, 2)
+    assert moved.credential == second.id
+    assert rig.service.runner._lives[session.id].turn_source is None
+    _prompt(rig, session.id, "hello again")
+    _idle_after(rig, session.id, 3)
+    last = _messages(rig, session.id)[-1]
+    assert last["content"][0]["text"] == "hello again" and "source" not in last
+
+
+def test_a_session_continued_after_a_wait_stays_on_its_login_at_a_restart(rig):
+    """The continuation runs as the engine for the owner: a later restart of
+    its agent (a key renewal) keeps it on the login, never on the
+    organisation's key."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=login.id)
+    _full(rig, hours=1)
+    _prompt(rig, session.id, "limit")
+    _waiting(rig, session.id)
+    rig.world.clock.advance(3601)
+    _low(rig)
+    runner = rig.service.runner
+    assert runner.continue_waits() == [session.id]
+    _idle_after(rig, session.id, 2)
+    live = runner._lives[session.id]
+    assert runner._call(runner._restart_for_key(live)) is True
+    wait_for(
+        lambda: (
+            runner._lives.get(session.id) is not None
+            and runner._lives[session.id] is not live
+            and rig.service.store.get_session(session.id).state == SessionState.IDLE
+            and len(rig.delivery.launched_logins) == 3
+        ),
+        what="the restart",
+    )
+    after = rig.service.store.get_session(session.id)
+    assert after.credential == login.id
+    assert [x[1] for x in rig.delivery.launched_logins] == [login.id] * 3
+    assert rig.delivery.launched == []  # never the organisation's key
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+    assert rig.errors(session.id)[-1]["code"] == "usage_limit"
+
+
+def test_a_reading_of_the_old_token_never_marks_the_new_one(rig, monkeypatch):
+    """The owner replaced the token while the old one was read: the old
+    token's answer (refused, or at its limit) does not mark the new one."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    usage = rig.world.usage
+    real = usage.read
+    replaced: list[bool] = []
+
+    def read(kind: str, token: Any) -> UsageResult:
+        if not replaced:
+            replaced.append(True)
+            with rig.as_(rig.world.alice):
+                rig.service.logins.replace_token(login.id, fake_token("n"))
+            return UsageResult(UsageStatus.REJECTED)  # the old token's answer
+        return real(kind, token)
+
+    monkeypatch.setattr(usage, "read", read)
+    rig.world.clock.advance(301)
+    rig.service.logins.watch_usage(login.id, session_owner=rig.world.alice.id)
+    stored = _stored_login(rig, login.id)
+    assert replaced == [True]
+    assert stored.state == LoginState.OK and stored.out_until is None
+    assert stored.token_set_at == rig.world.clock.now()
+
+
+def test_a_continued_first_start_that_the_offer_refuses_is_failed(rig):
+    """A first start that waited, then the model is no longer offered at the
+    reset: the session is ``failed`` (it has no ACP session and no wait), not
+    ``stopped`` for ever."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    resets = rig.world.clock.now() + timedelta(hours=1)
+    store = rig.service.logins.store
+    store.put_login(
+        store.get_login(login.id).but(state=LoginState.OUT, out_until=resets)
+    )
+    session = rig.start(prompt="hello there")
+    _waiting(rig, session.id)
+    rig.world.offers.models = frozenset()
+    rig.world.clock.advance(3601)
+    assert rig.service.runner.continue_waits() == [session.id]
+    failed = rig.wait(session.id, SessionState.FAILED)
+    assert failed.usage_wait is None and failed.acp_session_id is None
+    assert [e["code"] for e in rig.errors(session.id)][-1] == "offer_refused"
+    assert rig.delivery.launched_logins == []
+
+
+def test_an_early_resume_still_out_keeps_the_continue_prompt(rig):
+    """The owner resumes before the reset, and every login is still out: the
+    session waits again, and the continue prompt still goes at the reset."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=login.id)
+    resets = _full(rig, hours=1)
+    _prompt(rig, session.id, "limit")
+    _waiting(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id)
+    wait_for(
+        lambda: (
+            [e["code"] for e in rig.errors(session.id)] == ["usage_limit"] * 2
+            and rig.service.store.get_session(session.id).usage_wait is not None
+        ),
+        what="the second wait",
+    )
+    again = rig.service.store.get_session(session.id)
+    assert again.usage_wait == UsageWait(until=resets, continue_turn=True)
+    rig.world.clock.advance(3601)
+    _low(rig)
+    assert rig.service.runner.continue_waits() == [session.id]
+    _idle_after(rig, session.id, 2)
+    assert _messages(rig, session.id)[-1]["source"] == "service"
+
+
+def test_a_prompt_to_send_again_is_found_among_old_events(rig):
+    """The person's prompt that waited is read back however many events came
+    after it; a prompt that is not found gives an error, not silence."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    resets = rig.world.clock.now() + timedelta(hours=1)
+    store = rig.service.logins.store
+    store.put_login(
+        store.get_login(login.id).but(state=LoginState.OUT, out_until=resets)
+    )
+    session = rig.start(prompt="hello there")
+    stored = _waiting(rig, session.id)
+    runner = rig.service.runner
+    # 150 events after the prompt.
+    turn = stored.usage_wait.resend_turn
+    assert runner._prompt_of(stored, turn) == [{"type": "text", "text": "hello there"}]
+    sessions = rig.service.store
+    stored = sessions.get_session(session.id)
+    last = sessions.newest_seq(stored)
+    for seq in range(last + 1, last + 151):
+        sessions.append_event(
+            SessionEvent(
+                session_id=session.id,
+                seq=seq,
+                at=rig.world.clock.now(),
+                kind=EventKind.STATUS,
+                data={"state": "stopped", "detail": "filler"},
+            )
+        )
+    later = stored.but(last_seq=last + 150)
+    assert runner._prompt_of(later, turn) == [{"type": "text", "text": "hello there"}]
+    assert runner._prompt_of(later, "no-such-turn") is None
+
+
+def test_a_prompt_to_send_again_that_is_not_found_gives_an_error(rig):
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    resets = rig.world.clock.now() + timedelta(hours=1)
+    store = rig.service.logins.store
+    store.put_login(
+        store.get_login(login.id).but(state=LoginState.OUT, out_until=resets)
+    )
+    session = rig.start(prompt="hello there")
+    stored = _waiting(rig, session.id)
+    assert stored.usage_wait is not None
+    lost = UsageWait(until=stored.usage_wait.until, resend_turn="no-such-turn")
+    rig.service.store.put_session(stored.but(usage_wait=lost))
+    rig.world.clock.advance(3601)
+    assert rig.service.runner.continue_waits() == [session.id]
+    rig.wait(session.id, SessionState.IDLE)
+    [*_, error] = rig.errors(session.id)
+    assert error["code"] == "internal_error"
+    assert "send it again" in error["message"]
 
 
 # -- the 5-minute reading ---------------------------------------------------------------

@@ -132,13 +132,19 @@ def with_result(
       it ``rejected``; no answer keeps the last reading. An answer that works
       makes a ``rejected`` login ``ok`` again.
     * **The limit.** A reading with a window at ``FULL_UTILIZATION`` or more
-      makes it ``out`` until that window's reset (``full_until``). A reading
-      with no full window makes an ``out`` login ``ok`` again: a short
-      throttle marks nothing.
+      makes it ``out`` until that window's reset (``full_until``). The
+      vendor's ``rejected`` (``signal``) with a reset still to come also makes
+      it ``out`` until that reset, whatever the reading: the vendor refused
+      the turn for a limit, also one of a window that the reading does not
+      show. Else it was a short throttle, and nothing is marked.
     * With no reading (a token with no ``user:profile`` scope, or no answer),
-      the agent's own word decides, when there is one (``signal``): the
-      vendor ``rejected`` the turn, so the login is ``out`` until the reset it
-      gave (``OUT_UNKNOWN_SECONDS`` when it gave none). Else nothing changes.
+      the agent's own word decides, when there is one: ``rejected`` makes the
+      login ``out`` until the reset it gave (``OUT_UNKNOWN_SECONDS`` when it
+      gave none). Else nothing changes.
+    * An ``out`` login stays ``out`` until its ``out_until`` (``Login.at``
+      then reads it as ``ok``): a later reading with no full window does not
+      end it early, because the limit can be one that the reading does not
+      show.
     """
     changed = login.but(usage_checked_at=now)
     if result.status == UsageStatus.OK:
@@ -157,17 +163,34 @@ def with_result(
     until: datetime | None = None
     if result.status == UsageStatus.OK:
         until = full_until(result.reading)
+        if (
+            until is None
+            and signal is not None
+            and signal.rejected
+            and signal.resets_at is not None
+            and signal.resets_at > now
+        ):
+            until = signal.resets_at
     elif signal is not None and signal.rejected:
         until = signal.resets_at or now + timedelta(seconds=OUT_UNKNOWN_SECONDS)
     if until is not None and until > now:
+        if changed.state == LoginState.OUT and changed.out_until is not None:
+            until = max(until, changed.out_until)
         return changed.but(state=LoginState.OUT, out_until=until)
     if changed.state == LoginState.OUT and (
-        result.status == UsageStatus.OK
-        or changed.out_until is None
-        or changed.out_until <= now
+        changed.out_until is None or changed.out_until <= now
     ):
         return changed.but(state=LoginState.OK, out_until=None)
     return changed
+
+
+class _TokenChanged(Exception):
+    """The stored login has another token than the one a reading used."""
+
+
+def _token_of(login: Login) -> tuple[Any, ...]:
+    """What says which token a login holds (never the token itself)."""
+    return (login.sealed, login.key_id, login.token_set_at)
 
 
 class LoginService(Logins):
@@ -622,10 +645,22 @@ class LoginService(Logins):
         result = self.usage.read(login.kind, token)
         del token
         before = login
+        read_with = _token_of(login)
+
+        def change(current: Login) -> Login:
+            if _token_of(current) != read_with:
+                # A new token came while the old one was read: the reading is
+                # the old token's, and never marks the new one.
+                raise _TokenChanged
+            return with_result(current, result, now, signal)
+
         try:
-            login = self._write(
-                login, lambda current: with_result(current, result, now, signal)
-            )
+            login = self._write(login, change)
+        except _TokenChanged:
+            try:
+                return self._view(self.store.get_login(login.id), key_id)
+            except StoredLoginNotFound:
+                return None
         except (LoginNotFoundError, LoginConflictError):
             return None
         self._out_entry(before, login, now)

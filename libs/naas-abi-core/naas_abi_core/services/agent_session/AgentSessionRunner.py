@@ -338,6 +338,10 @@ class _Live:
     # Who wrote the reserved turn's prompt: None (a person), or ``service``
     # (the prompt that continues a turn a usage limit stopped).
     turn_source: str | None = None
+    # The usage wait the session had when this agent was asked to start (its
+    # store copy loses it at the ``starting`` write): a start that waits again
+    # with no prompt of its own keeps that wait's prompt.
+    prior_wait: UsageWait | None = None
     # The next 5-minute reading of its login's usage (a login only).
     usage_watch_at: datetime | None = None
 
@@ -933,6 +937,7 @@ class AcpRunner:
                 live = self._reserve(session, _current_context())
             turn_id = live.turn_id = self.ids.new("turn")
             live.turn_content = content
+            live.turn_source = None  # a person's prompt
             load = _loads(live.session)
             live.recheck_offer = bring_up and not load
         if bring_up:
@@ -1694,6 +1699,8 @@ class AcpRunner:
         if session.state in FINAL_STATES:
             self._forget(live)  # closed meanwhile: nothing to start
             return False
+        if session.usage_wait is not None:
+            live.prior_wait = session.usage_wait
         if load or live.recheck_offer:
             # A resume, or a prompt on ``stopped``: the offer first. A refusal
             # starts no agent and no turn.
@@ -2430,6 +2437,7 @@ class AcpRunner:
             if live.turn_id == turn_id:
                 live.turn_id = None
                 live.turn_content = None
+                live.turn_source = None
             live.stopping = True
         try:
             self._emit(live, EventKind.ERROR, data)
@@ -2506,6 +2514,7 @@ class AcpRunner:
                 if turn_id is not None and live.turn_id == turn_id:
                     live.turn_id = None
                     live.turn_content = None
+                    live.turn_source = None
 
     def _refuse_offer(
         self, live: _Live, refusal: AgentSessionError, turn_id: str | None
@@ -2519,10 +2528,27 @@ class AcpRunner:
             live.stopping = True
         try:
             self._offer_error(live, refusal, turn_id)
-            if live.session.state in LIVE_STATES:
+            session = live.session
+            if session.state in LIVE_STATES:
                 self._status(
                     live,
                     SessionState.STOPPED,
+                    "offer refused",
+                    runner=None,
+                    current_turn_id=None,
+                )
+            elif (
+                session.state == SessionState.STOPPED
+                and session.acp_session_id is None
+                and session.usage_wait is None
+            ):
+                # A first start whose usage wait ended (the runner took the
+                # wait to continue it): with no ACP session and no wait it
+                # cannot start again, so it is failed, as any first start
+                # that did not start. It never had a sandbox.
+                self._status(
+                    live,
+                    SessionState.FAILED,
                     "offer refused",
                     runner=None,
                     current_turn_id=None,
@@ -2888,6 +2914,7 @@ class AcpRunner:
             if live.turn_id == turn_id:
                 live.turn_id = None
                 live.turn_content = None
+                live.turn_source = None
                 live.turn_task = None
 
     def _turn_end_stored(self, session: Session, turn_id: str) -> bool:
@@ -3519,6 +3546,22 @@ class AcpRunner:
             )
         return False
 
+    @staticmethod
+    def _successor(live: _Live) -> _Live:
+        """The live session that starts the agent of ``live`` again (a key
+        renewal, the end of a TUI), in the same call context. An agent that
+        the runner moved, or started again after a usage wait (``moving``: its
+        context is the engine's, not its owner's in person), stays on the
+        login it runs on: the restart keeps ``moving`` and names that login,
+        so it never goes to the organisation's key by itself."""
+        fresh = _Live(session=live.session, context=live.context, predecessor=live)
+        if live.moving:
+            fresh.moving = True
+            credential = live.credential
+            if credential is not None and credential.login is not None:
+                fresh.credential_choice = credential.ref
+        return fresh
+
     async def _restart_for_key(self, live: _Live) -> bool:
         """No rotation under a live agent: between turns only (no turn, no
         open request), stop it and load its session again; the new agent gets
@@ -3527,7 +3570,7 @@ class AcpRunner:
             if live.turn_id is not None or live.requests or live.stopping:
                 return False
             live.stopping = True  # from now on, a prompt uses the new agent
-            fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh = self._successor(live)
             fresh.bring_up_detail = "key renewal"
             fresh.prompt_pending = live.prompt_pending
             self._lives[live.session.id] = fresh
@@ -3558,6 +3601,16 @@ class AcpRunner:
         until = resets_at or now + timedelta(seconds=OUT_UNKNOWN_SECONDS)
         until = max(until, now + timedelta(seconds=MIN_WAIT_SECONDS))
         turn = live.turn_id if live.active_turn != live.turn_id else None
+        prior = live.prior_wait
+        if turn is None and prior is not None:
+            # A resume before the reset, still with no room: the prompt of
+            # the wait it came from stays (the continue prompt, or the
+            # person's prompt to send again).
+            return UsageWait(
+                until=until,
+                continue_turn=prior.continue_turn,
+                resend_turn=prior.resend_turn,
+            )
         service = live.turn_source == SERVICE_SOURCE
         return UsageWait(
             until=until,
@@ -3824,12 +3877,14 @@ class AcpRunner:
                 )
             return False
         content: list[dict[str, Any]] | None = None
+        lost = False  # the person's prompt to send again was not found
         if wait.continue_turn:
             content = [{"type": "text", "text": CONTINUE_PROMPT}]
         elif wait.resend_turn is not None:
             content = await asyncio.to_thread(
                 self._prompt_of, session, wait.resend_turn
             )
+            lost = not content
         try:
             # Taken once: a second run, or a resume, finds the wait gone.
             claimed = await asyncio.to_thread(
@@ -3846,6 +3901,7 @@ class AcpRunner:
                 live = None
             if live is not None:
                 live.moving = True
+                live.prior_wait = wait
                 load = _loads(claimed)
                 live.recheck_offer = not load
                 live.bring_up_detail = "usage limit over"
@@ -3865,6 +3921,17 @@ class AcpRunner:
                     self.store.put_session, claimed.but(usage_wait=wait)
                 )
             return False
+        if lost:
+            with contextlib.suppress(_Fenced):
+                self._emit(
+                    live,
+                    EventKind.ERROR,
+                    {
+                        "code": "internal_error",
+                        "message": "The prompt that waited for the usage limit "
+                        "was not found: send it again",
+                    },
+                )
         self._submit(live, lambda: self._run_bring_up(live, load=load))
         if turn_id is not None:
             started_turn = turn_id
@@ -3872,16 +3939,21 @@ class AcpRunner:
         return True
 
     def _prompt_of(self, session: Session, turn_id: str) -> list[dict[str, Any]] | None:
-        """The person's prompt of ``turn_id``, from its ``user_message`` among
-        the session's newest events (a prompt that a usage limit kept from
-        the agent)."""
-        recent = self.store.read_events(
-            session.id, after_seq=max(0, session.last_seq - 50), limit=100
-        )
-        for event in reversed(recent):
-            if event.kind == EventKind.USER_MESSAGE and event.turn_id == turn_id:
-                content = event.data.get("content")
-                return list(content) if isinstance(content, list) else None
+        """The person's prompt of ``turn_id``, from its ``user_message`` (a
+        prompt that a usage limit kept from the agent): the events are read
+        from the newest back, a page at a time, until it is found."""
+        page = 100
+        end = session.last_seq
+        while end > 0:
+            start = max(0, end - page)
+            events = self.store.read_events(session.id, after_seq=start, limit=page)
+            for event in reversed(events):
+                if event.seq > end:
+                    continue
+                if event.kind == EventKind.USER_MESSAGE and event.turn_id == turn_id:
+                    content = event.data.get("content")
+                    return list(content) if isinstance(content, list) else None
+            end = start
         return None
 
     # -- terminal takeover (loop thread) ---------------------------------------------
@@ -4155,7 +4227,7 @@ class AcpRunner:
             if live.stopping or live.tui is None:
                 return None
             live.stopping = True
-            fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh = self._successor(live)
             fresh.bring_up_detail = "give back"
             if self._lives.get(live.session.id) is live:
                 self._lives[live.session.id] = fresh
