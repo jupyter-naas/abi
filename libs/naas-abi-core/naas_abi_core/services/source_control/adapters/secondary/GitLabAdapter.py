@@ -77,16 +77,27 @@ _LIST_STATES = {
     "merged": "merged",
     "all": "all",
 }
-# ``detailed_merge_status`` values that change on their own while GitLab
-# computes them: ``get_proposal`` reads again while it sees one.
-_MERGE_STATUS_PENDING = {"", "unchecked", "checking", "preparing", "approvals_syncing"}
+# ``detailed_merge_status`` values (and the older ``merge_status`` ones, for a
+# GitLab before 15.6) that change on their own while GitLab computes them:
+# ``get_proposal`` reads again while it sees one.
+_MERGE_STATUS_PENDING = {
+    "unchecked",
+    "checking",
+    "preparing",
+    "approvals_syncing",
+    "cannot_be_merged_recheck",
+}
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
 
 # Job and pipeline states -> normalized check states.
 _CHECK_PASSING = {"success"}
-_CHECK_NOT_BLOCKING = {"skipped", "manual"}
+_CHECK_NOT_BLOCKING = {"skipped"}
 _CHECK_FAILING = {"failed", "canceled", "canceling"}
+
+# Protected branch: who may push (Maintainers) and merge (Developers).
+_PUSH_LEVEL = 40
+_MERGE_LEVEL = 30
 
 # Port permission -> GitLab access level (members).
 _ACCESS_LEVELS = {"read": 20, "write": 30, "admin": 40}
@@ -117,6 +128,27 @@ _REVIEW_EVENTS = {
 # A commit write that raced another writer: the path appeared or went away
 # between the read and the write.
 _UPSERT_RACE = ("already exists", "doesn't exist", "does not exist")
+
+
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def api_url_problem(api_url: object) -> str | None:
+    """Why ``api_url`` cannot be GitLab's API URL, or None: an https URL (http
+    only on a loopback host, so the token never goes in clear text), with no
+    credentials, query or fragment."""
+    parts = urlsplit(str(api_url or "").strip())
+    loopback = (parts.hostname or "") in _LOOPBACK
+    if not parts.hostname or not (
+        parts.scheme == "https" or (parts.scheme == "http" and loopback)
+    ):
+        return (
+            "api_url must be an https URL (http only on a loopback host), "
+            "such as https://gitlab.com/api/v4"
+        )
+    if parts.username or parts.password or parts.query or parts.fragment:
+        return "api_url must hold no credentials, query or fragment"
+    return None
 
 
 def _words(value: Any) -> str:
@@ -177,12 +209,19 @@ def _header(response: Any, name: str) -> str:
 
 
 def _count_lines(patch: str) -> tuple[int, int]:
-    """Lines added and removed in a unified diff hunk text."""
+    """Lines added and removed in a unified diff text. GitLab's ``diff`` has
+    no ``---``/``+++`` file header: such a line is a header only before the
+    first ``@@`` (after it, ``--- x`` is a removed ``-- x``)."""
     added = removed = 0
+    in_hunk = False
     for line in patch.splitlines():
-        if line.startswith("+") and not line.startswith("+++"):
+        if line.startswith("@@"):
+            in_hunk = True
+        elif not in_hunk and line.startswith(("---", "+++")):
+            continue
+        elif line.startswith("+"):
             added += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif line.startswith("-"):
             removed += 1
     return added, removed
 
@@ -207,13 +246,10 @@ class GitLabAdapter(ISourceControlAdapter):
         session: Any | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        problem = api_url_problem(api_url)
+        if problem:
+            raise ValueError(problem)
         parts = urlsplit(api_url.strip())
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError(
-                "api_url must be an http(s) URL, such as https://gitlab.com/api/v4"
-            )
-        if parts.username or parts.password or parts.query or parts.fragment:
-            raise ValueError("api_url must hold no credentials, query or fragment")
         if not token or not token.strip():
             raise ValueError("token is required")
         self._api_url = f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
@@ -499,7 +535,11 @@ class GitLabAdapter(ISourceControlAdapter):
             )
         else:
             path = f"/projects{_query(membership=True, min_access_level=30)}"
-        return [self._to_repo(p) for p in self._pages(path, most=MAX_LISTED)]
+        return [
+            self._to_repo(p)
+            for p in self._pages(path, most=MAX_LISTED)
+            if isinstance(p, dict) and _in_top_namespace(p)
+        ]
 
     def delete_repo(self, *, repo_id: str) -> None:
         # gitlab.com can keep the project "marked for deletion" for some days.
@@ -818,7 +858,7 @@ class GitLabAdapter(ISourceControlAdapter):
         reads = 1
         while (
             not mr.get("has_conflicts")
-            and str(mr.get("detailed_merge_status") or "") in _MERGE_STATUS_PENDING
+            and _merge_status(mr) in _MERGE_STATUS_PENDING
             and mr.get("state") == "opened"
             and reads <= MERGEABLE_READS
         ):
@@ -941,23 +981,32 @@ class GitLabAdapter(ISourceControlAdapter):
         if state is None:
             raise ValidationError(f"Unknown review event: {event!r}")
         if state == REVIEW_APPROVED:
-            if body:
+            bot = self._bot_user()
+            approval = Review(
+                id=f"approval-{bot.get('id', '')}",
+                state=REVIEW_APPROVED,
+                body=body,
+                author=str(bot.get("username", "")),
+            )
+            approvers = {
+                (e.get("user") or {}).get("id")
+                for e in self._approved_by(repo_id, number)
+            }
+            if bot.get("id") is not None and bot.get("id") in approvers:
+                # Approved already (a retry): GitLab would answer 401 to a
+                # second approve. Nothing is sent again.
+                return approval
+            self._request(
+                "POST", self._mr(repo_id, number, "/approve"), kind="proposal"
+            )
+            if body:  # only once the approval is in: no note for a refusal
                 self._request(
                     "POST",
                     self._mr(repo_id, number, "/notes"),
                     json={"body": body},
                     kind="proposal",
                 )
-            self._request(
-                "POST", self._mr(repo_id, number, "/approve"), kind="proposal"
-            )
-            bot = self._bot_user()
-            return Review(
-                id=f"approval-{bot.get('id', '')}",
-                state=REVIEW_APPROVED,
-                body=body,
-                author=str(bot.get("username", "")),
-            )
+            return approval
         mark = _REVIEW_MARK.format(state=state)
         note = self._request(
             "POST",
@@ -990,25 +1039,20 @@ class GitLabAdapter(ISourceControlAdapter):
         pipeline = mr.get("head_pipeline") or {}
         if not pipeline.get("id"):
             return []
-        jobs = self._request(
-            "GET",
-            self._project(
-                repo_id, f"/pipelines/{int(pipeline['id'])}/jobs{_query(per_page=PAGE)}"
-            ),
-        )
         jobs = [
-            j for j in (jobs if isinstance(jobs, list) else []) if isinstance(j, dict)
+            j
+            for j in self._pages(
+                self._project(repo_id, f"/pipelines/{int(pipeline['id'])}/jobs")
+            )
+            if isinstance(j, dict)
         ]
+        status = str(pipeline.get("status") or "")
+        pipeline_check = Check(
+            name="pipeline", status=_check_state(status), conclusion=status or None
+        )
         if not jobs:
-            status = str(pipeline.get("status") or "")
-            return [
-                Check(
-                    name="pipeline",
-                    status=_check_state(status),
-                    conclusion=status or None,
-                )
-            ]
-        return [
+            return [pipeline_check]
+        checks = [
             Check(
                 name=str(job.get("name", "")),
                 status=_check_state(
@@ -1018,6 +1062,13 @@ class GitLabAdapter(ISourceControlAdapter):
             )
             for job in jobs
         ]
+        # The jobs list leaves out bridge (trigger) jobs: a pipeline that
+        # failed with only green jobs failed in one of them.
+        if pipeline_check.status == CHECK_FAILURE and not any(
+            c.status == CHECK_FAILURE for c in checks
+        ):
+            checks.append(pipeline_check)
+        return checks
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
         per_page = min(max(1, int(limit)), PAGE)
@@ -1035,16 +1086,7 @@ class GitLabAdapter(ISourceControlAdapter):
         required_approvals: int,
         required_checks: list[str],
     ) -> None:
-        protected = self._project(repo_id, "/protected_branches")
-        try:  # replace a protection that exists
-            self._request("DELETE", f"{protected}/{_seg(branch)}", kind="branch")
-        except BranchNotFoundError:
-            pass
-        rule = self._request(
-            "POST",
-            protected,
-            json={"name": branch, "push_access_level": 40, "merge_access_level": 30},
-        )
+        rule = self._protect(repo_id, branch)
         if required_checks:
             # GitLab cannot require named checks: a merge waits for the
             # pipeline to succeed, project-wide.
@@ -1053,41 +1095,101 @@ class GitLabAdapter(ISourceControlAdapter):
                 self._project(repo_id),
                 json={"only_allow_merge_if_pipeline_succeeds": True},
             )
-        if required_approvals > 0:
-            self._require_approvals(
-                repo_id, branch, int(required_approvals), rule.get("id")
-            )
+        self._set_approval_rule(
+            repo_id, branch, max(0, int(required_approvals)), rule.get("id")
+        )
 
-    def _require_approvals(
+    def _protect(self, repo_id: str, branch: str) -> dict:
+        """The branch protected with push 40 (Maintainers) and merge 30
+        (Developers). A protection that is already so stays as it is; another
+        one is replaced, and put back when GitLab refuses the new one."""
+        protected = self._project(repo_id, "/protected_branches")
+        one = f"{protected}/{_seg(branch)}"
+        try:
+            old = self._request("GET", one, kind="branch")
+        except BranchNotFoundError:
+            old = None
+        if isinstance(old, dict) and _is_wanted_protection(old):
+            return old
+        if old is not None:
+            self._request("DELETE", one, kind="branch")
+        try:
+            return self._request(
+                "POST",
+                protected,
+                json={
+                    "name": branch,
+                    "push_access_level": _PUSH_LEVEL,
+                    "merge_access_level": _MERGE_LEVEL,
+                },
+            )
+        except (SourceControlError, OSError):
+            if isinstance(old, dict):
+                self._restore_protection(protected, branch, old)
+            raise
+
+    def _restore_protection(self, protected: str, branch: str, old: dict) -> None:
+        """One try to put back the protection that was there."""
+        payload: dict[str, Any] = {"name": branch}
+        for field, levels in (
+            ("push_access_level", old.get("push_access_levels")),
+            ("merge_access_level", old.get("merge_access_levels")),
+        ):
+            found = [
+                int(e["access_level"])
+                for e in levels or []
+                if isinstance(e, dict) and isinstance(e.get("access_level"), int)
+            ]
+            if found:
+                payload[field] = max(found)  # the strictest role it had
+        if "allow_force_push" in old:
+            payload["allow_force_push"] = bool(old.get("allow_force_push"))
+        try:
+            self._request("POST", protected, json=payload)
+        except (SourceControlError, OSError):
+            pass  # the first error is the one the caller gets
+
+    def _set_approval_rule(
         self, repo_id: str, branch: str, count: int, protected_id: Any
     ) -> None:
+        """The approval rule ``abi <branch>``: ``count`` approvals on the
+        protected branch, or no rule when ``count`` is 0."""
         rules = self._project(repo_id, "/approval_rules")
         name = f"abi {branch}"
-        payload: dict[str, Any] = {"name": name, "approvals_required": count}
-        if protected_id is not None:
-            payload["protected_branch_ids"] = [protected_id]
         try:
             existing = self._request("GET", rules)
-            found = (
-                next(
-                    (
-                        r
-                        for r in existing
-                        if isinstance(r, dict) and r.get("name") == name
-                    ),
-                    None,
-                )
-                if isinstance(existing, list)
-                else None
-            )
+        except (AccessDeniedError, RepoNotFoundError) as exc:
+            if not _license_refusal(exc):
+                raise
+            if count == 0:
+                return  # no approval rules on this GitLab: none to remove
+            raise _premium_needed(exc) from None
+        found = next(
+            (
+                r
+                for r in (existing if isinstance(existing, list) else [])
+                if isinstance(r, dict) and r.get("name") == name
+            ),
+            None,
+        )
+        try:
+            if count == 0:
+                if found is not None:
+                    self._request("DELETE", f"{rules}/{int(found['id'])}")
+                return
+            payload: dict[str, Any] = {"name": name, "approvals_required": count}
+            if protected_id is not None:
+                # Always on the branch's protection as it is now: the DELETE
+                # of an older protection unlinked the rule from its branch.
+                payload["protected_branch_ids"] = [protected_id]
             if found is not None:
                 self._request("PUT", f"{rules}/{int(found['id'])}", json=payload)
             else:
                 self._request("POST", rules, json=payload)
-        except (AccessDeniedError, ValidationError, RepoNotFoundError) as exc:
-            raise ValidationError(
-                f"required approvals need GitLab Premium: {exc}", status=exc.status
-            ) from None
+        except (AccessDeniedError, RepoNotFoundError) as exc:
+            if not _license_refusal(exc):
+                raise
+            raise _premium_needed(exc) from None
 
     def merge(
         self,
@@ -1310,7 +1412,7 @@ class GitLabAdapter(ISourceControlAdapter):
         if mr.get("has_conflicts"):
             mergeable = False
         else:
-            mergeable = mr.get("detailed_merge_status") == "mergeable"
+            mergeable = _merge_status(mr) in ("mergeable", "can_be_merged")
         return Proposal(
             id=str(mr.get("id", "")),
             number=int(mr.get("iid", 0) or 0),
@@ -1363,15 +1465,67 @@ class GitLabAdapter(ISourceControlAdapter):
 
 
 def _check_state(status: str, allowed_to_fail: bool = False) -> str:
-    """A job's (or a pipeline's) status as a check state. Skipped and manual
-    jobs, and failed ones that may fail, do not block."""
+    """A job's (or a pipeline's) status as a check state. Skipped jobs, and
+    manual or failed ones that may fail, do not block. A manual job that may
+    not fail holds the pipeline until someone runs it: pending."""
     if status in _CHECK_PASSING or status in _CHECK_NOT_BLOCKING:
         return CHECK_SUCCESS
-    if status == "failed" and allowed_to_fail:
+    if status in ("failed", "manual") and allowed_to_fail:
         return CHECK_SUCCESS
     if status in _CHECK_FAILING:
         return CHECK_FAILURE
     return CHECK_PENDING
+
+
+def _merge_status(mr: dict) -> str:
+    """``detailed_merge_status``, else (GitLab before 15.6) ``merge_status``."""
+    return str(mr.get("detailed_merge_status") or mr.get("merge_status") or "")
+
+
+def _in_top_namespace(project: dict) -> bool:
+    """True for a project whose path is ``owner/name``: a project in a
+    subgroup (``a/b/c``) has no repository id yet, so lists leave it out."""
+    full = str(project.get("path_with_namespace") or "")
+    namespace = str((project.get("namespace") or {}).get("full_path") or "")
+    if namespace:
+        return "/" not in namespace.strip("/")
+    return full.strip("/").count("/") == 1
+
+
+def _is_wanted_protection(protection: dict) -> bool:
+    """A protection that is push 40 and merge 30 for roles only, with no
+    force push: what ``set_branch_protection`` makes."""
+
+    def levels(key: str) -> set:
+        return {
+            e.get("access_level")
+            for e in protection.get(key) or []
+            if isinstance(e, dict)
+            and e.get("user_id") is None
+            and e.get("group_id") is None
+        }
+
+    return (
+        levels("push_access_levels") == {_PUSH_LEVEL}
+        and levels("merge_access_levels") == {_MERGE_LEVEL}
+        and not protection.get("allow_force_push")
+    )
+
+
+def _license_refusal(exc: SourceControlError) -> bool:
+    """GitLab's answer to ``approval_rules`` on a GitLab without them (Free):
+    403, or a 404 that is not about the project."""
+    if exc.status == 403:
+        return True
+    return exc.status == 404 and "project not found" not in str(exc).lower()
+
+
+def _premium_needed(exc: SourceControlError) -> ValidationError:
+    return ValidationError(
+        "required approvals need GitLab Premium (approval rules), and the "
+        f"Maintainer role: {exc}",
+        status=exc.status,
+    )
 
 
 def _default_session() -> Any:

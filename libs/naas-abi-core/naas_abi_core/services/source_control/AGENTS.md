@@ -345,7 +345,8 @@ source_control:
 ```
 
 - **The token.** It goes in the `PRIVATE-TOKEN` header, only to the origin of
-  `api_url`. The adapter follows no redirect (a 3xx is a `SourceControlError`),
+  `api_url`, which is https (http only on a loopback host, so the token never
+  goes in clear text; as for GitHub). The adapter follows no redirect (a 3xx is a `SourceControlError`),
   masks the token in every text it makes, and its repr, the config's repr and
   the config's errors never show it: a wrong `gitlab` config raises
   `SourceControlConfigurationError` with the fields and their problems only,
@@ -355,7 +356,10 @@ source_control:
   reach for now (the routing task adds them).
 - **Errors (all methods).** 404 is the not-found error of what was asked
   (`RepoNotFoundError` when GitLab says "Project Not Found",
-  `BranchNotFoundError`, `ProposalNotFoundError`). GitLab also answers 401 to
+  `BranchNotFoundError`, `ProposalNotFoundError`). A missing file, tree or
+  ref in `get_file`, `list_contents` or `list_commits` is `RepoNotFoundError`
+  with status 404, as in Forgejo and InMemory: callers (Nexus slides and
+  sheets) catch it for a missing file. GitLab also answers 401 to
   a good token that has no right for the operation: the adapter then asks
   `GET /user` once, and raises `AccessDeniedError` "GitLab refused this to
   <bot>: <reason>", or "GitLab refused the token" when `/user` refuses it too.
@@ -371,7 +375,7 @@ source_control:
 | `ensure_user`, `find_user`, `mint_git_token`, `mint_revocable_git_token`, `revoke_git_token` | `NotImplementedError`: ABI does not manage GitLab accounts; the adapter acts as one bot |
 | `ensure_repo` | `GET /projects/{id}`; when it is missing, `create_repo` |
 | `create_repo` | With `group` set, an `owner` other than it is `ValidationError`. `GET /namespaces/{owner}`, then `POST /projects` (`namespace_id`, `path`, `name`, `visibility`, `initialize_with_readme`). "has already been taken" (any letter case) is `RepoExistsError` |
-| `list_repos` | `group` set: `GET /groups/{group}/projects?include_subgroups=false`; else `GET /projects?membership=true&min_access_level=30`. All pages (`X-Next-Page`), at most 1,000 |
+| `list_repos` | `group` set: `GET /groups/{group}/projects?include_subgroups=false`; else `GET /projects?membership=true&min_access_level=30`. All pages (`X-Next-Page`), at most 1,000. A project in a subgroup (`a/b/c`) is left out: it has no `owner/name` id |
 | `delete_repo` | `DELETE /projects/{id}` |
 | `add_collaborator` | `GET /users?username=`, then `POST /projects/{id}/members` (read 20, write 30, admin 40); 409 (a member already): `PUT /projects/{id}/members/{user_id}` |
 | `list_contents` | `GET /projects/{id}/repository/tree?path=&ref=`, all pages |
@@ -384,16 +388,16 @@ source_control:
 | `get_diff` | `GET /projects/{id}/repository/compare?from=&to=`; a 404 for a ref, in a project that exists, is `ValidationError` |
 | `create_proposal` | `POST /projects/{id}/merge_requests` (`reviewer_ids` from the usernames). 409 (one is open for that source and target): the open one is returned |
 | `list_proposals` | `GET /projects/{id}/merge_requests?state=` (`open` is `opened`; `closed`, `merged`, `all`), all pages, at most 1,000. `number` is the `iid` |
-| `get_proposal` | `GET …/merge_requests/{iid}`. `mergeable`: false with `has_conflicts`, true when `detailed_merge_status` is `mergeable`; while GitLab still computes it (`unchecked`, `checking`, `preparing`, `approvals_syncing`), read again, 3 times at most, 1 second apart. `approvals` from `…/approvals` (`approved_by`). `head_sha` is `sha` |
+| `get_proposal` | `GET …/merge_requests/{iid}`. `mergeable`: false with `has_conflicts`, true when `detailed_merge_status` is `mergeable` (on a GitLab before 15.6, which has no `detailed_merge_status`: `merge_status` is `can_be_merged`); while GitLab still computes it (`unchecked`, `checking`, `preparing`, `approvals_syncing`, `cannot_be_merged_recheck`), read again, 3 times at most, 1 second apart. `approvals` from `…/approvals` (`approved_by`). `head_sha` is `sha` |
 | `get_proposal_diff` | `GET …/merge_requests/{iid}/diffs`, all pages |
 | `list_proposal_commits` | `GET …/merge_requests/{iid}/commits`, reversed (newest last) |
 | `list_comments` | `GET …/merge_requests/{iid}/discussions`, all pages: the notes that are not `system` and not reviews; `path` and `line` from a note's `position` (`new_path`, `new_line`) |
 | `add_comment` | No path: `POST …/notes`. With `path` and `line`: `POST …/discussions` with a `text` position from the merge request's `diff_refs`. A path without a line is `ValidationError` |
 | `list_reviews` | Each approval (`approved_by`) as an `approved` review (id `approval-<user id>`), then the review notes (below) |
 | `submit_review` | See "Reviews on GitLab" |
-| `list_checks` | The jobs of the head pipeline (`head_pipeline.id`, then `GET /projects/{id}/pipelines/{pipeline}/jobs`). See "Checks on GitLab" |
+| `list_checks` | The jobs of the head pipeline (`head_pipeline.id`, then `GET /projects/{id}/pipelines/{pipeline}/jobs`, all pages). See "Checks on GitLab" |
 | `list_workflow_runs` | `GET /projects/{id}/pipelines?per_page=<limit>`: `name` (else `pipeline`), `workflow_id` `.gitlab-ci.yml`, `run_number` (`iid`), `event` (`source`), `head_branch` (`ref`), `head_sha` (`sha`), `url` (`web_url`) |
-| `set_branch_protection` | `DELETE` then `POST /projects/{id}/protected_branches` (push 40, merge 30). See "Protection on GitLab" |
+| `set_branch_protection` | `GET /projects/{id}/protected_branches/{branch}`; a protection that is not push 40, merge 30: `DELETE`, then `POST /projects/{id}/protected_branches` (push 40, merge 30). See "Protection on GitLab" |
 | `merge` | Reads the merge request first (not open: `MergeBlockedError`; another head than `head_sha`: `ProposalHeadChangedError`, nothing sent), then `PUT …/merge_requests/{iid}/merge` with `sha` = `head_sha`. 409 "SHA does not match HEAD" is `ProposalHeadChangedError`; 406, or 422 "cannot be merged", is `MergeConflictError`; 405 is `MergeBlockedError` with GitLab's reason and the `detailed_merge_status` |
 | `mint_repo_token` | `repo_tokens: true`: `POST /projects/{id}/access_tokens`. See "Repository tokens on GitLab". `repo_tokens: false`: `NotImplementedError` |
 | `revoke_repo_token` | `repo_tokens: true`: `DELETE /personal_access_tokens/self` with that token. `repo_tokens: false`: `NotImplementedError` |
@@ -401,7 +405,10 @@ source_control:
 GitLab limits:
 
 - **Reviews on GitLab.** GitLab has no review object. `approve` is
-  `POST …/approve` (a body, when given, goes as a plain note). `comment` is a
+  `POST …/approve`; a body, when given, goes as a plain note once the
+  approval is in (a refused approval leaves no note). When the bot approved
+  already, nothing is sent and the approval that is there is given (GitLab
+  answers 401 to a second approve). `comment` is a
   note that ends with the marker `<!-- abi-review: comment -->` (GitLab does
   not show an HTML comment); `list_reviews` gives such notes as reviews, and
   `list_comments` leaves them out. `changes_requested` is a note with the
@@ -411,17 +418,27 @@ GitLab limits:
   GitLab's reason. Anyone who can write a note can write a marker: read a
   review's `author`.
 - **Checks on GitLab.** No head pipeline: no checks. A pipeline without jobs
-  is one check, `pipeline`. `success` passes; `skipped`, `manual`, and a
-  `failed` job with `allow_failure` do not block (status `success`, the job's
-  status in `conclusion`); `failed`, `canceled` and `canceling` fail; any other
-  status is pending.
-- **Protection on GitLab.** GitLab cannot require named checks: with
-  `required_checks` the adapter turns on the project setting
-  `only_allow_merge_if_pipeline_succeeds` (project-wide; an empty list leaves
-  it as it is). `required_approvals` above 0 is an approval rule
-  (`abi <branch>`, `/projects/{id}/approval_rules`), which needs GitLab
-  Premium: on Free the adapter raises `ValidationError` "required approvals
-  need GitLab Premium".
+  is one check, `pipeline`. `success` passes; `skipped`, and a `manual` or
+  `failed` job with `allow_failure`, do not block (status `success`, the job's
+  status in `conclusion`); a `manual` job without `allow_failure` holds the
+  pipeline until someone runs it (pending); `failed`, `canceled` and
+  `canceling` fail; any other status is pending. The jobs list has no bridge
+  (trigger) jobs: when the pipeline failed and no job check fails, one more
+  check, `pipeline`, fails.
+- **Protection on GitLab.** A protection that is already push 40 and merge 30
+  (roles only, no force push) stays as it is. Another one is deleted and
+  made again; when GitLab refuses the new one (429, 5xx, a network error),
+  the adapter tries once to put the old one back, then raises the first
+  error. GitLab cannot require named checks: with `required_checks` the
+  adapter turns on the project setting `only_allow_merge_if_pipeline_succeeds`
+  (project-wide; an empty list leaves it as it is). `required_approvals` above
+  0 is an approval rule (`abi <branch>`, `/projects/{id}/approval_rules`),
+  always scoped to the branch's protection as it is now; 0 removes that rule
+  when it exists. Approval rules need GitLab Premium: a 403, or a 404 that is
+  not "Project Not Found", on `approval_rules` is `ValidationError` "required
+  approvals need GitLab Premium (approval rules), and the Maintainer role"
+  (with 0 approvals, it is no error: there is no rule to remove). Any other
+  refusal keeps its own error.
 - **Merge methods on GitLab.** `squash` sends `squash: true`. `merge` and
   `rebase` use the project's own merge method (merge commit, merge commit with
   semi-linear history, or fast-forward): set it on the project.

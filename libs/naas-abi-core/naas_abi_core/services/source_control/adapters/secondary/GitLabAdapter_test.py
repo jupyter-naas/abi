@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
     GitLabAdapter,
+    _count_lines,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
     CHECK_FAILURE,
@@ -200,6 +201,14 @@ def test_an_api_url_that_is_not_http_is_refused() -> None:
         GitLabAdapter(api_url=API, token=" ")
 
 
+def test_http_is_refused_except_on_a_loopback_host() -> None:
+    # The token would go in clear text.
+    with pytest.raises(ValueError, match="https"):
+        GitLabAdapter(api_url="http://gitlab.example.com/api/v4", token=TOKEN)
+    for url in ("http://localhost:8929/api/v4", "http://127.0.0.1/api/v4"):
+        assert url in repr(GitLabAdapter(api_url=url, token=TOKEN))
+
+
 def test_a_repo_id_that_is_not_owner_name_is_not_found() -> None:
     session = FakeSession([])
     with pytest.raises(RepoNotFoundError):
@@ -230,14 +239,14 @@ def test_a_401_with_a_good_token_names_the_bot_and_the_reason() -> None:
         [
             (
                 "POST",
-                "/merge_requests/7/approve",
+                "/merge_requests/7/notes",
                 FakeResponse(401, {"message": "401 Unauthorized"}),
             ),
             ("GET", "/user", FakeResponse(200, {"id": 5, "username": "abi-bot"})),
         ]
     )
     with pytest.raises(AccessDeniedError) as caught:
-        _adapter(session).submit_review(repo_id="grp/proj", number=7, event="approve")
+        _adapter(session).add_comment(repo_id="grp/proj", number=7, body="hi")
     assert "GitLab refused this to abi-bot: 401 Unauthorized" in str(caught.value)
     assert len(session.all("GET", "/user")) == 1
 
@@ -447,6 +456,31 @@ def test_list_repos_without_a_group_lists_the_bots_projects() -> None:
         ]
     )
     assert [r.owner for r in _adapter(session).list_repos()] == ["grp"]
+
+
+def test_list_repos_leaves_out_projects_in_subgroups() -> None:
+    nested = {
+        **_PROJECT_JSON,
+        "path": "deep",
+        "path_with_namespace": "grp/sub/deep",
+        "namespace": {"full_path": "grp/sub"},
+    }
+    no_namespace = {
+        **_PROJECT_JSON,
+        "path": "deeper",
+        "path_with_namespace": "grp/sub/deeper",
+        "namespace": None,
+    }
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/projects?membership=true",
+                FakeResponse(200, [_PROJECT_JSON, nested, no_namespace]),
+            )
+        ]
+    )
+    assert [r.name for r in _adapter(session).list_repos()] == ["proj"]
 
 
 def test_list_repos_stops_at_a_thousand() -> None:
@@ -1028,6 +1062,25 @@ def test_get_proposal_reads_again_while_gitlab_checks() -> None:
     assert adapter.pauses == [1.0]  # type: ignore[attr-defined]
 
 
+def test_get_proposal_on_a_gitlab_before_15_6_reads_merge_status() -> None:
+    # No detailed_merge_status: merge_status says it, with no wait.
+    old = _mr(merge_status="can_be_merged")
+    del old["detailed_merge_status"]
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/merge_requests/7/approvals",
+                FakeResponse(200, {"approved_by": []}),
+            ),
+            ("GET", "/merge_requests/7", FakeResponse(200, old)),
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.get_proposal(repo_id="grp/proj", number=7).mergeable is True
+    assert adapter.pauses == []  # type: ignore[attr-defined]
+
+
 def test_get_proposal_is_not_mergeable_after_three_more_reads() -> None:
     session = FakeSession(
         [
@@ -1287,17 +1340,23 @@ def test_a_review_that_comments_is_a_marked_note_and_is_listed() -> None:
     ]
 
 
-def test_approve_calls_gitlabs_approval() -> None:
-    session = FakeSession(
+def _approval_session(approved_by: list, approve: FakeResponse) -> FakeSession:
+    return FakeSession(
         [
             (
-                "POST",
-                "/merge_requests/7/approve",
-                FakeResponse(201, {"approved_by": []}),
+                "GET",
+                "/merge_requests/7/approvals",
+                FakeResponse(200, {"approved_by": approved_by}),
             ),
+            ("POST", "/merge_requests/7/approve", approve),
+            ("POST", "/merge_requests/7/notes", FakeResponse(201, {"id": 3})),
             ("GET", "/user", FakeResponse(200, {"id": 5, "username": "abi-bot"})),
         ]
     )
+
+
+def test_approve_calls_gitlabs_approval() -> None:
+    session = _approval_session([], FakeResponse(201, {"approved_by": []}))
     review = _adapter(session).submit_review(
         repo_id="grp/proj", number=7, event="approve"
     )
@@ -1306,6 +1365,41 @@ def test_approve_calls_gitlabs_approval() -> None:
         REVIEW_APPROVED,
         "abi-bot",
     )
+    assert session.find("POST", "/notes") is None
+
+
+def test_approve_with_a_body_posts_the_note_after_the_approval() -> None:
+    session = _approval_session([], FakeResponse(201, {"approved_by": []}))
+    _adapter(session).submit_review(
+        repo_id="grp/proj", number=7, event="approve", body="Looks good"
+    )
+    posts = [c["url"].rsplit("/", 1)[-1] for c in session.all("POST")]
+    assert posts == ["approve", "notes"]
+    assert session.one("POST", "/notes")["json"] == {"body": "Looks good"}
+
+
+def test_a_refused_approval_leaves_no_note() -> None:
+    session = _approval_session(
+        [], FakeResponse(403, {"message": "author cannot approve"})
+    )
+    with pytest.raises(AccessDeniedError, match="author cannot approve"):
+        _adapter(session).submit_review(
+            repo_id="grp/proj", number=7, event="approve", body="Looks good"
+        )
+    assert session.find("POST", "/notes") is None
+
+
+def test_approve_again_gives_the_approval_that_is_there() -> None:
+    # GitLab answers 401 to a second approve: the adapter sends nothing.
+    session = _approval_session(
+        [{"user": {"id": 5, "username": "abi-bot"}}],
+        FakeResponse(401, {"message": "401 Unauthorized"}),
+    )
+    review = _adapter(session).submit_review(
+        repo_id="grp/proj", number=7, event="approve", body="again"
+    )
+    assert (review.id, review.state) == ("approval-5", REVIEW_APPROVED)
+    assert session.all("POST") == []
 
 
 def test_changes_requested_withdraws_the_bots_approval() -> None:
@@ -1398,6 +1492,7 @@ def test_list_checks_maps_job_states() -> None:
         {"name": "test", "status": "success"},
         {"name": "lint", "status": "failed", "allow_failure": True},
         {"name": "deploy", "status": "manual"},
+        {"name": "review-app", "status": "manual", "allow_failure": True},
         {"name": "docs", "status": "skipped"},
         {"name": "e2e", "status": "failed"},
         {"name": "old", "status": "canceled"},
@@ -1407,7 +1502,7 @@ def test_list_checks_maps_job_states() -> None:
         [
             (
                 "GET",
-                f"{PROJECT}/pipelines/55/jobs?per_page=100",
+                f"{PROJECT}/pipelines/55/jobs?per_page=100&page=1",
                 FakeResponse(200, jobs),
             ),
             (
@@ -1421,11 +1516,60 @@ def test_list_checks_maps_job_states() -> None:
     assert [(c.name, c.status, c.conclusion) for c in checks] == [
         ("test", CHECK_SUCCESS, "success"),
         ("lint", CHECK_SUCCESS, "failed"),
-        ("deploy", CHECK_SUCCESS, "manual"),
+        ("deploy", CHECK_PENDING, "manual"),  # blocks until someone runs it
+        ("review-app", CHECK_SUCCESS, "manual"),
         ("docs", CHECK_SUCCESS, "skipped"),
         ("e2e", CHECK_FAILURE, "failed"),
         ("old", CHECK_FAILURE, "canceled"),
         ("build", CHECK_PENDING, "running"),
+    ]  # a failed job is there: no extra pipeline check
+
+
+def _checks_session(pipeline_status: str, pages: list[FakeResponse]) -> FakeSession:
+    routes: list[tuple[str, str, Any]] = [
+        (
+            "GET",
+            f"{PROJECT}/pipelines/55/jobs?per_page=100&page={n}",
+            page,
+        )
+        for n, page in enumerate(pages, start=1)
+    ]
+    routes.append(
+        (
+            "GET",
+            "/merge_requests/7",
+            FakeResponse(200, _mr(head_pipeline={"id": 55, "status": pipeline_status})),
+        )
+    )
+    return FakeSession(routes)
+
+
+def test_list_checks_reads_every_page_of_jobs() -> None:
+    session = _checks_session(
+        "failed",
+        [
+            FakeResponse(
+                200, [{"name": "test", "status": "success"}], {"X-Next-Page": "2"}
+            ),
+            FakeResponse(200, [{"name": "e2e", "status": "failed"}]),
+        ],
+    )
+    checks = _adapter(session).list_checks(repo_id="grp/proj", number=7)
+    assert [(c.name, c.status) for c in checks] == [
+        ("test", CHECK_SUCCESS),
+        ("e2e", CHECK_FAILURE),
+    ]
+
+
+def test_a_failed_pipeline_with_only_green_jobs_is_a_failed_check() -> None:
+    # A bridge (trigger) job is not in the jobs list: its downstream failed.
+    session = _checks_session(
+        "failed", [FakeResponse(200, [{"name": "test", "status": "success"}])]
+    )
+    checks = _adapter(session).list_checks(repo_id="grp/proj", number=7)
+    assert [(c.name, c.status, c.conclusion) for c in checks] == [
+        ("test", CHECK_SUCCESS, "success"),
+        ("pipeline", CHECK_FAILURE, "failed"),
     ]
 
 
@@ -1467,7 +1611,31 @@ def test_list_workflow_runs_maps_pipelines() -> None:
     ) == (55, "pipeline", ".gitlab-ci.yml", 12, "push", "success", "main", HEAD)
 
 
+def test_count_lines_counts_lines_that_look_like_file_headers() -> None:
+    # GitLab's diff has no ---/+++ file header: "--- x" is a removed "-- x".
+    patch = "@@ -1,2 +1,2 @@\n--- a removed SQL comment\n+++ added\n context\n"
+    assert _count_lines(patch) == (1, 1)
+    with_headers = "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n"
+    assert _count_lines(with_headers) == (1, 1)
+
+
 # -- branch protection ---------------------------------------------------------------------
+
+
+_OLD_PROTECTION = {
+    "id": 20,
+    "name": "main",
+    "push_access_levels": [{"access_level": 30}],
+    "merge_access_levels": [{"access_level": 30}],
+    "allow_force_push": False,
+}
+_WANTED_PROTECTION = {
+    "id": 31,
+    "name": "main",
+    "push_access_levels": [{"access_level": 40}],
+    "merge_access_levels": [{"access_level": 30}],
+    "allow_force_push": False,
+}
 
 
 def test_set_branch_protection_replaces_the_protection_and_requires_the_pipeline() -> (
@@ -1475,6 +1643,7 @@ def test_set_branch_protection_replaces_the_protection_and_requires_the_pipeline
 ):
     session = FakeSession(
         [
+            ("GET", "/protected_branches/main", FakeResponse(200, _OLD_PROTECTION)),
             ("DELETE", "/protected_branches/main", FakeResponse(204)),
             (
                 "POST",
@@ -1511,18 +1680,136 @@ def test_set_branch_protection_of_an_unprotected_branch_and_no_rules() -> None:
     session = FakeSession(
         [
             (
-                "DELETE",
+                "GET",
                 "/protected_branches/main",
                 FakeResponse(404, {"message": "404 Not found"}),
             ),
             ("POST", f"{PROJECT}/protected_branches", FakeResponse(201, {"id": 31})),
+            ("GET", "/approval_rules", FakeResponse(200, [])),
         ]
     )
     _adapter(session).set_branch_protection(
         repo_id="grp/proj", branch="main", required_approvals=0, required_checks=[]
     )
+    assert session.find("DELETE", "/protected_branches") is None
     assert session.find("PUT", PROJECT) is None
-    assert session.find("GET", "/approval_rules") is None
+    assert session.find("DELETE", "/approval_rules") is None
+
+
+def test_set_branch_protection_two_then_zero_approvals_removes_the_rule() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/protected_branches/main", FakeResponse(200, _WANTED_PROTECTION)),
+            (
+                "GET",
+                "/approval_rules",
+                FakeResponse(
+                    200,
+                    [
+                        {"id": 8, "name": "other"},
+                        {"id": 9, "name": "abi main", "approvals_required": 2},
+                    ],
+                ),
+            ),
+            ("DELETE", "/approval_rules/9", FakeResponse(204)),
+        ]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="grp/proj", branch="main", required_approvals=0, required_checks=[]
+    )
+    assert [c["url"] for c in session.all("DELETE")] == [
+        f"{API}{PROJECT}/approval_rules/9"
+    ]
+    # The protection was already push 40, merge 30: it stays as it is.
+    assert session.find("POST", "/protected_branches") is None
+
+
+def test_an_existing_rule_is_scoped_to_the_new_protection() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/protected_branches/main", FakeResponse(200, _OLD_PROTECTION)),
+            ("DELETE", "/protected_branches/main", FakeResponse(204)),
+            ("POST", f"{PROJECT}/protected_branches", FakeResponse(201, {"id": 32})),
+            (
+                "GET",
+                "/approval_rules",
+                FakeResponse(200, [{"id": 9, "name": "abi main"}]),
+            ),
+            ("PUT", "/approval_rules/9", FakeResponse(200, {"id": 9})),
+        ]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="grp/proj", branch="main", required_approvals=1, required_checks=[]
+    )
+    assert session.one("PUT", "/approval_rules/9")["json"] == {
+        "name": "abi main",
+        "approvals_required": 1,
+        "protected_branch_ids": [32],
+    }
+
+
+def test_zero_approvals_on_gitlab_free_is_no_error() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/protected_branches/main", FakeResponse(200, _WANTED_PROTECTION)),
+            ("GET", "/approval_rules", FakeResponse(403, {"message": "403 Forbidden"})),
+        ]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="grp/proj", branch="main", required_approvals=0, required_checks=[]
+    )
+
+
+def test_a_refused_new_protection_puts_the_old_one_back() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/protected_branches/main", FakeResponse(200, _OLD_PROTECTION)),
+            ("DELETE", "/protected_branches/main", FakeResponse(204)),
+            (
+                "POST",
+                f"{PROJECT}/protected_branches",
+                [
+                    FakeResponse(503, {"message": "Service Unavailable"}),
+                    FakeResponse(201, {"id": 33}),
+                ],
+            ),
+        ]
+    )
+    with pytest.raises(SourceControlError) as caught:
+        _adapter(session).set_branch_protection(
+            repo_id="grp/proj", branch="main", required_approvals=0, required_checks=[]
+        )
+    assert caught.value.status == 503
+    posts = session.all("POST", "/protected_branches")
+    assert [p["json"] for p in posts] == [
+        {"name": "main", "push_access_level": 40, "merge_access_level": 30},
+        {
+            "name": "main",
+            "push_access_level": 30,
+            "merge_access_level": 30,
+            "allow_force_push": False,
+        },
+    ]
+
+
+def test_an_approval_rule_refused_for_another_reason_keeps_its_error() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/protected_branches/main", FakeResponse(200, _WANTED_PROTECTION)),
+            ("GET", "/approval_rules", FakeResponse(200, [])),
+            (
+                "POST",
+                "/approval_rules",
+                FakeResponse(400, {"message": {"approvals_required": ["is invalid"]}}),
+            ),
+        ]
+    )
+    with pytest.raises(ValidationError) as caught:
+        _adapter(session).set_branch_protection(
+            repo_id="grp/proj", branch="main", required_approvals=1, required_checks=[]
+        )
+    assert "Premium" not in str(caught.value)
+    assert "approvals_required: is invalid" in str(caught.value)
 
 
 def test_required_approvals_on_gitlab_free_are_refused_with_the_reason() -> None:

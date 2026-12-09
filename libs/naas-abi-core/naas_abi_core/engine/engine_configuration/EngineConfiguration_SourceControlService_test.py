@@ -276,6 +276,10 @@ def test_source_control_configuration_gitlab_defaults_to_gitlab_com():
     [
         ({"api_url": "https://gitlab.example.com/api/v4"}, "token: Field required"),
         ({"token": _GITLAB_TOKEN, "api_url": "gitlab.example.com"}, "api_url"),
+        (
+            {"token": _GITLAB_TOKEN, "api_url": "http://gitlab.example.com/api/v4"},
+            "api_url: Value error, api_url must be an https URL",
+        ),
         ({"token": _GITLAB_TOKEN, "bogus": 1}, "bogus: Extra inputs are not permitted"),
         ({"token": "   "}, "token"),
         ({"token": _GITLAB_TOKEN, "timeout": 0}, "timeout"),

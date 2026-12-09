@@ -1,5 +1,4 @@
 from typing import Literal, TypeVar
-from urllib.parse import urlsplit
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
     GenericLoader,
@@ -128,13 +127,13 @@ class SourceControlAdapterGitLabConfiguration(BaseModel):
     @field_validator("api_url")
     @classmethod
     def _api_url(cls, value: str) -> str:
-        parts = urlsplit(value.strip())
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError(
-                "must be an http(s) URL, such as https://gitlab.com/api/v4"
-            )
-        if parts.username or parts.password or parts.query or parts.fragment:
-            raise ValueError("must hold no credentials, query or fragment")
+        from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
+            api_url_problem,
+        )
+
+        problem = api_url_problem(value)
+        if problem:
+            raise ValueError(problem)
         return value.strip()
 
     @field_validator("token")
