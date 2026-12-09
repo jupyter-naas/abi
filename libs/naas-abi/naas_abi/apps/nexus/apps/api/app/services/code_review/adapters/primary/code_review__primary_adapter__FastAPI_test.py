@@ -496,7 +496,6 @@ def test_workflow_runs_of_another_workspaces_office_branch_are_not_listed(
     assert [r["head_branch"] for r in runs] == ["documents/ws-1/ours", "main"]
 
 
-
 # --- review round 3 ------------------------------------------------------------------
 
 
@@ -550,7 +549,6 @@ def test_workflow_runs_of_pull_requests_are_not_listed_on_the_shared_repository(
     assert [r["head_branch"] for r in runs] == ["main"]
 
 
-
 # --- security review: pull refs on the shared repository --------------------------
 
 
@@ -569,3 +567,47 @@ def test_code_review_copies_no_pull_request_ref_of_the_shared_repository(
     resp = shared.post("/branches", json=_body(name="copy", from_ref=ref))
     assert resp.status_code == 404, resp.text
     assert created == []
+
+
+# --- review round 8: a proposal from a pull ref --------------------------------------
+
+
+def test_a_proposal_whose_source_is_its_pull_ref_is_judged_by_its_target(
+    shared: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Forgejo gives ``refs/pull/<n>/head`` as the source of an AGit proposal,
+    or of one whose fork is gone: it is served by its target branch."""
+    from dataclasses import replace
+
+    with as_service_account("engine"):
+        number = shared.service.create_proposal(
+            repo_id=REPO,
+            title="AGit",
+            body="",
+            source_branch="documents/ws-1/ours",
+            target_branch="main",
+        ).number
+    real = shared.service.adapter.get_proposal
+    real_list = shared.service.adapter.list_proposals
+
+    def pull_ref(proposal):
+        if proposal.number == number:
+            return replace(proposal, source_branch=f"refs/pull/{number}/head")
+        return proposal
+
+    monkeypatch.setattr(shared.service.adapter, "get_proposal", lambda **kw: pull_ref(real(**kw)))
+    monkeypatch.setattr(
+        shared.service.adapter,
+        "list_proposals",
+        lambda **kw: [pull_ref(p) for p in real_list(**kw)],
+    )
+    assert shared.get("/proposal", params=_params(number=number)).status_code == 200
+    listed = [p["number"] for p in shared.get("/proposals", params=_params()).json()]
+    assert number in listed
+
+
+def test_code_review_lists_a_branch_named_under_a_git_namespace(shared: Client) -> None:
+    with as_service_account("engine"):
+        shared.service.create_branch(repo_id=REPO, name="changes/new-api", from_ref="main")
+    names = [b["name"] for b in shared.get("/branches", params=_params()).json()]
+    assert "changes/new-api" in names

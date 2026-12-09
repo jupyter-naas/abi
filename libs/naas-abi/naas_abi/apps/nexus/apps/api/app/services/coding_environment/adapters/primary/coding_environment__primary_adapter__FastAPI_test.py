@@ -1245,7 +1245,6 @@ def test_ending_access_over_nats_is_the_owners(client: Client) -> None:
     assert forge_access.end_access("p-1", source_control=_Facade()) == []
 
 
-
 # --- review round 3 ------------------------------------------------------------------
 
 
@@ -1344,7 +1343,6 @@ def test_a_restart_goes_on_when_the_forge_does_not_answer(
     assert "repo_url" not in started[0]
 
 
-
 # --- security review: pull refs on the shared repository --------------------------
 
 _PULL_REFS = ["refs/pull/1/head", "pull/1/head", "pull/1", "refs/pull/1/merge"]
@@ -1370,11 +1368,43 @@ def test_no_code_route_reads_or_copies_a_pull_request_ref_of_the_shared_reposito
     responses.append(
         client.post(
             "",
-            json={"workspace_id": WS, "name": "dev", "template_id": "tmpl-default", "source_branch": ref},
+            json={
+                "workspace_id": WS,
+                "name": "dev",
+                "template_id": "tmpl-default",
+                "source_branch": ref,
+            },
         )
     )
     responses.append(client.post("/sandbox/runtime", params=_query(repo_id=MONOREPO, branch=ref)))
     assert [r.status_code for r in responses] == [404] * len(responses), [
         (r.status_code, r.text) for r in responses
     ]
+    assert calls == []
+
+
+# --- review round 8: branches outside the office namespaces stay -----------------
+
+
+def test_a_branch_named_under_a_git_namespace_is_listed_and_read(client: Client) -> None:
+    with as_service_account("engine"):
+        client.source_control.create_branch(
+            repo_id=MONOREPO, name="changes/new-api", from_ref="main"
+        )
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert "changes/new-api" in names
+    for ref in ("changes/new-api", "refs/heads/changes/new-api"):
+        resp = client.get("/repo-file", params=_query(path="README.md", ref=ref))
+        assert resp.status_code == 200, (ref, resp.text)
+
+
+@pytest.mark.parametrize(
+    "ref", ["ORIG_HEAD", "refs/remotes/origin/pull/1/head", "Pull/1/head", "0123456"]
+)
+def test_a_ref_that_is_no_branch_is_not_read_on_the_shared_repository(
+    client: Client, monkeypatch, ref: str
+) -> None:
+    calls = _spy(client, monkeypatch)
+    assert client.get("/repo-file", params=_query(path="README.md", ref=ref)).status_code == 404
+    assert client.get("/repo-commits", params=_query(ref=ref)).status_code == 404
     assert calls == []

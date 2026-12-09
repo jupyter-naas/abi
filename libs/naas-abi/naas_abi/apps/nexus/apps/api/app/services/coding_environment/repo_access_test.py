@@ -153,52 +153,98 @@ async def test_an_environment_placed_elsewhere_stays_there(nexus: NexusIam) -> N
     assert await repo_access.workspace_environments(db) == []
 
 
-# -- B9: refs that name another workspace's work without naming its branch ------------
+# -- B9: a request's ref on the shared repository is an existing branch or a full id --
 
-_PULL_AND_OTHER_NAMESPACES = [
-    "refs/pull/3/head",
-    "pull/3/head",
-    "pull/3",
-    "refs/pull/3/merge",
-    "refs/notes/commits",
-    "notes/commits",
-    "refs/for/main",
-    "refs/keep-around/0123456789abcdef0123456789abcdef01234567",
-]
+SHARED = "abi/monorepo"
+FULL_ID = "0123456789abcdef0123456789abcdef01234567"
 
 
-@pytest.mark.parametrize("ref", _PULL_AND_OTHER_NAMESPACES)
-def test_on_the_shared_repository_a_ref_outside_branches_and_tags_is_refused(
-    monkeypatch: pytest.MonkeyPatch, ref: str
-) -> None:
-    """A pull request's ref (sequential, kept after the merge) holds another
-    workspace's office commits: only branches, tags and commit ids are served."""
+@pytest.fixture
+def shared_sc(monkeypatch: pytest.MonkeyPatch):
     from naas_abi.apps.nexus.apps.api.app.core.config import settings
+    from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
+        InMemoryAdapter,
+    )
+    from naas_abi_core.services.source_control.SourceControlService import (
+        SourceControlService,
+    )
 
-    monkeypatch.setattr(settings, "coding_repo_id", "abi/monorepo")
-    assert repo_access.foreign_office_branch("abi/monorepo", ref, "ws-1")
-    # Another repository is the workspace's own: every ref of it is.
-    assert not repo_access.foreign_office_branch("abi/theirs", ref, "ws-1")
+    monkeypatch.setattr(settings, "coding_repo_id", SHARED)
+    sc = SourceControlService(InMemoryAdapter())
+    sc.ensure_repo(owner="abi", name="monorepo")
+    sc.ensure_repo(owner="abi", name="theirs")
+    for branch in ("feature/x", "changes/new-api", "documents/ws-1/ours", "documents/ws-2/secret"):
+        sc.create_branch(repo_id=SHARED, name=branch, from_ref="main")
+    return sc
 
 
 @pytest.mark.parametrize(
     "ref",
     [
-        "main",
-        "feature/x",
-        "refs/heads/main",
-        "heads/feature/x",
-        "refs/tags/v1",
-        "tags/v1",
-        "documents/ws-1/ours",
-        "0123456789abcdef0123456789abcdef01234567",
+        "refs/pull/3/head",
+        "pull/3/head",
+        "pull/3",
+        "refs/pull/3/merge",
+        "notes/commits",
+        "refs/for/main",
+        "ORIG_HEAD",
+        "refs/remotes/origin/pull/1/head",
+        "refs/remotes/origin/main",
+        "Pull/1/head",
+        "Main",
         "0123456",
+        "0123456789abcdef",
+        "no-such-branch",
+        "refs/tags/v1",
+        "documents/ws-2/secret",
+        "refs/heads/documents/ws-2/secret",
+        "heads/documents/ws-2/secret",
     ],
 )
-def test_on_the_shared_repository_branches_tags_and_commit_ids_are_served(
-    monkeypatch: pytest.MonkeyPatch, ref: str
+def test_on_the_shared_repository_a_request_ref_that_is_no_branch_of_the_workspace_is_refused(
+    shared_sc, ref: str
 ) -> None:
-    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+    """Only an existing branch (by its exact name; the office branches of the
+    request's workspace among them) or a full commit id is served: a pull
+    request's ref, a pseudo-ref, a guessed short id, another case, a name
+    that does not exist are not."""
+    with pytest.raises(repo_access.RefNotServed):
+        repo_access.served_ref(shared_sc, SHARED, ref, "ws-1")
+    # Another repository is the workspace's own: every ref of it goes on.
+    assert repo_access.served_ref(shared_sc, "abi/theirs", ref, "ws-1") == ref
 
-    monkeypatch.setattr(settings, "coding_repo_id", "abi/monorepo")
-    assert not repo_access.foreign_office_branch("abi/monorepo", ref, "ws-1")
+
+@pytest.mark.parametrize(
+    "ref, served",
+    [
+        ("main", "main"),
+        ("refs/heads/main", "main"),
+        ("heads/feature/x", "feature/x"),
+        ("feature/x", "feature/x"),
+        ("changes/new-api", "changes/new-api"),
+        ("refs/heads/changes/new-api", "changes/new-api"),
+        ("documents/ws-1/ours", "documents/ws-1/ours"),
+        (FULL_ID, FULL_ID),
+        (None, None),
+    ],
+)
+def test_on_the_shared_repository_a_branch_or_a_full_commit_id_is_served(
+    shared_sc, ref: str | None, served: str | None
+) -> None:
+    assert repo_access.served_ref(shared_sc, SHARED, ref, "ws-1") == served
+
+
+@pytest.mark.parametrize(
+    "name, foreign",
+    [
+        ("changes/new-api", False),
+        ("notes/x", False),
+        ("documents/ws-1/ours", False),
+        ("documents/ws-2/secret", True),
+        ("documents/legacy", True),
+    ],
+)
+def test_a_branch_name_the_forge_gives_gets_the_office_check_only(
+    shared_sc, name: str, foreign: bool
+) -> None:
+    assert repo_access.foreign_office_branch(SHARED, name, "ws-1") is foreign
