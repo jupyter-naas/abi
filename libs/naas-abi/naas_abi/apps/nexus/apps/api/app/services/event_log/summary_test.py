@@ -87,6 +87,14 @@ def test_the_actor_is_the_user_it_happened_for():
     assert actor_of({"actor_user_id": "  "}) is None
 
 
+def test_the_actor_is_the_principal_id_when_the_event_names_it():
+    """#1864: ``actor_id``, the call's principal id (as the activity log names
+    actors), wins; a service account is an actor too."""
+    assert actor_of({"actor_id": "usr_1", "actor_user_id": "usr_1", "user_id": "usr_2"}) == "usr_1"
+    assert actor_of({"actor_id": "engine"}) == "engine"
+    assert actor_of({"actor_id": "", "actor_user_id": "usr_3"}) == "usr_3"
+
+
 def test_a_frame_sums_its_events_services_actors_errors_and_timeline():
     frame = frame_of((NOW - timedelta(hours=1)).isoformat(), NOW.isoformat())
     rows = [

@@ -10,8 +10,9 @@ payload), so a frame is summed without rebuilding an event instance per record:
 
 An event's **service** is the first segment of its type IRI under the ABI namespace
 (``.../abi/bus/BusError`` is ``bus``); a type with none is ``platform``. An **error** is a type
-whose name ends in ``Error``. Its **actor** is the user it happened for (``actor_user_id``,
-else ``user_id``). Its **workspace** is the one it is about (``target_workspace_id``), else
+whose name ends in ``Error``. Its **actor** is the IAM principal id of whom it happened for,
+as the activity log names its actors (``actor_id``, #1864: the user, else the service
+account); on events recorded before, ``actor_user_id``, else ``user_id``. Its **workspace** is the one it is about (``target_workspace_id``), else
 its container's (``actor_container``), else the id events recorded before container paths
 (``actor_workspace_id``, then ``workspace_id``).
 
@@ -41,7 +42,8 @@ BUCKET_STEPS = (60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600)
 TOP_ACTORS = 8
 # The facets list at most this many actors and workspaces, the most active first.
 MAX_FACET_CHOICES = 200
-ACTOR_KEYS = ("actor_user_id", "user_id")
+# The actor's keys, the first present wins: ``actor_id`` (#1864), then the older forms.
+ACTOR_KEYS = ("actor_id", "actor_user_id", "user_id")
 WORKSPACE_KEYS = ("target_workspace_id", "actor_container", "actor_workspace_id", "workspace_id")
 
 

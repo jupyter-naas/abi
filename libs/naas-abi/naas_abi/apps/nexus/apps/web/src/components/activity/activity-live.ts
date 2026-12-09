@@ -10,7 +10,7 @@ import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-proje
 import { parseSseFrames } from '@/app/settings/system/system-traffic-model';
 import { EVENTS_API } from './activity-api';
 import { facetParams, type EventFacets } from './activity-facets';
-import { isErrorType, typeService } from './activity-model';
+import { eventActor, isErrorType, typeService } from './activity-model';
 import type { EventSummary } from './activity-types';
 
 export type LiveFrame =
@@ -146,12 +146,7 @@ export function addToSummary(summary: EventSummary, events: PlatformEvent[]): Ev
     const service = typeService(event._class_uri);
     bucket.counts[service] = (bucket.counts[service] ?? 0) + 1;
     if (isErrorType(event._class_uri)) errors += 1;
-    const actor =
-      typeof event.actor_user_id === 'string' && event.actor_user_id
-        ? event.actor_user_id
-        : typeof event.user_id === 'string' && event.user_id
-          ? event.user_id
-          : null;
+    const actor = eventActor(event);
     if (actor && !known.has(actor)) {
       known.add(actor);
       actors += 1;

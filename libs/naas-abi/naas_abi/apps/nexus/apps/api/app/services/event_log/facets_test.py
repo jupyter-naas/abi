@@ -44,6 +44,11 @@ EVENTS: list[tuple[str, dict[str, str]]] = [
     (BUS, {"workspace_id": "w1"}),
     (ABI + "keyXvalue/Wild", {"target_workspace_id": "", "workspace_id": "w2"}),
     (LOG, {}),
+    # #1864: the principal id names the actor, a service account included.
+    (KV, {"actor_id": "engine"}),
+    (BUS, {"actor_id": "u2", "actor_user_id": "u2", "user_id": "u1"}),
+    (KV, {"actor_id": "", "actor_user_id": "u3"}),
+    (LOG, {"actor_id": "api", "actor_user_id": "email-sha256:abc"}),
 ]
 KNOWN = sorted({t for t, _ in EVENTS})
 
@@ -70,6 +75,8 @@ CASES = [
     Facets(actor=Facet.of(["u1"])),
     Facets(actor=Facet.of(["u2", "u3"])),
     Facets(actor=Facet.of(none=["u1"])),
+    Facets(actor=Facet.of(["engine", "api"])),
+    Facets(actor=Facet.of(none=["u2", "engine"])),
     Facets(service=Facet.of(["keyvalue"])),
     Facets(service=Facet.of(["platform"])),
     Facets(service=Facet.of(["bus", "platform"])),
@@ -129,5 +136,9 @@ def test_the_workspace_of_an_event_follows_the_order_the_inspector_reads():
         "w1",
         "w1",
         "w2",
+        None,
+        None,
+        None,
+        None,
         None,
     ]

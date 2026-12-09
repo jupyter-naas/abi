@@ -6,7 +6,8 @@ events is the last N that match, not N read and then thinned in the browser.
 
 Each facet reads an event as the rest of the page does, and the filters are built to agree:
 
-- its **actor** is ``actor_user_id``, else ``user_id`` (``summary.actor_of``);
+- its **actor** is ``actor_id`` (the call's IAM principal id, #1864), else ``actor_user_id``,
+  else ``user_id`` (events recorded before) (``summary.actor_of``);
 - its **service** is the first segment of its type under the ABI namespace, else
   ``platform`` (``summary.service_of``). A service is a prefix of the type; ``platform``
   is the known types without one, listed;
@@ -73,14 +74,14 @@ def _present(key: str) -> dict[str, Any]:
 
 
 def actor_filter(ids: Sequence[str]) -> dict[str, Any]:
-    """The event's actor is one of ``ids``."""
-    first, then = ACTOR_KEYS
-    return {
-        "$or": [
-            {first: {"in": list(ids)}},
-            {"$not": _present(first), then: {"in": list(ids)}},
-        ]
-    }
+    """The event's actor is one of ``ids``: the first of ``ACTOR_KEYS`` it holds."""
+    branches: list[dict[str, Any]] = []
+    for index, key in enumerate(ACTOR_KEYS):
+        branch: dict[str, Any] = {key: {"in": list(ids)}}
+        if index:
+            branch["$not"] = {"$or": [_present(k) for k in ACTOR_KEYS[:index]]}
+        branches.append(branch)
+    return {"$or": branches}
 
 
 def service_filter(services: Sequence[str], known_types: Iterable[str]) -> dict[str, Any]:

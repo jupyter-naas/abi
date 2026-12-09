@@ -128,12 +128,16 @@ function text(value: unknown): string | null {
   return null;
 }
 
-/** The user an event happened for. */
+/**
+ * Who an event happened for, as the activity log names actors (#1864): the call's IAM
+ * principal id (`actor_id`: the user, else the service account), else on older events the
+ * user (`actor_user_id`, then `user_id`). The server reads it in the same order.
+ */
 export function eventActor(event: PlatformEvent): string | null {
-  return text(event.actor_user_id) ?? text(event.user_id);
+  return text(event.actor_id) ?? text(event.actor_user_id) ?? text(event.user_id);
 }
 
-/** The trace an event was recorded in (#1864 puts it on events); null before. */
+/** The trace an event was recorded in (#1864 puts it on events); null on older ones. */
 export function eventTraceId(event: PlatformEvent): string | null {
   return text(event.trace_id) ?? text(event.traceId);
 }
