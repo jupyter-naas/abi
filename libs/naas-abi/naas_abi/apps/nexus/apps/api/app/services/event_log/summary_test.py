@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
+    ABI_NAMESPACE,
     MAX_FACET_CHOICES,
     MAX_SUMMARY_EVENTS,
     InvalidFrameError,
@@ -77,6 +78,10 @@ def test_a_type_names_its_service_and_errors_by_its_name():
     assert service_of(BUS_ERROR) == "bus"
     assert service_of(LOG) == "platform"
     assert service_of("urn:other:Thing") == "platform"
+    # #1865: IAM's action records are iam's, though their IRI has no service segment.
+    assert service_of(ABI_NAMESPACE + "ActionPerformed") == "iam"
+    assert service_of(ABI_NAMESPACE + "ActionDenied") == "iam"
+    assert not is_error_type(ABI_NAMESPACE + "ActionDenied")
     assert label_of(KV_SET) == "KeyValueSet"
     assert is_error_type(BUS_ERROR) and not is_error_type(KV_SET)
 

@@ -49,6 +49,10 @@ EVENTS: list[tuple[str, dict[str, str]]] = [
     (BUS, {"actor_id": "u2", "actor_user_id": "u2", "user_id": "u1"}),
     (KV, {"actor_id": "", "actor_user_id": "u3"}),
     (LOG, {"actor_id": "api", "actor_user_id": "email-sha256:abc"}),
+    # #1865: IAM's action records belong to the iam service, beside its own types.
+    (ABI + "ActionDenied", {"actor_id": "u1"}),
+    (ABI + "ActionPerformed", {"actor_id": "u2"}),
+    (ABI + "iam/PolicyChanged", {"actor_id": "u1"}),
 ]
 KNOWN = sorted({t for t, _ in EVENTS})
 
@@ -81,6 +85,9 @@ CASES = [
     Facets(service=Facet.of(["platform"])),
     Facets(service=Facet.of(["bus", "platform"])),
     Facets(service=Facet.of(none=["platform"])),
+    Facets(service=Facet.of(["iam"])),
+    Facets(service=Facet.of(none=["iam"])),
+    Facets(service=Facet.of(["iam", "platform"])),
     Facets(workspace=Facet.of(["w1"])),
     Facets(workspace=Facet.of(["w2"])),
     Facets(workspace=Facet.of(none=["w2"])),
@@ -136,6 +143,9 @@ def test_the_workspace_of_an_event_follows_the_order_the_inspector_reads():
         "w1",
         "w1",
         "w2",
+        None,
+        None,
+        None,
         None,
         None,
         None,

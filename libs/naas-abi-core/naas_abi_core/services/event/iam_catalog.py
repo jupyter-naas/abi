@@ -67,7 +67,7 @@ CATALOG = ActionCatalog(
             "query_for_consumer",
         ),
         _action("GetCursor", "read", ("cursor",), "get_cursor"),
-        _action("Append", "write", ("event_type",), "append"),
+        _action("Append", "write", ("event_type",), "append", "append_many"),
         _action("SetCursor", "write", ("cursor",), "set_cursor"),
     ),
 )

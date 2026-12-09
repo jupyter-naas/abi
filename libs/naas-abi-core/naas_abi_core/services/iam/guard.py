@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeVar
 
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam import action_log
 from naas_abi_core.services.iam.catalog import ActionCatalog, ResourceType
 from naas_abi_core.services.iam.IAMPorts import (
     IIAMService,
@@ -79,6 +80,8 @@ class Creation:
     record_exact: bool
     record_prefix: bool
     iam: IIAMService | None
+    # The create action allowed (``<service>:<Action>``): a lost race refuses it.
+    action: str = ""
 
     def record(self) -> None:
         """Record the placement, once the create succeeded, as a compare-and-set:
@@ -93,6 +96,12 @@ class Creation:
             for key in keys:
                 held = self.iam.claim_placement(self.service, key, self.container)
                 if held.container != self.container:
+                    action_log.denied(
+                        self.action,
+                        self.name,
+                        visible=True,
+                        reason="container_mismatch",
+                    )
                     raise PermissionDeniedError(
                         resource=self.name,
                         message=f"{self.name} was placed in another container first",
@@ -257,6 +266,12 @@ class ServiceGuard:
         if target == UNRESOLVED:
             # A container IAM does not know (or named under another path): the
             # create is not found, whoever asks.
+            action_log.denied(
+                qualified,
+                resource_name(self.service, type, parts, kind=resource_type.id),
+                visible=False,
+                reason="unknown_container",
+            )
             raise _not_found(not_found, None)
         container = PLATFORM if target is None else target
         name = resource_name(
@@ -273,6 +288,7 @@ class ServiceGuard:
             record_exact=prefix or container != PLATFORM,
             record_prefix=prefix,
             iam=iam,
+            action=qualified,
         )
 
     def require_new(self, action: str, type: str) -> None:
@@ -319,6 +335,7 @@ class ServiceGuard:
             record_exact=True,
             record_prefix=resource_type.id_prefix,
             iam=iam,
+            action=self.action(action),
         ).record()
 
     def forget(self, type: str, parts: Parts) -> None:
@@ -338,7 +355,9 @@ class ServiceGuard:
         iam: IIAMService, action: str, name: str, not_found: NotFound | None
     ) -> None:
         """Refuse with the §5.4 outcome computed on ``name``."""
-        if iam.authorize(action, name).visible:
+        visible = iam.authorize(action, name).visible
+        action_log.denied(action, name, visible=visible, reason="container_mismatch")
+        if visible:
             raise PermissionDeniedError(action, name)
         raise _not_found(not_found, name)
 

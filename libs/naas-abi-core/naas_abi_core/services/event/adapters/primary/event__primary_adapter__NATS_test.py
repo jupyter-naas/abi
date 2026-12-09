@@ -7,6 +7,7 @@ out for this adapter.
 """
 
 import asyncio
+from collections.abc import Sequence
 
 import pytest
 
@@ -21,6 +22,7 @@ from naas_abi_core.services.event.EventPort import (
     EventTypeSummary,
     IEventAdapter,
     InvalidEventError,
+    NewEvent,
     StoredEvent,
 )
 
@@ -68,6 +70,12 @@ class _StubAdapter(IEventAdapter):
         )
         self.events.append(stored)
         return stored
+
+    def append_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        return [
+            self.append(e.event_id, e.event_type, e.timestamp, e.payload)
+            for e in events
+        ]
 
     def query(
         self,
@@ -223,6 +231,37 @@ def test_successful_append_returns_stored_event_with_no_error():
     assert response.event.seq == 1
     assert response.event.timestamp == "2020-01-01T00:00:00Z"
     assert response.event.payload == b"x"
+
+
+def test_successful_append_many_stores_every_event_in_order():
+    stub = _StubAdapter()
+    adapter = EventPrimaryAdapterNATS(stub, SECRET)
+    request = _FakeRequest(
+        data=event_pb2.AppendManyRequest(
+            events=[
+                event_pb2.NewEvent(
+                    event_id=f"evt-{n}",
+                    event_type="t",
+                    timestamp="2020-01-01T00:00:00Z",
+                    payload=b"x",
+                )
+                for n in (1, 2)
+            ]
+        ).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.event.v1.append_many",
+    )
+
+    asyncio.run(adapter._handle_append_many(request))
+
+    response = event_pb2.AppendManyResponse()
+    response.ParseFromString(request.responses[0])
+    assert not response.HasField("error")
+    assert [(e.id, e.seq) for e in response.events.events] == [
+        ("evt-1", 1),
+        ("evt-2", 2),
+    ]
+    assert [e.id for e in stub.events] == ["evt-1", "evt-2"]
 
 
 def test_successful_query_round_trips_events():

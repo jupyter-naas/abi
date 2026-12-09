@@ -237,14 +237,16 @@ class ActionCatalog(_message.Message):
     def __init__(self, service: _Optional[str] = ..., version: _Optional[int] = ..., resource_types: _Optional[_Iterable[_Union[ResourceType, _Mapping]]] = ..., actions: _Optional[_Iterable[_Union[ActionSpec, _Mapping]]] = ..., module: _Optional[str] = ..., platform_access: _Optional[_Iterable[_Union[PlatformAccess, _Mapping]]] = ..., format: _Optional[int] = ..., publisher: _Optional[str] = ...) -> None: ...
 
 class Decision(_message.Message):
-    __slots__ = ("allowed", "visible", "reason")
+    __slots__ = ("allowed", "visible", "reason", "statement")
     ALLOWED_FIELD_NUMBER: _ClassVar[int]
     VISIBLE_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
+    STATEMENT_FIELD_NUMBER: _ClassVar[int]
     allowed: bool
     visible: bool
     reason: str
-    def __init__(self, allowed: bool = ..., visible: bool = ..., reason: _Optional[str] = ...) -> None: ...
+    statement: DecidingStatement
+    def __init__(self, allowed: bool = ..., visible: bool = ..., reason: _Optional[str] = ..., statement: _Optional[_Union[DecidingStatement, _Mapping]] = ...) -> None: ...
 
 class BoundingStatement(_message.Message):
     __slots__ = ("policy_id", "statement_index", "sid")

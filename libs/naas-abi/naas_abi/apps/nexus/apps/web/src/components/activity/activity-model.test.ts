@@ -3,6 +3,7 @@ import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-proje
 import { createActivityApi, eventsPath } from './activity-api';
 import { noFacets, withFacet } from './activity-facets';
 import {
+  actionFacts,
   activityLocation,
   activityQuery,
   eventActor,
@@ -10,6 +11,7 @@ import {
   eventTraceId,
   frameBounds,
   framePeriod,
+  isDenialType,
   isErrorType,
   locationType,
   seriesIndex,
@@ -115,10 +117,37 @@ describe('types and events', () => {
     expect(typeLabel(KV)).toBe('KeyValueSet');
     expect(typeService(BUS_ERROR)).toBe('bus');
     expect(typeService('http://ontology.naas.ai/abi/LogProcess')).toBe('platform');
+    expect(typeService('http://ontology.naas.ai/abi/ActionPerformed')).toBe('iam');
+    expect(typeService('http://ontology.naas.ai/abi/ActionDenied')).toBe('iam');
+    expect(isErrorType('http://ontology.naas.ai/abi/ActionDenied')).toBe(false);
     expect(isErrorType(BUS_ERROR)).toBe(true);
     expect(isErrorType(KV)).toBe(false);
     expect(typesBadge(1)).toBe('1 event type');
     expect(typesBadge(1200)).toBe('1,200 event types');
+  });
+
+  it("heads IAM's action records with their action, outcome and policy (#1865)", () => {
+    const denied = event({
+      action_name: 'nexus:PutFile',
+      outcome: 'denied',
+      decision_reason: 'explicit_deny',
+      policy_id: 'pol_1',
+      statement_sid: 'NoWrites',
+    });
+    denied._class_uri = 'http://ontology.naas.ai/abi/ActionDenied';
+    expect(isDenialType(denied._class_uri)).toBe(true);
+    expect(isErrorType(denied._class_uri)).toBe(false);
+    expect(actionFacts(denied)).toEqual({
+      action: 'nexus:PutFile',
+      outcome: 'denied',
+      reason: 'explicit_deny',
+      policy: 'pol_1',
+      statement: 'NoWrites',
+    });
+    const hidden = event({ action_name: 'nexus:GetFile', outcome: 'not_found', decision_reason: 'implicit_deny', statement_index: 0 });
+    hidden._class_uri = 'http://ontology.naas.ai/abi/ActionDenied';
+    expect(actionFacts(hidden)).toMatchObject({ policy: null, statement: '#0' });
+    expect(actionFacts(event({ action_name: 'nexus:PutFile' }))).toBeNull();
   });
 
   it("finds an event's actor and trace, and lists its own fields only", () => {

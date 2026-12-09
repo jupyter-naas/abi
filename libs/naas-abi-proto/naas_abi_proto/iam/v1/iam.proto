@@ -216,6 +216,9 @@ message Decision {
   bool allowed = 1;
   bool visible = 2;
   string reason = 3;
+  // The statement that decided (an Allow, or the Deny that refused), when
+  // one did: what the action log records as the policy matched (#1865).
+  optional DecidingStatement statement = 4;
 }
 
 // The statement of a parent that allowed what a sub-policy's Allow did.

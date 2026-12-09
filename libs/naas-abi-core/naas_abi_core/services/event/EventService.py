@@ -15,7 +15,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import islice
 from threading import Thread
@@ -37,12 +37,16 @@ from naas_abi_core.services.event.EventPort import (
     IEventAdapter,
     IEventService,
     InvalidEventError,
+    NewEvent,
     StoredEvent,
 )
 from naas_abi_core.services.event.iam_catalog import CATALOG
 from naas_abi_core.services.event.ontologies.modules.EventOntology import LogProcess
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
+from naas_abi_core.services.iam.ontologies.modules import (  # noqa: F401  (registers IAM's action records, #1865)
+    ActionEventOntology,
+)
 from naas_abi_core.services.ServiceBase import ServiceBase
 
 
@@ -104,6 +108,26 @@ def _stamp(event: Any) -> None:
             setattr(event, field_name, value)
 
 
+def _serialized(event: Any) -> NewEvent:
+    """A ``LogProcess`` as the log stores it: ``created_at`` set (a caller's
+    value kept, so it round-trips), stamped from the call, serialized."""
+    if not isinstance(event, LogProcess):
+        raise InvalidEventError(
+            f"publish() expects a LogProcess subclass instance, got {type(event).__name__}"
+        )
+    created_at = getattr(event, "created_at", None)
+    if created_at is None:
+        created_at = datetime.datetime.now(datetime.UTC)
+        event.created_at = created_at
+    _stamp(event)
+    return NewEvent(
+        event_id=str(event._uri),
+        event_type=str(event._class_uri),
+        timestamp=created_at.isoformat(),
+        payload=EventCodec.serialize(event),
+    )
+
+
 def _type_not_found(event_type: str) -> Callable[[], EventNotFoundError]:
     return lambda: EventNotFoundError(f"No events of type {event_type}")
 
@@ -158,29 +182,23 @@ class EventService(ServiceBase, IEventService):
     # ------------------------------------------------------------------
 
     def publish(self, event: Any) -> StoredEvent:
-        if not isinstance(event, LogProcess):
-            raise InvalidEventError(
-                f"publish() expects a LogProcess subclass instance, got {type(event).__name__}"
-            )
+        new = _serialized(event)
+        self._require("Append", new.event_type)
+        stored = self._adapter.append(
+            new.event_id, new.event_type, new.timestamp, new.payload
+        )
+        self._broadcast(new.event_type, new.event_id, new.payload)
+        return stored
 
-        event_type = str(event._class_uri)
-        event_id = str(event._uri)
-
-        # Ensure `created_at` is always populated before we serialize, so it
-        # round-trips through reconstruction. Caller-supplied values are kept.
-        created_at = getattr(event, "created_at", None)
-        if created_at is None:
-            created_at = datetime.datetime.now(datetime.UTC)
-            event.created_at = created_at
-        timestamp = created_at.isoformat()
-
-        _stamp(event)
-
-        payload = EventCodec.serialize(event)
-
-        self._require("Append", event_type)
-        stored = self._adapter.append(event_id, event_type, timestamp, payload)
-        self._broadcast(event_type, event_id, payload)
+    def publish_many(self, events: Sequence[Any]) -> list[StoredEvent]:
+        news = [_serialized(event) for event in events]
+        if not news:
+            return []
+        for event_type in dict.fromkeys(new.event_type for new in news):
+            self._require("Append", event_type)
+        stored = self._adapter.append_many(news)
+        for new in news:
+            self._broadcast(new.event_type, new.event_id, new.payload)
         return stored
 
     def _broadcast(self, event_type: str, event_id: str, payload: bytes) -> None:
@@ -386,6 +404,16 @@ class EventService(ServiceBase, IEventService):
             payload=payload,
         )
         self._broadcast(event_type, event_id, payload)
+        return stored
+
+    def append_stored_many(self, events: Sequence[NewEvent]) -> list[StoredEvent]:
+        for event_type in dict.fromkeys(event.event_type for event in events):
+            self._require("Append", event_type)
+        if not events:
+            return []
+        stored = self._adapter.append_many(list(events))
+        for event in events:
+            self._broadcast(event.event_type, event.event_id, event.payload)
         return stored
 
     def max_seq(self, event_type: str | None = None) -> int:

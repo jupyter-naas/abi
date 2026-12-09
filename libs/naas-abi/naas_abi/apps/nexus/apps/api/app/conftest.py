@@ -17,6 +17,16 @@ def secrets_key(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_action_log_between_tests():
+    """IAM's action log (core ``services/iam/action_log``), turned on by an engine
+    a test starts, stops with the test."""
+    from naas_abi_core.services.iam import action_log
+
+    yield
+    action_log.close(timeout=0)
+
+
+@pytest.fixture(autouse=True)
 def no_dns(monkeypatch):
     """Domain proofs read DNS (``organizations/domain_proof.py``): no test does. A
     test publishes records by setting ``domain_proof.txt_records`` itself."""

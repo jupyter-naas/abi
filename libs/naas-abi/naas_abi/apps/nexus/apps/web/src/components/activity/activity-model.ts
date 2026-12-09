@@ -111,8 +111,16 @@ export function typeLabel(uri: string): string {
   return last.split('#').pop() || uri;
 }
 
-/** The service a type belongs to (the API's rule): `bus` for `…/abi/bus/BusError`, else `platform`. */
+/** Types without a service segment that still belong to a service: IAM's action records (#1865). */
+const SERVICE_OF_TYPE: Record<string, string> = {
+  [`${ABI}ActionPerformed`]: 'iam',
+  [`${ABI}ActionDenied`]: 'iam',
+};
+
+/** The service a type belongs to (the API's rule): `bus` for `…/abi/bus/BusError`, `iam` for
+ *  IAM's action records, else `platform`. */
 export function typeService(uri: string): string {
+  if (SERVICE_OF_TYPE[uri]) return SERVICE_OF_TYPE[uri];
   if (!uri.startsWith(ABI)) return 'platform';
   const segments = uri.slice(ABI.length).split('/');
   return segments.length > 1 && segments[0] ? segments[0] : 'platform';
@@ -120,6 +128,38 @@ export function typeService(uri: string): string {
 
 export function isErrorType(uri: string): boolean {
   return typeLabel(uri).endsWith('Error');
+}
+
+/** IAM's record of a call it refused (#1865): not an error of a service, but shown as one. */
+export function isDenialType(uri: string): boolean {
+  return uri === `${ABI}ActionDenied`;
+}
+
+/** What IAM's action records say (#1865), as the inspector heads them. */
+export interface ActionFacts {
+  /** The qualified action, `nexus:PutFile`. */
+  action: string;
+  /** `performed`, `denied`, or `not_found` (refused and hidden). */
+  outcome: string | null;
+  /** IAM's reason: `allow`, `explicit_deny`, `implicit_deny`, `container_mismatch`… */
+  reason: string | null;
+  /** The policy whose statement decided, and that statement (its sid, else its index). */
+  policy: string | null;
+  statement: string | null;
+}
+
+/** The facts of an `ActionPerformed` or `ActionDenied`; null for any other event. */
+export function actionFacts(event: PlatformEvent): ActionFacts | null {
+  const action = text(event.action_name);
+  if (!action || !(isDenialType(event._class_uri) || event._class_uri === `${ABI}ActionPerformed`)) return null;
+  const index = text(event.statement_index);
+  return {
+    action,
+    outcome: text(event.outcome),
+    reason: text(event.decision_reason),
+    policy: text(event.policy_id),
+    statement: text(event.statement_sid) ?? (index === null ? null : `#${index}`),
+  };
 }
 
 function text(value: unknown): string | null {

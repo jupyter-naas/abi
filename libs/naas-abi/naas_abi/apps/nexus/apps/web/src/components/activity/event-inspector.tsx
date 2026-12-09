@@ -17,7 +17,17 @@ import { buildEventGraphModel, emptyFilters, type GraphFilters } from '@/app/set
 import type { TracesApi } from '@/app/settings/system/traces/traces-api';
 import { TraceView } from '@/app/settings/system/traces/trace-view';
 import { cn } from '@/lib/utils';
-import { eventActor, eventFields, eventTime, eventTraceId, isErrorType, typeLabel, typeService } from './activity-model';
+import {
+  actionFacts,
+  eventActor,
+  eventFields,
+  eventTime,
+  eventTraceId,
+  isDenialType,
+  isErrorType,
+  typeLabel,
+  typeService,
+} from './activity-model';
 import { EventGraphCanvas, useGraphParams } from './graph-canvas';
 
 export type InspectorTab = 'fields' | 'payload' | 'graph' | 'trace';
@@ -95,6 +105,7 @@ export function EventInspector({
   const actor = eventActor(event);
   const actorName = eventIdentity(event)?.actor?.name ?? null;
   const fields = eventFields(event);
+  const action = actionFacts(event);
 
   return (
     <aside
@@ -107,7 +118,7 @@ export function EventInspector({
             <Activity size={17} aria-hidden="true" />
           </span>
           <div className="data-inspector-heading">
-            <h3 className={cn('data-inspector-title', isErrorType(event._class_uri) && 'text-destructive')}>
+            <h3 className={cn('data-inspector-title', (isErrorType(event._class_uri) || isDenialType(event._class_uri)) && 'text-destructive')}>
               {typeLabel(event._class_uri)}
             </h3>
             <div className="data-inspector-id">
@@ -139,6 +150,28 @@ export function EventInspector({
                 {actorName ?? actor}
               </span>
             </span>
+          ) : null}
+          {action ? (
+            <>
+              <span className="data-fact">
+                <span className="data-fact-label">Action</span>
+                <span className="data-fact-value data-mono">{action.action}</span>
+              </span>
+              {action.outcome ? (
+                <span className="data-fact">
+                  <span className="data-fact-label">Outcome</span>
+                  <span className="data-fact-value" title={action.reason ?? undefined}>
+                    {action.reason ? `${action.outcome} (${action.reason})` : action.outcome}
+                  </span>
+                </span>
+              ) : null}
+              <span className="data-fact">
+                <span className="data-fact-label">Policy</span>
+                <span className="data-fact-value data-mono" title={action.policy ?? undefined}>
+                  {action.policy ? `${action.policy}${action.statement ? ` ${action.statement}` : ''}` : 'none matched'}
+                </span>
+              </span>
+            </>
           ) : null}
           {event._seq !== null && event._seq !== undefined ? (
             <span className="data-fact">
