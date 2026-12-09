@@ -611,3 +611,21 @@ def test_code_review_lists_a_branch_named_under_a_git_namespace(shared: Client) 
         shared.service.create_branch(repo_id=REPO, name="changes/new-api", from_ref="main")
     names = [b["name"] for b in shared.get("/branches", params=_params()).json()]
     assert "changes/new-api" in names
+
+
+# --- review round 9: a proposal's ends are branches -------------------------------
+
+
+def test_a_proposal_from_or_into_a_commit_id_is_refused(shared: Client) -> None:
+    full_id = "0123456789abcdef0123456789abcdef01234567"
+    for source, target in ((full_id, "main"), ("main", full_id)):
+        resp = shared.post(
+            "/proposals",
+            json=_body(title="t", body="", source_branch=source, target_branch=target),
+        )
+        assert resp.status_code == 404, resp.text
+
+
+def test_code_review_creates_no_branch_named_like_a_pull_ref(shared: Client) -> None:
+    resp = shared.post("/branches", json=_body(name="pull/1/head", from_ref="main"))
+    assert 400 <= resp.status_code < 500, resp.text

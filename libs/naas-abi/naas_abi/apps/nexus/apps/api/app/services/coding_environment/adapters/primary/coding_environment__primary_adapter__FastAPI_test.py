@@ -1408,3 +1408,48 @@ def test_a_ref_that_is_no_branch_is_not_read_on_the_shared_repository(
     assert client.get("/repo-file", params=_query(path="README.md", ref=ref)).status_code == 404
     assert client.get("/repo-commits", params=_query(ref=ref)).status_code == 404
     assert calls == []
+
+
+# --- review round 9: names passed on ------------------------------------------------
+
+
+def test_a_branch_of_the_shared_repository_is_read_at_its_commit(
+    client: Client, monkeypatch
+) -> None:
+    """The forge gets the branch's commit id, never a short name it could read
+    as another ref (``refs/<name>`` before ``refs/heads/<name>``)."""
+    with as_service_account("engine"):
+        branch = client.source_control.create_branch(
+            repo_id=MONOREPO, name="feature/read", from_ref="main"
+        )
+    refs: list[str | None] = []
+    adapter = client.source_control.adapter
+    real = adapter.get_file
+
+    def get_file(**kwargs):
+        refs.append(kwargs.get("ref"))
+        return real(**kwargs)
+
+    monkeypatch.setattr(adapter, "get_file", get_file)
+    resp = client.get("/repo-file", params=_query(path="README.md", ref="feature/read"))
+    assert resp.status_code == 200, resp.text
+    assert refs == [branch.commit_sha]
+
+
+@pytest.mark.parametrize("name", ["pull/1/head", "notes/x", "ORIG_HEAD", "heads/x"])
+def test_no_new_branch_takes_a_name_git_reads_elsewhere(client: Client, name: str) -> None:
+    resp = client.post(
+        "/branches", json={"workspace_id": WS, "name": name, "source_branch": "main"}
+    )
+    assert 400 <= resp.status_code < 500, resp.text
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert name not in names
+
+
+def test_a_branch_is_deleted_by_its_full_name(client: Client) -> None:
+    with as_service_account("engine"):
+        client.source_control.create_branch(repo_id=MONOREPO, name="feature/gone", from_ref="main")
+    resp = client.delete("/branches", params=_query(name="refs/heads/feature/gone"))
+    assert resp.status_code in (200, 204), resp.text
+    names = [b["name"] for b in client.get("/branches", params=_query()).json()]
+    assert "feature/gone" not in names
