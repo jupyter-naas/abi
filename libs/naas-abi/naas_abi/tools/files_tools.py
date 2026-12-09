@@ -121,6 +121,29 @@ def _split_drive(value: str, drive: str = "") -> tuple[str, str]:
     return ("my_drive" if "/my-drive/" in f"/{text}" else "workspace"), text
 
 
+def _make_room(
+    service: Any, drive: str, scoped: str, workspace_id: str, size: int
+) -> None:
+    """The routes' ``_make_room``: Workspace Files stay within
+    ``usage_limits.workspace_storage_bytes`` (``StorageQuotaExceededError`` past
+    it, #904 Bn12). A write of ``size`` bytes to ``scoped`` is charged what it
+    adds to the drive: all of it for a new file, the growth for one it writes
+    over. My Files are bounded elsewhere, as in the routes."""
+    from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+    from naas_abi.apps.nexus.apps.api.app.services.files import storage_quota
+    from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+        workspace_drive_root,
+    )
+
+    quota = usage_limits.limits().workspace_storage_bytes
+    if drive != "workspace" or quota <= 0:
+        return
+    adding = size - service.file_size(scoped)
+    storage_quota.ensure_room(
+        service, workspace_drive_root(workspace_id), max(0, adding), quota
+    )
+
+
 def _domain_error(exc: Exception) -> dict[str, str] | None:
     from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
         FilesDomainError,
@@ -259,7 +282,9 @@ def files_tools() -> list[BaseTool]:
             if denied:
                 return denied
             service = _service()
+            size = len((content or "").encode("utf-8"))
             try:
+                _make_room(service, target_drive, scoped, workspace_id, size)
                 try:
                     info = service.create_file(path=scoped, content=content)
                     action = "created"

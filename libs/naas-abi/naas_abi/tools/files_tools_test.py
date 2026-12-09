@@ -206,3 +206,53 @@ def test_a_write_from_a_turn_asks_first(world, storage, as_user) -> None:
     )
     assert done["status"] == "done", done
     assert ctx.run(read.invoke, {"path": "notes/a.txt"})["content"] == "hello"
+
+
+@pytest.fixture
+def quota(monkeypatch) -> Any:
+    """A workspace storage quota, as the routes read it, on a fresh count."""
+    from naas_abi.apps.nexus.apps.api.app.core import config
+    from naas_abi.apps.nexus.apps.api.app.services.files import storage_quota
+    from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
+
+    monkeypatch.setattr(storage_quota, "USAGE", storage_quota.DriveUsage())
+
+    def _set(value: int) -> None:
+        monkeypatch.setattr(
+            config.settings,
+            "usage_limits",
+            UsageLimitsConfig(workspace_storage_bytes=value),
+        )
+
+    return _set
+
+
+def test_a_write_past_the_workspace_storage_quota_is_refused(
+    world, tools, storage, as_user, quota
+) -> None:
+    """As ``POST /api/files`` and ``PUT /api/files/{path}`` (``_make_room``): the
+    workspace drive holds 16 bytes; its quota is 30 (#904 review, Bn12)."""
+    quota(30)
+    as_user("member")
+
+    refused = tools["write_text_file"].invoke({"path": "big.md", "content": "x" * 20})
+    assert "quota" in refused["error"]
+    assert not any("big.md" in str(o) for o in storage.list_objects(WS1))
+
+    assert (
+        tools["write_text_file"].invoke({"path": "a.md", "content": "x" * 10})["action"]
+        == "created"
+    )
+    # Writing over a file is charged what it adds to it: 5 bytes become 8.
+    over = tools["write_text_file"].invoke(
+        {"path": "readme.md", "content": "x" * 8, "overwrite": True}
+    )
+    assert over["action"] == "overwritten"
+    refused = tools["write_text_file"].invoke({"path": "b.md", "content": "xx"})
+    assert "quota" in refused["error"]
+
+    # A person's own files are not the workspace's.
+    mine = tools["write_text_file"].invoke(
+        {"path": "my_drive:long.md", "content": "x" * 100}
+    )
+    assert mine["action"] == "created"
