@@ -69,6 +69,10 @@ from naas_abi_core.services.iam.ontologies.modules.IAMChangeEventOntology import
     ServiceAccountChange,
     ViewAsSession,
 )
+from naas_abi_core.services.iam.ontologies.modules.IAMEventOntology import (
+    ManifestSubmitted,
+    TokenRevocation,
+)
 
 IAM_PREFIX = "iam."
 SYSADMIN_PREFIX = "sysadmin."
@@ -256,6 +260,36 @@ def audit_types() -> tuple[str, ...]:
         *types_of(SETTINGS_PREFIX),
         OTHER_CHANGE,
     )
+
+
+# IAM's own records Access › Audit shows beside the changes (#1868): a principal
+# signed out everywhere (IAMService.revoke_tokens) and a module's permission
+# manifest submitted (IAMService.submit_manifest). Core publishes them, not
+# through an audit log: no operation and no phase, so the change history
+# (EventAdminAuditLog.history) does not read them; Access › Audit's view of the
+# event log (audit_event_types) lists them.
+IAM_EVENT_TYPES: tuple[type, ...] = (TokenRevocation, ManifestSubmitted)
+
+
+def audit_event_types() -> tuple[str, ...]:
+    """What Access › Audit's view of the event log shows: the IAM changes and IAM's
+    own records, the System app's, the organizations', the settings', then the
+    other changes."""
+    changes = audit_types()
+    iam = types_of(IAM_PREFIX)
+    return (
+        *iam,
+        *(str(kind._class_uri) for kind in IAM_EVENT_TYPES),
+        *changes[len(iam) :],
+    )
+
+
+def audit_event_labels() -> dict[str, str]:
+    """The name Access › Audit gives each type of its view of the event log."""
+    return {
+        **{uri: uri.rstrip("/").rsplit("/", 1)[-1] for uri in audit_event_types()},
+        OTHER_CHANGE: OTHER_CHANGE_LABEL,
+    }
 
 
 def audit_labels() -> dict[str, str]:

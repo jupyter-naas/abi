@@ -257,14 +257,16 @@ def _event_service() -> Any | None:
 
 
 def audit_scope() -> EventScope:
-    """Access › Audit's part of the log (#1875): the administration changes, IAM's and the
-    System app's, and the other changes, as ``GET /iam/audit`` reads them (#1866)."""
+    """Access › Audit's part of the log (#1875): the administration changes (IAM's, the
+    System app's, the organizations', the settings') and the other changes, as
+    ``GET /iam/audit`` reads them (#1866), with IAM's own records of a sign-out
+    everywhere and of a manifest submitted (#1868)."""
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
-        audit_labels,
-        audit_types,
+        audit_event_labels,
+        audit_event_types,
     )
 
-    return EventScope("audit", audit_types(), audit_labels())
+    return EventScope("audit", audit_event_types(), audit_event_labels())
 
 
 @router.get("/events/types")

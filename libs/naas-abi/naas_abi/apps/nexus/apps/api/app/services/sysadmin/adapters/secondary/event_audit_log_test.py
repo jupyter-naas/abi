@@ -227,6 +227,31 @@ def test_the_system_operations_map_by_service_then_operation():
     assert set(types_of(SYSADMIN_PREFIX)).isdisjoint(types_of(IAM_PREFIX))
 
 
+def test_the_audits_view_of_the_log_adds_iams_own_records_to_the_changes():
+    """#1868: a sign-out everywhere and a manifest submitted are Access › Audit's, after
+    the IAM changes; the change history keeps to the changes."""
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+        audit_event_labels,
+        audit_event_types,
+    )
+
+    iam = types_of(IAM_PREFIX)
+    shown = audit_event_types()
+    assert shown[: len(iam) + 2] == (
+        *iam,
+        f"{ABI}iam/TokenRevocation",
+        f"{ABI}iam/ManifestSubmitted",
+    )
+    assert [t for t in shown if t not in audit_types()] == [
+        f"{ABI}iam/TokenRevocation",
+        f"{ABI}iam/ManifestSubmitted",
+    ]
+    assert set(audit_types()) < set(shown)
+    labels = audit_event_labels()
+    assert labels[f"{ABI}iam/TokenRevocation"] == "TokenRevocation"
+    assert labels[OTHER_CHANGE] == "Other change"
+
+
 def test_the_organization_and_settings_operations_map_to_their_change_types():
     """#1868: an organization's domains and the settings' configuration."""
 
