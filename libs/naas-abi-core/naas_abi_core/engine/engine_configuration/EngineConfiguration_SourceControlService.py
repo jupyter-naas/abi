@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, TypeVar
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
     GenericLoader,
@@ -100,17 +100,64 @@ class SourceControlAdapterGitHubConfiguration(BaseModel):
         return value
 
 
+class SourceControlAdapterGitLabConfiguration(BaseModel):
+    """GitLab (gitlab.com or self-managed) over its REST API (v4), as one bot.
+
+    source_control_adapter:
+      adapter: "gitlab"
+      config:
+        api_url: "https://gitlab.com/api/v4"   # self-managed: https://<host>/api/v4
+        token: "{{ secret.GITLAB_TOKEN }}"     # scope api: a bot user's personal
+                                               # token, or a group access token
+        group: ""        # set: ensure_repo and create_repo make projects there only;
+                         # scope of list_repos
+        repo_tokens: false   # true only where project access tokens exist
+                             # (Premium, Ultimate, self-managed)
+        timeout: 30
+    """
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    api_url: str = "https://gitlab.com/api/v4"
+    token: str = Field(min_length=1, repr=False)
+    group: str = ""
+    repo_tokens: bool = False
+    timeout: int = Field(default=30, gt=0)
+
+    @field_validator("api_url")
+    @classmethod
+    def _api_url(cls, value: str) -> str:
+        from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
+            api_url_problem,
+        )
+
+        problem = api_url_problem(value)
+        if problem:
+            raise ValueError(problem)
+        return value.strip()
+
+    @field_validator("token")
+    @classmethod
+    def _token(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
+
 class SourceControlConfigurationError(Exception):
     """A source_control adapter configuration that cannot load. Not a
     ValueError on purpose: pydantic would wrap one, and its error text would
     then show the configuration given, a token included."""
 
 
-def _github_configuration(
-    config: dict | None,
-) -> SourceControlAdapterGitHubConfiguration:
+_Model = TypeVar("_Model", bound=BaseModel)
+
+
+def _adapter_configuration(
+    adapter: str, model: type[_Model], config: dict | None
+) -> _Model:
     try:
-        return SourceControlAdapterGitHubConfiguration.model_validate(config or {})
+        return model.model_validate(config or {})
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(str(p) for p in error['loc']) or 'config'}: {error['msg']}"
@@ -118,8 +165,24 @@ def _github_configuration(
         )
         raise SourceControlConfigurationError(
             "Invalid configuration for services.source_control."
-            f"source_control_adapter 'github' adapter: {problems}"
+            f"source_control_adapter '{adapter}' adapter: {problems}"
         ) from None
+
+
+def _github_configuration(
+    config: dict | None,
+) -> SourceControlAdapterGitHubConfiguration:
+    return _adapter_configuration(
+        "github", SourceControlAdapterGitHubConfiguration, config
+    )
+
+
+def _gitlab_configuration(
+    config: dict | None,
+) -> SourceControlAdapterGitLabConfiguration:
+    return _adapter_configuration(
+        "gitlab", SourceControlAdapterGitLabConfiguration, config
+    )
 
 
 class SourceControlAdapterInMemoryConfiguration(BaseModel):
@@ -154,7 +217,7 @@ class SourceControlAdapterNATSConfiguration(BaseModel):
 
 class SourceControlAdapterConfiguration(GenericLoader):
     adapter: Literal[
-        "forgejo", "github", "in_memory", "local_git", "nats_rpc", "custom"
+        "forgejo", "github", "gitlab", "in_memory", "local_git", "nats_rpc", "custom"
     ]
     # Never in a repr: it holds the adapter's token.
     config: dict | None = Field(default=None, repr=False)
@@ -175,6 +238,8 @@ class SourceControlAdapterConfiguration(GenericLoader):
             )
         elif self.adapter == "github":
             _github_configuration(self.config)
+        elif self.adapter == "gitlab":
+            _gitlab_configuration(self.config)
         elif self.adapter == "in_memory":
             pydantic_model_validator(
                 SourceControlAdapterInMemoryConfiguration,
@@ -213,6 +278,12 @@ class SourceControlAdapterConfiguration(GenericLoader):
             )
 
             return GitHubAdapter(**_github_configuration(self.config).model_dump())
+        elif self.adapter == "gitlab":
+            from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
+                GitLabAdapter,
+            )
+
+            return GitLabAdapter(**_gitlab_configuration(self.config).model_dump())
         elif self.adapter == "in_memory":
             from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
                 InMemoryAdapter,
@@ -249,7 +320,7 @@ class SourceControlAdapterConfiguration(GenericLoader):
             return f"repositories under {root}"
         if self.adapter == "custom":
             return self.custom_local_storage()
-        return None  # forgejo, github; nats_rpc is another engine's
+        return None  # forgejo, github, gitlab; nats_rpc is another engine's
 
 
 class SourceControlServiceConfiguration(BaseModel):
