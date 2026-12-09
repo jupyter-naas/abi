@@ -1,0 +1,534 @@
+"""A person's own logins: add, list, read, rename, replace the token, remove,
+the order, usage readings; and ``open_login`` for the service's own use.
+
+``AgentSessionService.logins``. Every operation is checked with IAM
+(``iam_catalog.py``, type ``login``) and refuses anyone but the login's owner.
+See ``AGENTS.md``, "Logins".
+
+**Never the token.** The token is a ``LoginToken`` (its ``repr`` shows
+``***``) from the call on, and only its sealed form is stored. No answer,
+activity entry, log line or error text has it. ``add_login``,
+``replace_token`` and ``open_login`` are in process only: no NATS subject
+carries a token.
+"""
+
+from __future__ import annotations
+
+import secrets
+import threading
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+
+from naas_abi_core import logger
+from naas_abi_core.engine.call_context import (
+    ANONYMOUS_PRINCIPAL,
+    call_subject,
+    current_call_context,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    Clock,
+    StoreConflict,
+    SystemClock,
+)
+from naas_abi_core.services.agent_session.iam_catalog import CATALOG, LOGIN
+from naas_abi_core.services.agent_session.LoginPorts import (
+    ACKNOWLEDGEMENT_VERSION,
+    KINDS,
+    MAX_LOGIN_NAME,
+    MAX_LOGINS,
+    MAX_TOKEN,
+    ORGANISATION,
+    USAGE_REFRESH_SECONDS,
+    AcknowledgementRequiredError,
+    InvalidLoginError,
+    Login,
+    LoginConflictError,
+    LoginLimitError,
+    LoginList,
+    LoginNameTakenError,
+    LoginNotFoundError,
+    LoginNotUsableError,
+    LoginOrder,
+    Logins,
+    LoginSealer,
+    LoginsNotOfferedError,
+    LoginState,
+    LoginStore,
+    LoginToken,
+    LoginUnreadable,
+    LoginUsageReader,
+    StoredLoginNotFound,
+    TokenCheckFailedError,
+    TokenRejectedError,
+    UsageResult,
+    UsageStatus,
+)
+from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+# How many times a write is tried again when another write of the same login
+# or order came first.
+WRITE_ATTEMPTS = 5
+
+# The activity log's event types (metadata only: never a token).
+LOGIN_ADDED = "agent_session.login.added"
+LOGIN_TOKEN_REPLACED = "agent_session.login.token_replaced"
+LOGIN_REMOVED = "agent_session.login.removed"
+
+
+def checked_token(token: str | LoginToken) -> LoginToken:
+    """``token`` as a ``LoginToken``, or ``InvalidLoginError``: not empty, no
+    space, line break or control character, at most 4,096 characters. The
+    error never repeats the token."""
+    value = token.reveal() if isinstance(token, LoginToken) else token
+    if not isinstance(value, str) or not value:
+        raise InvalidLoginError("A token is required")
+    if len(value) > MAX_TOKEN:
+        raise InvalidLoginError(f"A token has at most {MAX_TOKEN} characters")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise InvalidLoginError("A token has no space, line break or control character")
+    return token if isinstance(token, LoginToken) else LoginToken(value)
+
+
+def checked_name(name: str) -> str:
+    value = (name or "").strip() if isinstance(name, str) else ""
+    if not value:
+        raise InvalidLoginError("A login has a name")
+    if len(value) > MAX_LOGIN_NAME or any(
+        ord(ch) < 32 or ord(ch) == 127 for ch in value
+    ):
+        raise InvalidLoginError(
+            f"A login's name has at most {MAX_LOGIN_NAME} printable characters"
+        )
+    return value
+
+
+def checked_kind(kind: str) -> str:
+    if kind not in KINDS:
+        raise InvalidLoginError(
+            f"Unknown login kind; one of: {', '.join(sorted(KINDS))}"
+        )
+    return kind
+
+
+class LoginService(Logins):
+    """The logins of ``agent_session``, on the serving engine."""
+
+    def __init__(
+        self,
+        *,
+        store: LoginStore,
+        sealer: LoginSealer,
+        usage: LoginUsageReader,
+        guard: ServiceGuard,
+        offered: Callable[[str | None], bool],
+        record: Callable[[str, dict[str, Any]], None] = lambda kind, data: None,
+        clock: Clock | None = None,
+        new_id: Callable[[], str] | None = None,
+    ) -> None:
+        """``offered(container)``: whether the feature ``agent_session_logins``
+        is offered (None: the platform's offer). ``record(event_type,
+        attributes)``: one entry of the caller's activity log."""
+        self.store, self.sealer, self.usage = store, sealer, usage
+        self._guard = guard
+        self._offered = offered
+        self._record = record
+        self.clock = clock or SystemClock()
+        self._new_id = new_id or (lambda: secrets.token_hex(16))
+        # One owner's adds, renames, removals and orders, one at a time.
+        self._owner_locks: dict[str, threading.Lock] = {}
+        # login id -> the time of its last vendor call (this process).
+        self._usage_calls: dict[str, datetime] = {}
+        self._lock = threading.Lock()
+
+    # -- who ----------------------------------------------------------------------
+
+    @staticmethod
+    def _principal() -> str:
+        return call_subject() or ANONYMOUS_PRINCIPAL.id
+
+    def _owner_lock(self, owner: str) -> threading.Lock:
+        with self._lock:
+            return self._owner_locks.setdefault(owner, threading.Lock())
+
+    def _check(self, action: str, login_id: str) -> Login:
+        """The caller's own login, or ``LoginNotFoundError``: a login of
+        another user is not found, whoever asks (a platform admin too)."""
+        try:
+            login = self.store.get_login(login_id)
+        except StoredLoginNotFound:
+            raise LoginNotFoundError(login_id) from None
+        self._guard.require(
+            action,
+            LOGIN,
+            [login.owner, login.id],
+            not_found=lambda: LoginNotFoundError(login_id),
+        )
+        if login.owner != self._principal():
+            raise LoginNotFoundError(login_id)
+        return login
+
+    def _require_own(self, action: str, owner: str) -> None:
+        """``action`` on the caller's own logins as a whole (an add, the order)."""
+        self._guard.require(
+            action,
+            LOGIN,
+            [owner, "-"],
+            not_found=lambda: LoginNotFoundError("-"),
+        )
+
+    # -- what leaves the service -----------------------------------------------------
+
+    def _view(self, login: Login, key_id: str | None) -> Login:
+        """Metadata only; ``unreadable`` when it was sealed under another key."""
+        if login.state in (LoginState.OK, LoginState.OUT) and login.key_id != key_id:
+            login = login.but(state=LoginState.UNREADABLE)
+        return login.metadata()
+
+    def _key_id(self) -> str | None:
+        return self.sealer.key_id()
+
+    @staticmethod
+    def _entries(order: LoginOrder | None, ids: set[str]) -> tuple[str, ...]:
+        """The order as it can be used: entries of logins that exist."""
+        if order is None:
+            return ()
+        return tuple(e for e in order.entries if e == ORGANISATION or e in ids)
+
+    # -- reads ------------------------------------------------------------------------
+
+    def list_logins(self, *, kind: str | None = None) -> LoginList:
+        owner = self._principal()
+        if kind is not None:
+            checked_kind(kind)
+        self._require_own("ListLogins", owner)
+        logins = self.store.logins_of(owner, kind=kind)
+        logins = self._guard.filter(
+            "ListLogins", LOGIN, logins, lambda x: [x.owner, x.id]
+        )
+        key_id = self._key_id() if logins else None
+        orders: dict[str, tuple[str, ...]] = {}
+        for each in [kind] if kind is not None else sorted(KINDS):
+            ids = {x.id for x in logins if x.kind == each}
+            orders[each] = self._entries(self.store.get_order(owner, each), ids)
+        return LoginList(logins=[self._view(x, key_id) for x in logins], orders=orders)
+
+    def get_login(self, login_id: str) -> Login:
+        login = self._check("GetLogin", login_id)
+        return self._view(login, self._key_id())
+
+    # -- add and replace (in process only) -------------------------------------------
+
+    def _read_usage(self, kind: str, token: LoginToken) -> UsageResult:
+        """The check of a token: one usage reading. A rejected token or no
+        answer stores nothing."""
+        result = self.usage.read(kind, token)
+        if result.status == UsageStatus.REJECTED:
+            raise TokenRejectedError()
+        if result.status == UsageStatus.UNAVAILABLE:
+            raise TokenCheckFailedError()
+        return result
+
+    def _check_name(
+        self, owner: str, kind: str, name: str, *, but: str | None = None
+    ) -> list[Login]:
+        logins = self.store.logins_of(owner, kind=kind)
+        key = name.casefold()
+        if any(x.name.casefold() == key and x.id != but for x in logins):
+            raise LoginNameTakenError(f"You have a login named {name!r} already")
+        return logins
+
+    def add_login(
+        self,
+        kind: str,
+        name: str,
+        token: str | LoginToken,
+        *,
+        acknowledged: int | None,
+    ) -> Login:
+        """Check the token with one usage reading, then seal and store it.
+        ``acknowledged``: the version of the text the user confirmed; it must
+        be the current one (``ACKNOWLEDGEMENT_VERSION``). The first login of
+        a kind makes the order: that login only (``organisation`` is not in it
+        until the user puts it there); a later one goes at its end."""
+        token = checked_token(token)
+        owner = self._principal()
+        if current_call_context().user is None:
+            raise PermissionDeniedError(
+                CATALOG.qualified("CreateLogin"),
+                f"agent_session:login/{owner}/-",
+                message="Only a person adds their own login",
+            )
+        self._require_own("CreateLogin", owner)
+        if not self._is_offered(None):
+            raise LoginsNotOfferedError()
+        kind = checked_kind(kind)
+        name = checked_name(name)
+        if acknowledged != ACKNOWLEDGEMENT_VERSION:
+            raise AcknowledgementRequiredError(
+                "Confirm the text about your subscription to add a token"
+            )
+        if len(self._check_name(owner, kind, name)) >= MAX_LOGINS:
+            raise LoginLimitError(f"At most {MAX_LOGINS} logins of one kind")
+        result = self._read_usage(kind, token)
+        now = self.clock.now()
+        login_id = self._new_id()
+        sealed, key_id = self.sealer.seal(
+            token, login_id=login_id, owner=owner, kind=kind
+        )
+        with self._owner_lock(owner):
+            if len(self._check_name(owner, kind, name)) >= MAX_LOGINS:
+                raise LoginLimitError(f"At most {MAX_LOGINS} logins of one kind")
+            login = self.store.create_login(
+                Login(
+                    id=login_id,
+                    owner=owner,
+                    kind=kind,
+                    name=name,
+                    created_at=now,
+                    updated_at=now,
+                    token_set_at=now,
+                    acknowledged_at=now,
+                    acknowledgement_version=ACKNOWLEDGEMENT_VERSION,
+                    key_id=key_id,
+                    sealed=sealed,
+                    reading=result.reading,
+                    usage_available=result.status == UsageStatus.OK,
+                    usage_checked_at=now,
+                )
+            )
+            self._change_order(owner, kind, lambda entries: (*entries, login_id))
+        self._activity(LOGIN_ADDED, login)
+        return self._view(login, key_id)
+
+    def replace_token(self, login_id: str, token: str | LoginToken) -> Login:
+        """A new token for the login, checked as at an add. A rejected token
+        or no answer changes nothing."""
+        token = checked_token(token)
+        login = self._check("UpdateLogin", login_id)
+        result = self._read_usage(login.kind, token)
+        sealed, key_id = self.sealer.seal(
+            token, login_id=login.id, owner=login.owner, kind=login.kind
+        )
+        now = self.clock.now()
+
+        def change(current: Login) -> Login:
+            return current.but(
+                sealed=sealed,
+                key_id=key_id,
+                state=LoginState.OK,
+                out_until=None,
+                reading=result.reading,
+                usage_available=result.status == UsageStatus.OK,
+                usage_checked_at=now,
+                token_set_at=now,
+                updated_at=now,
+            )
+
+        login = self._write(login, change)
+        self._activity(LOGIN_TOKEN_REPLACED, login)
+        return self._view(login, key_id)
+
+    # -- other writes ------------------------------------------------------------------
+
+    def rename_login(self, login_id: str, name: str) -> Login:
+        login = self._check("UpdateLogin", login_id)
+        name = checked_name(name)
+        with self._owner_lock(login.owner):
+            self._check_name(login.owner, login.kind, name, but=login.id)
+            now = self.clock.now()
+            login = self._write(login, lambda x: x.but(name=name, updated_at=now))
+        return self._view(login, self._key_id())
+
+    def remove_login(self, login_id: str) -> None:
+        """Delete the login and its sealed token, and take it out of the order."""
+        login = self._check("DeleteLogin", login_id)
+        with self._owner_lock(login.owner):
+            for _ in range(WRITE_ATTEMPTS):
+                try:
+                    self.store.delete_login(login)
+                    break
+                except StoreConflict:
+                    try:
+                        login = self.store.get_login(login_id)
+                    except StoredLoginNotFound:
+                        break
+            else:
+                raise LoginConflictError(
+                    f"Login {login_id} changed while it was removed: remove it again"
+                )
+            self._change_order(
+                login.owner,
+                login.kind,
+                lambda entries: tuple(e for e in entries if e != login_id),
+            )
+        with self._lock:
+            self._usage_calls.pop(login_id, None)
+        self._activity(LOGIN_REMOVED, login)
+
+    def set_order(self, kind: str, entries: list[str]) -> LoginOrder:
+        owner = self._principal()
+        kind = checked_kind(kind)
+        self._require_own("UpdateLogin", owner)
+        wanted = tuple(entries)
+        if len(set(wanted)) != len(wanted):
+            raise InvalidLoginError("The order names each entry once")
+        with self._owner_lock(owner):
+            ids = {x.id for x in self.store.logins_of(owner, kind=kind)}
+            named = {e for e in wanted if e != ORGANISATION}
+            if named != ids:
+                raise InvalidLoginError(
+                    "The order names each of your logins of this kind once, "
+                    f"and {ORGANISATION!r} at most once"
+                )
+            order = self._change_order(owner, kind, lambda _entries: wanted)
+        return order
+
+    def _change_order(
+        self,
+        owner: str,
+        kind: str,
+        change: Callable[[tuple[str, ...]], tuple[str, ...]],
+    ) -> LoginOrder:
+        for _ in range(WRITE_ATTEMPTS):
+            current = self.store.get_order(owner, kind) or LoginOrder(owner, kind)
+            try:
+                return self.store.put_order(
+                    current.but(entries=change(current.entries))
+                )
+            except StoreConflict:
+                continue
+        raise LoginConflictError("The order changed while it was written: try again")
+
+    def _write(self, login: Login, change: Callable[[Login], Login]) -> Login:
+        """``change`` applied to the stored login, again on a lost race."""
+        for _ in range(WRITE_ATTEMPTS):
+            try:
+                return self.store.put_login(change(login))
+            except StoreConflict:
+                try:
+                    login = self.store.get_login(login.id)
+                except StoredLoginNotFound:
+                    raise LoginNotFoundError(login.id) from None
+        raise LoginConflictError(
+            f"Login {login.id} changed while it was written: try again"
+        )
+
+    # -- usage --------------------------------------------------------------------------
+
+    def refresh_usage(self, login_id: str) -> Login:
+        """Read the login's usage again: at most one vendor call a minute for
+        each login (else the stored reading, with its age). HTTP 401 or 403
+        makes it ``rejected``; no answer keeps the last reading."""
+        login = self._check("GetLogin", login_id)
+        key_id = self._key_id()
+        now = self.clock.now()
+        if login.state == LoginState.UNREADABLE or login.key_id != key_id:
+            return self._view(login, key_id)
+        if (
+            login.usage_checked_at is not None
+            and (now - login.usage_checked_at).total_seconds() < USAGE_REFRESH_SECONDS
+        ):
+            return self._view(login, key_id)
+        with self._lock:
+            last = self._usage_calls.get(login.id)
+            if (
+                last is not None
+                and (now - last).total_seconds() < USAGE_REFRESH_SECONDS
+            ):
+                return self._view(login, key_id)
+            self._usage_calls[login.id] = now
+        try:
+            token = self._open(login)
+        except LoginNotUsableError:
+            try:
+                return self._view(self.store.get_login(login.id), key_id)
+            except StoredLoginNotFound:
+                raise LoginNotFoundError(login.id) from None
+        result = self.usage.read(login.kind, token)
+
+        def change(current: Login) -> Login:
+            changed = current.but(usage_checked_at=now)
+            if result.status == UsageStatus.OK:
+                changed = changed.but(reading=result.reading, usage_available=True)
+            elif result.status == UsageStatus.NO_SCOPE:
+                changed = changed.but(reading=None, usage_available=False)
+            elif result.status == UsageStatus.REJECTED:
+                return changed.but(state=LoginState.REJECTED)
+            if changed.state == LoginState.REJECTED and result.status in (
+                UsageStatus.OK,
+                UsageStatus.NO_SCOPE,
+            ):
+                changed = changed.but(state=LoginState.OK)
+            return changed
+
+        try:
+            login = self.store.put_login(change(login))
+        except StoreConflict:
+            # Another write came first (a rename, a new token): keep it.
+            try:
+                login = self.store.get_login(login.id)
+            except StoredLoginNotFound:
+                raise LoginNotFoundError(login.id) from None
+        return self._view(login, key_id)
+
+    # -- the token, for the service's own use (in process only) -------------------------
+
+    def _open(self, login: Login) -> LoginToken:
+        if login.sealed is None:
+            raise LoginNotUsableError(f"Login {login.id} holds no token")
+        try:
+            return self.sealer.open(
+                login.sealed,
+                key_id=login.key_id,
+                login_id=login.id,
+                owner=login.owner,
+                kind=login.kind,
+            )
+        except LoginUnreadable:
+            try:
+                self.store.put_login(login.but(state=LoginState.UNREADABLE))
+            except (StoreConflict, StoredLoginNotFound):
+                pass  # another write came first: the next read sees it again
+            raise LoginNotUsableError(
+                f"Login {login.id} is unreadable: paste its token again"
+            ) from None
+
+    def open_login(self, login_id: str, *, session_owner: str) -> LoginToken:
+        """The login's token, for a session of ``session_owner`` to use. In
+        process only: on no port that a remote caller reaches. Only when
+        ``session_owner`` is the login's owner (else ``LoginNotFoundError``)
+        and the login is ``ok`` (else ``LoginNotUsableError``)."""
+        try:
+            login = self.store.get_login(login_id)
+        except StoredLoginNotFound:
+            raise LoginNotFoundError(login_id) from None
+        if not session_owner or login.owner != session_owner:
+            raise LoginNotFoundError(login_id)
+        if login.state != LoginState.OK:
+            raise LoginNotUsableError(f"Login {login_id} is {login.state.value}")
+        return self._open(login)
+
+    # -- helpers ------------------------------------------------------------------------
+
+    def _is_offered(self, container: str | None) -> bool:
+        try:
+            return bool(self._offered(container))
+        except Exception as exc:  # noqa: BLE001 - not offered when unreadable
+            logger.warning(
+                f"agent_session: the logins' offer could not be read ({type(exc).__name__})"
+            )
+            return False
+
+    def _activity(self, event_type: str, login: Login) -> None:
+        """One entry of the caller's activity log: metadata only."""
+        try:
+            self._record(
+                event_type,
+                {"login_id": login.id, "kind": login.kind, "name": login.name},
+            )
+        except Exception as exc:  # noqa: BLE001 - the log never breaks the call
+            logger.warning(
+                f"agent_session: a login's activity entry failed ({type(exc).__name__})"
+            )

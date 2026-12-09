@@ -24,6 +24,12 @@ OPERATIONS = {
         "create_profile",
         "update_profile",
         "delete_profile",
+        "list_logins",
+        "get_login",
+        "rename_login",
+        "remove_login",
+        "set_login_order",
+        "refresh_login_usage",
     ],
     "cache": [
         "get",

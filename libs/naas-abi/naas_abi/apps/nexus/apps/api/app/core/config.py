@@ -271,6 +271,7 @@ FeatureKey = Literal[
     "orchestrations",
     "notifications",
     "agent_session",
+    "agent_session_logins",
     "vectors",
     "work",
 ]

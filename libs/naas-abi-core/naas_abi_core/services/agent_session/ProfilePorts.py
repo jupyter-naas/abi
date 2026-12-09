@@ -566,6 +566,14 @@ class OfferCheck(ABC):
         features keeps no one from it."""
         return True
 
+    def logins_offered(self, container: str | None) -> bool:
+        """Whether people may use their own logins (the feature
+        ``agent_session_logins``): with ``container`` None, whether the
+        platform offers it (adding a login checks it); else whether the
+        workspace of ``container`` offers it too. A host that does not know
+        the feature offers it nowhere."""
+        return False
+
 
 class CredentialDelivery(ABC):
     """The credentials of a session's agent process.

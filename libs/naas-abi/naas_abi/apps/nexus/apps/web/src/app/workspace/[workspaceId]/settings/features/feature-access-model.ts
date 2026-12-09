@@ -184,6 +184,8 @@ export function otherPolicies(row: FeatureRow): { policy: OtherPolicy; text: str
 
 /** What each Nexus feature is, as its row says it. */
 export const FEATURE_DESCRIPTIONS: Record<string, string> = {
+  agent_session_logins:
+    'Each person’s own Claude subscription token for the agent sessions they start (Account › Logins).',
   agents: 'The agents people chat with and build here.',
   apps: 'The apps opened in the workspace (embedded pages and tools).',
   chat: 'Conversations with the agents.',

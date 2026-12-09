@@ -20,6 +20,14 @@ named in the container of the call, ``<container>/agent_session:profile/<id>``.
 checks it too. A Workspace Admin creates, updates and deletes the workspace's
 own profiles.
 
+A login is personal too: ``login/<owner principal id>/<login id>``, one
+person's own credential for one agent kind (a Claude subscription token), at
+the platform. Every user reaches their own logins through ``builtin.self``
+(``LOGIN_SELF_ACTIONS``); the service also refuses anyone but the owner, so a
+platform admin sees no one else's login. No action gives the token:
+``CreateLogin`` and the token's replacement (``UpdateLogin``) are in process
+only (no subject carries a token).
+
 ``AskUser`` (write, in process only) is a question of a session's agent to its
 owner, through ABI's MCP tool ``ask``: the MCP route calls it with the
 session's key.
@@ -34,8 +42,17 @@ SUBJECT_PREFIX = "abi.svc.agent_session.v1"
 
 MACHINE = "machine"
 PROFILE = "profile"
+LOGIN = "login"
 # What every user may do on their own machines (``roles.PLATFORM_TYPES``).
 MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMachine")
+# What every user may do on their own logins (``roles.PLATFORM_TYPES``).
+LOGIN_SELF_ACTIONS = (
+    "ListLogins",
+    "GetLogin",
+    "CreateLogin",
+    "UpdateLogin",
+    "DeleteLogin",
+)
 
 # The subjects of a ``follow`` (``stream``) transfer: stored events, then live ones.
 FOLLOW = tuple(
@@ -66,7 +83,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=4,
+    version=5,
     resource_types=(
         ResourceType(
             "session",
@@ -93,6 +110,16 @@ CATALOG = ActionCatalog(
                 "profile/<id>: how a session starts one agent (a program, a model, "
                 "its tools, a prompt, where it runs), named in the container of "
                 "the call: built in, or a workspace's own."
+            ),
+        ),
+        ResourceType(
+            LOGIN,
+            id="path",
+            placement="platform",
+            personal=True,
+            description=(
+                "login/<owner principal id>/<login id>: one person's own "
+                "credential for one agent kind, stored sealed."
             ),
         ),
         ResourceType("service", id="singleton", placement="platform"),
@@ -201,6 +228,43 @@ CATALOG = ActionCatalog(
             (PROFILE,),
             "delete_profile",
             description="Delete a workspace profile.",
+        ),
+        _action(
+            "ListLogins",
+            "list",
+            (LOGIN,),
+            "list_logins",
+            description="List one's own logins and their order (never a token).",
+        ),
+        _action(
+            "GetLogin",
+            "read",
+            (LOGIN,),
+            "get_login",
+            "refresh_login_usage",
+            description="Read one of one's logins and its usage (never its token).",
+        ),
+        _action(
+            "CreateLogin",
+            "write",
+            (LOGIN,),
+            creates=True,
+            description="Add one's own login (in process only: no subject carries a token).",
+        ),
+        _action(
+            "UpdateLogin",
+            "write",
+            (LOGIN,),
+            "rename_login",
+            "set_login_order",
+            description="Rename a login, replace its token (in process only), set the order.",
+        ),
+        _action(
+            "DeleteLogin",
+            "write",
+            (LOGIN,),
+            "remove_login",
+            description="Remove one of one's logins and its sealed token.",
         ),
         _action(
             "ListAllMachines",

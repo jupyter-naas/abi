@@ -34,6 +34,11 @@ container (``workspace_of``), never a request field: a call outside a
 workspace, or a ``workspace_id`` that names another one, is
 ``INVALID_REQUEST``. A spec's fields are checked as a Nexus request's are
 (``spec_from_input``).
+
+**Logins.** ``list_logins``, ``get_login``, ``rename_login``, ``remove_login``,
+``set_login_order`` and ``refresh_login_usage`` call the service's ``logins``:
+the caller's own logins, metadata only. No subject adds a login or replaces
+its token: no message carries a token.
 """
 
 from __future__ import annotations
@@ -72,7 +77,9 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
     event_to_pb,
+    login_to_pb,
     machine_to_pb,
+    order_to_pb,
     pb_to_answer,
     pb_to_content,
     pb_to_spec_input,
@@ -356,6 +363,32 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.DeleteProfileResponse,
                 self._delete_profile,
             ),
+            "list_logins": (
+                pb.ListLoginsRequest,
+                pb.ListLoginsResponse,
+                self._list_logins,
+            ),
+            "get_login": (pb.GetLoginRequest, pb.GetLoginResponse, self._get_login),
+            "rename_login": (
+                pb.RenameLoginRequest,
+                pb.RenameLoginResponse,
+                self._rename_login,
+            ),
+            "remove_login": (
+                pb.RemoveLoginRequest,
+                pb.RemoveLoginResponse,
+                self._remove_login,
+            ),
+            "set_login_order": (
+                pb.SetLoginOrderRequest,
+                pb.SetLoginOrderResponse,
+                self._set_login_order,
+            ),
+            "refresh_login_usage": (
+                pb.RefreshLoginUsageRequest,
+                pb.RefreshLoginUsageResponse,
+                self._refresh_login_usage,
+            ),
         }
         self._heartbeats: Any = None
         self._nc: Any = None
@@ -586,6 +619,42 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             ),
             self._draining,
         )
+
+    # -- own logins (metadata only: no message carries a token) ---------------------
+
+    def _list_logins(self, req: pb.ListLoginsRequest) -> pb.ListLoginsResponse:
+        found = self._sessions.logins.list_logins(
+            kind=req.kind if req.HasField("kind") else None
+        )
+        return pb.ListLoginsResponse(
+            logins=[login_to_pb(x) for x in found.logins],
+            orders=[order_to_pb(k, e) for k, e in found.orders.items()],
+        )
+
+    def _get_login(self, req: pb.GetLoginRequest) -> pb.GetLoginResponse:
+        return pb.GetLoginResponse(
+            login=login_to_pb(self._sessions.logins.get_login(req.login_id))
+        )
+
+    def _rename_login(self, req: pb.RenameLoginRequest) -> pb.RenameLoginResponse:
+        login = self._sessions.logins.rename_login(req.login_id, req.name)
+        return pb.RenameLoginResponse(login=login_to_pb(login))
+
+    def _remove_login(self, req: pb.RemoveLoginRequest) -> pb.RemoveLoginResponse:
+        self._sessions.logins.remove_login(req.login_id)
+        return pb.RemoveLoginResponse()
+
+    def _set_login_order(
+        self, req: pb.SetLoginOrderRequest
+    ) -> pb.SetLoginOrderResponse:
+        order = self._sessions.logins.set_order(req.kind, list(req.entries))
+        return pb.SetLoginOrderResponse(order=order_to_pb(order.kind, order.entries))
+
+    def _refresh_login_usage(
+        self, req: pb.RefreshLoginUsageRequest
+    ) -> pb.RefreshLoginUsageResponse:
+        login = self._sessions.logins.refresh_usage(req.login_id)
+        return pb.RefreshLoginUsageResponse(login=login_to_pb(login))
 
     # -- machines ------------------------------------------------------------------
 

@@ -19,6 +19,9 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
     websocket,
 )
 from naas_abi.apps.nexus.apps.api.app.services.accounts.handlers import router as accounts_router
+from naas_abi.apps.nexus.apps.api.app.services.agent_logins.handlers import (
+    router as agent_logins_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
     mcp_router as agent_sessions_mcp_router,
 )
@@ -168,6 +171,8 @@ api_router.include_router(
 api_router.include_router(agent_profiles_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(machines_router, prefix="/machines", tags=["machines"])
+# A person's own logins (Account › Logins): behind the feature agent_session_logins.
+api_router.include_router(agent_logins_router, prefix="/agent-logins", tags=["agent-logins"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])

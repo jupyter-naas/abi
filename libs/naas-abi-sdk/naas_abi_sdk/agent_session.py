@@ -134,3 +134,45 @@ class AgentSessionClient:
         return await self._transport.call(
             "abi.svc.agent_session.v1.delete_profile", request, pb.DeleteProfileResponse
         )
+
+    async def list_logins(self, request: pb.ListLoginsRequest) -> pb.ListLoginsResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_logins", request, pb.ListLoginsResponse
+        )
+
+    async def get_login(self, request: pb.GetLoginRequest) -> pb.GetLoginResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.get_login", request, pb.GetLoginResponse
+        )
+
+    async def rename_login(
+        self, request: pb.RenameLoginRequest
+    ) -> pb.RenameLoginResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.rename_login", request, pb.RenameLoginResponse
+        )
+
+    async def remove_login(
+        self, request: pb.RemoveLoginRequest
+    ) -> pb.RemoveLoginResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.remove_login", request, pb.RemoveLoginResponse
+        )
+
+    async def set_login_order(
+        self, request: pb.SetLoginOrderRequest
+    ) -> pb.SetLoginOrderResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.set_login_order",
+            request,
+            pb.SetLoginOrderResponse,
+        )
+
+    async def refresh_login_usage(
+        self, request: pb.RefreshLoginUsageRequest
+    ) -> pb.RefreshLoginUsageResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.refresh_login_usage",
+            request,
+            pb.RefreshLoginUsageResponse,
+        )

@@ -20,6 +20,7 @@ import {
   workspaceOrganization,
 } from '@/components/shell/settings-nav';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
+import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { useMachinesOffered } from '@/hooks/use-machines-offered';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
@@ -57,6 +58,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
   const notificationsOn = useNotificationsStore(selectNotificationsOn);
   // Account › Machines, when the platform offers agent sessions.
   const machinesOn = useMachinesOffered();
+  const loginsOn = useLoginsOffered();
   // Resources are the open page's data. The column reads them when that page has, and
   // does not ask on its own: that read is what was queueing Analytics and Access.
   const resources = useWorkspaceResourcesStore((s) =>
@@ -125,7 +127,11 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
           })
         : []);
     return settingsLevels({
-      account: accountSettingsNavFor({ notifications: notificationsOn, machines: machinesOn }),
+      account: accountSettingsNavFor({
+        notifications: notificationsOn,
+        machines: machinesOn,
+        logins: loginsOn,
+      }),
       workspace: workspace && workspaceGroups ? { id: workspace.id, name: workspace.name, groups: workspaceGroups } : null,
       organization: activeId
         ? { id: activeId, name: listed?.name ?? activeId, items: organizationItems, current: activeId === workspaceOrgId }
@@ -156,6 +162,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
     actions,
     notificationsOn,
     machinesOn,
+    loginsOn,
   ]);
   return { levels, pagesReady };
 }

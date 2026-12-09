@@ -235,6 +235,28 @@ curl -s -H "$H" "$API/api/machines" && curl -s -X DELETE -H "$H" "$API/api/machi
 
 Tests: `machines__primary_adapter__FastAPI_test.py` (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): a code, an enrolment, the list and a removal; the one answer for a failed code and the rate limit; a session's enrolment still makes the code owner's machine; the 401s; session only for a code; the code limit; another user's 404s; the admin's list and removal; the 404s with the feature or the service off; a view; the 422s; the cursor. Web: `src/lib/machines.test.ts`, `src/app/account/machines/machines-view.test.ts`, `src/app/account/lib/nav.test.ts`.
 
+## Own logins (`/api/agent-logins`, Account › Logins)
+
+A person's own Claude subscription, for their agent sessions: a token that the person makes with `claude setup-token` on their own computer and pastes here. ABI checks it with one usage reading, seals it (AES-256-GCM) and never shows it again. No session uses a login yet. The core service, the seal, its key and the usage reading: the "Logins" section of `libs/naas-abi-core/naas_abi_core/services/agent_session/AGENTS.md`. The routes: `apps/api/app/services/agent_logins/adapters/primary/agent_logins__primary_adapter__FastAPI.py`.
+
+**Off by default.** Every route is a 404 (`{"detail": "Not found"}`) unless the engine has the `agent_session` service and the platform offers the feature `agent_session_logins` (`feature_exists`; shipped off). A login is in no workspace: the platform's offer is the one that applies.
+
+| Route | Action (`agent_session:`) | Answer |
+|---|---|---|
+| `GET /api/agent-logins?refresh=` | `ListLogins` | `{logins, orders, kinds, acknowledgement: {version, text}}`; `refresh=true` reads each login's usage again first (once a minute at most for each) |
+| `POST /api/agent-logins` (`kind`, `name`, `token`, `acknowledged`) | `CreateLogin` | 201, the login. 422 `TOKEN_REJECTED` (nothing stored), 503 `TOKEN_CHECK_FAILED` ("try again"), 422 `INVALID_LOGIN`, 422 `ACKNOWLEDGEMENT_REQUIRED`, 409 for a name taken or 20 logins |
+| `PATCH /api/agent-logins/{id}` (`name?`, `token?`) | `UpdateLogin` | the login: renamed, and/or its token checked and sealed again |
+| `DELETE /api/agent-logins/{id}` | `DeleteLogin` | 204: the login and its sealed token are deleted |
+| `PUT /api/agent-logins/order` (`kind`, `entries`) | `UpdateLogin` | `{kind, entries}`: each own login of the kind once, `organisation` at most once |
+| `POST /api/agent-logins/{id}/usage` | `GetLogin` | the login, its usage read again (once a minute at most) |
+
+- **Never the token.** No answer holds it (a login's metadata only). The routes parse their own bodies (at most 64 KiB) and a refused body is a 422 that names fields, never values (FastAPI's own 422 repeats the input). The activity log records no body of these routes (`HttpActivityLogMiddleware.DEFAULT_SKIP_BODY_PATH_PREFIXES`), and no route logs one. The token never goes in a URL.
+- **Who.** The owner is the signed-in user, never a request field (a body with another field is a 422). A session only (`credentials.SESSION_ONLY_PREFIXES`: an API key reaches no route). A login of another user is a 404 on every route, for the platform admin too.
+- **In a view** (`view_as`): the list is empty and every other route is a 404.
+- **The page** `apps/web/src/app/account/logins/` (client `src/lib/agent-logins.ts`). The account nav lists it when the probe `GET /api/agent-logins` answers (`useLoginsOffered`). The list shows the name, "Claude subscription", the state, the five-hour and weekly use with their reset times, extra usage and the reading's age ("Usage not available for this token" for a token with no `user:profile` scope). "Add a login" gives the instruction, a name, the token in a password field (`autocomplete="off"`, cleared at submit, its edges trimmed) and the text to confirm with a checkbox. Each login has rename, replace token and remove (asked first); the order moves a login up or down and adds or removes "Organisation key".
+
+Tests: `agent_logins__primary_adapter__FastAPI_test.py` (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): add, list, rename, replace, order, refresh and remove; another user's 404s; a refused token stores nothing; a refused body is not repeated; no log line has the token; the 404s with the feature or the service off; a view; session only. Web: `src/lib/agent-logins.test.ts`, `src/app/account/logins/logins-view.test.ts`, `src/app/account/lib/nav.test.ts`.
+
 ## Work (`/api/work`)
 
 The routes of the core `work` service (projects, the board, tasks and workflows). The service, its host, the work lease and its IAM catalog: `libs/naas-abi-core/naas_abi_core/services/work/AGENTS.md`. The routes: `apps/api/app/services/work/adapters/primary/` (`work__primary_adapter__FastAPI.py` for the routes, `work__primary_adapter__models.py` for their request and response models).

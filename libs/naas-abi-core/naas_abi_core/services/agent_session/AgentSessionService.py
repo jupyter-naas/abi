@@ -57,6 +57,12 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import (
     RunnerSettings,
 )
 from naas_abi_core.services.agent_session.iam_catalog import CATALOG
+from naas_abi_core.services.agent_session.LoginPorts import (
+    LoginSealer,
+    LoginStore,
+    LoginUsageReader,
+)
+from naas_abi_core.services.agent_session.LoginService import LoginService
 from naas_abi_core.services.agent_session.MachinePorts import (
     DirectModeOffError,
     DirectModeSwitch,
@@ -318,6 +324,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
         mcp_url: str | None = None,
         sandboxes: SessionSandboxes | None = None,
         mcp_keys: McpSessionKey | None = None,
+        login_store: LoginStore | None = None,
+        login_sealer: LoginSealer | None = None,
+        login_usage: LoginUsageReader | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
@@ -328,7 +337,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         sandbox for each session that runs on ABI (``SessionSandboxes``).
         ``mcp_keys``: the session keys of the agents' ABI tools
         (``McpSessionKey``); with no ``mcp_url``, ``mcp_keys`` or
-        ``credentials``, an agent gets no ABI tools."""
+        ``credentials``, an agent gets no ABI tools. ``login_store``,
+        ``login_sealer``, ``login_usage``: the people's own logins
+        (``LoginService``): in memory, a key in memory and a fake reader
+        unless given."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -385,6 +397,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
             clock=self.clock,
             new_id=lambda: self.ids.new("machine"),
         )
+        self.logins: LoginService = self._login_service(
+            login_store, login_sealer, login_usage
+        )
         if direct_switch is None:
             from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
                 DirectModeSwitchStaticAdapter,
@@ -414,6 +429,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.waits,
             self.machines.store,
             self.machines.accounts,
+            self.logins.store,
+            self.logins.sealer,
+            self.logins.usage,
             self.profiles.store,
             self.credentials,
             self.sandboxes,
@@ -434,6 +452,78 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 logger.warning(
                     f"agent_session: the sandboxes do not reach mcp_url ({exc})"
                 )
+
+    # -- the people's own logins ------------------------------------------------------
+
+    def _login_service(
+        self,
+        store: LoginStore | None,
+        sealer: LoginSealer | None,
+        usage: LoginUsageReader | None,
+    ) -> LoginService:
+        if store is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.LoginStoreInMemoryAdapter import (
+                LoginStoreInMemoryAdapter,
+            )
+
+            store = LoginStoreInMemoryAdapter()
+        if sealer is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.LoginSealerAdapters import (
+                LoginSealerAesGcmAdapter,
+                SealingKeyInMemory,
+            )
+
+            sealer = LoginSealerAesGcmAdapter(SealingKeyInMemory())
+        if usage is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.LoginUsageReaderAdapters import (
+                LoginUsageReaderStaticAdapter,
+            )
+
+            usage = LoginUsageReaderStaticAdapter()
+        return LoginService(
+            store=store,
+            sealer=sealer,
+            usage=usage,
+            guard=self._guard,
+            offered=self.logins_offered,
+            record=self._record_activity,
+            clock=self.clock,
+            new_id=lambda: self.ids.new("login"),
+        )
+
+    def logins_offered(self, container: str | None) -> bool:
+        """Whether people may use their own logins (``agent_session_logins``):
+        the platform's offer when ``container`` is None, else the workspace's
+        too. Fails closed: no adapter, or an offer that cannot be read, is
+        not offered. ``offer_check: false`` (single-user development) offers
+        it."""
+        if not self.offer_check:
+            return True
+        offers = self.offers
+        if offers is None:
+            return False
+        try:
+            return bool(offers.logins_offered(container))
+        except Exception as exc:  # noqa: BLE001 - not offered when unreadable
+            logger.warning(
+                f"agent_session: the logins' offer could not be read ({type(exc).__name__})"
+            )
+            return False
+
+    def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
+        """One entry of the caller's activity log (the core ``activity_log``),
+        when the engine has one: metadata only."""
+        if not self.services_wired or not self.services.activity_log_available():
+            return
+        from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
+
+        self.services.activity_log.record(
+            ActivityEvent(
+                actor_id=call_subject() or "anonymous",
+                event_type=event_type,
+                attributes=attributes,
+            )
+        )
 
     # -- the offer --------------------------------------------------------------------
 

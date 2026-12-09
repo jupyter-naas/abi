@@ -41,6 +41,8 @@ agent_session/
 ├── MachineService.py           # codes, enrolment, list, get, remove, heartbeats
 ├── ProfilePorts.py             # programs, profiles, their checks; ProfileStore, OfferCheck, CredentialDelivery
 ├── ProfileService.py           # ProfileCatalog (the resolver) and the profile operations, with IAM
+├── LoginPorts.py               # own logins: Login, states, usage readings, errors, the Logins/LoginStore/LoginSealer/LoginUsageReader ports
+├── LoginService.py             # add (checked, sealed), list, rename, replace, remove, order, usage; open_login
 ├── McpKeyPorts.py              # the session key of ABI's MCP tools: its resource, its scope, the McpSessionKey port
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── iam_catalog.py              # the agent_session:* actions
@@ -58,6 +60,11 @@ agent_session/
 │   ├── machine_codec.py                    # machines and codes <-> documents, with _schema
 │   ├── MachineAccountsIAMAdapter.py        # the machine's service account and key, as the engine
 │   ├── session_codec.py                    # documents <-> domain, with _schema
+│   ├── LoginStoreDocumentAdapter.py        # logins and their orders in the Document Service
+│   ├── LoginStoreInMemoryAdapter.py
+│   ├── login_codec.py                      # logins and orders <-> documents, with _schema
+│   ├── LoginSealerAdapters.py              # AES-256-GCM; its key in the secret service, or in memory
+│   ├── LoginUsageReaderAdapters.py         # the vendor's usage endpoint, and a fake
 │   ├── ProfileStoreDocumentAdapter.py      # workspace profiles in the Document Service
 │   ├── ProfileStoreInMemoryAdapter.py
 │   ├── profile_codec.py                    # profiles, and a session's profile copy <-> documents
@@ -87,6 +94,13 @@ agent_session/
     ├── agent_session_on_machines_test.py     # sessions on a machine: the real node and the fake agent
     ├── abi_node.py                           # the real abi-node server and the fake gateway, in the test
     ├── machine_support.py                    # a real IAM, two people and a platform admin
+    ├── agent_session__login_store__generic_test.py     # LoginStore contract
+    ├── agent_session__login_sealer__generic_test.py    # LoginSealer contract
+    ├── agent_session__login_usage__generic_test.py     # LoginUsageReader contract
+    ├── agent_session_logins_test.py          # the token checks, the vendor's check, order, usage, open_login
+    ├── agent_session_logins_authorization_test.py  # owner only, in process and over NATS
+    ├── agent_session_logins_token_search_test.py   # the token in no log, event, document, entry or answer
+    ├── login_support.py                      # a real IAM, an activity log, a fake usage reader
     ├── nats_support.py                       # the service on a local nats-server
     └── support.py
 ```
@@ -694,6 +708,9 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | read | `GetProfile` (`get_profile`): `profile` |
 | write | `UseProfile`: `profile` (no subject: `start` checks it) |
 | admin | `CreateProfile` (creates, `create_profile`), `UpdateProfile` (`update_profile`), `DeleteProfile` (`delete_profile`): `profile` |
+| list | `ListLogins`: each of the caller's logins (`list_logins`) |
+| read | `GetLogin` (`get_login`, `refresh_login_usage`): `login` |
+| write | `CreateLogin`: `login/<the call's principal>/-` (creates; in process only); `UpdateLogin` (`rename_login`, `set_login_order`; a token replaced in process); `DeleteLogin` (`remove_login`): `login` |
 
 - `session/<owner principal id>/<session id>` is **personal** and placed in
   the container of the start call; a role reaches it only through its owner.
@@ -718,6 +735,11 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `MachineNotFoundError` (404) for every operation. The platform admin lists
   every machine (`list_all`) and removes one; it makes a code for its own
   machine only.
+- `login/<owner principal id>/<login id>` is **personal**, at the platform.
+  `builtin.self` gives each person the five login actions on their own
+  logins. **Only the owner**: the service also compares the owner with the
+  call's subject, so another user, the platform admin and a service account
+  granted every action get `LoginNotFoundError` (404).
 - `<container>/agent_session:profile/<id>` (opaque id, placed): named in the
   container of the call, so a viewer lists and reads the workspace's
   profiles, a member uses them, an admin creates, updates and deletes them.
@@ -743,7 +765,9 @@ and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
 and for machines `create_enrol_code`, `enrol_machine`, `list_machines`,
 `list_all_machines`, `get_machine`, `remove_machine`, and for profiles
 `list_profiles`, `get_profile`, `create_profile`, `update_profile`,
-`delete_profile`. The primary also
+`delete_profile`, and for logins `list_logins`, `get_login`, `rename_login`,
+`remove_login`, `set_login_order`, `refresh_login_usage` (an add and a token
+replace are in process only: no subject takes a token, none gives one). The primary also
 subscribes to the nodes' heartbeats, `abi.node.*.heartbeat`.
 `follow` (the `stream` operation) is a `transfer/v1` stream on
 `abi.svc.agent_session.v1.transfer`. `AgentSessions` (`AgentSessionPorts.py`)
@@ -865,7 +889,8 @@ Server-Sent Events (`GET /api/agent-sessions/{id}/stream`: `id` = `seq`,
 sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`. The
 profiles are under `/api/agent-sessions/profiles`, and ABI's MCP route is
 `/api/agent-sessions/mcp` (routers mounted first, so `profiles` and `mcp` are
-never read as a session id).
+never read as a session id). A person's own logins are under
+`/api/agent-logins` (see [Logins](#logins)).
 
 ## Machines
 
@@ -1032,6 +1057,104 @@ compares its `open_sessions` with the store (at most once a minute) and
 sends `close_session` again for each session that is closed, unknown or on
 another machine. It does not close a session that is not final.
 
+## Logins
+
+A login is one person's own credential for one agent kind. The only kind is
+`claude_code_token` ("Claude subscription"): a token that the person makes
+with `claude setup-token` on their own computer and pastes in Nexus (Account ›
+Logins). This part stores, checks and shows logins; no session uses one yet.
+
+**Values** (`LoginPorts.py`). `Login` (id, owner, kind, name, times, the
+version of the text confirmed, `key_id`, `state`, the sealed token, the last
+`UsageReading`, `usage_available`, `version`); `LoginState`: `ok`, `out`,
+`rejected`, `unreadable`; `LoginOrder` (owner, kind, entries); `UsageReading`
+(read time, `UsageWindow`s, extra usage). Out of the service, a login never
+holds its sealed token (`sealed` is None).
+
+**Operations** (`LoginService`, `service.logins`):
+
+| Operation | Notes |
+|---|---|
+| `list_logins()` | the caller's logins, oldest first, and their orders |
+| `get_login(id)`, `rename_login(id, name)`, `remove_login(id)` | a name is unique for an owner, case ignored, at most 100 characters |
+| `add_login(kind, name, token, *, acknowledged)` | in process only (see below) |
+| `replace_token(id, token)` | in process only; checked and sealed again, with a new nonce |
+| `set_order(kind, entries)` | each of the caller's logins of `kind` once, and `organisation` at most once |
+| `refresh_usage(id)` | one vendor call a minute at most for a login |
+| `open_login(id, *, session_owner)` | in process only: the token, for a session of its owner |
+
+**An add.** A person only (a service account adds no login), with
+`CreateLogin`, while the platform offers the feature `agent_session_logins`
+(`OfferCheck.logins_offered(None)`; else `LoginsNotOfferedError`, 403), and
+with `acknowledged` equal to `ACKNOWLEDGEMENT_VERSION` (the text a person
+confirms, `ACKNOWLEDGEMENT_TEXT`; else `AcknowledgementRequiredError`, 422).
+At most 20 logins of one kind for a person. A token that is empty, holds a space, a line
+break or a control character, or has more than 4,096 characters is
+`InvalidLoginError` (422), with no vendor call. Then one usage reading checks
+the token:
+
+* HTTP 200: sealed and stored, `ok`, with its reading.
+* 403 whose error names the scope `user:profile`: sealed and stored, `ok`,
+  with no reading and `usage_available` false (a `claude setup-token` token
+  has the inference scope only). Nexus shows "usage not available for this
+  token".
+* 401, or another 403: nothing is stored; `TokenRejectedError`
+  (`TOKEN_REJECTED`, 422, "Token rejected").
+* No answer (a timeout, 429, 5xx, a redirect, an answer that is not JSON or is
+  over 1 MiB): nothing is stored; `TokenCheckFailedError`
+  (`TOKEN_CHECK_FAILED`, 503, "Could not check the token, try again").
+
+The first login of a kind makes its order (that login only: `organisation` is
+added by the person); a new one goes at the end; a removal takes it out.
+
+**Usage.** `LoginUsageReaderAnthropicAdapter` reads
+`GET https://api.anthropic.com/api/oauth/usage` with the bearer token and
+`anthropic-beta: oauth-2025-04-20`: no redirect is followed, 12 s, at most
+1 MiB read. It keeps `five_hour`, `seven_day`, `seven_day_opus`,
+`seven_day_sonnet` (utilization and reset time) and `extra_usage.is_enabled`.
+A refresh that is refused marks the login `rejected` (an `ok` or no-scope
+answer later makes it `ok` again); no answer keeps the last reading, whose
+`read_at` tells its age.
+
+**The seal** (`LoginSealerAesGcmAdapter`). AES-256-GCM, a new 12-byte nonce at
+each write, bound by its associated data to the login id, the owner and the
+kind (`["abi.agent_session.login",1,id,owner,kind]`): a sealed token copied to
+another login does not open. The key is one 32-byte key in the secret service,
+`agent_session_logins/sealing-key` (base64url), made at first use as the
+engine and read back (so two engines that race keep one key). The prefix
+`agent_session_logins/` is sealed to the engine (`secret/iam_catalog.py`): no
+person, the platform admin included, reads it. `key_id` is the first 8 hex
+digits of the key's SHA-256. A login sealed under another key is
+`unreadable`: its owner pastes the token again. **Back up the key with the
+documents**: without it, every stored login is unreadable.
+
+**Never the token.** `LoginToken` hides its value (`repr` is
+`LoginToken(***)`; `reveal()` gives it); `Sealed` hides its ciphertext. No
+answer, error text, audit event, activity entry or log line holds a token:
+error texts are scrubbed of `sk-ant-` forms, the usage reader logs only an
+error's type or an HTTP status. The token search test checks this after an
+add, a replace, a refused add and a removal, in the database file too.
+
+**Store** (`LoginStoreDocumentAdapter`). The collections `logins` (indexed
+`owner`, `created_at`) and `login_orders` (id `<owner>#<kind>`, indexed
+`owner`), in the sessions' namespace. A create is create-only; every write is
+a compare-and-set on `version`.
+
+**Activity log.** `agent_session.login.added`, `agent_session.login.token_replaced`
+and `agent_session.login.removed`, with the login id, its kind and its name
+(no token), when the engine has `services.activity_log`.
+
+**Feature key.** `agent_session_logins` (Nexus `KNOWN_FEATURE_KEYS`), shipped
+off: a platform admin offers it in Settings. Nexus serves the logins under
+`/api/agent-logins` and the page Account › Logins (the "Own logins" section of
+`libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`).
+
+**Live check.** `LoginUsageReaderAdapters_live_test.py`, on with
+`AGENT_LOGINS_LIVE_TEST=1`: `CLAUDE_SUBSCRIPTION_TEST_TOKEN` (a setup token:
+stored, no reading) and, when set, `CLAUDE_SUBSCRIPTION_PROFILE_TEST_TOKEN`
+(a token with `user:profile`: stored, with its windows). Each case adds,
+refreshes and removes; the asserts print no value.
+
 ## Waits
 
 A wait is an open permission request or question of a turn. Each one is an
@@ -1118,15 +1241,18 @@ services:
     max_event_bytes: 262144
     stream_poll_seconds: 15
     machines: false              # true: sessions may run on enrolled machines
+    logins_usage: anthropic      # the usage reader of own logins: anthropic, or static (tests)
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus
 (live `bus`) and the event service, and wires them as the activity log does
 (`set_services` → each adapter's `wire_services`). Waits go to the inbox when
 the engine also has `services.notification` (see [Waits](#waits)); there is no
-key for it. The machine store follows
-`store` (document or in memory). `local_storage` reports the sessions, the
-enrolled machines and the agents' folders for deploys that hand over.
+key for it. The machine store and the login store follow
+`store` (document or in memory); with `document`, the logins' sealing key is
+in the secret service, else in memory. `local_storage` reports the sessions,
+the enrolled machines, the logins and the agents' folders for deploys that
+hand over.
 `EngineConfiguration_AgentSessionService.py` holds two example programs,
 `CLAUDE_CODE` (`claude-agent-acp`, `acp_meta`, mode `default`,
 `DISABLE_AUTOUPDATER`, `TMPDIR`, `MCP_TOOL_TIMEOUT`, slot provider
@@ -1312,6 +1438,19 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `engine/nats_websocket_integration_test.py`: a machine's key on the real
   `nats-server` with the auth callout: its subtree only, answers to the
   engine's requests, its own key rotation, and removal cuts it off.
+- Logins: `agent_session__login_store__generic_test.py` (in memory) and
+  `adapters/secondary/LoginStoreDocumentAdapter_test.py` (SQLite, PostgreSQL);
+  `agent_session__login_sealer__generic_test.py` and
+  `adapters/secondary/LoginSealerAdapters_test.py` (a round trip, bound to the
+  login, the owner and the kind, another key, a new nonce, the key made once
+  and sealed to the engine); `agent_session__login_usage__generic_test.py` and
+  `adapters/secondary/LoginUsageReaderAdapters_test.py` (each answer's status,
+  no redirect, the 1 MiB cap, no answer); `agent_session_logins_test.py` (the
+  token checks, the vendor's check at an add, the text, the offer, names, the
+  order, replace, remove, the activity log, the usage throttle and states,
+  `open_login`, another key); `agent_session_logins_authorization_test.py`
+  (the owner with no policy, another user, the admin and a granted account get
+  404, in process and over NATS); `agent_session_logins_token_search_test.py`.
 - Store and transport contracts: see "Ports".
 
 ## Adding an adapter

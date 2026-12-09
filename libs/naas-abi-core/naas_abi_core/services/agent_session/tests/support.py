@@ -119,6 +119,9 @@ def build(
     sandboxes: Any = None,
     mcp_url: str | None = None,
     mcp_keys: Any = None,
+    login_store: Any = None,
+    login_sealer: Any = None,
+    login_usage: Any = None,
 ) -> AgentSessionService:
     """``offers``: every workspace offers everything unless given."""
     return AgentSessionService(
@@ -139,6 +142,9 @@ def build(
         sandboxes=sandboxes,
         mcp_url=mcp_url,
         mcp_keys=mcp_keys,
+        login_store=login_store,
+        login_sealer=login_sealer,
+        login_usage=login_usage,
     )
 
 

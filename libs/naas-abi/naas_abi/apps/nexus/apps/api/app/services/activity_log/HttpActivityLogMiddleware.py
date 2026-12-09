@@ -82,6 +82,8 @@ DEFAULT_MAX_BODY_BYTES = 64 * 1024  # 64 KB
 # by a route that opts in.
 DEFAULT_SKIP_BODY_PATH_PREFIXES: tuple[str, ...] = (
     "/api/auth/",
+    # A person's own logins: a body may hold a subscription token.
+    "/api/agent-logins",
     "/api/admin/system/resources/",
     "/api/secrets",
     "/api/iam/token",
