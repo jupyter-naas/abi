@@ -25,6 +25,9 @@ EVENTS = "http://ontology.naas.ai/abi/identity/"
 # A person's interactive sign-in (a code exchanged: SignIn and Authenticate), its
 # failure, or a refresh refused to a suspended user; never a token verification.
 SIGN_IN_EVENTS = event_types(EVENTS, "SignIn")
+# A person ending their session at a relying party (#1941): its refresh token
+# revoked and the provider's end-session URL asked, both under SignIn.
+SIGN_OUT_EVENTS = event_types(EVENTS, "SignOut")
 
 
 def _action(
@@ -85,7 +88,7 @@ CATALOG = ActionCatalog(
                 "Run a relying party's sign-in at the provider, with its client secret. "
                 "Exchanging a code or refreshing also needs identity:Authenticate."
             ),
-            events=SIGN_IN_EVENTS,
+            events=(*SIGN_IN_EVENTS, *SIGN_OUT_EVENTS),
         ),
         _action(
             "ProvisionUser",

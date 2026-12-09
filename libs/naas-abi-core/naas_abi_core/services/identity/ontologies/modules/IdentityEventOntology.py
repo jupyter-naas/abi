@@ -1,4 +1,4 @@
-# onto2py-source-sha256: 82d007c91566ab435267625775bf141b7d436fafed904b4162276546590b6796
+# onto2py-source-sha256: d7481e24477cf37bba45f18083af5f3f1134bd85dbd1dcfab34f2f7bd6d2ddf5
 from __future__ import annotations
 
 import contextlib
@@ -357,7 +357,7 @@ class SignIn(LogProcess, RDFEntity):
         Annotated[
             str,
             Field(
-                description="The IAM principal id of the user the sign-in resolved or refused, when known."
+                description="The IAM principal id of the user the sign-in resolved or refused, or who signed out, when known."
             ),
         ]
         | None
@@ -366,7 +366,7 @@ class SignIn(LogProcess, RDFEntity):
         Annotated[
             str,
             Field(
-                description="How the sign-in came: code (an interactive sign-in, a relying party's authorization code exchanged), or refresh (a session refresh refused because its user is suspended or deleted)."
+                description="How the sign-in came: code (an interactive sign-in, a relying party's authorization code exchanged), or refresh (a session refresh refused because its user is suspended or deleted); for a sign-out, session (the person ended their session). A record copied from an earlier release keeps the method it named (oidc, email_otp...)."
             ),
         ]
         | None
@@ -384,7 +384,147 @@ class SignIn(LogProcess, RDFEntity):
         Annotated[
             str,
             Field(
-                description="For a failed sign-in, its code: the provider's OAuth error (invalid_grant...), the token check that refused it, or the kind of failure. Never the error's message."
+                description="For a failed sign-in, its code: the provider's OAuth error (invalid_grant...), the token check that refused it, the kind of failure, or the relying party's own refusal (expired_request, browser_mismatch, email_in_use...). Never the error's message."
+            ),
+        ]
+        | None
+    ) = None
+    created_at: (
+        Annotated[
+            datetime.datetime,
+            Field(
+                description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_user_id: (
+        Annotated[
+            str,
+            Field(
+                description="Identifier of the user account the event happened for. Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_container: (
+        Annotated[
+            str,
+            Field(
+                description="Name of the container the event happened in (abi:..., e.g. a Nexus workspace's). Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_workspace_id: (
+        Annotated[
+            str,
+            Field(
+                description="Identifier of the workspace the event happened in, on events recorded before container paths. No longer populated: see actor container."
+            ),
+        ]
+        | None
+    ) = None
+    triggered_via: (
+        Annotated[
+            str,
+            Field(
+                description="Channel that triggered the event, e.g. api, configuration, system. Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    actor_id: (
+        Annotated[
+            str,
+            Field(
+                description="IAM principal id of whom the event happened for: the call's user, else the service account that made the call. The same identifier as the activity log's actor. Populated by EventService.publish() from the request context if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    trace_id: (
+        Annotated[
+            str,
+            Field(
+                description="W3C trace id (32 hex digits) of the work the event happened in: the key shared by its spans, its events and its activity log row. Populated by EventService.publish() from the call's trace if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    span_id: (
+        Annotated[
+            str,
+            Field(
+                description="W3C span id (16 hex digits) of the span current when the event was published, in the trace of trace id. Populated by EventService.publish() if not set by the caller."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: (
+        Annotated[
+            datetime.datetime, Field(description="Date of creation of the resource.")
+        ]
+        | None
+    ) = None
+    creator: (
+        Annotated[
+            Any, Field(description="An entity responsible for making the resource.")
+        ]
+        | None
+    ) = None
+
+
+class SignOut(LogProcess, RDFEntity):
+    """
+    SignOut
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/identity/SignOut"
+    _name: ClassVar[str] = "SignOut"
+    _property_uris: ClassVar[dict] = {
+        "actor_container": "http://ontology.naas.ai/abi/actorContainer",
+        "actor_id": "http://ontology.naas.ai/abi/actorId",
+        "actor_user_id": "http://ontology.naas.ai/abi/actorUserId",
+        "actor_workspace_id": "http://ontology.naas.ai/abi/actorWorkspaceId",
+        "created": "http://purl.org/dc/terms/created",
+        "created_at": "http://ontology.naas.ai/abi/createdAt",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "method": "http://ontology.naas.ai/abi/identity/method",
+        "provider": "http://ontology.naas.ai/abi/identity/provider",
+        "span_id": "http://ontology.naas.ai/abi/spanId",
+        "trace_id": "http://ontology.naas.ai/abi/traceId",
+        "triggered_via": "http://ontology.naas.ai/abi/triggeredVia",
+        "user_id": "http://ontology.naas.ai/abi/identity/userId",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    provider: (
+        Annotated[
+            str,
+            Field(
+                description="The name of the configured identity provider the person signed in through."
+            ),
+        ]
+        | None
+    ) = None
+    user_id: (
+        Annotated[
+            str,
+            Field(
+                description="The IAM principal id of the user the sign-in resolved or refused, or who signed out, when known."
+            ),
+        ]
+        | None
+    ) = None
+    method: (
+        Annotated[
+            str,
+            Field(
+                description="How the sign-in came: code (an interactive sign-in, a relying party's authorization code exchanged), or refresh (a session refresh refused because its user is suspended or deleted); for a sign-out, session (the person ended their session). A record copied from an earlier release keeps the method it named (oidc, email_otp...)."
             ),
         ]
         | None
@@ -478,3 +618,4 @@ class SignIn(LogProcess, RDFEntity):
 
 # Rebuild models to resolve forward references
 SignIn.model_rebuild()
+SignOut.model_rebuild()
