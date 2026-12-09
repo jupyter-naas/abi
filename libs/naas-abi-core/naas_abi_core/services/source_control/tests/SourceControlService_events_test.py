@@ -6,24 +6,32 @@ from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter im
     InMemoryAdapter,
 )
 from naas_abi_core.services.source_control.ontologies.modules.SourceControlEventOntology import (
+    BranchChange,
+    CommentAdded,
+    FilesCommitted,
+    GitTokenMinted,
     ProposalMergeBlocked,
     ProposalMerged,
     ProposalOpened,
+    RepoChange,
     ReviewSubmitted,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_OPEN,
     REVIEW_APPROVED,
     Branch,
+    BranchNotFoundError,
     Check,
     Comment,
     Commit,
     Diff,
+    FileWrite,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeResult,
     Proposal,
     Repo,
+    RepoNotFoundError,
     Review,
     WorkflowRun,
 )
@@ -290,3 +298,202 @@ def test_full_review_then_merge_flow() -> None:
     assert any(isinstance(e, ReviewSubmitted) for e in events.published)
     assert any(isinstance(e, ProposalMergeBlocked) for e in events.published)
     assert any(isinstance(e, ProposalMerged) for e in events.published)
+
+
+# -- repository, branch, file, comment and token events (#1868) -----------------
+
+
+def test_ensure_repo_emits_repo_change() -> None:
+    events = _FakeEventService()
+    svc = _wired_service(InMemoryAdapter(), events)
+
+    svc.ensure_repo(owner="alice", name="proj")
+
+    (change,) = [e for e in events.published if isinstance(e, RepoChange)]
+    assert (change.operation, change.repo_id) == ("ensure_repo", "alice/proj")
+
+
+def test_create_repo_emits_repo_change() -> None:
+    events = _FakeEventService()
+    svc = _wired_service(InMemoryAdapter(), events)
+
+    svc.create_repo(owner="alice", name="fresh")
+
+    (change,) = [e for e in events.published if isinstance(e, RepoChange)]
+    assert (change.operation, change.repo_id) == ("create_repo", "alice/fresh")
+
+
+def test_delete_repo_emits_repo_change() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+
+    svc.delete_repo(repo_id=repo_id)
+
+    (change,) = [e for e in events.published if isinstance(e, RepoChange)]
+    assert (change.operation, change.repo_id) == ("delete_repo", repo_id)
+
+
+def test_add_collaborator_emits_repo_change_with_the_grant() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+
+    svc.add_collaborator(repo_id=repo_id, username="bob", permission="admin")
+
+    (change,) = [e for e in events.published if isinstance(e, RepoChange)]
+    assert change.operation == "add_collaborator"
+    assert (change.collaborator, change.permission) == ("bob", "admin")
+
+
+def test_set_branch_protection_emits_repo_change_with_the_branch() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+
+    svc.set_branch_protection(
+        repo_id=repo_id, branch="main", required_approvals=2, required_checks=["ci"]
+    )
+
+    (change,) = [e for e in events.published if isinstance(e, RepoChange)]
+    assert (change.operation, change.branch) == ("set_branch_protection", "main")
+    assert change.required_approvals == 2
+
+
+def test_create_and_delete_branch_emit_branch_change() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+
+    svc.create_branch(repo_id=repo_id, name="feature", from_ref="main")
+    svc.delete_branch(repo_id=repo_id, name="feature")
+
+    changes = [e for e in events.published if isinstance(e, BranchChange)]
+    assert [(c.operation, c.repo_id, c.branch) for c in changes] == [
+        ("create_branch", repo_id, "feature"),
+        ("delete_branch", repo_id, "feature"),
+    ]
+
+
+def test_upsert_file_emits_files_committed_without_the_content() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+
+    commit = svc.upsert_file(
+        repo_id=repo_id,
+        path="README.md",
+        content="secret-content",
+        message="docs",
+        branch="main",
+    )
+
+    (committed,) = [e for e in events.published if isinstance(e, FilesCommitted)]
+    assert (committed.repo_id, committed.branch) == (repo_id, "main")
+    assert (committed.file_count, committed.sha) == (1, commit.sha)
+    assert "secret-content" not in committed.model_dump_json()
+
+
+def test_upsert_files_counts_the_paths_written() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+
+    svc.upsert_files(
+        repo_id=repo_id,
+        files=[FileWrite("a.txt", "a"), FileWrite("b.txt", "b"), FileWrite("", "")],
+        message="two",
+        branch="main",
+    )
+
+    (committed,) = [e for e in events.published if isinstance(e, FilesCommitted)]
+    assert committed.file_count == 2
+
+
+def test_a_failed_commit_emits_nothing() -> None:
+    events = _FakeEventService()
+    svc = _wired_service(_BlockedMergeAdapter(), events)
+
+    with pytest.raises(RuntimeError):
+        svc.upsert_file(
+            repo_id="alice/proj", path="a.txt", content="a", message="m", branch="main"
+        )
+
+    assert not any(isinstance(e, FilesCommitted) for e in events.published)
+
+
+def test_add_comment_emits_comment_added_without_the_body() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+    _open_proposal(svc, repo_id)
+
+    comment = svc.add_comment(repo_id=repo_id, number=1, body="private remark")
+
+    (added,) = [e for e in events.published if isinstance(e, CommentAdded)]
+    assert (added.repo_id, added.number, added.comment_id) == (
+        repo_id,
+        1,
+        comment.id,
+    )
+    assert "private remark" not in added.model_dump_json()
+
+
+def test_mint_git_token_emits_git_token_minted_never_the_token() -> None:
+    events = _FakeEventService()
+    svc = _wired_service(_BlockedMergeAdapter(), events)
+
+    token = svc.mint_git_token(user_id="alice")
+
+    (minted,) = [e for e in events.published if isinstance(e, GitTokenMinted)]
+    assert minted.username == "alice"
+    assert token not in minted.model_dump_json()
+    assert token not in minted.rdf().serialize(format="turtle")
+
+
+def test_a_refused_change_emits_nothing() -> None:
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.iam.IAMPorts import (
+        PermissionDeniedError,
+        ResourceNotFoundError,
+    )
+    from naas_abi_core.services.iam.tests.authorization_contract import contract_iam
+    from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+
+    iam = contract_iam()
+    iam._register_catalog(NEXUS)
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = SourceControlService(adapter)
+    svc.set_services(IEngine.Services(iam=iam, events=events))  # type: ignore[arg-type]
+    h = IAMHarness(iam)
+    h.service_account("nobody")
+
+    with h.as_(actor="nobody"):
+        for call in (
+            lambda: svc.delete_repo(repo_id=repo_id),
+            lambda: svc.create_branch(repo_id=repo_id, name="x", from_ref="main"),
+            lambda: svc.upsert_file(
+                repo_id=repo_id, path="a", content="a", message="m", branch="main"
+            ),
+            lambda: svc.mint_git_token(),
+        ):
+            with pytest.raises(
+                (
+                    BranchNotFoundError,
+                    PermissionDeniedError,
+                    RepoNotFoundError,
+                    ResourceNotFoundError,
+                )
+            ):
+                call()
+
+    assert events.published == []

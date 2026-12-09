@@ -9,7 +9,7 @@
 
 sc:SourceControlEventOntology a owl:Ontology ;
   dc:title "Source Control Event Ontology"@en ;
-  dc:description "Events emitted by the SourceControlService when proposals are opened, reviewed, merged or blocked."@en ;
+  dc:description "Events emitted by the SourceControlService when repositories, branches, files, proposals and forge tokens change."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
   owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
   abi:pythonPackage    "naas_abi_core.services.source_control" ;
@@ -45,6 +45,44 @@ sc:ProposalMergeBlocked a owl:Class ;
     rdfs:label "Proposal Merge Blocked"@en ;
     rdfs:comment "A merge attempt was blocked by branch protection."@en .
 
+sc:RepoChange a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/source_control/AddCollaborator>,
+        <http://ontology.naas.ai/abi/action/source_control/DeleteRepo>,
+        <http://ontology.naas.ai/abi/action/source_control/EnsureRepo>,
+        <http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> ;
+    rdfs:label "Repo Change"@en ;
+    rdfs:comment "A repository was ensured, created or deleted, a collaborator added to it, or one of its branches protected; the operation names which."@en .
+
+sc:BranchChange a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/source_control/CreateBranch>,
+        <http://ontology.naas.ai/abi/action/source_control/DeleteBranch> ;
+    rdfs:label "Branch Change"@en ;
+    rdfs:comment "A branch of a repository was created or deleted; the operation names which."@en .
+
+sc:FilesCommitted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/source_control/UpsertFile>,
+        <http://ontology.naas.ai/abi/action/source_control/UpsertFiles> ;
+    rdfs:label "Files Committed"@en ;
+    rdfs:comment "Files were written to (or removed from) a branch in one commit. The record holds the commit and the number of files, never their content."@en .
+
+sc:CommentAdded a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/AddComment> ;
+    rdfs:label "Comment Added"@en ;
+    rdfs:comment "A comment was added to a proposal. The record names the comment, never its body."@en .
+
+sc:GitTokenMinted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/MintGitToken> ;
+    rdfs:label "Git Token Minted"@en ;
+    rdfs:comment "A git token was minted for the forge user of the call's principal. The record names the forge user, never the token."@en .
+
 #################################################################
 #    Data properties
 #################################################################
@@ -64,6 +102,22 @@ sc:author a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "author"@e
 sc:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en ;
     skos:definition "Normalized state of a submitted review."@en .
 sc:sha a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "sha"@en ;
-    skos:definition "Commit sha resulting from a merged proposal, when known."@en .
+    skos:definition "Commit sha resulting from a merged proposal or from a commit of files, when known."@en .
 sc:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en ;
     skos:definition "Why a merge attempt was blocked, for example by branch protection."@en .
+sc:operation a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "operation"@en ;
+    skos:definition "Name of the service operation a repository or branch change ran, for example ensure_repo, delete_repo, add_collaborator, set_branch_protection, create_branch or delete_branch."@en .
+sc:branch a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "branch"@en ;
+    skos:definition "Name of the branch a source-control change was made on."@en .
+sc:collaborator a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "collaborator"@en ;
+    skos:definition "Forge username of the collaborator a repository was opened to."@en .
+sc:permission a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "permission"@en ;
+    skos:definition "Forge permission a collaborator was granted on a repository, for example read, write or admin."@en .
+sc:requiredApprovals a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "required approvals"@en ;
+    skos:definition "Number of approvals a protected branch requires before a proposal merges into it."@en .
+sc:fileCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "file count"@en ;
+    skos:definition "Number of file paths written or removed by a commit of files."@en .
+sc:commentId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "comment id"@en ;
+    skos:definition "Identifier of a comment added to a proposal."@en .
+sc:username a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "username"@en ;
+    skos:definition "Forge username of the user a git token was minted for."@en .
