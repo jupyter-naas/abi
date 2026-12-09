@@ -288,7 +288,9 @@ class TestBuildRowsFromTheDemoGraph:
                     )
 
 
-def test_organization_logos_come_from_the_graph_and_follow_the_instance_prefix() -> None:
+def test_organization_logos_come_from_the_graph_and_follow_the_instance_prefix() -> (
+    None
+):
     from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.export_people_from_graph import (
         organization_logos,
     )
@@ -309,7 +311,40 @@ def test_organization_logos_come_from_the_graph_and_follow_the_instance_prefix()
     assert organization_logos(graph, {"data": {}}) == {
         "Accor": "/api/organizations/logos/Accor/Accor.jpg"
     }
-    instance = {"data": {"organization_logo_url_prefix": "/api/people-fmz/organization-logos"}}
+    instance = {
+        "data": {"organization_logo_url_prefix": "/api/people-fmz/organization-logos"}
+    }
     assert organization_logos(graph, instance) == {
         "Accor": "/api/people-fmz/organization-logos/Accor/Accor.jpg"
     }
+
+
+def test_the_command_line_can_write_another_namespace(tmp_path) -> None:
+    """An instance that renamed its whole-directory dataset keeps its config."""
+    from naas_abi_core.services.dataset.DatasetFactory import DatasetFactory
+
+    catalog = f"sqlite:{tmp_path / 'datasets.sqlite'}"
+    data_path = str(tmp_path / "data")
+
+    assert (
+        export.main(
+            [
+                "--catalog",
+                catalog,
+                "--data-path",
+                data_path,
+                "--namespace",
+                "people_all",
+            ]
+        )
+        == 0
+    )
+
+    service = DatasetFactory.DatasetServiceDuckLake(catalog, data_path)
+    assert service.namespace_version("people_all") is not None
+    assert service.namespace_version(CONFIG["data"]["namespace"]) is None
+
+
+def test_the_command_line_refuses_a_namespace_that_is_no_identifier(tmp_path) -> None:
+    with pytest.raises(SystemExit):
+        export.main(["--catalog", "sqlite:x", "--namespace", "people all"])

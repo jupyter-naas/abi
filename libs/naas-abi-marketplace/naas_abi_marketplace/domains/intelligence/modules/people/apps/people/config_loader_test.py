@@ -246,6 +246,28 @@ class TestData:
 
         fails(tmp_path, mutate, "data.tables is missing: languages")
 
+    def test_no_registry_by_default(self) -> None:
+        assert load_config()["data"]["registry_namespace"] is None
+
+    def test_registry_namespace_is_kept(self, tmp_path: Path) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = "people_registry"
+
+        config = load_config(write_config(tmp_path, mutate))
+        assert config["data"]["registry_namespace"] == "people_registry"
+
+    def test_registry_namespace_must_be_an_identifier(self, tmp_path: Path) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = "people registry"
+
+        fails(tmp_path, mutate, "data.registry_namespace must be a SQL identifier")
+
+    def test_registry_namespace_is_not_the_data_namespace(self, tmp_path: Path) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = raw["data"]["namespace"]
+
+        fails(tmp_path, mutate, "data.registry_namespace must differ")
+
 
 class TestBrandAssets:
     def test_missing_asset_file_is_reported(self, tmp_path: Path) -> None:

@@ -563,9 +563,29 @@ def _validate_data(data: dict[str, Any], app_root: Path) -> dict[str, Any]:
     # so its exports and reads never meet a missing key.
     tables = {**OPTIONAL_TABLES, **dict(tables)}
 
+    # Where the instance records the name it chose for each graph's dataset
+    # (``scripts/graph_datasets``: graph IRI -> namespace, label, description).
+    # None: every graph's dataset is ``<namespace>__<graph>``, as before.
+    registry_namespace = data.get("registry_namespace")
+    if registry_namespace in (None, ""):
+        registry_namespace = None
+    else:
+        registry_namespace = _text(registry_namespace, "data.registry_namespace")
+        if not IDENTIFIER.match(registry_namespace):
+            raise ConfigError(
+                "data.registry_namespace must be a SQL identifier (letter, then "
+                f"letters, digits or underscore): {registry_namespace!r}"
+            )
+        if registry_namespace == namespace:
+            raise ConfigError(
+                "data.registry_namespace must differ from data.namespace: "
+                "the registry is not a people dataset"
+            )
+
     return {
         "backend": backend,
         "namespace": namespace,
+        "registry_namespace": registry_namespace,
         "tables": tables,
         "graph": graph_out,
         "portrait_prefix": portrait_prefix,

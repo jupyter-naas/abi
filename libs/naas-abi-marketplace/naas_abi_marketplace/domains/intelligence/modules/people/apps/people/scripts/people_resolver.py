@@ -51,6 +51,8 @@ _dataset_cache: OrderedDict[str, MemoryPeopleStore] = OrderedDict()
 # share its rows instead of each reading them again.
 _namespace_cache: OrderedDict[str, dict[str, list[dict[str, Any]]]] = OrderedDict()
 _graph_cache: OrderedDict[str, Graph] = OrderedDict()
+# The instance's registry of dataset names, per version of its namespace.
+_registry_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 # A thread lock, not an asyncio one: the dataset refresher fills the same
 # caches from its own thread. Held only around dict operations.
 _cache_lock = threading.Lock()
@@ -306,13 +308,18 @@ async def resolve_workspace_dataset(
     """
     graph_iris = await workspace_people_iris(config, workspace_id, user_id)
     service = _dataset_service()
-    namespaces = [graph_datasets.graph_namespace(config, iri) for iri in graph_iris]
-    versions = await asyncio.to_thread(
-        lambda: [
-            graph_datasets.dataset_version(service, config, namespace)
-            for namespace in namespaces
+
+    def namespaces_and_versions() -> tuple[list[str], list[int | None]]:
+        registry = dataset_registry(service, config)
+        names = [
+            graph_datasets.graph_namespace(config, iri, registry) for iri in graph_iris
         ]
-    )
+        return names, [
+            graph_datasets.dataset_version(service, config, namespace)
+            for namespace in names
+        ]
+
+    namespaces, versions = await asyncio.to_thread(namespaces_and_versions)
     written = [
         f"{namespace}@{version}"
         for namespace, version in zip(namespaces, versions)
@@ -335,6 +342,23 @@ async def resolve_workspace_dataset(
         )
         _cache_put(_dataset_cache, key, store, _DATASET_CACHE_MAX)
     return store, graph_iris
+
+
+def dataset_registry(service: Any, config: dict[str, Any]) -> dict[str, Any]:
+    """The instance's registry (``graph_datasets.read_registry``), read once per
+    version of its namespace: a request costs one version check."""
+    namespace = graph_datasets.registry_namespace(config)
+    if namespace is None:
+        return {}
+    version = graph_datasets.dataset_version(service, config, namespace)
+    if version is None:
+        return {}
+    key = f"{namespace}@{version}"
+    registry = _cache_get(_registry_cache, key)
+    if registry is None:
+        registry = graph_datasets.read_registry(service, config)
+        _cache_put(_registry_cache, key, registry, _CACHE_MAX)
+    return registry
 
 
 def _namespace_tables(
@@ -362,8 +386,14 @@ def refresh_workspace_datasets(config: dict[str, Any]) -> int:
     """
     service = _dataset_service()
     prefix = f"{config['data']['namespace']}__"
+    # Named by the rule, or by the instance (its registry).
+    chosen = {entry.namespace for entry in dataset_registry(service, config).values()}
     namespaces = sorted(
-        {info.namespace for info in service.list() if info.namespace.startswith(prefix)}
+        {
+            info.namespace
+            for info in service.list()
+            if info.namespace.startswith(prefix) or info.namespace in chosen
+        }
     )
     read = 0
     for namespace in namespaces:

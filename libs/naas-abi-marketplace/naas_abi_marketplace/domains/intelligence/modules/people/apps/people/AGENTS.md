@@ -203,6 +203,16 @@ Python package `people` · catalog id `people` · API prefix
 An instance picks its own prefix and namespace and keeps everything else, for
 example `/api/people-acme` and `people_acme`.
 
+Per-graph datasets (`backend: workspace_dataset`) are named by
+`scripts/graph_datasets.graph_namespace`, the one place writers and readers
+agree on: the name the instance recorded in its registry
+(`data.registry_namespace`, table `graph_namespaces`: graph, namespace, label,
+description), else `<namespace>__<graph>`. A writer that chooses a name passes
+`name=GraphNamespace(...)` to `materialize_graph`; never compute a namespace
+elsewhere, and never write a graph's rows under a name the registry gives
+another graph (`NamespaceTakenError`). The label and description are what
+Nexus shows beside the namespace.
+
 ## Tests
 
 ```bash

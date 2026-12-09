@@ -155,6 +155,251 @@ def test_a_section_table_a_sync_left_unwritten_reads_as_empty(
     assert len(tables["people"]) == written["people"]
 
 
+# --- Names an instance chooses: the registry ------------------------------------
+
+REGISTRY = "people_registry"
+ACME = gd.GraphNamespace(
+    graph=WS_PEOPLE,
+    namespace="people_acme",
+    label="Acme",
+    description="People of the Acme account",
+)
+
+
+@pytest.fixture
+def registered(config: dict[str, Any]) -> dict[str, Any]:
+    """The shipped config with a registry: names are the instance's to choose."""
+    return {**config, "data": {**config["data"], "registry_namespace": REGISTRY}}
+
+
+def test_without_a_registry_nothing_is_read_or_recorded(
+    config: dict[str, Any],
+) -> None:
+    class Untouchable:
+        def __getattr__(self, name: str) -> Any:
+            raise AssertionError(f"the dataset service was asked for {name}")
+
+    assert gd.read_registry(Untouchable(), config) == {}  # type: ignore[arg-type]
+
+
+def test_an_empty_registry_keeps_the_rule(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    result = gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+
+    assert result["namespace"] == "people__ws_1fe2cd925ef1_people"
+    assert gd.read_registry(warehouse, registered) == {}
+
+
+def test_a_chosen_name_is_written_and_read_back(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    result = gd.materialize_graph(
+        warehouse, registered, WS_PEOPLE, demo_graph, name=ACME
+    )
+
+    assert result["namespace"] == "people_acme"
+    registry = gd.read_registry(warehouse, registered)
+    assert registry == {WS_PEOPLE: ACME}
+    # The reader's side: the same function, given the registry.
+    assert gd.graph_namespace(registered, WS_PEOPLE, registry) == "people_acme"
+    assert gd.graph_namespace(registered, OTHER_PEOPLE, registry) == (
+        "people__ws_other_people"
+    )
+    store = gd.load_store(warehouse, registered, ["people_acme"])
+    payload = search_payload.search(store, registered, query="", facet="", page=1)
+    assert payload["total"] == result["people"]
+
+
+def test_a_writer_that_names_nothing_keeps_the_chosen_name(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+
+    again = gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+
+    assert again["namespace"] == "people_acme"
+    assert gd.read_registry(warehouse, registered)[WS_PEOPLE] == ACME
+
+
+def test_a_new_description_is_recorded(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+    renamed = gd.GraphNamespace(
+        WS_PEOPLE, "people_acme", "Acme Corp", "People of the Acme Corp account"
+    )
+
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=renamed)
+
+    assert gd.read_registry(warehouse, registered)[WS_PEOPLE] == renamed
+
+
+def test_a_name_another_graph_holds_is_refused_before_any_write(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+    before = gd.dataset_version(warehouse, registered, "people_acme")
+    thief = gd.GraphNamespace(OTHER_PEOPLE, "people_acme")
+
+    with pytest.raises(gd.NamespaceTakenError, match=WS_PEOPLE):
+        gd.materialize_graph(
+            warehouse, registered, OTHER_PEOPLE, demo_graph, name=thief
+        )
+
+    assert gd.dataset_version(warehouse, registered, "people_acme") == before
+    assert OTHER_PEOPLE not in gd.read_registry(warehouse, registered)
+
+
+def test_a_name_for_another_graph_is_refused(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match="names graph"):
+        gd.materialize_graph(warehouse, registered, OTHER_PEOPLE, Graph(), name=ACME)
+
+
+def test_a_name_that_is_not_an_identifier_is_refused(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    bad = gd.GraphNamespace(WS_PEOPLE, "people acme")
+    with pytest.raises(ValueError, match="SQL identifier"):
+        gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=bad)
+
+
+def test_a_chosen_name_needs_a_registry(
+    warehouse: DatasetService, config: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match="registry_namespace"):
+        gd.materialize_graph(warehouse, config, WS_PEOPLE, Graph(), name=ACME)
+
+
+def test_writing_under_a_new_name_switches_the_entry(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph, name=ACME)
+    moved = gd.GraphNamespace(WS_PEOPLE, "people_acme_corp")
+
+    result = gd.materialize_graph(
+        warehouse, registered, WS_PEOPLE, demo_graph, name=moved
+    )
+
+    assert result["namespace"] == "people_acme_corp"
+    assert result["previous"] == "people_acme"
+    assert gd.read_registry(warehouse, registered)[WS_PEOPLE] == moved
+    # The old dataset is left for an explicit drop.
+    assert gd.read_namespace(warehouse, registered, "people_acme") is not None
+
+
+def test_renaming_copies_switches_then_drops(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    """Rename an existing graph's dataset: write the new one, switch the entry,
+    drop the old one, without reading the graph again."""
+    old = gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+    before = gd.read_namespace(warehouse, registered, old["namespace"])
+    assert before is not None
+
+    renamed = gd.rename_graph_namespace(warehouse, registered, ACME)
+
+    assert renamed["from"] == old["namespace"]
+    assert renamed["to"] == "people_acme"
+    assert renamed["rows"] == {logical: len(rows) for logical, rows in before.items()}
+    assert renamed["dropped"] == []
+    registry = gd.read_registry(warehouse, registered)
+    assert gd.graph_namespace(registered, WS_PEOPLE, registry) == "people_acme"
+    after = gd.read_namespace(warehouse, registered, "people_acme")
+    assert after is not None
+    assert sorted(r["slug"] for r in after["people"]) == sorted(
+        r["slug"] for r in before["people"]
+    )
+    # Both are there until the old one is dropped.
+    assert gd.read_namespace(warehouse, registered, old["namespace"]) is not None
+
+    dropped = gd.drop_namespace(warehouse, registered, old["namespace"])
+
+    assert set(dropped) == set(registered["data"]["tables"].values())
+    assert warehouse.list(namespace=old["namespace"]) == []
+    store = gd.load_store(warehouse, registered, ["people_acme"])
+    payload = search_payload.search(store, registered, query="", facet="", page=1)
+    assert payload["total"] == old["people"]
+
+
+def test_renaming_twice_is_a_no_op(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+    gd.rename_graph_namespace(warehouse, registered, ACME)
+    version = gd.dataset_version(warehouse, registered, "people_acme")
+
+    again = gd.rename_graph_namespace(warehouse, registered, ACME)
+
+    assert again["from"] == again["to"] == "people_acme"
+    assert again["rows"] == {}
+    assert gd.dataset_version(warehouse, registered, "people_acme") == version
+
+
+def test_renaming_can_drop_the_old_dataset_at_once(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    old = gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+
+    renamed = gd.rename_graph_namespace(warehouse, registered, ACME, drop_previous=True)
+
+    assert renamed["dropped"]
+    assert warehouse.list(namespace=old["namespace"]) == []
+
+
+def test_renaming_a_graph_never_written_says_so(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    with pytest.raises(ds.DatasetsMissingError):
+        gd.rename_graph_namespace(warehouse, registered, ACME)
+    assert gd.read_registry(warehouse, registered) == {}
+
+
+def test_a_copy_that_lost_rows_is_not_switched_to(
+    warehouse: DatasetService,
+    registered: dict[str, Any],
+    demo_graph: Graph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, demo_graph)
+    publish = gd.export.publish
+
+    def lossy(service: Any, config: dict[str, Any], tables: Any) -> None:
+        publish(service, config, {**tables, "people": tables["people"][:1]})
+
+    monkeypatch.setattr(gd.export, "publish", lossy)
+
+    with pytest.raises(gd.NamespaceCopyError, match="people"):
+        gd.rename_graph_namespace(warehouse, registered, ACME)
+    assert gd.read_registry(warehouse, registered) == {}
+
+
+def test_a_registered_dataset_is_never_dropped(
+    warehouse: DatasetService, registered: dict[str, Any]
+) -> None:
+    gd.materialize_graph(warehouse, registered, WS_PEOPLE, Graph(), name=ACME)
+
+    with pytest.raises(ValueError, match="still the dataset of"):
+        gd.drop_namespace(warehouse, registered, "people_acme")
+    with pytest.raises(ValueError, match="registry"):
+        gd.drop_namespace(warehouse, registered, REGISTRY)
+
+
+def test_copy_namespace_copies_a_dataset_that_is_no_graphs(
+    warehouse: DatasetService, registered: dict[str, Any], demo_graph: Graph
+) -> None:
+    """A whole-directory export is a namespace of its own, not a graph's."""
+    tables = gd.export.build_rows(demo_graph, registered)
+    gd.export.publish(warehouse, registered, tables)
+
+    rows = gd.copy_namespace(warehouse, registered, "people", "people_all")
+
+    assert rows["people"] == len(tables["people"])
+    assert gd.read_registry(warehouse, registered) == {}
+
+
 def test_a_linkedin_url_only_a_later_source_states_is_kept(
     config: dict[str, Any],
 ) -> None:

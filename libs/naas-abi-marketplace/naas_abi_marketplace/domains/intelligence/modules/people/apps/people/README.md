@@ -77,7 +77,7 @@ Everything below is `config.yaml`. Nothing here needs a code change.
 | `profile.facts` | The row under the name on a profile |
 | `profile.contact` | Email, phone and LinkedIn links under the place line, in this order |
 | `profile.sections` | Which sections appear, in what order, under what title, and what each says when it is empty |
-| `data` | The dataset namespace and the table names to read |
+| `data` | The dataset namespace and the table names to read; `registry_namespace` to name each graph's dataset yourself (below) |
 | `privacy` | What the exporter refuses to publish, and `publish_contact_details` |
 
 **Your own logo and favicon:** drop the files in `web/assets/`, then name them:
@@ -97,6 +97,31 @@ startup error, not a broken image. The catalog tile is separate: that comes from
 **A different population:** point `data.tables` at your own tables, keeping the
 columns in `datasets.py`. `make people-datasets` is one way to fill them; any
 writer that produces those columns works.
+
+**Naming each graph's dataset:** with `backend: workspace_dataset`, a people
+graph's rows live in a namespace of their own, `<data.namespace>__<graph>` by
+default (`people__ws_1fe2cd925ef1_people`). To give them readable names, set
+`data.registry_namespace` and pass a name to the writer:
+
+```python
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.graph_datasets import (
+    GraphNamespace,
+    materialize_graph,
+)
+
+materialize_graph(service, config, iri, graph, name=GraphNamespace(
+    graph=iri, namespace="people_acme", label="Acme",
+    description="People of the Acme account"))
+```
+
+The name, label and description are recorded in the table `graph_namespaces`
+of the registry namespace (one row per graph: `graph`, `namespace`, `label`,
+`description`), and the app reads the graph's dataset from there. A graph with
+no row keeps the default name. `rename_graph_namespace` moves an existing
+dataset to its chosen name from the rows already written (copy, row counts
+checked, then the registry is switched), and `drop_namespace` removes the old
+one. The registry lists every graph's name and description: keep its namespace
+out of what workspaces are given.
 
 ## A second directory, on the same app
 

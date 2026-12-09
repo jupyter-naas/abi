@@ -582,9 +582,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--data-path", default=None, help="Warehouse path for --catalog"
     )
+    parser.add_argument(
+        "--namespace",
+        default=None,
+        help="Dataset namespace to write (default: the config's data.namespace)",
+    )
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
+    if args.namespace:
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", args.namespace):
+            parser.error(f"--namespace must be a SQL identifier: {args.namespace!r}")
+        config = {**config, "data": {**config["data"], "namespace": args.namespace}}
     print(f"Reading {args.graph}", flush=True)
     graph = load_graph(args.graph)
 
