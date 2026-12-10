@@ -119,8 +119,14 @@ export default async function RootLayout({
         {/* The workspace's or organization's colors this page last showed, before it paints: no
             flash of the platform's colors on a hard refresh (lib/brand-color-cache.ts). A plain
             inline script, run while the HTML is read: next/script's beforeInteractive waits for
-            Next's runtime, after the first paint. */}
-        <script id="nexus-brand-colors-boot" dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }} />
+            Next's runtime, after the first paint. It carries the page's nonce, as the
+            scripts below (the CSP blocks an inline script without it). */}
+        <script
+          id="nexus-brand-colors-boot"
+          nonce={nonce}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }}
+        />
       </head>
       <body className={`${inter.className} antialiased`}>
         {/* Plain scripts, parsed before the app's modules run (they run only once the page

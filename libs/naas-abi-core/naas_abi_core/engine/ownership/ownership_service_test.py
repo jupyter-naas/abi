@@ -9,6 +9,7 @@ from naas_abi_core.engine.ownership.ownership_ports import (
     LeaseRecord,
 )
 from naas_abi_core.engine.ownership.ownership_service import (
+    FORGED_RETRIES,
     Claim,
     EngineAlreadyServing,
     EngineOwnership,
@@ -411,6 +412,28 @@ def test_a_deleted_lease_is_taken_again_by_its_engine():
 # lease from one.
 
 
+class RacedLease(InMemoryLease):
+    """A forger that wins every race it can, whatever the machine's speed: a revision
+    no engine wrote lands between each write's read and the write, ``FORGED_RETRIES - 1``
+    writes in a row, then one write gets through. What the code promises to beat; a
+    longer flood is a known limit (``ownership/AGENTS.md``, #924)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.racing = False
+        self.lost_in_a_row = 0
+        self.forged = 0
+
+    async def update(self, holder, revision: int) -> int:
+        if self.racing and self.lost_in_a_row < FORGED_RETRIES - 1:
+            self.lost_in_a_row += 1
+            self.forged += 1
+            await self.forge()
+        else:
+            self.lost_in_a_row = 0
+        return await super().update(holder, revision)
+
+
 async def forge_every(lease: InMemoryLease, seconds: float, stop: asyncio.Event):
     while not stop.is_set():
         await lease.forge()
@@ -475,16 +498,15 @@ def test_a_forged_lease_is_taken_after_one_period_without_an_engine():
 
 def test_a_live_engine_behind_forged_revisions_still_makes_a_new_one_fail():
     async def scenario():
-        lease = InMemoryLease()
+        lease = RacedLease()
         other = await Serving(lease, holder("other")).start()
-        stop = asyncio.Event()
-        forging = asyncio.create_task(forge_every(lease, 0.01, stop))
+        lease.racing = True
 
         with pytest.raises(EngineAlreadyServing) as raised:
             await EngineOwnership(lease, holder("me"), TIMING).claim()
-        stop.set()
-        await forging
+        lease.racing = False
 
+        assert lease.forged >= FORGED_RETRIES - 1  # every renewal raced
         assert raised.value.holder == holder("other")
         assert other.names() == []
         await other.stop()
@@ -513,7 +535,7 @@ def test_a_standby_takes_over_a_dead_engine_through_forged_revisions():
 
 def test_a_standby_does_not_take_over_a_live_engine_through_forged_revisions():
     async def scenario():
-        lease = InMemoryLease()
+        lease = RacedLease()
         other = await Serving(lease, holder("other", "r1")).start()
         standby = EngineOwnership(
             lease,
@@ -521,14 +543,13 @@ def test_a_standby_does_not_take_over_a_live_engine_through_forged_revisions():
             OwnershipTiming(lease_seconds=0.4, standby_timeout_seconds=1.2),
         )
         assert await standby.claim() is Claim.STANDBY
-        stop = asyncio.Event()
-        forging = asyncio.create_task(forge_every(lease, 0.01, stop))
+        lease.racing = True
 
         with pytest.raises(StandbyTimedOut):
             await standby.wait_for_lease()
-        stop.set()
-        await forging
+        lease.racing = False
 
+        assert lease.forged >= FORGED_RETRIES - 1  # every renewal raced
         assert other.names() == []
         await other.stop()
 

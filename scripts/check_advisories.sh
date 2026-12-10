@@ -5,7 +5,8 @@
 #
 # - uv: the repository's root uv.lock (the release image and the compose `abi`
 #   service install it) and the Nexus API's, against
-#   .github/advisories-allowlist.txt. Needs uv 0.12 or later (`uv audit`).
+#   .github/advisories-allowlist.txt. Needs uv 0.12 or later (`uv audit`, its
+#   JSON report) and python3.
 # - npm: the Nexus apps' pnpm-lock.yaml, production dependencies, moderate and
 #   above, against .github/npm-advisories-allowlist.txt. Needs pnpm and python3.
 #
@@ -35,21 +36,48 @@ reports=()
 for project in "$root" "$nexus/apps/api"; do
   echo "== ${project#"$root"/}: uv.lock"
   (cd "$project" && uv audit --frozen --preview-features audit-command "${args[@]}") || status=1
-  # The same audit with nothing ignored, to find the stale lines below. (uv's own
-  # "does not match" warning also names an alias of an ignored advisory.)
-  report="$work/uv-${#reports[@]}.txt"
+  # The same audit with nothing ignored, as JSON, to find the stale lines below.
+  # The text report names each advisory by one id only (uv 0.13 leaves its aliases
+  # out); the JSON one gives its id, display id and aliases.
+  report="$work/uv-${#reports[@]}.json"
   reports+=("$report")
-  (cd "$project" && uv audit --frozen --preview-features audit-command) > "$report" 2>&1 || true
+  (cd "$project" && uv audit --frozen --preview-features audit-command,json-output \
+    --output-format json) > "$report" 2>"$work/uv-audit.err" || true
 done
 
-# An allow-listed advisory that no audited lock reports is stale.
-for id in "${ids[@]}"; do
-  # Whole ids: PYSEC-2026-1325 is not PYSEC-2026-13250.
-  if ! grep -qwF -- "$id" "${reports[@]}"; then
-    echo "$allowlist: $id matches no lock any more: remove its line" >&2
-    status=1
-  fi
-done
+# An allow-listed advisory that no audited lock reports, by any of its names, is
+# stale. Whole ids: PYSEC-2026-1325 is not PYSEC-2026-13250.
+python3 - "$allowlist" "${reports[@]}" <<'PY' || status=1
+import json
+import sys
+
+allowlist_path, *report_paths = sys.argv[1:]
+reported = set()
+for path in report_paths:
+    try:
+        with open(path) as file:
+            vulnerabilities = json.load(file)["vulnerabilities"]
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f"uv audit gave no JSON report ({path}): {error}")
+    for vulnerability in vulnerabilities:
+        reported.add(vulnerability.get("id"))
+        reported.add(vulnerability.get("display_id"))
+        reported.update(vulnerability.get("aliases") or ())
+
+stale = False
+with open(allowlist_path) as file:
+    for line in file:
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        if fields[0] not in reported:
+            print(
+                f"{allowlist_path}: {fields[0]} matches no lock any more: remove its line",
+                file=sys.stderr,
+            )
+            stale = True
+sys.exit(1 if stale else 0)
+PY
 
 echo "== ${nexus#"$root"/}: pnpm-lock.yaml (production dependencies)"
 # pnpm exits non-zero whenever it finds an advisory: the report decides.

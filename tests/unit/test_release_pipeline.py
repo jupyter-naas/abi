@@ -7,6 +7,7 @@ reason for every advisory the check lets through."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ import sys
 import tomllib
 from pathlib import Path
 from textwrap import dedent
+from typing import Any
 
 import pytest
 import yaml
@@ -274,40 +276,82 @@ def test_advisories_job_audits_npm_like_the_uv_locks() -> None:
     )
 
 
-def test_advisory_check_finds_a_stale_line_whose_id_prefixes_a_reported_one(
-    tmp_path: Path,
-) -> None:
-    # A stale PYSEC-2026-1325 must not pass on a lock reporting PYSEC-2026-13250.
-    (tmp_path / "scripts").mkdir()
+def _advisory_check(tmp_path: Path, allowlist: str, reported: dict) -> Any:
+    """``scripts/check_advisories.sh`` against ``allowlist``, with a uv that is clean
+    with the allow-list applied and reports ``reported`` (its JSON report) without it."""
+    (tmp_path / "scripts").mkdir(parents=True)
     shutil.copy(REPO / "scripts/check_advisories.sh", tmp_path / "scripts")
     (tmp_path / ".github").mkdir()
-    (tmp_path / ".github/advisories-allowlist.txt").write_text(
-        "PYSEC-2026-1325 ignore  # pkg 1.0: a line the locks no longer need\n"
-    )
+    (tmp_path / ".github/advisories-allowlist.txt").write_text(allowlist)
     (tmp_path / ".github/npm-advisories-allowlist.txt").write_text("")
     (tmp_path / "libs/naas-abi/naas_abi/apps/nexus/apps/api").mkdir(parents=True)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    # uv: clean with the allow-list applied, PYSEC-2026-13250 without it.
+    (tmp_path / "report.json").write_text(json.dumps(reported))
     (bin_dir / "uv").write_text(
-        dedent("""\
+        dedent(f"""\
             #!/bin/sh
             case "$*" in *--ignore*) echo "Found no known vulnerabilities"; exit 0 ;; esac
-            echo "- pkg 1.0 has PYSEC-2026-13250"; exit 1
+            case "$*" in *"--output-format json"*) cat '{tmp_path / "report.json"}'; exit 1 ;; esac
+            echo "uv audit: text output asked"; exit 1
             """)
     )
     (bin_dir / "pnpm").write_text("#!/bin/sh\necho '{\"advisories\": {}}'\n")
     for tool in ("uv", "pnpm"):
         (bin_dir / tool).chmod(0o755)
-    result = subprocess.run(
+    return subprocess.run(
         ["bash", str(tmp_path / "scripts/check_advisories.sh")],
         capture_output=True,
         text=True,
         env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
         check=False,
     )
+
+
+def _reported(id_: str, display_id: str, aliases: list[str]) -> dict:
+    return {
+        "schema": {"version": "preview"},
+        "vulnerabilities": [
+            {
+                "dependency": {"name": "pkg", "version": "1.0"},
+                "id": id_,
+                "display_id": display_id,
+                "aliases": aliases,
+            }
+        ],
+    }
+
+
+def test_advisory_check_finds_a_stale_line_whose_id_prefixes_a_reported_one(
+    tmp_path: Path,
+) -> None:
+    # A stale PYSEC-2026-1325 must not pass on a lock reporting PYSEC-2026-13250.
+    result = _advisory_check(
+        tmp_path,
+        "PYSEC-2026-1325 ignore  # pkg 1.0: a line the locks no longer need\n",
+        _reported("GHSA-aaaa-bbbb-cccc", "PYSEC-2026-13250", ["CVE-2026-13250"]),
+    )
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PYSEC-2026-1325 matches no lock any more" in result.stderr
+
+
+def test_advisory_check_knows_an_advisory_by_any_of_its_aliases(tmp_path: Path) -> None:
+    """uv 0.13 (the version CI pins) names each advisory once in its text report and
+    leaves its aliases out: a line kept by an alias is not stale (#904 QA)."""
+    result = _advisory_check(
+        tmp_path,
+        "GHSA-r374-rxx8-8654 ignore  # paramiko 3.5.1: held by paramiko<4\n"
+        "PYSEC-2026-2858 until-fixed  # paramiko 3.5.1: held by paramiko<4\n",
+        _reported("GHSA-r374-rxx8-8654", "PYSEC-2026-2858", ["CVE-2026-2858"]),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "matches no lock" not in result.stderr
+    result = _advisory_check(
+        tmp_path / "by-alias",
+        "CVE-2026-2858 ignore  # paramiko 3.5.1: held by paramiko<4\n",
+        _reported("GHSA-r374-rxx8-8654", "PYSEC-2026-2858", ["CVE-2026-2858"]),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def _changed_apps_script() -> str:

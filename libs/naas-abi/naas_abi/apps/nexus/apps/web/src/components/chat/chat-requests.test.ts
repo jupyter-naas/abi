@@ -264,7 +264,8 @@ describe('an image of an answer', () => {
 
 describe('the PDF panel', () => {
   async function open(url: string) {
-    vi.mocked(fetch).mockResolvedValue(new Response(new Blob(['%PDF-1.4']), { headers: { 'content-type': 'application/pdf' } }));
+    // A string body: jsdom's Blob has no stream(), which the Response of Node 22 reads.
+    vi.mocked(fetch).mockResolvedValue(new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }));
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);

@@ -10,7 +10,6 @@ import re
 from pathlib import Path
 
 import pytest
-import tomllib
 from support import (
     REDIRECT,
     ROOT,
@@ -31,6 +30,11 @@ from naas_abi_idp.keys import REFRESH_SECONDS
 from naas_abi_idp.models import CLIENTS, REFRESH_TOKENS, USERS, User
 from naas_abi_idp.ports import RateLimited
 from naas_abi_idp.secrets_hash import hash_secret, token_id
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 (requires-python ">=3.10")
+    import tomli as tomllib
 
 ABI = ("abi", "abi-secret-abi-secret")
 VICTIM = "admin@corp.example"
