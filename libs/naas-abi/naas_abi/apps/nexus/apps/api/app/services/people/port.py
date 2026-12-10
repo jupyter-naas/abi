@@ -227,6 +227,17 @@ class AlreadyActiveError(AlreadyMemberError):
         self.scope = ""
 
 
+class NotOfOrganizationError(LookupError):
+    """The person does not belong to the organization a change of access names: 404.
+    Bringing them in is an invitation, which an existing account accepts first
+    (#905, Bn1)."""
+
+    def __init__(self, user_id: str, organization_id: str) -> None:
+        super().__init__(f"{user_id} is not of the organization {organization_id}")
+        self.user_id = user_id
+        self.organization_id = organization_id
+
+
 class UnknownInvitationError(LookupError):
     """No pending invitation of this id for the person asking: 404."""
 

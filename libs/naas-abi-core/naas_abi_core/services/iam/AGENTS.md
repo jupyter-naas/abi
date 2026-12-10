@@ -2622,7 +2622,8 @@ The engine's broker control (`engine/nats_broker_control.py`,
 `abi.broker.v1.<operation>`) creates the streams and consumers modules use
 and writes the jobs stream for them, checked against `broker_grants`:
 modules never create or change a stream or a consumer. `broker.py` documents what each grant
-reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `$` or `_` is
+reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `nexus` (Nexus's
+own broadcasts, `nexus.coordination`: Socket.IO rooms and cache invalidations), `$` or `_` is
 refused at submission and approval. A module's connection is offered `broker.IAM_ALWAYS`
 only; the other IAM operations (every mutation, every list) need
 the matching `iam:` action. Bus and event grants follow the action

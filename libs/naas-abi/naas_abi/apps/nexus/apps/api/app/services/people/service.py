@@ -78,6 +78,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     Level,
     NewUser,
     NoProviderError,
+    NotOfOrganizationError,
     PendingInvitation,
     PeopleMailer,
     PeopleStorePort,
@@ -650,12 +651,18 @@ class PeopleService:
         organization's workspaces: those left out are left), their capability
         groups (the full set wanted of the organization's) and their level. None
         leaves that part as it is. Someone with no workspace left and no org admin
-        seat stays among the organization's people ("<O> people")."""
+        seat stays among the organization's people ("<O> people").
+
+        Only for a person who belongs to the organization already
+        (``NotOfOrganizationError`` otherwise): bringing someone in is an invitation,
+        which an existing account accepts first (#905, Bn1)."""
         if level is not None and level not in LEVELS:
             raise ValueError(f"Unknown level {level!r}")
         if await self.store.get(user_id) is None:
             raise UnknownUserError(user_id)
         org = await self.access.container("organization", organization_id)
+        if not await self.access.belongs(user_id, org):
+            raise NotOfOrganizationError(user_id, organization_id)
         joins: list[Seat] = []
         leaves: list[Seat] = []
 

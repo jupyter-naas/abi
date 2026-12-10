@@ -774,7 +774,11 @@ the grant at once, and the organization's admin then wrote into that person's dr
   claims it first (pending to accepted in one write: a decline or another accept that answered it meanwhile wins),
   then applies the grant as the inviting person, who must still be allowed to give it (else it is pending again),
   keeping what the person holds already and giving the rest, then the drive files of the membership are written.
-  Someone who never signed in keeps the flow of before. A workspace in no organization is its own: its owner
+  Someone who never signed in keeps the flow of before. Changing a person's access in an organization is for its
+  people only: `PeopleService.change_access` refuses someone who does not belong to it (`NotOfOrganizationError`,
+  404), and the organization's Role routes (`GET`/`PUT /organizations/{id}/members/{user}/roles`) answer 404 for
+  someone not of it, as its other member routes do; bringing them in is an invitation
+  (`workspaces__cross_organization_routes_test.py`). A workspace in no organization is its own: its owner
   (`PATCH /workspaces/{id}` `owner_id`) must already work in it, as an organization's must be of the organization.
 
 ## Decisions

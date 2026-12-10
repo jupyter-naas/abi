@@ -443,3 +443,58 @@ async def test_a_level_changed_in_an_organizations_role_is_its_own_alone(roles_a
 def _members(world, group_id: str) -> set[str]:
     with as_service_account("api"):
         return set(world.iam.list_group_members(group_id))
+
+
+@pytest.mark.asyncio
+async def test_an_organizations_role_is_only_for_its_people(roles_api) -> None:
+    """Bn1 (#905), the Role editor of main: an org-a admin cannot put Dan, who works in
+    org-b only, into org-a through his Role there (no invitation, no consent). Reading
+    and changing it answer 404 as for anyone not of the organization; IAM is unchanged."""
+    api = roles_api
+    world = api.nexus
+    org_a = _levels(world, ORG_A)
+    before = _held(world, "dan")
+    async with api.as_("aadmin") as http:
+        options = (await http.get("/api/organizations/org-a/members/role-options")).json()
+        ids = {o["kind"]: o["id"] for o in options["groups"] if o["kind"] in ("own", "admins")}
+        ws_a = world.wa.members_group_id
+        read = await http.get("/api/organizations/org-a/members/dan/roles")
+        for groups in (
+            [org_a.members, str(ws_a)],
+            [org_a.members, ids["own"], ids["admins"]],
+        ):
+            r = await http.put(
+                "/api/organizations/org-a/members/dan/roles",
+                json={"groups": groups, "policies": []},
+            )
+            assert r.status_code == 404, r.text
+    assert read.status_code == 404, read.text
+    assert _held(world, "dan") == before
+    assert not await MEMBERSHIPS.belongs_to("dan", ORG_A)
+
+
+@pytest.mark.asyncio
+async def test_the_people_service_changes_access_for_the_organizations_people_alone(
+    roles_api,
+) -> None:
+    """Bn1 (#905): ``change_access`` refuses someone who does not belong to the
+    organization, whoever calls it; they are asked through an invitation instead."""
+    from naas_abi.apps.nexus.apps.api.app.services.people import runtime as people_runtime
+    from naas_abi.apps.nexus.apps.api.app.services.people.port import (
+        NotOfOrganizationError,
+        WorkspaceAccess,
+    )
+
+    world = roles_api.nexus
+    before = _held(world, "dan")
+    with pytest.raises(NotOfOrganizationError):
+        await people_runtime.RUNTIME.service(None).change_access(
+            user_id="dan",
+            organization_id="org-a",
+            by=SimpleNamespace(id="aadmin"),
+            level="member",
+            org_admin=True,
+            workspaces=[WorkspaceAccess(id="ws-a", admin=False)],
+            among=["ws-a", "ws-a2"],
+        )
+    assert _held(world, "dan") == before

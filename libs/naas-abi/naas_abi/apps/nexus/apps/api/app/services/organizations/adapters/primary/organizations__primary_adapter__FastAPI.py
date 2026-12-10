@@ -1269,6 +1269,13 @@ async def org_members_roles(
     return await roles_of_batch(org_container(org_id), principal)
 
 
+async def _require_org_member(service: OrganizationService, org_id: str, user_id: str) -> None:
+    """404 unless ``user_id`` is one of the organization's people, as the other member
+    routes answer."""
+    if await service.get_organization_member(org_id=org_id, user_id=user_id) is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+
+
 @router.get(
     "/{org_id}/members/{user_id}/roles",
     dependencies=[
@@ -1280,9 +1287,14 @@ async def org_members_roles(
         )
     ],
 )
-async def org_member_roles(org_id: str, user_id: str) -> HeldRolesView:
+async def org_member_roles(
+    org_id: str,
+    user_id: str,
+    service: OrganizationService = Depends(get_organization_service),
+) -> HeldRolesView:
     """What a member holds in the organization (its groups and its workspaces'), as a
-    change of their Role starts from."""
+    change of their Role starts from. Someone not of it: 404."""
+    await _require_org_member(service, org_id, user_id)
     try:
         principal = await MEMBERSHIPS.principal_id(user_id)
     except UnknownUserError as exc:
@@ -1316,6 +1328,9 @@ async def set_org_member_roles(
     and the policies attached here as the caller."""
     if user_id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot change your own access")
+    # Only the organization's people: bringing someone in is an invitation, which an
+    # existing account accepts first (#905, Bn1).
+    await _require_org_member(service, org_id, user_id)
     try:
         principal = await MEMBERSHIPS.principal_id(user_id)
     except UnknownUserError as exc:
