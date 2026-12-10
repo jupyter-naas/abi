@@ -6,8 +6,8 @@ name: Build Agent Sandbox Image
 # (`--version`) before anything is published. On a pull request that changes
 # the image, only these checks run. On main (or by hand), each platform is
 # pushed by digest, then one multi-arch index joins them: this workflow
-# prints the index digest to put in the openshell adapter's `templates` or a
-# profile's `placement["image"]`.
+# prints the index digest to put in the openshell adapter's `templates` or in
+# an agent program's `image` (services.agent_session.programs).
 
 on:
   push:
@@ -195,6 +195,6 @@ jobs:
             echo "\`${IMAGE}@${DIGEST}\`"
             echo
             echo "One index for linux/amd64 and linux/arm64. Put this reference in the"
-            echo "openshell adapter's \`templates\`, or in a profile's \`placement[\"image\"]\`"
-            echo "for sessions on enrolled machines."
+            echo "openshell adapter's \`templates\`, or in an agent program's \`image\`"
+            echo "(\`services.agent_session.programs\`) for sessions on enrolled machines."
           } >> "$GITHUB_STEP_SUMMARY"
