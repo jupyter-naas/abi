@@ -2,6 +2,72 @@
 
 <!-- version list -->
 
+## v0.12.0 (2026-12-08)
+
+### Features
+
+- **core**: Record_many, a batch in one call with one authorization per actor
+  ([#1817](https://github.com/jupyter-naas/abi/pull/1817),
+  [`add6ea0`](https://github.com/jupyter-naas/abi/commit/add6ea0d5d14fec41c90f8dc13dedc1d5d9603b5))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+
+## v0.11.0 (2026-12-03)
+
+### Features
+
+- **sdk**: A vector collection's embedding model for modules
+  ([`c3d53a8`](https://github.com/jupyter-naas/abi/commit/c3d53a8437ecc469bf72d846db12f9e1135362a5))
+
+- **sdk**: Vector documents and hits carry metadata only
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`2337b9f`](https://github.com/jupyter-naas/abi/commit/2337b9fad9538a6523846fffc9f48039d2ea9401))
+
+- **vector-store**: A first embedding model is declared on a filled collection
+  ([`5071783`](https://github.com/jupyter-naas/abi/commit/5071783fcddce7ab06d192cfac5c90570472bb9d))
+
+- **vector-store**: Keyword search travels over NATS
+  ([`a6811b7`](https://github.com/jupyter-naas/abi/commit/a6811b70b5223ed2ff1eb684a6d86b40d3f0b344))
+
+
+## v0.10.0 (2026-12-02)
+
+### Features
+
+- **dataset**: Table history and stats (last change, size) in the port and the Nexus API
+  ([#1687](https://github.com/jupyter-naas/abi/pull/1687),
+  [`7812ae7`](https://github.com/jupyter-naas/abi/commit/7812ae7cc82695dde290d4a23c3e635f9e15b613))
+
+
+## v0.9.0 (2026-12-01)
+
+### Features
+
+- **nexus**: Pause an automation's schedules, from Orchestrations
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e4bb24c`](https://github.com/jupyter-naas/abi/commit/e4bb24ca395649755054a3aa654912f22a8c058d))
+
+
+## v0.8.2 (2026-11-30)
+
+### Bug Fixes
+
+- **iam**: Compare revocation floors with a sub-second issue instant
+  ([#872](https://github.com/jupyter-naas/abi/pull/872),
+  [`019f536`](https://github.com/jupyter-naas/abi/commit/019f536a154ea2fa8555adf49cafcd67076e5ddd))
+
+
+## v0.8.1 (2026-11-27)
+
+### Bug Fixes
+
+- **idp**: Send sign-in codes from the deployment's own mailbox
+  ([`a636703`](https://github.com/jupyter-naas/abi/commit/a63670301009bfdd7d50c5f9b34b0f1327660654))
+
+
 ## v0.8.0 (2026-11-23)
 
 ### Features

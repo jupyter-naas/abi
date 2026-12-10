@@ -91,7 +91,8 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
   });
 }
 
-export function absoluteTime(iso: string | null | undefined): string {
+/** ``timeZone``: an IANA name (an organization's); the browser's when left out. */
+export function absoluteTime(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return '';
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return iso;
@@ -102,6 +103,7 @@ export function absoluteTime(iso: string | null | undefined): string {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+    timeZone,
   });
 }
 

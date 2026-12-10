@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearViewFlag, setViewFlag } from './view-flag';
-import { trackEvent, trackPageView } from './analytics-tracking';
+import { pageScope, trackEvent, trackPageView } from './analytics-tracking';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
 
@@ -29,5 +29,22 @@ describe('trackEvent', () => {
     trackEvent('page_viewed', { workspace_id: 'ws-alpha' });
     trackPageView({ workspace_id: 'ws-alpha' });
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('pageScope', () => {
+  it('reads the workspace of a workspace page and the organization of an organization page (#1658)', () => {
+    expect(pageScope('/workspace/ws-1/chat')).toEqual({ workspace_id: 'ws-1' });
+    expect(pageScope('/organizations/org-1/settings/general')).toEqual({ organization_id: 'org-1' });
+    expect(pageScope('/organizations/org-1')).toEqual({ organization_id: 'org-1' });
+    expect(pageScope('/settings/general')).toEqual({});
+    expect(pageScope('/organizations')).toEqual({});
+  });
+
+  it('sends the organization of an organization page', () => {
+    trackPageView({ ...pageScope('/organizations/org-1/settings/general') });
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(body.organization_id).toBe('org-1');
+    expect(body.workspace_id).toBeUndefined();
   });
 });

@@ -10,7 +10,7 @@ Routes
 * ``POST   /api/apps/access-token``            — scoped link for ``/app-html/``
 * ``POST   /api/apps/remote-grant``            — open a remote module's app
 * ``POST   /api/apps/remote-grant/revoke``     — end the caller's remote app grants
-* ``POST   /api/apps/sso-token``               — ES256 token for a portal of the workspace's organization
+* ``POST   /api/apps/sso-token``               — ES256 token for one app's portal (OpenApp on ``app_id``), of the workspace's organization
 * ``GET    /api/apps/pages-sso/jwks.json``     — the public keys portals verify it with (public)
 
 Discovery mirrors the pattern used by the agents adapter
@@ -48,8 +48,10 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
 from naas_abi.apps.nexus.apps.api.app.services.apps.assets import BROWSER_ASSET_SUFFIXES
 from naas_abi.apps.nexus.apps.api.app.services.apps.links import LinkLimitReached
 from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
+    dev_app_url,
     mint_pages_sso_token,
     normalize_hostname,
+    pages_sso_audiences,
     portal_hostnames,
     public_jwks,
 )
@@ -63,6 +65,7 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.remote.grant import (
     MODULE_ID_PATTERN,
 )
 from naas_abi.apps.nexus.apps.api.app.services.apps.scopes import app_scope
+from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
@@ -70,6 +73,7 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as.runtime import audited_op
 from naas_abi.apps.nexus.apps.api.app.utils.public_urls import (
     resolve_public_module_asset_url,
 )
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.module_scopes import APP
 from pydantic import BaseModel, Field
 
@@ -705,16 +709,22 @@ async def revoke_remote_app_grants(
 
 
 class PagesSsoTokenRequest(BaseModel):
-    """Mint a short-lived token for a Pages portal of the workspace's organization."""
+    """Mint a short-lived ES256 token for the portal of one app the caller may open.
+
+    ``app_id`` (required) is the app (``module:OpenApp``), ``audience`` its portal
+    hostname, registered to the workspace's organization. The email is the
+    signed-in user; the body cannot name another.
+    """
 
     workspace_id: str = Field(..., min_length=1, max_length=100)
     audience: str = Field(
         ...,
         min_length=1,
         max_length=255,
-        description="Portal hostname, e.g. portal.example.com: one the configuration "
-        "registers to the workspace's organization (pages_sso_portals)",
+        description="Portal hostname, e.g. portal.example.com: the app's host, which the "
+        "configuration registers to the workspace's organization (pages_sso_portals)",
     )
+    app_id: str = Field(..., min_length=1, max_length=200)
 
 
 class PagesSsoTokenResponse(BaseModel):
@@ -728,22 +738,51 @@ class PagesSsoTokenResponse(BaseModel):
 @router.post(
     "/sso-token",
     response_model=PagesSsoTokenResponse,
-    dependencies=[declares("UseApp")],
+    dependencies=[declares("module:OpenApp")],
 )
 async def create_pages_sso_token(
     body: PagesSsoTokenRequest,
     current_user: User = Depends(get_current_user_required),
 ) -> PagesSsoTokenResponse:
-    """A token so a portal of the workspace's organization skips a second login:
-    for a hostname the configuration registers to that organization, naming it,
-    signed with ES256 (``pages_sso.py``)."""
-    await authz.require("UseApp", user=current_user, workspace=body.workspace_id, id="-")
+    """Issue a token so the portal of one app can skip a second login.
+
+    The email is always the signed-in user. The caller must be allowed to open
+    the app (``module:OpenApp``), and the audience must be that app's host. On a
+    local Nexus on loopback, ``nexus_dev_app_urls`` may add the host of that
+    app's dev origin (``dev_app_url``). The audience must also be a hostname the
+    configuration registers to the workspace's organization (``pages_sso_portals``).
+    The token names the app and the organization, and is signed with ES256
+    (``pages_sso.py``): portals verify it with the public key set.
+    """
+    try:
+        # The portal's session would be a credential of its own (oidc/AGENTS.md).
+        credentials.refuse_a_limited_credential("sign in to a portal")
+    except PermissionDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     live = _live_settings()
-    if not live.pages_sso_signing_key:
-        raise HTTPException(status_code=503, detail="Pages SSO is not configured")
     host = normalize_hostname(body.audience)
     if host is None:
         raise HTTPException(status_code=400, detail="audience must be a hostname")
+    app_id = body.app_id.strip()
+    scope = app_scope(app_id)
+    if scope is None:
+        raise HTTPException(status_code=400, detail="app_id names no app")
+    await authz.require_scope(scope, user=current_user, workspace=body.workspace_id)
+    app = next((item for item in _scan_apps_catalog() if item.app_id == app_id), None)
+    if app is None:
+        raise HTTPException(status_code=400, detail="app_id names no app")
+    dev_url = dev_app_url(
+        app_id,
+        dev_app_urls=getattr(live, "nexus_dev_app_urls", ""),
+        nexus_env=getattr(live, "nexus_env", ""),
+        frontend_url=getattr(live, "frontend_url", ""),
+    )
+    if host not in pages_sso_audiences(app.url, dev_url):
+        raise HTTPException(status_code=400, detail="audience is not this app")
+    # Looked up after OpenApp: the answers below tell nothing to someone who may
+    # not open the app.
+    if not live.pages_sso_signing_key:
+        raise HTTPException(status_code=503, detail="Pages SSO is not configured")
     organization = await workspace_organization(body.workspace_id)
     if organization is None or host not in portal_hostnames(
         live.pages_sso_portals, organization[0], organization[1]
@@ -754,6 +793,7 @@ async def create_pages_sso_token(
             email=str(current_user.email),
             user_id=str(current_user.id),
             organization_id=organization[0],
+            app_id=app_id,
             audience=host,
             signing_key=live.pages_sso_signing_key,
             expires_seconds=live.pages_sso_expire_seconds,

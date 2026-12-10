@@ -162,6 +162,12 @@ class EngineOwnershipLoader:
         if self.settings.role == "client":
             logger.info("Engine role is client: it serves nothing and hosts no jobs")
             return None
+        if self.settings.role == "api":
+            logger.info(
+                "Engine role is api: the HTTP API apart from the serving engine; "
+                "it serves nothing on NATS and hosts no jobs"
+            )
+            return None
         require_shared_backends(self.holder, self.local_backends)
 
         async def claim() -> Claim:

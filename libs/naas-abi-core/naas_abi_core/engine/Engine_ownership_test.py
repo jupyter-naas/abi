@@ -14,6 +14,7 @@ from naas_abi_core.engine.ownership.ownership_service import (
 from naas_abi_core.engine.ownership.tests.lease__secondary_adapter__generic_test import (
     holder,
 )
+from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 
 CONFIG = (
     "api: {}\n"
@@ -68,6 +69,7 @@ def parts(monkeypatch):
         start_jobs=MagicMock(side_effect=lambda *a, **k: order.append("start_jobs")),
         stop_jobs=MagicMock(side_effect=lambda: order.append("stop_jobs")),
         expose=MagicMock(side_effect=lambda services: [primary(order)]),
+        backfill=MagicMock(),
     )
     # The endpoints are stubbed: built-in modules must not query them.
     monkeypatch.setattr(Engine, "on_initialized", lambda self: None)
@@ -81,6 +83,11 @@ def parts(monkeypatch):
     monkeypatch.setattr(EngineJobLoader, "start", found.start_jobs)
     monkeypatch.setattr(EngineJobLoader, "stop", found.stop_jobs)
     monkeypatch.setattr(EngineNATSLoader, "expose_services", found.expose)
+    monkeypatch.setattr(
+        "naas_abi_core.services.vector_store.CollectionModelBackfill."
+        "start_collection_model_backfill",
+        found.backfill,
+    )
     monkeypatch.setattr(
         EngineNATSLoader, "expose_overflow", lambda self, primaries, services=None: []
     )
@@ -124,6 +131,10 @@ def test_a_serving_engine_exposes_hosts_jobs_and_keeps_its_lease(parts):
     parts.start_jobs.assert_called_once()
     parts.keep.assert_called_once()
     parts.take_over.assert_not_called()
+    # The store it owns: the collections' models are backfilled from their vectors.
+    parts.backfill.assert_called_once()
+    (store,) = parts.backfill.call_args.args
+    assert isinstance(store, VectorStoreService)
     engine.shutdown()
 
 
@@ -137,6 +148,7 @@ def test_a_client_engine_serves_nothing_and_hosts_no_jobs(parts):
     parts.start_jobs.assert_not_called()
     parts.keep.assert_not_called()
     parts.take_over.assert_not_called()
+    parts.backfill.assert_not_called()  # the serving engine's store
     engine.shutdown()
 
 
@@ -239,10 +251,12 @@ def test_a_standby_engine_serves_and_hosts_jobs_only_after_the_handover(parts):
 
     parts.expose.assert_not_called()
     parts.start_jobs.assert_not_called()
+    parts.backfill.assert_not_called()
     start_serving = parts.take_over.call_args.args[0]
     start_serving()
     parts.expose.assert_called_once()
     parts.start_jobs.assert_called_once()
+    parts.backfill.assert_called_once()
     engine.shutdown()
 
 

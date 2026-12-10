@@ -27,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary import (
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import ArchiveLimits
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi_core.engine.call_context import as_service_account
@@ -58,15 +59,22 @@ def storage(tmp_path) -> ObjectStorageService:
     return storage
 
 
-def _client_factory(storage: ObjectStorageService):
+def _client_factory(storage: ObjectStorageService, limits: ArchiveLimits | None = None):
     app = FastAPI()
     register_service_exception_handlers(app)
     app.include_router(files_api.router, prefix="/api/files")
     user = {"id": "member"}
-    app.dependency_overrides[files_api.get_current_user_required] = lambda: SimpleNamespace(
-        id=user["id"]
+
+    def current_user():
+        return SimpleNamespace(id=user["id"])
+
+    app.dependency_overrides[files_api.get_current_user_required] = current_user
+    # The archive route reads the user on a session of its own (it holds none
+    # while the zip streams).
+    app.dependency_overrides[files_api.get_current_user_released] = current_user
+    app.dependency_overrides[get_files_service] = lambda: FilesService(
+        storage=storage, archive_limits=limits
     )
-    app.dependency_overrides[get_files_service] = lambda: FilesService(storage=storage)
 
     def as_(user_id: str) -> AsyncClient:
         user["id"] = user_id
@@ -345,9 +353,11 @@ def org_body(path: str, workspace_id: str = "ws-1") -> dict[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_the_organization_drive_is_read_by_its_people_and_written_by_its_admins(
+async def test_the_organization_drive_is_read_by_its_viewers_and_written_by_its_members(
     client, org_storage
 ) -> None:
+    """Writing Organization Files is a ``write`` action (catalog 20): its members write
+    them, as a workspace's members write Workspace Files."""
     for user in ("viewer", "member", "admin", "owner"):
         async with client(user) as http:
             listing = await http.get("/api/files/", params=org())
@@ -355,11 +365,10 @@ async def test_the_organization_drive_is_read_by_its_people_and_written_by_its_a
             assert {f["name"] for f in listing.json()["files"]} >= {"policy.md", "operations"}
             read = await http.get("/api/files/policy.md", params=org())
             assert read.json()["content"] == "# org-1 policy", user
-    for user in ("viewer", "member"):
-        async with client(user) as http:
-            assert (await http.post("/api/files/", json=org_body("x.md"))).status_code == 403
-            assert (await http.delete("/api/files/policy.md", params=org())).status_code == 403
-    for user in ("admin", "owner"):
+    async with client("viewer") as http:
+        assert (await http.post("/api/files/", json=org_body("x.md"))).status_code == 403
+        assert (await http.delete("/api/files/policy.md", params=org())).status_code == 403
+    for user in ("member", "admin", "owner"):
         async with client(user) as http:
             assert (await http.post("/api/files/", json=org_body(f"{user}.md"))).status_code == 200
             assert org_storage.get_object(ORG1, f"{user}.md") == b"x"
@@ -407,16 +416,16 @@ async def test_a_workspace_reaches_its_own_organizations_drive_alone(
 
 
 @pytest.mark.asyncio
-async def test_a_policy_at_the_organization_lets_members_write_one_folder(
+async def test_a_policy_at_the_organization_lets_viewers_write_one_folder(
     client, team, org_storage
 ) -> None:
     team.allow(
-        "member",
+        "viewer",
         ["nexus:PutOrgFile", "nexus:DeleteOrgFile"],
         ["${scope}/nexus:file/organization/operations/*"],
         team.org("org-1"),
     )
-    async with client("member") as http:
+    async with client("viewer") as http:
         assert (
             await http.post("/api/files/", json=org_body("operations/new.md"))
         ).status_code == 200

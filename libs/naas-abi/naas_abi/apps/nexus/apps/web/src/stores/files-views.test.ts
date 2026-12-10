@@ -81,15 +81,6 @@ describe('the active view', () => {
     expect(useFilesStore.getState()).toMatchObject({ activeSource: 'all', viewChoice: 'all' });
   });
 
-  it('the dock and Home open Workspace Files inside All Views, whatever was open before', () => {
-    useFilesStore.getState().chooseView('my-files');
-    useFilesStore.getState().openFilesEntry();
-    expect(useFilesStore.getState()).toMatchObject({
-      activeSource: 'workspace-files',
-      viewChoice: 'all',
-    });
-  });
-
   it('restores a Files URL state (drive, View picker, open view) at once', () => {
     useFilesStore.getState().chooseView('my-files');
     useFilesStore.getState().restoreFilesState({ drive: 'file_system', view: 'all', source: 'organization-files' });

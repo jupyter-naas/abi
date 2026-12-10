@@ -20,6 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.core.database import init_db
 from naas_abi.apps.nexus.apps.api.app.core.frame_headers import (
     embed_csp,
     frame_ancestors,
+    ignored_frame_origins,
     is_embeddable,
 )
 from naas_abi.apps.nexus.apps.api.app.core.logging import configure_logging
@@ -34,6 +35,10 @@ from naas_abi.apps.nexus.apps.api.app.core.transport_security import (
 from naas_abi.apps.nexus.apps.api.app.core.user_content import harden_active_content
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_worker import (
     start_chat_ingestion_consumer,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coordination.leader import (
+    periodically,
+    run_claimed,
 )
 from naas_abi.apps.nexus.apps.api.app.services.exceptions import (
     register_service_exception_handlers,
@@ -114,13 +119,24 @@ async def _sync_identity_graph() -> None:
     users and persons, organizations, workspaces, memberships and access roles,
     features and policies, and their setup processes. Event payloads only hold
     ids; this graph resolves them to people. One at a time: the boot's and one an
-    identity event scheduled would each read everything and rewrite the same graph.
+    identity event scheduled would each read everything and rewrite the same graph,
+    in this process or another.
     """
     global _identity_graph_sync_lock
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary import (
+        advisory_lock,
+    )
+
     if _identity_graph_sync_lock is None:
         _identity_graph_sync_lock = asyncio.Lock()
     async with _identity_graph_sync_lock:
-        await _sync_identity_graph_now()
+        # And one API process at a time (#1795): the others wait, then rebuild from
+        # what is committed by then.
+        async with advisory_lock.held(
+            database.async_engine, advisory_lock.IDENTITY_GRAPH_LOCK, what="Identity graph sync"
+        ):
+            await _sync_identity_graph_now()
 
 
 async def _sync_identity_graph_now() -> None:
@@ -444,6 +460,19 @@ async def _prepare_iam() -> None:
                 # Each organization and workspace has its access policy and its
                 # members and admins groups (made once for those that predate them).
                 await container_defaults.migrate(db)
+                # Features added since the offers were written, offered once by each
+                # offer that offers features (their levels decide who uses them).
+                try:
+                    from naas_abi.apps.nexus.apps.api.app.services.iam import (
+                        feature_introductions,
+                    )
+
+                    await feature_introductions.migrate(db)
+                except Exception:  # noqa: BLE001 - retried at the next start
+                    await db.rollback()
+                    log.exception(
+                        "The features introduced were not offered: the next start retries"
+                    )
                 # Once, after those: per-person attachments become groups (#1587).
                 # It stops with nothing recorded on a shape it does not know; one
                 # interrupted half way is finished next start. Who gains and loses
@@ -603,6 +632,17 @@ async def _hint_unlinked_users() -> None:
         )
 
 
+def _warn_of_the_retired_pages_sso_secrets() -> None:
+    """``PAGES_SSO_SECRET`` and ``PAGES_SSO_SECRETS`` sign nothing: Nexus signs with
+    ES256 now. Read where ``Settings`` read them: the process environment and ``.env``."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings_environment
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import retired_secret_warning
+
+    message = retired_secret_warning(settings_environment())
+    if message:
+        logging.getLogger(__name__).warning(message)
+
+
 async def _migrate_pending_invitations() -> None:
     """Pending invitations become invited people, once (``services/invites/migration.py``),
     in the background: the identity provider they name may answer after the API
@@ -618,6 +658,62 @@ async def _migrate_pending_invitations() -> None:
         )
         return
     await migrate_when_ready(AsyncSessionLocal, async_engine)
+
+
+def _install_workspace_models() -> None:
+    """The engine asks Nexus which chat model a remote module's turn uses in the
+    workspace it runs in (its offer's Models section, ``iam/workspace_models``). Read on
+    this loop. With no engine (a test), nothing to register."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam import workspace_models
+
+    try:
+        from naas_abi import ABIModule
+
+        registry = ABIModule.get_instance().engine.services.model_registry
+    except Exception:  # noqa: BLE001 - no engine here: no remote module turns either
+        logging.getLogger(__name__).warning(
+            "No model registry: remote modules' turns keep their own models"
+        )
+        return
+    workspace_models.install_substitute(registry, asyncio.get_running_loop())
+
+
+async def _offer_moves() -> None:
+    """What moves into each access policy, once each (``search_sources_offer``,
+    ``ontologies_offer``, ``files_offer``, ``graphs_offer``, ``models_offer``,
+    ``maps_offer``), and what each organization's people hold (``org_people_view``). Not
+    while IAM's moves wait: the next start does it."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+    from naas_abi.apps.nexus.apps.api.app.services.iam import (
+        authz,
+        files_offer,
+        graphs_offer,
+        maps_offer,
+        models_offer,
+        ontologies_offer,
+        org_people_view,
+        search_sources_offer,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
+
+    if authz.upgrading():
+        return
+    for move in (
+        search_sources_offer,
+        ontologies_offer,
+        files_offer,
+        graphs_offer,
+        org_people_view,
+        models_offer,
+        maps_offer,
+    ):
+        try:
+            async with AsyncSessionLocal() as db:
+                await move.migrate(db, iam_runtime.iam())
+        except Exception:  # noqa: BLE001 - retried at the next start
+            logging.getLogger(__name__).exception(f"{move.MIGRATION_NAME} could not run")
 
 
 async def _place_workspace_resources() -> None:
@@ -647,6 +743,55 @@ async def _move_legacy_avatars() -> None:
         logging.getLogger(__name__).warning("Legacy avatars not moved", exc_info=True)
 
 
+# A job every API process asks for at start, run by the one whose claim lands: the
+# others starting within this many seconds skip it (#1795).
+BOOT_JOB_SECONDS = 60.0
+RATE_LIMIT_CLEANUP_SECONDS = 24 * 3600.0
+# This process's own background tasks, cancelled at shutdown.
+_BACKGROUND: set[asyncio.Task[Any]] = set()
+
+
+def _start_coordination() -> None:
+    """Shared invalidation, limits and claims (``services/coordination``), and the
+    Socket.IO rooms on the same broadcast when it reaches other processes."""
+    log = logging.getLogger(__name__)
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.coordination import (
+            runtime as coordination,
+        )
+
+        coordination.start_coordination()
+        if coordination.shared():
+            from naas_abi.apps.nexus.apps.api.app.services.websocket.broadcast_manager import (
+                BroadcastSocketIOManager,
+                use_manager,
+            )
+            from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import sio
+
+            use_manager(sio, BroadcastSocketIOManager(coordination.broadcast()))
+            log.info("✓ Coordination with the other API processes on the engine's bus")
+    except Exception:  # noqa: BLE001 - one process still works alone
+        log.exception("Coordination could not start: this process works alone")
+
+
+def _stop_coordination() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coordination import runtime as coordination
+    from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import sio
+
+    listener = getattr(sio.manager, "thread", None)
+    if listener is not None and hasattr(listener, "cancel"):
+        listener.cancel()
+    coordination.stop_coordination()
+
+
+async def _cleanup_rate_limit_events() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
+        cleanup_old_rate_limit_events,
+    )
+
+    await cleanup_old_rate_limit_events()
+
+
 async def _startup(app: FastAPI) -> None:
     """Application startup handler."""
     configure_logging()
@@ -657,8 +802,29 @@ async def _startup(app: FastAPI) -> None:
 
     initialize_nexus_service_registry()
 
-    # Validate critical security settings
+    # How this process works with the other API processes (#1795): the engine's bus
+    # and key-value store when it has them, this process alone otherwise.
+    _start_coordination()
 
+    # What every start does once for all: one API process at a time (#1795).
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary import (
+        advisory_lock,
+    )
+
+    async with advisory_lock.held(
+        database.async_engine, advisory_lock.BOOT_LOCK, what="The start-up section"
+    ):
+        await _boot_section(app)
+
+    await _after_boot(app)
+
+
+async def _boot_section(app: FastAPI) -> None:
+    """Migrations, the secrets' move, IAM's preparation, the seeds and what follows
+    them: idempotent, and run by one API process at a time (``_startup`` holds the
+    boot lock), so processes starting together never race on the schema or on a
+    find-or-create."""
     # Initialize database (run migrations) with retry logic
     try:
         await init_db()
@@ -673,8 +839,11 @@ async def _startup(app: FastAPI) -> None:
     # Nexus's authorization lives in IAM: its action catalog and feature policies,
     # and (once) the memberships and superadmin flags it kept itself before.
     await _prepare_iam()
+    await _offer_moves()
+    _install_workspace_models()
     _watch_upgrade()
     await _hint_unlinked_users()
+    _warn_of_the_retired_pages_sso_secrets()
 
     # Apply config-driven user/org/workspace seeds from config.yaml.
     from naas_abi.apps.nexus.apps.api.app.core.org_seed import apply_configuration_seeds
@@ -703,6 +872,9 @@ async def _startup(app: FastAPI) -> None:
     # and default groups (those the routes create get them at once).
     await _container_defaults_after_seeds()
 
+
+async def _after_boot(app: FastAPI) -> None:
+    """What each API process starts for itself once the boot section is done."""
     # Maps feeds, layers and basemaps declared by modules (artifacts/maps/{layers/**,basemaps/*}/manifest.json),
     # then config Maps ids (workspaces[].maps) that nothing provides. Both only
     # log errors, never fail the start.
@@ -712,6 +884,7 @@ async def _startup(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.maps.manifests import (
         register_module_manifests,
     )
+    from naas_abi_core.engine.call_context import as_service_account
 
     try:
         from naas_abi import ABIModule
@@ -737,6 +910,17 @@ async def _startup(app: FastAPI) -> None:
     except Exception:
         logging.getLogger(__name__).exception("Unable to start chat ingestion consumer")
 
+    # Folder archives prepared in the background (#1786 S2): this process's worker
+    # (its own threads, never the event loop) and the hourly purge of expired zips.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.runtime import (
+            start_archive_jobs,
+        )
+
+        await start_archive_jobs()
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the prepared archives")
+
     # The analytics rollups: the log's consumer, the one-time backfill and the daily
     # purge of raw events (services/analytics/jobs.py), after seeds so the
     # backfill stamps seeded workspaces' organizations.
@@ -749,17 +933,6 @@ async def _startup(app: FastAPI) -> None:
         start_analytics_jobs(AsyncSessionLocal)
     except Exception:
         logging.getLogger(__name__).exception("Unable to start the analytics rollups")
-
-    # Relay platform LogProcess events to the Socket.IO admin_events room
-    # for the superadmin live event stream UI.
-    try:
-        from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-            start_admin_event_relay,
-        )
-
-        start_admin_event_relay()
-    except Exception:
-        logging.getLogger(__name__).exception("Unable to start admin event relay")
 
     # Connected sockets are checked again on a schedule (#904, C8): a session that
     # ended is disconnected, a workspace or role taken away is left.
@@ -794,8 +967,21 @@ async def _startup(app: FastAPI) -> None:
     asyncio.create_task(_prefetch_modules_catalog())
 
     # Reconcile the AI model catalog into Postgres (new models + source changes),
-    # preserving any frontend property overrides.
-    asyncio.create_task(_sync_model_catalog())
+    # preserving any frontend property overrides. By one of the processes starting.
+    asyncio.create_task(run_claimed("model_catalog.sync", BOOT_JOB_SECONDS, _sync_model_catalog))
+
+    # The rate limiter's old attempts, removed daily by one API process.
+    with as_service_account("api"):
+        _BACKGROUND.add(
+            asyncio.create_task(
+                periodically(
+                    "rate_limit.cleanup",
+                    RATE_LIMIT_CLEANUP_SECONDS,
+                    _cleanup_rate_limit_events,
+                    first_delay=60.0,
+                )
+            )
+        )
 
     # # Auto-start Ollama and pull the project's default chat model
     # print("Checking Ollama status...")
@@ -842,6 +1028,17 @@ async def _shutdown(app: FastAPI) -> None:
     for task in getattr(app.state, "housekeeping", None) or []:
         task.cancel()
 
+    from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.runtime import (
+        stop_archive_jobs,
+    )
+
+    await stop_archive_jobs()
+
+    for task in list(_BACKGROUND):
+        task.cancel()
+    _BACKGROUND.clear()
+    _stop_coordination()
+
 
 async def _sweep_git_tokens() -> None:
     from naas_abi.apps.nexus.apps.api.app.services.coding_environment import forge_access
@@ -849,18 +1046,21 @@ async def _sweep_git_tokens() -> None:
     await forge_access.sweep_forever()
 
 
-def _start_housekeeping() -> list[asyncio.Task[None]]:
+def _start_housekeeping() -> list[asyncio.Task[Any]]:
     """Nexus's own housekeeping, in the background of the running loop (tasks
     copy the context they are created in: ``api``'s)."""
     from naas_abi_core.engine.call_context import as_service_account
 
     with as_service_account("api"):
         return [
-            # After seeds, so seeded users/workspaces are in the graph on first boot.
-            asyncio.create_task(_sync_identity_graph()),
+            # After seeds, so seeded users/workspaces are in the graph on first
+            # boot. By one of the API processes starting together (#1795).
+            asyncio.create_task(
+                run_claimed("identity_graph.start", BOOT_JOB_SECONDS, _sync_identity_graph)
+            ),
             # After seeds too: users and workspaces created before the drive
             # writers get theirs.
-            asyncio.create_task(_backfill_drives()),
+            asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives)),
             # After seeds and the moves: pending invitations become invited people.
             asyncio.create_task(_migrate_pending_invitations()),
             # The access move's report: who gains and loses what, compared from IAM
@@ -1079,6 +1279,11 @@ def _configure_middleware(app: FastAPI) -> None:
     logger.info(
         f"[CORS] Configured origins: {cors_origins} (regex: {cors_kwargs.get('allow_origin_regex')})"
     )
+    # The same entries make the embeddable paths' frame-ancestors, which keeps
+    # only real origins (core/frame_headers): name the rest once, here.
+    ignored = ignored_frame_origins(getattr(settings, "frontend_url", ""), cors_origins)
+    if ignored:
+        logger.warning(f"[frame-ancestors] ignored origins: {ignored}")
     # Settings pages' 24h API cache. Added before CORS so it sits inside it: cached
     # answers still go out through CORS and get its headers.
     from naas_abi.apps.nexus.apps.api.app.services.settings_cache.middleware import (

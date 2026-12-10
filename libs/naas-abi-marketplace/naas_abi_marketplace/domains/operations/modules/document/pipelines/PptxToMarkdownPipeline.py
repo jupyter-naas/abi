@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated
 from xml.etree import ElementTree as ET
 
-from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_demo.abi.document.File import (
+from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_naas_ai.abi.document.File import (
     File,
 )
 from naas_abi_marketplace.domains.operations.modules.document.pipelines.ConvertFileBasePipeline import (
@@ -59,6 +59,7 @@ class PptxToMarkdownPipeline(ConvertFileBasePipeline):
             for name in pptx_file.namelist()
             if name.startswith("ppt/slides/slide") and name.endswith(".xml")
         ]
+
         def _slide_index(path: str) -> int:
             match = re.search(r"slide(\d+)\.xml$", path)
             if match is None:

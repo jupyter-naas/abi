@@ -101,20 +101,46 @@ class ListObjectsResponse(_message.Message):
     def __init__(self, keys: _Optional[_Union[Keys, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class ListObjectsRecursiveRequest(_message.Message):
-    __slots__ = ("context", "prefix")
+    __slots__ = ("context", "prefix", "with_sizes", "max_objects", "max_bytes")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     PREFIX_FIELD_NUMBER: _ClassVar[int]
+    WITH_SIZES_FIELD_NUMBER: _ClassVar[int]
+    MAX_OBJECTS_FIELD_NUMBER: _ClassVar[int]
+    MAX_BYTES_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     prefix: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., prefix: _Optional[str] = ...) -> None: ...
+    with_sizes: bool
+    max_objects: int
+    max_bytes: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., prefix: _Optional[str] = ..., with_sizes: bool = ..., max_objects: _Optional[int] = ..., max_bytes: _Optional[int] = ...) -> None: ...
 
 class ListObjectsRecursiveResponse(_message.Message):
-    __slots__ = ("keys", "error")
+    __slots__ = ("keys", "error", "summaries")
     KEYS_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    SUMMARIES_FIELD_NUMBER: _ClassVar[int]
     keys: Keys
     error: _common_pb2.CallError
-    def __init__(self, keys: _Optional[_Union[Keys, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+    summaries: ObjectSummaries
+    def __init__(self, keys: _Optional[_Union[Keys, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., summaries: _Optional[_Union[ObjectSummaries, _Mapping]] = ...) -> None: ...
+
+class ObjectSummary(_message.Message):
+    __slots__ = ("path", "size_bytes", "modified_time")
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    MODIFIED_TIME_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    size_bytes: int
+    modified_time: _timestamp_pb2.Timestamp
+    def __init__(self, path: _Optional[str] = ..., size_bytes: _Optional[int] = ..., modified_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ObjectSummaries(_message.Message):
+    __slots__ = ("objects", "truncated")
+    OBJECTS_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    objects: _containers.RepeatedCompositeFieldContainer[ObjectSummary]
+    truncated: bool
+    def __init__(self, objects: _Optional[_Iterable[_Union[ObjectSummary, _Mapping]]] = ..., truncated: bool = ...) -> None: ...
 
 class Keys(_message.Message):
     __slots__ = ("keys",)

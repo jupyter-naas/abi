@@ -13,6 +13,7 @@ import { discardDeferredStorage } from '@/lib/deferred-storage';
 import { clearAuthFlagCookie, mergeAuthPersistedState, setAuthFlagCookie } from '@/lib/auth-session';
 import { getSafeStorage } from '@/lib/safe-storage';
 import { forgetSettingsPaths } from '@/lib/settings-scope-path';
+import { forgetFeaturePaths } from '@/lib/feature-return-path';
 import { dropWebPass, keepWebPass } from '@/lib/web-pass';
 import { clearViewFlag, setViewFlag, viewFlagActive, readViewFlag, onViewFlagChange } from '@/lib/view-flag';
 import { changesPermissions, configurePermissionContext, permissionReadKey, PermissionSessionChanged, usePermissionCache } from '@/lib/permission-cache';
@@ -101,6 +102,7 @@ export const useAuthStore = create<AuthState>()(
         // The sign-out ends the view on the server; the browser forgets it too.
         clearViewFlag();
         forgetSettingsPaths();
+        forgetFeaturePaths();
         const { csrfToken } = get();
         // The API ends the session; the provider may end its own too.
         void fetch(`${getApiUrl()}/api/auth/oidc/logout`, {

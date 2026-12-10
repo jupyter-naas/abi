@@ -1741,3 +1741,29 @@ def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
         assert "@" not in started[0]["repo_url"] and started[0]["repo_url"]
     found = anyio.run(credentials.bearer_credential, started[0]["abi_token"])
     assert found is not None and found.resource == expected
+
+
+def test_a_documents_changes_are_the_workspaces_activity(monkeypatch, workspace_activity) -> None:
+    client = _sections_client(monkeypatch, SourceControlService(InMemoryAdapter()))
+    created = client.post(
+        "/documents/projects",
+        json={
+            "workspace_id": "ws-test",
+            "title": "Policy",
+            "slug": "policy",
+            "template_id": "article-light-v1",
+        },
+    )
+    assert created.status_code == 200, created.text
+    renamed = client.patch(
+        "/documents/projects/policy", json={"workspace_id": "ws-test", "title": "Travel policy"}
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        ("ws-test", "created", "documents", "policy", "Policy"),
+        ("ws-test", "updated", "documents", "policy", "Renamed to Travel policy"),
+    ]

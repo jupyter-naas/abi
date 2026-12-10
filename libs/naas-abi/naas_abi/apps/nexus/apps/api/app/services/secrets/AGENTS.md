@@ -20,7 +20,7 @@ People list them masked and change them; nobody reads a value back over HTTP. Ne
 
 ## Rules
 
-- **Admins list, nobody reads.** `ListSecrets` is admin level (catalog 19). A mask shows nothing of a value under
+- **Admins list, nobody reads.** `ListSecrets` is admin level (catalog 27). A mask shows nothing of a value under
   20 characters and the last 4 of a longer one, never the first ones (`mask_secret_value`).
 - **One rule for a key and a value**, however they are written: a key matches `SECRET_KEY_PATTERN` within
   `SECRET_KEY_MAX_LENGTH`, a value is non-empty within `SECRET_VALUE_MAX_LENGTH`. An import is checked whole

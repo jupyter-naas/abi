@@ -21,8 +21,10 @@ versa) just to agree on a header name.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from itertools import islice
 
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
@@ -32,6 +34,7 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityEvent,
     ActivityLogQuery,
     IActivityLogAdapter,
+    across_filters,
     pin_snapshot,
 )
 from naas_abi_core.services.activity_log.adapters.activity_log_nats_contract import (
@@ -45,6 +48,10 @@ from naas_abi_core.services.activity_log.adapters.activity_log_stream_codec impo
     pb_to_event,
 )
 from naas_abi_core.services.iam.guard import raise_authorization_error
+
+# A transfer's metadata is at most 16 KiB: past this, ``query_across`` asks for
+# every actor and keeps the ones named here.
+MAX_ACROSS_METADATA = 12 * 1024
 
 
 def _query_to_pb(query: ActivityLogQuery) -> activity_log_pb2.ActivityLogQueryFilter:
@@ -108,6 +115,22 @@ class ActivityLogSecondaryAdapterNATSClient(NatsRPCClient, IActivityLogAdapter):
         if response.HasField("error"):
             _raise_for_error(response.error)
 
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """One round trip for the batch. The engine checks it as this call's
+        caller (its user, else the client's own identity), once per actor."""
+        if not events:
+            return
+        request = activity_log_pb2.RecordManyRequest(
+            context=self._context(), events=[event_to_pb(event) for event in events]
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.record_many",
+            request,
+            activity_log_pb2.RecordManyResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None
     ) -> list[ActivityEvent]:
@@ -146,6 +169,55 @@ class ActivityLogSecondaryAdapterNATSClient(NatsRPCClient, IActivityLogAdapter):
                     "no engine streams activity logs"
                 )
             yield (event for frame in frames for event in decode_events(frame))
+
+    @contextmanager
+    def query_across(
+        self,
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Iterator[Iterator[ActivityEvent]]:
+        """Every actor's events (or ``actors``'), by time, over ONE transfer
+        session: the engine reads them in its store's own order (one index
+        scan for a document store) and checks the caller's ``QueryStream`` on
+        each actor there. The snapshot is pinned at ``until`` = now when the
+        query leaves it open. Leaving the block closes the session."""
+        query = across_filters(query)
+        wanted = None if actors is None else set(actors)
+        if (query.limit is not None and query.limit <= 0) or wanted == set():
+            yield iter(())
+            return
+        if query.until is None:
+            query = query.model_copy(update={"until": datetime.now(UTC)})
+        request = activity_log_pb2.QueryAcross(
+            filter=_query_to_pb(query),
+            some_actors=wanted is not None,
+            actors=sorted(wanted or ()),
+        )
+        if request.ByteSize() > MAX_ACROSS_METADATA:
+            # Too many actors to name: read them all, keep those named here.
+            request.some_actors = False
+            del request.actors[:]
+            request.filter.ClearField("limit")
+        else:
+            wanted = None
+        with self._transfer_stream(
+            TRANSFER_PREFIX,
+            "query_across",
+            request.SerializeToString(),
+            _raise_for_error,
+        ) as frames:
+            if frames is None:
+                raise RuntimeError(
+                    "activity_log NATS RPC failed (UNAVAILABLE): "
+                    "no engine streams activity logs"
+                )
+            events: Iterator[ActivityEvent] = (
+                event for frame in frames for event in decode_events(frame)
+            )
+            if wanted is not None:
+                kept = (event for event in events if event.actor_id in wanted)
+                events = islice(kept, query.limit) if query.limit else kept
+            yield events
 
     def list_actors(self) -> list[str]:
         request = activity_log_pb2.ListActorsRequest(context=self._context())

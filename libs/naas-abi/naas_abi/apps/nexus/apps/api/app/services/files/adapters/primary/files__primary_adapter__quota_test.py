@@ -53,20 +53,21 @@ def test_an_archive_past_its_byte_cap_is_refused_before_it_is_built(storage, mon
     storage.put_object(f"{WS1}/big", "one.bin", b"x" * 600)
     storage.put_object(f"{WS1}/big", "two.bin", b"x" * 600)
     files = FilesService(storage=storage)
-    files.max_archive_bytes = 1000
     read: list[str] = []
-    real = FilesService._read_bytes
+    real = FilesService._open_object_chunks
     monkeypatch.setattr(
-        FilesService, "_read_bytes", lambda self, path: read.append(path) or real(self, path)
+        FilesService,
+        "_open_object_chunks",
+        lambda self, entry: read.append(entry.path) or real(self, entry),
     )
 
+    # The configured cap (``usage_limits.archive_max_bytes``) lowers the limit.
     with pytest.raises(ArchiveTooLargeError) as refused:
-        files.stream_folder_archive(f"{WS1}/big")
+        files.stream_folder_archive(f"{WS1}/big", max_bytes=1000)
 
-    assert "1200 bytes" in str(refused.value)
+    assert refused.value.max_bytes == 1000
     assert read == []
-    files.max_archive_bytes = 2000
-    _name, chunks = files.stream_folder_archive(f"{WS1}/big")
+    _name, chunks = files.stream_folder_archive(f"{WS1}/big", max_bytes=2000)
     assert zipfile.ZipFile(io.BytesIO(b"".join(chunks))).namelist() == ["one.bin", "two.bin"]
 
 

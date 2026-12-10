@@ -10,11 +10,11 @@ import {
   KeyRound,
   Layers,
   Mail,
-  Network,
   Table2,
   TerminalSquare,
   Waypoints,
   type LucideIcon,
+  GraphStar,
 } from 'lucide-react';
 import { DOCKER_SERVICES, type DockerService } from '@/lib/docker-services';
 
@@ -44,7 +44,7 @@ const PLATFORM_SERVICES: Record<string, PlatformServiceInfo> = {
   triple_store: {
     label: 'Triple store',
     description: 'Knowledge graph (RDF) storage and SPARQL endpoint',
-    icon: Network,
+    icon: GraphStar,
     webUi: { apache_jena_tdb2: 'fuseki' },
   },
   vector_store: {

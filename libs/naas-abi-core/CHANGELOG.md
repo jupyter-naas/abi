@@ -24,6 +24,270 @@
 
 <!-- version list -->
 
+## v6.13.0 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+### Performance Improvements
+
+- **core**: Read the activity log across actors by its time index
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`1d5712f`](https://github.com/jupyter-naas/abi/commit/1d5712f9245b135ef0128458c3aba25591cf8b03))
+
+
+## v6.12.0 (2026-12-08)
+
+
+## v6.11.1 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: Coordination starts on the engine's bus and key-value store
+  ([#1888](https://github.com/jupyter-naas/abi/pull/1888),
+  [`35f207c`](https://github.com/jupyter-naas/abi/commit/35f207c88aff761a191bf2758465261db09c9a88))
+
+
+## v6.11.0 (2026-12-08)
+
+### Features
+
+- **core**: A wrong embedding model of a filled collection can be corrected
+  ([`931098a`](https://github.com/jupyter-naas/abi/commit/931098acf00e5f6ae42d2e0a5c2ae64820ab0e73))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+- **iam**: Group-membership reads cached in the service
+  ([#1850](https://github.com/jupyter-naas/abi/pull/1850),
+  [`b25bd5e`](https://github.com/jupyter-naas/abi/commit/b25bd5e43e0996da152164eb9b9228d588724a59))
+
+### Performance Improvements
+
+- **activity_log**: A batch stored in one put_batch, one call and one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`8bae665`](https://github.com/jupyter-naas/abi/commit/8bae6653114c731b3804da3e83ae5bc2372e93bd))
+
+- **core**: SELECT bindings read back without from_n3 for the forms the engine sends
+  ([#1849](https://github.com/jupyter-naas/abi/pull/1849),
+  [`6ea6213`](https://github.com/jupyter-naas/abi/commit/6ea6213efab4017120602de5c956984bb6e77f3b))
+
+### Testing
+
+- **core**: The bus adapter's third raw send, publish_many (#1827), goes through claim_check like
+  the other two
+  ([`be67960`](https://github.com/jupyter-naas/abi/commit/be679606e2005600d1c182c09a9c598bff8a85d3))
+
+
+## v6.10.1 (2026-12-07)
+
+### Bug Fixes
+
+- **bus**: JetStream publish_many flushes once per batch, not once per message
+  ([#1827](https://github.com/jupyter-naas/abi/pull/1827),
+  [`54d8e06`](https://github.com/jupyter-naas/abi/commit/54d8e06fde5f5aabe6acea74dbf80722926e7884))
+
+
+## v6.10.0 (2026-12-04)
+
+### Features
+
+- **iam**: Read principals, group members and memberships in batches
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`ec555a7`](https://github.com/jupyter-naas/abi/commit/ec555a773543987ca7919b299c3f817c4fc9f437))
+
+
+## v6.9.1 (2026-12-04)
+
+### Bug Fixes
+
+- **object-storage**: The FS adapter streams an upload outside its lock and leaves no temp file
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`d9ce192`](https://github.com/jupyter-naas/abi/commit/d9ce192bd4ca1a997ec8d5d4ef245859d4d7661b))
+
+
+## v6.9.0 (2026-12-04)
+
+### Documentation
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+### Features
+
+- **object-storage**: Recursive listing with sizes, bounded by the caller
+  ([`d5e1172`](https://github.com/jupyter-naas/abi/commit/d5e117266137a65a0dd8b98606a4e5f15aa8429f))
+
+### Testing
+
+- **object-storage**: Keep the summaries test helper untyped, as its neighbours
+  ([`7fd2e0f`](https://github.com/jupyter-naas/abi/commit/7fd2e0f762387eea05137bbac2d879687417a7b4))
+
+
+## v6.8.0 (2026-12-03)
+
+### Bug Fixes
+
+- **core**: ServicesProxy.vector_store_available, the module's view of the engine's vector store
+  ([#1721](https://github.com/jupyter-naas/abi/pull/1721),
+  [`231bcbe`](https://github.com/jupyter-naas/abi/commit/231bcbe37bf04519a0ef5e04ed60bcb5b1d7c522))
+
+- **vector-store**: Qdrant count_vectors is the exact point count
+  ([`167f873`](https://github.com/jupyter-naas/abi/commit/167f8734a68acba5d773ce03da64a0b3cc48e983))
+
+- **vector-store**: Qdrant gets collection metadata only when there is some
+  ([`a93abae`](https://github.com/jupyter-naas/abi/commit/a93abae572625792168c047e3b12982ed4ecefce))
+
+### Code Style
+
+- **vector-store**: Format the collection model tests
+  ([`9d034c9`](https://github.com/jupyter-naas/abi/commit/9d034c9a3c82e37388f137e245faf88176984738))
+
+### Documentation
+
+- An embedding model's query template, declared in the registry and read by Nexus through a port
+  ([`d0e39a3`](https://github.com/jupyter-naas/abi/commit/d0e39a358a3e35a7b8b5d6d39ee51103ca163827))
+
+- **vector-store**: ADR for the collection's embedding model held by the core
+  ([`b5f6542`](https://github.com/jupyter-naas/abi/commit/b5f65424c2d06126a55e6ad566f38ebbe506474a))
+
+### Features
+
+- **core**: IVectorStorePort.search_text, keyword search over a collection's text fields
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`ede8d4e`](https://github.com/jupyter-naas/abi/commit/ede8d4e2be0369164701fd8b8d0ec7c10c91adea))
+
+- **model-registry**: An embedding model declares how it expects a search query
+  ([`044f83d`](https://github.com/jupyter-naas/abi/commit/044f83dc8df76411a4f9bef335e89a8371fd398c))
+
+- **vector-store**: A collection's embedding model is an attribute of the collection
+  ([`1c5c076`](https://github.com/jupyter-naas/abi/commit/1c5c0764178633a3e1a3f32cb70f7e10f582927a))
+
+- **vector-store**: A first embedding model is declared on a filled collection
+  ([`5071783`](https://github.com/jupyter-naas/abi/commit/5071783fcddce7ab06d192cfac5c90570472bb9d))
+
+- **vector-store**: Backfill the collections' embedding model from their vectors
+  ([`6ab4844`](https://github.com/jupyter-naas/abi/commit/6ab48444f271376842fa3411da248641d615303f))
+
+- **vector-store**: Keyword search travels over NATS
+  ([`a6811b7`](https://github.com/jupyter-naas/abi/commit/a6811b70b5223ed2ff1eb684a6d86b40d3f0b344))
+
+- **vector_store**: One metadata, no nested payload; older points read back whole
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`cf4c8f7`](https://github.com/jupyter-naas/abi/commit/cf4c8f7db05ac89ce2b767e24650ce71e87a6608))
+
+### Refactoring
+
+- Callers write and read the vector's metadata, no nested payload
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`dd16631`](https://github.com/jupyter-naas/abi/commit/dd166314af21947869462279c09cb61ab57c943d))
+
+
+## v6.7.0 (2026-12-02)
+
+### Features
+
+- **dataset**: Table history and stats (last change, size) in the port and the Nexus API
+  ([#1687](https://github.com/jupyter-naas/abi/pull/1687),
+  [`7812ae7`](https://github.com/jupyter-naas/abi/commit/7812ae7cc82695dde290d4a23c3e635f9e15b613))
+
+
+## v6.6.0 (2026-12-01)
+
+### Features
+
+- **nexus**: Orchestrations in a workspace, by module scope
+  ([#1669](https://github.com/jupyter-naas/abi/pull/1669),
+  [`55a85f2`](https://github.com/jupyter-naas/abi/commit/55a85f2794314da3c75cc4f2e8b4a79d68b8b98c))
+
+
+## v6.5.2 (2026-12-01)
+
+### Performance Improvements
+
+- **core**: The activity log reads an actor's newest event by key, not by scanning its events
+  ([#1677](https://github.com/jupyter-naas/abi/pull/1677),
+  [`1b23866`](https://github.com/jupyter-naas/abi/commit/1b23866dd1ee589da2e665cbd431c06d61a353e3))
+
+
+## v6.5.1 (2026-11-30)
+
+### Bug Fixes
+
+- **iam**: Compare revocation floors with a sub-second issue instant
+  ([#872](https://github.com/jupyter-naas/abi/pull/872),
+  [`019f536`](https://github.com/jupyter-naas/abi/commit/019f536a154ea2fa8555adf49cafcd67076e5ddd))
+
+### Documentation
+
+- **iam**: Record the two-clock and mixed-version results of #872
+  ([`e5934db`](https://github.com/jupyter-naas/abi/commit/e5934db7622ffa209987f7b0a5737684dc20a8a7))
+
+
+## v6.5.0 (2026-11-27)
+
+### Bug Fixes
+
+- **api**: The landing page links the docs only when the API serves them
+  ([`8477594`](https://github.com/jupyter-naas/abi/commit/84775949387f46bfdf79bf1409995b1c8879ef55))
+
+- **iam**: An organization's people see it, and nothing it holds
+  ([`a4b93eb`](https://github.com/jupyter-naas/abi/commit/a4b93eba8d7553aadb4a5955136991bc658a2d35))
+
+### Features
+
+- **iam**: A bound gives its container's people what it names outside it
+  ([`3ceb2d8`](https://github.com/jupyter-naas/abi/commit/3ceb2d84abf39658df492e4eb9451c4f2bbdfadd))
+
+- **nexus**: A workspace's offer names the chat models it uses, and its default
+  ([`a1f6bc8`](https://github.com/jupyter-naas/abi/commit/a1f6bc8ff71aaadf52279654710092a6b6f77152))
+
+
+## v6.4.3 (2026-11-27)
+
+### Bug Fixes
+
+- **idp**: The engine readies the built-in IdP at boot, no step after start
+  ([`00303fb`](https://github.com/jupyter-naas/abi/commit/00303fb04d54916e2d0c8bed9e9695d6feb38bf0))
+
+- **idp**: Warn when the engine cannot compute the built-in IdP's manifest
+  ([`8b9ead2`](https://github.com/jupyter-naas/abi/commit/8b9ead2b960b7abf0b065df9b8a077d7093a1d18))
+
+
+## v6.4.2 (2026-11-27)
+
+### Bug Fixes
+
+- **api**: The landing page links the docs only when the API serves them
+  ([`24c2b09`](https://github.com/jupyter-naas/abi/commit/24c2b09d5b02a0ab2237fce12d06b7df82dd7400))
+
+- **idp**: Send sign-in codes from the deployment's own mailbox
+  ([`a636703`](https://github.com/jupyter-naas/abi/commit/a63670301009bfdd7d50c5f9b34b0f1327660654))
+
+
+## v6.4.1 (2026-11-26)
+
+
+## v6.4.0 (2026-11-25)
+
+### Features
+
+- **iam**: A group says what it is for (schema 9)
+  ([`62e662e`](https://github.com/jupyter-naas/abi/commit/62e662eb75e985885d7334b2ea3c5edf3fd5f3d6))
+
+
+## v6.3.0 (2026-11-25)
+
+### Features
+
+- **iam**: A group keeps when each member joined it
+  ([`13af77c`](https://github.com/jupyter-naas/abi/commit/13af77c7ef044da1fa55628437519e0cf9119c8d))
+
+
 ## v6.2.1 (2026-11-23)
 
 ### Bug Fixes

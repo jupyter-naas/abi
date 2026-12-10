@@ -161,26 +161,28 @@ describe('New document click paths', () => {
     const files = [
       '../../app/workspace/[workspaceId]/documents/page.tsx',
       '../../app/workspace/[workspaceId]/documents/[slug]/page.tsx',
-      '../shell/sidebar/documents-section.tsx',
     ];
     for (const file of files) {
       const src = source(file);
       expect(src).toContain("pushOfficeCreate(router, 'document'");
       expect(src).not.toMatch(/await[\s\S]{0,120}pushOfficeCreate/);
     }
+    // The sidebar has no New: the page's opens the template chooser.
+    expect(source('../shell/sidebar/office-section.tsx')).not.toContain('pushOfficeCreate');
   });
 
   it('paints via pushOfficeCreate on every Slides entry, with no await before it', () => {
     const files = [
       '../../app/workspace/[workspaceId]/slides/page.tsx',
       '../../app/workspace/[workspaceId]/slides/[slug]/page.tsx',
-      '../shell/sidebar/slides-section.tsx',
     ];
     for (const file of files) {
       const src = source(file);
       expect(src).toContain("pushOfficeCreate(router, 'deck'");
       expect(src).not.toMatch(/await[\s\S]{0,120}pushOfficeCreate/);
     }
+    // The sidebar has no New: the page's opens the template chooser.
+    expect(source('../shell/sidebar/office-section.tsx')).not.toContain('pushOfficeCreate');
   });
 
   it('keeps /documents/new a cheap shell that loads create after first paint', () => {

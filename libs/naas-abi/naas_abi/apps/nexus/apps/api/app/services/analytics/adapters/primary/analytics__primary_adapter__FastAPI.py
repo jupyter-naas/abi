@@ -113,16 +113,36 @@ async def _membership(user: Any, workspace_id: str) -> tuple[bool, str | None]:
     return member, organization
 
 
+async def _sees_organization(user: Any, organization_id: str) -> bool:
+    """Whether the user may see the organization (``GetOrganization``): its people,
+    and a platform admin (counted only when the analytics include the admins)."""
+    user_id = authz_module.Authz.user_id(user) or ""
+    key = (user_id, f"org:{organization_id}")
+    now = time.monotonic()
+    found = _memberships.get(key)
+    if found is not None and found[2] > now:
+        return found[0]
+    sees = await authz_module.AUTHZ.allowed("GetOrganization", user=user, org=organization_id)
+    if len(_memberships) > 10_000:
+        _memberships.clear()
+    _memberships[key] = (sees, organization_id, now + _MEMBERSHIP_SECONDS)
+    return sees
+
+
 async def stamp_event(event: AnalyticsEvent, user: Any) -> AnalyticsEvent:
     """The event as the server records it: the token's user (the payload's
     ``user_id``/``user_email`` are ignored, and no email is kept), the workspace
-    only for one of its members, and that workspace's organization."""
+    only for one of its members, and that workspace's organization. With no
+    workspace (an organization's own page), the organization the tracker sends, only
+    for whoever may see it."""
     workspace_id = event.workspace_id or None
     organization_id: str | None = None
     if workspace_id is not None:
         member, organization_id = await _membership(user, workspace_id)
         if not member:
             workspace_id, organization_id = None, None
+    elif event.organization_id and await _sees_organization(user, event.organization_id):
+        organization_id = event.organization_id
     data = strip_control(event.model_dump())
     data.update(
         user_id=authz_module.Authz.user_id(user),

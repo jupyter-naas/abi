@@ -32,6 +32,7 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.port import (
     ChatPersistencePort,
     ChatSecretRecord,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import ModelNotOfferedError
 from naas_abi.apps.nexus.apps.api.app.services.ollama import (
     DEFAULT_CHAT_MODEL_TAG,
     FALLBACK_CHAT_MODEL_TAGS,
@@ -742,12 +743,12 @@ class ChatService:
 
     async def _skills_in_reach(self, user_id: str, workspace_id: str) -> list:
         """The skills the turn's user may run here: their own view, narrowed to
-        what they may use (the skills feature and ``UseSkill``) and to what the
-        workspace has not turned off. The turn itself was authorized (SendMessage)."""
+        what they may use (the skills feature and ``UseSkill``). The turn itself
+        was authorized (SendMessage)."""
         if not self.skills_service:
             return []
         skills = await self.skills_service.adapter.list_visible(workspace_id, user_id)
-        enabled = [s for s in skills if s.enabled and getattr(s, "enabled_here", True)]
+        enabled = [s for s in skills if s.enabled]
         if enabled:
             enabled = await self.skill_access(user_id, workspace_id, enabled)
         return enabled
@@ -938,6 +939,16 @@ class ChatService:
         except Exception:
             return _empty
 
+        # The index records the model its vectors come from: the question is
+        # embedded with it. An index older than that record keeps the defaults.
+        try:
+            info = vector_store.get_collection_info(collection_name)
+        except Exception:
+            info = None
+        if info is not None and info.embedding_model:
+            embedding_model = info.embedding_model
+            embedding_dimension = info.dimension or embedding_dimension
+
         try:
             query_vector = embed_text(
                 latest_user_content,
@@ -961,10 +972,11 @@ class ChatService:
             if metadata.get("user_id") != user_id:
                 continue
 
+            # ``text`` holds the chunk (an older point's nested payload text is read
+            # back there too); the oldest points kept it as ``chunk_text``.
             chunk_text = ""
-            payload = match.payload
-            if isinstance(payload, dict) and isinstance(payload.get("text"), str):
-                chunk_text = payload["text"]
+            if isinstance(metadata.get("text"), str):
+                chunk_text = metadata["text"]
             elif isinstance(metadata.get("chunk_text"), str):
                 chunk_text = metadata["chunk_text"]
 
@@ -1071,6 +1083,11 @@ class ChatService:
             conversation_id,
             user_id,
         )
+
+    async def _conversation_workspace(self, user_id: str, conversation_id: str) -> str | None:
+        """The workspace the user's conversation is stored in, if any."""
+        stored = await self.get_conversation_for_user(user_id, conversation_id)
+        return getattr(stored, "workspace_id", None) if stored is not None else None
 
     async def _own_conversation(
         self,
@@ -1477,34 +1494,61 @@ class ChatService:
                 llm_model = apply_slides_model_override(
                     provider.llm_model, request.context, request.message
                 )
+                # The models the conversation's workspace uses (its offer's Models
+                # section): the turn runs on one of them, or is refused.
+                from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
+                    for_turn,
+                    models_in_workspace,
+                    turn_llm_model,
+                )
+                from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
+                    inprocess_agent_model_ids,
+                )
 
                 if provider.type == "abi" and (provider.endpoint or "").startswith("inprocess://"):
                     # The engine agent reads its memory: bind it to the user first.
                     await self.adopt_agent_memory(user_id, conversation_id)
-                response_content = await complete_with_provider(
-                    messages=provider_messages,
-                    config=ProviderConfig(
-                        id=provider.id,
-                        name=provider.name,
-                        type=provider.type,
-                        enabled=provider.enabled,
-                        endpoint=provider.endpoint,
-                        api_key=provider.api_key,
-                        account_id=provider.account_id,
-                        model=provider.model,
-                        llm_model=llm_model,
-                    ),
-                    system_prompt=system_prompt,
-                    thread_id=conversation_id,
-                    injection_preamble=injection_preamble,
-                    workspace_id=provider.run_workspace_id,
+                turn_models = await models_in_workspace(
+                    request.workspace_id
+                    or await self._conversation_workspace(user_id, conversation_id)
                 )
+                llm_model = turn_llm_model(
+                    turn_models,
+                    provider_type=provider.type,
+                    endpoint=provider.endpoint,
+                    provider_model=provider.model,
+                    llm_model=llm_model,
+                    agent_models=lambda: inprocess_agent_model_ids(provider.model),
+                )
+
+                with for_turn(turn_models):
+                    response_content = await complete_with_provider(
+                        messages=provider_messages,
+                        config=ProviderConfig(
+                            id=provider.id,
+                            name=provider.name,
+                            type=provider.type,
+                            enabled=provider.enabled,
+                            endpoint=provider.endpoint,
+                            api_key=provider.api_key,
+                            account_id=provider.account_id,
+                            model=provider.model,
+                            llm_model=llm_model,
+                        ),
+                        system_prompt=system_prompt,
+                        thread_id=conversation_id,
+                        injection_preamble=injection_preamble,
+                        workspace_id=provider.run_workspace_id,
+                    )
                 response_content = self._unwrap_json_content(response_content)
                 provider_used = f"{provider.name} ({provider.model})"
             except AgentMemoryUnavailable as exc:
                 # The agent did not run: not a provider failure.
                 response_content = str(exc)
                 provider_used = f"{provider.name} (error)"
+            except ModelNotOfferedError as exc:
+                response_content = f"**{exc}**"
+                provider_used = f"{provider.name} (refused)"
             except Exception as exc:
                 logging.getLogger(__name__).warning(
                     "Provider %s failed: %s", provider.name, exc, exc_info=True

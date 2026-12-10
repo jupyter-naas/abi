@@ -111,7 +111,10 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   verification, earlier when the ID token expires sooner. A refresh whose answer has no ID
   token is bound to the session's user by the provider's userinfo (`sub`), never by the
   `principal_id` Nexus names (core `IdentityService.refresh`, #904 E5). A refresh the provider refuses ends
-  the session; a provider that cannot be reached authenticates nothing until it answers.
+  the session; a provider that cannot be reached, or answers a 5xx (its storage failing under
+  load), authenticates nothing until it answers, and ends nothing: the request that tried is
+  answered **503 with `Retry-After`** (`refresh_unavailable`; the web app signs out on a 401
+  only), the session stays due, and the next request refreshes it (#1789).
   The refresh is **claimed** with a compare-and-set on `refresh_at` (a 30 s lease): of the
   requests and workers that find a session due, one refreshes, the others carry on with the
   session, so a provider that rotates refresh tokens never sees one replayed, and a claim

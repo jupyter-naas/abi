@@ -19,11 +19,17 @@ from naas_abi.agents.feature.competency import (
     CompetencyQuestion,
     grade,
 )
-from naas_abi.agents.feature.registry import FEATURE_AGENTS, FeatureAgentSpec
+from naas_abi.agents.feature.registry import (
+    EVALUATED_FEATURE_AGENTS,
+    FEATURE_AGENTS,
+    NOT_YET_EVALUATED,
+    FeatureAgentSpec,
+    spec_for_feature,
+)
 from naas_abi.tools.nexus_source_tools import PACKAGE_ROOT, resolve_source_path
 from naas_abi_core.utils.Expose import Expose
 
-GENERIC = [spec for spec in FEATURE_AGENTS if spec.name != "Slides"]
+GENERIC = [spec for spec in EVALUATED_FEATURE_AGENTS if spec.name != "Slides"]
 WEB_ROOT = PACKAGE_ROOT / "apps/nexus/apps/web"
 WEB_MAP = WEB_ROOT / "src/lib/feature-office-agents.ts"
 _FRENCH_RE = re.compile(r"^(Comment|Quel|Quelle|Quelles|Qu'|Pourquoi)")
@@ -65,7 +71,7 @@ def test_loader_sees_only_the_agent_class(spec: FeatureAgentSpec) -> None:
     assert not hasattr(module, "create_agent")
 
 
-@pytest.mark.parametrize("spec", FEATURE_AGENTS, ids=_ids)
+@pytest.mark.parametrize("spec", EVALUATED_FEATURE_AGENTS, ids=_ids)
 def test_agent_can_read_the_code(spec: FeatureAgentSpec) -> None:
     names = {tool.name for tool in spec.load().get_tools()}
     assert set(SOURCE_TOOLS) <= names
@@ -198,7 +204,7 @@ def test_abi_does_not_own_feature_tools() -> None:
         assert module not in source
 
 
-@pytest.mark.parametrize("spec", FEATURE_AGENTS, ids=_ids)
+@pytest.mark.parametrize("spec", EVALUATED_FEATURE_AGENTS, ids=_ids)
 def test_suggestions_open_on_the_agent_goal(spec: FeatureAgentSpec) -> None:
     """The pane's starter chips. Every agent offers its goal as one of them.
 
@@ -219,7 +225,7 @@ def test_suggestions_open_on_the_agent_goal(spec: FeatureAgentSpec) -> None:
     )
 
 
-@pytest.mark.parametrize("spec", FEATURE_AGENTS, ids=_ids)
+@pytest.mark.parametrize("spec", EVALUATED_FEATURE_AGENTS, ids=_ids)
 def test_competency_questions_cover_the_four_kinds(spec: FeatureAgentSpec) -> None:
     questions = COMPETENCY_QUESTIONS[spec.name]
     kinds = {q.kind for q in questions}
@@ -229,7 +235,7 @@ def test_competency_questions_cover_the_four_kinds(spec: FeatureAgentSpec) -> No
     )
 
 
-@pytest.mark.parametrize("spec", FEATURE_AGENTS, ids=_ids)
+@pytest.mark.parametrize("spec", EVALUATED_FEATURE_AGENTS, ids=_ids)
 def test_competency_questions_only_expect_tools_the_agent_has(
     spec: FeatureAgentSpec,
 ) -> None:
@@ -249,6 +255,31 @@ def test_feature_keys_match_the_web_map(spec: FeatureAgentSpec) -> None:
             rf"'?{re.escape(key)}'?:\s*\{{\s*name:\s*'{re.escape(spec.name)}',\s*className:\s*'{spec.class_name}'",
             text,
         ), f"{key} -> {spec.class_name} missing from {WEB_MAP.name}"
+
+
+def test_every_office_agent_of_the_web_map_is_in_the_registry() -> None:
+    """The other direction: an office agent the web binds but the registry
+    misses is never gated, handed off or synced (Documents and Sheets were)."""
+    if not WEB_MAP.is_file():
+        pytest.skip("web sources not shipped")
+    text = WEB_MAP.read_text(encoding="utf-8")
+    block = text.split("export const FEATURE_OFFICE_AGENTS", 1)[1].split("\n};", 1)[0]
+    rows = re.findall(
+        r"'?([\w.]+)'?:\s*\{\s*name:\s*'([^']+)',\s*className:\s*'(\w+)'", block
+    )
+    assert rows
+    for key, name, class_name in rows:
+        spec = spec_for_feature(key)
+        assert spec is not None, f"{key} -> {class_name} missing from the registry"
+        assert (spec.name, spec.class_name) == (name, class_name), key
+    assert {spec.class_name for spec in FEATURE_AGENTS} == {row[2] for row in rows}
+
+
+def test_competency_eval_covers_every_evaluated_office_agent() -> None:
+    """An office agent leaves the eval only by name, in NOT_YET_EVALUATED."""
+    names = {spec.name for spec in FEATURE_AGENTS}
+    assert NOT_YET_EVALUATED <= names
+    assert set(COMPETENCY_QUESTIONS) == names - NOT_YET_EVALUATED
 
 
 def test_grade_requires_a_tool_and_a_term() -> None:

@@ -1,0 +1,375 @@
+/* Settings › Activity: the Orchestrations layout (tabs, header, then the tab) beside the event
+   inspector (`data-inspector`). */
+
+.activity-root {
+  --activity-series-0: #10b981;
+  --activity-series-1: #3b82f6;
+  --activity-series-2: #f59e0b;
+  --activity-series-3: #8b5cf6;
+  --activity-series-4: #ef4444;
+  --activity-series-5: #14b8a6;
+  --activity-series-6: #ec4899;
+  --activity-series-7: #64748b;
+  display: flex;
+  flex: 1;
+  /* The System frame's flush body is not a flex box: the root takes its full height, as
+     Orchestrations' does (`.data-explorer`), so that `.activity-main` scrolls (Activity and
+     Requests). Without it the root grew with its content and the body clipped it. */
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.activity-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4) var(--space-6) var(--space-6);
+}
+
+.activity-main > * {
+  /* A tab keeps its own height: `.activity-main` scrolls it, it is never squeezed to fit. */
+  flex-shrink: 0;
+}
+
+.activity-main > :first-child {
+  margin-bottom: var(--space-2);
+}
+
+.activity-head-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--color-primary);
+  background-color: var(--color-primary-subtle, #34d3991a);
+}
+
+/* -- Overview ---------------------------------------------------------------------- */
+
+.activity-frame-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.activity-frame-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.activity-type-select {
+  max-width: 280px;
+}
+
+.activity-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.activity-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+}
+
+.activity-timeline-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 140px;
+}
+
+.activity-timeline-bar {
+  display: flex;
+  flex: 1;
+  flex-direction: column-reverse;
+  min-width: 2px;
+  height: 100%;
+}
+
+.activity-timeline-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  width: 100%;
+}
+
+.activity-timeline-segment {
+  width: 100%;
+  min-height: 1px;
+}
+
+.activity-timeline-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.activity-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-xs);
+}
+
+.activity-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.activity-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+}
+
+.activity-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4, 16px);
+}
+
+@media (max-width: 900px) {
+  .activity-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+}
+
+.activity-list-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.activity-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.activity-list-name {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--foreground-hex);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.activity-list-name:hover {
+  text-decoration: underline;
+}
+
+.activity-list-meta {
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-list-end {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+/* -- Events ------------------------------------------------------------------------ */
+
+.activity-events {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+}
+
+.activity-events .activity-table {
+  border: none;
+}
+
+/* Events is a database view: no frame of its own, as the other database pages (Vectors,
+   Datasets): the view bar, then the table, a gap between them. */
+.activity-events-db {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Requests (#1916), as Events: no frame of its own, its bar, then the table, a gap between. */
+.activity-requests-db {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.activity-requests-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.activity-row {
+  cursor: pointer;
+}
+
+.activity-row[aria-selected='true'] {
+  background-color: var(--color-primary-subtle, #34d3991a);
+}
+
+.activity-more {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+}
+
+/* -- the event inspector ----------------------------------------------------------- */
+
+.activity-inspector {
+  width: 460px;
+  max-width: 50vw;
+}
+
+.activity-inspector-wide {
+  width: 760px;
+  max-width: 62vw;
+}
+
+.activity-fields {
+  display: grid;
+  grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.activity-fields dt {
+  color: var(--muted-foreground-hex);
+}
+
+.activity-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-graph {
+  height: 100%;
+  min-height: 420px;
+}
+
+/* The Events database: a mark before each event's type, red for an error. */
+.activity-event-mark {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--muted-foreground-hex);
+  opacity: 0.5;
+}
+
+.activity-event-mark[data-error] {
+  background: var(--destructive-hex);
+  opacity: 1;
+}
+
+/* Live / Paused (#1876): a dot that says whether new events arrive. */
+/* The page's corner: Refresh, then the one Live, right-most. */
+.activity-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.activity-live-toggle {
+  gap: 0.375rem;
+}
+
+.activity-live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--muted-foreground-hex);
+  opacity: 0.5;
+}
+
+.activity-live-toggle[data-live='live'] .activity-live-dot {
+  background: var(--color-primary);
+  opacity: 1;
+}
+
+.activity-live-toggle[data-live='unavailable'] .activity-live-dot {
+  background: var(--destructive-hex);
+  opacity: 1;
+}
+
+/* -- Graph ------------------------------------------------------------------------- */
+
+/* The Events database's Graph view (#1920): how much is drawn, then the graph. */
+.activity-graph-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.activity-graph-count {
+  /* Below the graph, centred, above Load older (#1942). */
+  align-self: center;
+  font-size: 12px;
+  color: var(--muted-foreground-hex);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-graph-canvas {
+  height: calc(100vh - 260px);
+  min-height: 480px;
+}

@@ -17,12 +17,12 @@ const SCOPES = [PLATFORM_ACCESS_SCOPE];
 
 /** What each page of Access is for, under its title. */
 export const ACCESS_SUBTITLES: Record<AccessSection, string> = {
-  policies: 'Where rights come from: every policy, the built-in roles among them, and who holds each at which level',
-  groups: 'Groups of people, what each holds at every level, and the identity provider claims that fill them',
-  'service-accounts': 'The accounts modules and scripts act as, their policies and their keys',
+  policies: 'Every policy, built-in roles included, and who holds each at which level',
+  groups: 'Groups of people, what each holds, and the sign-in claims that fill them',
+  'service-accounts': 'The accounts modules and scripts act as, with their policies and keys',
   approvals: 'What each module asks to do, approved or narrowed before it runs',
   simulator: 'Ask IAM whether someone may do something, and which statement decides',
-  audit: 'Every change made to access: who made it, on what, and when',
+  audit: 'Every change made to access: who, on what, when',
 };
 
 /**
@@ -41,12 +41,18 @@ export function PlatformAccess({ section }: { section: AccessSection }) {
   const [badge, setBadge] = useState<string | null>(null);
   const navigate = useCallback((href: string) => router.push(href), [router]);
   const opensPeople = holds(USERS_ITEM.needs, actions);
+  // A policy's or a group's page is the page alone: no header of the list (its back link leads to it).
+  const focus = pageFocus(pathname, platformAccessPath(section));
+  // What the view shows (a row opens its page before the address follows), else the address.
+  const [instance, setInstance] = useState<boolean | null>(null);
+  const alone = instance ?? !!focus;
   const hrefs = useMemo<AccessHrefs>(
     () => ({ page: platformAccessPath, person: opensPeople ? platformPersonPath : null }),
     [opensPeople],
   );
   return (
     <div className="access-settings-page">
+      {!alone && (
       <OrgSettingsPageHeader
         title={accessSection(section).label}
         badge={badge ?? undefined}
@@ -67,12 +73,14 @@ export function PlatformAccess({ section }: { section: AccessSection }) {
           </>
         }
       />
+      )}
       <AccessPage
         headerSlot={headerSlot}
         onBadge={setBadge}
+        onInstance={setInstance}
         section={section}
         scopes={SCOPES}
-        focus={pageFocus(pathname, platformAccessPath(section))}
+        focus={focus}
         hrefs={hrefs}
         navigate={navigate}
         nonce={nonce}

@@ -1235,7 +1235,14 @@ class IdPService:
         else got there first (two uses of one token: a replay). Without
         ``token`` (a refresh that asked for no new refresh token) ``old`` is
         retired all the same, and "" is returned: a used refresh token never
-        works twice."""
+        works twice.
+
+        The successor is kept first, then ``old`` is retired (compare-and-set):
+        a write that fails leaves ``old`` live, so the client's next refresh with
+        it works (#1789: retired first, a failed write of the successor left the
+        client a spent token, which its retry presented as a replay, and the
+        family was revoked). A successor whose retirement did not happen is
+        discarded, so one token never has two."""
         for _ in range(_ATTEMPTS):
             doc = self.store.get(REFRESH_TOKENS, old.id)
             if doc is None:
@@ -1244,19 +1251,17 @@ class IdPService:
             if current.rotated or current.revoked:
                 self._revoke_family(current.family)
                 return None
-            current.rotated = True
-            if self.store.replace(doc, REFRESH_TOKENS, current.to_doc()) is not None:
-                if token is None:
-                    return ""
-                return self.issue_refresh_token(
+            successor = None
+            if token is not None:
+                successor = self.issue_refresh_token(
                     old.client_id,
                     old.user_id,
                     old.scope,
                     token=token,
                     family=old.family,
                     code_id=old.code_id,
-                    # An older release's record has no family start: the cap runs
-                    # from its own creation (its last rotation), never later.
+                    # An older release's record has no family start: the cap
+                    # runs from its own creation (its last rotation), never later.
                     family_created_at=(
                         old.family_created_at
                         if old.family_created_at is not None
@@ -1265,7 +1270,26 @@ class IdPService:
                     auth_time=old.auth_time,
                     amr=old.amr,
                 )
+            current.rotated = True
+            try:
+                retired = self.store.replace(doc, REFRESH_TOKENS, current.to_doc())
+            except Exception:
+                if successor is not None:
+                    self._discard_refresh_token(successor)
+                raise
+            if retired is not None:
+                return successor if successor is not None else ""
+            if successor is not None:
+                self._discard_refresh_token(successor)
         return None
+
+    def _discard_refresh_token(self, token: str) -> None:
+        """Delete a successor that never became live; a failure leaves it
+        unknown to any client (its string was never answered), and it expires."""
+        try:
+            self.store.delete(REFRESH_TOKENS, token_id(token))
+        except Exception:  # noqa: BLE001 - the rotation's own outcome is what counts
+            log.warning("A refresh token that never became live was not deleted")
 
     def revoke_refresh_token(self, record: RefreshToken) -> None:
         """RFC 7009: the token and the grant it belongs to stop working."""

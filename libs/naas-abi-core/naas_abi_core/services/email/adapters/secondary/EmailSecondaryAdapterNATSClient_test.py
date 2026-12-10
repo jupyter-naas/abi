@@ -88,9 +88,9 @@ def test_to_list_passes_through_a_list_unchanged():
 
 
 # ---------------------------------------------------------------------------
-# Error mapping: EmailPorts.py declares no domain exceptions, so every
-# error code the server can report -- including its own INTERNAL catch-all
-# and UNAUTHENTICATED -- falls through to the generic RuntimeError.
+# Error mapping: EMAIL_DELIVERY_FAILED maps to EmailDeliveryError; every
+# other error code the server can report -- including its own INTERNAL
+# catch-all and UNAUTHENTICATED -- falls through to the generic RuntimeError.
 # ---------------------------------------------------------------------------
 
 
@@ -111,6 +111,17 @@ def test_raise_for_error_maps_invalid_recipient_only():
         _raise_for_error(
             common_pb2.CallError(
                 code="INVALID_ARGUMENT", message="invalid protobuf request"
+            )
+        )
+
+
+def test_raise_for_error_maps_email_delivery_failed_to_its_error():
+    from naas_abi_core.services.email.EmailPorts import EmailDeliveryError
+
+    with pytest.raises(EmailDeliveryError, match="ErrorInvalidUser"):
+        _raise_for_error(
+            common_pb2.CallError(
+                code="EMAIL_DELIVERY_FAILED", message="(404): ErrorInvalidUser"
             )
         )
 

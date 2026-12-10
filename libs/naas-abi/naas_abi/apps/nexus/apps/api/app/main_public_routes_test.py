@@ -43,6 +43,10 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         "GET",
         "/api/workspaces/{workspace_id}/logo",
     ): "workspace logos (Workspace Files) in <img> tags",
+    (
+        "GET",
+        "/api/organizations/{org_id}/logo/{kind}",
+    ): "organization logos (Organization Files) in <img> tags and the login page",
     ("GET", "/app-preview/{token}"): "capability URL (signed preview token)",
     ("GET", "/app-preview/{token}/{path:path}"): "capability URL (signed preview token)",
     **{

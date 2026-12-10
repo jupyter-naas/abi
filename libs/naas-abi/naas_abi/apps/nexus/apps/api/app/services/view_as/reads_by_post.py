@@ -106,10 +106,25 @@ READS_BY_POST: tuple[ReadByPost, ...] = (
         BODY,
     ),
     ReadByPost(
+        "/api/vectors/{collection}/search",
+        "a nearest-neighbour search: the body carries the query vector, id or text",
+        "allowed",
+        "a read of the workspace's vector collections, as the person",
+        QUERY,
+    ),
+    ReadByPost(
         "/api/search/private",
         "a search of the workspace's sources: the body carries the query",
         "allowed",
         "a read of the workspace's sources, as the person: the search page needs it",
+        BODY,
+    ),
+    ReadByPost(
+        "/api/search/web",
+        "a web search through an engine the workspace offers: the body carries the query",
+        "allowed",
+        "the search page's web results, as the person; the query leaves the platform as "
+        "it does for them",
         BODY,
     ),
     ReadByPost(
@@ -194,6 +209,19 @@ READS_BY_POST: tuple[ReadByPost, ...] = (
         "mints a sign-in token for a portal the caller may use",
         "refused",
         "a sign-in to a portal as the person: no portal sign-in in a view",
+    ),
+    ReadByPost(
+        "/api/files/stats",
+        "the sizes of up to 20 folders of one view, each authorized as a read of the folder",
+        "allowed",
+        "a read of the workspace's files, as the person: the Files page sizes its folders",
+        BODY,
+    ),
+    ReadByPost(
+        "/api/files/archives",
+        "prepares a folder's archive for the caller, authorized as a folder download (read)",
+        "refused",
+        "the archive would be the person's own, kept for them and listed in their downloads",
     ),
     ReadByPost(
         "/api/chat/conversations/{conversation_id}/export",

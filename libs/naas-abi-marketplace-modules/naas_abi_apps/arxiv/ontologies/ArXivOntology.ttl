@@ -45,12 +45,14 @@ abi:ArXivCategory rdf:type owl:Class ;
 abi:hasAuthor rdf:type owl:ObjectProperty ;
     rdfs:domain abi:ArXivPaper ;
     rdfs:range abi:ArXivAuthor ;
-    rdfs:label "has author"@en .
+    rdfs:label "has author"@en ;
+    skos:definition "Relates an arXiv paper to one of its authors."@en .
 
 abi:hasCategory rdf:type owl:ObjectProperty ;
     rdfs:domain abi:ArXivPaper ;
     rdfs:range abi:ArXivCategory ;
-    rdfs:label "has category"@en .
+    rdfs:label "has category"@en ;
+    skos:definition "Relates an arXiv paper to an arXiv subject category it is classified in."@en .
 
 #################################################################
 #    Data Properties
@@ -59,14 +61,17 @@ abi:hasCategory rdf:type owl:ObjectProperty ;
 abi:arxivId rdf:type owl:DatatypeProperty ;
     rdfs:domain abi:ArXivPaper ;
     rdfs:range xsd:string ;
-    rdfs:label "arxiv id"@en .
+    rdfs:label "arxiv id"@en ;
+    skos:definition "The arXiv identifier of a paper."@en .
 
 abi:abstract rdf:type owl:DatatypeProperty ;
     rdfs:domain abi:ArXivPaper ;
     rdfs:range xsd:string ;
-    rdfs:label "abstract"@en .
+    rdfs:label "abstract"@en ;
+    skos:definition "The abstract of an arXiv paper, as published on arXiv."@en .
 
 abi:publishedDate rdf:type owl:DatatypeProperty ;
     rdfs:domain abi:ArXivPaper ;
     rdfs:range xsd:dateTime ;
-    rdfs:label "published date"@en . 
+    rdfs:label "published date"@en ;
+    skos:definition "The date and time an arXiv paper was published on arXiv."@en .

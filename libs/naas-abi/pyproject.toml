@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi"
-version = "7.3.1"
+version = "7.26.0"
 description = "Multi-agent orchestrator and knowledge graph management system for AI orchestration, providing comprehensive coordination of specialized AI agents and semantic data management capabilities"
 readme = "README.md"
 authors = [{ name = "Grace Lambert", email = "maxime@naas.ai" },{ name = "Alice Dupont", email = "florent@naas.ai" }, { name = "Emma Petit", email = "jeremy@naas.ai" }]
@@ -29,7 +29,6 @@ dependencies = [
     "alembic>=1.13.0",
     "redis>=5.0.0",
     "httpx>=0.26.0",
-    "python-jose[cryptography]>=3.3.0",
     "bcrypt>=4.0.0",
     "python-multipart>=0.0.6",
     "email-validator>=2.0.0",

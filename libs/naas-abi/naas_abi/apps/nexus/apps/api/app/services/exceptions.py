@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -10,6 +11,12 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.chat__schema import (
     ChatNotFound,
     InvalidChatInput,
     ProviderUnavailable,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.port import (
+    ArchiveBusyError,
+    ArchiveExpiredError,
+    ArchiveJobNotFoundError,
+    ArchiveNotReadyError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     AlreadyExistsError,
@@ -75,6 +82,11 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
     UploadTooLargeError: (413, _default_detail),
     ArchiveTooLargeError: (413, _default_detail),
     StorageQuotaExceededError: (413, _default_detail),
+    # Prepared archives (#1786 S2): another person's is not found either.
+    ArchiveJobNotFoundError: (404, _default_detail),
+    ArchiveExpiredError: (410, _default_detail),
+    ArchiveNotReadyError: (409, _default_detail),
+    ArchiveBusyError: (429, _default_detail),
     ExtractTooLargeError: (413, _default_detail),
     InvalidArchiveError: (400, _default_detail),
     UnsupportedArchiveError: (400, _default_detail),
@@ -115,6 +127,50 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
 }
 
 
+def _archive_too_large(exc: Exception) -> dict[str, Any]:
+    assert isinstance(exc, ArchiveTooLargeError)
+    return {
+        "code": exc.code,
+        "file_count": exc.file_count,
+        "total_bytes": exc.total_bytes,
+        "max_files": exc.max_files,
+        "max_bytes": exc.max_bytes,
+        "truncated": exc.truncated,
+        # Past the limits of an archive prepared in the background too (S2): no
+        # archive of it can be made; else the client may offer to prepare one.
+        "prepared": exc.prepared,
+    }
+
+
+def _code(exc: Exception) -> dict[str, Any]:
+    return {"code": getattr(exc, "code", None)}
+
+
+def _archive_not_ready(exc: Exception) -> dict[str, Any]:
+    assert isinstance(exc, ArchiveNotReadyError)
+    return {"code": exc.code, "status": exc.status}
+
+
+def _archive_busy(exc: Exception) -> dict[str, Any]:
+    assert isinstance(exc, ArchiveBusyError)
+    return {
+        "code": exc.code,
+        "scope": "user",
+        "in_flight": exc.in_flight,
+        "max_per_user": exc.max_per_user,
+    }
+
+
+# What a client reads beyond ``detail``: a stable ``code`` and the numbers the
+# message is made of, for the errors whose answer it words itself.
+EXCEPTION_BODY: dict[type[Exception], Callable[[Exception], dict[str, Any]]] = {
+    ArchiveTooLargeError: _archive_too_large,
+    ArchiveExpiredError: _code,
+    ArchiveNotReadyError: _archive_not_ready,
+    ArchiveBusyError: _archive_busy,
+}
+
+
 def _resolve_exception_mapping(exc: Exception) -> tuple[int, str] | None:
     for exception_type, (status_code, detail_resolver) in EXCEPTION_TO_HTTP.items():
         if isinstance(exc, exception_type):
@@ -122,12 +178,24 @@ def _resolve_exception_mapping(exc: Exception) -> tuple[int, str] | None:
     return None
 
 
+def http_status_of(exc: Exception) -> tuple[int, str] | None:
+    """The status and detail a route would answer for ``exc``, None for an
+    exception no handler maps: for a route that answers several items, each with
+    its own outcome (``POST /api/files/stats``)."""
+    return _resolve_exception_mapping(exc)
+
+
 async def service_exception_handler(_: Request, exc: Exception) -> JSONResponse:
     mapping = _resolve_exception_mapping(exc)
     if mapping is None:
         raise exc
     status_code, detail = mapping
-    return JSONResponse(status_code=status_code, content={"detail": detail})
+    content: dict[str, Any] = {"detail": detail}
+    for exception_type, body in EXCEPTION_BODY.items():
+        if isinstance(exc, exception_type):
+            content.update(body(exc))
+            break
+    return JSONResponse(status_code=status_code, content=content)
 
 
 def register_service_exception_handlers(app: FastAPI) -> None:

@@ -471,6 +471,17 @@ Streamed reads go through `transfer/v1` sessions on
 its own thread (`nats_transfer.thread_frames`), the client fetches frames as the
 caller iterates, and falls back to the unary call against an older engine.
 
+SELECT bindings travel as rdflib N3 terms (`term.n3()`), in the unary reply and in
+stream frames alike. The client reads them with
+`adapters/triple_store_n3_terms.term_from_n3`, not `rdflib.util.from_n3` (#1849:
+about 10 % of an API worker's time under load). It returns exactly what
+`from_n3` returns: for `<iri>`, `"lex"`, `"lex"@lang`, `"lex"^^<dt>` (also
+triple-quoted) and `_:label` it builds the term with `from_n3`'s own constructor
+call and skips only its escape decoding, which is the identity without a
+backslash (or with only escaped quotes); every other form, and every escape, goes
+to `from_n3`. A value repeated in one result or frame is decoded once.
+`triple_store_n3_terms_test.py` proves the equality over a generated corpus.
+
 Run the colocated NATS tests with `--import-mode=importlib`; shared regressions
 are in `engine/nats_rpc_test.py` and `engine/nats_rpc_integration_test.py`.
 The latter uses a local `nats-server` executable without Docker.

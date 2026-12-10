@@ -97,6 +97,7 @@ def world(team, monkeypatch):
     )
     monkeypatch.setattr(adapter, "_reconcile_workspace_agents", reconcile)
     monkeypatch.setattr(adapter, "_discovered_remote_agents", no_remote)
+    monkeypatch.setattr(adapter, "_remote_presentation", None)
     app = FastAPI()
     app.include_router(adapter.router)
     app.dependency_overrides[adapter.get_agent_service] = lambda: agents
@@ -339,7 +340,10 @@ async def test_the_on_off_switch_is_gone(world) -> None:
 
 @pytest.mark.asyncio
 async def test_a_remote_agent_is_listed_while_its_module_serves_it(world, monkeypatch) -> None:
-    from naas_abi.apps.nexus.apps.api.app.services.agents.remote.port import REMOTE_PROVIDER
+    from naas_abi.apps.nexus.apps.api.app.services.agents.remote.port import (
+        REMOTE_PROVIDER,
+        RemoteAgent,
+    )
 
     remote = _agent("remote", class_name="acme.r/RAgent")
     remote.provider = REMOTE_PROVIDER
@@ -351,7 +355,7 @@ async def test_a_remote_agent_is_listed_while_its_module_serves_it(world, monkey
         assert "remote" not in ids
 
     async def served():
-        return [SimpleNamespace(key="acme.r/RAgent")]
+        return [RemoteAgent("acme.r", "RAgent")]
 
     monkeypatch.setattr(adapter, "_discovered_remote_agents", served)
     async with world.as_("admin") as http:

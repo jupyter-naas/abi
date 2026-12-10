@@ -68,6 +68,7 @@ RESERVED_TOPIC_IDS = frozenset(
         "slides",
         "sheets",
         "datasets",
+        "vectors",
         "ontology",
         "graph",
         "maps",
@@ -150,6 +151,10 @@ class SearchTopicError(Exception):
 
 class SearchTopicNotFoundError(SearchTopicError):
     pass
+
+
+class SearchTopicSwitchedOffError(SearchTopicError):
+    """The workspace switched the topic off: it does not run."""
 
 
 class SearchTopicValidationError(SearchTopicError):

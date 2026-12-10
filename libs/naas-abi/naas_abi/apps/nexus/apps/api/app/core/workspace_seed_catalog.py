@@ -95,6 +95,17 @@ def effective_seed_modules(slug: str | None, catalog_seed: dict[str, Any] | None
     return set()
 
 
+def effective_seed_ontologies(slug: str | None, catalog_seed: dict[str, Any] | None) -> list[str]:
+    """The ontology refs a workspace's seed enables (``module:file.ttl``...): its stored
+    ``catalog_seed`` first, then the config's ``ontologies``."""
+    if catalog_seed is not None and "ontologies" in catalog_seed:
+        refs = catalog_seed.get("ontologies") or []
+    else:
+        yaml_ws = _yaml_seed(slug)
+        refs = list(getattr(yaml_ws, "ontologies", None) or []) if yaml_ws is not None else []
+    return sorted({str(r).strip() for r in refs if str(r).strip()})
+
+
 def has_seed(slug: str | None, catalog_seed: dict[str, Any] | None) -> bool:
     """Whether the workspace has a seed at all (a stored ``catalog_seed`` or a
     configured entry): only those get an offer from it."""
@@ -147,7 +158,7 @@ def _collect_from_config(organizations: Sequence[OrganizationSeedConfig]) -> dic
 
 def build_workspace_seed_catalog() -> dict[str, list[CatalogOption]]:
     """Deployment-wide options for the create-workspace instance picker."""
-    from naas_abi.agents.feature.registry import feature_office_agent_specs
+    from naas_abi.agents.feature.registry import FEATURE_AGENTS
 
     collected = _collect_from_config(getattr(live_settings(), "organizations", None) or [])
     options: dict[str, list[CatalogOption]] = {
@@ -163,7 +174,7 @@ def build_workspace_seed_catalog() -> dict[str, list[CatalogOption]]:
             CatalogOption(id=ref, label=ref, kind="basemap") for ref in collected["basemaps"]
         ],
     }
-    office_refs = {spec.roster_ref for spec in feature_office_agent_specs()}
+    office_refs = {spec.roster_ref for spec in FEATURE_AGENTS}
     options["agents"] = [
         CatalogOption(id=ref, label=ref, kind="agent")
         for ref in _unique_sorted([o.id for o in options["agents"]] + list(office_refs))

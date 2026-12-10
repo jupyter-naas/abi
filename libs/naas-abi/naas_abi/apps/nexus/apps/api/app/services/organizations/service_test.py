@@ -26,6 +26,21 @@ async def test_the_role_is_the_one_iam_holds(team) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_platform_admin_administers_every_organization(team) -> None:
+    """``builtin.platform_admin`` covers every container: their role at an organization
+    is admin, with no group of it."""
+    team.platform_admin("root")
+    service = OrganizationService(adapter=SimpleNamespace())
+
+    assert await service.get_organization_role(user_id="root", org_id="org-1") == "admin"
+    assert await service.organization_roles("root", ["org-1", "org-2"]) == {
+        "org-1": "admin",
+        "org-2": "admin",
+    }
+    assert (await service.organization_roles("admin", ["org-1"])).get("org-1") == "admin"
+
+
+@pytest.mark.asyncio
 async def test_require_organization_access_raises_when_missing_role(team) -> None:
     service = OrganizationService(adapter=SimpleNamespace())
 
@@ -119,19 +134,20 @@ async def test_every_workspaces_roles_are_read_in_one_pass(team) -> None:
 @pytest.mark.asyncio
 async def test_one_organizations_roles_name_only_its_people(team, monkeypatch) -> None:
     """Each name is a read: the pass names the holders of the organization asked for, not
-    another organization's (as its directory does)."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    another organization's (as its directory does; read together since #1789)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import _Reading
 
     team.grant("elsewhere", "member", team.workspace("org-9", "ws-9"))
     elsewhere = team.principal("elsewhere")
     named: list[str] = []
-    user_id = MEMBERSHIPS._user_id
+    prefetch = _Reading.prefetch_principals
 
-    def naming(iam, principal_id):  # type: ignore[no-untyped-def]
-        named.append(principal_id)
-        return user_id(iam, principal_id)
+    def naming(reading, principal_ids):  # type: ignore[no-untyped-def]
+        principal_ids = list(principal_ids)
+        named.extend(principal_ids)
+        return prefetch(reading, principal_ids)
 
-    monkeypatch.setattr(MEMBERSHIPS, "_user_id", naming)
+    monkeypatch.setattr(_Reading, "prefetch_principals", naming)
     adapter = SimpleNamespace(
         list_workspaces_for_org=AsyncMock(return_value=[SimpleNamespace(id="ws-1")])
     )

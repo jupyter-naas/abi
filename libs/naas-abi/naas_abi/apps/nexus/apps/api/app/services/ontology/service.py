@@ -15,6 +15,7 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     filter_ontology_catalog,
     ontology_matches_seed,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
@@ -96,18 +97,44 @@ def clear_graph_caches() -> None:
 
     Trusted internal reset. HTTP refresh only clears permission-keyed snapshots.
     """
-    global _dynamic_uri_map_populated
-    clear_catalog_import_caches()
-    _graph_with_imports_cache.clear()
-    _dynamic_uri_to_path.clear()
-    _suffix_to_dynamic_path.clear()
-    _dynamic_uri_map_populated = False
+    _clear_memory_caches()
     # Clear the filesystem metadata cache (SPARQL label/definition look-ups).
     for _, adapter in _cache._adapters:
         cache_dir = getattr(adapter, "cache_dir", None)
         if cache_dir and Path(cache_dir).exists():
             shutil.rmtree(cache_dir, ignore_errors=True)
             Path(cache_dir).mkdir(parents=True, exist_ok=True)
+
+
+def _clear_memory_caches() -> None:
+    """This process's ontology caches (the filesystem one is shared by every process)."""
+    global _dynamic_uri_map_populated
+    clear_catalog_import_caches()
+    _graph_with_imports_cache.clear()
+    _dynamic_uri_to_path.clear()
+    _suffix_to_dynamic_path.clear()
+    _dynamic_uri_map_populated = False
+
+
+# A refresh made in another API process (#1795): ``IMPORTS`` drops the catalog import
+# caches, anything else every in-memory one; the remote reader in both cases.
+CHANNEL = "ontology.caches"
+IMPORTS = "imports"
+
+
+def _drop_heard(key: str | None) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.ontology import ontology_source
+
+    reader = ontology_source._reader
+    if reader is not None:
+        reader.clear()
+    if key == IMPORTS:
+        clear_catalog_import_caches()
+    else:
+        _clear_memory_caches()
+
+
+INVALIDATION.on(CHANNEL, _drop_heard)
 
 
 # ── Pure utility functions ────────────────────────────────────────────────────
@@ -877,8 +904,10 @@ class OntologyService:
         self._remote_items = {}
         if catalog_refs is not None:
             clear_catalog_import_caches()
+            INVALIDATION.tell_others(CHANNEL, IMPORTS)
         else:
             clear_graph_caches()
+            INVALIDATION.tell_others(CHANNEL)
 
     async def list_items(self, catalog_refs: list[str] | None = None) -> list[OntologyItemData]:
         """List all ontology items (OWL Classes and Object Properties)."""
@@ -1026,6 +1055,7 @@ class OntologyService:
         if _bfo_bucket_cache.exists(key):
             _bfo_bucket_cache.delete(key)
         clear_catalog_import_caches()
+        INVALIDATION.tell_others(CHANNEL, IMPORTS)
         return _ImportResolver(paths).bucket(iri, [])
 
     async def list_classes(

@@ -23,14 +23,14 @@ export const LEVEL_POLICIES: { level: Level; name: string; group: string; summar
     name: 'Viewer access',
     group: 'Viewers',
     summary:
-      'Read only, in the workspaces they belong to. Features: apps and datasets. No model.',
+      'Read only, in the workspaces they belong to. Features: apps. No model.',
   },
   {
     level: 'member',
     name: 'Member access',
     group: 'Members',
     summary:
-      'Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology and search. The workspace’s agents and apps, and the deployment’s member model set.',
+      'Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search, tasks and vectors. The workspace’s agents and apps, and the deployment’s member model set.',
   },
   {
     level: 'admin',

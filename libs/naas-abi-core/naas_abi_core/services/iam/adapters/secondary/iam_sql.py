@@ -18,6 +18,7 @@ from typing import Any
 from naas_abi_core import logger
 from naas_abi_core.services.iam.catalog import ActionCatalog
 from naas_abi_core.services.iam.IAMPorts import (
+    MOVE_COUNTS,
     Attachment,
     ContainerRecord,
     GroupMapping,
@@ -40,6 +41,9 @@ from naas_abi_core.services.iam.IAMPorts import (
     RevisionConflictError,
     ScopedRow,
     SigningKeyRecord,
+    TokenFloorRecord,
+    container_move,
+    moved_manifest,
     plan_scope_rewrite,
 )
 from naas_abi_core.services.iam.names import (
@@ -47,6 +51,9 @@ from naas_abi_core.services.iam.names import (
     UNRESOLVED,
     as_container,
     matches,
+    parse_container,
+    rebased,
+    rebased_json,
     within,
 )
 from naas_abi_core.services.iam.policy import PolicyDocument
@@ -89,7 +96,7 @@ from sqlalchemy.exc import IntegrityError
 # ``workspace``) waits for the rewrite of the names (``rewrite_names``).
 # 7: membership and level groups: ``iam_principals.membership_of`` (indexed) and
 # ``iam_principals.level_group``.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 
 # The platform before container paths, as schemas 2 to 5 stored it.
 _OLD_PLATFORM = "abi:-:-"
@@ -121,6 +128,8 @@ principals = Table(
     Column("membership_of", Text, nullable=True),
     # Groups: a level group (``PrincipalRecord.level_group``).
     Column("level_group", Boolean, nullable=False, default=False),
+    # Groups: what the group is for (schema 9); NULL: none.
+    Column("description", Text, nullable=True),
     UniqueConstraint("issuer", "subject", name="iam_principals_user_identity"),
     Index("iam_principals_membership", "membership_of"),
 )
@@ -155,6 +164,8 @@ group_members = Table(
         ForeignKey("iam_principals.id", ondelete="CASCADE"),
         primary_key=True,
     ),
+    # When the member joined (schema 8); NULL for a membership made before it.
+    Column("added_at", DateTime(timezone=True), nullable=True),
 )
 
 group_mappings = Table(
@@ -350,6 +361,15 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# Ids per ``IN (...)`` of a batch read: below SQLite's oldest bound-parameter limit (999).
+_BATCH = 500
+
+
+def _chunks(ids: list[str]) -> Iterator[list[str]]:
+    for start in range(0, len(ids), _BATCH):
+        yield ids[start : start + _BATCH]
+
+
 def _aware(value: datetime | None) -> datetime | None:
     # SQLite hands back naive datetimes; everything stored is UTC.
     if value is not None and value.tzinfo is None:
@@ -375,6 +395,7 @@ def _principal(row: Row) -> PrincipalRecord:
         owner_scope=row.owner_scope,
         membership_of=row.membership_of,
         level_group=bool(row.level_group),
+        description=row.description,
     )
 
 
@@ -392,6 +413,7 @@ def _principal_values(record: PrincipalRecord) -> dict[str, Any]:
         "owner_id": record.owner_id,
         "membership_of": record.membership_of,
         "level_group": record.level_group,
+        "description": record.description,
     }
 
 
@@ -408,6 +430,12 @@ def _placed_in(row: Row) -> str:
 
 def _container(row: Row) -> ContainerRecord:
     return ContainerRecord(row.service, row.type, row.id, row.parent)
+
+
+def _at_or_below(column: Any, name: str) -> Any:
+    """``column`` holds ``name`` or a name below it (``name/...``). Names hold
+    ``%`` (percent-encoding) and ``_``: the prefix is matched escaped."""
+    return or_(column == name, column.startswith(name + "/", autoescape=True))
 
 
 def _rewrite_scopes(
@@ -604,6 +632,10 @@ class IAMStoreSQL(IAMStore):
             self._migrate_containers(conn)
         if version < 7:
             self._migrate_memberships(conn)
+        if version < 8:
+            self._migrate_member_dates(conn)
+        if version < 9:
+            self._migrate_group_descriptions(conn)
         if version < SCHEMA_VERSION:
             conn.execute(update(state).values(schema_version=SCHEMA_VERSION))
 
@@ -795,6 +827,45 @@ class IAMStoreSQL(IAMStore):
             )
         )
 
+    def _migrate_member_dates(self, conn: Connection) -> None:
+        """8: when each member joined a group (``added_at``); NULL for the memberships
+        made before (their date is not known)."""
+        name = (
+            f'"{self._schema}".{group_members.name}'
+            if self._schema
+            else group_members.name
+        )
+        if conn.dialect.name == "postgresql":
+            conn.execute(
+                text(
+                    f"ALTER TABLE {name} ADD COLUMN IF NOT EXISTS added_at TIMESTAMPTZ"
+                )
+            )
+            return
+        columns = {
+            c["name"]
+            for c in inspect(conn).get_columns(group_members.name, schema=self._schema)
+        }
+        if "added_at" not in columns:
+            conn.execute(text(f"ALTER TABLE {name} ADD COLUMN added_at TIMESTAMP"))
+
+    def _migrate_group_descriptions(self, conn: Connection) -> None:
+        """9: what a group is for (``description``); NULL for every group before."""
+        name = (
+            f'"{self._schema}".{principals.name}' if self._schema else principals.name
+        )
+        if conn.dialect.name == "postgresql":
+            conn.execute(
+                text(f"ALTER TABLE {name} ADD COLUMN IF NOT EXISTS description TEXT")
+            )
+            return
+        columns = {
+            c["name"]
+            for c in inspect(conn).get_columns(principals.name, schema=self._schema)
+        }
+        if "description" not in columns:
+            conn.execute(text(f"ALTER TABLE {name} ADD COLUMN description TEXT"))
+
     def _warn_old_platform_names(self, conn: Connection) -> None:
         """Schema 2 names the platform's policies and groups
         ``abi:%2A:%2A:iam:<type>/<id>``: a stored customer policy that reached
@@ -911,6 +982,21 @@ class IAMStoreSQL(IAMStore):
         if row is None:
             raise IAMNotFoundError(f"Principal {principal_id} not found")
         return _principal(row)
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        wanted = list(dict.fromkeys(principal_ids))
+        if not wanted:
+            return {}
+        found: dict[str, PrincipalRecord] = {}
+        with self._read() as conn:
+            for chunk in _chunks(wanted):
+                for row in conn.execute(
+                    select(principals).where(principals.c.id.in_(chunk))
+                ):
+                    found[row.id] = _principal(row)
+        return {p: found[p] for p in wanted if p in found}
 
     def find_user(self, issuer: str, subject: str) -> PrincipalRecord | None:
         with self._read() as conn:
@@ -1055,7 +1141,9 @@ class IAMStoreSQL(IAMStore):
         with self._change() as conn:
             self._require(conn, group_id, member_id)
             conn.execute(
-                insert(group_members).values(group_id=group_id, member_id=member_id)
+                insert(group_members).values(
+                    group_id=group_id, member_id=member_id, added_at=_now()
+                )
             )
 
     def remove_group_member(self, group_id: str, member_id: str) -> bool:
@@ -1076,6 +1164,15 @@ class IAMStoreSQL(IAMStore):
                 )
             )
 
+    def group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
+        with self._read() as conn:
+            rows = conn.execute(
+                select(group_members.c.member_id, group_members.c.added_at).where(
+                    group_members.c.group_id == group_id
+                )
+            ).all()
+        return {row.member_id: _aware(row.added_at) for row in rows}
+
     def groups_of(self, member_id: str) -> list[str]:
         with self._read() as conn:
             return list(
@@ -1085,6 +1182,42 @@ class IAMStoreSQL(IAMStore):
                     .order_by(group_members.c.group_id)
                 )
             )
+
+    def group_member_dates_of(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        found: dict[str, dict[str, datetime | None]] = {
+            g: {} for g in dict.fromkeys(group_ids)
+        }
+        if not found:
+            return {}
+        with self._read() as conn:
+            for chunk in _chunks(list(found)):
+                rows = conn.execute(
+                    select(
+                        group_members.c.group_id,
+                        group_members.c.member_id,
+                        group_members.c.added_at,
+                    ).where(group_members.c.group_id.in_(chunk))
+                ).all()
+                for row in rows:
+                    found[row.group_id][row.member_id] = _aware(row.added_at)
+        return found
+
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {m: [] for m in dict.fromkeys(member_ids)}
+        if not found:
+            return {}
+        with self._read() as conn:
+            for chunk in _chunks(list(found)):
+                rows = conn.execute(
+                    select(group_members.c.member_id, group_members.c.group_id)
+                    .where(group_members.c.member_id.in_(chunk))
+                    .order_by(group_members.c.group_id)
+                ).all()
+                for row in rows:
+                    found[row.member_id].append(row.group_id)
+        return found
 
     def memberships_of(self, member_id: str) -> list[Membership]:
         with self._read() as conn:
@@ -1669,6 +1802,178 @@ class IAMStoreSQL(IAMStore):
                     )
         return len(records)
 
+    def move_container(self, record: ContainerRecord, parent: str) -> dict[str, int]:
+        counts = dict.fromkeys(MOVE_COUNTS, 0)
+        before, after = container_move(record, parent)
+        key = (
+            (containers.c.service == record.service)
+            & (containers.c.type == record.type)
+            & (containers.c.id == record.id)
+        )
+
+        def registered(conn: Connection) -> None:
+            row = conn.execute(select(containers.c.parent).where(key)).first()
+            if row is None:
+                raise IAMNotFoundError(f"No container {before}")
+            if row.parent != record.parent:
+                raise IAMConflictError(
+                    f"{record.service}:{record.type}/{record.id} is in {row.parent}"
+                )
+
+        if parent == record.parent:
+            with self._read() as conn:
+                registered(conn)
+            return counts
+        with self._change() as conn:
+            registered(conn)
+            if parent != PLATFORM_SCOPE:
+                last = parse_container(parent)[-1]
+                found = conn.execute(
+                    select(containers).where(
+                        containers.c.service == last.service,
+                        containers.c.type == last.type,
+                        containers.c.id == last.value,
+                    )
+                ).first()
+                if found is None or _container(found).name != parent:
+                    raise IAMNotFoundError(f"No container {parent}")
+            for table, column in (
+                (containers, containers.c.parent),
+                (policies, policies.c.owner_scope),
+                (principals, principals.c.owner_scope),
+                (principals, principals.c.membership_of),
+                (attachments, attachments.c.scope),
+                (pending_grants, pending_grants.c.scope),
+                (placements, placements.c.container),
+            ):
+                taken = conn.execute(
+                    select(column).where(_at_or_below(column, after)).limit(1)
+                ).first()
+                if taken is not None:
+                    raise IAMConflictError(
+                        f"{after} is taken: {table.name} names {taken[0]}"
+                    )
+            # The container, then what sits below it: its rows first, the
+            # policies' documents (validated) last.
+            conn.execute(update(containers).where(key).values(parent=parent))
+            counts["containers"] += 1
+            for row in conn.execute(
+                select(containers).where(_at_or_below(containers.c.parent, before))
+            ).all():
+                conn.execute(
+                    update(containers)
+                    .where(
+                        containers.c.service == row.service,
+                        containers.c.type == row.type,
+                        containers.c.id == row.id,
+                    )
+                    .values(parent=rebased(row.parent, before, after))
+                )
+                counts["containers"] += 1
+            for row in conn.execute(
+                select(placements).where(_at_or_below(placements.c.container, before))
+            ).all():
+                conn.execute(
+                    update(placements)
+                    .where(
+                        placements.c.service == row.service,
+                        placements.c.id_key == row.id_key,
+                    )
+                    .values(container=rebased(row.container, before, after))
+                )
+                counts["placements"] += 1
+            for table, name in (
+                (attachments, "attachments"),
+                (pending_grants, "pending_grants"),
+            ):
+                for row in conn.execute(
+                    select(table.c.id, table.c.scope).where(
+                        _at_or_below(table.c.scope, before)
+                    )
+                ).all():
+                    conn.execute(
+                        update(table)
+                        .where(table.c.id == row.id)
+                        .values(scope=rebased(row.scope, before, after))
+                    )
+                    counts[name] += 1
+            for row in conn.execute(
+                select(
+                    principals.c.id,
+                    principals.c.owner_scope,
+                    principals.c.membership_of,
+                ).where(
+                    or_(
+                        _at_or_below(principals.c.owner_scope, before),
+                        _at_or_below(principals.c.membership_of, before),
+                    )
+                )
+            ).all():
+                owner = rebased(row.owner_scope, before, after)
+                marker = (
+                    rebased(row.membership_of, before, after)
+                    if row.membership_of is not None
+                    else None
+                )
+                conn.execute(
+                    update(principals)
+                    .where(principals.c.id == row.id)
+                    .values(owner_scope=owner, membership_of=marker)
+                )
+                counts["principals"] += owner != row.owner_scope
+                counts["memberships"] += marker != row.membership_of
+            for row in conn.execute(select(key_narrowing)).all():
+                narrowing = json.loads(row.scope) if row.scope is not None else None
+                moved = rebased_json(narrowing, before, after)
+                resource = (
+                    rebased(row.resource, before, after)
+                    if row.resource is not None
+                    else None
+                )
+                if moved == narrowing and resource == row.resource:
+                    continue
+                conn.execute(
+                    update(key_narrowing)
+                    .where(key_narrowing.c.key_id == row.key_id)
+                    .values(
+                        scope=json.dumps(moved) if moved is not None else None,
+                        resource=resource,
+                    )
+                )
+                counts["keys"] += 1
+            for row in conn.execute(select(manifests)).all():
+                written = json.loads(row.document)
+                document = moved_manifest(written, before, after)
+                if document == written:
+                    continue
+                conn.execute(
+                    update(manifests)
+                    .where(
+                        manifests.c.principal_id == row.principal_id,
+                        manifests.c.sha256 == row.sha256,
+                    )
+                    .values(document=json.dumps(document, sort_keys=True))
+                )
+                counts["manifests"] += 1
+            # Only the policies owned at or below it: a policy owned elsewhere
+            # that names it is its owner's to change.
+            for row in conn.execute(
+                select(policies).where(_at_or_below(policies.c.owner_scope, before))
+            ).all():
+                document = rebased_json(json.loads(row.document), before, after)
+                conn.execute(
+                    update(policies)
+                    .where(policies.c.id == row.id)
+                    .values(
+                        document=PolicyDocument.from_dict(document).to_json(),
+                        owner_scope=rebased(row.owner_scope, before, after),
+                        revision=policies.c.revision + 1,
+                        updated_at=_now(),
+                    )
+                )
+                counts["policies"] += 1
+        return counts
+
     # -- the names before container paths -------------------------------------------
 
     def rewrite_names(self, rewriter: NameRewriter) -> dict[str, int]:
@@ -1999,6 +2304,29 @@ class IAMStoreSQL(IAMStore):
                 row.principal_id: _aware(row.not_before)  # type: ignore[misc]
                 for row in conn.execute(select(token_floors))
             }
+
+    def list_token_floors(self) -> list[TokenFloorRecord]:
+        # An outer join: a floor is listed even if its principal could not be read.
+        query = select(
+            token_floors.c.principal_id,
+            token_floors.c.not_before,
+            principals.c.issuer,
+            principals.c.subject,
+        ).select_from(
+            token_floors.outerjoin(
+                principals, principals.c.id == token_floors.c.principal_id
+            )
+        )
+        with self._read() as conn:
+            return [
+                TokenFloorRecord(
+                    row.principal_id,
+                    _aware(row.not_before),  # type: ignore[arg-type]
+                    row.issuer,
+                    row.subject,
+                )
+                for row in conn.execute(query)
+            ]
 
     # -- manifests --------------------------------------------------------------------
 

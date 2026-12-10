@@ -117,10 +117,14 @@ def safe_next_path(value: str | None) -> str:
     return value[:2048]
 
 
-class SessionUnverifiable(Exception):
-    """A session nobody can vouch for right now: its refresh was due and its
-    provider did not answer (or another request's refresh lapsed). Not an ended
-    session: the next request tries again. Raised by ``resolve(strict=True)``."""
+class SessionRefreshUnavailable(Exception):
+    """The session is due and its provider could not vouch for the user again
+    just now (it cannot be reached, or answered an error of its own): the
+    session is kept, still due, and this request is answered 503, retryable."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(f"The session's provider {provider} could not refresh it")
+        self.provider = provider
 
 
 class OidcLoginError(Exception):
@@ -479,21 +483,12 @@ class OidcSignInService:
     # Sessions
     # =========================================================================
 
-    async def resolve(self, secret: str | None, *, strict: bool = False) -> ActiveSession | None:
+    async def resolve(self, secret: str | None) -> ActiveSession | None:
         """The session a cookie names, refreshed at the provider when due;
-        None when it is unknown, ended, expired, suspended or refused.
-
-        A due refresh its provider cannot answer now authenticates nothing: None,
-        or with ``strict`` ``SessionUnverifiable``, for a caller that must tell it
-        from an ended session (the WebSocket's checks of open sockets)."""
-        try:
-            return await self._resolve(secret)
-        except SessionUnverifiable:
-            if strict:
-                raise
-            return None
-
-    async def _resolve(self, secret: str | None) -> ActiveSession | None:
+        None when it is unknown, ended, expired, suspended or refused;
+        ``SessionRefreshUnavailable`` when it is due and the provider could not
+        answer (the session is kept): a request is answered 503, and the checks of
+        open sockets (services/websocket) leave the socket, since nothing ended."""
         if not secret:
             return None
         record = await self.adapter.get_session(digest(secret))
@@ -550,12 +545,14 @@ class OidcSignInService:
                 principal_id=record.principal_id,
             )
         except ProviderUnavailableError as exc:
-            # Not vouched for: this request is not authenticated, and the next
-            # one tries again.
+            # Not vouched for: this request is not authenticated, but the session
+            # stays (#1789: a provider whose storage fails under load answers
+            # 5xx): it is due again, the next request tries again, and this one
+            # is answered 503, which the web app retries without signing out.
             logger.warning(f"Session refresh at {record.provider} failed: {exc}")
             await self.adapter.swap_refresh_at(record.id, expected=lease, value=record.refresh_at)
             await self.adapter.commit()
-            raise SessionUnverifiable(record.provider) from exc
+            raise SessionRefreshUnavailable(record.provider) from exc
         except (SignInError, TokenRejectedError, PrincipalSuspendedError) as exc:
             # A refresh another worker completed (after a lapsed claim) spent
             # the token: the session is alive.
@@ -606,7 +603,7 @@ class OidcSignInService:
             return None
         if latest.refresh_at <= now:
             # The other request's lease lapsed without a refresh: not vouched for now.
-            raise SessionUnverifiable(latest.provider)
+            raise SessionRefreshUnavailable(latest.provider)
         return latest
 
     async def logout(

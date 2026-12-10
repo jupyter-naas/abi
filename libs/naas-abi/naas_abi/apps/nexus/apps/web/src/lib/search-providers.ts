@@ -15,8 +15,11 @@ import { termViews } from '@/lib/ontology-navigation';
 import { rankItems, type ScopeHit, type ScopeResult, type SearchScope } from '@/lib/search-scopes';
 import { topicsApi } from '@/lib/search-topics-api';
 import { MAPS_DATASETS } from '@/app/workspace/[workspaceId]/maps/lib/datasets';
+import { readOfficeProjects } from '@/lib/office-lists';
 import { useAppsStore } from '@/stores/apps';
 import { authFetch, useAuthStore } from '@/stores/auth';
+import { readDatasetsList } from '@/stores/datasets';
+import { readVectorCollections } from '@/stores/vectors';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useSearchStore, WEB_ENGINE_IDS } from '@/stores/search';
 
@@ -26,7 +29,9 @@ type Provider = (q: string, ctx: ProviderContext) => Promise<ScopeResult>;
 const ws = (ctx: ProviderContext, path: string) => `/workspace/${encodeURIComponent(ctx.workspaceId)}${path}`;
 const href = (value: string): ScopeHit['action'] => ({ kind: 'href', href: value });
 
-// Lists that do not change while someone types: fetched once a minute per workspace.
+// Lists that do not change while someone types, and that no feature store keeps: fetched
+// once a minute per workspace. The feature lists (Office, Datasets, Vectors) are read through
+// the resource cache instead (`lib/feature-list-cache.ts`), the same answer the pages show.
 const LIST_TTL_MS = 60_000;
 const listCache = new Map<string, { at: number; value: Promise<unknown> }>();
 function cachedList<T>(key: string, load: () => Promise<T>): Promise<T> {
@@ -38,17 +43,19 @@ function cachedList<T>(key: string, load: () => Promise<T>): Promise<T> {
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await authFetch(`${getApiUrl()}${path}`, init);
+  return okJson<T>(await authFetch(`${getApiUrl()}${path}`, init));
+}
+
+async function okJson<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json() as Promise<T>;
 }
 
 function officeProvider(kind: 'documents' | 'slides' | 'sheets'): Provider {
   return async (q, ctx) => {
-    const projects = await cachedList(`${kind}:${ctx.workspaceId}`, () =>
-      getJson<{ slug: string; title: string; updated_at?: string | null; archived?: boolean }[]>(
-        `/api/${kind}/projects?workspace_id=${encodeURIComponent(ctx.workspaceId)}`,
-      ));
+    const projects = await okJson<{ slug: string; title: string; updated_at?: string | null; archived?: boolean }[]>(
+      await readOfficeProjects(kind, ctx.workspaceId),
+    );
     const ranked = rankItems(projects.filter(p => !p.archived), q, p => [p.title || p.slug, p.slug], ctx.limit);
     return {
       hasMore: ranked.hasMore,
@@ -126,10 +133,9 @@ const PROVIDERS: Record<string, Provider> = {
   sheets: officeProvider('sheets'),
 
   datasets: async (q, ctx) => {
-    const { datasets } = await cachedList(`datasets:${ctx.workspaceId}`, () =>
-      getJson<{ datasets: { name: string; namespace: string; columns: { name: string }[] }[] }>(
-        `/api/datasets/?workspace_id=${encodeURIComponent(ctx.workspaceId)}`,
-      ));
+    const { datasets } = await okJson<{ datasets: { name: string; namespace: string; columns: { name: string }[] }[] }>(
+      await readDatasetsList(ctx.workspaceId),
+    );
     const ranked = rankItems(datasets, q, d => [d.name, d.namespace, d.columns.map(c => c.name).join(' ')], ctx.limit);
     return {
       hasMore: ranked.hasMore,
@@ -138,6 +144,24 @@ const PROVIDERS: Record<string, Provider> = {
         title: d.name,
         subtitle: `${d.namespace} · ${d.columns.length} columns`,
         action: href(ws(ctx, `/datasets/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}`)),
+      })),
+    };
+  },
+
+  vectors: async (q, ctx) => {
+    const { collections } = await okJson<{ collections: { name: string; dimension: number | null; distance: string | null; vectors: number }[] }>(
+      await readVectorCollections(ctx.workspaceId),
+    );
+    const ranked = rankItems(collections, q, c => [c.name, c.distance], ctx.limit);
+    return {
+      hasMore: ranked.hasMore,
+      hits: ranked.items.map(c => ({
+        id: c.name,
+        title: c.name,
+        subtitle: [`${c.vectors.toLocaleString('en-US')} vectors`, c.dimension ? `${c.dimension} dimensions` : null, c.distance]
+          .filter(Boolean)
+          .join(' · '),
+        action: href(ws(ctx, `/vectors/${encodeURIComponent(c.name)}`)),
       })),
     };
   },

@@ -76,7 +76,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `modules.py` | Module accounts `module/<project>/<module_id>`, manifest hashing, variable binding, namespace placements |
 | `broker.py` | `BrokerPermissions` of an account, derived from its effective policy |
 | `IAMPorts.py` | Records, errors, `IAMStore`, `IAuthorizer`, `PolicySource`, `IIAMService` |
-| `IAMService.py` | The domain service: decisions, cached effective policies, self-authorized CRUD, bootstrap |
+| `IAMService.py` | The domain service: decisions, cached effective policies and records (`CachedRecords`), self-authorized CRUD, bootstrap |
 | `IAMFactory.py` | Composition: store + authorizer + bootstrap; SQLite/PostgreSQL/memory helpers |
 | `adapters/secondary/iam_sql.py` | The SQL store on SQLAlchemy Core, shared by SQLite and PostgreSQL |
 | `adapters/secondary/IAMStoreSQLite.py`, `IAMStorePostgreSQL.py`, `IAMStoreMemory.py` | Store adapters |
@@ -93,19 +93,27 @@ model_registry, discovery, source_control, coding_environment) use
 | `tests/grant_contract.py` | Grant only what you hold: the refusals and what keeps working, in process and over NATS |
 | `tests/view_as_contract.py` | Viewing as a principal: the scenario's cast (Root, Acme, Alpha, Bravo, Olivia, Bob, Carol, Dave), what is allowed and refused, groups, the budget and what the roles give, in process |
 | `tests/sub_policy_contract.py` | Sub-policies: what they grant, live narrowing, inherited Denies, `explain`, the refusals, deriving, deleting, in process and over NATS |
+| `IAMService_given_test.py` | Given statements: members of any membership group receive them while members, capped by their level, unbounded by the chain, `explain`; writing, attaching and narrowing them, no re-giving, the refusals |
+| `IAMService_record_cache_test.py` | Principal, attachment and policy records through the caches (#1833): read once, decided per caller, a change here seen at once, another service's within the revision check, never past `cache_ttl_seconds`, immutable, `_TTLCache.get_many` |
+| `IAMService_membership_cache_test.py` | Who is in which group through the caches (#1850): read once, a batch reads only what is not cached, one read for concurrent readers, decided per caller, adds, removals, group and principal deletion and container changes seen at once here and by another service (SQLite, PostgreSQL) within the revision check and not before, never past `cache_ttl_seconds`, an unreadable revision drops them, immutable |
+| `IAMService_move_container_test.py` | Moving a container (#1857), on the memory, SQLite and PostgreSQL stores: what it holds keeps its access under the new path, the old parent's policies stop reaching it, the refusals, a failure midway changes nothing, re-registering at start; the store side is in `IAMStoreContract` |
 | `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception (an organisation's level group changed only from within it, a platform one by no container's admin: #905), markers, listing, `grantable` |
 
 ## Ports
 
 **`IAMStore`** (secondary): principals (unique `(issuer, subject)` for users,
-unique service-account names; a group's markers `membership_of` and `level_group`), static
+unique service-account names; a group's markers `membership_of` and `level_group`; several
+read at once: `get_principals(ids)`), static
 group members (and, read for one member or one container, the memberships they make:
-`memberships_of(member)`, `membership_groups(container)`), IdP group mappings,
+`memberships_of(member)`, `membership_groups(container)`; for several groups or members at
+once: `group_member_dates_of(group_ids)`, `groups_of_members(member_ids)`, #1789), IdP group mappings,
 policies with optimistic revisions and their parents (`list_sub_policies`; a
 parent is not deleted while it has sub-policies), attachments (unique per policy, principal
 and scope; read by principal, by policy, or for several principals or policies at once:
-`attachments_for`, `attachments_of`), containers (unique per type and id, with their parent), placements, catalogs, keys (hashed), manifests (one row
-per submitted version) and signing keys (public half and schedule). What an older version
+`attachments_for`, `attachments_of`), containers (unique per type and id, with their parent; moved, with every name below
+them, by `move_container`), placements, catalogs, keys (hashed), manifests (one row
+per submitted version), token floors (with their principals' issuer and subject in one read:
+`list_token_floors`, #1819) and signing keys (public half and schedule). What an older version
 recorded of the sets of orgs and workspaces (`iam_scope_sets`) is read as stored
 (`legacy_scope_sets`) and dropped (`drop_legacy_scope_sets`) by whoever moves it into policies,
 and by nothing else. Every write bumps `revision()` in
@@ -319,7 +327,9 @@ is registered ("Containers"). A policy owned by a container:
 - is written for its scope: **every** resource pattern, a Deny's included, is `${scope}`
   or starts with `${scope}/` (refused at create and update with `PolicyValidationError`;
   `policy.check_owned_document`, which Nexus's validate route calls too), so attached to
-  anyone it neither grants nor refuses anything beyond its scope;
+  anyone it neither grants nor refuses anything beyond its scope. One exception: an Allow
+  whose resources are **all** absolute (no `${...}`) is a **given statement** ("Given
+  statements"); an Allow mixing `${scope}` and absolute names is refused;
 - is attached only at its owner or at a container below it, always at a scope
   (`names.within_owner`): an organisation's at the organisation, below it or at any of its
   workspaces, a workspace's at that workspace or at a container inside it. No unscoped
@@ -416,6 +426,43 @@ usual. `explain` names the bound in `bounded_by`. No stored field: the rule read
 is at it. Attaching below a container grants at every container under it,
 so "Grant only what you hold" checks it there: an admin of an organisation's own level holds
 nothing in its workspaces and attaches nothing below it.
+
+**Given statements** (ADR `20261125_offer_gives_outside_resources`). In a bound, an Allow
+whose resources are all absolute (`policy.is_given`: no `${...}`; `*` included) is a
+**grant** to the people of the container: every active member of any of its active
+membership groups ("<W> workspace" and "<W> admins" alike), whichever group holds the
+bound, while they are members (leaving ends it at the next decision). Its Denies and its
+`${scope}` Allows stay the bound, as above; a given statement bounds nothing (it is left
+out of the container's `Bound`). An Allow mixing `${scope}` and absolute names is refused
+when written; at evaluation a scoped attachment keeps only its `${scope}` patterns.
+
+- **The level caps it.** Each action counts only when its catalog level is one of the
+  levels (`roles.ROLE_LEVELS`) of the built-in roles the person holds at the container:
+  reached through `${my workspaces}`, attached at it, or attached below it or a container
+  above it (`<O>/*`); `builtin.platform_admin` unscoped holds every level. A wildcard is
+  written out to the registered actions it matches; an unregistered action grants nothing.
+  So "read and write" lets a Viewer list and read, a Member write too, an admin administer.
+- **What it is.** `IAMService._given` emits each as an `EffectiveStatement` with
+  `given=True`, `scope` the container, `via_group` the group holding the bound,
+  `membership_group` the person's membership group of it, and no `bounds`: the bound's
+  chain does not narrow it. `explain` names the bound policy and its statement
+  (`DecidingStatement.given`, in process; not carried over NATS).
+- **Nobody gives it again.** What was given is never part of what a writer holds
+  (`IAMService._held_side` leaves it out), for every held check.
+- **Writing it.** A container's policy may hold given statements (`check_owned_document`);
+  attached at a scope, only as a bound (`_check_attachable(bound=)`, `update_policy`).
+  `create_policy` (a container's), `update_policy` (a container's, or one attached as a
+  bound) and `attach_policy` as a bound hold-check each given statement the change adds,
+  **unscoped and with no chain** (`IAMService._require_given_held`; on update only the
+  resources the previous given statements do not cover, `_given_added`): only the platform
+  admin gives platform resources, an org admin what they hold in their organisation, and a
+  workspace admin narrows or removes one, and edits the rest around it, never adds one. A
+  first-party account acting for no user is not checked. `_require_within_chain` skips them
+  in a container's policy. Joining or leaving a membership group is not checked against
+  them. Lists at a scope count a policy whose other Allows are given statements as
+  confined (`PolicyDocument.confined_or_given`); `attachable_policies` offers it for a
+  membership group of that scope (or for anyone, unnamed). Moving a platform policy into a
+  container still refuses its absolute Allows.
 
 **Variables** are substituted into resource patterns before matching, against
 the principal whose policies are being evaluated (`X` in `principal_decision(X)`
@@ -549,7 +596,7 @@ unique within its type, so its path is read from its type and id alone
   platform or a registered container, and the type a container type of a registered
   catalog. A type that names its `parents` sits in those only (`ValueError`
   elsewhere). Registering again under the same parent changes nothing; under another parent
-  it is refused (`IAMConflictError`): a container never moves.
+  it is refused (`IAMConflictError`): a container moves only through `move_container`.
 - **Deleting** (`iam.delete_container(service, type, id)`) needs the type's delete action
   (marked `deletes: true`) on its name. It drops what the container owns and everything
   below it, deepest first: its containers, the policies and groups they own (a policy with
@@ -557,6 +604,39 @@ unique within its type, so its path is read from its type and id alone
   sub-policies before their parents), every attachment, pending grant and binding at them
   (deep ones included), and their placements. A user left with no attachment within the
   top container of its path leaves the groups owned there.
+- **Moving** (`iam.move_container(name, new_parent)`, in process only, #1857) puts a
+  registered container in another parent, the platform or a registered container. Its
+  path changes, so IAM writes every name at or below the old path at the new one
+  (`names.rebased`), in one store transaction (`IAMStore.move_container`):
+  - the container, and the parent of every container below it;
+  - the owner and the document of every policy owned at or below it (revision bumped),
+    managed or not;
+  - the owner and the `membership_of` marker of every principal (`${my workspaces}`
+    follows);
+  - the scope of attachments and pending grants;
+  - placements, the ones services claimed at creation included;
+  - keys' narrowing (`resource` and statements) and manifests (their policy, not their
+    catalog).
+
+  **What is left alone.** The documents of policies owned outside it, even when they name
+  it: their owner decides. Such a statement names the old path, which resolves to nothing
+  any more. A policy scoped above it (`<old parent>/*`) stops reaching it.
+
+  **Who may move it.** The caller needs the type's delete action on the old name and its
+  create action on the new one: the container leaves one place and is created in the other.
+
+  **Refusals.** A move into the parent it is in changes nothing. Each of these is refused
+  and changes nothing:
+  - an unknown container (under that path) or parent: `IAMNotFoundError`;
+  - a parent that is the container or below it, or one its type does not sit in:
+    `ValueError`;
+  - a destination already named by a stored row, or a container moved meanwhile:
+    `IAMConflictError`.
+
+  **Afterwards.** `_changed()` forgets the caches and tells the change listeners. It
+  returns a `ContainerMove`: the name before and after, and the rows it rewrote
+  (`MOVE_COUNTS`). Registering the container again under its new parent changes nothing;
+  under the old one it is a conflict.
 - **Who registers.** naas_abi registers its organisations and workspaces as it creates
   them, with its own account (`api`), and deletes them with them: a workspace's parent is
   its organisation, a workspace in no organisation sits at the platform. A remote module's
@@ -673,7 +753,9 @@ principal_decision(X):
       one at ${my workspaces} once per container X is a member of (its ${scope} that
       container; a customer policy's Allows there bounded by the container's bounds),
       but only the Denies of a bound (a membership group's attachment at its own
-      container), and, for a sub-policy, the Deny statements of each policy of its chain
+      container), plus the given statements of the bounds of each container X is a
+      member of, within X's level there ("Given statements"), and, for a sub-policy,
+      the Deny statements of each policy of its chain
   if any Deny statement in S matches:   EXPLICIT_DENY
   if any Allow statement in S matches,
      and, for a sub-policy's, an Allow of each policy of its chain matches too:
@@ -791,8 +873,59 @@ service compares the store's revision (every such write bumps it) at most every
 2 seconds (`revision_check_seconds`, never more than `cache_ttl_seconds`) and drops
 its caches when it moved, or when it cannot be read. An unchanged subject is kept
 up to ten minutes (`subject_ttl_seconds`); placements and token floors expire after
-`cache_ttl_seconds` (60). Group membership carried in a token's `grp` lasts until
+`cache_ttl_seconds` (60). An entry missing or expired is computed once per key at a time:
+the callers that ask meanwhile wait for that compute and get its value or its error
+(nothing is stored on an error); a compute a change straddled answers only the calls
+already waiting for it and is not stored (#1819). Group membership carried in a token's `grp` lasts until
 the token expires (ten minutes at most).
+
+The records the read operations answer with are cached the same way (#1833):
+principals by id (`get_principal`, `get_principals`, `get_group`, `get_groups`, and
+the groups `list_group_members`, `list_group_member_dates`, `list_principal_groups`,
+`list_memberships`, `list_memberships_of`, `list_container_members` and
+`list_idp_group_mappings` name; an unknown id too), attachments by principal and/or
+policy (`list_attachments`; the listing of every attachment is not kept) and policies
+by id (`get_policy`, the cache the subjects read). Each read runs the revision check
+first, `invalidate` drops them with the subjects, and principals and attachments
+expire after `cache_ttl_seconds` (policies with the subjects): a change made through
+the service is seen at once, one another process made within
+`revision_check_seconds` (or at its change notice). A batch
+(`get_principals`, `attachments_for`) reads the ids not cached in one store read
+(`_TTLCache.get_many`, one compute per key as above). Only records are shared: each
+call is still decided for its caller (`require`, `filter`) on the cached record.
+The records are frozen and the lists copies, so a caller changes nothing another
+reads. A write reads the store itself (`_get_principal`, `_find_group`,
+`_find_policy`): it decides on the record as it is. `IAMService.records`
+(`CachedRecords`) reads the same cached records without a decision, as `store`
+does, for in-process code that reads the store already (Nexus's people lists, which
+their routes authorized); it writes nothing.
+
+Who is in which group is cached the same way (#1850): the members of a group with
+when each joined, by group (`list_group_members`, `list_group_member_dates`,
+`list_groups_member_dates`, `list_container_members`); the groups of a member, by
+member (`list_principal_groups`, `list_memberships`, `list_memberships_of`,
+`CachedRecords.groups_of` and `groups_of_members`); and the membership groups of a
+container, by container (`list_container_members`). Same revision check first, same
+`invalidate`, expiry after `cache_ttl_seconds`, one compute per key; a batch
+(`list_groups_member_dates`, `list_memberships_of`, `groups_of_members`, a
+container's groups) reads the keys not cached in one store read. A membership read
+combines them with the cached group records (`list_memberships` is a member's
+groups that are membership groups, not deleted), which `invalidate` drops together.
+They are kept as tuples and each call builds its own lists and dicts. Every write
+that changes who is in which group goes through the service and calls `_changed`:
+`add_group_member`, `remove_group_member`, `delete_group` and `delete_principal`
+(`_unlink` drops the memberships), linking an identity (`link_user`: `_merge_user` moves them),
+`create_group` and `mark_group` (a group's `membership_of`), `delete_container`
+(its groups' markers dropped, its users leaving the groups owned there), detaching
+a role's last attachment in a container (`_leave_groups_of`), `rewrite_names`; the
+bulk paths (Nexus's seeds, invitations, access migration, default groups) call
+those operations. IdP group mappings write no membership (the mapped groups ride
+in the token's `grp`); `map_idp_group` and `unmap_idp_group` call `_changed` too.
+The SQL store bumps the revision in the transaction of each of those writes
+(`_change`, `_delete`), so another process sees them within
+`revision_check_seconds`. Suspending a principal keeps its memberships.
+The write paths and the subjects' own computes still read memberships from the
+store (`store.list_group_members`, `store.memberships_of`, `store.groups_of`).
 
 ## Action catalogs
 
@@ -823,6 +956,7 @@ resource_types:
     container: false            # true: a container, a step of the names it holds ("Containers")
     id_prefix: false            # true: children's ids extend this id (not a container)
     platform_companions: false  # true (a container type): a role attached at one brings the platform companions
+    no_membership_roles: false  # true (a container type): a built-in role attached at ${my workspaces} gives nothing at one
     parents: []                 # a container type: the containers it sits in ("<service>:<type>", "-" the platform); empty: any
     personal: false             # true: the id starts with the owner's principal id
     policy_only: false          # true: no built-in role holds it, a policy grants it
@@ -870,7 +1004,13 @@ service's actions or types in its roles (`roles.py`):
   action on it marked `creates: true` (registering one) and may mark one `deletes: true`
   (deleting one). Any catalog, a module's included, declares containers.
   `platform_companions` on a container type: a role attached at one brings the platform
-  companions ("Built-in policies"; Nexus's `workspace`). `parents` on a container type:
+  companions ("Built-in policies"; Nexus's `workspace`). `no_membership_roles` on a
+  container type: a built-in role attached at `${my workspaces}` gives nothing at a
+  container of that type (`IAMService._membership_reach`: evaluation, `explain`, the held
+  checks and the listings alike); a customer policy there still applies, within the
+  container's bound (Nexus's `organization`: its people hold a view policy, its admins
+  their roles attached at it). On the wire, `ResourceType.no_membership_roles` (field 12).
+  `parents` on a container type:
   the containers it may sit in (`<service>:<type>`, `-` for the platform; empty: any):
   registering one elsewhere is refused, and "Grant only what you hold" counts its names
   there only (`grants.universe`), so a create action granted with `*` (Nexus's
@@ -1256,7 +1396,7 @@ Everything a module exposes is grantable per container (a workspace, a module's 
 (`module_scopes.py`). Two kinds, both marked `module_scope: true` on their resource
 types (`ResourceType.module_scope`), so the UI finds them and no role holds them:
 
-- **The `module` catalog.** Every agent, app, workflow and pipeline of every module,
+- **The `module` catalog.** Every agent, app, workflow, pipeline and job of every module,
   engine or remote, is `<container>/module:<type>/<module>/<name>`, named in the container
   of the call (`scope_resource`). `<module>` is the module's stable identifier: an engine
   module's configured key (`naas_abi`, `naas_abi_marketplace.applications.github`, which is
@@ -1265,12 +1405,19 @@ types (`ResourceType.module_scope`), so the UI finds them and no role holds them
   agent's name, the app's folder or name, the workflow's job name (a process class's
   is `workflow.<slug>` or `pipeline.<slug>`).
 
-  | Type | Use | Own runs |
-  |---|---|---|
-  | `agent` | `UseAgent` (write): chat, `/v1`, the roster, as a sub-agent | |
-  | `app` | `OpenApp` (read): the listing, the iframe, links and grants | |
-  | `workflow` | `RunWorkflow` (write): the listing, a start, as an agent's tool | `ReadWorkflowRuns` (read) |
-  | `pipeline` | `RunPipeline` (write) | `ReadPipelineRuns` (read) |
+  | Type | Use | Own runs | Every run |
+  |---|---|---|---|
+  | `agent` | `UseAgent` (write): chat, `/v1`, the roster, as a sub-agent | | |
+  | `app` | `OpenApp` (read): the listing, the iframe, links and grants | | |
+  | `workflow` | `RunWorkflow` (write): the listing, a start, as an agent's tool | `ReadWorkflowRuns` (read) | `ReadAllWorkflowRuns` (read) |
+  | `pipeline` | `RunPipeline` (write) | `ReadPipelineRuns` (read) | `ReadAllPipelineRuns` (read) |
+  | `job` | `RunJob` (write): a plain job (not a workflow), started by hand | | `ReadJobRuns` (read) |
+
+  "Every run" (`ALL_RUNS_ACTION`) reads any run of the item in the container, a
+  schedule's or another person's, with its input, result and logs; the use action
+  alone shows the runs' status and times there (Nexus's Orchestrations, ADR
+  `20261130_workspace_orchestrations`). A job's run is nobody's, so a job has no
+  "own runs" action.
 
 - **Declared catalogs.** A module may ship a catalog of its own: `iam_catalog.yaml`
   beside its module class (an engine module: `BaseModule.iam_catalog`, registered by
@@ -1513,6 +1660,7 @@ through the SDK, the CLI and Nexus alike.
 | `attach_policy` (user, group, service account) | the policy | the attachment's (below a container: at it and at every container under it) |
 | `add_group_member` | every attachment of the group, but IAM's companions of its roles, which follow them: the unscoped `builtin.platform.*` its role sync wants for the group's roles (`IAMService._companions`). A platform policy attached to the group by hand is checked like any other. Joining a membership group, also the member's own attachments at `${my workspaces}` (theirs and their groups'), which now reach its container. A level group's attachments at `${my workspaces}` are not checked (the exception below) | each attachment's; one at `${my workspaces}` at each container the member is or becomes a member of (within the owners); the member's own at the joined container |
 | `attach_policy` at `${my workspaces}` | the policy | each container the principal (a group: each of its members) is a member of now, within the owners |
+| `create_policy`, `update_policy`, `attach_policy` as a bound, of given statements ("Given statements") | each given statement the change adds, never what was only given to the writer | unscoped, with no chain |
 | `mark_group` with a new `membership_of` | each member's attachments at `${my workspaces}` | the new container |
 | `create_pending_grant` | the policy | the invitation's |
 | `bind_idp_group` | the policy, before the group is made, unless the binding is there already | the binding's |
@@ -1850,7 +1998,13 @@ membership_of=, level=)`, its owner a container or the platform; `mark_group(gro
 membership_of=, level=)`: both markers; `list_memberships(principal_id)`: its
 `Membership(group_id, container)`s whose group the caller may `iam:GetGroup`;
 `list_container_members(container)`: the members of its membership groups the caller may
-`iam:GetGroup`; `add_audit_listener(listener)`: the audited level-group changes, in process; `list_principal_groups(principal_id)`: the groups a
+`iam:GetGroup`; batch reads (#1789) `get_groups(ids)`, `get_principals(ids)`,
+`list_groups_member_dates(ids)` and `list_memberships_of(ids)`: by id, what `get_group`,
+`get_principal`, `list_group_member_dates` and `list_memberships` answer for each (an id
+they would not find, unknown or hidden from the caller, left out; `PermissionDeniedError`
+for one the caller sees but may not read), in a bounded number of store reads and one
+authorization `filter` per batch in process; the port's defaults (the NATS client) ask the
+singular reads one at a time; `add_audit_listener(listener)`: the audited level-group changes, in process; `list_principal_groups(principal_id)`: the groups a
 principal is a member of, at every level, each kept only where the caller may
 `iam:GetGroup` it, as reading its members takes, so it tells no one a membership they could
 not read from the group: a principal the caller sees nothing of has none), policies (`create_policy(name, document, scope=, parent=)`
@@ -1864,7 +2018,8 @@ a statement reached through a scoped attachment keeps only those Allow patterns,
 `policy.within_scope`), placements (`put_placement(service, id_key, container)`,
 `placement_of`: exact key, then the longest prefix, else None; `resolve_placement`: its
 container, else the platform), containers (`register_container`, `delete_container`,
-`container`, `list_containers`, `call_container`: "Containers"),
+`move_container` in process only, `container`, `list_containers`, `call_container`:
+"Containers"),
 `register_catalog` (highest
 version wins; refuses dropping an action a policy names), listers (`register_lister`, in
 process only; `has_lister`; `remote_listers`: "Publishers and listing").
@@ -1967,6 +2122,7 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   | `idp` | `{"iss", "sub"}` of the source IdP identity (users only), for audit. |
   | `sid` | The Nexus session id, so a logout ends its exchanged tokens. |
   | `abi_since`, `abi_res` | Delegation start; the target resource of a delegation. |
+  | `abi_iat_us` | The issue instant: an integer of microseconds since the epoch, read from the same clock reading as `iat` and inside `iat`'s second. Revocation compares it with floors. A token without it (signed by an engine before #872) is judged by `iat`. |
   | `iat`, `nbf`, `exp`, `jti` | `exp - iat <= 600`: verifiers refuse anything longer and allow 30 seconds of clock skew. |
 
   **No access token lives longer than ten minutes**, and the engine issues no refresh
@@ -1992,7 +2148,11 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   (`iam.verifier()`, `token_revoked`) and by the authorizer (a context whose
   `token_issued_at` is at or before it is `suspended`), and the principal's grants
   and coding keys are revoked (their personal API keys too with `include_keys`).
-  A token made after it carries `iat` past the floor (`issue_after_floor`). Suspension
+  The rule: a token is refused when its issue instant (`abi_iat_us`; without it,
+  `iat`) is at or before the floor of its subject or of its actor. The floor is the
+  issuer's clock when the revocation ran, to the microsecond, and both are compared
+  in whole microseconds. A token made after a revocation is past its floor by the
+  clock itself: no `iat` is pushed and no revocation waits. Suspension
   and deletion deny a principal's tokens at once. `iam:RevokeTokens` is in `builtin.self`.
 
 ## Token exchange, personal keys and links
@@ -2192,15 +2352,31 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   `modules.auto_approve` approves on submission (the `abi dev` overlay only; fresh
   configs and the Docker templates keep `false`). A manifest whose bus topics sit under a
   reserved root or nested in another approved topic is refused at submission and approval.
+- **First-party modules.** `provision_first_party_module(project, module_id, key=,
+  manifest=)` readies a module that ships with the engine, at boot, in process only
+  (unchecked like `bootstrap`; no NATS endpoint). The engine calls it for the built-in
+  IdP (`Engine.__provision_builtin_idp`, #1643):
+  - the account `module/<project>/idp` is created when missing;
+  - the hash of `IDP_SERVICE_KEY` (generated by `abi deploy` into `.env`) is stored
+    for it (description `deployment key (registered at engine boot)`); a new value
+    revokes the key seeded earlier, and a key made by hand is kept. A key of another
+    principal, a forged secret or a revoked key is refused;
+  - the manifest of the engine's own copy of `naas_abi_idp`, computed from the
+    installed package and never received from the module, is approved (`decided_by`
+    `engine (first-party module)`). Whatever else the module submits waits for
+    review, and a version an operator rejected stays rejected.
 - **Engine key.** `engine_service_key()` returns the key client-role engines
   exchange, kept in `IAMSecrets`; a lost one is replaced, not added to. The serving engine
   signs its own tokens and verifies against its own keys, with no NATS hop.
 - **Logs hold no key.** `PresentedKey`, `NewKey` and `CreatedKey` keep the key out of
   their `repr`, and failing decisions are logged by exception type.
 
-**Caching.** Effective statements per principal, policies and placements are
-cached for at most `cache_ttl_seconds` (60) and dropped on every change made
-through the service. Listeners (`add_change_listener`) hear each new revision;
+**Caching.** Effective statements per principal, policies, placements, the
+principal and attachment records and who is in which group are cached (see
+"Freshness": an unchanged subject
+and the policies up to `subject_ttl_seconds`, the rest at most `cache_ttl_seconds`,
+60), checked against the store's revision before they are read, and dropped on
+every change made through the service. Listeners (`add_change_listener`) hear each new revision;
 the NATS primary publishes it on `abi.iam.v1.changed` (`ChangeEvent`, a core NATS
 fan-out with a monotonically increasing revision). An engine treats a change notice as a
 hint: it reads the store's revision and drops its caches when that differs from the last it
@@ -2609,8 +2785,8 @@ with `module_scope` types, placed in the container of the call; the module is na
 its stable identifier (an engine module's configured key, a remote module's id). The
 built-in viewer and member roles leave every module scope type out, admin and owner
 hold them all, with no migration grant. Nexus decides a module's agents and apps with
-it (`nexus:UseAgent` stays for agents a workspace builds itself, `nexus:UseApp` for
-links that are no module's app): one source of truth. Discovery keeps its platform
+it (`nexus:UseAgent` stays for agents a workspace builds itself; `nexus:UseApp` is
+deprecated, still declared and asked by no route): one source of truth. Discovery keeps its platform
 grants as the broker-side check. Members hold `TriggerJob` on module workflows only
 (`workflow/<project>/<module>/<name>`, a second name discovery checks for a job of
 kind `workflow`), as they hold `InvokeAgent` on agents: a workflow started from a
@@ -2634,6 +2810,69 @@ and another module's are refused. IAM names the resource of a declared action
 permissions, and a changed catalog waits for approval. A declared type is always a
 module scope placed in a workspace: viewers and members need a grant, and the module's
 own approved policy holds `<service>:*` so that the user's grant decides.
+
+**A token carries its issue instant to the microsecond; a revocation compares with it and never waits (#872).**
+*Decision.* A revocation floor is the sub-second instant `revoke_tokens` ran at, but `iat` is
+whole seconds. #849 pushed the `iat` of a token made after a revocation to `int(floor) + 1`,
+and made the principal's next revocation wait for that second to begin. That left a hole
+across two principals: a module's account is revoked at S+0.1, a delegation for a user acted
+by it is issued at S+0.3 with `iat` pushed to S+1, and the user is revoked at S+0.6. The
+user's floor is earlier than S+1, so the delegation lived its ten minutes. A host token issued
+on behalf of a user had the same shape. Now every engine token carries `abi_iat_us`, the
+issue instant as an integer count of microseconds since the epoch (below 2^53, so exact in
+JSON). `TokenIssuer.issue` reads the clock once and derives `iat` from the same reading
+(`iat = abi_iat_us // 1_000_000`). `TokenClaims.from_payload` refuses an `abi_iat_us` that
+is not an integer (a bool too) or that falls outside `iat`'s second. IAM refuses a token
+when its instant is at or before the floor of its subject or of its actor, comparing whole
+microseconds; the floor's microseconds are computed exactly from its `datetime`, not through
+a float timestamp. `revoke_tokens` reads the clock once and writes the floor and the keys'
+`revoked_at` with it. `issue_after_floor`, `min_issued_at`, the wait, its `sleep` and the
+per-principal lock are removed.
+Rejected:
+- A millisecond claim. The instant must then be truncated, which fails closed: a fresh token
+  issued in the same millisecond as a revocation is refused, and avoiding that needs a push or
+  a wait again. Microseconds are the floor's own precision.
+- A pushed `iat` (#849). It moves a token's instant past the clock, so another principal's
+  later floor in that second misses it.
+- Waiting until a pushed second begins (#849). It covers one principal only, and not two
+  processes revoking it at once.
+- A monotonic issuer clock. After a clock step it puts instants ahead of the clock, the drift
+  this decision removes.
+
+*Consequences.*
+- A tie (a revoke and an issue in the same microsecond, with a store write between them) is
+  refused: it fails closed.
+- Concurrent revocations of one principal need no lock: the store keeps the later floor
+  (`set_token_floor` only moves it forward), and it covers everything issued before either.
+- Another principal's floor never changes a token's instant. With one clock (the process that
+  revokes is the process that issues), no `iat` or stored floor is ahead of the issuer's clock.
+- With two clocks, the result fails closed. A floor is the clock of the process that revoked,
+  and an issue instant is the clock of the process that issues. When the issuer's clock is
+  behind the revoker's (skew between hosts, or a clock that steps back after a revocation),
+  each fresh token for that principal is refused until the issuer's clock passes the floor.
+  Under #849, `issue_after_floor` read the stored floor and prevented this. Clamping
+  `abi_iat_us` to the floor is rejected: it is a push again, and it opens the #872 hole again,
+  as wide as the skew. See "Known limits and open questions".
+- A token without the claim, signed by an engine before this change, keeps the whole-second
+  comparison until it expires (ten minutes at most). Older verifiers ignore the claim: only the
+  engine parses engine-token claims, and the SDK reads only `aud`, `sub` and `act` from an
+  unverified delegation. But an engine before this change still compares
+  `iat <= floor.timestamp()`, and the new issuer does not push `iat`. So during a mixed
+  deployment, an old engine refuses a new token issued in the second of a revocation, after
+  it: a token issued at S+0.5 after a floor at S+0.3 has `iat = S`. This fails closed, and it
+  stops when every engine runs this change.
+- During a mixed deployment, an old engine's pushed token can outlive a new revocation: see
+  "Known limits and open questions".
+- `CallContext.token_issued_at` widens from `int` to `float`: the instant in seconds, to the
+  microsecond (`abi_iat_us`, else `iat`). There is no new field, so core works with any
+  installed SDK and no `naas-abi-sdk` bound moves; the context never crosses NATS (the
+  receiver re-verifies the token). A double holds epoch microseconds exactly enough to recover
+  the integer by `round(x * 1_000_000)` until 2106, and IAM converts back before comparing.
+- The delegation cache (`engine/nats_credentials`) asks `revoked_since` with the instant too,
+  so a delegation re-made in the second of its user's revocation is reused, not re-made on
+  every call.
+- A clock that steps back can let a token outlive a revocation, and an issuer clock behind
+  the revoker's refuses fresh tokens for a while: see "Known limits and open questions".
 
 **Grant only what you hold; existing grants are not checked again.**
 *Decision.* IAM refuses creating or editing a policy, attaching one, adding a group member,
@@ -2960,6 +3199,28 @@ stay on platform groups that the module keeps in step (Nexus's "Member models").
   prefix, so one module can fill it for everyone. Per-caller shares come with per-module accounts
   (JetStream limits per account). Callout passes carry finite `subs` and the broker's
   `max_payload`; nats-server enforces no `data` limit on a user, so none is claimed.
+- **Revocation reads the wall clock twice.** A floor and an issue instant are two readings
+  of a wall clock: the clock of the process that revoked, and the clock of the process that
+  issued. Both directions have a result:
+  - *Fails open.* If the clock steps back between a token's issue and a revocation, the
+    token can outlive the revocation (for its ten minutes at most).
+  - *Fails closed.* If the issuer's clock is behind the revoker's clock (skew between hosts,
+    or a clock that steps back after a revocation), every fresh token for that principal is
+    refused until the issuer's clock passes the floor. With skew between hosts, that is the
+    size of the skew after each revocation.
+
+  A monotonic issuer clock was rejected: after a step it would put instants ahead of the
+  clock. Clamping `abi_iat_us` to the floor was rejected too: it is a push, and it opens
+  the #872 hole again, as wide as the skew (#872).
+- **Rolling upgrade past #872: an old engine's pushed token can outlive a new revocation.**
+  Condition: engines from before #872 and after it share one IAM store. An old engine still
+  pushes `iat` to `int(floor) + 1`, with no `abi_iat_us`, and a new `revoke_tokens` does not
+  wait for that second. Example: bob is revoked at S+0.1; an old engine issues a token for
+  bob at S+0.3 with `iat = S+1`; a new engine revokes bob at S+0.6. The token is not refused
+  (`(S+1) * 1e6 > (S+0.6) * 1e6`) and lives its ten minutes. This is the same-principal hole
+  #849 closed. It stays open for the length of the mixed deployment plus ten minutes (the
+  last pushed token expires). In the other direction it fails closed: an old engine refuses
+  a new token issued in the second of a revocation (see the #872 decision).
 - **The `engine` broker login** may use every subject but `$SYS.>`: the API, Nexus and jobs run on it.
   It is not narrowed to the kernel subjects, so it also reads service keys in clear in the request
   bodies of `abi.iam.v1.token` (every key exchange). A process holding the engine password is the

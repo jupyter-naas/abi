@@ -92,6 +92,8 @@ class UserRow(BaseModel):
     workspaces: int
     last_seen: str
     total_events: int
+    # A platform admin, counted because the analytics include the admins.
+    platform_admin: bool = False
 
 
 class PageRow(BaseModel):
@@ -163,6 +165,8 @@ class AnalyticsAccess(BaseModel):
 
     can_read: bool
     can_read_conversations: bool
+    # A platform admin may count the platform admins too (``?include_admins=true``).
+    can_include_admins: bool = False
     timezone: str
 
 
@@ -355,7 +359,10 @@ class AnalyticsScope:
 
     ``organization_id`` is the organization of the scope (the workspace's for a
     workspace scope, None for a workspace in no organization); ``timezone`` is that
-    organization's.
+    organization's. ``organization_pages``: the organization's own pages (events with
+    its organization and no workspace) count too, in an organization scope not cut to
+    one workspace. ``admin_ids``: the platform admins counted among ``member_ids``
+    because the caller included the admins.
     """
 
     kind: Literal["organization", "workspace"]
@@ -367,6 +374,8 @@ class AnalyticsScope:
     member_workspaces: dict[str, tuple[str, ...]] = field(
         default_factory=dict, compare=False, hash=False
     )
+    organization_pages: bool = False
+    admin_ids: tuple[str, ...] = ()
 
     def narrowed(
         self, *, workspace_id: str | None = None, user_id: str | None = None
@@ -390,6 +399,8 @@ class AnalyticsScope:
             members,
             self.timezone,
             {m: self.member_workspaces.get(m, ()) for m in members},
+            organization_pages=self.organization_pages and workspace_id is None,
+            admin_ids=tuple(a for a in self.admin_ids if a in members),
         )
 
 

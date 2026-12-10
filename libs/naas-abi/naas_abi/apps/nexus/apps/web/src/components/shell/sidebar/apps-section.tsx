@@ -3,23 +3,27 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  LayoutGrid, ArrowLeft, ExternalLink, Info, Tag,
+  LayoutGrid, ArrowLeft, ExternalLink, Info, Tag, Search, ChevronRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, OpenAppModule } from '@/stores/workspace';
 import { CollapsibleSection } from './collapsible-section';
 import { getWorkspacePath } from './utils';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { getApiUrl } from '@/lib/config';
-import { authFetch } from '@/stores/auth';
+import { useAppsStore } from '@/stores/apps';
 import { useTenant } from '@/contexts/tenant-context';
 import { AppIcon } from '@/app/workspace/[workspaceId]/apps/components/primitives';
 import {
   recordToOpenModule, toRecord, toTenantRecord,
-  type AppRecord, type AppsResponse,
+  type AppInfo, type AppRecord,
 } from '@/app/workspace/[workspaceId]/apps/components/types';
-import { forgetAppsLastOpen } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
+import {
+  APPS_FACET_KEYS, APPS_SIDEBAR_LAYOUTS, APPS_SIDEBAR_LAYOUT_KEY, appsFacetLabel, appsFacetOptions,
+  filterByFacets, groupAppsByModule, matchesAppsSearch, parseAppsFacets, parseAppsSidebarLayout,
+  toggleValue, withAppsFacet, withAppsFacets, type AppsFacetKey, type AppsSidebarLayout,
+} from '@/app/workspace/[workspaceId]/apps/lib/apps-facets';
+import { SearchPicker } from './search-picker';
 
 const CATEGORY_COLORS: Record<string, string> = {
   application: 'bg-purple-500/10 text-purple-500',
@@ -117,9 +121,48 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const basePath = getWorkspacePath(currentWorkspaceId, '/apps');
   const pathname = usePathname();
   const isOnApps = pathname?.includes('/apps');
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  // Category and module pickers (#1661): in the URL, so the gallery follows them.
+  const facets = useMemo(() => parseAppsFacets(isOnApps ? searchParams : null), [isOnApps, searchParams]);
+  const [query, setQuery] = useState('');
+  // A–Z or grouped by module (#1663), remembered per browser.
+  const [layout, setLayout] = useState<AppsSidebarLayout>('alphabetical');
+  const [closedGroups, setClosedGroups] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    try {
+      setLayout(parseAppsSidebarLayout(localStorage.getItem(APPS_SIDEBAR_LAYOUT_KEY)));
+    } catch {
+      // localStorage unavailable: A–Z
+    }
+  }, []);
+  const chooseLayout = (value: AppsSidebarLayout) => {
+    setLayout(value);
+    try {
+      localStorage.setItem(APPS_SIDEBAR_LAYOUT_KEY, value);
+    } catch {
+      // localStorage unavailable: the choice lasts until reload
+    }
+  };
+  const toggleGroup = (key: string) =>
+    setClosedGroups((closed) => {
+      const next = new Set(closed);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
-  const [apps, setApps] = useState<AppRecord[]>([]);
-  const [panelLoading, setPanelLoading] = useState(true);
+  // The workspace's apps, shared with the page: the list held shows at once.
+  const listedFor = useAppsStore((s) => s.workspaceId);
+  const listed = useAppsStore((s) => s.apps);
+  const listLoading = useAppsStore((s) => s.loading);
+  const fetchApps = useAppsStore((s) => s.fetchApps);
+  const current = !!currentWorkspaceId && listedFor === currentWorkspaceId;
+  const apps = useMemo<AppRecord[]>(
+    () => (current ? listed.filter((a) => a.installed && a.url).map((a) => toRecord(a as AppInfo)) : []),
+    [current, listed],
+  );
+  const panelLoading = !!currentWorkspaceId && (!current || listLoading);
   const [tooltip, setTooltip] = useState<{
     name: string;
     description: string;
@@ -141,20 +184,8 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const hideTooltip = () => setTooltip(null);
 
   useEffect(() => {
-    if (!currentWorkspaceId) {
-      setPanelLoading(false);
-      return;
-    }
-    const apiBase = getApiUrl();
-    const url = `${apiBase}/api/apps/?workspace_id=${encodeURIComponent(currentWorkspaceId)}`;
-    authFetch(url)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((data: AppsResponse) => {
-        setApps(data.apps.filter((a) => a.installed && a.url).map(toRecord));
-      })
-      .catch(() => { /* fail silently */ })
-      .finally(() => setPanelLoading(false));
-  }, [currentWorkspaceId]);
+    if (currentWorkspaceId) void fetchApps(currentWorkspaceId);
+  }, [currentWorkspaceId, fetchApps]);
 
   // One flat, alphabetical list of every app the workspace can open. Splitting
   // by module (or any other property) is a grouping choice made in the page.
@@ -165,6 +196,20 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
       ),
     [apps, tenant.apps],
   );
+
+  const facetOptions = useMemo(() => appsFacetOptions(records, facets), [records, facets]);
+  const shown = useMemo(
+    () => filterByFacets(records, facets).filter((record) => matchesAppsSearch(record, query)),
+    [records, facets, query],
+  );
+
+  /** Sets one picker in the URL: on the Apps page it stays there, elsewhere it opens it. */
+  const setFacet = (key: AppsFacetKey, values: string[]) => {
+    const next = withAppsFacet(isOnApps ? searchParams?.toString() ?? '' : '', key, values);
+    const href = next ? `${basePath}?${next}` : basePath;
+    if (isOnApps) router.replace(href, { scroll: false });
+    else router.push(href);
+  };
 
   const activeAppUrl = openAppModule?.app_url ?? null;
 
@@ -187,7 +232,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     document.body,
   );
 
-  const appLinks = records.map((record) => {
+  const renderLink = (record: AppRecord) => {
     const isActive = activeAppUrl === record.url;
     return (
       <div
@@ -216,7 +261,9 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
         </button>
       </div>
     );
-  });
+  };
+  const appLinks = (detailOnly ? shown : records).map(renderLink);
+  const moduleGroups = detailOnly && layout === 'modules' ? groupAppsByModule(shown) : [];
 
   // In detailOnly mode (SectionPanel), show the full dual-mode panel
   if (detailOnly) {
@@ -238,15 +285,81 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     return (
       <div className="space-y-0.5">
         <Link
-          href={basePath}
-          onClick={() => forgetAppsLastOpen(currentWorkspaceId)}
+          href={withAppsFacets(basePath, facets)}
           aria-current={isOnApps && !openAppModule ? 'page' : undefined}
           className="shell-sidebar-home"
         >
           <LayoutGrid size={14} aria-hidden="true" />
           <span>All apps</span>
         </Link>
-        {appLinks}
+        <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
+          <div className="search-picker-stack">
+            {APPS_FACET_KEYS.map((key) => (
+              <SearchPicker
+                key={`${key}:${currentWorkspaceId}`}
+                items={facetOptions[key]}
+                value={facets[key]}
+                onToggle={(value) => setFacet(key, toggleValue(facets[key], value))}
+                onClear={() => setFacet(key, [])}
+                loading={false}
+                error={null}
+                label={appsFacetLabel(key, facets[key], facetOptions[key])}
+                allLabel={key === 'category' ? 'All categories' : 'All modules'}
+                noun={key === 'category' ? 'categories' : 'modules'}
+              />
+            ))}
+          </div>
+          <label className="relative block">
+            <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
+            <input
+              aria-label="Search apps"
+              placeholder="Search apps…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+            />
+          </label>
+          <div className="flex flex-wrap gap-1" aria-label="Sidebar view">
+            {APPS_SIDEBAR_LAYOUTS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={layout === value}
+                onClick={() => chooseLayout(value)}
+                className={cn(
+                  'rounded-md px-2 py-1 text-xs',
+                  layout === value ? 'bg-workspace-accent-10 text-workspace-accent' : 'text-muted-foreground hover:bg-muted',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {shown.length === 0 && records.length > 0 && (
+          <p className="px-3 py-1 text-xs text-muted-foreground">No matching apps.</p>
+        )}
+        {layout === 'modules'
+          ? moduleGroups.map((group) => {
+              const open = !closedGroups.has(group.key);
+              return (
+                <div key={group.key}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => toggleGroup(group.key)}
+                    title={group.title}
+                    className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-muted"
+                  >
+                    <ChevronRight size={12} className={cn('shrink-0', open && 'rotate-90')} aria-hidden="true" />
+                    <span className="min-w-0 truncate">{group.label}</span>
+                    <span className="ml-auto shrink-0">{group.records.length}</span>
+                  </button>
+                  {open && <div className="space-y-0.5 pl-2">{group.records.map(renderLink)}</div>}
+                </div>
+              );
+            })
+          : appLinks}
         {tooltipPortal}
       </div>
     );

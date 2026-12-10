@@ -27,7 +27,7 @@ describe('analytics access store', () => {
     expect(seen).toEqual([ORG_ACCESS]);
     expect(store.getState().entries['organization:org-1']).toEqual({
       status: 'ready',
-      access: { can_read: true, can_read_conversations: true, timezone: 'Europe/Paris' },
+      access: { can_read: true, can_read_conversations: true, can_include_admins: false, timezone: 'Europe/Paris' },
     });
   });
 
@@ -46,7 +46,7 @@ describe('analytics access store', () => {
     await store.getState().load('u1', WS);
     expect(store.getState().entries['workspace:ws-1']).toEqual({
       status: 'ready',
-      access: { can_read: false, can_read_conversations: false, timezone: 'UTC' },
+      access: { can_read: false, can_read_conversations: false, can_include_admins: false, timezone: 'UTC' },
     });
   });
 

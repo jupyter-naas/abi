@@ -27,7 +27,7 @@ from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__
 from google.protobuf import struct_pb2 as google_dot_protobuf_dot_struct__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n1naas_abi_proto/activity_log/v1/activity_log.proto\x12\x13\x61\x62i.activity_log.v1\x1a%naas_abi_proto/common/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xdb\x01\n\rActivityEvent\x12\x10\n\x08\x61\x63tor_id\x18\x01 \x01(\t\x12\x12\n\nevent_type\x18\x02 \x01(\t\x12-\n\ttimestamp\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x1b\n\x0e\x63orrelation_id\x18\x04 \x01(\tH\x00\x88\x01\x01\x12+\n\nattributes\x18\x05 \x01(\x0b\x32\x17.google.protobuf.Struct\x12\x10\n\x03seq\x18\x06 \x01(\x03H\x01\x88\x01\x01\x42\x11\n\x0f_correlation_idB\x06\n\x04_seq\"\xb6\x02\n\x16\x41\x63tivityLogQueryFilter\x12\x17\n\nevent_type\x18\x01 \x01(\tH\x00\x88\x01\x01\x12.\n\x05since\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12.\n\x05until\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x12\n\x05limit\x18\x04 \x01(\x05H\x03\x88\x01\x01\x12\x14\n\x0cnewest_first\x18\x05 \x01(\x08\x12\x17\n\nbefore_seq\x18\x06 \x01(\x03H\x04\x88\x01\x01\x12\x16\n\tafter_seq\x18\x07 \x01(\x03H\x05\x88\x01\x01\x42\r\n\x0b_event_typeB\x08\n\x06_sinceB\x08\n\x06_untilB\x08\n\x06_limitB\r\n\x0b_before_seqB\x0c\n\n_after_seq\"o\n\rRecordRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\x12\x31\n\x05\x65vent\x18\x02 \x01(\x0b\x32\".abi.activity_log.v1.ActivityEvent\"H\n\x0eRecordResponse\x12,\n\x05\x65rror\x18\x01 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x88\x01\x01\x42\x08\n\x06_error\"\x9a\x01\n\x0cQueryRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\x12\x10\n\x08\x61\x63tor_id\x18\x02 \x01(\t\x12@\n\x06\x66ilter\x18\x03 \x01(\x0b\x32+.abi.activity_log.v1.ActivityLogQueryFilterH\x00\x88\x01\x01\x42\t\n\x07_filter\"{\n\rQueryResponse\x12\x35\n\x06\x65vents\x18\x01 \x01(\x0b\x32#.abi.activity_log.v1.ActivityEventsH\x00\x12)\n\x05\x65rror\x18\x02 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x42\x08\n\x06result\"D\n\x0e\x41\x63tivityEvents\x12\x32\n\x06\x65vents\x18\x01 \x03(\x0b\x32\".abi.activity_log.v1.ActivityEvent\"@\n\x11ListActorsRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\"x\n\x12ListActorsResponse\x12-\n\x06\x61\x63tors\x18\x01 \x01(\x0b\x32\x1b.abi.activity_log.v1.ActorsH\x00\x12)\n\x05\x65rror\x18\x02 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x42\x08\n\x06result\"\x18\n\x06\x41\x63tors\x12\x0e\n\x06\x61\x63tors\x18\x01 \x03(\t\">\n\x0fShutdownRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\"J\n\x10ShutdownResponse\x12,\n\x05\x65rror\x18\x01 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x88\x01\x01\x42\x08\n\x06_errorb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n1naas_abi_proto/activity_log/v1/activity_log.proto\x12\x13\x61\x62i.activity_log.v1\x1a%naas_abi_proto/common/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xdb\x01\n\rActivityEvent\x12\x10\n\x08\x61\x63tor_id\x18\x01 \x01(\t\x12\x12\n\nevent_type\x18\x02 \x01(\t\x12-\n\ttimestamp\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x1b\n\x0e\x63orrelation_id\x18\x04 \x01(\tH\x00\x88\x01\x01\x12+\n\nattributes\x18\x05 \x01(\x0b\x32\x17.google.protobuf.Struct\x12\x10\n\x03seq\x18\x06 \x01(\x03H\x01\x88\x01\x01\x42\x11\n\x0f_correlation_idB\x06\n\x04_seq\"\xb6\x02\n\x16\x41\x63tivityLogQueryFilter\x12\x17\n\nevent_type\x18\x01 \x01(\tH\x00\x88\x01\x01\x12.\n\x05since\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12.\n\x05until\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x12\n\x05limit\x18\x04 \x01(\x05H\x03\x88\x01\x01\x12\x14\n\x0cnewest_first\x18\x05 \x01(\x08\x12\x17\n\nbefore_seq\x18\x06 \x01(\x03H\x04\x88\x01\x01\x12\x16\n\tafter_seq\x18\x07 \x01(\x03H\x05\x88\x01\x01\x42\r\n\x0b_event_typeB\x08\n\x06_sinceB\x08\n\x06_untilB\x08\n\x06_limitB\r\n\x0b_before_seqB\x0c\n\n_after_seq\"o\n\rRecordRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\x12\x31\n\x05\x65vent\x18\x02 \x01(\x0b\x32\".abi.activity_log.v1.ActivityEvent\"H\n\x0eRecordResponse\x12,\n\x05\x65rror\x18\x01 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x88\x01\x01\x42\x08\n\x06_error\"t\n\x11RecordManyRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\x12\x32\n\x06\x65vents\x18\x02 \x03(\x0b\x32\".abi.activity_log.v1.ActivityEvent\"L\n\x12RecordManyResponse\x12,\n\x05\x65rror\x18\x01 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x88\x01\x01\x42\x08\n\x06_error\"\x9a\x01\n\x0cQueryRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\x12\x10\n\x08\x61\x63tor_id\x18\x02 \x01(\t\x12@\n\x06\x66ilter\x18\x03 \x01(\x0b\x32+.abi.activity_log.v1.ActivityLogQueryFilterH\x00\x88\x01\x01\x42\t\n\x07_filter\"{\n\rQueryResponse\x12\x35\n\x06\x65vents\x18\x01 \x01(\x0b\x32#.abi.activity_log.v1.ActivityEventsH\x00\x12)\n\x05\x65rror\x18\x02 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x42\x08\n\x06result\"\x7f\n\x0bQueryAcross\x12@\n\x06\x66ilter\x18\x01 \x01(\x0b\x32+.abi.activity_log.v1.ActivityLogQueryFilterH\x00\x88\x01\x01\x12\x13\n\x0bsome_actors\x18\x02 \x01(\x08\x12\x0e\n\x06\x61\x63tors\x18\x03 \x03(\tB\t\n\x07_filter\"D\n\x0e\x41\x63tivityEvents\x12\x32\n\x06\x65vents\x18\x01 \x03(\x0b\x32\".abi.activity_log.v1.ActivityEvent\"@\n\x11ListActorsRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\"x\n\x12ListActorsResponse\x12-\n\x06\x61\x63tors\x18\x01 \x01(\x0b\x32\x1b.abi.activity_log.v1.ActorsH\x00\x12)\n\x05\x65rror\x18\x02 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x42\x08\n\x06result\"\x18\n\x06\x41\x63tors\x12\x0e\n\x06\x61\x63tors\x18\x01 \x03(\t\">\n\x0fShutdownRequest\x12+\n\x07\x63ontext\x18\x01 \x01(\x0b\x32\x1a.abi.common.v1.CallContext\"J\n\x10ShutdownResponse\x12,\n\x05\x65rror\x18\x01 \x01(\x0b\x32\x18.abi.common.v1.CallErrorH\x00\x88\x01\x01\x42\x08\n\x06_errorb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -42,20 +42,26 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RECORDREQUEST']._serialized_end=822
   _globals['_RECORDRESPONSE']._serialized_start=824
   _globals['_RECORDRESPONSE']._serialized_end=896
-  _globals['_QUERYREQUEST']._serialized_start=899
-  _globals['_QUERYREQUEST']._serialized_end=1053
-  _globals['_QUERYRESPONSE']._serialized_start=1055
-  _globals['_QUERYRESPONSE']._serialized_end=1178
-  _globals['_ACTIVITYEVENTS']._serialized_start=1180
-  _globals['_ACTIVITYEVENTS']._serialized_end=1248
-  _globals['_LISTACTORSREQUEST']._serialized_start=1250
-  _globals['_LISTACTORSREQUEST']._serialized_end=1314
-  _globals['_LISTACTORSRESPONSE']._serialized_start=1316
-  _globals['_LISTACTORSRESPONSE']._serialized_end=1436
-  _globals['_ACTORS']._serialized_start=1438
-  _globals['_ACTORS']._serialized_end=1462
-  _globals['_SHUTDOWNREQUEST']._serialized_start=1464
-  _globals['_SHUTDOWNREQUEST']._serialized_end=1526
-  _globals['_SHUTDOWNRESPONSE']._serialized_start=1528
-  _globals['_SHUTDOWNRESPONSE']._serialized_end=1602
+  _globals['_RECORDMANYREQUEST']._serialized_start=898
+  _globals['_RECORDMANYREQUEST']._serialized_end=1014
+  _globals['_RECORDMANYRESPONSE']._serialized_start=1016
+  _globals['_RECORDMANYRESPONSE']._serialized_end=1092
+  _globals['_QUERYREQUEST']._serialized_start=1095
+  _globals['_QUERYREQUEST']._serialized_end=1249
+  _globals['_QUERYRESPONSE']._serialized_start=1251
+  _globals['_QUERYRESPONSE']._serialized_end=1374
+  _globals['_QUERYACROSS']._serialized_start=1376
+  _globals['_QUERYACROSS']._serialized_end=1503
+  _globals['_ACTIVITYEVENTS']._serialized_start=1505
+  _globals['_ACTIVITYEVENTS']._serialized_end=1573
+  _globals['_LISTACTORSREQUEST']._serialized_start=1575
+  _globals['_LISTACTORSREQUEST']._serialized_end=1639
+  _globals['_LISTACTORSRESPONSE']._serialized_start=1641
+  _globals['_LISTACTORSRESPONSE']._serialized_end=1761
+  _globals['_ACTORS']._serialized_start=1763
+  _globals['_ACTORS']._serialized_end=1787
+  _globals['_SHUTDOWNREQUEST']._serialized_start=1789
+  _globals['_SHUTDOWNREQUEST']._serialized_end=1851
+  _globals['_SHUTDOWNRESPONSE']._serialized_start=1853
+  _globals['_SHUTDOWNRESPONSE']._serialized_end=1927
 # @@protoc_insertion_point(module_scope)

@@ -3,8 +3,10 @@
 ## Purpose
 
 Portable mutable application state in namespace-bound collections. A document is
-the unit of atomicity: no joins, foreign keys, multi-document transactions, raw
-SQL, projection, or analytical snapshots. Dataset and key-value services retain
+the unit of atomicity: no joins, foreign keys, interactive multi-document
+transactions, raw SQL, projection, or analytical snapshots. The one exception is
+`put_batch`: a list of puts in one namespace applied together or not at all
+(ADR `docs/adr/20261207_document_put_batch.md`). Dataset and key-value services retain
 their existing responsibilities.
 
 ## Files
@@ -25,8 +27,8 @@ their existing responsibilities.
 ## Port
 
 `IDocumentAdapter` is a runtime-checkable protocol with `ensure_collection`,
-`drop_collection`, `collections`, `namespaces`, `put`, `get`, `delete`, `find`, `count`,
-and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
+`drop_collection`, `collections`, `namespaces`, `put`, `put_batch`, `get`, `delete`,
+`find`, `count`, and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
 the namespaces holding at least one collection (sorted, platform administration);
 `close` releases resources. Custom adapters without `namespaces` fail the boot check.
 Every adapter must implement every
@@ -122,6 +124,18 @@ documents.ensure_collection(
   current version. New documents start at version 1. Updates increment it and
   preserve `created_at`. Versions reset after deleting and recreating an ID;
   avoid reusing IDs when stale references may still exist.
+- `put_batch(writes)` applies a list of `DocumentWrite(collection, id, data,
+  if_version=None)` in one transaction, in order: each write is a `put` with the
+  same `if_version` rules, a later write sees the earlier ones, and the first
+  that fails (`VersionConflict`, `UniqueViolation`, a value or declaration
+  refused, a missing collection) rolls them all back and is raised. It returns
+  each write's new version, in order. At most `MAX_BATCH_WRITES` (1,000) writes,
+  across the namespace's collections; an empty batch writes nothing. SQL
+  adapters write a run of create-only writes to one collection as one
+  multi-row `INSERT`, and PostgreSQL pipelines the batch's statements: one
+  round trip, not one per write. It is not a general transaction: nothing is
+  read inside it, so a caller that needs the current state reads it first and
+  guards the writes with `if_version`.
 - `get` raises `DocumentNotFound`. `exists` catches only that exception.
 - `delete` is idempotent without a version. With a version, absence or a mismatch
   raises `VersionConflict`, including `if_version=0`. Zero's create-only meaning
@@ -149,7 +163,7 @@ documents.ensure_collection(
   before the cursor does not shift the next page. Paging is not a snapshot;
   changing sort values during iteration can repeat or omit documents.
 - `put_many` and `delete_many` commit per document and stop on an error, leaving
-  an already committed prefix. `delete_many` checks each observed version so it
+  an already committed prefix (`put_batch` is the atomic one). `delete_many` checks each observed version so it
   cannot silently delete a concurrently changed document. `iterate(batch=500)`
   pages internally; `find(limit=100)` returns `Page(items, cursor)`.
   `limit` and `batch` must be between 1 and 1,000. Use `iterate` for larger result
@@ -188,9 +202,12 @@ accelerates containment candidates; exact equality still checks full values.
 prefix of the text/bytes sort key. `unique=True` instead indexes a fixed-width
 hash of the value, sparse via the same NULLIF exemption. Both keep optional
 and unique B-tree entries below PostgreSQL's size limit even for long
-incompressible values. Queries and cursors compare full values; sorting
-strings/bytes can require an explicit sort, while type/numeric ordering can
-use the leading index expressions. Equality candidates, including `in`,
+incompressible values. Queries and cursors compare full values, and repeat
+the prefix (`DocumentSQL.index_text`) so the index serves strings, datetimes
+and bytes too (#1916): a range adds its bound on the prefix (implied, since a
+prefix is monotonic), a sort orders by the prefix then the full text (the same
+order, read from the index), and a page's cursor bounds the index columns, so
+each page starts its index scan where the last one stopped. Equality candidates, including `in`,
 continue to use the GIN index; `ne`/`nin` cannot, since containment only
 narrows a positive match.
 Collection locks coordinate writes with declaration changes and teardown; CAS
@@ -296,7 +313,7 @@ containers) and `document/<ns>/<c>/<id>`.
 | `Get` | read | `document/<ns>/<c>/<id>` | `get` |
 | `Find` | read | `collection/<ns>/<c>`, checked once | `find` |
 | `Count` | read | `collection/<ns>/<c>` | `count` |
-| `Put` | write | `document/<ns>/<c>/<id>` | `put` |
+| `Put` | write | `document/<ns>/<c>/<id>`; for a batch, each write's | `put`, `put_batch` |
 | `Delete` | write | `document/<ns>/<c>/<id>` | `delete` |
 
 * The namespace a view is bound to (`for_namespace`, the SDK's module binding)
@@ -327,6 +344,9 @@ containers) and `document/<ns>/<c>/<id>`.
   are not filtered per item. A Deny on `document/ns/c/secret-*` still
   lets a query return those documents while `get` refuses them: Deny the
   collection to hide it from queries.
+* `put_batch` is authorized as that many `put`: `Put` on each document, in
+  one IAM filter (`require_all`); the first document refused fails the batch
+  with its outcome before anything is written.
 * Seals (`SEALS`): the built-in IdP's namespace `idp` is its own, wherever a
   placement puts it; `api` and `engine` cannot read it either.
 * The activity log and the engine's agent memory use their own namespaces as
@@ -377,7 +397,10 @@ cover; no identity is an administrator by name. Outcomes travel as
 `PERMISSION_DENIED` (`PermissionDeniedError` on the client) or the service's own
 `COLLECTION_NOT_FOUND`/`DOCUMENT_NOT_FOUND`. Server domain validation is
 authoritative. Never silently replay storage failures. Engine-owned backend
-resources must not be closed by a remote client.
+resources must not be closed by a remote client. A `put_batch` is one request
+(`PutBatchRequest`, writes as `BatchWrite`, replies the versions only); past the
+broker limit it overflows like any RPC, so a caller writing large batches cuts
+them to fit (the activity log keeps each under about 1 MiB of JSON).
 
 The adapter's tests reuse the full portable contract through a native nats-server.
 `examples/standalone_module/checkpoint_integration_test.py` verifies the optional

@@ -66,11 +66,17 @@ export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
   'maps',
   'skills',
   'apps',
+  // Settings › Datasets (new, but `getWorkspacePath(null, ...)` yields it too).
+  'datasets',
+  // Settings › Vectors (new, but `getWorkspacePath(null, ...)` yields it too).
+  'vectors',
   'models',
   // Workspace settings › Drives, gone: its page redirects (Platform Settings' own is /settings/drives).
   'drives',
   'infrastructure',
+  // Settings › Workflows, now Settings › Orchestrations: its page redirects there.
   'workflows',
+  'orchestrations',
   // Roles & permissions of the workspace, gone: its page redirects to Policies.
   'permissions',
   // Analytics of the workspace (new, but `getWorkspacePath(null, ...)` yields it too).
@@ -78,6 +84,10 @@ export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
   // Access of the workspace (Platform Settings' own is /settings/access).
   'policies',
   'groups',
+  // Features and Files of the workspace (new, but `getWorkspacePath(null, ...)` yields them too).
+  'features',
+  'files',
+  'core-services',
 ];
 
 /**

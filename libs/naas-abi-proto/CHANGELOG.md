@@ -2,6 +2,87 @@
 
 <!-- version list -->
 
+## v0.10.1 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+
+## v0.10.0 (2026-12-08)
+
+### Features
+
+- **core**: A wrong embedding model of a filled collection can be corrected
+  ([`931098a`](https://github.com/jupyter-naas/abi/commit/931098acf00e5f6ae42d2e0a5c2ae64820ab0e73))
+
+- **core**: Record_many, a batch in one call with one authorization per actor
+  ([#1817](https://github.com/jupyter-naas/abi/pull/1817),
+  [`add6ea0`](https://github.com/jupyter-naas/abi/commit/add6ea0d5d14fec41c90f8dc13dedc1d5d9603b5))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+
+## v0.9.0 (2026-12-04)
+
+### Features
+
+- **proto**: List objects recursively with sizes and limits
+  ([`199c76b`](https://github.com/jupyter-naas/abi/commit/199c76b55ee0a3aab6bd67f4e28a06b279be77a2))
+
+
+## v0.8.0 (2026-12-03)
+
+### Code Style
+
+- **vector-store**: Format the collection model tests
+  ([`9d034c9`](https://github.com/jupyter-naas/abi/commit/9d034c9a3c82e37388f137e245faf88176984738))
+
+### Features
+
+- **vector-store**: A collection's embedding model is an attribute of the collection
+  ([`1c5c076`](https://github.com/jupyter-naas/abi/commit/1c5c0764178633a3e1a3f32cb70f7e10f582927a))
+
+- **vector-store**: A first embedding model is declared on a filled collection
+  ([`5071783`](https://github.com/jupyter-naas/abi/commit/5071783fcddce7ab06d192cfac5c90570472bb9d))
+
+- **vector-store**: Keyword search travels over NATS
+  ([`a6811b7`](https://github.com/jupyter-naas/abi/commit/a6811b70b5223ed2ff1eb684a6d86b40d3f0b344))
+
+- **vector_store**: One metadata, no nested payload; older points read back whole
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`cf4c8f7`](https://github.com/jupyter-naas/abi/commit/cf4c8f7db05ac89ce2b767e24650ce71e87a6608))
+
+
+## v0.7.0 (2026-12-02)
+
+### Features
+
+- **dataset**: Table history and stats (last change, size) in the port and the Nexus API
+  ([#1687](https://github.com/jupyter-naas/abi/pull/1687),
+  [`7812ae7`](https://github.com/jupyter-naas/abi/commit/7812ae7cc82695dde290d4a23c3e635f9e15b613))
+
+
+## v0.6.1 (2026-11-27)
+
+### Bug Fixes
+
+- **iam**: An organization's people see it, and nothing it holds
+  ([`a4b93eb`](https://github.com/jupyter-naas/abi/commit/a4b93eba8d7553aadb4a5955136991bc658a2d35))
+
+
+## v0.6.0 (2026-11-25)
+
+### Features
+
+- **proto**: A group's description
+  ([`b4d8162`](https://github.com/jupyter-naas/abi/commit/b4d816218e470b806d6dd7ac052f66993f26adac))
+
+
 ## v0.5.0 (2026-11-23)
 
 ### Chores

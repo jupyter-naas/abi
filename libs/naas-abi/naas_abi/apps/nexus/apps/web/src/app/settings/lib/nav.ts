@@ -1,10 +1,10 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  ServerCog,
   Activity,
   Archive,
   Blocks,
   Bot,
-  Boxes,
   BrainCircuit,
   Braces,
   Building2,
@@ -17,7 +17,6 @@ import {
   Globe,
   HardDrive,
   Hash,
-  History,
   IdCardLanyard,
   KeyRound,
   Layers,
@@ -25,37 +24,46 @@ import {
   Mail,
   MessagesSquare,
   Network,
+  Workflow,
+  Package,
   PackageCheck,
+  Palette,
   Radar,
-  Radio,
-  ScrollText,
+  ArrowLeftRight,
   Server,
-  Sheet,
+  Database,
+  DatabaseZap,
+  SlidersHorizontal,
   Spline,
   Table2,
   TerminalSquare,
   Users,
-  UsersRound,
+  VectorSquare,
+  Group,
   Waypoints,
-  Workflow,
   Zap,
+  GraphStar,
 } from 'lucide-react';
-import { platformAccessPath } from '@/components/access/access-paths';
+import { PLATFORM_ACCESS_PATH, platformAccessPath } from '@/components/access/access-paths';
 import { ACCESS_SECTIONS, type AccessSection } from '@/components/access/access-sections';
 import {
   INFRASTRUCTURE_DIAGRAMS_PATH,
   INFRASTRUCTURE_LAYERS_PATH,
+  OBSERVABILITY_VIEWS,
   SYSTEM_VIEWS,
   systemViewPath,
   type SystemView,
 } from '../system/system-tabs';
+import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
+import { PLATFORM_THEME_PATH } from '../theme/theme-model';
 import { PLATFORM_USERS_PATH } from '../users/users-model';
 import { PLATFORM_TABLES_PATH } from './tables';
 import { safeDecode } from './page-helpers';
 import { SERVICE_PAGES, servicePagePath, servicePagesIn } from './service-pages';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 /**
  * The platform's pages, outside any organization or workspace: the Platform tab of
@@ -84,8 +92,8 @@ export type PlatformSettingsNavItem = {
 };
 
 export type PlatformSettingsNavGroup = {
-  /** Shown above the items; every group has one. */
-  label: string;
+  /** Shown above the items; null: no heading (the first group, named by the Platform tab). */
+  label: string | null;
   items: PlatformSettingsNavItem[];
 };
 
@@ -97,30 +105,28 @@ export const PLATFORM_SETTINGS_INDEX = '/settings';
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
   services: Server,
-  jobs: Workflow,
+  orchestrations: Network,
   agents: Bot,
   modules: Blocks,
   nats: Cable,
-  traffic: Radio,
   traces: Waypoints,
   events: Activity,
+  requests: ArrowLeftRight,
 };
 
 /** The icon of each service's page: its view's icon (services/), one per page of the sidebar. */
 export const SERVICE_ICONS: Record<string, LucideIcon> = {
   discovery: Radar,
   bus: MessagesSquare,
-  event: History,
-  activity_log: ScrollText,
   model_registry: Cpu,
   secret: LockKeyhole,
   email: Mail,
   source_control: GitBranch,
   coding_environment: TerminalSquare,
-  triple_store: Network,
-  vector_store: Boxes,
+  triple_store: GraphStar,
+  vector_store: VectorsIcon,
   document: Braces,
-  dataset: Sheet,
+  dataset: Database,
   object_storage: HardDrive,
   keyvalue: Hash,
   cache: Zap,
@@ -165,6 +171,15 @@ export const GENERAL_ITEM: PlatformSettingsNavItem = {
   needs: READ_SYSTEM,
 };
 
+/** The design kit, every component in its states: the reference a new page is built from. */
+export const THEME_ITEM: PlatformSettingsNavItem = {
+  id: 'theme',
+  label: 'Theme',
+  href: PLATFORM_THEME_PATH,
+  icon: Palette,
+  needs: READ_SYSTEM,
+};
+
 export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {
   id: 'organizations',
   label: 'Organizations',
@@ -184,6 +199,15 @@ export const USERS_ITEM: PlatformSettingsNavItem = {
 };
 
 /** The storage backends: where the platform stores files (read-only). */
+/** Resources › Workflows: every workflow and pipeline of the modules, read only. */
+export const WORKFLOWS_ITEM: PlatformSettingsNavItem = {
+  id: 'workflows',
+  label: 'Workflows',
+  href: PLATFORM_WORKFLOWS_PATH,
+  icon: Workflow,
+  needs: READ_SYSTEM,
+};
+
 export const DRIVES_ITEM: PlatformSettingsNavItem = {
   id: 'drives',
   label: 'Drives',
@@ -194,7 +218,7 @@ export const DRIVES_ITEM: PlatformSettingsNavItem = {
 
 const ACCESS_ICONS: Record<AccessSection, LucideIcon> = {
   policies: KeyRound,
-  groups: UsersRound,
+  groups: Group,
   'service-accounts': IdCardLanyard,
   approvals: PackageCheck,
   simulator: FlaskConical,
@@ -209,6 +233,21 @@ export const ACCESS_ITEMS: PlatformSettingsNavItem[] = ACCESS_SECTIONS.map((sect
   icon: ACCESS_ICONS[section.id],
   needs: { anyOf: section.needs },
 }));
+
+/** Groups sits with the people, under Users, as in an organization's and a workspace's Settings. */
+export const GROUPS_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-groups') as PlatformSettingsNavItem;
+export const POLICIES_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-policies') as PlatformSettingsNavItem;
+
+/** An organization's Features, Services, Modules, Datasets and Vectors (its "<O> access"), picked
+ *  atop each page (Features also the platform's; all but Services also New organizations'). For the
+ *  platform's admins. Datasets and Vectors have icons of their own: the stores' are taken. */
+export const ORGANIZATION_OFFER_ITEMS: PlatformSettingsNavItem[] = [
+  { id: 'access-features', label: 'Features', href: `${PLATFORM_ACCESS_PATH}/features`, icon: SlidersHorizontal, needs: READ_SYSTEM },
+  { id: 'access-core-services', label: 'Core Services', href: `${PLATFORM_ACCESS_PATH}/core-services`, icon: ServerCog, needs: READ_SYSTEM },
+  { id: 'access-modules', label: 'Modules', href: `${PLATFORM_ACCESS_PATH}/modules`, icon: Package, needs: READ_SYSTEM },
+  { id: 'access-datasets', label: 'Datasets', href: `${PLATFORM_ACCESS_PATH}/datasets`, icon: DatabaseZap, needs: READ_SYSTEM },
+  { id: 'access-vectors', label: 'Vectors', href: `${PLATFORM_ACCESS_PATH}/vectors`, icon: VectorSquare, needs: READ_SYSTEM },
+];
 
 /** Platform settings › Models: the model sets (who chats with which model directly), read from
  *  their platform policies: for whoever may list the policies. */
@@ -239,19 +278,22 @@ export const DIAGRAMS_ITEM: PlatformSettingsNavItem = {
   needs: READ_SYSTEM,
 };
 
-// Discovery sits by Modules, Bus by NATS and the Event store by Events: each shows the
-// same things as its neighbour, until the two pages are one.
+// Discovery sits by Modules and Bus by NATS: each shows the same things as its neighbour,
+// until the two pages are one.
 /** Pages that keep the shell's padding (Administration: General, Organizations, Users;
  * Resources › Drives; and Access). The other pages (System, Activity, Resources, Data)
  * lay out their own panes with their own padding; Nexus tables have their own layout.
  * No page is width-capped anymore: the centered column is retired everywhere. */
 const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   GENERAL_ITEM.id,
+  THEME_ITEM.id,
   ORGANIZATIONS_ITEM.id,
   USERS_ITEM.id,
   DRIVES_ITEM.id,
+  WORKFLOWS_ITEM.id,
   MODELS_ITEM.id,
   ...ACCESS_ITEMS.map((item) => item.id),
+  ...ORGANIZATION_OFFER_ITEMS.map((item) => item.id),
 ]);
 
 /** Whether a page lays out its own panes (its own padding, no shell padding). */
@@ -261,10 +303,20 @@ export function laysOutOwnPanes(item: Pick<PlatformSettingsNavItem, 'id'>): bool
 
 export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
   {
-    label: 'Administration',
-    items: [GENERAL_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM],
+    // No heading: the Platform tab names it, as an organization's first group.
+    label: null,
+    items: [GENERAL_ITEM, THEME_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM],
   },
-  { label: 'Access', items: [...ACCESS_ITEMS, MODELS_ITEM] },
+  {
+    label: 'Access',
+    items: [
+      // Policies first, as in an organization's and a workspace's: the pages below edit one of them.
+      POLICIES_ITEM,
+      ...ORGANIZATION_OFFER_ITEMS,
+      ...ACCESS_ITEMS.filter((item) => item.id !== GROUPS_ITEM.id && item.id !== POLICIES_ITEM.id),
+      MODELS_ITEM,
+    ],
+  },
   {
     label: 'System',
     items: [
@@ -273,7 +325,7 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       systemItem('modules'),
       serviceItem('discovery'),
       systemItem('agents'),
-      systemItem('jobs'),
+      systemItem('orchestrations'),
       systemItem('nats'),
       serviceItem('bus'),
       LAYERS_ITEM,
@@ -281,18 +333,16 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
     ],
   },
   {
-    label: 'Activity',
-    items: [
-      systemItem('traffic'),
-      systemItem('traces'),
-      systemItem('events'),
-      serviceItem('event'),
-      serviceItem('activity_log'),
-    ],
+    // What happened: the event log, its figures and its types (#1871). Who called the API: the
+    // activity log's requests (#1873). How it ran: every call end to end, searched or live
+    // (#1872). One group since #1916; their URLs stay where they were.
+    label: 'Observability',
+    items: OBSERVABILITY_VIEWS.map(systemItem),
   },
   {
     label: 'Resources',
-    items: [DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
+    // Workflows first: what the modules bring that no feature shows yet.
+    items: [WORKFLOWS_ITEM, DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
   },
   {
     label: 'Data',

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import dynamic from 'next/dynamic';
@@ -26,11 +27,15 @@ import { PresenceIndicator } from '@/components/presence-indicator';
 import { getWorkspacePath } from './sidebar/utils';
 import { pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
+import { rememberFeatureRoute } from '@/lib/feature-return-path';
 import { isWorkspaceSettingsPath } from '@/lib/settings-scope-path';
 import { loadOrgBranding, resolveWorkspaceOrgId } from '@/lib/org-branding';
 import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
+// Says when a folder archive prepared in the background is ready, wherever the person is (#1786).
+import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
+const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
 const ChatSection = dynamic(
   () => import('@/app/workspace/[workspaceId]/chat/components/chat-section').then((m) => m.ChatSection),
   { ssr: false },
@@ -90,6 +95,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const mobilePendingChatSlug = useWorkspaceStore((state) => state.mobilePendingChatSlug);
   const setMobilePendingChatSlug = useWorkspaceStore((state) => state.setMobilePendingChatSlug);
   const contextPanelOpen = useWorkspaceStore((state) => state.contextPanelOpen);
+  const activityPanelOpen = useWorkspaceStore((state) => state.activityPanelOpen);
   const activePanelSection = useWorkspaceStore((state) => state.activePanelSection);
   const { setTheme } = useTheme();
   const [orgBorderRadius, setOrgBorderRadius] = useState('0');
@@ -222,6 +228,15 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       root.style.setProperty('--workspace-accent', accentColor);
       root.style.setProperty('--workspace-primary-hsl', primaryHSL);
       root.style.setProperty('--workspace-accent-hsl', accentHSL);
+      // Kept for the next hard refresh of this page: painted before the app runs.
+      rememberBrandColors(window.location.pathname, {
+        '--primary': primaryHSL,
+        '--accent': accentHSL,
+        '--workspace-primary': primaryColor,
+        '--workspace-accent': accentColor,
+        '--workspace-primary-hsl': primaryHSL,
+        '--workspace-accent-hsl': accentHSL,
+      });
     }
   }, [primaryColor, accentColor]);
   
@@ -243,10 +258,14 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const { isChatRoute, isThread } = chatRoute;
   const { isFilesRoute, isBrowse: isFilesBrowse } = parseFilesRoute(pathname);
   const searchParams = useSearchParams();
-  // Settings pages (Organization, Platform) send the user back to this page.
+  // Settings pages (Organization, Platform) send the user back to this page, and the
+  // rail reopens each feature on its last page (`feature-return-path`).
   const searchKey = searchParams?.toString() ?? '';
   useEffect(() => {
-    if (pathname) rememberWorkspacePath(searchKey ? `${pathname}?${searchKey}` : pathname);
+    if (!pathname) return;
+    const route = searchKey ? `${pathname}?${searchKey}` : pathname;
+    rememberWorkspacePath(route);
+    rememberFeatureRoute(route);
   }, [pathname, searchKey]);
   const mapsRoute = parseMapsRoute(pathname, searchParams);
   const { isMapsRoute, isMapView: isMapsDataset } = mapsRoute;
@@ -292,6 +311,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   if (isWorkspaceSettingsPath(pathname)) {
     return (
       <div style={themeStyles} data-org-branded="true">
+        <ArchiveJobsWatcher />
         {children}
       </div>
     );
@@ -339,6 +359,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
         />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+          <ArchiveJobsWatcher />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {showMobileChatList ? (
               <nav className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -416,12 +437,15 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               beside a per-page-scoped header. */}
           <main className="flex flex-1 flex-col overflow-hidden">
             {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+            <ArchiveJobsWatcher />
             <div className="relative min-h-0 flex-1 overflow-hidden">
               {children}
               <OfficeCreateOverlay />
             </div>
           </main>
 
+          {/* Recent changes of the page or the workspace, beside the Abi pane. */}
+          {activityPanelOpen && <ActivityPane />}
           {contextPanelOpen && <AIPane />}
         </div>
 

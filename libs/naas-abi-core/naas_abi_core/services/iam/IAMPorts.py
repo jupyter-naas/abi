@@ -21,13 +21,18 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from naas_abi_core.engine.call_context import CallContext
 from naas_abi_core.engine.nats_auth import IssuedToken
 from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogRegistry
 from naas_abi_core.services.iam.listing import ResourcePage
-from naas_abi_core.services.iam.names import PLATFORM_SCOPE, container_name
+from naas_abi_core.services.iam.names import (
+    PLATFORM_SCOPE,
+    container_name,
+    rebased_json,
+    within,
+)
 from naas_abi_core.services.iam.policy import PolicyDocument, Statement
 
 PrincipalKind = Literal["user", "group", "service_account"]
@@ -212,6 +217,8 @@ class PrincipalRecord:
     # they hold less than its ``${my workspaces}`` policies give. Set by the
     # platform's grants only.
     level_group: bool = False
+    # Groups: what the group is for, in a sentence or two (schema 9). None: none.
+    description: str | None = None
 
     @property
     def active(self) -> bool:
@@ -413,6 +420,54 @@ class ScopeRewrite:
     merged: dict[str, str]
 
 
+# What ``IAMStore.move_container`` counts, each the rows it rewrote.
+MOVE_COUNTS = (
+    "containers",
+    "policies",
+    "principals",
+    "memberships",
+    "attachments",
+    "pending_grants",
+    "placements",
+    "keys",
+    "manifests",
+)
+
+
+@dataclass(frozen=True)
+class ContainerMove:
+    """A container that moved (``IAMService.move_container``): its name before
+    and after, and how many stored rows of each kind (``MOVE_COUNTS``) were
+    rewritten. ``before == after`` when it was in that parent already."""
+
+    before: str
+    after: str
+    counts: Mapping[str, int]
+
+
+def container_move(record: ContainerRecord, parent: str) -> tuple[str, str]:
+    """The names of ``record`` before and after it moves to ``parent``, for
+    ``IAMStore.move_container``: ``ValueError`` when ``parent`` is the container
+    or sits below it (the move would make a cycle)."""
+    before = record.name
+    if parent != PLATFORM_SCOPE and within(parent, before):
+        raise ValueError(f"{before} cannot move into itself ({parent})")
+    return before, container_name(record.service, record.type, record.id, parent=parent)
+
+
+def moved_manifest(
+    document: Mapping[str, Any], before: str, after: str
+) -> dict[str, Any]:
+    """A manifest as stored (its policy, and its catalog under ``catalog``), its
+    policy's names below ``before`` written below ``after``; the catalog as it is."""
+    moved = rebased_json(
+        {k: v for k, v in document.items() if k != "catalog"}, before, after
+    )
+    if "catalog" in document:
+        moved["catalog"] = document["catalog"]
+    return moved
+
+
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
 
 
@@ -606,6 +661,17 @@ class ManifestSubmission:
 
 
 @dataclass(frozen=True)
+class TokenFloorRecord:
+    """A principal's token floor, with the issuer and subject of the principal
+    (``None`` for a principal without them, such as a service account)."""
+
+    principal_id: str
+    not_before: datetime
+    issuer: str | None = None
+    subject: str | None = None
+
+
+@dataclass(frozen=True)
 class SigningKeyRecord:
     """The public half and the schedule of a token signing key.
 
@@ -642,6 +708,13 @@ class IAMStore(ABC):
 
     @abstractmethod
     def get_principal(self, principal_id: str) -> PrincipalRecord: ...
+
+    @abstractmethod
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        """The principals of ``principal_ids`` that exist, by id, each as
+        ``get_principal`` answers it, in one read; an unknown id is left out."""
 
     @abstractmethod
     def find_user(self, issuer: str, subject: str) -> PrincipalRecord | None:
@@ -695,6 +768,11 @@ class IAMStore(ABC):
     def list_group_members(self, group_id: str) -> list[str]: ...
 
     @abstractmethod
+    def group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
+        """When each member of ``group_id`` joined it, by member id; None for a
+        membership made before the store kept the date."""
+
+    @abstractmethod
     def memberships_of(self, member_id: str) -> list[Membership]:
         """The membership groups ``member_id`` is a static member of, with the
         container each makes it a member of, by group id. Any status: the
@@ -708,6 +786,18 @@ class IAMStore(ABC):
     @abstractmethod
     def groups_of(self, member_id: str) -> list[str]:
         """The static groups ``member_id`` belongs to."""
+
+    @abstractmethod
+    def group_member_dates_of(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        """``group_member_dates`` of each of ``group_ids``, in one read: every
+        group asked is a key, empty when it has no member or does not exist."""
+
+    @abstractmethod
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        """``groups_of`` each of ``member_ids``, in one read: every member asked
+        is a key, its group ids sorted."""
 
     @abstractmethod
     def map_idp_group(self, mapping: GroupMapping) -> None:
@@ -869,6 +959,26 @@ class IAMStore(ABC):
     def delete_containers(self, records: Sequence[ContainerRecord]) -> int:
         """Forget these containers and every placement in them; how many went."""
 
+    @abstractmethod
+    def move_container(self, record: ContainerRecord, parent: str) -> dict[str, int]:
+        """Put ``record`` (the container as the caller read it) in ``parent`` and
+        write every name at or below its old path at its new one
+        (``names.rebased``), in one transaction: the container and the containers
+        below it, the owner and the document of every policy owned there (the
+        documents of policies owned elsewhere are left as they are), the owner and
+        the ``membership_of`` marker of every principal, the scope of attachments
+        and pending grants, placements (claimed ones too), keys' narrowing
+        (resource and statements) and manifests. How many of each changed, under
+        the keys of ``MOVE_COUNTS``.
+
+        Nothing changes when ``parent`` is the record's: every count is 0. Refused,
+        nothing written: ``IAMNotFoundError`` when the container or ``parent`` (a
+        container other than the platform) is not registered;
+        ``IAMConflictError`` when the container is registered in another parent
+        than ``record.parent`` (moved meanwhile) or a stored name already sits
+        at or below the new path (the destination is taken); ``ValueError`` when
+        ``parent`` is the container or below it (a cycle)."""
+
     # -- the names before container paths ------------------------------------
 
     @abstractmethod
@@ -944,6 +1054,12 @@ class IAMStore(ABC):
     @abstractmethod
     def token_floors(self) -> dict[str, datetime]:
         """Every principal's floor, by principal id."""
+
+    @abstractmethod
+    def list_token_floors(self) -> list[TokenFloorRecord]:
+        """Every floor with its principal's issuer and subject, in one read (a
+        join): what maps the subject a legacy login's tokens carry to its floor
+        without a read per principal. In no particular order."""
 
     # -- manifests --------------------------------------------------------------
 
@@ -1036,6 +1152,9 @@ class EffectiveStatement:
     # Reached through an attachment at ``${my workspaces}``: the membership group
     # that made ``scope`` one of the principal's containers.
     membership_group: str | None = None
+    # A given statement of a container's bound (``scope``): a grant to its
+    # members, capped by their level there, held by none of them to give again.
+    given: bool = False
 
 
 @dataclass(frozen=True)
@@ -1080,6 +1199,8 @@ class DecidingStatement:
     # container it applied at) the principal's; ``via_group`` is the group that
     # holds the policy (the level group), None when the principal holds it.
     membership_group: str | None = None
+    # A given statement of the bound of ``scope``, held by ``via_group`` there.
+    given: bool = False
 
 
 @dataclass(frozen=True)
@@ -1195,6 +1316,21 @@ class GrantableCatalog:
 
     service: str
     actions: tuple[GrantableAction, ...]
+
+
+_Read = TypeVar("_Read")
+
+
+def _one_by_one(ids: Sequence[str], read: Callable[[str], _Read]) -> dict[str, _Read]:
+    """``read`` of each of ``ids``, by id, each once: an id it does not find
+    (``IAMNotFoundError``, ``ResourceNotFoundError`` included) is left out."""
+    found: dict[str, _Read] = {}
+    for one in dict.fromkeys(ids):
+        try:
+            found[one] = read(one)
+        except IAMNotFoundError:
+            continue
+    return found
 
 
 class IIAMService(ABC):
@@ -1417,11 +1553,13 @@ class IIAMService(ABC):
         scope: str | None = None,
         membership_of: str | None = None,
         level: bool = False,
+        description: str | None = None,
     ) -> PrincipalRecord:
         """A group owned by ``scope``: a registered container, else the
         platform. ``membership_of``: a membership group of that registered
         container, at or below its owner; ``level``: a level group (the
-        platform's grants only), as ``mark_group``."""
+        platform's grants only), as ``mark_group``; ``description``: what it is
+        for."""
 
     @abstractmethod
     def mark_group(
@@ -1453,9 +1591,12 @@ class IIAMService(ABC):
         attachments."""
 
     @abstractmethod
-    def update_group(self, group_id: str, *, name: str) -> PrincipalRecord:
-        """Rename a group (``iam:UpdateGroup``): its id, owner, members and
-        attachments stay."""
+    def update_group(
+        self, group_id: str, *, name: str | None = None, description: str | None = None
+    ) -> PrincipalRecord:
+        """Rename a group or change its description (``iam:UpdateGroup``), what is
+        given (an empty description: none): its id, owner, members and attachments
+        stay."""
 
     @abstractmethod
     def delete_group(self, group_id: str) -> PrincipalRecord: ...
@@ -1468,6 +1609,41 @@ class IIAMService(ABC):
 
     @abstractmethod
     def list_group_members(self, group_id: str) -> list[str]: ...
+
+    @abstractmethod
+    def list_group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
+        """When each member of ``group_id`` joined it (``iam:GetGroup``, as its
+        members are read); None for a membership made before the date was kept."""
+
+    # -- batch reads (#1789) ----------------------------------------------------
+    # What the singular reads answer for each id, by id: an id they would not find
+    # (unknown, or hidden from the caller) is left out, and ``PermissionDeniedError``
+    # is raised as they raise it. These defaults ask the singular reads one at a
+    # time; the in-process service answers in a bounded number of store reads and
+    # authorization filters, whatever the number of ids.
+
+    def get_groups(self, group_ids: Sequence[str]) -> dict[str, PrincipalRecord]:
+        """``get_group`` of each of ``group_ids``."""
+        return _one_by_one(group_ids, self.get_group)
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        """``get_principal`` of each of ``principal_ids``."""
+        return _one_by_one(principal_ids, self.get_principal)
+
+    def list_groups_member_dates(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        """``list_group_member_dates`` of each of ``group_ids``: the members of
+        each (its keys) with the date they joined."""
+        return _one_by_one(group_ids, self.list_group_member_dates)
+
+    def list_memberships_of(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, list[Membership]]:
+        """``list_memberships`` of each of ``principal_ids``."""
+        return _one_by_one(principal_ids, self.list_memberships)
 
     @abstractmethod
     def list_principal_groups(self, principal_id: str) -> list[PrincipalRecord]:
@@ -1826,7 +2002,10 @@ class IIAMService(ABC):
     def revoke_tokens(self, principal_id: str, *, include_keys: bool = False) -> None:
         """Cut off every token issued so far to or for ``principal_id``
         (delegated ones included), and end its links and coding keys.
-        ``include_keys``: its personal API keys too."""
+        ``include_keys``: its personal API keys too. The floor is the clock as
+        this runs, to the microsecond: a token is cut off when its issue
+        instant (``abi_iat_us``, else ``iat``) is at or before it. Nothing
+        waits."""
 
     @abstractmethod
     def jwks(self) -> dict[str, Any]:

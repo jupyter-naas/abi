@@ -1,17 +1,25 @@
+/**
+ * Grouped by kind, from daily use to technical: base (home, search, chat,
+ * tasks), artifacts (apps, slides, documents, sheets), data from raw to
+ * semantic then its views (files … maps), other (orchestrations, code,
+ * marketplace).
+ */
 export const DEFAULT_NAV_ORDER = [
   'home',
   'search',
-  'apps',
-  'files',
   'chat',
   'tasks',
-  'maps',
-  'ontology',
-  'graph',
-  'datasets',
+  'apps',
   'slides',
   'documents',
   'sheets',
+  'files',
+  'datasets',
+  'vectors',
+  'ontology',
+  'graph',
+  'maps',
+  'orchestrations',
   'code',
   'marketplace',
 ] as const;
@@ -45,6 +53,9 @@ const PREVIOUS_DEFAULT_NAV_ORDERS: readonly (readonly string[])[] = [
   ['home', 'apps', 'files', 'chat', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'],
   ['home', 'search', 'apps', 'files', 'chat', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'],
   ['home', 'search', 'apps', 'files', 'chat', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'board', 'code', 'marketplace'],
+  ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'],
+  ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'],
+  ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'vectors', 'slides', 'documents', 'sheets', 'orchestrations', 'code', 'marketplace'],
 ];
 
 /**

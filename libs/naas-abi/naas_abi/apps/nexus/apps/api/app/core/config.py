@@ -2,10 +2,14 @@
 Application configuration using pydantic-settings.
 """
 
+import os
+from collections.abc import Mapping
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
+from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.pages_sso_config import PagesSsoPortal
@@ -267,6 +271,8 @@ FeatureKey = Literal[
     "documents",
     "sheets",
     "tasks",
+    "orchestrations",
+    "vectors",
 ]
 
 
@@ -293,6 +299,8 @@ class FeatureFlagsConfig(BaseModel):
             "documents",
             "sheets",
             "tasks",
+            "orchestrations",
+            "vectors",
         ]
     )
     # The features each level uses, within each workspace's offer
@@ -302,6 +310,10 @@ class FeatureFlagsConfig(BaseModel):
     level_features: dict[Literal["viewer", "member"], list[FeatureKey]] = Field(
         default_factory=dict
     )
+    # Whether a Viewer reads their My Files (and their platform storage). Off: the
+    # level policy "Viewer access" denies it (services/iam/levels.py), rewritten at
+    # the next start. A Member and a workspace admin always write theirs.
+    viewer_my_files: bool = True
     # Deprecated: no role brings a feature, a policy does. Read once, when Nexus
     # moves what each role had in each workspace into that workspace's policy
     # "Features of <role>" (services/iam/role_features.py); a configuration
@@ -325,6 +337,8 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
+                "vectors",
             ],
             "admin": [
                 "maps",
@@ -343,6 +357,8 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
+                "vectors",
             ],
             "member": [
                 "maps",
@@ -353,6 +369,7 @@ class FeatureFlagsConfig(BaseModel):
                 "slides",
                 "documents",
                 "sheets",
+                "vectors",
             ],
             "viewer": [
                 "maps",
@@ -363,6 +380,7 @@ class FeatureFlagsConfig(BaseModel):
                 "slides",
                 "documents",
                 "sheets",
+                "vectors",
             ],
         }
     )
@@ -586,6 +604,16 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"  # PostgreSQL only
+    # The API process's connection pool (PostgreSQL; ``DATABASE_POOL_SIZE`` ...). A
+    # request holds a connection only while a statement or a write transaction runs
+    # (``core/released_session.py``), so a few connections serve many requests.
+    database_pool_size: int = Field(default=10, ge=1)
+    database_max_overflow: int = Field(default=20, ge=0)
+    # Seconds a request waits for a free connection before it fails.
+    database_pool_timeout: float = Field(default=30.0, gt=0)
+    # PostgreSQL ends a session left idle inside a transaction this long (ms): a
+    # safety net against a connection held across a wait. 0 leaves the server's.
+    database_idle_in_transaction_timeout_ms: int = Field(default=0, ge=0)
 
     # Nexus has no login of its own: people sign in at an identity provider
     # (``identity.providers``, ``oidc_*`` below). Nothing here signs a token.
@@ -601,14 +629,19 @@ class Settings(BaseSettings):
     # Lifetime of a link for opening /app-html apps (Bearer or ?token=): an IAM
     # grant: a longer setting is accepted and clamped to eight hours.
     app_html_access_token_expire_minutes: int = Field(default=60, ge=1, le=24 * 60)
-    # Opening a Pages portal of the workspace's organization from Nexus
-    # (services/apps/pages_sso.py): a P-256 private key in PEM that signs the
+    # Opening the portal of a module app, in the workspace's organization, from
+    # Nexus (services/apps/pages_sso.py): a P-256 private key in PEM that signs the
     # tokens (ES256; empty = off; portals verify with /api/apps/pages-sso/jwks.json),
-    # and the portals each organization registers. The HMAC pages_sso_secret
-    # is retired: every portal held it, so any portal could forge tokens.
+    # and the portals each organization registers. The HMAC secrets are retired
+    # (pages_sso_secret, then pages_sso_secrets): a portal held its secret, so it
+    # could forge sign-ins.
     pages_sso_signing_key: str = ""
     pages_sso_portals: list[PagesSsoPortal] = Field(default_factory=list)
     pages_sso_expire_seconds: int = Field(default=300, ge=30, le=15 * 60)
+    # Local development: `id=url` pairs, comma-separated (NEXUS_DEV_APP_URLS). The
+    # SSO route takes the host of an app's entry as an audience only on a local
+    # Nexus on loopback (`services/apps/pages_sso.dev_app_url`); `next dev` frames it.
+    nexus_dev_app_urls: str = ""
     # Apps builder: "Submit" sends an app project to its source repository
     # (GitHub owner/name) as a review branch. Off unless both the repo and
     # APPS_SUBMIT_TOKEN (env only, never in config files) are set.
@@ -661,6 +694,10 @@ class Settings(BaseSettings):
         if not (self.environment == "development" or self.nexus_env == "local"):
             self.enable_ollama_autostart = False
 
+    # Files: the limits of a folder archive (``files.archive``; the ``FILES``
+    # environment variable as JSON, ``{"archive": {"max_files": 5000}}``).
+    files: FilesConfig = Field(default_factory=FilesConfig)
+
     # The largest request body /api/ reads (413 past it). Upload routes keep
     # their own, smaller caps; remote apps (/app-remote/) set theirs.
     max_request_body_bytes: int = 64 * 1024 * 1024
@@ -692,6 +729,22 @@ class Settings(BaseSettings):
     # Local AI (Ollama) autostart
     # Default OFF; enabled automatically in local development.
     enable_ollama_autostart: bool = False
+
+
+def settings_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """What ``Settings`` reads its values from: its ``env_file`` (``.env``),
+    overridden by the process environment, as pydantic-settings orders them."""
+    from dotenv import dotenv_values
+
+    env_file = Settings.model_config.get("env_file")
+    files = env_file if isinstance(env_file, (list, tuple)) else [env_file] if env_file else []
+    merged: dict[str, str] = {}
+    for path in files:
+        if Path(path).is_file():
+            values = dotenv_values(path, encoding=Settings.model_config.get("env_file_encoding"))
+            merged.update({k: v for k, v in values.items() if v is not None})
+    merged.update(os.environ if environ is None else environ)
+    return merged
 
 
 @lru_cache

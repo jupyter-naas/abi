@@ -241,7 +241,8 @@ describe('shared catalogs', () => {
       readAvailableProviders(),
       useIntegrationsStore.getState().refreshProviders(),
     ]);
-    // The catalogs' own calls: the workspaces read the agents tests start may land here.
+    // Only the catalogs: the workspace store's own first read (scheduled when an
+    // earlier test loaded it) may land here.
     expect(calls.filter((c) => c.includes('/api/providers')).sort()).toEqual([
       'GET /api/providers/available',
       'GET /api/providers/models',

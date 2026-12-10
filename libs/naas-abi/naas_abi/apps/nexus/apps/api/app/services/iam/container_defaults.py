@@ -45,9 +45,10 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS, Levels
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
@@ -65,6 +66,8 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_document,
     offer_of,
     with_offer,
+    without_graphs_fields,
+    without_maps_fields,
 )
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
@@ -85,6 +88,16 @@ MIGRATION_NAME = "container_defaults_v1"
 ROLES = ("owner", "admin", "member", "viewer")
 ADMIN_ROLES = frozenset({"owner", "admin"})
 NOTHING_SID = "Nothing"
+
+
+class OfferSourceNotFoundError(LookupError):
+    """A new organization asked to start from the offer of an organization that has
+    none (unknown, or its defaults not made)."""
+
+    def __init__(self, org_id: str) -> None:
+        super().__init__(f"Organization {org_id} has no offer to copy")
+        self.org_id = org_id
+
 
 # The organization's id is part of it: names are not unique, and an access policy made
 # before and never recorded is found again by owner, name and description
@@ -304,32 +317,74 @@ def _parsed_seed(raw: Any) -> dict[str, Any] | None:
 def enabled_features() -> list[str]:
     """The deployment's enabled features: what a new workspace offers until its
     Features setting turns one off."""
-    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import enabled_feature_catalog
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import deployment_catalog
     from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
 
     try:
-        return list(enabled_feature_catalog(live_settings().feature_flags))
+        return list(deployment_catalog(live_settings().feature_flags))
     except Exception:  # noqa: BLE001 - no settings: no feature offered
         logger.exception("The enabled features could not be read: a new workspace offers none")
         return []
 
 
+def ensure_platform_offer(iam: Any) -> str:
+    """ "Platform access", made from the deployment's ``enabled_features`` (Settings
+    aside: no offer switches it) when there is none. As ``api``."""
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
+        PINNED_FEATURES,
+        enabled_feature_catalog,
+    )
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
+    from naas_abi.apps.nexus.apps.api.app.services.iam import platform_offer
+
+    configured = enabled_feature_catalog(live_settings().feature_flags)
+    return platform_offer.ensure(iam, [key for key in configured if key not in PINNED_FEATURES])
+
+
+def ensure_default_org_offer(iam: Any) -> str:
+    """ "Default organization access", offering nothing, when there is none: the offer a
+    new organization copies (``default_org_offer``). As ``api``."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import default_org_offer
+
+    return default_org_offer.ensure(iam)
+
+
 def new_workspace_offer(slug: str | None, catalog_seed: dict[str, Any] | None) -> Offer:
     """What a new workspace offers: its seed's agents, apps and shared modules
-    (``workspace_offer.seeded_offer``), and every enabled feature. The unresolved
-    seed refs are logged."""
+    (``workspace_offer.seeded_offer``), every enabled feature, and every map of the
+    platform (``platform_maps``). The unresolved seed refs are logged."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import seeded_offer
 
     features = enabled_features()
     seeded = seeded_offer(slug, catalog_seed, features=features)
     if seeded is None:
-        return Offer(features=frozenset(features))
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+            EVERY_MODEL,
+            default_search_sources,
+        )
+
+        return Offer(
+            features=frozenset(features),
+            search_sources=default_search_sources(),
+            models=frozenset({EVERY_MODEL}),
+        ).merged(platform_maps())
     offer, unresolved = seeded
     if unresolved:
         logger.warning(
             f"Workspace {slug}: not offered, its module is not loaded: {', '.join(unresolved)}"
         )
-    return offer
+    return offer.merged(platform_maps())
+
+
+def platform_maps() -> Offer:
+    """Every feed and basemap of the deployment, the ones added later too
+    (``given_maps.every_platform_map``): what a workspace used before its offer said it
+    (``maps_grants`` with no row), and what a new one is given."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import given_maps
+
+    return Offer(
+        **given_maps.fields_of(given_maps.every_platform_map(), container_of=lambda _w: None)
+    )
 
 
 def widen_offer(iam: Any, policy_id: str | None, offer: Offer) -> bool:
@@ -467,6 +522,13 @@ def _membership_group(iam: Any, container: str, group_id: str | None) -> str | N
     return group_id
 
 
+def _described(name: str, container: str, membership_of: str | None) -> str | None:
+    """Its sentence (``group_descriptions``), read where it is made (no import cycle)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.group_descriptions import described
+
+    return described(name, owner=container, membership_of=membership_of)
+
+
 def group_attachments(
     container: str, record: DefaultsRecord, levels: Levels, *, access: bool
 ) -> list[tuple[str, str, str | None]]:
@@ -486,8 +548,11 @@ def group_attachments(
         found += [
             (roles.ADMIN, admins, container),
             (roles.ADMIN, admins, below),
-            (roles.VIEWER, membership, MY_CONTAINERS_SCOPE),
-            (levels.viewer_access, membership, MY_CONTAINERS_SCOPE),
+            # "<O> people" sees O, nothing it holds: "Organization view" grants it
+            # through ``${my workspaces}``, and held at O it is O's bound, which keeps
+            # the level policies to it there (the roles stop at O: no_membership_roles).
+            (levels.org_view, membership, MY_CONTAINERS_SCOPE),
+            (levels.org_view, membership, container),
         ]
     else:
         if access:
@@ -531,9 +596,13 @@ def _ensure(
         ):
             group_id = groups.get(name)
             if group_id is None:
+                membership_of = container if marked else None
                 group_id = str(
                     iam.create_group(
-                        name, scope=container, membership_of=container if marked else None
+                        name,
+                        scope=container,
+                        membership_of=membership_of,
+                        description=_described(name, container, membership_of),
                     ).id
                 )
                 made.append(("group", group_id))
@@ -578,19 +647,20 @@ def make_org(
     *,
     adopt: str | None = None,
     made_before: MadeBefore | None = None,
+    document: dict[str, Any] | None = None,
 ) -> DefaultsRecord:
-    """ "<O> access" (the platform's, allowing nothing) attached to "<O> admins"
+    """ "<O> access" (the platform's, allowing ``document``: nothing by default; a new
+    organization's is ``default_org_offer.document_for``) attached to "<O> admins"
     below the organization, and the two groups; with ``adopt``, that policy instead,
     attached to nothing. Idempotent, and a failure leaves nothing. As ``api``."""
     name, description = access_name(label), access_description(org_container(org_id), label)
+    made = document if document is not None else nothing_document()
     return _ensure(
         iam,
         container=org_container(org_id),
         label=label,
         access=adopt,
-        make_access=lambda: str(
-            iam.create_policy(name, nothing_document(), description=description).id
-        ),
+        make_access=lambda: str(iam.create_policy(name, made, description=description).id),
         find_access=lambda: _access_made_before(
             iam, PLATFORM, name, description, scope=None, made_before=made_before
         ),
@@ -799,8 +869,10 @@ def sync(iam: Any, record: DefaultsRecord, holders: Holders) -> tuple[int, int]:
 # -- the service ----------------------------------------------------------------------
 
 # How long a container with no record is taken to have none before the database is
-# read again (one made in another process since is followed after that).
+# read again. One made in another API process is read at once when its message is
+# heard (``CHANNEL``); this is the bound when it is lost.
 MISS_SECONDS = 60.0
+CHANNEL = "iam.container_defaults"
 
 
 @dataclass
@@ -830,17 +902,44 @@ class ContainerDefaults:
             await run_in_threadpool(lambda: _as_api(lambda iam: forget_made(iam, record)))
             raise
         self.remember(record)
+        # Another API process that missed it in the last ``MISS_SECONDS`` reads it now.
+        INVALIDATION.tell_others(CHANNEL, record.container)
         await self.sync_scope(record.container)
         return record
 
     async def org_created(
-        self, store: DefaultsStore | None, org_id: str, label: str
+        self,
+        store: DefaultsStore | None,
+        org_id: str,
+        label: str,
+        *,
+        offer_from: str | None = None,
     ) -> DefaultsRecord | None:
         """None with no store (a test's adapter), or while the moves are pending: the
-        start after them gives the organization its own."""
+        start after them gives the organization its own (offering nothing). Its "<O>
+        access" is a copy of "Default organization access", or of the "<O> access" of
+        ``offer_from`` (another organization, ``OfferSourceNotFoundError`` when it has
+        none): a copy, never a child (``default_org_offer``)."""
         if store is None or moves_pending():
             return None
-        return await self._record(store, lambda iam: make_org(iam, org_id, label))
+        from naas_abi.apps.nexus.apps.api.app.services.iam import default_org_offer
+
+        source: tuple[str, str] | None = None
+        if offer_from:
+            source_record = await store.get(org_container(offer_from))
+            if source_record is None or not source_record.access_policy_id:
+                raise OfferSourceNotFoundError(offer_from)
+            source = (source_record.container, source_record.access_policy_id)
+        container = org_container(org_id)
+        return await self._record(
+            store,
+            lambda iam: make_org(
+                iam,
+                org_id,
+                label,
+                document=default_org_offer.document_for(iam, container, source=source),
+            ),
+        )
 
     async def workspace_created(
         self,
@@ -868,8 +967,9 @@ class ContainerDefaults:
         # A workspace in an organization offers its seed and the enabled features,
         # bounded by the organization's offer (its parent): the creator's picks never
         # reach beyond it. One in none has no parent to bound it: it offers nothing
-        # until the platform administrators widen it, as before.
-        offer = None
+        # until the platform administrators widen it, as before; only the platform's
+        # maps are given to it, as to any workspace (``platform_maps``).
+        offer = platform_maps()
         if org_id:
             seed_of = getattr(store, "workspace_seed", None)
             seed = await seed_of(workspace_id) if callable(seed_of) else None
@@ -887,9 +987,8 @@ class ContainerDefaults:
         record = self._known.get(container)
         if record is None and store is not None:
             record = await store.get(container)
-        for known in [c for c in self._known if c == container or c.startswith(container + "/")]:
-            del self._known[known]
-            self._grouped.pop(known, None)
+        self._drop(container)
+        INVALIDATION.tell_others(CHANNEL, container)
         if store is not None:
             await store.delete_within(container)
         if record is None or not record.access_policy_id or not is_org_container(container):
@@ -951,12 +1050,48 @@ class ContainerDefaults:
             return None
         return record
 
+    def moved(self, before: str, after: str) -> None:
+        """The container ``before`` is ``after`` now (a workspace moved to another
+        organization, ``workspace_move``): its record is kept under its new name here.
+        Every other API process forgets both names: the record under ``before`` (with
+        those below it), and a miss of ``after`` it may hold for ``MISS_SECONDS``; it
+        reads the record again under ``after``."""
+        for container in (before, after):
+            self._missing.pop(container, None)
+            self._grouped.pop(container, None)
+        if before == after:
+            return
+        record = self._known.pop(before, None)
+        if record is not None:
+            self.remember(replace(record, container=after))
+        INVALIDATION.tell_others(CHANNEL, before)
+        INVALIDATION.tell_others(CHANNEL, after)
+
     def forget_grouped(self, container: str | None = None) -> None:
-        """Read the kind of ``container``'s groups (every one's) again."""
+        """Read the kind of ``container``'s groups (every one's) again, in every API
+        process."""
         if container is None:
             self._grouped.clear()
         else:
             self._grouped.pop(container, None)
+        INVALIDATION.tell_others(CHANNEL, container)
+
+    def _drop(self, container: str | None) -> None:
+        """What another API process changed (``CHANNEL``): ``container``'s record, its
+        kind of groups and its miss, and those below it; with None, every kind and
+        miss (the records stay: a record is never rewritten, only dropped with its
+        container)."""
+        if container is None:
+            self._grouped.clear()
+            self._missing.clear()
+            return
+        # The keys are copied at once (``list``): another thread may add to the dicts.
+        below = container + "/"
+        for known in [c for c in list(self._known) if c == container or c.startswith(below)]:
+            self._known.pop(known, None)
+        for grouped in [c for c in list(self._grouped) if c == container or c.startswith(below)]:
+            self._grouped.pop(grouped, None)
+        self._missing.pop(container, None)
 
     async def record_of(self, container: str) -> DefaultsRecord | None:
         found = self._known.get(container)
@@ -996,6 +1131,8 @@ class ContainerDefaults:
 
 
 CONTAINER_DEFAULTS = ContainerDefaults()
+# What another API process made, dropped or regrouped (#1795).
+INVALIDATION.on(CHANNEL, CONTAINER_DEFAULTS._drop)
 
 
 # -- the upgrade ----------------------------------------------------------------------
@@ -1134,7 +1271,11 @@ def apply_seeded_offers(
             logger.exception(f"The seed of {workspace_id} is not in its access policy")
             report.failed.append(f"{workspace_id}: {exc}")
         if org_id:
-            by_org[org_id] = by_org.get(org_id, Offer()).merged(offer)
+            # What a workspace is given of the graphs and the maps is its own: never its
+            # organization's.
+            by_org[org_id] = by_org.get(org_id, Offer()).merged(
+                replace(offer, **without_graphs_fields(), **without_maps_fields())
+            )
     for org_id, offer in sorted(by_org.items()):
         record = records.get(org_container(org_id))
         try:
@@ -1328,9 +1469,34 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
             report = Report()
             report.notes.append(f"Waits for {move}: nothing made")
             return report
+    # What the platform offers its organizations, made once from ``enabled_features``
+    # (``platform_offer``): until it is made, those decide alone, as before.
+    try:
+        await run_in_threadpool(lambda: _as_api(ensure_platform_offer))
+    except Exception:  # noqa: BLE001 - made at the next start; enabled_features decide meanwhile
+        logger.exception("Platform access not made: the deployment's enabled_features decide")
+    # What a new organization offers, made once offering nothing (``default_org_offer``).
+    try:
+        await run_in_threadpool(lambda: _as_api(ensure_default_org_offer))
+    except Exception:  # noqa: BLE001 - made at the next start; new organizations offer nothing
+        logger.exception("Default organization access not made: new organizations offer nothing")
     orgs, workspaces = await read_nexus(db)
     known = {record.container: record for record in await store.all()}
     offers = await configured_offers(db)
+    # A configured workspace made now is given the graphs its configuration names
+    # (``graphs_offer.configured_graphs``); one made before has them in its offer.
+    missing = {
+        w: workspaces[w][0]
+        for w in offers
+        if w in workspaces and workspace_container(workspaces[w][0], w) not in known
+    }
+    if missing:
+        from naas_abi.apps.nexus.apps.api.app.services.iam.graphs_offer import configured_graphs
+
+        graphs = await configured_graphs(db, missing)
+        offers = {w: o.merged(graphs[w]) if w in graphs else o for w, o in offers.items()}
+        # And every map of the platform, as any new workspace (``new_workspace_offer``).
+        offers = {w: o.merged(platform_maps()) if w in missing else o for w, o in offers.items()}
     made, report = await run_in_threadpool(
         lambda: _as_api(lambda iam: plan_and_apply(iam, orgs, workspaces, known, offers))
     )
@@ -1371,6 +1537,8 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
 
 
 __all__ = [
+    "OfferSourceNotFoundError",
+    "ensure_default_org_offer",
     "ADMIN_ROLES",
     "CONTAINER_DEFAULTS",
     "ContainerDefaults",

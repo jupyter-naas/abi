@@ -1,9 +1,16 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { useCallback, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, ChevronUp, Filter as FilterIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { countFacets } from '@/app/settings/lib/page-helpers';
+import { isBlank } from '@/lib/graph-query/filters';
+import type { FacetBucket } from '@/lib/graph-query/types';
 import type { DatabaseSchema, RecordGroup, ViewConfig } from './model';
+// The header cells of Settings' tables (sort button, filter funnel).
+import '@/app/organizations/[orgId]/settings/users/users.css';
+import './database-view.css';
 import { CalendarView } from './calendar';
 import { isRecordDrag, readDraggedRecordId, startRowDrag } from './drag';
 
@@ -23,6 +30,11 @@ export interface DatabaseBodyProps<R, K extends string, T extends ViewLayout> {
   renderLeading?: (record: R) => ReactNode;
   /** Last table cell (e.g. an "open" hint). */
   renderTableTrailing?: (record: R) => ReactNode;
+  /** Given, the table's headers sort on a click and filter from a funnel (as Settings' tables),
+   *  saved in the view: ``sort`` and ``columnFilters``. */
+  onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
+  /** Every row before the view's filters: the funnels' values. Defaults to the rows shown. */
+  facetRecords?: R[];
   /** Board only: called when a card is dropped on another column. */
   onMoveToGroup?: (record: R, groupKey: string) => void;
   /** Rows and cards can be dragged out, e.g. onto tabs (see `readDraggedRecordId`). */
@@ -86,7 +98,7 @@ function GalleryRows<R, K extends string, T extends ViewLayout>({
   records, view, getId, renderCard, draggableRows,
 }: RowsProps<R, K, T>) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+    <div className="database-gallery grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
       {records.map((record) => (
         <div
           key={getId(record)}
@@ -131,24 +143,122 @@ function ListRows<R, K extends string, T extends ViewLayout>({
   );
 }
 
+const HEADER_CLASS = 'px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground';
+
+/** A table's header cell: its label, or (with ``onViewChange``) a sort button and a filter
+ *  funnel with the column's values, as in Settings' tables. */
+function HeaderCell<R, K extends string, T extends ViewLayout>({
+  propertyKey,
+  label,
+  view,
+  schema,
+  records,
+  onViewChange,
+}: {
+  propertyKey: K;
+  label: string;
+  view: ViewConfig<K, T>;
+  schema: DatabaseSchema<R, K>;
+  records: R[];
+  onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
+}) {
+  const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
+  const loadFacets = useCallback(
+    async (_column: string, query: string): Promise<FacetBucket[]> => {
+      const needle = query.trim().toLowerCase();
+      return countFacets(records.flatMap((record) => schema.propertyValues(record, propertyKey))).filter((bucket) =>
+        bucket.value.toLowerCase().includes(needle),
+      );
+    },
+    [records, schema, propertyKey],
+  );
+  if (!onViewChange) return <th className={HEADER_CLASS}>{label}</th>;
+
+  const sorted = view.sort?.property === propertyKey ? view.sort.direction : null;
+  const state = view.columnFilters?.[propertyKey];
+  const setFilter = (next: typeof state | null) => {
+    const rest = { ...(view.columnFilters ?? {}) } as NonNullable<ViewConfig<K, T>['columnFilters']>;
+    if (next && !isBlank(next)) rest[propertyKey] = next;
+    else delete rest[propertyKey];
+    onViewChange({ columnFilters: rest });
+  };
+  return (
+    <th className={HEADER_CLASS}>
+      <div className="org-settings-users-th">
+        <button
+          type="button"
+          className="org-settings-users-sort"
+          data-sort={propertyKey}
+          title="Sort"
+          onClick={() =>
+            onViewChange({
+              sort:
+                sorted === 'asc'
+                  ? { property: propertyKey, direction: 'desc' }
+                  : sorted === 'desc'
+                    ? null
+                    : { property: propertyKey, direction: 'asc' },
+            })
+          }
+        >
+          <span>{label}</span>
+          {sorted === 'asc' && <ChevronUp size={12} />}
+          {sorted === 'desc' && <ChevronDown size={12} />}
+        </button>
+        <button
+          type="button"
+          className={`org-settings-users-filter${isBlank(state) ? '' : ' is-active'}`}
+          data-filter-trigger={propertyKey}
+          title="Filter"
+          onClick={(event) => {
+            if (open) {
+              setOpen(null);
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            setOpen({ left: rect.left, top: rect.bottom + 4 });
+          }}
+        >
+          <FilterIcon size={11} />
+        </button>
+      </div>
+      {open && (
+        <ColumnFilterPopover
+          columnId={propertyKey}
+          label={label}
+          datatype="string"
+          facetable
+          anchor={open}
+          state={state}
+          onChange={(next) => setFilter(next)}
+          onClear={() => setFilter(null)}
+          loadFacets={loadFacets}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </th>
+  );
+}
+
 function TableRows<R, K extends string, T extends ViewLayout>({
   records, view, schema, getId, onOpen, renderValue, renderLeading, renderTableTrailing, draggableRows,
+  onViewChange, facetRecords,
 }: RowsProps<R, K, T>) {
   return (
-    <div className="overflow-x-auto border border-border/50">
+    <div className="database-view-table overflow-x-auto border border-border/50">
       <table className="w-full min-w-[640px] border-collapse text-sm">
         <thead>
           <tr className="border-b border-border/50 bg-muted/30 text-left">
-            <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {schema.propertyByKey[schema.titleKey].label}
-            </th>
-            {view.visible.map((key) => (
-              <th
+            {[schema.titleKey, ...view.visible].map((key) => (
+              <HeaderCell
                 key={key}
-                className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-              >
-                {schema.propertyByKey[key].label}
-              </th>
+                propertyKey={key}
+                label={schema.propertyByKey[key].label}
+                view={view}
+                schema={schema}
+                records={facetRecords ?? records}
+                onViewChange={onViewChange}
+              />
             ))}
             {renderTableTrailing && <th className="w-10 px-3 py-2" />}
           </tr>
@@ -305,6 +415,10 @@ export function DatabaseBody<R, K extends string, T extends ViewLayout>(props: D
   return (
     <div className="space-y-5">
       {/* Empty groups only make sense as board columns (a drop target). */}
+      {/* A filtered-out table keeps its header: its funnels are where the filters come off. */}
+      {view.type === 'table' && props.onViewChange && groups.every((group) => group.records.length === 0) ? (
+        <TableRows {...props} records={[]} />
+      ) : null}
       {groups.filter((group) => group.records.length > 0).map((group) => {
         const groupKey = `${view.id}:${group.key}`;
         const rowsProps = { ...props, records: group.records };

@@ -52,18 +52,38 @@ class InitializeResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class CreateCollectionRequest(_message.Message):
-    __slots__ = ("context", "collection_name", "dimension", "distance_metric")
+    __slots__ = ("context", "collection_name", "dimension", "distance_metric", "embedding_model")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     COLLECTION_NAME_FIELD_NUMBER: _ClassVar[int]
     DIMENSION_FIELD_NUMBER: _ClassVar[int]
     DISTANCE_METRIC_FIELD_NUMBER: _ClassVar[int]
+    EMBEDDING_MODEL_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     collection_name: str
     dimension: int
     distance_metric: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ..., dimension: _Optional[int] = ..., distance_metric: _Optional[str] = ...) -> None: ...
+    embedding_model: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ..., dimension: _Optional[int] = ..., distance_metric: _Optional[str] = ..., embedding_model: _Optional[str] = ...) -> None: ...
 
 class CreateCollectionResponse(_message.Message):
+    __slots__ = ("error",)
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class SetCollectionEmbeddingModelRequest(_message.Message):
+    __slots__ = ("context", "collection_name", "embedding_model", "correct")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_NAME_FIELD_NUMBER: _ClassVar[int]
+    EMBEDDING_MODEL_FIELD_NUMBER: _ClassVar[int]
+    CORRECT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    collection_name: str
+    embedding_model: str
+    correct: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ..., embedding_model: _Optional[str] = ..., correct: bool = ...) -> None: ...
+
+class SetCollectionEmbeddingModelResponse(_message.Message):
     __slots__ = ("error",)
     ERROR_FIELD_NUMBER: _ClassVar[int]
     error: _common_pb2.CallError
@@ -150,6 +170,46 @@ class SearchResponse(_message.Message):
     results: SearchResultList
     error: _common_pb2.CallError
     def __init__(self, results: _Optional[_Union[SearchResultList, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class SearchTextRequest(_message.Message):
+    __slots__ = ("context", "collection_name", "query", "fields", "k", "filter", "include_vectors")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_NAME_FIELD_NUMBER: _ClassVar[int]
+    QUERY_FIELD_NUMBER: _ClassVar[int]
+    FIELDS_FIELD_NUMBER: _ClassVar[int]
+    K_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_VECTORS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    collection_name: str
+    query: str
+    fields: _containers.RepeatedScalarFieldContainer[str]
+    k: int
+    filter: bytes
+    include_vectors: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ..., query: _Optional[str] = ..., fields: _Optional[_Iterable[str]] = ..., k: _Optional[int] = ..., filter: _Optional[bytes] = ..., include_vectors: bool = ...) -> None: ...
+
+class SearchTextResponse(_message.Message):
+    __slots__ = ("results", "error")
+    RESULTS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    results: SearchResultList
+    error: _common_pb2.CallError
+    def __init__(self, results: _Optional[_Union[SearchResultList, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class SupportsTextSearchRequest(_message.Message):
+    __slots__ = ("context",)
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+
+class SupportsTextSearchResponse(_message.Message):
+    __slots__ = ("supported", "error")
+    SUPPORTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    supported: bool
+    error: _common_pb2.CallError
+    def __init__(self, supported: bool = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class GetVectorRequest(_message.Message):
     __slots__ = ("context", "collection_name", "vector_id", "include_vector")
@@ -270,16 +330,18 @@ class GetCollectionInfoRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ...) -> None: ...
 
 class CollectionInfo(_message.Message):
-    __slots__ = ("name", "dimension", "distance_metric", "size")
+    __slots__ = ("name", "dimension", "distance_metric", "size", "embedding_model")
     NAME_FIELD_NUMBER: _ClassVar[int]
     DIMENSION_FIELD_NUMBER: _ClassVar[int]
     DISTANCE_METRIC_FIELD_NUMBER: _ClassVar[int]
     SIZE_FIELD_NUMBER: _ClassVar[int]
+    EMBEDDING_MODEL_FIELD_NUMBER: _ClassVar[int]
     name: str
     dimension: int
     distance_metric: str
     size: int
-    def __init__(self, name: _Optional[str] = ..., dimension: _Optional[int] = ..., distance_metric: _Optional[str] = ..., size: _Optional[int] = ...) -> None: ...
+    embedding_model: str
+    def __init__(self, name: _Optional[str] = ..., dimension: _Optional[int] = ..., distance_metric: _Optional[str] = ..., size: _Optional[int] = ..., embedding_model: _Optional[str] = ...) -> None: ...
 
 class GetCollectionInfoResponse(_message.Message):
     __slots__ = ("info", "error")

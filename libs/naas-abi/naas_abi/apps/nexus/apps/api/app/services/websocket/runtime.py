@@ -46,17 +46,24 @@ def socket_origins(trusted: list[str], frontend_url: str | None) -> Any:
     return _refuse_every_origin
 
 
+# WebSocket only, no long-polling (#1797): with several API workers, each poll
+# of a polling session could land on a worker that does not know the session, so
+# polling would need sticky sessions at the proxy. A WebSocket is one connection
+# to one worker; rooms reach every worker through ``BroadcastSocketIOManager``.
+# The web client asks for the same (``contexts/websocket-context.tsx``).
+TRANSPORTS = ["websocket"]
+
 # Create Socket.IO server with proper CORS (align with API CORS settings), the
 # Origin check on until ``init_websocket`` sets the trusted origins.
 # No packet logging (#904, C9): at INFO, Socket.IO and Engine.IO log every
-# packet's content, the CONNECT ``auth`` (a bearer token) and the admin relay
-# included. Their loggers stay at ERROR.
+# packet's content, the CONNECT ``auth`` (a bearer token) included. Their
+# loggers stay at ERROR.
 sio = socketio.AsyncServer(
     async_mode="asgi",
     cors_allowed_origins=_refuse_every_origin,
     logger=False,
     engineio_logger=False,
-    allow_upgrades=True,
+    transports=TRANSPORTS,
 )
 
 # In-memory presence tracking
@@ -145,12 +152,12 @@ async def _session_user(secret: str) -> str | None:
     """The user of a live session cookie, None when it names none (unknown,
     ended, expired, suspended) or the session views as someone. Raises when it
     cannot be told now: the lookup fails, or a due refresh finds its provider
-    away (``SessionUnverifiable``)."""
+    away (``SessionRefreshUnavailable``)."""
     from naas_abi.apps.nexus.apps.api.app.core import database
     from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime as oidc_runtime
 
     async with database.AsyncSessionLocal() as db:
-        session = await oidc_runtime.RUNTIME.service(db).resolve(secret, strict=True)
+        session = await oidc_runtime.RUNTIME.service(db).resolve(secret)
     if session is None:
         return None
     if await view_as_runtime.is_viewing(session.id):
@@ -205,7 +212,6 @@ async def _accept(sid: str, user_id: str, credential: Credential) -> bool:
         session["credential"] = credential
         session["workspaces"] = set()
         session["broadcast"] = set()
-        session["admin_events"] = False
 
     # What is the user's alone reaches every socket of theirs, and no one else's.
     await sio.enter_room(sid, user_room(user_id))
@@ -444,66 +450,19 @@ async def cursor_position(sid, data):
     )
 
 
-@sio.event
-async def join_admin_events(sid, data=None):
-    """Subscribe a connected client to the platform admin event stream.
-
-    Membership is the platform administrator's (``nexus:ManageSystem``, decided
-    by IAM on every join, so a role granted or taken away after the socket
-    connected counts; managed with PATCH /api/admin/users/{id}, bootstrapped from
-    config ``users``); anyone else receives an error and is not added to the
-    room. Once joined, the client receives every ``platform_event`` emitted by
-    the EventService relay.
-    """
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    async with sio.session(sid) as session:
-        user_id = session.get("user_id")
-
-    if not user_id or not await authz.allowed("ManageSystem", user=user_id):
-        logger.warning("[WS] admin events join denied sid=%s user=%s", sid, user_id)
-        return {"error": "superadmin required"}
-
-    await sio.enter_room(sid, ADMIN_EVENTS_ROOM)
-    async with sio.session(sid) as session:
-        session["admin_events"] = True
-    logger.info("[WS] admin events join sid=%s user=%s room=%s", sid, user_id, ADMIN_EVENTS_ROOM)
-    return {"status": "joined", "room": ADMIN_EVENTS_ROOM}
-
-
-@sio.event
-async def leave_admin_events(sid, data=None):
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    await sio.leave_room(sid, ADMIN_EVENTS_ROOM)
-    async with sio.session(sid) as session:
-        session["admin_events"] = False
-    return {"status": "left", "room": ADMIN_EVENTS_ROOM}
-
-
 # -- checking connected sockets again (#904, C8) ---------------------------------------------------
 
 
 async def revalidate_socket(sid: str) -> None:
     """Check one socket as if it joined now: its credential still a live
     session of the same user (else it is disconnected), each workspace room it
-    is in still allowed (else it leaves), its right to send recomputed, and the
-    admin events room still the platform administrator's.
+    is in still allowed (else it leaves), and its right to send recomputed.
 
     A lookup that fails (the database away) decides nothing: the next check does."""
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
     async with sio.session(sid) as session:
         user_id = session.get("user_id")
         credential = session.get("credential")
         workspaces = set(session.get("workspaces") or ())
-        admin_events = bool(session.get("admin_events"))
 
     try:
         holder = await _holder(credential) if credential else None
@@ -527,12 +486,6 @@ async def revalidate_socket(sid: str) -> None:
                 broadcast.add(workspace_id)
             else:
                 broadcast.discard(workspace_id)
-
-    if admin_events and not await authz.allowed("ManageSystem", user=user_id):
-        logger.info("[WS] admin events left sid=%s user=%s", sid, user_id)
-        await sio.leave_room(sid, ADMIN_EVENTS_ROOM)
-        async with sio.session(sid) as session:
-            session["admin_events"] = False
 
 
 async def revalidate_sockets() -> None:

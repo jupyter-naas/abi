@@ -219,6 +219,7 @@ def principal_to_pb(record: PrincipalRecord) -> pb.Principal:
         owner_scope=record.owner_scope,
         membership_of=record.membership_of,
         level_group=record.level_group,
+        description=record.description,
     )
     return _stamped(message, created_at=record.created_at, updated_at=record.updated_at)
 
@@ -241,6 +242,7 @@ def principal_from_pb(message: pb.Principal) -> PrincipalRecord:
         owner_scope=message.owner_scope or PLATFORM_SCOPE,
         membership_of=_optional(message, "membership_of"),
         level_group=message.level_group,
+        description=_optional(message, "description"),
     )
 
 
@@ -405,6 +407,7 @@ def catalog_to_pb(catalog: ActionCatalog) -> pb.ActionCatalog:
                 module_scope=t.module_scope,
                 policy_only=t.policy_only,
                 platform_companions=t.platform_companions,
+                no_membership_roles=t.no_membership_roles,
                 parents=list(t.parents),
             )
             for t in catalog.resource_types
@@ -455,6 +458,7 @@ def catalog_from_pb(message: pb.ActionCatalog) -> ActionCatalog:
                 module_scope=t.module_scope,
                 policy_only=t.policy_only,
                 platform_companions=t.platform_companions,
+                no_membership_roles=t.no_membership_roles,
                 parents=tuple(t.parents),
             )
             for t in message.resource_types

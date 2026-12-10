@@ -2,17 +2,48 @@
 
 import { Suspense, useEffect } from 'react';
 import dynamic from 'next/dynamic';
-import { notFound } from 'next/navigation';
+import { notFound, useSearchParams } from 'next/navigation';
+import { Loading } from '@/components/ui/spinner';
 import { serviceForPage, type ServicePageSection } from '../../lib/service-pages';
 
-function Loading() {
-  return <p className="system-empty">Loading…</p>;
+// The browser and its service views load on first open, as the heavier System views do.
+const DataExplorer = dynamic(() => import('./explorer').then((m) => m.DataExplorer), { ssr: false, loading: () => <Loading /> });
+const PlatformDatasetsDashboard = dynamic(
+  () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetsDashboard),
+  { ssr: false, loading: () => <Loading /> },
+);
+const PlatformVectors = dynamic(() => import('./services/vectors-dashboard').then((m) => m.PlatformVectors), {
+  ssr: false,
+  loading: () => <Loading />,
+});
+const PlatformDatasetTable = dynamic(
+  () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetTable),
+  { ssr: false, loading: () => <Loading /> },
+);
+
+/** True when the URL asks for the data browser (`?in=`, `?item=`, `?browse=1`), not a dashboard. */
+export function wantsBrowser(params: URLSearchParams): boolean {
+  return params.has('in') || params.has('item') || params.get('browse') === '1';
 }
 
-// The browser and its service views load on first open, as the heavier System views do.
-const DataExplorer = dynamic(() => import('./explorer').then((m) => m.DataExplorer), { ssr: false, loading: Loading });
+/** Datasets: the shared dashboard and table page (the workspace feature's), the browser for changes. */
+function DatasetsServicePage({ service }: { service: string }) {
+  const params = useSearchParams();
+  if (wantsBrowser(new URLSearchParams(params.toString()))) return <DataExplorer key={service} service={service} />;
+  const namespace = params.get('namespace');
+  const table = params.get('table');
+  if (namespace && table) return <PlatformDatasetTable namespace={namespace} table={table} />;
+  return <PlatformDatasetsDashboard />;
+}
 
-/** A kernel service's page: its data browser. */
+/** The Vector store: the workspace's Vectors pages over every collection, the browser for raw changes. */
+function VectorsServicePage({ service }: { service: string }) {
+  const params = useSearchParams();
+  if (wantsBrowser(new URLSearchParams(params.toString()))) return <DataExplorer key={service} service={service} />;
+  return <PlatformVectors />;
+}
+
+/** A kernel service's page: its data browser, or the feature page Datasets and vectors share. */
 export function ServicePage({ service }: { service: string }) {
   // The service's own view loads beside the browser, not after it (the registry is
   // imported here too, so it stays out of the page's first load).
@@ -21,7 +52,13 @@ export function ServicePage({ service }: { service: string }) {
   }, [service]);
   return (
     <Suspense fallback={<Loading />}>
-      <DataExplorer key={service} service={service} />
+      {service === 'dataset' ? (
+        <DatasetsServicePage service={service} />
+      ) : service === 'vector_store' ? (
+        <VectorsServicePage service={service} />
+      ) : (
+        <DataExplorer key={service} service={service} />
+      )}
     </Suspense>
   );
 }

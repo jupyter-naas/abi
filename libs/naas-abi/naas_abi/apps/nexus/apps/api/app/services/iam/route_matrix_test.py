@@ -68,6 +68,15 @@ ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
         "the caller declines their own invitation: nothing is given (#905)"
     ),
     ("GET", "/api/platform/cli"): "the abi-platform CLI script, the same text for everyone",
+    ("GET", "/api/files/archives"): "the caller's own prepared folder archives",
+    (
+        "GET",
+        "/api/files/archives/{job_id}",
+    ): "one of the caller's own prepared archives (another person's is 404)",
+    (
+        "DELETE",
+        "/api/files/archives/{job_id}",
+    ): "cancels or removes one of the caller's own prepared archives",
     ("POST", "/api/analytics/events"): (
         "the caller's own usage events: identity from the token, a workspace kept only "
         "for one of its members"
@@ -105,8 +114,8 @@ LEVELS = {
     "admin": (False, False, True, True),
 }
 # Platform-level types are reached by the platform admin alone, bar the model
-# list the platform companions carry (the catalog's PLATFORM_ACCESS): the model list
-# and the datasets of the platform, which every workspace role reads.
+# list the platform companions carry (the catalog's PLATFORM_ACCESS): the model list,
+# the datasets and the vector collections of the platform, which every workspace role reads.
 PLATFORM_VIEWER_ACTIONS = {
     "ListProviderModels",
     "GetProviderModel",
@@ -114,6 +123,10 @@ PLATFORM_VIEWER_ACTIONS = {
     "GetDataset",
     "PreviewDataset",
     "QueryDataset",
+    "ListVectorCollections",
+    "GetVectorCollection",
+    "ListCollectionVectors",
+    "SearchVectorCollection",
 }
 
 
@@ -195,6 +208,8 @@ FEATURE_ACCESS_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
     ("PUT", "/api/workspaces/{workspace_id}/feature-access"): ("iam:UpdatePolicy",),
     ("GET", "/api/workspaces/{workspace_id}/offer"): ("GetWorkspaceConfiguration",),
     ("PUT", "/api/workspaces/{workspace_id}/offer"): ("iam:UpdatePolicy",),
+    ("PUT", "/api/workspaces/{workspace_id}/offer/files"): ("iam:UpdatePolicy",),
+    ("PUT", "/api/workspaces/{workspace_id}/offer/ontologies"): ("iam:UpdatePolicy",),
 }
 
 
@@ -229,20 +244,19 @@ def test_the_capability_routes_declare_what_they_authorize(table) -> None:
     assert found == CAPABILITY_ROUTES
 
 
-# Workspace settings > General › Platform Files (``iam/platform_files``): read as the
-# workspace's configuration, changed by the IAM writes the caller makes at the platform.
-PLATFORM_FILES_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
-    ("GET", "/api/workspaces/{workspace_id}/platform-files"): ("GetWorkspaceConfiguration",),
-    ("PUT", "/api/workspaces/{workspace_id}/platform-files"): (
-        "iam:CreateGroup",
-        "iam:AttachPolicy",
-    ),
+# Platform Settings › General › Colors (#1972): the platform's own action, on the
+# platform-level ``platform_branding``; the read stays public (``GET /api/tenant``).
+PLATFORM_COLOR_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("PUT", "/api/tenant/colors"): ("UpdatePlatformColors",),
+    ("DELETE", "/api/tenant/colors"): ("UpdatePlatformColors",),
 }
 
 
-def test_the_platform_files_routes_declare_what_they_authorize(table) -> None:
-    found = {key: tuple(d.action for d in _declared(table[key])) for key in PLATFORM_FILES_ROUTES}
-    assert found == PLATFORM_FILES_ROUTES
+def test_the_platform_color_routes_declare_what_they_authorize(table) -> None:
+    found = {key: tuple(d.action for d in _declared(table[key])) for key in PLATFORM_COLOR_ROUTES}
+    assert found == PLATFORM_COLOR_ROUTES
+    assert TYPES_BY_NAME[TYPE_OF["UpdatePlatformColors"]].placement == "platform"
+    assert _declared(table[("GET", "/api/tenant")]) == []
 
 
 def test_a_write_method_never_authorizes_only_a_read(table) -> None:
@@ -424,9 +438,15 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
     if guard.action in OWNER_ONLY_ACTIONS:
         return (False, False, False, False, True, False)
     kind = TYPES_BY_NAME[TYPE_OF[guard.action]]
+    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
     if kind.placement == "platform":
         viewer_reads = guard.action in PLATFORM_VIEWER_ACTIONS
-        return (viewer_reads,) * 4 + (True, False)
+        # Asked in a workspace, the feature is the level's too (#1926: Viewers use
+        # apps only, not datasets or vectors).
+        gated = feature is not None and guard.workspace is not None
+        viewer = viewer_reads and (not gated or feature in VIEWER_FEATURES)
+        member = viewer_reads and (not gated or feature in MEMBER_FEATURES)
+        return (viewer, member, viewer_reads, viewer_reads, True, False)
     level = LEVEL_OF[guard.action]
     reads = level in ("list", "read")
     writes = reads or level == "write"
@@ -434,7 +454,6 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
     viewer, member = reads, writes
     wadmin = writes if at_org else True
     oadmin = True
-    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
     if feature is not None and not at_org:
         viewer = viewer and feature in VIEWER_FEATURES
         member = member and feature in MEMBER_FEATURES

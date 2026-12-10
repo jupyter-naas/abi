@@ -16,6 +16,7 @@ from __future__ import annotations
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     agents,
     apps,
+    branding,
     chat,
     code,
     datasets,
@@ -31,6 +32,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     settings,
     tasks,
     users,
+    vectors,
     workflows,
     workspaces,
 )
@@ -64,14 +66,35 @@ SERVICE = "nexus"
 #     an organization ``DeletePlatformOrganization`` (on the platform-level
 #     ``organization_record``: no role's, the platform admin's); ``DeleteOrganization``
 #     deprecated (kept for ``delete_container``, which Nexus calls as ``api``).
-# 18: a person's text is no instruction for others (audit #904, C1): ``CreateAgent``,
+# 18: search sources (``search_source``, ``UseSearchSource``): no role's, granted by the
+#     level policies and bounded by each workspace's offer; ``SetSearchScope`` deprecated.
+# 19: ontology files (``ontology_file``, ``UseOntology``): no role's, granted by the
+#     level policies and bounded by each workspace's offer (``OfferOntologies``).
+# 20: ``PutOrgFile`` and ``DeleteOrgFile`` are ``write``, not ``admin``: an organization's
+#     members write Organization Files, and a workspace's offer that gives them
+#     (``GivenOrgFiles``) lets its Members write them, its Viewers read them.
+# 21: the organization is ``no_membership_roles``: a built-in role attached at
+#     ``${my workspaces}`` gives nothing at an organization ("<O> people" holds
+#     "Organization view"; its admins their roles attached at it).
+# 22: chat models (``model``, ``UseModel``): no role's, granted by the level policies
+#     that chat and bounded by each workspace's offer (``OfferModels``).
+# 23: dataset writes from a workspace (``dataset_table``: ``CreateDatasetTable``,
+#     ``WriteDatasetTable``, ``DropDatasetTable``), admin: its owners and admins.
+# 24: vector collections (``vector_collection``, platform-level: ``ListVectorCollections``,
+#     ``GetVectorCollection``, ``ListCollectionVectors``, ``SearchVectorCollection``,
+#     ``DeleteVectorCollection``) and their writes from a workspace (``vector_collection_write``:
+#     ``CreateVectorCollection``, ``DeleteCollectionVectors``, ``SetVectorCollectionModel``,
+#     admin).
+# 25: the platform's colors (``platform_branding``, platform-level: ``UpdatePlatformColors``,
+#     Platform Settings > General), no role's.
+# 26: a person's text is no instruction for others (audit #904, C1): ``CreateAgent``,
 #     ``UpdateAgent`` and ``DeleteAgent`` are ``admin``; ``ManageWorkspaceSkills``
 #     (admin) for workspace skills.
-# 19: workspace secrets are listed by their admins alone (audit #904, B8):
+# 27: workspace secrets are listed by their admins alone (audit #904, B8):
 #     ``ListSecrets`` is ``admin``; ``CreateOntologyEntity`` and
 #     ``DeleteOntologyEntity`` deprecated, authorizing nothing (their in-memory
 #     routes are removed, Bn9).
-VERSION = 19
+VERSION = 27
 
 _MODULES = (
     organizations,
@@ -81,6 +104,7 @@ _MODULES = (
     agents,
     files,
     datasets,
+    vectors,
     search,
     office,
     knowledge,
@@ -92,6 +116,7 @@ _MODULES = (
     platform,
     users,
     drives,
+    branding,
     realtime,
 )
 

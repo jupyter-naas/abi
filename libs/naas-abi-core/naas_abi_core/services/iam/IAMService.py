@@ -49,8 +49,10 @@ from naas_abi_core.engine.nats_auth import (
     IssuedToken,
     JWKSVerifier,
     TokenClaims,
+    epoch_us,
     host_audience,
     issuable_audience,
+    seconds_us,
 )
 from naas_abi_core.services.iam import (
     broker,
@@ -65,8 +67,10 @@ from naas_abi_core.services.iam.adapters.secondary.authorizer__policy import (
     PolicyAuthorizer,
 )
 from naas_abi_core.services.iam.catalog import (
+    LEVELS,
     ActionCatalog,
     CatalogRegistry,
+    Level,
     ResourceType,
     removed_actions,
 )
@@ -75,9 +79,11 @@ from naas_abi_core.services.iam.exchange import TokenExchanger
 from naas_abi_core.services.iam.iam_catalog import CATALOG, SEALS
 from naas_abi_core.services.iam.IAMPorts import (
     KIND_PREFIXES,
+    MOVE_COUNTS,
     Attachment,
     AuditEvent,
     Bound,
+    ContainerMove,
     ContainerRecord,
     CreatedKey,
     Decision,
@@ -117,6 +123,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     Subject,
     TokenExchange,
     ViewAsVerdict,
+    container_move,
     new_id,
 )
 from naas_abi_core.services.iam.names import (
@@ -153,6 +160,7 @@ from naas_abi_core.services.iam.policy import (
     bind_variables,
     check_owned_document,
     denies_beyond_scope,
+    is_given,
     parse_policy_document,
     within_scope,
 )
@@ -317,22 +325,49 @@ ENGINE_KEY_SECRET = "iam/service-keys/engine"
 TRIGGER_SEAL_SECRET = "iam/job-trigger-seal"
 TRIGGER_SEAL_VERSION = "v1"
 ENGINE_KEY_DESCRIPTION = "client-role engines"
+# A first-party module's key the deployment generated, registered at boot
+# (``provision_first_party_module``); replaced when .env holds a new one.
+SEEDED_KEY_DESCRIPTION = "deployment key (registered at engine boot)"
+# Who approved a first-party module's own manifest.
+FIRST_PARTY_DECIDER = "engine (first-party module)"
 _LAST_USED_RESOLUTION = timedelta(minutes=1)
 _CI_KEY_EXPIRY = timedelta(days=90)
 
 
-class _TTLCache:
-    """A bounded LRU whose entries expire.
+class _Flight:
+    """One compute of a key in progress: its caller computes, the others wait."""
 
-    ``clear`` bumps a generation: a value computed while a clear happened is
-    returned to its caller but never stored, so a change cannot be undone by a
-    lookup that read the store just before it.
+    __slots__ = ("done", "error", "owner", "value", "waiters")
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.owner = threading.get_ident()
+        self.value: Any = None
+        self.error: BaseException | None = None
+        self.waiters = 0
+
+
+class _TTLCache:
+    """A bounded LRU whose entries expire, computed once per key at a time.
+
+    A key missing or expired is computed by the first caller to ask; the callers
+    that ask meanwhile wait for that compute and get its value, or its error
+    (nothing is stored then). Only the key's own compute is waited for: no lock
+    is held while computing, so a compute may read other caches, other keys of
+    this one, or (computing it again, not stored) its own key.
+
+    ``clear`` bumps a generation and forgets the computes in flight: a value
+    computed while a clear happened is returned to its caller and to the callers
+    already waiting for it (their calls began before the clear), but never
+    stored, and no call made after the clear waits for it. So a change cannot be
+    undone by a lookup that read the store just before it.
     """
 
     def __init__(self, ttl_seconds: float, size: int) -> None:
         self._ttl = ttl_seconds
         self._size = size
         self._entries: OrderedDict[Any, tuple[float, Any]] = OrderedDict()
+        self._flights: dict[Any, _Flight] = {}
         self._generation = 0
         self._lock = threading.Lock()
 
@@ -343,27 +378,195 @@ class _TTLCache:
             if found is not None and found[0] > now:
                 self._entries.move_to_end(key)
                 return found[1]
-            generation = self._generation
-        value = compute()
-        with self._lock:
-            if generation != self._generation:
-                return value
-            self._entries[key] = (now + self._ttl, value)
-            self._entries.move_to_end(key)
-            while len(self._entries) > self._size:
-                self._entries.popitem(last=False)
+            flight = self._flights.get(key)
+            if flight is None:
+                flight = self._flights[key] = _Flight()
+                generation = self._generation
+                leads = True
+            elif flight.owner == threading.get_ident():
+                leads = False  # its own compute asks again: never wait for itself
+                flight = None
+            else:
+                flight.waiters += 1
+                leads = False
+        if flight is None:
+            return compute()
+        if not leads:
+            flight.done.wait()
+            if isinstance(flight.error, Exception):
+                raise flight.error
+            if flight.error is not None:
+                # Its compute was interrupted (KeyboardInterrupt, a thread's
+                # exit): no error of the key's own, so ask again.
+                return self.get(key, compute)
+            return flight.value
+        try:
+            value = compute()
+        except BaseException as exc:
+            flight.error = exc
+            self._land(key, flight)
+            raise
+        flight.value = value
+        self._land(key, flight, generation, (now + self._ttl, value))
         return value
+
+    def get_many(
+        self, keys: Iterable[Any], compute: Callable[[list[Any]], Mapping[Any, Any]]
+    ) -> dict[Any, Any]:
+        """The value of each of ``keys``, as ``get`` gives it: the cached ones;
+        those another caller is computing, waited for; the others computed
+        together by one ``compute(missing)``, which answers for each key it is
+        given (one it leaves out is None). Its own computes are made first, so
+        two callers each waiting for the other's keys never wait for each other.
+        A failed compute stores nothing and fails the keys' waiters too."""
+        wanted = list(dict.fromkeys(keys))
+        now = time.monotonic()
+        found: dict[Any, Any] = {}
+        leading: list[tuple[Any, _Flight]] = []
+        again: list[Any] = []  # its own compute asks again: computed, not stored
+        waiting: list[tuple[Any, _Flight]] = []
+        with self._lock:
+            generation = self._generation
+            for key in wanted:
+                entry = self._entries.get(key)
+                if entry is not None and entry[0] > now:
+                    self._entries.move_to_end(key)
+                    found[key] = entry[1]
+                    continue
+                flight = self._flights.get(key)
+                if flight is None:
+                    flight = self._flights[key] = _Flight()
+                    leading.append((key, flight))
+                elif flight.owner == threading.get_ident():
+                    again.append(key)
+                else:
+                    flight.waiters += 1
+                    waiting.append((key, flight))
+        missing = [key for key, _ in leading] + again
+        if missing:
+            try:
+                computed = compute(missing)
+            except BaseException as exc:
+                for key, flight in leading:
+                    flight.error = exc
+                    self._land(key, flight)
+                raise
+            for key, flight in leading:
+                flight.value = found[key] = computed.get(key)
+                self._land(key, flight, generation, (now + self._ttl, flight.value))
+            for key in again:
+                found[key] = computed.get(key)
+        for key, flight in waiting:
+            flight.done.wait()
+            if isinstance(flight.error, Exception):
+                raise flight.error
+            if flight.error is not None:
+                # Its compute was interrupted: ask again, as ``get`` does.
+                found[key] = self.get_many([key], compute)[key]
+            else:
+                found[key] = flight.value
+        return {key: found[key] for key in wanted}
+
+    def _land(
+        self,
+        key: Any,
+        flight: _Flight,
+        generation: int | None = None,
+        entry: tuple[float, Any] | None = None,
+    ) -> None:
+        """End ``flight``: store its entry unless a clear happened meanwhile,
+        then wake its waiters."""
+        with self._lock:
+            if self._flights.get(key) is flight:
+                del self._flights[key]
+            if entry is not None and generation == self._generation:
+                self._entries[key] = entry
+                self._entries.move_to_end(key)
+                while len(self._entries) > self._size:
+                    self._entries.popitem(last=False)
+        flight.done.set()
 
     def clear(self) -> None:
         with self._lock:
             self._generation += 1
             self._entries.clear()
+            self._flights.clear()
 
 
 # How long an unchanged subject (and the policies it holds) is kept, and how often
 # the store's revision is compared before a cached one is read.
 SUBJECT_TTL_SECONDS = 600
 REVISION_CHECK_SECONDS = 2
+
+
+# A group's description: a sentence or two of what it is for (``update_group``).
+MAX_GROUP_DESCRIPTION = 1000
+
+
+def _group_description(description: str | None) -> str | None:
+    """A description as stored: trimmed, None when empty; one too long is refused."""
+    text = (description or "").strip()
+    if len(text) > MAX_GROUP_DESCRIPTION:
+        raise ValueError(
+            f"A group's description is at most {MAX_GROUP_DESCRIPTION} characters"
+        )
+    return text or None
+
+
+# The members of a group with when each joined (None: before the store kept the
+# date), sorted by member id: what the membership cache keeps of a group.
+_MemberDates = tuple[tuple[str, datetime | None], ...]
+
+
+def _member_dates(dates: Mapping[str, datetime | None]) -> _MemberDates:
+    return tuple(sorted(dates.items(), key=lambda item: item[0]))
+
+
+class CachedRecords:
+    """The store's principal, policy and attachment records and who is in which
+    group, read through an IAM service's caches (``IAMService.records``, #1833,
+    #1850): as fresh as its decisions, the same records its read operations
+    answer with.
+
+    No decision, as ``IAMService.store`` makes none: for in-process code that
+    reads the store already (Nexus's people lists, which their routes
+    authorized), never for a caller of its own. It reads only: every change
+    goes through the service, which drops these caches."""
+
+    def __init__(self, service: IAMService) -> None:
+        self._service = service
+
+    def get_principal(self, principal_id: str) -> PrincipalRecord:
+        record = self._service._cached_principal(principal_id)
+        if record is None:
+            raise IAMNotFoundError(f"Principal {principal_id} not found")
+        return record
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        return self._service._cached_principals(principal_ids)
+
+    def get_policy(self, policy_id: str) -> Policy:
+        policy = self._service._cached_policy(policy_id)
+        if policy is None:
+            raise IAMNotFoundError(f"Policy {policy_id} not found")
+        return policy
+
+    def list_attachments(
+        self, *, principal_id: str | None = None, policy_id: str | None = None
+    ) -> list[Attachment]:
+        return self._service._cached_attachments(principal_id, policy_id)
+
+    def attachments_for(self, principal_ids: Sequence[str]) -> list[Attachment]:
+        return self._service._cached_attachments_for(principal_ids)
+
+    def groups_of(self, member_id: str) -> list[str]:
+        return list(self._service._cached_groups_of(member_id))
+
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        found = self._service._cached_groups_of_members(member_ids)
+        return {member: list(groups) for member, groups in found.items()}
 
 
 class IAMService(IIAMService, PolicySource):
@@ -397,6 +600,19 @@ class IAMService(IIAMService, PolicySource):
         # Every placement, their index, and the registry of containers.
         self._placements = _TTLCache(cache_ttl_seconds, 3)
         self._floors = _TTLCache(cache_ttl_seconds, 1)
+        # The records the read operations answer with (#1833): principals by id
+        # (None: not found) and attachments by (principal, policy). Policies are
+        # ``_policies``'. Each dropped with the rest, so as fresh as a decision.
+        self._principals = _TTLCache(cache_ttl_seconds, cache_size)
+        self._attachments = _TTLCache(cache_ttl_seconds, cache_size)
+        # Who is in which group (#1850), kept as the records are: the members of
+        # a group with when each joined, the groups of a member, the membership
+        # groups of a container.
+        self._group_members = _TTLCache(cache_ttl_seconds, cache_size)
+        self._member_groups = _TTLCache(cache_ttl_seconds, cache_size)
+        self._container_groups = _TTLCache(cache_ttl_seconds, cache_size)
+        # Those records for in-process readers of the store (``CachedRecords``).
+        self.records = CachedRecords(self)
         self._pending_index: tuple[int, frozenset[tuple[str, str]]] | None = None
         self._listeners: list[Callable[[int], None]] = []
         self._audit_listeners: list[Callable[[AuditEvent], None]] = []
@@ -571,7 +787,7 @@ class IAMService(IIAMService, PolicySource):
         if (
             issued_at is not None
             and subject.status == "active"
-            and self._revoked_since(principal.id, issued_at)
+            and self._revoked_since(principal.id, seconds_us(issued_at))
         ):
             # The token was issued before its principal's tokens were revoked:
             # it is no longer honoured, however long the call that holds it runs.
@@ -629,6 +845,9 @@ class IAMService(IIAMService, PolicySource):
         # A container's bounds: what its membership groups hold at it bounds what
         # ${my workspaces} grants there, and grants nothing itself ("Bounds").
         bounds_at = self._membership_bounds(held, fresh=fresh)
+        # The levels the roles reached through ${my workspaces} give at each
+        # container: with the roles held there, what caps a given statement.
+        reached_levels: dict[str, set[Level]] = {}
         for attachment, group in held:
             if self._is_bound(attachment, group):
                 statements += [
@@ -676,6 +895,10 @@ class IAMService(IIAMService, PolicySource):
                     bounds_at.get(container, ()),
                     fresh=fresh,
                 )
+                if attachment.policy_id in roles.ROLE_LEVELS:
+                    reached_levels.setdefault(container, set()).update(
+                        roles.ROLE_LEVELS[attachment.policy_id]
+                    )
                 if attachment.policy_id in roles.ROLES and self._brings_companions(
                     container
                 ):
@@ -685,6 +908,9 @@ class IAMService(IIAMService, PolicySource):
         statements += self._membership_companion(
             companion_roles, {a.policy_id for a, _ in held}, fresh=fresh
         )
+        if memberships is None:
+            memberships = self._memberships(principal, record)
+        statements += self._given(memberships, held, reached_levels, fresh=fresh)
         if principal.kind == "user":
             # builtin.self is held by every user, implicitly.
             statements += self._statements_of(roles.SELF, None, None, fresh=fresh)
@@ -716,6 +942,18 @@ class IAMService(IIAMService, PolicySource):
         found = self._find_group(group)
         return found is not None and found.membership_of == attachment.scope
 
+    def _is_bound_at(self, attachment: Attachment) -> bool:
+        """Whether a stored attachment is a bound: its principal is a membership
+        group of its scope."""
+        return attachment.scope is not None and self._membership_group_of(
+            attachment.principal_id, attachment.scope
+        )
+
+    def _membership_group_of(self, principal_id: str, container: str) -> bool:
+        """Whether ``principal_id`` is a membership group of ``container``."""
+        found = self._find_group(principal_id)
+        return found is not None and found.membership_of == container
+
     def _membership_bounds(
         self, held: Sequence[tuple[Attachment, str | None]], *, fresh: bool = False
     ) -> dict[str, list[tuple[Bound, ...]]]:
@@ -744,6 +982,9 @@ class IAMService(IIAMService, PolicySource):
                                 bounding.document.statements
                             )
                             if statement.effect == "Allow"
+                            # The bound's given statements grant outside the
+                            # container: they offer nothing in it.
+                            and not (bounding is policy and is_given(statement))
                         )
                         if whole
                         else (),
@@ -784,6 +1025,107 @@ class IAMService(IIAMService, PolicySource):
             ]
         return found
 
+    def _given(
+        self,
+        memberships: Sequence[tuple[str, str]],
+        held: Sequence[tuple[Attachment, str | None]],
+        reached_levels: Mapping[str, set[Level]],
+        *,
+        fresh: bool = False,
+    ) -> list[EffectiveStatement]:
+        """What the bounds of the principal's containers give it ("Given
+        statements"): at each container of ``memberships``, the given statements
+        of every bound its active membership groups hold there, whichever of
+        them the principal is in. Each action counts only within the levels the
+        principal holds at the container (``_levels_at``), written out, an
+        unknown one dropped. Not bounded by the bound's chain, and marked
+        ``given``: held by nobody to give again."""
+        found: list[EffectiveStatement] = []
+        seen: set[str] = set()
+        for membership_group, container in memberships:
+            if container in seen:
+                continue
+            seen.add(container)
+            groups = [
+                group_id
+                for group_id in self.store.membership_groups(container)
+                if self._active(group_id)
+            ]
+            bounds = [
+                attachment
+                for attachment in (self.store.attachments_for(groups) if groups else [])
+                if attachment.scope == container
+            ]
+            if not bounds:
+                continue
+            levels = self._levels_at(container, held, reached_levels.get(container))
+            if not levels:
+                continue
+            for attachment in bounds:
+                policy = (
+                    self._load_policy(attachment.policy_id)
+                    if fresh
+                    else self._cached_policy(attachment.policy_id)
+                )
+                if policy is None:
+                    continue
+                for index, statement in policy.document.given:
+                    actions = self._within_levels(statement.actions, levels)
+                    if not actions:
+                        continue
+                    found.append(
+                        EffectiveStatement(
+                            statement=replace(statement, actions=actions),
+                            policy_id=policy.id,
+                            statement_index=index,
+                            attachment_id=attachment.id,
+                            scope=container,
+                            via_group=attachment.principal_id,
+                            membership_group=membership_group,
+                            given=True,
+                        )
+                    )
+        return found
+
+    def _levels_at(
+        self,
+        container: str,
+        held: Sequence[tuple[Attachment, str | None]],
+        reached: Iterable[Level] | None,
+    ) -> set[Level]:
+        """The levels of the built-in roles the principal holds at ``container``:
+        ``reached`` through ``${my workspaces}``, and those of ``held`` attached
+        at it or below a container it is within (a bound's grant nothing). The
+        platform admin, unscoped, holds every level."""
+        levels: set[Level] = set(reached or ())
+        for attachment, group in held:
+            policy_id, scope = attachment.policy_id, attachment.scope
+            if policy_id == roles.PLATFORM_ADMIN and scope is None:
+                return set(LEVELS)
+            if policy_id not in roles.ROLE_LEVELS or scope is None:
+                continue
+            at = scope == container or (
+                is_below(scope) and within(container, container_of_scope(scope))
+            )
+            if at and not self._is_bound(attachment, group):
+                levels |= roles.ROLE_LEVELS[policy_id]
+        return levels
+
+    def _within_levels(
+        self, patterns: Iterable[str], levels: set[Level]
+    ) -> tuple[str, ...]:
+        """The registered actions ``patterns`` name whose level is one of
+        ``levels``, written out."""
+        kept: dict[str, None] = {}
+        for pattern in patterns:
+            for action in self._registry.matching(pattern):
+                service, _, name = action.partition(":")
+                catalog = self._registry.get(service)
+                spec = catalog.action(name) if catalog is not None else None
+                if spec is not None and spec.level in levels:
+                    kept[action] = None
+        return tuple(kept)
+
     def _memberships(
         self, principal: CallPrincipal, record: PrincipalRecord | None
     ) -> list[tuple[str, str]]:
@@ -817,7 +1159,8 @@ class IAMService(IIAMService, PolicySource):
         """Where a policy attached at ``${my workspaces}`` applies: each
         ``(container, membership group)`` of ``memberships`` within the owner of
         the policy and of the group holding it (``holder_group``; None: the
-        principal itself, the platform's), each container once."""
+        principal itself, the platform's), each container once; a built-in role
+        never at a container whose type is marked ``no_membership_roles``."""
         policy = (
             self._load_policy(policy_id) if fresh else self._cached_policy(policy_id)
         )
@@ -827,9 +1170,12 @@ class IAMService(IIAMService, PolicySource):
         if holder_group is not None:
             group = self._find_group(holder_group)
             holder_owner = group.owner_scope if group is not None else UNRESOLVED
+        is_role = policy_id in roles.ROLES
         reached: dict[str, str] = {}
         for membership_group, container in memberships:
             if container in reached:
+                continue
+            if is_role and not self._membership_roles_at(container):
                 continue
             if within_owner(policy.owner_scope, container) and within_owner(
                 holder_owner, container
@@ -961,6 +1307,128 @@ class IAMService(IIAMService, PolicySource):
             return self.store.get_policy(policy_id)
         except IAMNotFoundError:
             return None
+
+    # Records through the caches (#1833): what the read operations answer with,
+    # after the revision check, like a subject. The records are frozen and the
+    # lists copies, so no caller changes what another reads. A write reads the
+    # store itself (``_get_principal``, ``_find_group``, ``_find_policy``): it
+    # decides on the record as it is, never on one another process changed.
+
+    def _cached_principal(self, principal_id: str) -> PrincipalRecord | None:
+        """The principal, None when the store has none."""
+        self._check_revision()
+        return self._principals.get(
+            principal_id, lambda: self._load_principal(principal_id)
+        )
+
+    def _load_principal(self, principal_id: str) -> PrincipalRecord | None:
+        try:
+            return self.store.get_principal(principal_id)
+        except IAMNotFoundError:
+            return None
+
+    def _cached_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        """The principals found among ``principal_ids``, in their order; those not
+        cached in one store read."""
+        self._check_revision()
+        found = self._principals.get_many(principal_ids, self.store.get_principals)
+        return {one: record for one, record in found.items() if record is not None}
+
+    def _cached_attachments(
+        self, principal_id: str | None, policy_id: str | None
+    ) -> list[Attachment]:
+        """``store.list_attachments``; every attachment (neither given) is not kept."""
+        if principal_id is None and policy_id is None:
+            return self.store.list_attachments()
+        self._check_revision()
+        return list(
+            self._attachments.get(
+                (principal_id, policy_id),
+                lambda: tuple(
+                    self.store.list_attachments(
+                        principal_id=principal_id, policy_id=policy_id
+                    )
+                ),
+            )
+        )
+
+    def _cached_attachments_for(self, principal_ids: Sequence[str]) -> list[Attachment]:
+        """``store.attachments_for``: each principal's attachments, kept as its
+        ``list_attachments(principal_id=...)``; those not cached in one store read."""
+        self._check_revision()
+
+        def load(keys: list[tuple[str, None]]) -> dict[tuple[str, None], Any]:
+            held: dict[str, list[Attachment]] = {one: [] for one, _ in keys}
+            for attachment in self.store.attachments_for(list(held)):
+                held.setdefault(attachment.principal_id, []).append(attachment)
+            return {(one, None): tuple(held[one]) for one, _ in keys}
+
+        found = self._attachments.get_many([(one, None) for one in principal_ids], load)
+        return sorted((a for held in found.values() for a in held), key=lambda a: a.id)
+
+    # Who is in which group through the caches (#1850), as the records above: after
+    # the revision check, dropped by ``invalidate``, at most ``cache_ttl_seconds``.
+    # Kept as tuples, so no caller changes what another reads. A write reads the
+    # store itself (``store.list_group_members``, ``store.memberships_of``...).
+
+    def _cached_group_members(self, group_id: str) -> _MemberDates:
+        """The members of ``group_id`` with when each joined, by member id."""
+        self._check_revision()
+        return self._group_members.get(
+            group_id, lambda: _member_dates(self.store.group_member_dates(group_id))
+        )
+
+    def _cached_groups_members(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, _MemberDates]:
+        """``_cached_group_members`` of each group; those not cached in one store read."""
+        self._check_revision()
+
+        def load(keys: list[str]) -> dict[str, _MemberDates]:
+            found = self.store.group_member_dates_of(keys)
+            return {one: _member_dates(found.get(one) or {}) for one in keys}
+
+        return self._group_members.get_many(group_ids, load)
+
+    def _cached_groups_of(self, member_id: str) -> tuple[str, ...]:
+        """The static groups ``member_id`` belongs to, sorted."""
+        self._check_revision()
+        return self._member_groups.get(
+            member_id, lambda: tuple(self.store.groups_of(member_id))
+        )
+
+    def _cached_groups_of_members(
+        self, member_ids: Sequence[str]
+    ) -> dict[str, tuple[str, ...]]:
+        """``_cached_groups_of`` each member; those not cached in one store read."""
+        self._check_revision()
+
+        def load(keys: list[str]) -> dict[str, tuple[str, ...]]:
+            found = self.store.groups_of_members(keys)
+            return {one: tuple(found.get(one) or ()) for one in keys}
+
+        return self._member_groups.get_many(member_ids, load)
+
+    def _cached_membership_groups(self, container: str) -> tuple[str, ...]:
+        """The ids of the membership groups of ``container`` (any status), sorted."""
+        self._check_revision()
+        return self._container_groups.get(
+            container, lambda: tuple(self.store.membership_groups(container))
+        )
+
+    def _cached_groups(self, group_ids: Sequence[str]) -> list[PrincipalRecord]:
+        """The groups among ``group_ids`` that are not deleted, in their order, from
+        the cached records."""
+        records = self._cached_principals(group_ids)
+        return [
+            record
+            for one in group_ids
+            if (record := records.get(one)) is not None
+            and record.kind == "group"
+            and record.status != "deleted"
+        ]
 
     def _active(self, principal_id: str) -> bool:
         try:
@@ -1167,6 +1635,57 @@ class IAMService(IIAMService, PolicySource):
             self._leave_groups_of(principal_id, top)
         self._changed()
         return True
+
+    def move_container(self, name: str, parent: str) -> ContainerMove:
+        """Put the registered container ``name`` in ``parent`` (the platform or a
+        registered container), in one store transaction: every name at or below
+        its path is written at its new one (``IAMStore.move_container``: the
+        containers below it, the policies and groups it owns or that are owned
+        below it, their documents, ``membership_of`` markers, attachments, pending
+        grants, placements, keys' narrowing and manifests). The statements of
+        policies owned elsewhere are left as they are: their owner decides. In
+        process only.
+
+        Needs the type's delete action on ``name`` and its create action on the
+        new name: the container leaves one place and is created in the other.
+        Again into the parent it is in changes nothing. Refused, nothing changed:
+        ``IAMNotFoundError`` for an unknown container (under that path) or
+        parent; ``ValueError`` when ``parent`` is the container or below it, or
+        a parent its type does not sit in (``ResourceType.parents``);
+        ``IAMConflictError`` when the destination is taken or it moved
+        meanwhile."""
+        steps = parse_container(name)
+        last = steps[-1]
+        catalog = self._container_type(last.service, last.type)
+        delete = catalog.container_action(last.type, "deletes")
+        create = catalog.container_action(last.type, "creates")
+        if delete is None or create is None:
+            raise ValueError(
+                f"{last.service}:{last.type} declares no action that deletes one"
+            )
+        self.require(catalog.qualified(delete.name), name)
+        found = self.store.get_container(last.service, last.type, last.value)
+        if found is None or found.name != name:
+            raise IAMNotFoundError(f"No container {name}")
+        before, after = container_move(found, parent)  # ValueError: a cycle
+        self.require(catalog.qualified(create.name), after)
+        if parent == found.parent:
+            return ContainerMove(before, before, dict.fromkeys(MOVE_COUNTS, 0))
+        if self._known_container(parent) != parent:
+            raise IAMNotFoundError(f"No container {parent}")
+        declared = catalog.resource_type(last.type)
+        if declared is not None and declared.parents:
+            at = parse_container(parent)
+            where = f"{at[-1].service}:{at[-1].type}" if at else "-"
+            if where not in declared.parents:
+                raise ValueError(
+                    f"A {last.service}:{last.type} sits in "
+                    f"{', '.join(declared.parents)}, not in {parent}"
+                )
+        counts = self.store.move_container(found, parent)
+        self._changed()
+        logger.info(f"IAM moved the container {before} to {after}: {counts}")
+        return ContainerMove(before, after, counts)
 
     def _detach_at(self, containers: set[str]) -> set[str]:
         """Detach every attachment at one of ``containers`` (below it too); the
@@ -1740,7 +2259,10 @@ class IAMService(IIAMService, PolicySource):
             principal_resource(principal_id),
             not_found=lambda: IAMNotFoundError(f"Principal {principal_id} not found"),
         )
-        return self._get_principal(principal_id)
+        record = self._cached_principal(principal_id)
+        if record is None:
+            raise IAMNotFoundError(f"Principal {principal_id} not found")
+        return record
 
     def list_principals(
         self,
@@ -1822,6 +2344,7 @@ class IAMService(IIAMService, PolicySource):
         scope: str | None = None,
         membership_of: str | None = None,
         level: bool = False,
+        description: str | None = None,
     ) -> PrincipalRecord:
         """A group owned by ``scope``: the platform (``abi:``, the default) or a
         registered container. Its name carries the owner, so whoever may
@@ -1830,6 +2353,7 @@ class IAMService(IIAMService, PolicySource):
         level group, which only the platform's grants mark (``mark_group``)."""
         if not name:
             raise ValueError("A group needs a name")
+        described = _group_description(description)
         owner = validate_owner_scope(scope) if scope is not None else PLATFORM_SCOPE
         group_id = new_id("grp")
         self.require("iam:CreateGroup", group_resource(group_id, owner))
@@ -1846,6 +2370,7 @@ class IAMService(IIAMService, PolicySource):
                 owner_scope=owner,
                 membership_of=membership_of,
                 level_group=level,
+                description=described,
             )
         )
         self._changed()
@@ -1887,31 +2412,27 @@ class IAMService(IIAMService, PolicySource):
     def list_memberships(self, principal_id: str) -> list[Membership]:
         """The memberships of ``principal_id`` (its membership groups, not
         deleted) whose group the caller may read (``iam:GetGroup``)."""
-        found: list[tuple[Membership, str]] = []
-        for membership in self.store.memberships_of(principal_id):
-            group = self._find_group(membership.group_id)
-            if group is not None and group.status != "deleted":
-                found.append((membership, group_resource(group.id, group.owner_scope)))
+        found = [
+            (
+                Membership(group.id, group.membership_of),
+                group_resource(group.id, group.owner_scope),
+            )
+            for group in self._cached_groups(self._cached_groups_of(principal_id))
+            if group.membership_of
+        ]
         allowed = set(self.filter("iam:GetGroup", [n for _, n in found]).allowed)
         return [membership for membership, name in found if name in allowed]
 
     def list_container_members(self, container: str) -> list[str]:
         """The members of ``container``: of its membership groups (not deleted)
         the caller may read (``iam:GetGroup``), sorted, each once."""
-        groups = [
-            group
-            for group in (
-                self._find_group(group_id)
-                for group_id in self.store.membership_groups(container)
-            )
-            if group is not None and group.status != "deleted"
-        ]
+        groups = self._cached_groups(self._cached_membership_groups(container))
         names = {g.id: group_resource(g.id, g.owner_scope) for g in groups}
         allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
+        readable = [g.id for g in groups if names[g.id] in allowed]
         members: set[str] = set()
-        for group in groups:
-            if names[group.id] in allowed:
-                members.update(self.store.list_group_members(group.id))
+        for held in self._cached_groups_members(readable).values():
+            members.update(member for member, _ in held)
         return sorted(members)
 
     def _check_membership_of(self, owner: str, container: str) -> None:
@@ -2078,7 +2599,7 @@ class IAMService(IIAMService, PolicySource):
                 logger.warning(f"IAM audit listener failed: {exc!r}")
 
     def get_group(self, group_id: str) -> PrincipalRecord:
-        return self._require_group("iam:GetGroup", group_id)
+        return self._require_group("iam:GetGroup", group_id, cached=True)
 
     def list_groups(
         self, *, limit: int = 100, after: str | None = None, scope: str | None = None
@@ -2126,18 +2647,30 @@ class IAMService(IIAMService, PolicySource):
             after,
         )
 
-    def update_group(self, group_id: str, *, name: str) -> PrincipalRecord:
-        """Rename a group, decided on its name at its owner scope like the rest
-        of its CRUD. A deleted group is not found; the same name changes
+    def update_group(
+        self, group_id: str, *, name: str | None = None, description: str | None = None
+    ) -> PrincipalRecord:
+        """Rename a group or change its description (what is given; an empty
+        description: none), decided on its name at its owner scope like the rest
+        of its CRUD. A deleted group is not found; the same values change
         nothing."""
-        if not name or not name.strip():
+        if name is None and description is None:
+            raise ValueError("Nothing to change: give a name or a description")
+        if name is not None and not name.strip():
             raise ValueError("A group needs a name")
         group = self._require_group("iam:UpdateGroup", group_id)
         if group.status == "deleted":
             raise IAMNotFoundError(f"Group {group_id} not found")
-        if group.name == name:
+        changed = replace(
+            group,
+            name=group.name if name is None else name,
+            description=group.description
+            if description is None
+            else _group_description(description),
+        )
+        if changed == group:
             return group
-        record = self.store.update_principal(replace(group, name=name))
+        record = self.store.update_principal(changed)
         self._changed()
         return record
 
@@ -2254,24 +2787,110 @@ class IAMService(IIAMService, PolicySource):
         return removed
 
     def list_group_members(self, group_id: str) -> list[str]:
-        self._require_group("iam:GetGroup", group_id)
-        return self.store.list_group_members(group_id)
+        self._require_group("iam:GetGroup", group_id, cached=True)
+        return [member for member, _ in self._cached_group_members(group_id)]
+
+    def list_group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
+        self._require_group("iam:GetGroup", group_id, cached=True)
+        return dict(self._cached_group_members(group_id))
 
     def list_principal_groups(self, principal_id: str) -> list[PrincipalRecord]:
         """The groups of ``principal_id`` the caller may read: each decided as
         ``list_group_members`` decides it, so a membership is shown to whoever
         may see the group's members, and to no one else."""
-        found = [
-            group
-            for group in (
-                self._find_group(group_id)
-                for group_id in self.store.groups_of(principal_id)
-            )
-            if group is not None and group.status != "deleted"
-        ]
+        found = self._cached_groups(self._cached_groups_of(principal_id))
         names = {g.id: group_resource(g.id, g.owner_scope) for g in found}
         allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
         return [g for g in found if names[g.id] in allowed]
+
+    # -- batch reads (#1789): one store read and one filter per batch -------------
+
+    def _readable(
+        self, action: str, ids: Sequence[str], names: Mapping[str, str]
+    ) -> set[str]:
+        """The ids whose resource (``names``) the caller may ``action``, decided
+        in one filter. One the caller sees but may not read raises
+        ``PermissionDeniedError``, in the order of ``ids``, as ``require`` does;
+        one hidden from them is left out, as not found."""
+        allowed = set(self.filter(action, names.values()).allowed)
+        readable = set()
+        for one in ids:
+            if names[one] in allowed:
+                readable.add(one)
+            elif self.authorize(action, names[one]).visible:
+                raise PermissionDeniedError(action, names[one])
+        return readable
+
+    def get_groups(self, group_ids: Sequence[str]) -> dict[str, PrincipalRecord]:
+        ids = list(dict.fromkeys(group_ids))
+        if not ids:
+            return {}
+        groups = {
+            r.id: r for r in self._cached_principals(ids).values() if r.kind == "group"
+        }
+        names = {
+            one: group_resource(
+                one, groups[one].owner_scope if one in groups else PLATFORM_SCOPE
+            )
+            for one in ids
+        }
+        readable = self._readable("iam:GetGroup", ids, names)
+        return {one: groups[one] for one in ids if one in readable and one in groups}
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        ids = list(dict.fromkeys(principal_ids))
+        if not ids:
+            return {}
+        readable = self._readable(
+            "iam:GetPrincipal", ids, {one: principal_resource(one) for one in ids}
+        )
+        found = self._cached_principals([one for one in ids if one in readable])
+        return {one: found[one] for one in ids if one in found}
+
+    def list_groups_member_dates(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        groups = self.get_groups(group_ids)
+        dates = self._cached_groups_members(list(groups))
+        return {one: dict(dates.get(one, ())) for one in groups}
+
+    def list_memberships_of(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, list[Membership]]:
+        ids = list(dict.fromkeys(principal_ids))
+        if not ids:
+            return {}
+        groups_of = self._cached_groups_of_members(ids)
+        records = self._cached_principals(
+            list(dict.fromkeys(g for one in ids for g in groups_of.get(one, [])))
+        )
+        # Each principal's membership groups, not deleted (``list_memberships``).
+        held: dict[str, list[Membership]] = {}
+        names: dict[str, str] = {}
+        for one in ids:
+            for group_id in groups_of.get(one, []):
+                group = records.get(group_id)
+                if (
+                    group is None
+                    or group.kind != "group"
+                    or not group.membership_of
+                    or group.status == "deleted"
+                ):
+                    continue
+                held.setdefault(one, []).append(
+                    Membership(group.id, group.membership_of)
+                )
+                names[group.id] = group_resource(group.id, group.owner_scope)
+        allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
+        return {
+            one: sorted(
+                (m for m in held.get(one, []) if names[m.group_id] in allowed),
+                key=lambda m: m.group_id,
+            )
+            for one in ids
+        }
 
     def map_idp_group(
         self, provider: str, claim_value: str, group_id: str
@@ -2298,7 +2917,7 @@ class IAMService(IIAMService, PolicySource):
         return removed
 
     def list_idp_group_mappings(self, group_id: str) -> list[GroupMapping]:
-        self._require_group("iam:GetGroup", group_id)
+        self._require_group("iam:GetGroup", group_id, cached=True)
         return self.store.list_idp_group_mappings(group_id)
 
     def resolve_idp_groups(
@@ -2307,18 +2926,27 @@ class IAMService(IIAMService, PolicySource):
         """The group ids an IdP token's groups claim maps to, for token exchange."""
         return self.store.resolve_idp_groups(provider, claim_values)
 
-    def _find_group(self, group_id: str) -> PrincipalRecord | None:
-        try:
-            record = self._get_principal(group_id)
-        except IAMNotFoundError:
-            return None
-        return record if record.kind == "group" else None
+    def _find_group(
+        self, group_id: str, *, cached: bool = False
+    ) -> PrincipalRecord | None:
+        """The group; through the cache (a read operation's) when ``cached``."""
+        record: PrincipalRecord | None
+        if cached:
+            record = self._cached_principal(group_id)
+        else:
+            try:
+                record = self._get_principal(group_id)
+            except IAMNotFoundError:
+                return None
+        return record if record is not None and record.kind == "group" else None
 
-    def _require_group(self, action: str, group_id: str) -> PrincipalRecord:
+    def _require_group(
+        self, action: str, group_id: str, *, cached: bool = False
+    ) -> PrincipalRecord:
         """``action`` on the group as named at its owner scope. A group that does
         not exist is named at the platform, so the answer is the same as for
-        one the caller may not see."""
-        group = self._find_group(group_id)
+        one the caller may not see. ``cached``: a read, from the cached record."""
+        group = self._find_group(group_id, cached=cached)
         self.require(
             action,
             group_resource(group_id, group.owner_scope if group else PLATFORM_SCOPE),
@@ -2435,6 +3063,9 @@ class IAMService(IIAMService, PolicySource):
             policy_id=policy_id,
             parents=[p.document for p in chain],
         )
+        if owner != PLATFORM_SCOPE:
+            # Given statements: what the policy, as a bound, gives outside it.
+            self._require_given_held(parsed.given, policy_id=policy_id)
         policy = self.store.create_policy(
             Policy(
                 id=policy_id,
@@ -2449,7 +3080,7 @@ class IAMService(IIAMService, PolicySource):
         return policy
 
     def get_policy(self, policy_id: str) -> Policy:
-        return self._require_policy("iam:GetPolicy", policy_id)
+        return self._require_policy("iam:GetPolicy", policy_id, cached=True)
 
     def list_policies(
         self, *, limit: int = 100, after: str | None = None, scope: str | None = None
@@ -2476,7 +3107,7 @@ class IAMService(IIAMService, PolicySource):
             inherited = {
                 p.id: attachment_resource(p.id, "*", scope)
                 for p in found
-                if p.owner_scope != scope and p.document.confined_to_scope
+                if p.owner_scope != scope and p.document.confined_or_given
             }
             # A Deny beyond ${scope}, its own or its chain's: offered only to
             # whoever may attach it unscoped too (``_require_attach``).
@@ -2538,12 +3169,22 @@ class IAMService(IIAMService, PolicySource):
             owners = [owner, *_owners_above(owner)]
         if principal_id is not None and not self._receives_at(principal_id, scope):
             return Page([], None)
+        bound_target = principal_id is None or (
+            scope is not None and self._membership_group_of(principal_id, scope)
+        )
 
         def keep(found: list[Policy]) -> set[str]:
             if scope is None:
                 fit = [p for p in found if not self._names_scope(p)]
             else:
-                fit = [p for p in found if p.document.confined_to_scope]
+                # A bound may hold given statements too: offered for the
+                # container's membership groups (and to anyone, unnamed).
+                fit = [
+                    p
+                    for p in found
+                    if p.document.confined_to_scope
+                    or (p.document.confined_or_given and bound_target)
+                ]
             names = {p.id: attachment_resource(p.id, who, scope) for p in fit}
             allowed = set(self.filter("iam:AttachPolicy", names.values()).allowed)
             kept = {i for i, n in names.items() if n in allowed}
@@ -2645,13 +3286,21 @@ class IAMService(IIAMService, PolicySource):
         check_owned_document(updated.document, current.owner_scope)
         self._require_keeps_own_denies(current, updated)
         attachments = self.store.list_attachments(policy_id=policy_id)
-        if not updated.document.confined_to_scope and any(
-            a.scope is not None for a in attachments
+        scoped = [a for a in attachments if a.scope is not None]
+        # Where it is a bound: there its given statements grant.
+        bounds = (
+            [a for a in scoped if self._is_bound_at(a)]
+            if updated.document.given
+            else []
+        )
+        if not updated.document.confined_to_scope and (
+            not updated.document.confined_or_given or len(bounds) < len(scoped)
         ):
             # Evaluation would ignore the rest at those scopes: say so instead.
             raise ValueError(
                 f"{policy_id} is attached at a scope: every Allow resource must "
-                "be ${scope} or start with ${scope}/"
+                "be ${scope} or start with ${scope}/ (only a bound may also "
+                "hold statements naming absolute names alone)"
             )
         reparented = parent_id != current.parent_id
         changed = reparented or updated.document != current.document
@@ -2674,6 +3323,12 @@ class IAMService(IIAMService, PolicySource):
                 current.owner_scope,
                 chain,
                 previous=current.document,
+            )
+        if changed and (current.owner_scope != PLATFORM_SCOPE or bounds):
+            # Given statements: only what the edit adds needs holding.
+            self._require_given_held(
+                self._given_added(current.document, updated.document),
+                policy_id=policy_id,
             )
         if changed:
             self._check_unscoped_chain(updated, chain, below)
@@ -2732,7 +3387,13 @@ class IAMService(IIAMService, PolicySource):
             new_owner = self._owner_checked(owner)
             self.require("iam:CreatePolicy", policy_resource(policy_id, new_owner))
             self._check_owner_known(new_owner)
-            check_owned_document(policy.document, new_owner)
+            # A platform policy's absolute Allows were never given statements:
+            # moved into a container, they are refused as before.
+            check_owned_document(
+                policy.document,
+                new_owner,
+                given=policy.owner_scope != PLATFORM_SCOPE,
+            )
             after[policy_id] = new_owner
 
         def owner_of(policy: Policy) -> str:
@@ -3003,17 +3664,22 @@ class IAMService(IIAMService, PolicySource):
                 ),
             )
 
-    def _find_policy(self, policy_id: str) -> Policy | None:
+    def _find_policy(self, policy_id: str, *, cached: bool = False) -> Policy | None:
+        """The policy; through the cache (a read operation's) when ``cached``."""
+        if cached:
+            return self._cached_policy(policy_id)
         try:
             return self.store.get_policy(policy_id)
         except IAMNotFoundError:
             return None
 
-    def _require_policy(self, action: str, policy_id: str) -> Policy:
+    def _require_policy(
+        self, action: str, policy_id: str, *, cached: bool = False
+    ) -> Policy:
         """``action`` on the policy as named at its owner scope. A policy that
         does not exist is named at the platform, so the answer is the same as
-        for one the caller may not see."""
-        policy = self._find_policy(policy_id)
+        for one the caller may not see. ``cached``: a read, from the cached record."""
+        policy = self._find_policy(policy_id, cached=cached)
         self.require(
             action,
             policy_resource(
@@ -3140,10 +3806,12 @@ class IAMService(IIAMService, PolicySource):
         if scope is None:
             return
         policy = self._find_policy(policy_id)
-        if (
-            policy is None
-            or not policy.document.confined_to_scope
-            or not self._denies_beyond_scope(policy)
+        if policy is None or not self._denies_beyond_scope(policy):
+            return
+        if not (
+            policy.document.confined_or_given
+            if self._membership_group_of(principal_id, scope)
+            else policy.document.confined_to_scope
         ):
             return
         self._require_unscoped_attach(policy_id, principal_id)
@@ -3320,7 +3988,8 @@ class IAMService(IIAMService, PolicySource):
         principal = self._get_principal(principal_id)
         if principal.status == "deleted":
             raise IAMConflictError(f"Principal {principal_id} is deleted")
-        self._check_attachable(policy, scope)
+        bound = _bound_target(principal, scope)
+        self._check_attachable(policy, scope, bound=bound)
         self._check_receives(principal, scope)
         existing = self._find_attachment(policy_id, principal_id, scope)
         if existing is not None:
@@ -3332,6 +4001,9 @@ class IAMService(IIAMService, PolicySource):
                 policy_id=policy_id,
                 parents=self._parents(policy),
             )
+            if bound:
+                # A bound's given statements grant to the container's members.
+                self._require_given_held(policy.document.given, policy_id=policy_id)
         attachment = self.store.attach(
             Attachment(new_id("att"), policy_id, principal_id, scope)
         )
@@ -3370,7 +4042,11 @@ class IAMService(IIAMService, PolicySource):
             )
         return [*sorted(found)]
 
-    def _check_attachable(self, policy: Policy, scope: str | None) -> None:
+    def _check_attachable(
+        self, policy: Policy, scope: str | None, *, bound: bool = False
+    ) -> None:
+        """``bound``: the attachment is a bound (a membership group of ``scope``
+        holding the policy there), which may hold given statements too."""
         if not within_owner(policy.owner_scope, scope):
             self._outside_owner(
                 "iam:GetPolicy",
@@ -3382,8 +4058,13 @@ class IAMService(IIAMService, PolicySource):
             raise ValueError(
                 f"{policy.id} uses ${{scope}}, or its chain does: attach it at a scope"
             )
-        if scope is not None and not policy.document.confined_to_scope:
-            # A scope only fills ${scope}: anything else would reach past it.
+        if scope is not None and not (
+            policy.document.confined_or_given
+            if bound
+            else policy.document.confined_to_scope
+        ):
+            # A scope only fills ${scope}: anything else would reach past it,
+            # but a bound's given statements, held-checked unscoped.
             raise ValueError(
                 f"{policy.id} names resources outside ${{scope}}, and "
                 "only a policy confined to its scope is attached at one"
@@ -3436,9 +4117,7 @@ class IAMService(IIAMService, PolicySource):
     def list_attachments(
         self, *, principal_id: str | None = None, policy_id: str | None = None
     ) -> list[Attachment]:
-        found = self.store.list_attachments(
-            principal_id=principal_id, policy_id=policy_id
-        )
+        found = self._cached_attachments(principal_id, policy_id)
         allowed = set(
             self.filter(
                 "iam:ListAttachments",
@@ -3499,6 +4178,16 @@ class IAMService(IIAMService, PolicySource):
                 self.store.attach(Attachment(new_id("att"), companion, principal_id))
             elif companion != wanted and present:
                 self.store.detach(companion, principal_id, None)
+
+    def _membership_roles_at(self, container: str) -> bool:
+        """Whether a built-in role attached at ``${my workspaces}`` applies at
+        ``container``: not at one whose type is marked ``no_membership_roles``
+        (Nexus's organization)."""
+        if container in (PLATFORM_SCOPE, UNRESOLVED) or is_below(container):
+            return True
+        last = parse_container(as_container(container))[-1]
+        found = self._registry.resource_type(last.service, last.type)
+        return found is None or not found.no_membership_roles
 
     def _brings_companions(self, scope: str) -> bool:
         """Whether a role at ``scope`` brings the platform companions: below a
@@ -3712,6 +4401,8 @@ class IAMService(IIAMService, PolicySource):
                 names_nothing(r) for r in statement.resources
             ):
                 continue
+            if owner != PLATFORM_SCOPE and is_given(statement):
+                continue  # a bound's grant outside it: no chain bounds it
             where = f"statements[{index}]" + (
                 f" ({statement.sid})" if statement.sid else ""
             )
@@ -3817,6 +4508,66 @@ class IAMService(IIAMService, PolicySource):
                         reason=found.reason,
                     )
 
+    def _require_given_held(
+        self, given: Sequence[tuple[int, Statement]], *, policy_id: str
+    ) -> None:
+        """``GrantNotHeldError`` unless the caller holds, unscoped and with no
+        chain, every given statement of ``given`` (index in its document,
+        statement): a bound gives them to the container's members wherever
+        they name, bounded by nothing. What the caller was only given counts
+        for nothing (``_held_side``). A write a first-party account makes for
+        no user is its own, as for ``_require_held``."""
+        if not given:
+            return
+        ctx = current_call_context()
+        if ctx.on_behalf_of is None and self._first_party(ctx.principal):
+            return
+        with grants.budget():
+            found = self._holdings(ctx).first_uncovered(
+                [statement for _index, statement in given], None
+            )
+        if found is not None:
+            raise GrantNotHeldError(
+                found.action,
+                found.resource,
+                policy_id=policy_id,
+                statement=given[found.statement][0],
+                sid=found.sid,
+                scope=None,
+                reason=found.reason,
+            )
+
+    def _given_added(
+        self, before: PolicyDocument, after: PolicyDocument
+    ) -> list[tuple[int, Statement]]:
+        """The given statements of ``after`` that give something ``before``'s did
+        not: each resource, with the statement's actions, that ``before``'s given
+        statements do not cover (unproven is added). Narrowing adds nothing."""
+        previous = [statement for _index, statement in before.given]
+        holdings = grants.Holdings(
+            [
+                grants.Side(
+                    tuple(
+                        grants.held_statement(s, None, principal_id="-", user_id=None)
+                        for s in previous
+                    ),
+                    "",
+                )
+            ],
+            self._registry,
+        )
+        added: list[tuple[int, Statement]] = []
+        with grants.budget():
+            for index, statement in after.given:
+                for resource in statement.resources:
+                    single = replace(statement, resources=(resource,))
+                    if (
+                        not previous
+                        or holdings.first_uncovered([single], None) is not None
+                    ):
+                        added.append((index, single))
+        return added
+
     def _holdings(self, ctx: CallContext, scope: str | None = None) -> grants.Holdings:
         """What decides for the caller, side by side: the user a call acts for
         (never the first-party account acting, whose statements would stand in
@@ -3874,6 +4625,8 @@ class IAMService(IIAMService, PolicySource):
                     policy_id=effective.policy_id,
                 )
                 for effective in subject.statements
+                # What was given to a container's members is not theirs to give.
+                if not effective.given
                 for statement in _unbounded(effective)
             ),
             lacks,
@@ -4464,50 +5217,50 @@ class IAMService(IIAMService, PolicySource):
 
     def token_revoked(self, claims: TokenClaims) -> bool:
         """Whether ``revoke_tokens`` cut this token off: it was issued at or
-        before the floor of its subject or of its actor."""
+        before the floor of its subject or of its actor. The issue instant is
+        ``abi_iat_us``; a token without it (signed by an older engine) is
+        judged by its whole-second ``iat``."""
+        issued_at_us = (
+            claims.issued_at_us
+            if claims.issued_at_us is not None
+            else claims.issued_at * 1_000_000
+        )
         return any(
-            self._revoked_since(principal_id, claims.issued_at)
+            self._revoked_since(principal_id, issued_at_us)
             for principal_id in (claims.subject, claims.actor)
             if principal_id
         )
 
-    def issue_after_floor(self, *principal_ids: str | None) -> int | None:
-        """The earliest ``iat`` a token for these principals may carry: one
-        second past their latest revocation, so a token made right after
-        ``revoke_tokens`` is not cut off with the ones it revoked. None when no
-        revocation applies."""
-        floors = self._token_floors()
-        latest = max(
-            (floors[p].timestamp() for p in principal_ids if p and p in floors),
-            default=None,
-        )
-        return None if latest is None else int(latest) + 1
-
-    def revoked_since(self, principal_id: str, issued_at: int) -> bool:
+    def revoked_since(self, principal_id: str, issued_at: float) -> bool:
         """Whether ``revoke_tokens`` cut off what was issued to or for
-        ``principal_id`` (the id a call names it by) at ``issued_at``: for the
-        sessions a service signs itself."""
-        return self._revoked_since(principal_id, issued_at)
+        ``principal_id`` (the id a call names it by) at ``issued_at`` (seconds
+        since the epoch, to the microsecond): for the sessions a service signs
+        itself, and the delegations a token source keeps."""
+        return self._revoked_since(principal_id, seconds_us(issued_at))
 
-    def _revoked_since(self, principal_id: str, issued_at: int) -> bool:
+    def _revoked_since(self, principal_id: str, issued_at_us: int) -> bool:
+        """Whether an instant (whole microseconds) is at or before the floor of
+        ``principal_id``: a tie is refused."""
         floor = self._token_floors().get(principal_id)
-        return floor is not None and issued_at <= floor.timestamp()
+        return floor is not None and issued_at_us <= epoch_us(floor)
 
     def _token_floors(self) -> dict[str, datetime]:
         return self._floors.get("floors", self._load_floors)
 
     def _load_floors(self) -> dict[str, datetime]:
         """Floors by the id calls name a principal by: its own, and for a user
-        of the old Nexus login not yet linked, the Nexus id its tokens carry."""
+        of the old Nexus login not yet linked, the Nexus id its tokens carry.
+        One store read; where two names meet, the later floor holds."""
         floors: dict[str, datetime] = {}
-        for principal_id, floor in self.store.token_floors().items():
-            floors[principal_id] = floor
-            try:
-                record = self.store.get_principal(principal_id)
-            except IAMNotFoundError:
-                continue
+
+        def hold(name: str, floor: datetime) -> None:
+            held = floors.get(name)
+            floors[name] = floor if held is None else max(held, floor)
+
+        for record in self.store.list_token_floors():
+            hold(record.principal_id, record.not_before)
             if record.issuer == LEGACY_NEXUS_ISSUER and record.subject:
-                floors[record.subject] = max(floor, floors.get(record.subject, floor))
+                hold(record.subject, record.not_before)
         return floors
 
     def issue_service_token(
@@ -4526,7 +5279,6 @@ class IAMService(IIAMService, PolicySource):
             kind="service_account",
             audience=audience,
             name=record.name,
-            min_issued_at=self.issue_after_floor(record.id),
         )
 
     def exchange_key(self, value: str, audience: str = NATS_AUDIENCE) -> IssuedToken:
@@ -4546,7 +5298,6 @@ class IAMService(IIAMService, PolicySource):
             kind="service_account",
             audience=audience,
             name=principal.name,
-            min_issued_at=self.issue_after_floor(principal.id),
         )
 
     def issue_host_token(
@@ -4635,7 +5386,13 @@ class IAMService(IIAMService, PolicySource):
         keys, which would otherwise mint new ones. Personal API keys are kept
         unless ``include_keys``: changing a password is no reason to break a
         script. Needs ``iam:RevokeTokens``, which every user holds on
-        themselves."""
+        themselves.
+
+        The floor is the issuer's clock as this runs, to the microsecond: every
+        token whose issue instant is at or before it is refused, and one made
+        after it is past it by the clock itself. Nothing waits, and concurrent
+        revocations of one principal need no lock: the store keeps the later
+        floor, which covers what was issued before either."""
         self.require(
             "iam:RevokeTokens",
             principal_resource(principal_id),
@@ -4781,6 +5538,123 @@ class IAMService(IIAMService, PolicySource):
             if name is not None and modules.parse_account(name) is not None:
                 found.append((name, key))
         return sorted(found, key=lambda pair: pair[1].expires_at or now)
+
+    def provision_first_party_module(
+        self,
+        project: str,
+        module_id: str,
+        *,
+        key: str | None = None,
+        manifest: Mapping[str, Any] | str | None = None,
+    ) -> PrincipalRecord:
+        """Ready a module that ships with the engine (the built-in IdP), at boot.
+
+        In process only, unchecked like ``bootstrap`` (the root of trust); no
+        NATS endpoint reaches it.
+
+        * The account ``module/<project>/<module_id>`` is created when missing,
+          with the module bootstrap every module account holds.
+        * ``key``: a service key the deployment generated (``abi deploy``
+          writes it to ``.env``). Its hash is stored for the account when IAM
+          does not know it yet; a key seeded earlier is revoked then, so a new
+          value in ``.env`` replaces the old one. A key of another principal,
+          a revoked one or one whose secret does not match is refused.
+        * ``manifest``: the manifest this engine's own copy of the module
+          submits, computed from the installed package, never received from
+          the module. That exact version is approved; anything else the
+          module submits waits for review as usual. A version an operator
+          rejected stays rejected.
+        """
+        modules.check_module(project, module_id)
+        name = modules.account_name(project, module_id)
+        account = self.store.find_service_account(name)
+        if account is None:
+            account = self.store.create_principal(
+                PrincipalRecord(id=new_id("sa"), kind="service_account", name=name)
+            )
+            self.store.attach(
+                Attachment(new_id("att"), roles.MODULE_BOOTSTRAP, account.id)
+            )
+            logger.info(f"Service account {name} created for a first-party module")
+        refused = self._module_id_refused(account)
+        if refused is not None:
+            raise IAMConflictError(refused)
+        if not account.active:
+            raise IAMConflictError(f"{name} is {account.status}")
+        if key:
+            self._seed_service_key(account, key)
+        if manifest is not None:
+            self._approve_first_party_manifest(account, project, module_id, manifest)
+        self._changed()
+        return account
+
+    def _seed_service_key(self, account: PrincipalRecord, value: str) -> None:
+        presented = keys.parse(value)
+        if presented.kind != "service":
+            raise ValueError(f"The key of {account.name} is not a service key")
+        try:
+            known: KeyRecord | None = self.store.get_key(presented.key_id)
+        except IAMNotFoundError:
+            known = None
+        if known is not None:
+            if known.principal_id != account.id or not presented.matches(
+                known.secret_hash
+            ):
+                raise IAMConflictError(
+                    f"The key given for {account.name} is another principal's, "
+                    "or its secret does not match: generate a new one"
+                )
+            if not known.usable(datetime.now(UTC)):
+                raise IAMConflictError(
+                    f"The key given for {account.name} is revoked or expired: "
+                    "generate a new one"
+                )
+            return
+        now = datetime.now(UTC)
+        for earlier in self.store.list_keys(account.id):
+            if earlier.description == SEEDED_KEY_DESCRIPTION and earlier.usable(now):
+                self.store.revoke_key(earlier.key_id, now)
+        spec = _key_spec(account.kind, None, None, None, None, None)
+        self._store_key(
+            account,
+            keys.NewKey(presented.key_id, keys.hash_secret(presented.secret), value),
+            spec,
+            SEEDED_KEY_DESCRIPTION,
+            None,
+        )
+        logger.info(f"Service key {presented.key_id} of {account.name} registered")
+
+    def _approve_first_party_manifest(
+        self,
+        account: PrincipalRecord,
+        project: str,
+        module_id: str,
+        manifest: Mapping[str, Any] | str,
+    ) -> None:
+        parsed, raw, sha256 = self._normalized_manifest(project, module_id, manifest)
+        try:
+            record: ManifestRecord | None = self.store.get_manifest(account.id, sha256)
+        except IAMNotFoundError:
+            record = None
+        if record is not None and record.status == "approved":
+            return
+        if record is not None and record.status == "rejected":
+            logger.warning(
+                f"Manifest {sha256[:12]} of {account.name} was rejected: "
+                "the engine leaves it so"
+            )
+            return
+        if record is None:
+            record = self.store.put_manifest(
+                ManifestRecord(
+                    principal_id=account.id,
+                    sha256=sha256,
+                    module_id=module_id,
+                    project=project,
+                    document=raw,
+                )
+            )
+        self._approve(record, parsed, decided_by=FIRST_PARTY_DECIDER)
 
     # =========================================================================
     # Keys
@@ -4966,12 +5840,7 @@ class IAMService(IIAMService, PolicySource):
             manifest_resource(account.id),
             not_found=lambda: IAMNotFoundError(f"Manifest of {account.id} not found"),
         )
-        policy, declared = modules.split_manifest(document)
-        parsed = parse_policy_document(policy)
-        _refuse_reserved_topics(modules.bind(parsed, project, module_id))
-        catalog = self._manifest_catalog(declared, module_id, project)
-        raw = modules.manifest_document(parsed, catalog)
-        sha256 = modules.manifest_sha256(raw)
+        parsed, raw, sha256 = self._normalized_manifest(project, module_id, document)
         try:
             existing: ManifestRecord | None = self.store.get_manifest(
                 account.id, sha256
@@ -5013,6 +5882,21 @@ class IAMService(IIAMService, PolicySource):
             return ManifestSubmission(record, in_force=in_force)
         approved = self._approve(record, parsed, decided_by="auto_approve")
         return ManifestSubmission(approved, approved_now=True, in_force=True)
+
+    def _normalized_manifest(
+        self,
+        project: str,
+        module_id: str,
+        document: Mapping[str, Any] | str | PolicyDocument,
+    ) -> tuple[PolicyDocument, dict[str, Any], str]:
+        """A manifest as IAM records it: its policy, the stored document and its
+        sha256. The same for a module's submission and a first-party one."""
+        policy, declared = modules.split_manifest(document)
+        parsed = parse_policy_document(policy)
+        _refuse_reserved_topics(modules.bind(parsed, project, module_id))
+        catalog = self._manifest_catalog(declared, module_id, project)
+        raw = modules.manifest_document(parsed, catalog)
+        return parsed, raw, modules.manifest_sha256(raw)
 
     def _manifest_catalog(
         self, declared: Mapping[str, Any] | None, module_id: str, project: str
@@ -5615,11 +6499,17 @@ class IAMService(IIAMService, PolicySource):
             self._listeners.remove(listener)
 
     def invalidate(self) -> None:
-        """Drop every cached policy, subject and placement."""
+        """Drop every cached policy, subject, placement, principal, attachment and
+        group membership."""
         self._subjects.clear()
         self._policies.clear()
         self._placements.clear()
         self._floors.clear()
+        self._principals.clear()
+        self._attachments.clear()
+        self._group_members.clear()
+        self._member_groups.clear()
+        self._container_groups.clear()
 
     def authorization_revision(self) -> int:
         """A fresh store revision, after dropping any stale authorization state.
@@ -5763,6 +6653,16 @@ def _bind_bounds(
             ),
         )
         for bound in bounds
+    )
+
+
+def _bound_target(principal: PrincipalRecord, scope: str | None) -> bool:
+    """Whether attaching to ``principal`` at ``scope`` makes a bound: a
+    membership group of that container (AGENTS.md, "Bounds")."""
+    return (
+        scope is not None
+        and principal.kind == "group"
+        and principal.membership_of == scope
     )
 
 

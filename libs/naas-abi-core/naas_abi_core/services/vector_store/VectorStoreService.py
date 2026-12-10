@@ -32,6 +32,9 @@ from .IVectorStorePort import (
     VectorDocument,
     VectorPage,
     check_collection_name,
+    check_embedding_model,
+    merge_legacy_payload,
+    warn_payload_deprecated,
 )
 
 # Bound one call: a page travels as one NATS reply in NATS mode.
@@ -127,9 +130,19 @@ class VectorStoreService(ServiceBase):
         dimension: int,
         distance_metric: str = "cosine",
         recreate: bool = False,
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
+        """Create the collection unless it exists (``recreate``: drop it first).
+
+        ``embedding_model`` is recorded when the collection is created; an existing
+        collection keeps its own (``get_collection_info``, and
+        ``set_collection_embedding_model`` to declare one or to change it while it is
+        empty)."""
         check_collection_name(collection_name)
+        check_embedding_model(embedding_model)
+        if embedding_model is not None:
+            kwargs["embedding_model"] = embedding_model
         self._ensure_initialized()
         commit = self.__create(collection_name)
         existing_collections = self.adapter.list_collections()
@@ -166,15 +179,28 @@ class VectorStoreService(ServiceBase):
         self.__publish_event(CollectionEnsured(collection_name=collection_name))
 
     def create_collection(
-        self, collection_name: str, dimension: int, distance_metric: str = "cosine"
+        self,
+        collection_name: str,
+        dimension: int,
+        distance_metric: str = "cosine",
+        embedding_model: str | None = None,
     ) -> None:
         """Create a collection without checking for it first (the port's
-        ``create_collection``); ``ensure_collection`` is the idempotent one."""
+        ``create_collection``); ``ensure_collection`` is the idempotent one.
+
+        ``embedding_model``: the model its vectors will come from, recorded with it.
+        The store never embeds: writers and searchers embed with it themselves."""
         check_collection_name(collection_name)
+        check_embedding_model(embedding_model)
         self._ensure_initialized()
         commit = self.__create(collection_name)
+        extra = (
+            {"embedding_model": embedding_model} if embedding_model is not None else {}
+        )
         try:
-            self.adapter.create_collection(collection_name, dimension, distance_metric)
+            self.adapter.create_collection(
+                collection_name, dimension, distance_metric, **extra
+            )
         except Exception as exc:
             self.__publish_event(
                 VectorStoreError(
@@ -187,6 +213,34 @@ class VectorStoreService(ServiceBase):
         commit()
         self.__publish_event(CollectionEnsured(collection_name=collection_name))
 
+    def set_collection_embedding_model(
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
+    ) -> None:
+        """Record the model the collection's vectors come from (None clears it): a
+        collection update, checked as ``CreateCollection`` on it.
+
+        The model already recorded is a no-op. A first model on a collection that
+        records none is written even when it holds vectors: it says what they already
+        are. Replacing or clearing a recorded model only while the collection holds no
+        vector, else ``EmbeddingModelLockedError`` (re-embed into a new collection),
+        unless ``correct``: the recorded model was wrong, and the record is corrected
+        (the vectors are left as they are).
+        The store never embeds: it records the name."""
+        check_collection_name(collection_name)
+        check_embedding_model(embedding_model)
+        self._ensure_initialized()
+        self.__collection("CreateCollection", collection_name)
+        self.adapter.set_collection_embedding_model(
+            collection_name, embedding_model, correct
+        )
+        logger.info(
+            f"Embedding model of collection {collection_name}: {embedding_model!r}"
+            + (" (corrected)" if correct else "")
+        )
+
     def add_documents(
         self,
         collection_name: str,
@@ -195,6 +249,10 @@ class VectorStoreService(ServiceBase):
         metadata: list[dict[str, Any]] | None = None,
         payloads: list[dict[str, Any]] | None = None,
     ) -> None:
+        """Store ``vectors`` under ``ids``, each with its ``metadata``.
+
+        ``payloads`` is deprecated: it warns, and each one is merged into its metadata
+        (metadata keys win)."""
         check_collection_name(collection_name)
         self._ensure_initialized()
 
@@ -207,16 +265,20 @@ class VectorStoreService(ServiceBase):
         if metadata and len(metadata) != len(ids):
             raise ValueError("Number of metadata entries must match number of IDs")
 
-        if payloads and len(payloads) != len(ids):
-            raise ValueError("Number of payloads must match number of IDs")
+        if payloads is not None:
+            warn_payload_deprecated("add_documents(payloads=...)")
+            if payloads and len(payloads) != len(ids):
+                raise ValueError("Number of payloads must match number of IDs")
 
         documents = []
         for i, (doc_id, vector) in enumerate(zip(ids, vectors)):
             doc = VectorDocument(
                 id=doc_id,
                 vector=vector,
-                metadata=metadata[i] if metadata else {},
-                payload=payloads[i] if payloads else None,
+                metadata=merge_legacy_payload(
+                    metadata[i] if metadata else {},
+                    payloads[i] if payloads else None,
+                ),
             )
             documents.append(doc)
         self.store_documents(collection_name, documents)
@@ -306,6 +368,41 @@ class VectorStoreService(ServiceBase):
             include_metadata=include_metadata,
         )
 
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        """Keyword search (the port's ``search_text``): the documents whose text fields
+        hold every word of ``query``, narrowed by exact ``filter`` values; unranked.
+
+        Checked as ``search``, once, on the collection. ``NotImplementedError`` when
+        the backend cannot (``supports_text_search``).
+        """
+        check_collection_name(collection_name)
+        if k <= 0:
+            raise ValueError("k must be a positive integer")
+        if not query.strip():
+            raise ValueError("The keyword query is empty")
+        self._ensure_initialized()
+        self.__collection("Search", collection_name)
+        return self.adapter.search_text(
+            collection_name,
+            query,
+            fields=fields,
+            k=k,
+            filter=filter,
+            include_vectors=include_vectors,
+        )
+
+    def supports_text_search(self) -> bool:
+        """Whether the backend searches by keyword (``search_text``)."""
+        return self.adapter.supports_text_search()
+
     def get_document(
         self, collection_name: str, document_id: str, include_vector: bool = True
     ) -> VectorDocument | None:
@@ -326,12 +423,14 @@ class VectorStoreService(ServiceBase):
         metadata: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> None:
+        """``payload`` is deprecated: it warns and is merged into ``metadata``."""
         check_collection_name(collection_name)
-        if vector is None and metadata is None and payload is None:
-            raise ValueError(
-                "At least one of vector, metadata, or payload must be provided"
-            )
-        self.update_vector(collection_name, document_id, vector, metadata, payload)
+        if payload is not None:
+            warn_payload_deprecated("update_document(payload=...)")
+            metadata = merge_legacy_payload(metadata, payload)
+        if vector is None and metadata is None:
+            raise ValueError("At least one of vector or metadata must be provided")
+        self.update_vector(collection_name, document_id, vector, metadata)
 
     def update_vector(
         self,
@@ -341,14 +440,17 @@ class VectorStoreService(ServiceBase):
         metadata: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> None:
-        """The port's ``update_vector``, as given; ``update_document`` validates first."""
+        """The port's ``update_vector``, as given; ``update_document`` validates first.
+
+        ``payload`` is deprecated: it warns and is merged into ``metadata``."""
         check_collection_name(collection_name)
+        if payload is not None:
+            warn_payload_deprecated("update_vector(payload=...)")
+            metadata = merge_legacy_payload(metadata, payload)
         self._ensure_initialized()
         self.__vectors("UpdateVector", collection_name, [document_id])
         try:
-            self.adapter.update_vector(
-                collection_name, document_id, vector, metadata, payload
-            )
+            self.adapter.update_vector(collection_name, document_id, vector, metadata)
         except Exception as exc:
             self.__publish_event(
                 VectorStoreError(
@@ -519,6 +621,7 @@ class VectorStoreService(ServiceBase):
         yield from self.__listable("ListVectorsStream", collection_name, batch)
 
     def get_collection_info(self, collection_name: str) -> CollectionInfo:
+        """Dimension, distance metric, size and embedding model (None: unrecorded)."""
         check_collection_name(collection_name)
         self._ensure_initialized()
         self.__collection("GetCollectionInfo", collection_name)

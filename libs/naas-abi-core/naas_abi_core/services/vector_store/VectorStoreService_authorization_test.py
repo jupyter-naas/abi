@@ -32,6 +32,7 @@ from naas_abi_core.services.vector_store.IVectorStorePort import (
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 
 VECTOR = np.array([1.0, 0.0, 0.0])
+MODEL = "demo/embed-small"
 
 
 def _ids(documents) -> list[str]:
@@ -51,9 +52,13 @@ class TestVectorStoreAuthorization(DataServiceContract):
 
     def seed(self, owner):
         for collection in ("shared", "private", "frozen"):
-            owner.ensure_collection(collection, 3)
-            owner.add_documents(collection, [f"{collection}-1"], [VECTOR])
-        owner.add_documents("shared", ["shared-2"], [VECTOR])
+            owner.ensure_collection(collection, 3, embedding_model=MODEL)
+            owner.add_documents(
+                collection, [f"{collection}-1"], [VECTOR], metadata=[{"text": "alpha"}]
+            )
+        owner.add_documents(
+            "shared", ["shared-2"], [VECTOR], metadata=[{"text": "alpha"}]
+        )
 
     def build_primary(self, owner):
         return VectorStorePrimaryAdapterNATS(owner, SECRET)
@@ -105,12 +110,69 @@ class TestVectorStoreAuthorization(DataServiceContract):
                 denied=HIDDEN,
             ),
             Case(
+                "read a granted collection's embedding model with its info",
+                lambda v: v.get_collection_info("shared").embedding_model,
+                nobody=HIDDEN,
+                granted=ok(MODEL),
+                denied=ok(MODEL),
+            ),
+            Case(
+                "read a read-only collection's embedding model with its info",
+                lambda v: v.get_collection_info("frozen").embedding_model,
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=ok(MODEL),
+            ),
+            Case(
+                "set the embedding model of a granted collection (the same: no-op)",
+                lambda v: v.set_collection_embedding_model("shared", MODEL),
+                nobody=HIDDEN,
+                granted=ok(None),
+                denied=ok(None),
+            ),
+            Case(
+                "set the embedding model of a read-only collection",
+                lambda v: v.set_collection_embedding_model("frozen", MODEL),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=DENY,
+            ),
+            Case(
+                "set the embedding model of a denied collection",
+                lambda v: v.set_collection_embedding_model("private", MODEL),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=HIDDEN,
+            ),
+            Case(
                 "search a granted collection",
                 lambda v: v.search("shared", VECTOR, k=5),
                 nobody=HIDDEN,
                 granted=ok(["shared-1", "shared-2"]),
                 denied=ok(["shared-1", "shared-2"]),
                 view=lambda hits: sorted(hit.id for hit in hits),
+            ),
+            Case(
+                "keyword-search a granted collection",
+                lambda v: v.search_text("shared", "alpha", k=5),
+                nobody=HIDDEN,
+                granted=ok(["shared-1", "shared-2"]),
+                denied=ok(["shared-1", "shared-2"]),
+                view=lambda hits: sorted(hit.id for hit in hits),
+            ),
+            Case(
+                "keyword-search a denied collection",
+                lambda v: v.search_text("private", "alpha", k=5),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=HIDDEN,
+            ),
+            Case(
+                "ask whether keyword search exists",
+                lambda v: v.supports_text_search(),
+                nobody=ok(True),
+                granted=ok(True),
+                denied=ok(True),
             ),
             Case(
                 "list a granted collection's vectors",
@@ -184,6 +246,65 @@ class TestVectorStoreAuthorization(DataServiceContract):
                 denied=ANY_OK,
             ),
         ]
+
+
+def test_keyword_search_travels_on_the_search_actions_subjects():
+    # A principal granted Search may publish where keyword search is asked and served.
+    # A newer catalog: an engine from before them does not replace it.
+    assert CATALOG.version >= 2
+    search = next(action for action in CATALOG.actions if action.name == "Search")
+    assert set(search.subjects) == {
+        "abi.svc.vector_store.v1.search",
+        "abi.svc.vector_store.v1.search_text",
+        "abi.svc.vector_store.v1.supports_text_search",
+    }
+
+
+def test_setting_a_collections_model_travels_on_the_create_actions_subjects():
+    # A collection update: the same rights as creating one. A newer catalog: an
+    # engine from before it does not replace it.
+    assert CATALOG.version >= 3
+    create = next(a for a in CATALOG.actions if a.name == "CreateCollection")
+    assert (create.level, create.resource_types) == ("write", ("collection",))
+    assert set(create.subjects) == {
+        "abi.svc.vector_store.v1.create_collection",
+        "abi.svc.vector_store.v1.set_collection_embedding_model",
+    }
+    info = next(a for a in CATALOG.actions if a.name == "GetCollectionInfo")
+    assert info.subjects == ("abi.svc.vector_store.v1.get_collection_info",)
+
+
+def test_setting_a_model_needs_create_collection_not_a_read(tmp_path):
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.iam.enforcement import internal_call
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    from naas_abi_core.services.iam.tests.data_service_contract import caller
+    from naas_abi_core.services.iam.tests.iam_harness import document, statement
+
+    contract = TestVectorStoreAuthorization()
+    owner, iam = contract._owner(tmp_path)
+    with internal_call():
+        owner.ensure_collection("empty-one", 3)
+        for name, actions in (
+            ("reader", ["vector_store:GetCollectionInfo"]),
+            (
+                "writer",
+                ["vector_store:GetCollectionInfo", "vector_store:CreateCollection"],
+            ),
+        ):
+            iam.create_service_account(name)
+            policy = iam.create_policy(
+                name, document(statement("Allow", actions, ["*"]))
+            )
+            iam.attach_policy(policy.id, contract._id(iam, name))
+
+    with use_call_context(caller("reader")):
+        assert owner.get_collection_info("empty-one").embedding_model is None
+        with pytest.raises(PermissionDeniedError):
+            owner.set_collection_embedding_model("empty-one", MODEL)
+    with use_call_context(caller("writer")):
+        owner.set_collection_embedding_model("empty-one", MODEL)
+        assert owner.get_collection_info("empty-one").embedding_model == MODEL
 
 
 def test_recreating_a_collection_needs_delete_only_when_it_exists(tmp_path):
@@ -295,6 +416,7 @@ def test_vector_collection_names_keep_to_one_identifier(tmp_path, name):
             lambda: owner.get_collection_info(name),
             lambda: owner.delete_collection(name),
             lambda: owner.ensure_collection(name, 3),
+            lambda: owner.set_collection_embedding_model(name, MODEL),
         ):
             with pytest.raises(InvalidCollectionNameError):
                 call()

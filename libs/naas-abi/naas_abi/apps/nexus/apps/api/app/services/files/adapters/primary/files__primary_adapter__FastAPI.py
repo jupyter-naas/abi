@@ -10,17 +10,27 @@ from pathlib import PurePosixPath
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, status
 from fastapi import File as FastAPIFile
 from fastapi import UploadFile as FastAPIUploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.core.bounded_work import BoundedWork
-from naas_abi.apps.nexus.apps.api.app.core.content_disposition import content_disposition
 from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
 from naas_abi.apps.nexus.apps.api.app.core.user_content import user_content_headers
 from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+    get_current_user_released,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files import storage_quota
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__archive import (  # noqa: E501
+    ArchiveResponse,
+    archive_busy,
+    archive_slots,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__archive_jobs import (  # noqa: E501
+    archive_jobs_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
 )
@@ -33,6 +43,9 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
     FileView,
     FileViewsResponse,
     RenameRequest,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__stats import (  # noqa: E501
+    folder_stats_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.scripts.legacy_storage_migration import (
     LegacyStorageMigrator,
@@ -71,9 +84,20 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from naas_abi_core.engine.call_context import as_service_account
 
-router = APIRouter(dependencies=[Depends(get_current_user_required)])
+# Every route reads its user on the request's session (``get_current_user_required``),
+# except the folder archive: its response streams for as long as the zip takes,
+# and a request-scoped session is closed only after the response, so it reads
+# its user on a session of its own (``get_current_user_released``). So do the
+# prepared archives (``/archives``, S2), which plan, stream or remove in storage, and
+# the folder sizes (``/stats``, S3), which list a folder in a worker thread.
+# ``router``, joining them, is built at the end of this module.
+_user_router = APIRouter(dependencies=[Depends(get_current_user_required)])
+_archive_router = APIRouter()
 
 
 class FilesFastAPIPrimaryAdapter:
@@ -261,6 +285,17 @@ def _reject_system_path(*paths: str) -> None:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail='System files (names starting with ".") are read-only',
             )
+
+
+async def _record_file(scope: str, storage_path: str, action: str, summary: str = "") -> None:
+    """A change in Workspace Files, in its workspace's activity, by its path in the
+    drive. The other drives belong to no workspace: nothing is recorded."""
+    if scope != SCOPE_WORKSPACE:
+        return
+    rest = storage_path.removeprefix(f"{WORKSPACE_DRIVE_ROOT}/")
+    workspace_id, _, path = rest.partition("/")
+    if rest != storage_path and path:
+        await record_activity(workspace_id, action, "file", path, summary)
 
 
 def _to_file_info_schema(value: FileInfoData) -> FileInfo:
@@ -556,6 +591,29 @@ async def _authorize_path(
     return target.path
 
 
+async def _authorize_whole_folder(
+    current_user: User,
+    path: str,
+    workspace_id: str | None,
+    scope: str,
+    op: str,
+    files_service: FilesService,
+) -> str:
+    """``_authorize_path`` for a prepared archive: built later, in the background,
+    it holds every file below the folder, so the caller must be able to read all
+    of them (#904, B2). A folder with files a policy hides is refused (403): its
+    zip is still a direct download, which leaves them out."""
+    target = await _authorize_target(current_user, path, workspace_id, scope, op, files_service)
+    if target.path:
+        tree = await run_in_threadpool(files_service.tree, target.path)
+        if len(await _readable(current_user, target, tree)) != len(tree.files):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Part of this folder is hidden from you: download it directly instead",
+            )
+    return target.path
+
+
 async def _authorize_target(
     current_user: User,
     path: str,
@@ -622,7 +680,7 @@ async def _view_if(allowed: Awaitable[bool], view: FileView) -> FileView | None:
     return view if await allowed else None
 
 
-@router.get(
+@_user_router.get(
     "/views",
     response_model=FileViewsResponse,
     dependencies=[
@@ -718,7 +776,7 @@ async def list_file_views(
     return FileViewsResponse(views=[view for view in found if view is not None])
 
 
-@router.get("/", response_model=FileListResponse, dependencies=_declares("list"))
+@_user_router.get("/", response_model=FileListResponse, dependencies=_declares("list"))
 async def list_files(
     path: str = Query("", description="Directory path to list"),
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -772,7 +830,7 @@ async def list_files(
     )
 
 
-@router.post("/", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/", response_model=FileInfo, dependencies=_declares("write"))
 async def create_file(
     payload: CreateFileRequest,
     current_user: User = Depends(get_current_user_required),
@@ -788,16 +846,16 @@ async def create_file(
         files_service=files_service,
     )
     await _make_room(files_service, target, len(payload.content.encode("utf-8")))
-    return _to_file_info_schema(
-        files_service.create_file(
-            path=target.path,
-            content=payload.content,
-            content_type=payload.content_type,
-        )
+    info = files_service.create_file(
+        path=target.path,
+        content=payload.content,
+        content_type=payload.content_type,
     )
+    await _record_file(payload.scope, info.path, "created")
+    return _to_file_info_schema(info)
 
 
-@router.post("/folder", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/folder", response_model=FileInfo, dependencies=_declares("write"))
 async def create_folder(
     payload: CreateFolderRequest,
     current_user: User = Depends(get_current_user_required),
@@ -812,10 +870,12 @@ async def create_folder(
         "write",
         files_service=files_service,
     )
-    return _to_file_info_schema(files_service.create_folder(path=scoped_path))
+    info = files_service.create_folder(path=scoped_path)
+    await _record_file(payload.scope, info.path, "created", "New folder")
+    return _to_file_info_schema(info)
 
 
-@router.post("/rename", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/rename", response_model=FileInfo, dependencies=_declares("write"))
 async def rename_file(
     payload: RenameRequest,
     current_user: User = Depends(get_current_user_required),
@@ -854,10 +914,13 @@ async def rename_file(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Part of this folder may not be written where it would land",
         )
-    return _to_file_info_schema(files_service.rename(old_path=old.path, new_path=new.path))
+    info = files_service.rename(old_path=old.path, new_path=new.path)
+    moved_from = old.path.split("/", 3)[-1]
+    await _record_file(payload.scope, info.path, "updated", f"Renamed from {moved_from}")
+    return _to_file_info_schema(info)
 
 
-@router.post("/upload", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/upload", response_model=FileInfo, dependencies=_declares("write"))
 async def upload_file(
     file: FastAPIUploadFile = FastAPIFile(...),
     path: str = Form("", max_length=500),
@@ -886,17 +949,17 @@ async def upload_file(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
     content = await read_upload(file, files_service.max_upload_size)
     await _make_room(files_service, target, len(content), replacing=True)
-    return _to_file_info_schema(
-        files_service.upload_file(
-            filename=filename,
-            path=target.path.rpartition("/")[0],
-            content=content,
-            content_type=file.content_type,
-        )
+    info = files_service.upload_file(
+        filename=filename,
+        path=target.path.rpartition("/")[0],
+        content=content,
+        content_type=file.content_type,
     )
+    await _record_file(scope, info.path, "created", "Uploaded")
+    return _to_file_info_schema(info)
 
 
-@router.get("/preview/pdf/{path:path}", dependencies=_declares("read"))
+@_user_router.get("/preview/pdf/{path:path}", dependencies=_declares("read"))
 async def preview_file_as_pdf(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -918,39 +981,58 @@ async def preview_file_as_pdf(
     )
 
 
-@router.get("/archive/{path:path}", dependencies=_declares("read"))
+@_archive_router.get("/archive/{path:path}", dependencies=_declares("read"))
 async def download_folder_archive(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
     scope: str = Query(default="workspace", pattern=SCOPE_PATTERN),
-    current_user: User = Depends(get_current_user_required),
+    current_user: User = Depends(get_current_user_released),
     files_service: FilesService = Depends(get_files_service),
 ):
+    """The folder as a zip, streamed as it is built.
+
+    Authorized first; then the files the caller may read below it, and one
+    recursive listing, in worker threads, checks the limits: past them, 413
+    (``archive_too_large``) before any byte. The zip is read from storage and
+    written in worker threads as the client downloads it. A person builds one
+    archive at a time and the deployment a few (429 ``archive_busy``). No
+    database session is held while it streams.
+    """
     target = await _authorize_target(
         current_user, path, workspace_id, scope, "read", files_service=files_service
     )
     # The folder's files the caller may read, each decided as a request naming it
     # would be: what a policy hides below the folder stays out (#904, B2).
     readable = (
-        await _readable(current_user, target, files_service.tree(target.path))
+        await _readable(
+            current_user, target, await run_in_threadpool(files_service.tree, target.path)
+        )
         if target.path
         else None  # the whole store (System Files): the platform admin's
     )
-    # Sizes, reads and the zip itself: off the event loop, before the response starts.
-    filename, archive_iterator = await asyncio.to_thread(
-        files_service.stream_folder_archive,
-        path=target.path,
-        files=readable,
-        max_bytes=usage_limits.limits().archive_max_bytes,
-    )
-    return StreamingResponse(
-        archive_iterator,
-        media_type="application/zip",
-        headers={"Content-Disposition": content_disposition("attachment", filename)},
+    slots = archive_slots()
+    # The slots may be the shared key-value store's: off the event loop.
+    slot = await run_in_threadpool(slots.claim, current_user.id)
+    if slot is None:
+        return await run_in_threadpool(archive_busy, slots, current_user.id)
+    try:
+        plan = await run_in_threadpool(
+            files_service.plan_folder_archive,
+            target.path,
+            files=readable,
+            max_bytes=usage_limits.limits().archive_max_bytes,
+        )
+    except BaseException:
+        slot.release()
+        raise
+    return ArchiveResponse(
+        slot.kept(files_service.iter_folder_archive(plan)),
+        filename=plan.filename,
+        on_close=slot.release,
     )
 
 
-@router.post("/extract/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/extract/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
 async def extract_archive(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -970,10 +1052,11 @@ async def extract_archive(
         path=target.path,
         before_write=lambda size: _ensure_room(files_service, target, size),
     )
+    await _record_file(scope, extracted.path, "created", f"Extracted from {path}")
     return _to_file_info_schema(extracted)
 
 
-@router.get("/raw/{path:path}", dependencies=_declares("read"))
+@_user_router.get("/raw/{path:path}", dependencies=_declares("read"))
 async def read_file_raw(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -993,7 +1076,7 @@ async def read_file_raw(
     )
 
 
-@router.get("/{path:path}", response_model=FileContent, dependencies=_declares("read"))
+@_user_router.get("/{path:path}", response_model=FileContent, dependencies=_declares("read"))
 async def read_file(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -1007,7 +1090,7 @@ async def read_file(
     return _to_file_content_schema(files_service.read_file(path=scoped_path))
 
 
-@router.put("/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.put("/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
 async def update_file(
     path: str,
     payload: CreateFileRequest,
@@ -1022,16 +1105,16 @@ async def update_file(
         current_user, path, effective_workspace_id, scope, "write", files_service=files_service
     )
     await _make_room(files_service, target, len(payload.content.encode("utf-8")), replacing=True)
-    return _to_file_info_schema(
-        files_service.update_file(
-            path=target.path,
-            content=payload.content,
-            content_type=payload.content_type,
-        )
+    info = files_service.update_file(
+        path=target.path,
+        content=payload.content,
+        content_type=payload.content_type,
     )
+    await _record_file(scope, info.path, "updated", "Edited")
+    return _to_file_info_schema(info)
 
 
-@router.delete("/{path:path}", dependencies=_declares("delete"))
+@_user_router.delete("/{path:path}", dependencies=_declares("delete"))
 async def delete_file(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -1048,4 +1131,16 @@ async def delete_file(
     # delete each entry (#904, B2).
     tree = files_service.tree(target.path)
     await _require_visible_and(current_user, target, tree.below, "delete")
-    return files_service.delete_path(path=target.path)
+    deleted = files_service.delete_path(path=target.path)
+    await _record_file(scope, target.path, "deleted")
+    return deleted
+
+
+router = APIRouter()
+router.include_router(_archive_router)
+# Before ``_user_router``, whose ``/{path:path}`` would take ``/archives``. A
+# prepared archive holds the whole folder: ``_authorize_whole_folder`` (#904, B2).
+router.include_router(archive_jobs_router(_authorize_whole_folder, _declares("read")))
+# Before ``_user_router`` too: its ``/{path:path}`` would take ``/stats/...``.
+router.include_router(folder_stats_router(_authorize_path, _declares("read")))
+router.include_router(_user_router)

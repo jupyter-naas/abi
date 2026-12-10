@@ -11,6 +11,7 @@ from typing import TypeVar
 
 from naas_abi_core.services.iam.catalog import ActionCatalog
 from naas_abi_core.services.iam.IAMPorts import (
+    MOVE_COUNTS,
     Attachment,
     ContainerRecord,
     GroupMapping,
@@ -33,9 +34,20 @@ from naas_abi_core.services.iam.IAMPorts import (
     RevisionConflictError,
     ScopedRow,
     SigningKeyRecord,
+    TokenFloorRecord,
+    container_move,
+    moved_manifest,
     plan_scope_rewrite,
 )
-from naas_abi_core.services.iam.names import UNRESOLVED, as_container, within
+from naas_abi_core.services.iam.names import (
+    PLATFORM_SCOPE,
+    UNRESOLVED,
+    as_container,
+    parse_container,
+    rebased,
+    rebased_json,
+    within,
+)
 from naas_abi_core.services.iam.policy import PolicyDocument
 
 
@@ -49,6 +61,8 @@ class IAMStoreMemory(IAMStore):
         self._principals: dict[str, PrincipalRecord] = {}
         self._links: dict[tuple[str, str], str] = {}
         self._members: set[tuple[str, str]] = set()
+        # When each member joined its group.
+        self._member_dates: dict[tuple[str, str], datetime] = {}
         self._mappings: set[GroupMapping] = set()
         self._policies: dict[str, Policy] = {}
         self._attachments: dict[str, Attachment] = {}
@@ -94,6 +108,16 @@ class IAMStoreMemory(IAMStore):
                 return self._principals[principal_id]
             except KeyError:
                 raise IAMNotFoundError(f"Principal {principal_id} not found") from None
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        with self._lock:
+            return {
+                principal_id: self._principals[principal_id]
+                for principal_id in principal_ids
+                if principal_id in self._principals
+            }
 
     def _find_user(self, issuer, subject) -> PrincipalRecord | None:
         return next(
@@ -200,6 +224,7 @@ class IAMStoreMemory(IAMStore):
             if (group_id, member_id) not in self._members:
                 self._write()
                 self._members.add((group_id, member_id))
+                self._member_dates[(group_id, member_id)] = datetime.now(UTC)
 
     def remove_group_member(self, group_id: str, member_id: str) -> bool:
         with self._lock:
@@ -207,15 +232,44 @@ class IAMStoreMemory(IAMStore):
                 return False
             self._write()
             self._members.discard((group_id, member_id))
+            self._member_dates.pop((group_id, member_id), None)
             return True
 
     def list_group_members(self, group_id: str) -> list[str]:
         with self._lock:
             return sorted(m for g, m in self._members if g == group_id)
 
+    def group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
+        with self._lock:
+            return {
+                m: self._member_dates.get((g, m))
+                for g, m in self._members
+                if g == group_id
+            }
+
     def groups_of(self, member_id: str) -> list[str]:
         with self._lock:
             return sorted(g for g, m in self._members if m == member_id)
+
+    def group_member_dates_of(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        found: dict[str, dict[str, datetime | None]] = {g: {} for g in group_ids}
+        with self._lock:
+            for group_id, member_id in self._members:
+                if group_id in found:
+                    found[group_id][member_id] = self._member_dates.get(
+                        (group_id, member_id)
+                    )
+        return found
+
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {m: [] for m in member_ids}
+        with self._lock:
+            for group_id, member_id in self._members:
+                if member_id in found:
+                    found[member_id].append(group_id)
+        return {m: sorted(groups) for m, groups in found.items()}
 
     def memberships_of(self, member_id: str) -> list[Membership]:
         with self._lock:
@@ -610,6 +664,141 @@ class IAMStoreMemory(IAMStore):
                     del self._placements[key]
             return len(records)
 
+    def move_container(self, record: ContainerRecord, parent: str) -> dict[str, int]:
+        counts = dict.fromkeys(MOVE_COUNTS, 0)
+        before, after = container_move(record, parent)
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("IAM store is closed")
+            at = (record.service, record.type, record.id)
+            found = self._containers.get(at)
+            if found is None:
+                raise IAMNotFoundError(f"No container {before}")
+            if found.parent != record.parent:
+                raise IAMConflictError(f"{at} is in {found.parent}")
+            if parent == record.parent:
+                return counts
+            if parent != PLATFORM_SCOPE:
+                last = parse_container(parent)[-1]
+                held = self._containers.get((last.service, last.type, last.value))
+                if held is None or held.name != parent:
+                    raise IAMNotFoundError(f"No container {parent}")
+            names = (
+                [c.parent for c in self._containers.values()]
+                + [p.owner_scope for p in self._policies.values()]
+                + [p.owner_scope for p in self._principals.values()]
+                + [p.membership_of or "" for p in self._principals.values()]
+                + [a.scope or "" for a in self._attachments.values()]
+                + [g.scope or "" for g in self._pending.values()]
+                + [p.container for p in self._placements.values()]
+            )
+            taken = next((n for n in names if n and within(n, after)), None)
+            if taken is not None:
+                raise IAMConflictError(f"{after} is taken: {taken} is stored")
+
+            def moved(name: str) -> str:
+                return rebased(name, before, after)
+
+            def below(name: str | None) -> bool:
+                return name is not None and within(name, before)
+
+            # Everything is computed first, then put in place at once: a failure
+            # on the way changes nothing, as the SQL store's transaction.
+            containers = dict(self._containers)
+            containers[at] = replace(found, parent=parent)
+            counts["containers"] += 1
+            for at_key, container in self._containers.items():
+                if at_key != at and below(container.parent):
+                    containers[at_key] = replace(
+                        container, parent=moved(container.parent)
+                    )
+                    counts["containers"] += 1
+            placements = dict(self._placements)
+            for placement_key, placement in self._placements.items():
+                if below(placement.container):
+                    placements[placement_key] = replace(
+                        placement, container=moved(placement.container)
+                    )
+                    counts["placements"] += 1
+            attachments = dict(self._attachments)
+            for attachment_id, attachment in self._attachments.items():
+                if attachment.scope is not None and below(attachment.scope):
+                    attachments[attachment_id] = replace(
+                        attachment, scope=moved(attachment.scope)
+                    )
+                    counts["attachments"] += 1
+            pending = dict(self._pending)
+            for grant_id, grant in self._pending.items():
+                if grant.scope is not None and below(grant.scope):
+                    pending[grant_id] = replace(grant, scope=moved(grant.scope))
+                    counts["pending_grants"] += 1
+            principals = dict(self._principals)
+            for principal_id, principal in self._principals.items():
+                owner = moved(principal.owner_scope)
+                marker = (
+                    moved(principal.membership_of)
+                    if principal.membership_of is not None
+                    else None
+                )
+                if owner != principal.owner_scope or marker != principal.membership_of:
+                    principals[principal_id] = replace(
+                        principal, owner_scope=owner, membership_of=marker
+                    )
+                    counts["principals"] += owner != principal.owner_scope
+                    counts["memberships"] += marker != principal.membership_of
+            keys = dict(self._keys)
+            for key_id, key_record in self._keys.items():
+                narrowing = (
+                    [dict(s) for s in key_record.scope]
+                    if key_record.scope is not None
+                    else None
+                )
+                rewritten = rebased_json(narrowing, before, after)
+                resource = (
+                    moved(key_record.resource)
+                    if key_record.resource is not None
+                    else None
+                )
+                if rewritten == narrowing and resource == key_record.resource:
+                    continue
+                keys[key_id] = replace(
+                    key_record,
+                    scope=tuple(rewritten) if rewritten is not None else None,
+                    resource=resource,
+                )
+                counts["keys"] += 1
+            manifests = dict(self._manifests)
+            for manifest_key, manifest in self._manifests.items():
+                document = moved_manifest(manifest.document, before, after)
+                if document != manifest.document:
+                    manifests[manifest_key] = replace(manifest, document=document)
+                    counts["manifests"] += 1
+            # Only the policies owned at or below it (see the port).
+            policies = dict(self._policies)
+            for policy_id, policy in self._policies.items():
+                if not below(policy.owner_scope):
+                    continue
+                policies[policy_id] = replace(
+                    policy,
+                    document=PolicyDocument.from_dict(
+                        rebased_json(policy.document.to_dict(), before, after)
+                    ),
+                    owner_scope=moved(policy.owner_scope),
+                    revision=policy.revision + 1,
+                    updated_at=_now(),
+                )
+                counts["policies"] += 1
+            self._write()
+            self._containers = containers
+            self._placements = placements
+            self._attachments = attachments
+            self._pending = pending
+            self._principals = principals
+            self._keys = keys
+            self._manifests = manifests
+            self._policies = policies
+            return counts
+
     def rewrite_names(self, rewriter: NameRewriter) -> dict[str, int]:
         counts = dict.fromkeys(
             (
@@ -824,6 +1013,21 @@ class IAMStoreMemory(IAMStore):
     def token_floors(self) -> dict[str, datetime]:
         with self._lock:
             return dict(self._token_floors)
+
+    def list_token_floors(self) -> list[TokenFloorRecord]:
+        with self._lock:
+            floors: list[TokenFloorRecord] = []
+            for principal_id, not_before in self._token_floors.items():
+                record = self._principals.get(principal_id)
+                floors.append(
+                    TokenFloorRecord(
+                        principal_id,
+                        not_before,
+                        record.issuer if record is not None else None,
+                        record.subject if record is not None else None,
+                    )
+                )
+            return floors
 
     # -- manifests --------------------------------------------------------------------
 

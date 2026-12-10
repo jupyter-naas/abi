@@ -77,7 +77,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import unquote
 
-from naas_abi.apps.nexus.apps.api.app.services.iam import platform_files, runtime
+from naas_abi.apps.nexus.apps.api.app.services.iam import files_offer, given_maps, runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import NEXUS_CATALOG
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
@@ -122,6 +122,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Item,
     Offer,
     in_offer_form,
+    maps_only,
     offer_of,
     offer_section,
     with_offer,
@@ -187,6 +188,10 @@ COMPANIONS = frozenset({roles.PLATFORM_MEMBER, roles.PLATFORM_VIEWER, roles.PLAT
 GRAPH_GRANT_PREFIX = "workspace."
 GRAPH_GRANT_INFIX = ".graphs."
 
+# The actions a workspace's offer names item by item beside its features (search
+# sources, ontology files, chat models), which the level policies grant by type.
+OFFER_SECTION_ACTIONS = frozenset({"nexus:UseSearchSource", "nexus:UseOntology", "nexus:UseModel"})
+
 # Why a decision changed: (label, intended). Intended: the narrowings and widenings
 # the ADR lists; the others are what the model is, named so none is silent.
 REASONS: dict[str, tuple[str, bool]] = {
@@ -205,14 +210,23 @@ REASONS: dict[str, tuple[str, bool]] = {
         "The org Member role goes: reached the organization only through a workspace",
         True,
     ),
+    "org_people_view": (
+        "The organization's people see it and nothing it holds (Organization view): the "
+        "roles stop at the organization",
+        True,
+    ),
     "level_global": ("A level is one choice: the highest held anywhere applies everywhere", False),
     "level_features": ("The level's features, within what the workspace offers", True),
     "viewer_features": (
-        "Viewers use the Viewer level's features (apps, datasets): a feature their role's "
+        "Viewers use the Viewer level's features (apps): a feature their role's "
         "features gave beyond those goes",
         False,
     ),
     "level_instances": ("The level's agents and apps, within what the workspace offers", False),
+    "offer_sections": (
+        "The level's search sources and ontology files, within what the workspace offers",
+        True,
+    ),
     "module_actions": ("A module's declared actions are not part of a workspace's offer", False),
     "shared_graphs": (
         "Shared graphs: read for the workspace's people, write for its admins",
@@ -247,6 +261,7 @@ class Universe:
     apps: frozenset[Item] = frozenset()
     workflows: frozenset[Item] = frozenset()
     pipelines: frozenset[Item] = frozenset()
+    jobs: frozenset[Item] = frozenset()
     declared: frozenset[str] = frozenset()
     # ("<service>:<Action>", resource type) of each action a module declares.
     declared_actions: frozenset[tuple[str, str]] = frozenset()
@@ -335,6 +350,8 @@ class Report:
     kept_policies: list[str] = field(default_factory=list)
     kept_attachments: list[str] = field(default_factory=list)
     org_roles_removed: list[str] = field(default_factory=list)  # "<user> at <org>"
+    # "<user> left <group>: <why>": an admins group another role of theirs already gives.
+    redundant: list[str] = field(default_factory=list)
     org_only: list[str] = field(default_factory=list)  # "<user> in <org>"
     empty_workspaces: list[str] = field(default_factory=list)
     no_admin: list[str] = field(default_factory=list)
@@ -392,6 +409,7 @@ class Report:
                 )
         for title, items in (
             ("Org Member roles removed", self.org_roles_removed),
+            ("Left: another role of theirs already gives it", self.redundant),
             ("Org-only people", self.org_only),
             ("Workspaces with an empty workspace group", self.empty_workspaces),
             ("Workspaces with no admin", self.no_admin),
@@ -531,7 +549,9 @@ def ceiling_offer(
     held = Offer()
     for statement in _statements_of(document):
         sid, effect, actions, resources = _statement_parts(statement)
-        if offer_section(sid) is not None and effect == "Allow":
+        section = offer_section(sid)
+        if section is not None and (effect == "Allow" or section in given_maps.DENY_SIDS):
+            # Its sections are kept; of its Denies, the deployment maps it closes.
             held = held.merged(offer_of({"statements": [statement]}))
             continue
         if sid == NOTHING_SID:
@@ -595,7 +615,8 @@ def ceiling_offer(
         **{kind: frozenset(items) for kind, items in offered.items()},
         features=frozenset(wanted_features | set(held.features)),
     )
-    return offer, dropped
+    # The Maps part ``maps_offer_v1`` wrote into a ceiling not converted yet is kept.
+    return offer.merged(maps_only(held)), dropped
 
 
 # -- what each person holds and gets --------------------------------------------------
@@ -622,6 +643,9 @@ class PersonPlan:
     leaves: list[str] = field(default_factory=list)
     detach: list[tuple[str, str | None]] = field(default_factory=list)  # (policy, scope)
     kept: list[str] = field(default_factory=list)
+    # Admins groups another role of theirs already gives (``_drop_redundant``), and the
+    # level an organization's admin needs not (``_plan_member``): (group, why).
+    redundant: list[tuple[str, str]] = field(default_factory=list)
 
     def containers(self, inputs: Inputs) -> set[str]:
         """Where their decisions are compared: every container they held a role in
@@ -813,6 +837,8 @@ def plan_people(
                 )
         plan.workflow_runner = any(g in mine for g in runners.values())
         if plan.platform_admin:
+            # Compared at the workspaces of the organizations they administered too.
+            plan.org_admin_of = {o for o, role in org_roles.items() if role in ADMIN_ROLES}
             _plan_platform_admin(plan, attachments, levels, mine)
         else:
             _plan_member(
@@ -829,6 +855,7 @@ def plan_people(
                 _top_levels_of(iam, levels, org_levels) if moved else None,
             )
         plans[principal_id] = plan
+    _drop_redundant(plans, by_group, reading.groups)
     return plans
 
 
@@ -845,6 +872,63 @@ def _top_levels_of(
         return found[top]
 
     return of
+
+
+PLATFORM_ADMIN_COVERS = "a platform admin: builtin.platform_admin covers every container"
+
+
+def _drop_redundant(
+    plans: Mapping[str, PersonPlan],
+    by_group: Mapping[str, tuple[str, str]],
+    groups: Mapping[str, set[str]],
+) -> None:
+    """No admins group another role of theirs already gives: a platform admin's
+    ``builtin.platform_admin`` covers every container, so they hold no organization's
+    admins group (unless the organization would be left with no other admin) and no
+    workspace's; an organization's admin reaches each of its workspaces, so they hold
+    none of its workspaces' admins groups. Their workspace groups stay: they bound what
+    their people see in each workspace. Dropped from ``joins``, or added to ``leaves``,
+    and said (``redundant``)."""
+    after = {
+        principal: (set(groups.get(principal, set())) | set(plan.joins)) - set(plan.leaves)
+        for principal, plan in plans.items()
+    }
+    admins_of: dict[str, set[str]] = {}  # container -> who is in its admins group
+    for principal, held in after.items():
+        for group in held:
+            where = by_group.get(group)
+            if where is not None and where[1] == "admins":
+                admins_of.setdefault(where[0], set()).add(principal)
+    platform_admins = {p for p, plan in plans.items() if plan.platform_admin}
+    for principal, plan in plans.items():
+        orgs = {
+            org_of(container)
+            for container, who in admins_of.items()
+            if is_org_container(container) and principal in who
+        }
+        for group in sorted(after[principal]):
+            where = by_group.get(group)
+            if where is None or where[1] != "admins":
+                continue
+            container = where[0]
+            if plan.platform_admin:
+                if is_org_container(container) and not (
+                    admins_of.get(container, set()) - platform_admins
+                ):
+                    continue  # the organization keeps an admin
+                why = PLATFORM_ADMIN_COVERS
+            elif not is_org_container(container) and org_of(container) in orgs:
+                why = (
+                    f"an admin of its organization ({org_of(container)}): their role reaches "
+                    "every workspace of it"
+                )
+            else:
+                continue
+            if group in plan.joins:
+                plan.joins.remove(group)
+            else:
+                plan.leaves.append(group)
+            plan.redundant.append((group, why))
 
 
 def _plan_platform_admin(
@@ -891,6 +975,8 @@ def _plan_member(
             continue
         plan.org_people_of.add(org)
         level = _higher(level, LEVEL_OF_ROLE[role])
+    if plan.org_admin_of and not _works_outside(plan):
+        level = None  # their organizations' admins groups reach every workspace of them
     plan.level = level
     wanted: list[str] = []
     for org in sorted(plan.org_people_of):
@@ -913,6 +999,13 @@ def _plan_member(
         other = levels.group_of(VIEWER if level == MEMBER else MEMBER)
         if other in mine:
             plan.leaves.append(other)
+    elif top_levels is None:
+        # The platform's level groups of before #905. Once they hold the models
+        # only, they are kept in step with the levels elsewhere: not touched here.
+        for group in levels.level_groups:
+            if group in mine:
+                plan.leaves.append(group)
+                plan.redundant.append((group, _no_level_needed(plan.org_admin_of)))
     if plan.org_admin_of or plan.admin_of:
         wanted.append(levels.workspace_admins)
     plan.joins = [g for g in dict.fromkeys(wanted) if g not in mine]
@@ -930,9 +1023,28 @@ def _plan_member(
             plan.kept.append(f"{name} ({attachment.policy_id}) at {attachment.scope or 'no scope'}")
 
 
+def _works_outside(plan: PersonPlan) -> bool:
+    """Whether a person works where the admins groups of the organizations they
+    administer do not reach: a workspace of another organization (or of none), or among
+    the people of another organization. Only there does a level give them anything."""
+    orgs = plan.org_admin_of
+    return any(org_of(c) not in orgs for c in plan.workspaces | plan.admin_of) or bool(
+        plan.org_people_of - orgs
+    )
+
+
+def _no_level_needed(orgs: set[str]) -> str:
+    """Why an organization's admin left their level (``redundant``)."""
+    return (
+        f"an admin of its organizations ({', '.join(sorted(orgs))}): their admins group "
+        "reaches every workspace of them"
+    )
+
+
 def _is_graph_grant(policy_id: str, names: Mapping[str, str]) -> bool:
-    """A workspace's shared-graph policy (``graph_grants.policy_name``): per person,
-    kept in step by ``_sync_graph_grants``."""
+    """A workspace's shared-graph policy of before (``graphs_offer.policy_name``): per
+    person, kept in step by ``_sync_graph_grants`` until ``graphs_offer_v1`` moves it into
+    the offer."""
     name = names.get(policy_id, "")
     return name.startswith(GRAPH_GRANT_PREFIX) and GRAPH_GRANT_INFIX in name
 
@@ -990,8 +1102,16 @@ def convert_record(
         if named is not None and named.membership_of not in (None, container):
             raise AccessModelStop(f"{named.id} is a membership group of another container")
         if named is None:
+            from naas_abi.apps.nexus.apps.api.app.services.iam.group_descriptions import (
+                described,
+            )
+
+            name = membership_name(container, label)
             named = iam.create_group(
-                membership_name(container, label), scope=container, membership_of=container
+                name,
+                scope=container,
+                membership_of=container,
+                description=described(name, owner=container, membership_of=container),
             )
         elif named.membership_of != container:
             iam.mark_group(named.id, membership_of=container, level=bool(named.level_group))
@@ -1150,7 +1270,7 @@ def apply(iam: Any, inputs: Inputs, levels: Levels, *, dry_run: bool) -> Outcome
         names = {
             g: str(getattr(_group(iam, g), "name", g))
             for p in plans.values()
-            for g in [*p.joins, *p.leaves]
+            for g in [*p.joins, *p.leaves, *(r for r, _why in p.redundant)]
         }
         # Memberships first (a person's first tie to an organization is its
         # membership group), then the admins groups, then the level.
@@ -1162,6 +1282,10 @@ def apply(iam: Any, inputs: Inputs, levels: Levels, *, dry_run: bool) -> Outcome
                     )
             for group_id in plan.leaves:
                 iam.remove_group_member(group_id, plan.principal_id)
+            for group_id, why in plan.redundant:
+                report.redundant.append(
+                    f"{plan.user_id} left {names.get(group_id, group_id)}: {why}"
+                )
             for org in sorted(plan.org_roles_removed):
                 report.org_roles_removed.append(
                     f"{plan.user_id} at {inputs.org_label(org)} ({org})"
@@ -1219,15 +1343,21 @@ def _default_admin(iam: Any, inputs: Inputs, outcome: Outcome, levels: Levels) -
     if plan.platform_admin:
         pass
     elif models_moved(iam, levels):
-        # A workspace admin is a Member, in the organization of each workspace (#905).
-        for top in sorted({t for c in empty if (t := top_of(c)) is not None}):
+        # A workspace admin is a Member, in the organization of each workspace (#905),
+        # but none in an organization they administer: its admins group reaches every
+        # workspace of it, so a level there gives nothing.
+        tops = {
+            t for c in empty if (t := top_of(c)) is not None and org_of(c) not in plan.org_admin_of
+        }
+        for top in sorted(tops):
             found = ensure_top_levels(iam, top, levels)
             if found.members not in mine:
                 if found.viewers in mine:
                     iam.remove_group_member(found.viewers, principal_id)
                 _join(iam, found.members, principal_id)
-        plan.level = MEMBER
-    elif levels.members not in mine:
+        if tops:
+            plan.level = MEMBER
+    elif levels.members not in mine and (not plan.org_admin_of or _works_outside(plan)):
         if levels.viewers in mine:
             iam.remove_group_member(levels.viewers, principal_id)
         _join(iam, levels.members, principal_id)
@@ -1236,10 +1366,11 @@ def _default_admin(iam: Any, inputs: Inputs, outcome: Outcome, levels: Levels) -
 
 
 def _sync_graph_grants(iam: Any, inputs: Inputs, outcome: Outcome) -> list[str]:
-    """Each workspace's shared-graph policies (``graph_grants``) held by exactly its
-    people (read) and its admins (write), unscoped, as Nexus keeps them. Returns the
-    policies' ids."""
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.graph_grants import (
+    """Each workspace's shared-graph policies of before (``graphs_offer.policy_name``) held
+    by exactly its people (read) and its admins (write), unscoped, as Nexus kept them
+    until ``graphs_offer_v1`` (which runs after this move) put them in the offer. Returns
+    the policies' ids."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.graphs_offer import (
         READ,
         WRITE,
         policy_name,
@@ -1257,6 +1388,13 @@ def _sync_graph_grants(iam: Any, inputs: Inputs, outcome: Outcome) -> list[str]:
             continue
         people = set(iam.list_group_members(str(record.members_group_id)))
         admins = set(iam.list_group_members(str(record.admins_group_id)))
+        # Its organization's admins are its admins too (they hold no "<W> admins").
+        org = org_of(container)
+        org_record = outcome.records.get(org_container(org)) if org is not None else None
+        if org_record is not None and org_record.admins_group_id:
+            admins |= {
+                p for p in iam.list_group_members(str(org_record.admins_group_id)) if is_user(p)
+            }
         for kind, holders in ((READ, people | admins), (WRITE, admins)):
             policy_id = by_name.get(policy_name(workspace, kind))
             if policy_id is None:
@@ -1511,6 +1649,8 @@ def reason_of(
         return "model_sets"
     if org and is_org_container(container) and org in plan.org_roles_removed:
         return "org_member_role"
+    if org and is_org_container(container) and not after and org not in plan.org_admin_of:
+        return "org_people_view"
     if not after and action.startswith("nexus:") and _deletes(action):
         return "owners_lose_delete"
     if action.startswith("triple_store:"):
@@ -1535,6 +1675,8 @@ def reason_of(
         and f"/{service}:" in resource
     ):
         return "module_actions"
+    if action in OFFER_SECTION_ACTIONS:
+        return "offer_sections"
     if action == USE_FEATURE and not after and plan.level == VIEWER:
         return "viewer_features"
     if action == USE_FEATURE:
@@ -1665,7 +1807,6 @@ def apply_planned(iam: Any, inputs: Inputs, levels: Levels) -> dict[str, Default
     """The move made on ``iam`` itself, in IAM's thread. Returns the records to
     write."""
     done = apply(iam, inputs, levels, dry_run=False)
-    platform_files.sync_platform_files(iam)
     return done.records
 
 
@@ -1747,9 +1888,9 @@ async def read_inputs(
     member_models = tuple(getattr(models, "member_set", None) or ()) if models else ()
     flags = getattr(settings, "feature_flags", None)
     if flags is not None:
-        from naas_abi.apps.nexus.apps.api.app.core.feature_flags import enabled_feature_catalog
+        from naas_abi.apps.nexus.apps.api.app.core.feature_flags import deployment_catalog
 
-        features = tuple(enabled_feature_catalog(flags))
+        features = tuple(deployment_catalog(flags))
     else:
         features = tuple(enabled_features())
     inputs = Inputs(
@@ -1828,11 +1969,11 @@ def named_universe(iam: Any) -> Universe:
 async def convert_drive_flags(
     iam: Any, db: AsyncSession, *, apply: bool = True
 ) -> list[dict[str, Any]]:
-    """The drive flags the holding table kept, converted by Platform Files
-    (``platform_files.convert_legacy_drive_flags``, #1590), which owns that table and
-    drops it: its rows (workspace, flag, action, detail). ``apply=False``: the report
-    alone, nothing changed, the table kept."""
-    changes = await platform_files.convert_legacy_drive_flags(iam, db, apply=apply)
+    """The drive flags the holding table kept, converted into the workspaces' offers
+    (``files_offer.convert_legacy_drive_flags``), which owns that table and drops it:
+    its rows (workspace, flag, action, detail). ``apply=False``: the report alone,
+    nothing changed, the table kept."""
+    changes = await files_offer.convert_legacy_drive_flags(iam, db, apply=apply)
     return [asdict(change) for change in changes]
 
 

@@ -55,49 +55,13 @@ export function pickSlidesOfficeAgent<T extends OfficeAgent>(agents: T[]): T | u
   return pickFeaturePaneAgent(agents, 'slides');
 }
 
-type DocumentsOfficeAgent = {
-  isDefault?: boolean;
-  name?: string;
-  class_name?: string | null;
-};
-
-export function isNexusDocumentsAgent(agent: DocumentsOfficeAgent): boolean {
-  if (agent.name === 'Documents') return true;
-  const className = agent.class_name ?? '';
-  return className.endsWith('/DocumentsAgent') && className.includes('naas_abi');
-}
-
-/** Nexus Documents when the workspace listed it, else the workspace default. */
-export function pickDocumentsOfficeAgent<T extends DocumentsOfficeAgent>(
-  agents: T[],
-): T | undefined {
-  const documents = agents.find((agent) => isNexusDocumentsAgent(agent));
-  return documents ?? pickWorkspaceDefaultAgent(agents);
-}
-
-function isNexusSheetsAgent(agent: OfficeAgent): boolean {
-  if (agent.name === 'Sheets') return true;
-  const className = agent.class_name ?? '';
-  return className.endsWith('/SheetsAgent') && className.includes('naas_abi');
-}
-
-/** Nexus Sheets when the workspace listed it, else the workspace default. */
-export function pickSheetsOfficeAgent<T extends OfficeAgent>(
-  agents: T[],
-): T | undefined {
-  const sheets = agents.find((agent) => isNexusSheetsAgent(agent));
-  return sheets ?? pickWorkspaceDefaultAgent(agents);
-}
-
 /** Right-pane office bind: Sheets/Documents/Slides on that surface, else default. */
-export function pickPaneOfficeAgent<
-  T extends OfficeAgent & DocumentsOfficeAgent,
->(
+export function pickPaneOfficeAgent<T extends OfficeAgent>(
   agents: T[],
   surface: { onSlides?: boolean; onDocuments?: boolean; onSheets?: boolean },
 ): T | undefined {
-  if (surface.onSheets) return pickSheetsOfficeAgent(agents);
-  if (surface.onDocuments) return pickDocumentsOfficeAgent(agents);
+  if (surface.onSheets) return pickFeaturePaneAgent(agents, 'sheets');
+  if (surface.onDocuments) return pickFeaturePaneAgent(agents, 'documents');
   if (surface.onSlides) return pickSlidesOfficeAgent(agents);
   return pickWorkspaceDefaultAgent(agents);
 }

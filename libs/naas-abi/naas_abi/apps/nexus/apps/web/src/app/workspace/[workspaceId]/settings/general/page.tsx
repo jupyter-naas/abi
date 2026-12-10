@@ -1,41 +1,49 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Brush,
   Camera,
-  Check,
   Image as ImageIcon,
   Palette,
   RefreshCw,
   Save,
   Trash2,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import {
-  SettingsEmpty,
-  SettingsField,
-  SettingsNotice,
-  SettingsSection,
-} from '@/components/settings/settings-ui';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Field } from '@/components/ui/field';
+import { Notice } from '@/components/ui/notice';
+import { Card } from '@/components/ui/card';
+import { ColorChoices } from '@/components/settings/color-choices';
+import { toast } from '@/components/ui/toast';
+import { useSuperadminAccess } from '@/hooks/use-superadmin-access';
+import { usePermissionCache } from '@/lib/permission-cache';
+import { usePageDraft } from '@/hooks/use-page-state';
 import { getApiUrl } from '@/lib/config';
 import { fetchCurrentBackgroundImage } from '@/lib/home-background';
+import { readOrganization } from '@/lib/organization-resource';
 import { existingWorkspaceGroups } from '@/lib/workspace-groups';
 import { AccountPageHeader } from '@/app/account/components/account-page-header';
 import { AccountSectionCard } from '@/app/account/components/account-section-card';
 import { authFetch } from '@/stores/auth';
+import { useOrganizationStore } from '@/stores/organization';
 import {
   useWorkspaceStore,
   PRESET_COLORS,
   DEFAULT_THEME,
 } from '@/stores/workspace';
-import { BackgroundImageEditor } from '../../home/components/background-image-editor';
+import { BackgroundImageEditor, type WallpaperControl } from '../../home/components/background-image-editor';
 import { resolveDeskImageUrl } from '../../home/home-desk';
-import { PlatformFiles } from './platform-files';
 import { WorkspaceConfiguration } from './workspace-configuration';
+import { organizationChoices } from './organization-choices';
+import { MoveOrganizationDialog } from './move-organization-dialog';
+import { moveTargets, refreshAfterMove, type MoveChoice } from './organization-move';
+import { organizationColors } from './organization-colors';
 import { WorkspaceGroupSelect } from '@/app/organizations/[orgId]/settings/workspaces/workspace-group-select';
 import '@/app/account/profile/profile.css';
+// The unsaved-changes bar, as Organization › General shows it.
+import '@/app/organizations/[orgId]/settings/general/general.css';
+import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 import './general.css';
 
 const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/svg+xml'];
@@ -75,14 +83,29 @@ export default function GeneralSettingsPage() {
   const canEdit = workspace?.currentUserRole === 'owner' || workspace?.currentUserRole === 'admin';
 
   const updateWorkspace = useWorkspaceStore((state) => state.updateWorkspace);
-  const [name, setName] = useState(workspace?.name ?? '');
-  const [description, setDescription] = useState(workspace?.description ?? '');
-  const [group, setGroup] = useState(workspace?.group ?? '');
+  // The name, description and group as saved, and the unsaved edits over them: kept for a
+  // return to the page, as Organization › General keeps its own (lib/page-state.ts).
+  const savedName = workspace?.name ?? '';
+  const savedDescription = workspace?.description ?? '';
+  const savedGroup = workspace?.group ?? '';
+  const server = useMemo(
+    () => (workspace ? { name: savedName, description: savedDescription, group: savedGroup } : null),
+    [workspace, savedName, savedDescription, savedGroup]
+  );
+  const draft = usePageDraft(
+    currentWorkspaceId ? { scope: `workspace:${currentWorkspaceId}`, page: 'general' } : null,
+    server
+  );
+  const name = draft.values?.name ?? savedName;
+  const description = draft.values?.description ?? savedDescription;
+  const group = draft.values?.group ?? savedGroup;
+  const setName = (next: string) => draft.set({ name: next });
+  const setDescription = (next: string) => draft.set({ description: next });
+  const setGroup = (next: string) => draft.set({ group: next });
   const [existingGroups, setExistingGroups] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
-  const [customColor, setCustomColor] = useState(theme.primaryColor);
   const [uploading, setUploading] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -91,10 +114,42 @@ export default function GeneralSettingsPage() {
   // Remounts the inline wallpaper editor after Save/Cancel so it reloads the current wallpaper.
   const [wallpaperEditorKey, setWallpaperEditorKey] = useState(0);
   const [driveBackgroundUrl, setDriveBackgroundUrl] = useState<string | undefined>();
+  // The wallpaper is saved and discarded with the rest of the page (its editor shows no buttons).
+  const wallpaperControl = useRef<WallpaperControl>(null);
+  const [wallpaperDirty, setWallpaperDirty] = useState(false);
+  // The organization's colors, offered first among the color choices.
+  const [orgColors, setOrgColors] = useState<{ name: string; value: string }[]>([]);
 
+  const organizationId = workspace?.organizationId;
   useEffect(() => {
-    if (workspace) setCustomColor(workspace.theme?.primaryColor || DEFAULT_THEME.primaryColor);
-  }, [workspace]);
+    setOrgColors([]);
+    if (!organizationId) return;
+    let cancelled = false;
+    void readOrganization(organizationId)
+      .then(async (response) => {
+        if (!response.ok || cancelled) return;
+        const org = (await response.json()) as { name?: string; primary_color?: string; accent_color?: string };
+        if (!cancelled) setOrgColors(organizationColors(org));
+      })
+      .catch(() => {
+        // No organization colors: the presets stay.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId]);
+
+  // The organizations the caller may list, for the Organization field (read once).
+  const organizations = useOrganizationStore((state) => state.organizations);
+  const fetchOrganizations = useOrganizationStore((state) => state.fetchOrganizations);
+  useEffect(() => {
+    if (organizations.length === 0) void fetchOrganizations();
+  }, [organizations.length, fetchOrganizations]);
+  // Moving the workspace to another organization (#1860): the organizations the caller may
+  // move it to; none keeps the field read-only.
+  const platformAdmin = useSuperadminAccess() === 'authorized';
+  const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
+  const [moveTo, setMoveTo] = useState<MoveChoice | null>(null);
 
   const ownGroup = workspace?.group ?? '';
   useEffect(() => {
@@ -107,16 +162,10 @@ export default function GeneralSettingsPage() {
     };
   }, [workspace?.organizationId, ownGroup]);
 
-  // Follow the store when switching workspace or after a save (not on every keystroke).
-  const workspaceName = workspace?.name ?? '';
-  const workspaceDescription = workspace?.description ?? '';
-  const workspaceGroup = workspace?.group ?? '';
+  // Another workspace: its own draft, no error of the last one.
   useEffect(() => {
-    setName(workspaceName);
-    setDescription(workspaceDescription);
-    setGroup(workspaceGroup);
     setDetailsError(null);
-  }, [currentWorkspaceId, workspaceName, workspaceDescription, workspaceGroup]);
+  }, [currentWorkspaceId]);
 
   // As on Home: the wallpaper lives in Workspace Files; when the theme lost
   // its pointer, ask the API for the committed file.
@@ -139,34 +188,55 @@ export default function GeneralSettingsPage() {
   const currentBackgroundUrl = themeBackgroundUrl || driveBackgroundUrl;
 
   if (!workspace || !currentWorkspaceId) {
-    return <SettingsEmpty title="No workspace selected" />;
+    return <EmptyState framed title="No workspace selected" />;
   }
 
   const logoSrc = assetUrl(theme.logoUrl);
 
   const handleColorChange = (color: string) => {
     updateWorkspaceTheme({ primaryColor: color });
-    setCustomColor(color);
   };
 
   const trimmedName = name.trim();
   const trimmedDescription = description.trim();
   const trimmedGroup = group.trim();
 
-  const dirty =
-    trimmedName !== workspace.name ||
-    trimmedDescription !== (workspace.description ?? '') ||
-    trimmedGroup !== (workspace.group ?? '');
+  const detailsDirty =
+    draft.dirty.length > 0 &&
+    (trimmedName !== workspace.name ||
+      trimmedDescription !== (workspace.description ?? '') ||
+      trimmedGroup !== (workspace.group ?? ''));
+  const dirty = detailsDirty || wallpaperDirty;
+  // The organization's colors first, then the presets they are not among.
+  const colorChoices = [
+    ...orgColors,
+    ...PRESET_COLORS.filter((c) => !orgColors.some((o) => o.value.toLowerCase() === c.value.toLowerCase())),
+  ];
 
-  /** Save changes (top right): the workspace name, group and description. */
+  /** Discard changes: back to the name, group, description and wallpaper the workspace holds. */
+  const discardDetails = () => {
+    draft.discard();
+    setDetailsError(null);
+    wallpaperControl.current?.discard();
+  };
+
+  /** Save changes (top right): the workspace name, group and description, then the wallpaper. */
   const handleSaveDetails = async () => {
     if (!trimmedName) {
-      setDetailsError('The workspace name cannot be empty.');
+      setDetailsError('The name cannot be empty.');
       return;
     }
     setDetailsError(null);
     setSaving(true);
     try {
+      if (wallpaperDirty && !(await wallpaperControl.current?.save())) {
+        throw new Error('The wallpaper could not be saved: see the Desktop wallpaper section.');
+      }
+      if (!detailsDirty) {
+        setSaved(true);
+        setTimeout(() => setSaved(false), 2000);
+        return;
+      }
       const res = await authFetch(`/api/workspaces/${currentWorkspaceId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -182,6 +252,7 @@ export default function GeneralSettingsPage() {
         description: trimmedDescription,
         group: trimmedGroup || undefined,
       });
+      draft.discard();
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
@@ -239,39 +310,73 @@ export default function GeneralSettingsPage() {
       primaryColor: DEFAULT_THEME.primaryColor,
       accentColor: DEFAULT_THEME.accentColor,
     });
-    setCustomColor(DEFAULT_THEME.primaryColor);
   };
 
-  const selectedRing = 'ring-2 ring-foreground ring-offset-2 ring-offset-background';
-  const isCustomColor = !PRESET_COLORS.some((c) => c.value === theme.primaryColor);
+  // The Organization field: the workspace's own and, for who may move it, where it may go.
+  const ownChoices = organizationChoices(organizations, workspace);
+  const moveTargetChoices = moveTargets(organizations, workspace, platformAdmin);
+  const organizationFieldChoices =
+    moveTargetChoices.length === 0
+      ? ownChoices
+      : [
+          ...ownChoices.filter((choice) => choice.id === (workspace.organizationId ?? '')),
+          ...moveTargetChoices,
+        ].sort((a, b) => a.label.localeCompare(b.label));
+  const ownOrganization = ownChoices.find((choice) => choice.id === (workspace.organizationId ?? '')) ?? {
+    id: '',
+    label: 'No organization',
+  };
+  const handleMoved = async (to: MoveChoice) => {
+    await refreshAfterMove({
+      fetchWorkspaces,
+      fetchOrganizations,
+      invalidatePermissions: () => usePermissionCache.getState().invalidate(),
+    });
+    setMoveTo(null);
+    toast({ tone: 'success', title: `${workspace.name} moved to ${to.label}` });
+  };
 
   return (
     <div className="workspace-general space-y-6">
       <AccountPageHeader
         title="General"
-        subtitle="The workspace name, group, description, logo, desk wallpaper and colors, plus its features and config preseeding."
+        subtitle="The workspace's name, group, logo, description, desktop wallpaper, colors and config preseeding."
         actions={
           canEdit ? (
             <button
               type="button"
               onClick={() => void handleSaveDetails()}
               disabled={!dirty || saving}
+              // The button of Organization › General: faded until something changes, in the
+              // workspace's color (--primary, which the workspace's Settings set).
               className={
-                saved
-                  ? 'account-profile-save-button account-profile-save-button-saved workspace-general-save'
-                  : 'account-profile-save-button workspace-general-save'
+                saved ? 'org-settings-primary-button org-settings-primary-button-saved' : 'org-settings-primary-button'
               }
             >
               <Save size={16} />
-              {saving ? 'Saving...' : saved ? 'Saved!' : 'Save changes'}
+              {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
             </button>
           ) : undefined
         }
       />
 
       {(detailsError || logoError) && (
-        <SettingsNotice tone="error">{detailsError || logoError}</SettingsNotice>
+        <Notice tone="error">{detailsError || logoError}</Notice>
       )}
+      {canEdit && dirty ? (
+        <div className="org-settings-general-draft" role="status">
+          <p className="org-settings-general-draft-text">
+            {draft.conflicts.length > 0
+              ? `Changed elsewhere since you began editing: ${draft.conflicts
+                  .map((f) => ({ name: 'Name', description: 'Description', group: 'Workspace Group' })[f] ?? f)
+                  .join(', ')}. Saving keeps your version.`
+              : 'Unsaved changes.'}
+          </p>
+          <button type="button" onClick={discardDetails} className="org-settings-general-draft-discard">
+            Discard changes
+          </button>
+        </div>
+      ) : null}
 
       <div className="account-profile-avatar-section">
         <div className="account-profile-avatar-wrapper">
@@ -342,7 +447,7 @@ export default function GeneralSettingsPage() {
         <div className="account-profile-form-grid">
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="workspace-name">
-              Workspace name
+              Name
             </label>
             <input
               id="workspace-name"
@@ -352,18 +457,6 @@ export default function GeneralSettingsPage() {
               maxLength={200}
               disabled={!canEdit || saving}
               className="account-profile-field-input"
-            />
-          </div>
-          <div className="account-profile-field">
-            <label className="account-profile-field-label" htmlFor="workspace-group">
-              Group
-            </label>
-            <WorkspaceGroupSelect
-              id="workspace-group"
-              value={group}
-              onChange={setGroup}
-              existingGroups={existingGroups}
-              disabled={!canEdit || saving}
             />
           </div>
           <div className="account-profile-field">
@@ -377,6 +470,47 @@ export default function GeneralSettingsPage() {
               readOnly
               disabled
               className="account-profile-field-input"
+            />
+          </div>
+          {/* The organization the workspace belongs to, before its group. Choosing another one
+              asks to move the workspace there (a confirmation reads what the move changes);
+              read-only for a caller who may move it nowhere. */}
+          <div className="account-profile-field" data-workspace-organization="">
+            <label className="account-profile-field-label" htmlFor="workspace-organization">
+              Organization
+            </label>
+            <select
+              id="workspace-organization"
+              value={workspace.organizationId ?? ''}
+              disabled={moveTargetChoices.length === 0}
+              onChange={(event) => {
+                const target = moveTargetChoices.find((choice) => choice.id === event.target.value);
+                if (target) setMoveTo(target);
+              }}
+              className="account-profile-field-input"
+            >
+              {organizationFieldChoices.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.label}
+                </option>
+              ))}
+            </select>
+            {moveTargetChoices.length > 0 ? (
+              <p className="account-profile-field-hint">
+                Choose another organization to move this workspace there.
+              </p>
+            ) : null}
+          </div>
+          <div className="account-profile-field">
+            <label className="account-profile-field-label" htmlFor="workspace-group">
+              Workspace Group
+            </label>
+            <WorkspaceGroupSelect
+              id="workspace-group"
+              value={group}
+              onChange={setGroup}
+              existingGroups={existingGroups}
+              disabled={!canEdit || saving}
             />
           </div>
           {/* No Owner here: nothing assigns it any more (ADR access levels and groups). Who
@@ -402,7 +536,7 @@ export default function GeneralSettingsPage() {
         </div>
       </AccountSectionCard>
 
-      <SettingsSection
+      <Card
         title={
           <span className="flex items-center gap-2">
             <ImageIcon size={16} className="text-muted-foreground" />
@@ -415,7 +549,7 @@ export default function GeneralSettingsPage() {
           <>
             <p className="mb-3 text-sm text-muted-foreground">
               The Home desk background. PNG, JPEG, GIF, WEBP or AVIF, up to 10 MB. Drag to move,
-              scroll to zoom, then save.
+              Ctrl + scroll to zoom (50% to 400%); Save changes saves it with the rest of the page.
             </p>
             <BackgroundImageEditor
               key={wallpaperEditorKey}
@@ -430,9 +564,10 @@ export default function GeneralSettingsPage() {
                 setDriveBackgroundUrl(undefined);
                 applyWorkspaceTheme(currentWorkspaceId, { backgroundImageUrl: '' });
               }}
-              saveLabel="Save wallpaper"
-              cancelLabel="Discard changes"
               actionsContainer={wallpaperActions}
+              control={wallpaperControl}
+              onDirtyChange={setWallpaperDirty}
+              keepAs={{ scope: `workspace:${currentWorkspaceId}`, page: 'general', detail: 'wallpaper' }}
             />
           </>
         ) : (
@@ -440,9 +575,9 @@ export default function GeneralSettingsPage() {
             Only workspace owners and admins can change the wallpaper.
           </p>
         )}
-      </SettingsSection>
+      </Card>
 
-      <SettingsSection
+      <Card
         title={
           <span className="flex items-center gap-2">
             <Palette size={16} className="text-muted-foreground" />
@@ -457,75 +592,31 @@ export default function GeneralSettingsPage() {
         }
       >
         <div className="space-y-6">
-          <SettingsField label="Primary Color" hint={`Current: ${theme.primaryColor}`}>
-            <div className="flex flex-wrap gap-3">
-              {PRESET_COLORS.map((color) => (
-                <button
-                  key={color.value}
-                  type="button"
-                  onClick={() => handleColorChange(color.value)}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center transition-transform hover:scale-110',
-                    theme.primaryColor === color.value && selectedRing
-                  )}
-                  style={{ backgroundColor: color.value }}
-                  title={color.name}
-                >
-                  {theme.primaryColor === color.value && <Check size={18} className="text-white" />}
-                </button>
-              ))}
+          <Field label="Primary Color" hint={`Current: ${theme.primaryColor}`}>
+            <ColorChoices choices={colorChoices} value={theme.primaryColor} onChange={handleColorChange} custom />
+          </Field>
 
-              <div className="relative">
-                <input
-                  type="color"
-                  value={customColor}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="absolute inset-0 h-10 w-10 cursor-pointer opacity-0"
-                  title="Custom color"
-                />
-                <div
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center border-2 border-dashed border-muted-foreground/50',
-                    isCustomColor && selectedRing
-                  )}
-                  style={{ backgroundColor: isCustomColor ? theme.primaryColor : 'transparent' }}
-                >
-                  {isCustomColor ? (
-                    <Check size={18} className="text-white" />
-                  ) : (
-                    <Brush size={16} className="text-muted-foreground" />
-                  )}
-                </div>
-              </div>
-            </div>
-          </SettingsField>
-
-          <SettingsField label="Accent Color" hint={`Current: ${theme.accentColor || 'Not set'}`}>
-            <div className="flex flex-wrap gap-3">
-              {PRESET_COLORS.map((color) => (
-                <button
-                  key={color.value}
-                  type="button"
-                  onClick={() => updateWorkspaceTheme({ accentColor: color.value })}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center transition-transform hover:scale-110',
-                    theme.accentColor === color.value && selectedRing
-                  )}
-                  style={{ backgroundColor: color.value }}
-                  title={color.name}
-                >
-                  {theme.accentColor === color.value && <Check size={16} className="text-white" />}
-                </button>
-              ))}
-            </div>
-          </SettingsField>
-
+          <Field label="Accent Color" hint={`Current: ${theme.accentColor || 'Not set'}`}>
+            <ColorChoices
+              choices={colorChoices}
+              value={theme.accentColor ?? ''}
+              onChange={(color) => updateWorkspaceTheme({ accentColor: color })}
+              size={16}
+            />
+          </Field>
         </div>
-      </SettingsSection>
-
-      <PlatformFiles workspaceId={workspace.id} />
+      </Card>
 
       {canEdit && workspace && <WorkspaceConfiguration workspaceId={workspace.id} />}
+
+      <MoveOrganizationDialog
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        from={ownOrganization}
+        to={moveTo}
+        onCancel={() => setMoveTo(null)}
+        onMoved={handleMoved}
+      />
     </div>
   );
 }

@@ -27,12 +27,37 @@ const labels = (input: SettingsLevelsInput, id: string) =>
 
 const all: SettingsLevelsInput = {
   ...member,
-  workspace: { id: 'ws-1', groups: SETTINGS_GROUPS },
+  workspace: { id: 'ws-1', name: 'Support', groups: SETTINGS_GROUPS },
   organization: { id: 'acme', name: 'Acme', items: orgSettingsNavForRole('admin', { access: { actions: { 'iam:ListPolicies': true, 'iam:ListGroups': true } } }), current: true },
   platform: visiblePlatformSettingsGroups({ 'nexus:ReadSystem': true, 'nexus:ListUsers': true }),
 };
 
 describe('the levels of Settings', () => {
+  it('says what every page is for, at every level: its link\'s hover tip, one short line', () => {
+    const everything: SettingsLevelsInput = {
+      ...all,
+      otherOrganizations: [{ id: 'globex', name: 'Globex' }],
+      platform: visiblePlatformSettingsGroups({
+        'nexus:ReadSystem': true,
+        'nexus:ListUsers': true,
+        'nexus:ListDrives': true,
+        'iam:ListPolicies': true,
+        'iam:ListGroups': true,
+        'iam:ListPrincipals': true,
+        'iam:ListManifests': true,
+        'iam:Explain': true,
+      }),
+    };
+    const links = settingsLevels(everything).flatMap((level) =>
+      level.groups.flatMap((group) => group.links.map((link) => ({ level: level.id, ...link })))
+    );
+    expect(links.filter((link) => !link.description).map((link) => `${link.level} › ${link.label}`)).toEqual([]);
+    for (const link of links) {
+      expect(link.description!.length, `${link.level} › ${link.label}`).toBeLessThanOrEqual(80);
+      expect(link.description!.endsWith('.'), `${link.level} › ${link.label}`).toBe(false);
+    }
+  });
+
   it('shows a member their account alone', () => {
     expect(titles(member)).toEqual(['Account']);
   });
@@ -40,7 +65,7 @@ describe('the levels of Settings', () => {
   it('goes from the widest level to the narrowest, each with only what the caller opens', () => {
     expect(titles(all)).toEqual(['Platform', 'Organization', 'Workspace', 'Account']);
     expect(labels(all, 'organization')).toContain('Users');
-    expect(labels(all, 'platform')).toEqual(expect.arrayContaining(['General', 'Organizations', 'Users', 'Jobs']));
+    expect(labels(all, 'platform')).toEqual(expect.arrayContaining(['General', 'Organizations', 'Users', 'Orchestrations']));
     expect(labels(all, 'platform')).not.toContain('Roles & permissions');
     expect(labels(all, 'organization')).toEqual(expect.arrayContaining(['Users', 'Policies', 'Groups']));
     expect(labels(all, 'organization')).not.toContain('Roles & permissions');
@@ -50,18 +75,23 @@ describe('the levels of Settings', () => {
     const organization = settingsLevels(all).find((level) => level.id === 'organization');
     expect(organization?.groups.map((group) => group.label)).toEqual([null, 'Access']);
     expect(organization?.groups[1].links.map((link) => [link.label, link.href])).toEqual([
-      ['Groups', '/organizations/acme/settings/groups'],
       ['Policies', '/organizations/acme/settings/policies'],
+      ['Features', '/organizations/acme/settings/features'],
+      ['Core Services', '/organizations/acme/settings/core-services'],
+      ['Modules', '/organizations/acme/settings/modules'],
     ]);
+    // Groups sit with the people, right under Users.
+    const own = organization?.groups[0].links.map((link) => link.label) ?? [];
+    expect(own.slice(own.indexOf('Users'), own.indexOf('Users') + 2)).toEqual(['Users', 'Groups']);
   });
 
   it('keeps every group of the platform, each under its heading, Layers and Diagrams in System', () => {
     const platform = settingsLevels(all).find((level) => level.id === 'platform');
-    expect(platform?.groups.map((group) => group.label)).toEqual(['Administration', 'Access', 'System', 'Activity', 'Resources', 'Data']);
-    expect(platform?.groups[1].links.map((link) => link.label)).toEqual(['Audit']);
+    expect(platform?.groups.map((group) => group.label)).toEqual([null, 'Access', 'System', 'Observability', 'Resources', 'Data']);
+    expect(platform?.groups[1].links.map((link) => link.label)).toEqual(['Features', 'Core Services', 'Modules', 'Datasets', 'Vectors', 'Audit']);
     expect(platform?.groups[2].links.map((link) => link.label)).toEqual(expect.arrayContaining(['Layers', 'Diagrams']));
     const usersOnly = settingsLevels({ ...member, platform: visiblePlatformSettingsGroups({ 'nexus:ListUsers': true }) });
-    expect(usersOnly[0].groups).toMatchObject([{ label: 'Administration', links: [{ label: 'Users' }] }]);
+    expect(usersOnly[0].groups).toMatchObject([{ label: null, links: [{ label: 'Users' }] }]);
   });
 
   it('roots the workspace pages at the workspace, its later groups named under the level', () => {
@@ -81,25 +111,25 @@ describe('the levels of Settings', () => {
     expect(titles(input)).toEqual(['Account']);
   });
 
-  it('names the organization when the caller opens several, and links the others', () => {
+  it('links the other organizations when the caller opens several, the tab staying unnamed', () => {
     const input: SettingsLevelsInput = {
       ...member,
       organization: { id: 'acme', name: 'Acme', items: orgSettingsNavForRole('admin', { access: null }), current: true },
       otherOrganizations: [{ id: 'beta', name: 'Beta' }],
     };
     const organization = settingsLevels(input).find((level) => level.id === 'organization');
-    expect(organization?.label).toBe('Organization · Acme');
+    expect(organization?.label).toBe('Organization');
     expect(organization?.groups.at(-1)).toMatchObject({
       label: 'Other organizations',
       links: [{ label: 'Beta', href: '/organizations/beta/settings' }],
     });
   });
 
-  it('names the organization when it is not the current workspace\'s', () => {
+  it('calls the tab Organization whichever organization it opens', () => {
     const items = orgSettingsNavForRole('admin', { access: null });
     const elsewhere = { ...member, organization: { id: 'acme', name: 'Acme', items, current: false } };
     const here = { ...member, organization: { id: 'acme', name: 'Acme', items, current: true } };
-    expect(titles(elsewhere)).toEqual(['Organization · Acme', 'Account']);
+    expect(titles(elsewhere)).toEqual(['Organization', 'Account']);
     expect(titles(here)).toEqual(['Organization', 'Account']);
   });
 
@@ -119,7 +149,7 @@ describe('the levels of Settings', () => {
 describe('the level the column lists', () => {
   it('is the page\'s', () => {
     const levels = settingsLevels(all);
-    expect(currentSettingsLevel(levels, '/settings/system/jobs')?.id).toBe('platform');
+    expect(currentSettingsLevel(levels, '/settings/system/orchestrations')?.id).toBe('platform');
     expect(currentSettingsLevel(levels, '/organizations/acme/settings/members')?.id).toBe('organization');
     expect(currentSettingsLevel(levels, '/workspace/ws-1/settings/agents')?.id).toBe('workspace');
     expect(currentSettingsLevel(levels, '/account')?.id).toBe('account');
@@ -143,13 +173,15 @@ describe('the tabs of Settings', () => {
   });
 
   it('are the levels, widest first, the page\'s marked and staying on the page', () => {
-    const tabs = settingsTabs(settingsLevels(all), '/settings/system/jobs', { mobile: false, lastVisited: nothingVisited });
+    const tabs = settingsTabs(settingsLevels(all), '/settings/system/orchestrations', { mobile: false, lastVisited: nothingVisited });
     expect(tabs.map((tab) => [tab.label, tab.href, tab.active])).toEqual([
-      ['Platform', '/settings/system/jobs', true],
+      ['Platform', '/settings/system/orchestrations', true],
       ['Organization', '/organizations/acme/settings/general', false],
       ['Workspace', '/workspace/ws-1/settings/general', false],
       ['Account', '/account/profile', false],
     ]);
+    // The organization and the workspace are named in their tabs.
+    expect(tabs.map((tab) => tab.name ?? null)).toEqual([null, 'Acme', 'Support', null]);
   });
 
   it('open a level where the caller left it, while that is still one of its pages', () => {

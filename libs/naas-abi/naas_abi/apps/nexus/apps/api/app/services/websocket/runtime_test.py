@@ -43,7 +43,6 @@ def socket(monkeypatch):
             "credential": credential,
             "workspaces": set(),
             "broadcast": set(),
-            "admin_events": False,
         }
         runtime._connected[sid] = user_id
         return sid
@@ -150,36 +149,6 @@ async def test_leaving_a_workspace_drops_the_right_to_send_there(team: NexusIam,
 
 
 @pytest.mark.asyncio
-async def test_the_admin_events_room_is_the_platform_administrators(team: NexusIam, socket) -> None:
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    team.platform_admin("root")
-    refused = {}
-    for user in ("owner", "admin", "viewer", "stranger"):
-        refused[user] = await runtime.join_admin_events(socket.connect(user))
-    socket.enter_room.assert_not_called()
-    assert all(r == {"error": "superadmin required"} for r in refused.values())
-
-    sid = socket.connect("root")
-    joined = await runtime.join_admin_events(sid)
-
-    assert joined == {"status": "joined", "room": ADMIN_EVENTS_ROOM}
-    socket.enter_room.assert_awaited_once_with(sid, ADMIN_EVENTS_ROOM)
-
-
-@pytest.mark.asyncio
-async def test_the_admin_events_room_follows_the_role_held_now(team: NexusIam, socket) -> None:
-    sid = socket.connect("member")
-    assert await runtime.join_admin_events(sid) == {"error": "superadmin required"}
-
-    team.platform_admin("member")
-
-    assert (await runtime.join_admin_events(sid))["status"] == "joined"
-
-
-@pytest.mark.asyncio
 async def test_connect_refuses_a_link_and_a_scoped_token(monkeypatch) -> None:
     """A link sits in a page URL: it must not open the socket. (Every other kind
     of credential is checked in ``auth/credential_boundaries_test.py``.)"""
@@ -225,24 +194,6 @@ async def test_a_joined_socket_is_in_its_workspace_room(team: NexusIam, monkeypa
 
     await runtime.leave_workspace(sid, {"workspace_id": "ws-1"})
     assert "workspace:ws-1" not in server.rooms(sid)
-
-
-@pytest.mark.asyncio
-async def test_a_platform_administrator_is_in_the_admin_events_room(
-    team: NexusIam, monkeypatch
-) -> None:
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    team.platform_admin("root")
-    server, sid = await _real_server(monkeypatch, "root")
-
-    await runtime.join_admin_events(sid)
-    assert ADMIN_EVENTS_ROOM in server.rooms(sid)
-
-    await runtime.leave_admin_events(sid)
-    assert ADMIN_EVENTS_ROOM not in server.rooms(sid)
 
 
 # -- #904 C9: Socket.IO keeps packets out of the log ---------------------------------------------
@@ -354,28 +305,6 @@ async def test_a_socket_leaves_a_workspace_its_user_lost(team: NexusIam, socket,
 
 
 @pytest.mark.asyncio
-async def test_a_socket_leaves_the_admin_room_when_the_role_is_taken_away(
-    team: NexusIam, socket, monkeypatch
-) -> None:
-    from naas_abi.apps.nexus.apps.api.app.services.websocket.admin_events import (
-        ADMIN_EVENTS_ROOM,
-    )
-
-    monkeypatch.setattr(runtime, "_session_user", AsyncMock(return_value="root"))
-    team.platform_admin("root")
-    sid = socket.connect("root", ("cookie", "secret-root"))
-    assert (await runtime.join_admin_events(sid))["status"] == "joined"
-
-    from naas_abi.apps.nexus.apps.api.app.services.iam.names import PLATFORM
-
-    team.deny("root", ["nexus:ManageSystem"], ["*"], PLATFORM)
-    await runtime.revalidate_sockets()
-
-    socket.leave_room.assert_awaited_with(sid, ADMIN_EVENTS_ROOM)
-    assert socket.sessions[sid]["admin_events"] is False
-
-
-@pytest.mark.asyncio
 async def test_a_failed_check_keeps_the_socket_until_the_next_one(
     team: NexusIam, socket, monkeypatch
 ) -> None:
@@ -402,7 +331,9 @@ def sessions_of(monkeypatch):
 
     from naas_abi.apps.nexus.apps.api.app.core import database
     from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime as oidc_runtime
-    from naas_abi.apps.nexus.apps.api.app.services.oidc.service import SessionUnverifiable
+    from naas_abi.apps.nexus.apps.api.app.services.oidc.service import (
+        SessionRefreshUnavailable,
+    )
 
     states: dict[str, str] = {}
 
@@ -414,12 +345,10 @@ def sessions_of(monkeypatch):
             return False
 
     class Service:
-        async def resolve(self, secret, *, strict=False):
+        async def resolve(self, secret):
             state = states.get(secret, "ended")
             if state == "unavailable":
-                if strict:
-                    raise SessionUnverifiable("the provider is away")
-                return None
+                raise SessionRefreshUnavailable("idp")
             if state == "ended":
                 return None
             return SimpleNamespace(id=f"s-{secret}", user_id=secret.removeprefix("secret-"))
@@ -494,6 +423,9 @@ def _deployed(monkeypatch, frontend_url: str, origins: list[str]) -> FastAPI:
     monkeypatch.setattr(
         runtime.sio.eio, "cors_allowed_origins", runtime.sio.eio.cors_allowed_origins
     )
+    # The server takes WebSocket only (#1797); the Origin is checked first, so a
+    # polling handshake shows it: polling is let in for these tests alone.
+    monkeypatch.setattr(runtime.sio.eio, "transports", ["polling", "websocket"])
     app = FastAPI()
     app.state.abi_cors_origins = origins
     return runtime.init_websocket(app)

@@ -19,18 +19,28 @@ AUDIT_PREFIX = "iam."
 Provider = Callable[[], IamAdminService]
 
 
-async def _follow_member(principal_id: str) -> None:
-    """Platform Files follows the person's workspace groups (#1590), as ``api``."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam import platform_files
+async def follow_group(group_id: str) -> None:
+    """Its members belong, through the group, to its membership container ("<W> workspace")
+    and to each container it holds a role at: what follows who belongs there (shared
+    graphs, ``MEMBERSHIPS.changed``) follows, as when Nexus moves a person. Read as ``api``:
+    an attachment the caller may not list still gives a place."""
     from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
     from naas_abi_core.engine.call_context import as_service_account
     from starlette.concurrency import run_in_threadpool
 
-    def work() -> None:
+    def places() -> list[str]:
+        iam = iam_runtime.iam()
         with as_service_account("api"):
-            platform_files.follow(iam_runtime.iam(), principal_id)
+            group = iam.get_group(group_id)
+            found = {a.scope for a in iam.list_attachments(principal_id=group_id) if a.scope}
+        membership_of = getattr(group, "membership_of", None)
+        if membership_of:
+            found.add(membership_of)
+        return sorted(found)
 
-    await run_in_threadpool(work)
+    for scope in await run_in_threadpool(places):
+        await MEMBERSHIPS.changed(scope)
 
 
 def _default() -> IamAdminService:
@@ -38,13 +48,17 @@ def _default() -> IamAdminService:
     from naas_abi.apps.nexus.apps.api.app.services.feature_access.adapters.secondary.postgres import (  # noqa: E501
         SqlFeaturePolicyStore,
     )
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.nexus_accounts import (  # noqa: E501
+        SqlAccountNames,
+    )
 
     return IamAdminService(
         EngineIamGateway(),
         SqlAdminAuditLog(lambda: database.async_engine, prefix=AUDIT_PREFIX),
         managed_from=SqlFeaturePolicyStore(lambda: database.AsyncSessionLocal()).managed_among,
         org_access_of=_org_access_of,
-        follow_member=_follow_member,
+        account_names=SqlAccountNames(lambda: database.AsyncSessionLocal()).names_of,
+        follow_group=follow_group,
     )
 
 

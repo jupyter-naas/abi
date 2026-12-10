@@ -23,6 +23,11 @@ class CollectionNotFound(ServiceError):
     pass
 
 
+class EmbeddingModelLocked(ServiceError):
+    """A collection holding vectors keeps its embedding model: re-embed into a new
+    collection to change it."""
+
+
 class VersionConflict(ServiceError):
     pass
 
@@ -93,6 +98,11 @@ class ProvisioningFailed(ServiceError):
     """The identity provider's admin API refused or failed a provisioning call."""
 
 
+class EmailDeliveryFailed(ServiceError):
+    """The mail did not leave: no sender, or the provider refused it. The
+    message is the cause (the provider's answer, never a credential)."""
+
+
 class Unimplemented(ServiceError, NotImplementedError):
     """The provider's users are managed in the provider (``provisioning: none``)."""
 
@@ -102,6 +112,7 @@ ERRORS = {
     "OBJECT_ALREADY_EXISTS": ObjectAlreadyExists,
     "DOCUMENT_NOT_FOUND": DocumentNotFound,
     "COLLECTION_NOT_FOUND": CollectionNotFound,
+    "EMBEDDING_MODEL_LOCKED": EmbeddingModelLocked,
     "VERSION_CONFLICT": VersionConflict,
     "UNIQUE_VIOLATION": UniqueViolation,
     "CACHE_NOT_FOUND": CacheNotFoundError,
@@ -118,6 +129,7 @@ ERRORS = {
     "UNAVAILABLE": ProviderUnavailable,
     "PROVISIONING_FAILED": ProvisioningFailed,
     "UNIMPLEMENTED": Unimplemented,
+    "EMAIL_DELIVERY_FAILED": EmailDeliveryFailed,
 }
 
 

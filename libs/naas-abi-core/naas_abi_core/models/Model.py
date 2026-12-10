@@ -1,10 +1,39 @@
 from datetime import datetime
 from enum import Enum, StrEnum
+from string import Formatter
 from typing import Annotated
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import Field
+
+# The task a query template names when neither the model nor the caller gives one:
+# retrieval, as Qwen3-Embedding's model card has it, without "web".
+DEFAULT_QUERY_TASK = (
+    "Given a search query, retrieve relevant passages that answer the query"
+)
+
+# The fields a query template may name.
+QUERY_TEMPLATE_FIELDS = frozenset({"task", "text"})
+
+
+def check_query_template(template: str | None) -> str | None:
+    """``template`` when it names ``{text}`` and at most ``{task}`` besides;
+    ``ValueError`` otherwise. None stays None."""
+    if template is None:
+        return None
+    try:
+        fields = {
+            field for _, field, _, _ in Formatter().parse(template) if field is not None
+        }
+    except ValueError as exc:
+        raise ValueError(f"Query template {template!r} is malformed: {exc}") from exc
+    if "text" not in fields or not fields <= QUERY_TEMPLATE_FIELDS:
+        raise ValueError(
+            f"Query template {template!r} must name {{text}}, and may name {{task}}, "
+            f"nothing else"
+        )
+    return template
 
 
 class ModelType(Enum):
@@ -202,7 +231,9 @@ class CanonicalModelId(StrEnum):
     NEMOTRON_3_SUPER_120B_A12B_FREE = "nemotron-3-super-120b-a12b:free"
     NEMOTRON_3_NANO_30B_A3B = "nemotron-3-nano-30b-a3b"
     NEMOTRON_3_NANO_30B_A3B_FREE = "nemotron-3-nano-30b-a3b:free"
-    NEMOTRON_3_NANO_OMNI_30B_A3B_REASONING_FREE = "nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    NEMOTRON_3_NANO_OMNI_30B_A3B_REASONING_FREE = (
+        "nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    )
     NEMOTRON_NANO_9B_V2 = "nemotron-nano-9b-v2"
     NEMOTRON_NANO_9B_V2_FREE = "nemotron-nano-9b-v2:free"
     NEMOTRON_NANO_12B_V2_VL_FREE = "nemotron-nano-12b-v2-vl:free"
@@ -242,6 +273,19 @@ class ModelDefinition:
                 provider=PROVIDER,
                 model=ChatOpenAI(model=MODEL_ID, ...),
             )
+
+    An embedding model that expects an instruction before each search query
+    declares it on its :class:`EmbeddingModel` (``query_template``, and
+    ``query_task`` to replace :data:`DEFAULT_QUERY_TASK`); a caller that embeds a
+    query reads it there (``EmbeddingModel.query_text``)::
+
+        model: EmbeddingModel = EmbeddingModel(
+            model_id="qwen3-embedding-0.6b",
+            provider="local",
+            model=...,
+            dimensions=1024,
+            query_template="Instruct: {task}\\nQuery:{text}",
+        )
 
     The :class:`ModuleModelLoader` finds every ``ModelDefinition`` subclass
     defined in the module's ``models/`` directory and calls
@@ -400,6 +444,18 @@ class EmbeddingModel(Model):
         int | None,
         Field(description="Output embedding dimensionality, if known"),
     ]
+    query_template: Annotated[
+        str | None,
+        Field(
+            description="How the model expects a search query, with {text} and "
+            "optionally {task} (e.g. 'Instruct: {task}\\nQuery:{text}' for "
+            "Qwen3-Embedding). None: a query is embedded as it is, as a document."
+        ),
+    ]
+    query_task: Annotated[
+        str | None,
+        Field(description="The {task} of the query template; None: DEFAULT_QUERY_TASK"),
+    ]
     model_type: ModelType = ModelType.EMBEDDING
 
     def __init__(
@@ -421,6 +477,8 @@ class EmbeddingModel(Model):
         per_request_limits: dict | None = None,
         supported_parameters: list | None = None,
         default_parameters: dict | None = None,
+        query_template: str | None = None,
+        query_task: str | None = None,
     ):
         # Bypass parent's typed-as-BaseChatModel attribute assignment by
         # initializing fields directly — Embeddings is not a BaseChatModel.
@@ -441,4 +499,17 @@ class EmbeddingModel(Model):
         self.supported_parameters = supported_parameters
         self.default_parameters = default_parameters
         self.dimensions = dimensions
+        self.query_template = check_query_template(query_template)
+        self.query_task = query_task
         self.model_type = ModelType.EMBEDDING
+
+    def query_text(self, text: str, task: str | None = None) -> str:
+        """``text`` as this model expects a search query: through its
+        ``query_template`` with ``task`` (else the model's ``query_task``, else
+        ``DEFAULT_QUERY_TASK``); the text as it is without a template. Documents
+        are embedded as they are: only queries take the template."""
+        if not self.query_template:
+            return text
+        return self.query_template.format(
+            task=task or self.query_task or DEFAULT_QUERY_TASK, text=text
+        )

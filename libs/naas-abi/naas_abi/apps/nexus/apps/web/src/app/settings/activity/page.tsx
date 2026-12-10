@@ -1,6 +1,6 @@
-import { redirect } from 'next/navigation';
-import { systemViewPath } from '../system/system-tabs';
+import { SystemPage } from '../system/system';
 
-export default function ActivityIndexPage() {
-  redirect(systemViewPath('traffic'));
+/** Settings › Activity: what happened on the platform, read from the event log (#1871). */
+export default function ActivityPage() {
+  return <SystemPage view="events" />;
 }

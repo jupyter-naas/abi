@@ -364,3 +364,323 @@ def test_pages_sso_settings_follow_the_environment_unless_yaml_sets_them(
         )
     )
     assert [p.organization for p in configured.pages_sso_portals] == ["beta"]
+
+
+def test_the_retired_pages_sso_secrets_load_and_are_ignored() -> None:
+    """``pages_sso_secret`` (every portal's) and ``pages_sso_secrets`` (one per
+    app) were HMAC secrets a portal held; Nexus signs with ES256 now. A project
+    that still sets them loads (``NexusConfig`` forbids unknown keys), nothing
+    signs with them, and the warning names no value."""
+    from naas_abi_core import logger
+
+    from naas_abi import nexus_settings_kwargs
+
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
+    try:
+        config = NexusConfig.model_validate(
+            {
+                "pages_sso_secret": "old-shared",
+                "pages_sso_secrets": {"acme.portal:site": "old-per-app"},
+            }
+        )
+    finally:
+        logger.remove(sink)
+    kwargs = nexus_settings_kwargs(config)
+    assert "pages_sso_secret" not in kwargs and "pages_sso_secrets" not in kwargs
+    assert not hasattr(config, "pages_sso_secrets")
+    assert any(
+        "pages_sso_secret and pages_sso_secrets are ignored" in line
+        and "pages_sso_signing_key" in line
+        for line in said
+    ), said
+    assert not any("old-shared" in line or "old-per-app" in line for line in said)
+
+
+def test_an_empty_retired_secret_left_by_an_old_template_loads_silently() -> None:
+    from naas_abi_core import logger
+
+    from naas_abi import nexus_settings_kwargs
+
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
+    try:
+        for empty in (
+            {"pages_sso_secret": ""},
+            {"pages_sso_secret": "  "},
+            {"pages_sso_secret": None},
+            {"pages_sso_secrets": {}},
+            {"pages_sso_secrets": {"acme.portal:x": " "}},
+        ):
+            config = NexusConfig.model_validate(empty)
+            kwargs = nexus_settings_kwargs(config)
+            assert (
+                "pages_sso_secret" not in kwargs and "pages_sso_secrets" not in kwargs
+            )
+    finally:
+        logger.remove(sink)
+    assert not any("pages_sso_secret" in line for line in said), said
+
+
+def test_the_old_pages_sso_secret_env_signs_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    monkeypatch.setenv("PAGES_SSO_SECRET", "old-shared")
+    monkeypatch.setenv("PAGES_SSO_SECRETS", '{"acme.portal:site": "old-per-app"}')
+    settings = Settings(_env_file=None)
+    assert not hasattr(settings, "pages_sso_secret")
+    assert not hasattr(settings, "pages_sso_secrets")
+
+
+# --- the engine apart from the API (#1796) ---------------------------------------
+
+
+class _Recorder:
+    """An ``ABIModule`` whose platform pipeline and secrets key are recorded."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def module(self) -> ABIModule:
+        module = object.__new__(ABIModule)
+        module._apply_platform_pipeline = lambda: self.calls.append("pipeline")  # type: ignore[method-assign]
+        module._resolve_secrets_key = lambda may_generate=True: self.calls.append(  # type: ignore[method-assign]
+            "secrets key" if may_generate else "secrets key read"
+        )
+        return module
+
+
+@pytest.fixture
+def nexus_app_built(monkeypatch) -> list[str]:
+    """``api(app)`` up to ``create_app``, which is recorded instead of run."""
+    from naas_abi.apps.nexus.apps.api.app import main
+
+    built: list[str] = []
+    monkeypatch.setattr(main, "create_app", lambda app: built.append("nexus"))
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.core.secret_key.legacy_secret_keys",
+        lambda *_: [],
+    )
+    monkeypatch.setattr(
+        ABIModule,
+        "engine",
+        property(
+            lambda self: SimpleNamespace(
+                api_configuration=SimpleNamespace(cors_origins=[]),
+                services=SimpleNamespace(
+                    object_storage=None,
+                    secret=None,
+                    triple_store=None,
+                    email=None,
+                    activity_log_available=lambda: False,
+                ),
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.core.config.settings",
+        SimpleNamespace(secret_key="", secrets_encryption_key=""),
+    )
+    return built
+
+
+@pytest.mark.parametrize("mode", ["", "all"])
+def test_one_process_runs_the_platform_pipeline_when_it_mounts_nexus(
+    monkeypatch, nexus_app_built, mode
+) -> None:
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("ABI_PROCESS_MODE", mode)
+    recorder = _Recorder()
+
+    recorder.module().api(FastAPI())
+
+    assert recorder.calls == ["pipeline", "secrets key"]
+    assert nexus_app_built == ["nexus"]
+
+
+def test_the_api_apart_from_the_engine_never_runs_the_platform_pipeline(
+    monkeypatch, nexus_app_built
+) -> None:
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("ABI_PROCESS_MODE", "api")
+    recorder = _Recorder()
+
+    recorder.module().api(FastAPI())
+
+    assert "pipeline" not in recorder.calls
+    # It reads the key the engine process made, never makes one (#1797).
+    assert recorder.calls == ["secrets key read"]
+    assert nexus_app_built == ["nexus"]
+
+
+def test_the_engine_process_runs_the_platform_pipeline_and_makes_the_key() -> None:
+    recorder = _Recorder()
+
+    recorder.module().on_engine_process()
+
+    assert recorder.calls == ["pipeline", "secrets key"]
+
+
+# --- several API workers (#1797) ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("mode", "workers", "may_generate"),
+    [
+        ("", "", True),
+        ("all", "1", True),
+        ("api", "", False),
+        ("api", "1", False),
+        ("api", "4", False),
+        # Refused before any worker starts; never a key made by several.
+        ("all", "2", False),
+    ],
+)
+def test_only_the_one_process_of_all_may_make_the_key(
+    monkeypatch, mode, workers, may_generate
+) -> None:
+    monkeypatch.setenv("ABI_PROCESS_MODE", mode)
+    monkeypatch.setenv("ABI_API_WORKERS", workers)
+
+    assert ABIModule._api_may_generate_secrets_key() is may_generate
+
+
+class _SecretStore:
+    def __init__(self, stored: str | None = None) -> None:
+        self.stored = stored
+        self.written: list[str] = []
+
+    def get(self, key: str, default=None):
+        return self.stored if key == "NEXUS_SECRETS_KEY" else default
+
+    def set(self, key: str, value: str) -> None:
+        self.written.append(key)
+        self.stored = value
+
+
+def _with_store(
+    monkeypatch, store: _SecretStore, configured: str = ""
+) -> SimpleNamespace:
+    settings = SimpleNamespace(secret_key="", secrets_encryption_key=configured)
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.core.config.settings", settings
+    )
+    monkeypatch.setattr(
+        ABIModule,
+        "engine",
+        property(lambda self: SimpleNamespace(services=SimpleNamespace(secret=store))),
+    )
+    return settings
+
+
+# Keys a start accepts (#904: twelve distinct characters at least); not secrets.
+STORED_KEY = "stored-worker-key-abcdefghijklmnopqrstuv"
+CONFIGURED_KEY = "configured-worker-key-abcdefghijklmnopqr"
+
+
+def test_an_api_worker_reads_the_stored_key(monkeypatch) -> None:
+    store = _SecretStore(stored=STORED_KEY)
+    settings = _with_store(monkeypatch, store)
+
+    object.__new__(ABIModule)._resolve_secrets_key(may_generate=False)
+
+    assert settings.secrets_encryption_key == STORED_KEY
+    assert store.written == []
+
+
+def test_an_api_worker_reads_the_configured_key(monkeypatch) -> None:
+    store = _SecretStore()
+    settings = _with_store(monkeypatch, store, configured=CONFIGURED_KEY)
+
+    object.__new__(ABIModule)._resolve_secrets_key(may_generate=False)
+
+    assert settings.secrets_encryption_key == CONFIGURED_KEY
+    assert store.written == []
+
+
+def test_an_api_worker_without_a_key_refuses_to_start(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core.secret_key import SecretsKeyMissing
+
+    store = _SecretStore()
+    _with_store(monkeypatch, store)
+
+    with pytest.raises(SecretsKeyMissing) as refused:
+        object.__new__(ABIModule)._resolve_secrets_key(may_generate=False)
+
+    assert store.written == []
+    assert "NEXUS_SECRETS_KEY" in str(refused.value)
+    assert "naas_abi_core.apps.engine" in str(refused.value)
+
+
+def test_the_one_process_still_makes_the_key_on_a_first_start(monkeypatch) -> None:
+    store = _SecretStore()
+    settings = _with_store(monkeypatch, store)
+
+    object.__new__(ABIModule)._resolve_secrets_key()
+
+    assert store.written == ["NEXUS_SECRETS_KEY"]
+    assert settings.secrets_encryption_key == store.stored
+
+
+def test_the_api_apart_never_makes_the_key_when_it_mounts_nexus(
+    monkeypatch, nexus_app_built
+) -> None:
+    from fastapi import FastAPI
+
+    from naas_abi.apps.nexus.apps.api.app.core.secret_key import SecretsKeyMissing
+
+    monkeypatch.setenv("ABI_PROCESS_MODE", "api")
+    monkeypatch.setenv("ABI_API_WORKERS", "2")
+    store = _SecretStore()
+    monkeypatch.setattr(
+        ABIModule,
+        "engine",
+        property(
+            lambda self: SimpleNamespace(
+                api_configuration=SimpleNamespace(cors_origins=[]),
+                services=SimpleNamespace(
+                    object_storage=None,
+                    secret=store,
+                    triple_store=None,
+                    email=None,
+                    activity_log_available=lambda: False,
+                ),
+            )
+        ),
+    )
+
+    with pytest.raises(SecretsKeyMissing):
+        object.__new__(ABIModule).api(FastAPI())
+
+    assert store.written == []
+    assert nexus_app_built == []
+
+
+@pytest.mark.parametrize(
+    ("database_url", "workers", "expected"),
+    [
+        ("postgresql+asyncpg://u:p@db/nexus", 1, [("Nexus database", 10, 20, 1)]),
+        ("postgresql+asyncpg://u:p@db/nexus", 4, [("Nexus database", 5, 5, 4)]),
+        ("sqlite+aiosqlite:///nexus.sqlite", 4, []),
+    ],
+)
+def test_nexus_counts_its_pool_in_each_api_worker(
+    monkeypatch, tmp_path, database_url, workers, expected
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("DATABASE_POOL_SIZE", "DATABASE_MAX_OVERFLOW"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.core.config.settings",
+        Settings(database_url=database_url),
+    )
+
+    shares = object.__new__(ABIModule).database_pools(workers)
+
+    assert [(s.name, s.size, s.overflow, s.processes) for s in shares] == expected

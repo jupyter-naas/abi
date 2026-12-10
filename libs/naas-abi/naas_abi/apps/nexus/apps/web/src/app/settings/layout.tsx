@@ -8,6 +8,8 @@ import { useRememberSettingsPath } from '@/hooks/use-remember-settings-scope';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
 import { useSettingsTabs } from '@/hooks/use-settings-levels';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTenant, useTenantStatus } from '@/contexts/tenant-context';
+import { platformBrand } from '@/lib/platform-colors';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
 import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
 import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
@@ -21,8 +23,8 @@ import {
 } from './lib/nav';
 import { PLATFORM_TABLES_PATH, platformTablePath } from './lib/tables';
 import { useTablesView } from './lib/tables-view';
-import { JobFailuresContext, useJobFailures } from './system/jobs/failures';
-import { createJobsApi } from './system/jobs/jobs-api';
+import { JobFailuresContext, useJobFailures } from './system/orchestrations/failures';
+import { createJobsApi } from './system/orchestrations/jobs-api';
 import { systemViewPath } from './system/system-tabs';
 // Same shell as Organization Settings, so both settings areas look alike.
 import '@/app/organizations/[orgId]/settings/org-settings-layout.css';
@@ -66,6 +68,10 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
   const { status, actions, retry } = usePlatformSettingsAccess({ fresh: true });
   const isMobile = useIsMobile();
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
+  // The platform's own colors (Platform Settings › General), not the last workspace's.
+  const tenant = useTenant();
+  const { loaded: tenantLoaded } = useTenantStatus();
+  const brand = platformBrand(tenant, tenantLoaded);
   const groups = useMemo(() => visiblePlatformSettingsGroups(actions), [actions]);
   const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
 
@@ -78,14 +84,14 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
   const badges = useMemo(
     () =>
       jobsBadge
-        ? { [systemViewPath('jobs')]: { text: jobsBadge, title: `${jobsBadge} failed runs since you last looked` } }
+        ? { [systemViewPath('orchestrations')]: { text: jobsBadge, title: `${jobsBadge} failed runs since you last looked` } }
         : undefined,
     [jobsBadge]
   );
 
   const { isDetail, item, table, rowId } = parsePlatformSettingsRoute(pathname);
   const isTables = item?.id === 'tables';
-  // System, Activity, Resources and Data lay out their own panes, edge to edge; the
+  // System, Observability, Resources and Data lay out their own panes, edge to edge; the
   // Administration pages keep the organization pages' margins.
   const isFramed = !!item && laysOutOwnPanes(item);
   // A table page fills the height: the table scrolls, not the page (headers stay visible).
@@ -126,7 +132,7 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
 
   return (
     <JobFailuresContext.Provider value={jobFailures}>
-      <SettingsLayoutRoot className="platform-settings-root">
+      <SettingsLayoutRoot brand={brand} className="platform-settings-root">
         <div className="org-settings-layout-left">
           <SettingsShellHeader
             detailTitle={showMobileDetail ? detailTitle : null}

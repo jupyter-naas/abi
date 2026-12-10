@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Map as MapIcon, Search, MessageSquare, BrainCircuit, Waypoints, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  GraphStar,
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -11,7 +12,6 @@ import { useFeature } from '@/hooks/use-feature';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFilesStore } from '@/stores/files';
 import { useOntologyStore } from '@/stores/ontology';
-import { lastOntologyRoute } from '@/lib/ontology-navigation';
 import {
   DEFAULT_NAV_ORDER,
   dragThresholdPx,
@@ -22,17 +22,20 @@ import {
   moveNavItem,
   shiftForReorder,
 } from '@/lib/sidebar-nav';
-import { isDocumentsNestedPath } from './documents-tree';
-import { isSlidesNestedPath } from './slides-tree';
+import { isOfficeNestedPath } from './office-tree';
 import { getWorkspacePath } from './utils';
 import { panelFromPathChange } from '../home-route';
-import { clearAppsSkipRestore } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { dockShowsLabels } from '@/lib/shell-columns';
-import { ColumnResizeHandle, useColumnResize } from '../column-resize-handle';
+import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
+import { createHoverIntent, prefetchSectionData } from '@/lib/feature-list-prefetch';
+import { awayFromDashboard, dashboardHref } from '@/lib/orchestrations-sidebar';
+import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 type SectionDef = {
   id: SidebarSection;
@@ -40,7 +43,7 @@ type SectionDef = {
   label: string;
   description: string;
   href: string;
-  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks';
+  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'vectors' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations';
   extraHref?: string;
 };
 
@@ -52,12 +55,14 @@ const SECTIONS: SectionDef[] = [
   { id: 'chat',        icon: <MessageSquare size={18} />, label: 'Chat',        description: 'Conversations with Abi and your team',  href: '/chat',        feature: 'chat' },
   { id: 'maps',        icon: <MapIcon size={18} />,       label: 'Maps',        description: 'Geographic and network presence maps',  href: '/maps',        feature: 'maps' },
   { id: 'ontology',    icon: <BrainCircuit size={18} />,  label: 'Ontology',    description: 'Explore ontology classes and relations', href: '/ontology',    feature: 'ontology' },
-  { id: 'graph',       icon: <Waypoints size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
+  { id: 'graph',       icon: <GraphStar size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
   { id: 'datasets',    icon: <Database size={18} />,      label: 'Datasets',    description: 'Manage structured datasets',            href: '/datasets',    feature: 'datasets' },
+  { id: 'vectors',     icon: <VectorsIcon size={18} />,   label: 'Vectors',     description: 'Vector collections: inspect and search embeddings', href: '/vectors', feature: 'vectors' },
   { id: 'slides',      icon: <Presentation size={18} />,  label: 'Slides',      description: 'Create and edit presentation decks',    href: '/slides',      feature: 'slides' },
   { id: 'documents',   icon: <FileText size={18} />,      label: 'Documents',   description: 'Create and edit rich documents',        href: '/documents',   feature: 'documents' },
   { id: 'sheets',      icon: <Table2 size={18} />,        label: 'Sheets',      description: 'Spreadsheets with HTML source and XLSX export', href: '/sheets', feature: 'sheets' },
   { id: 'tasks',       icon: <SquareKanban size={18} />,  label: 'Tasks',       description: 'Project tasks in weekly iterations',    href: '/tasks',       feature: 'tasks' },
+  { id: 'orchestrations', icon: <Network size={18} />,  label: 'Orchestrations', description: 'Jobs and workflows: schedules, runs and failures', href: '/orchestrations', feature: 'orchestrations' },
   { id: 'code',        icon: <Code size={18} />,          label: 'Code',        description: 'Code editor and repositories',          href: '/code',        feature: 'code' },
   { id: 'marketplace', icon: <Store size={18} />,        label: 'Marketplace', description: 'Discover and install new apps',          href: '/marketplace', feature: 'marketplace' },
 ];
@@ -130,13 +135,13 @@ export function Sidebar() {
   const setDockWidth = useWorkspaceStore((s) => s.setDockWidth);
 
   const fetchFiles = useFilesStore((s) => s.fetchFiles);
-  const openFilesEntry = useFilesStore((s) => s.openFilesEntry);
   const fetchOntology = useOntologyStore((s) => s.fetchItems);
 
   const canMaps = useFeature('maps');
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canApps = useFeature('apps');
   const canMarketplace = useFeature('marketplace');
   const canSearch = useFeature('search');
@@ -147,7 +152,11 @@ export function Sidebar() {
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
   const canTasks = useFeature('tasks');
+  const canOrchestrations = useFeature('orchestrations');
+  // What needs looking at, on its item (Orchestrations: failed runs not seen yet).
+  const railBadges = useRailBadges();
   const settingsHref = useSettingsHref();
+  const featureEntryPath = useFeatureEntryPath();
 
   useEffect(() => {
     setMounted(true);
@@ -246,6 +255,7 @@ export function Sidebar() {
     if (feature === 'chat') return !!canChat;
     if (feature === 'files') return !!canFiles;
     if (feature === 'datasets') return !!canDatasets;
+    if (feature === 'vectors') return !!canVectors;
     if (feature === 'apps') return !!canApps;
     if (feature === 'marketplace') return !!canMarketplace;
     if (feature === 'search') return !!canSearch;
@@ -256,6 +266,7 @@ export function Sidebar() {
     if (feature === 'documents') return !!canDocuments;
     if (feature === 'sheets') return !!canSheets;
     if (feature === 'tasks') return !!canTasks;
+    if (feature === 'orchestrations') return !!canOrchestrations;
     return true;
   };
 
@@ -280,7 +291,7 @@ export function Sidebar() {
       .filter((s) => isFeatureEnabled(s.feature))
       .sort((a, b) => (index.get(a.id) ?? 999) - (index.get(b.id) ?? 999));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks]);
+  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canVectors, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks, canOrchestrations]);
 
   const dockLayout = layoutDockNav(
     navMeasure?.available ?? Number.POSITIVE_INFINITY,
@@ -295,24 +306,24 @@ export function Sidebar() {
     ? []
     : orderedSections.slice(dockLayout.visibleCount);
 
-  const getDefaultPath = useCallback((sectionId: SidebarSection): string | undefined => {
+  // A section's top: where a new tab opens it, and where clicking it again goes back to.
+  const getHomePath = useCallback((sectionId: SidebarSection): string | undefined => {
     switch (sectionId) {
       case 'home':     return getWorkspacePath(currentWorkspaceId, '/home');
       case 'maps':     return getWorkspacePath(currentWorkspaceId, '/maps');
       case 'search':   return getWorkspacePath(currentWorkspaceId, '/search');
       case 'chat':     return getWorkspacePath(currentWorkspaceId, '/chat');
-      case 'ontology': {
-        const params = lastOntologyRoute(currentWorkspaceId);
-        return getWorkspacePath(currentWorkspaceId, `/ontology?${params.toString()}`);
-      }
+      case 'ontology': return getWorkspacePath(currentWorkspaceId, '/ontology');
       case 'graph':    return getWorkspacePath(currentWorkspaceId, '/graph/explorer');
       case 'files':    return getWorkspacePath(currentWorkspaceId, '/files');
       case 'datasets': return getWorkspacePath(currentWorkspaceId, '/datasets');
+      case 'vectors':  return getWorkspacePath(currentWorkspaceId, '/vectors');
       case 'code':     return getWorkspacePath(currentWorkspaceId, '/code');
       case 'slides':   return getWorkspacePath(currentWorkspaceId, '/slides');
       case 'documents': return getWorkspacePath(currentWorkspaceId, '/documents');
       case 'sheets':    return getWorkspacePath(currentWorkspaceId, '/sheets');
       case 'tasks':     return getWorkspacePath(currentWorkspaceId, '/tasks');
+      case 'orchestrations': return getWorkspacePath(currentWorkspaceId, '/orchestrations');
       case 'apps':         return getWorkspacePath(currentWorkspaceId, '/apps');
       case 'marketplace':  return getWorkspacePath(currentWorkspaceId, '/marketplace');
       case 'settings':     return settingsHref;
@@ -320,19 +331,44 @@ export function Sidebar() {
     }
   }, [currentWorkspaceId, settingsHref]);
 
+  // Where a click opens a section: the feature's last page in this tab, else its top.
+  const getDefaultPath = useCallback((sectionId: SidebarSection): string | undefined => {
+    const home = getHomePath(sectionId);
+    return home && sectionId !== 'settings' ? featureEntryPath(home) : home;
+  }, [getHomePath, featureEntryPath]);
+
+  // At mount, each section's code: its top route (stable) and its panel. Not the route
+  // remembered in this tab, which moves as the user works in a feature and would be stale by
+  // the click: hover, focus and click prefetch that exact route, with its list data.
   useEffect(() => {
     if (!currentWorkspaceId) return;
     for (const section of orderedSections) {
-      const path = getDefaultPath(section.id);
+      const path = getHomePath(section.id);
       if (path) router.prefetch(path);
       prefetchSectionPanel(section.id);
     }
-  }, [currentWorkspaceId, getDefaultPath, orderedSections, router]);
+  }, [currentWorkspaceId, getHomePath, orderedSections, router]);
+
+  // A section's list data, warmed when the pointer rests on its item (a pointer crossing
+  // the rail warms nothing), when it is focused or clicked; never for a feature the caller
+  // may not open.
+  const [hoverIntent] = useState(createHoverIntent);
+  useEffect(() => () => hoverIntent.leave(), [hoverIntent]);
+  const warmSection = (section: SectionDef) =>
+    prefetchSectionData(section.id, currentWorkspaceId, isFeatureEnabled(section.feature));
+  const prefetchRoute = (section: SectionDef) => {
+    const path = getDefaultPath(section.id);
+    if (path) router.prefetch(path);
+    prefetchSectionPanel(section.id);
+  };
 
   const handleSectionClick = (section: SectionDef) => {
     setHoverTip(null);
-    clearAppsSkipRestore();
+    // The list read starts with the click, alongside the route's code.
+    hoverIntent.leave();
+    warmSection(section);
     const path = getDefaultPath(section.id);
+    const home = getHomePath(section.id);
     const navigates = !!path && path.split('?')[0] !== pathname;
     const navigate = () => {
       if (!path) return;
@@ -340,7 +376,7 @@ export function Sidebar() {
       router.push(path);
     };
     const shown = intendedPanelRef.current;
-    // Query-only change (e.g. Ontology's restored route): the pathname stays
+    // Query-only change (e.g. a feature's remembered route): the pathname stays
     // put, so the reconciler will not run; switch the column here.
     const pushQueryOnly = () => {
       if (path && path !== pathname + window.location.search) router.push(path);
@@ -358,16 +394,18 @@ export function Sidebar() {
       return;
     }
     if (shown === section.id) {
-      if (section.id === 'slides') {
-        const gallery = getDefaultPath('slides');
-        if (gallery && isSlidesNestedPath(pathname, gallery)) {
-          router.push(gallery);
-          return;
-        }
+      // Orchestrations away from its dashboard (a tab, a job, a run): back to the dashboard
+      // (Overview), the panel kept open on it, not closed.
+      if (section.id === 'orchestrations' && home && awayFromDashboard(pathname, window.location.search, home)) {
+        router.push(dashboardHref(home, window.location.search));
+        return;
       }
-      if (section.id === 'documents') {
-        const gallery = getDefaultPath('documents');
-        if (gallery && isDocumentsNestedPath(pathname, gallery)) {
+      // In an item of Slides, Documents or Sheets: back to its "All …" gallery, the panel kept.
+      if (section.id === 'slides' || section.id === 'documents' || section.id === 'sheets') {
+        const gallery = home;
+        // An item, or its preview on the gallery (`?open=`): back to "All …".
+        const previewing = new URLSearchParams(window.location.search).has('open');
+        if (gallery && (isOfficeNestedPath(pathname, gallery) || (previewing && pathname === gallery))) {
           router.push(gallery);
           return;
         }
@@ -375,7 +413,6 @@ export function Sidebar() {
       showPanel(null);
       return;
     }
-    if (section.id === 'files') openFilesEntry(); // All Views / Workspace Files
     prefetchSectionPanel(section.id);
     if (navigates) {
       navigate();
@@ -674,13 +711,19 @@ export function Sidebar() {
               onPointerUp={(e) => onItemPointerUp(section, e)}
               onPointerCancel={onItemPointerCancel}
               onPointerEnter={(e) => {
-                const path = getDefaultPath(section.id);
-                if (path) router.prefetch(path);
-                prefetchSectionPanel(section.id);
+                prefetchRoute(section);
+                hoverIntent.enter(section.id, () => warmSection(section));
                 showHoverTip(section, e.currentTarget);
               }}
-              onPointerLeave={hideHoverTip}
-              onFocus={(e) => showHoverTip(section, e.currentTarget)}
+              onPointerLeave={() => {
+                hoverIntent.leave();
+                hideHoverTip();
+              }}
+              onFocus={(e) => {
+                prefetchRoute(section);
+                warmSection(section);
+                showHoverTip(section, e.currentTarget);
+              }}
               onBlur={hideHoverTip}
               onClick={(e) => {
                 if (didDragRef.current) {
@@ -689,9 +732,9 @@ export function Sidebar() {
                   didDragRef.current = false;
                 }
               }}
-              aria-label={section.label}
+              aria-label={railLabel(section.label, railBadges[section.id])}
               className={cn(
-                'flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
+                'relative flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
                 'hover:bg-workspace-accent-10 hover:text-workspace-accent',
                 active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-muted-foreground',
                 labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center',
@@ -712,6 +755,7 @@ export function Sidebar() {
             >
               <span className="flex-shrink-0 pointer-events-none">{section.icon}</span>
               {labeled && <span className="truncate text-sm font-medium pointer-events-none">{section.label}</span>}
+              <RailBadgeMark badge={railBadges[section.id]} labeled={labeled} />
             </button>
           );
         })}
@@ -721,7 +765,7 @@ export function Sidebar() {
             type="button"
             data-dock-more=""
             data-testid="dock-more"
-            aria-label="More"
+            aria-label={overflowSections.some((s) => railBadges[s.id]) ? 'More, something needs looking at' : 'More'}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
             onClick={() => {
@@ -739,7 +783,7 @@ export function Sidebar() {
             )}
             onPointerLeave={hideHoverTip}
             className={cn(
-              'flex flex-shrink-0 items-center rounded-lg outline-none focus-visible:ring-0',
+              'relative flex flex-shrink-0 items-center rounded-lg outline-none focus-visible:ring-0',
               'hover:bg-workspace-accent-10 hover:text-workspace-accent',
               moreOpen || overflowSections.some((section) => isSectionActive(section))
                 ? 'bg-workspace-accent-15 text-workspace-accent'
@@ -749,6 +793,16 @@ export function Sidebar() {
           >
             <MoreHorizontal size={18} className="flex-shrink-0" />
             {labeled && <span className="truncate text-sm font-medium">More</span>}
+            {overflowSections.some((s) => railBadges[s.id]) && (
+              <span
+                aria-hidden="true"
+                data-rail-badge=""
+                className={cn(
+                  'pointer-events-none h-2 w-2 rounded-full bg-destructive',
+                  labeled ? 'ml-auto' : 'absolute right-1 top-1',
+                )}
+              />
+            )}
           </button>
         )}
       </nav>
@@ -842,7 +896,11 @@ export function Sidebar() {
                 key={section.id}
                 type="button"
                 role="menuitem"
-                onPointerEnter={() => prefetchSectionPanel(section.id)}
+                onPointerEnter={() => {
+                  prefetchRoute(section);
+                  hoverIntent.enter(section.id, () => warmSection(section));
+                }}
+                onPointerLeave={() => hoverIntent.leave()}
                 onClick={() => {
                   setMoreOpen(false);
                   handleSectionClick(section);
@@ -858,6 +916,7 @@ export function Sidebar() {
                   <span className="block truncate text-sm font-medium">{section.label}</span>
                   <span className="block truncate text-xs text-muted-foreground">{section.description}</span>
                 </span>
+                <RailBadgeMark badge={railBadges[section.id]} labeled />
               </button>
             );
           })}

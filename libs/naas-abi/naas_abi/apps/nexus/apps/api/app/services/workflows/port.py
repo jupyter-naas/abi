@@ -9,6 +9,7 @@ alone (``module:ReadWorkflowRuns`` / ``ReadPipelineRuns``).
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -30,6 +31,10 @@ class RunOwnersPort(ABC):
 
     @abstractmethod
     async def get(self, module_id: str, run_id: str) -> RunOwner | None: ...
+
+    @abstractmethod
+    async def get_many(self, keys: Collection[tuple[str, str]]) -> dict[tuple[str, str], RunOwner]:
+        """The owners of the runs ``keys`` names (``(module_id, run_id)``) that have one."""
 
     @abstractmethod
     async def list_for(self, user_id: str, workspace_id: str, limit: int) -> list[RunOwner]:

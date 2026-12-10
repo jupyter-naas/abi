@@ -12,10 +12,10 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import jwt
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
-from jose import jwt as jose_jwt
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
 from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
     mint_app_html_access_token,
@@ -135,7 +135,7 @@ OLD_SECRET = "the-key-nexus-used-to-sign-with"
 
 
 def _legacy_jwt(**claims) -> str:
-    return jose_jwt.encode(
+    return jwt.encode(
         {"jti": "j", "exp": datetime.now(UTC) + timedelta(days=30), **claims},
         OLD_SECRET,
         algorithm="HS256",

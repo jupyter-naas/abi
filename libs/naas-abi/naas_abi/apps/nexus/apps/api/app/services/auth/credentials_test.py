@@ -109,7 +109,7 @@ OLD_SECRET = "the-key-nexus-used-to-sign-with"
 
 
 def _old_jwt(**claims):
-    from jose import jwt
+    import jwt
 
     return jwt.encode(
         {"jti": "j", "exp": datetime.now(UTC) + timedelta(hours=1), **claims},

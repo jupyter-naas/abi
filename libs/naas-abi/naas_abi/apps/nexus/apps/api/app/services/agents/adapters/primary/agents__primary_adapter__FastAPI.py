@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+import weakref
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
@@ -71,8 +72,9 @@ _agent_class_registry: dict[str, type[Agent]] | None = None
 _agent_class_modules: dict[str, str] = {}
 _agent_class_registry_lock = threading.Lock()
 
-# Serialize POST /sync per workspace inside one API worker. Cross-worker races
-# are blocked by uq_agent_configs_workspace_class_name (migration 0041).
+# Serialize a reconcile (POST /sync, or the seeding of an empty roster) per
+# workspace inside one API worker; a plain listing never takes it. Cross-worker
+# races are blocked by uq_agent_configs_workspace_class_name (migration 0041).
 _workspace_sync_locks: dict[str, asyncio.Lock] = {}
 _workspace_sync_locks_guard = threading.Lock()
 
@@ -214,10 +216,9 @@ async def served_agents(agents: list[AgentRecord]) -> list[AgentRecord]:
     not list them); all of them when discovery cannot be read."""
     if not any(agent.provider == REMOTE_PROVIDER for agent in agents):
         return agents
-    remote = await _discovered_remote_agents()
-    if remote is None:
+    served = await _current_remote_agents()
+    if served is None:
         return agents
-    served = {agent.key for agent in remote}
     return [
         agent for agent in agents if agent.provider != REMOTE_PROVIDER or agent.class_name in served
     ]
@@ -704,11 +705,23 @@ async def _dedupe_agents_by_class_name(
     return kept
 
 
-# The last agents read from discovery, by key: remote rows take their display
-# name, avatar and suggestions from it. Refreshed by every reconcile, and when
-# older than REMOTE_PRESENTATION_SECONDS on a listing that has remote rows.
+# The last agents read from discovery, by key: which remote rows a listing
+# serves (``served_agents``) and their display name, avatar and suggestions.
+# Refreshed by every reconcile, and when older than REMOTE_PRESENTATION_SECONDS
+# on a listing that has remote rows.
+#
+# The snapshot is the process's: each API worker reads discovery on its own, at
+# most once per REMOTE_PRESENTATION_SECONDS. It is replaced whole (one tuple
+# assignment), so any thread or event loop reads either the old or the new one.
+# A stale snapshot is read again once per event loop however many listings ask
+# at that moment (``_discovery_reads``): asyncio tasks belong to their loop, so
+# the in-flight read is kept per loop, never shared across loops.
 REMOTE_PRESENTATION_SECONDS = 30.0
 _remote_presentation: tuple[float, dict[str, RemoteAgent]] | None = None
+_discovery_reads: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Task[list[RemoteAgent] | None]
+] = weakref.WeakKeyDictionary()
+_discovery_reads_guard = threading.Lock()
 
 
 async def _discovered_remote_agents() -> list[RemoteAgent] | None:
@@ -725,14 +738,41 @@ async def _discovered_remote_agents() -> list[RemoteAgent] | None:
     return agents
 
 
+async def _shared_discovery_read() -> list[RemoteAgent] | None:
+    """``_discovered_remote_agents()``, one read in flight per event loop: listings
+    that find the snapshot stale together wait on the same read. A listing whose
+    request is cancelled leaves the read running for the others."""
+    loop = asyncio.get_running_loop()
+    with _discovery_reads_guard:
+        read = _discovery_reads.get(loop)
+        if read is None or read.done():
+            read = loop.create_task(_discovered_remote_agents())
+            _discovery_reads[loop] = read
+    return await asyncio.shield(read)
+
+
+async def _current_remote_agents() -> dict[str, RemoteAgent] | None:
+    """The remote agents discovery serves, by key, from the snapshot while it is
+    fresh, else read again; None when discovery cannot be read (and the snapshot
+    is stale): the caller then keeps every remote row."""
+    cached = _remote_presentation
+    if cached is not None and time.monotonic() - cached[0] <= REMOTE_PRESENTATION_SECONDS:
+        return cached[1]
+    agents = await _shared_discovery_read()
+    if agents is None:
+        return None
+    return {agent.key: agent for agent in agents}
+
+
 async def _remote_agents_by_key(agent_list: Iterable[AgentRecord]) -> dict[str, RemoteAgent]:
-    """Discovered remote agents by key, read again when stale and needed."""
+    """Discovered remote agents by key, read again when stale and needed; the last
+    snapshot, however old, when discovery cannot be read."""
     if not any(agent.provider == REMOTE_PROVIDER for agent in agent_list):
         return {}
+    current = await _current_remote_agents()
+    if current is not None:
+        return dict(current)
     cached = _remote_presentation
-    if cached is None or time.monotonic() - cached[0] > REMOTE_PRESENTATION_SECONDS:
-        await _discovered_remote_agents()
-        cached = _remote_presentation
     return dict(cached[1]) if cached is not None else {}
 
 
@@ -976,27 +1016,58 @@ async def _enriched_workspace_agents(
     if viewing():
         may_sync = False  # in a view the roster is only listed, never reconciled
 
-    async with _workspace_sync_lock(workspace_id):
+    # A plain listing reads the roster without the workspace lock: listings in one
+    # workspace never queue behind each other. Only a reconcile takes it, and
+    # reads the roster again under it before writing (another may have seeded it).
+    reconcile = may_sync and always_reconcile
+    if not reconcile:
         agent_list = await agent_service.list_workspace_agents(workspace_id=workspace_id)
-        if may_sync and (always_reconcile or not agent_list):
-            if not agent_list:
-                logger.info(
-                    "Auto-reconciling empty agent roster for workspace=%s",
-                    workspace_id,
+        reconcile = may_sync and not agent_list
+    if reconcile:
+        async with _workspace_sync_lock(workspace_id):
+            agent_list = await agent_service.list_workspace_agents(workspace_id=workspace_id)
+            if always_reconcile or not agent_list:
+                if not agent_list:
+                    logger.info(
+                        "Auto-reconciling empty agent roster for workspace=%s",
+                        workspace_id,
+                    )
+                agent_list = await _reconcile_workspace_agents(
+                    agent_service=agent_service,
+                    workspace_id=workspace_id,
+                    agent_list=agent_list,
+                    class_name_to_agent_class=class_name_to_agent_class,
+                    remote_agents=await _discovered_remote_agents(),
                 )
-            agent_list = await _reconcile_workspace_agents(
-                agent_service=agent_service,
-                workspace_id=workspace_id,
-                agent_list=agent_list,
-                class_name_to_agent_class=class_name_to_agent_class,
-                remote_agents=await _discovered_remote_agents(),
-            )
 
     visible = await _visible_to_caller(await served_agents(agent_list), current_user, workspace_id)
     remote_by_class_name = await _remote_agents_by_key(visible)
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
+        models_in_workspace,
+    )
+
+    models = await models_in_workspace(workspace_id)
     return [
-        _enrich_agent(agent, class_name_to_agent_class, remote_by_class_name) for agent in visible
+        kept_to_models(
+            _enrich_agent(agent, class_name_to_agent_class, remote_by_class_name), models
+        )
+        for agent in visible
     ]
+
+
+def kept_to_models(agent: AgentRecord, models: Any) -> AgentRecord:
+    """``agent`` as the workspace using ``models`` shows it (``iam/workspace_models``):
+    the models its picker offers are those of the agent's the workspace uses, else the
+    default; the model it runs on is the default when its own is not offered."""
+    if not models.restricted:
+        return agent
+    model_ids = agent.model_ids
+    if model_ids:
+        model_ids = models.narrowed(model_ids) or ([models.default] if models.default else [])
+    resolved = agent.resolved_model_id
+    if not models.allows(resolved):
+        resolved = models.default
+    return replace(agent, model_ids=model_ids, resolved_model_id=resolved)
 
 
 async def seed_workspace_agents(

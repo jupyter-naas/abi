@@ -39,6 +39,11 @@ Decision:
 
 - **Archive**: the zip holds what browsing the folder shows: each file (`FilesService.tree`) the caller may
   `read`, in folders they may all `list` (IAM's `filter`, as a request naming each would be decided).
+  The streamed archive keeps this: the readable files go to `FilesService.plan_folder_archive(files=...)`,
+  with `usage_limits.archive_max_bytes` as a lower byte limit.
+- **Prepared archive** (`POST /archives`, built later in the background): it holds every file below the
+  folder, so the caller must be able to read all of them (`_authorize_whole_folder`), asked again at the
+  download; else 403, and the direct download (which leaves the hidden files out) is the way.
 - **Rename**: the caller must see everything moved (`list` on each folder, `read` on each file, **the target
   included**: renaming a file you may not read would move it where you can), may delete each entry where it is,
   and may write each where it lands (`FileTree.moved_to`); else 403 and nothing moves.

@@ -11,7 +11,7 @@ TYPES = (
 
 ACTIONS = (
     # Masked values: listing never reveals a secret. The keys and their last
-    # characters are the admins' (catalog 19, #904 B8).
+    # characters are the admins' (catalog 27, #904 B8).
     action("ListSecrets", "admin", "secret", feature="settings"),
     action("CreateSecret", "admin", "secret", feature="settings"),
     action("UpdateSecret", "admin", "secret", feature="settings"),

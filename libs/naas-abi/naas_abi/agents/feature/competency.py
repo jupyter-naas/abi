@@ -471,6 +471,76 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
             terms=("workspace", "organization"),
         ),
     ),
+    "Orchestrations": (
+        _q(
+            "What can I do with Orchestrations in Nexus?",
+            "capabilities",
+            terms=("job", "workflow", "run"),
+        ),
+        _q(
+            "How does Nexus Orchestrations decide what a workspace user reads of a run? Read the code and cite the files.",
+            "implementation",
+            SOURCE_TOOLS,
+            ("restricted", "can_read_runs", "access.py"),
+        ),
+        _q(
+            "Which Nexus orchestrations can I see in this workspace?",
+            "operate",
+            ("list_orchestrations",),
+            ("orchestration", "job", "workflow", "none"),
+        ),
+        _q(
+            "Which Nexus orchestrations failed in this workspace recently?",
+            "operate",
+            ("list_orchestration_failures", "list_orchestration_runs"),
+            ("fail", "no ", "none", "échou"),
+        ),
+        _q(
+            "Pourquoi un run Nexus Orchestrations peut-il s'afficher sans son erreur ni ses logs ?",
+            "other",
+            terms=(
+                "restricted",
+                "restreint",
+                "ReadJobRuns",
+                "every-run",
+                "tous les runs",
+            ),
+        ),
+    ),
+    "Vectors": (
+        _q(
+            "What can I do with Vectors in Nexus?",
+            "capabilities",
+            terms=("collection", "embedding", "search"),
+        ),
+        _q(
+            "How does Nexus Vectors decide which vector collections a workspace shows? Read the code and cite the files.",
+            "implementation",
+            SOURCE_TOOLS,
+            ("access.py", "hides", "vectors_closed", "placed"),
+        ),
+        _q(
+            "Which Nexus vector collections can I see in this workspace, and with which embedding model?",
+            "operate",
+            ("list_vector_collections",),
+            ("collection", "embedding", "none"),
+        ),
+        _q(
+            "Search the first Nexus vector collection of this workspace for 'quarterly report'.",
+            "operate",
+            ("search_vector_collection", "list_vector_collections"),
+            ("hit", "score", "no ", "none", "embedding model"),
+        ),
+        _q(
+            "Pourquoi une recherche sémantique Nexus Vectors peut-elle être refusée sur une collection ?",
+            "other",
+            terms=(
+                "embedding",
+                "modèle",
+                "model",
+            ),
+        ),
+    ),
 }
 
 

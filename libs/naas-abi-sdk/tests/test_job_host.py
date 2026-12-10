@@ -2348,3 +2348,42 @@ def test_skip_if_running_reaches_the_descriptor_from_every_declaration():
     # A host-side setting: the published descriptor does not carry it.
     descriptor = JobDescriptor("poll", skip_if_running=True)
     assert not JobDescriptor.from_pb(descriptor.to_pb()).skip_if_running
+
+
+# --- paused schedules ---------------------------------------------------------------------
+
+
+def test_a_paused_schedule_tick_is_skipped_and_a_manual_trigger_still_runs():
+    from naas_abi_sdk.jobs import PAUSED_REASON, job_pauses_collection
+
+    docs = Documents()
+    asyncio.run(docs.put(job_pauses_collection(PROJECT), "ingest", {"paused": True}))
+    ran = []
+
+    async def handler(ctx):
+        ran.append(ctx.run_id)
+
+    tick = Msg(sequence=1, trigger="schedule")
+    tick.headers["Nats-Scheduler"] = job_subjects(PROJECT, MODULE, "ingest").schedule(0)
+    _run(_host(docs), JobDescriptor("ingest"), handler, tick)
+    by_hand = Msg(sequence=2)
+    _run(_host(docs), JobDescriptor("ingest"), handler, by_hand)
+
+    assert docs.run("ingest:1")["status"] == "SKIPPED"
+    assert docs.run("ingest:1")["skip_reason"] == PAUSED_REASON
+    assert tick.calls == [("ack",)]
+    assert ran == ["ingest:2"]
+
+
+def test_a_schedule_that_is_not_paused_runs():
+    docs = Documents()
+    ran = []
+
+    async def handler(ctx):
+        ran.append(ctx.run_id)
+
+    tick = Msg(sequence=1, trigger="schedule")
+    tick.headers["Nats-Scheduler"] = job_subjects(PROJECT, MODULE, "ingest").schedule(0)
+    _run(_host(docs), JobDescriptor("ingest"), handler, tick)
+
+    assert ran == ["ingest:1"]

@@ -48,7 +48,7 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.secondary.postgres 
 from naas_abi.apps.nexus.apps.api.app.services.oidc.port import UserConflictError
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
-from naas_abi_core.services.identity.IdentityPorts import SignInError
+from naas_abi_core.services.identity.IdentityPorts import ProviderUnavailableError, SignInError
 from naas_abi_core.services.identity.tests.fake_idp import FakeIdP
 from naas_abi_core.services.identity.tests.identity_contract import (
     bootstrapped_iam,
@@ -622,6 +622,62 @@ class NexusSignInContract(NexusHarness):
             assert session.refresh_at > session.created_at
             assert session.refresh_token_enc and session.refresh_token_enc != first_token
         assert (await client.get("/api/auth/me")).status_code == 200
+
+    # -- a provider that cannot answer a refresh (#1789) --------------------------
+
+    @pytest.fixture
+    def refresh_down(self, monkeypatch):
+        """The provider cannot answer refreshes (its storage failed under load: a
+        5xx), slowly, until ``state["down"]`` is cleared."""
+        refresh = EngineIdentityGateway.refresh
+        state = {"down": True, "asked": 0}
+
+        async def failing(gateway, *args, **kwargs):
+            if state["down"]:
+                state["asked"] += 1
+                await asyncio.sleep(0.2)
+                raise ProviderUnavailableError("POST /token: HTTP 500")
+            return await refresh(gateway, *args, **kwargs)
+
+        monkeypatch.setattr(EngineIdentityGateway, "refresh", failing)
+        return state
+
+    @pytest.mark.asyncio
+    async def test_a_refresh_the_provider_cannot_answer_keeps_the_session(
+        self, nexus, harness, refresh_down
+    ):
+        """A due session whose refresh fails for a moment is not ended: the request
+        that tried is answered 503 with ``Retry-After`` (the web app signs out on a
+        401 only), the parallel ones carry on with the session, and the next
+        request once the provider answers refreshes it."""
+        client, _, sessions = nexus
+        user = harness.create_user(f"ted-{os.urandom(3).hex()}@example.com")
+        await self._sign_in(client, harness, user)
+        async with sessions() as db:
+            stored = (await db.execute(select(AuthSessionModel))).scalars().one()
+            due = stored.created_at
+            await db.execute(update(AuthSessionModel).values(refresh_at=due))
+            await db.commit()
+
+        answers = await asyncio.gather(*(client.get("/api/auth/me") for _ in range(4)))
+        codes = sorted(a.status_code for a in answers)
+        assert 401 not in codes, [a.text for a in answers]
+        assert codes.count(503) == 1 and refresh_down["asked"] == 1, codes
+        failed = next(a for a in answers if a.status_code == 503)
+        assert failed.headers.get("retry-after")
+        session = await client.get("/api/auth/oidc/session")
+        assert session.status_code == 503, session.text
+        async with sessions() as db:
+            kept = (await db.execute(select(AuthSessionModel))).scalars().one()
+            # Not revoked, and still due: the next request tries again.
+            assert kept.revoked_at is None and kept.refresh_at == due
+
+        refresh_down["down"] = False
+        assert (await client.get("/api/auth/me")).status_code == 200
+        async with sessions() as db:
+            renewed = (await db.execute(select(AuthSessionModel))).scalars().one()
+            assert renewed.revoked_at is None and renewed.refresh_at > due
+        assert (await client.get("/api/auth/oidc/session")).status_code == 200
 
     # -- the first sign-in of a user ---------------------------------------------
 
@@ -1358,7 +1414,8 @@ class TestNexusSignInWithFakeIdP(NexusSignInContract):
             raise ProviderUnavailableError("down")
 
         monkeypatch.setattr(EngineIdentityGateway, "refresh", down)
-        assert (await client.get("/api/auth/me")).status_code == 401  # not vouched for now
+        # Not vouched for now: 503, retryable, the session kept (SessionRefreshUnavailable).
+        assert (await client.get("/api/auth/me")).status_code == 503
         # A form another page posts still cannot end it, nor can a wrong token.
         form = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"}
         assert (await client.post("/api/auth/oidc/logout", headers=form)).status_code == 403

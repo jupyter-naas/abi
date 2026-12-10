@@ -2,7 +2,7 @@ import { authFetch } from '@/stores/auth';
 import { useAgentsStore } from '@/stores/agents';
 import { dispatchDocumentUpdated, useDocumentsStore } from '@/stores/documents';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { pickDocumentsOfficeAgent } from '@/lib/pick-workspace-default-agent';
+import { pickFeaturePaneAgent } from '@/lib/pick-workspace-default-agent';
 import {
   findDocumentsPaneConversationId,
   documentsPaneConversationKey,
@@ -60,7 +60,7 @@ export type CreatedDocumentsProject = {
 };
 
 function pickDocumentsPaneAgentId(): string | null {
-  return pickDocumentsOfficeAgent(useAgentsStore.getState().agents)?.id ?? null;
+  return pickFeaturePaneAgent(useAgentsStore.getState().agents, 'documents')?.id ?? null;
 }
 
 /** Open the Documents pane beside the document so the next message can edit it.

@@ -16,6 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     UserModel,
     WorkspaceModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
 from naas_abi.apps.nexus.apps.api.app.services.iam.capabilities import ensure_capability
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
@@ -43,7 +44,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.people.service import UNBOUND_PREFIX, PeopleService
 from naas_abi.apps.nexus.apps.api.app.services.people.service_test import NOW, Mailer
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from sqlalchemy import select
 
 BUILTIN = ProviderInfo("builtin", "Built-in", "https://idp.test", "builtin")
@@ -82,6 +83,7 @@ def grouped():
     nexus = NexusIam(features_with_roles=False)
     with nexus.installed():
         org = nexus.grouped_org("org-1", "Acme")
+        nexus.org1 = org  # type: ignore[attr-defined]
         nexus.ws1 = nexus.grouped_workspace("org-1", "ws-1", "Research")  # type: ignore[attr-defined]
         nexus.ws2 = nexus.grouped_workspace("org-1", "ws-2", "Sales")  # type: ignore[attr-defined]
         for person in PEOPLE:
@@ -256,6 +258,50 @@ async def test_a_workspace_admin_adds_someone_who_exists_and_a_member_is_already
             grant=Grant("org-1", workspaces=(WorkspaceAccess("ws-1"),)),
             by=_by("wadmin"),
         )
+
+
+def _cap_in_org_access(nexus, levels: dict[str, str]) -> None:
+    """Caps in "<O> access", as Organization settings › Access levels writes them."""
+    with as_service_account("api"):
+        policy = nexus.iam.get_policy(nexus.org1.access_policy_id)
+        nexus.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=access_levels.with_levels(policy.document, "cap", levels),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["oadmin", "wadmin", "platform"])
+async def test_an_admin_adds_a_member_under_the_organizations_level_caps(people, by):
+    """A cap of "<O> access" denies an action to everyone in the organization's
+    workspaces, the admin adding someone included. Making someone a member gives them
+    the member role there, under the same cap: what the cap denies is given to nobody,
+    so it needs no cover (#1900)."""
+    nexus = people.nexus
+    if by == "platform":
+        nexus.platform_admin("platform")
+    _cap_in_org_access(nexus, {"feature:marketplace": "none"})
+    service = await people.open()
+
+    added = await service.add_existing(
+        user_id="stranger",
+        grant=Grant("org-1", workspaces=(WorkspaceAccess("ws-1"),)),
+        by=_by(by),
+        notify=False,
+    )
+
+    # Not of the organization: asked first (#905), whatever ``notify`` says; the
+    # grant is theirs once they accept.
+    assert added.id == "stranger" and added.pending is not None
+    assert people.mailer.notices == []
+    assert await MEMBERSHIPS.roles_of("stranger") == {}
+    await service.accept(invitation_id=added.pending.id, by=_by("stranger"))
+    assert await MEMBERSHIPS.roles_of("stranger") == {nexus.ws1.container: "member"}
+    # The cap still binds the new member.
+    module = f"{nexus.ws1.container}/nexus:module/any"
+    with use_call_context(nexus.context("stranger")):
+        assert not nexus.iam.authorize("nexus:ListModules", module).allowed
 
 
 @pytest.mark.asyncio

@@ -21,8 +21,10 @@ Without a bearer token, the session cookie of a sign-in through an identity
 provider names the user (``services/oidc``): its IAM principal id, with the
 IAM groups its provider's groups claim maps to. A cookie request that changes
 state without the session's CSRF token names nobody, and is marked so
-(``request.state.nexus_csrf_failed``) for a 403. The session is left on
-``request.state.nexus_session``.
+(``request.state.nexus_csrf_failed``) for a 403. A session that is due and whose
+provider could not refresh it just now names nobody either, and is marked so
+(``request.state.nexus_session_unavailable``) for a 503 the web app retries: the
+session is kept (#1789). The session is left on ``request.state.nexus_session``.
 
 Pure ASGI, so the context is set in the request's own context: async
 endpoints, sync endpoints (Starlette copies the context into the threadpool)
@@ -186,6 +188,8 @@ async def request_call_context(scope: Scope) -> CallContext:
                 state["nexus_credential"] = credential
             elif auth.csrf_failed:
                 state["nexus_csrf_failed"] = True
+            elif auth.unavailable:
+                state["nexus_session_unavailable"] = True
     view = None
     if credential is not None and cookie_session is not None and scope["type"] == "http":
         viewer = credential

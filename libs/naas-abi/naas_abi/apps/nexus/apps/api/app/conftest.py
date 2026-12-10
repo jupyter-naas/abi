@@ -83,3 +83,25 @@ async def nexus_db(tmp_path):
         await conn.run_sync(Base.metadata.create_all)
     yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def workspace_activity():
+    """What the routes record of a workspace's changes goes to memory, never to a
+    database: the store, whose ``entries`` a test reads."""
+    from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.adapters.secondary.iam_read_access import (  # noqa: E501
+        IamReadAccess,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.adapters.secondary.memory import (  # noqa: E501
+        InMemoryActivityStore,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+        use_activity_service,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.service import (
+        WorkspaceActivityService,
+    )
+
+    store = InMemoryActivityStore()
+    with use_activity_service(WorkspaceActivityService(store, IamReadAccess())):
+        yield store

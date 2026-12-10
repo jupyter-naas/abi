@@ -237,15 +237,22 @@ class FakePeopleService:
             pending=pending,
         )
 
-    async def add_existing(self, *, user_id: str, grant: Grant, by: Any) -> AddedUser:
+    async def add_existing(
+        self, *, user_id: str, grant: Grant, by: Any, notify: bool = True
+    ) -> AddedUser:
         self.calls.append(
-            ("add_existing", {"user_id": user_id, "grant": grant, "by": getattr(by, "id", by)})
+            (
+                "add_existing",
+                {"user_id": user_id, "grant": grant, "by": getattr(by, "id", by), "notify": notify},
+            )
         )
         user = self.users.get(user_id)
         if user is None:
             raise UnknownUserError(user_id)
-        added = await self._real().add_existing(user_id=user_id, grant=grant, by=by)
-        return AddedUser(**user.__dict__, sign_in_email_sent=self.sent, pending=added.pending)
+        added = await self._real().add_existing(user_id=user_id, grant=grant, by=by, notify=notify)
+        return AddedUser(
+            **user.__dict__, sign_in_email_sent=self.sent and notify, pending=added.pending
+        )
 
     async def set_level(
         self,

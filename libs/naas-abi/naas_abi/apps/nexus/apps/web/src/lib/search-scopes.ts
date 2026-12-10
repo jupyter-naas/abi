@@ -64,15 +64,16 @@ export function formatHitCount(result: Pick<ScopeResult, 'hits' | 'hasMore' | 't
 export const ALL_SCOPE = 'all';
 export const WEB_SCOPE = 'web';
 
-/** Nexus features the search can read, in sidebar order. */
+/** Nexus features the search can read, in sidebar order (Agents, not on the sidebar, last). */
 export const FEATURE_SCOPES: readonly SearchScope[] = [
-  { id: 'apps', kind: 'feature', feature: 'apps', label: 'Apps', icon: 'AppWindow', description: 'Apps in the workspace catalog' },
   { id: 'chat', kind: 'feature', feature: 'chat', label: 'Chats', icon: 'MessageSquare', description: 'Conversation titles' },
-  { id: 'files', kind: 'feature', feature: 'files', label: 'Files', icon: 'Folder', description: 'File names in Workspace Files' },
-  { id: 'documents', kind: 'feature', feature: 'documents', label: 'Documents', icon: 'FileText', description: 'Document titles' },
+  { id: 'apps', kind: 'feature', feature: 'apps', label: 'Apps', icon: 'AppWindow', description: 'Apps in the workspace catalog' },
   { id: 'slides', kind: 'feature', feature: 'slides', label: 'Slides', icon: 'Presentation', description: 'Presentation titles' },
+  { id: 'documents', kind: 'feature', feature: 'documents', label: 'Documents', icon: 'FileText', description: 'Document titles' },
   { id: 'sheets', kind: 'feature', feature: 'sheets', label: 'Sheets', icon: 'Sheet', description: 'Workbook titles' },
+  { id: 'files', kind: 'feature', feature: 'files', label: 'Files', icon: 'Folder', description: 'File names in Workspace Files' },
   { id: 'datasets', kind: 'feature', feature: 'datasets', label: 'Datasets', icon: 'Database', description: 'Dataset names and columns' },
+  { id: 'vectors', kind: 'feature', feature: 'vectors', label: 'Vectors', icon: 'Boxes', description: 'Vector collection names' },
   { id: 'ontology', kind: 'feature', feature: 'ontology', label: 'Ontology', icon: 'BookOpen', description: 'Classes, properties and individuals of the workspace ontologies' },
   { id: 'graph', kind: 'feature', feature: 'graph', label: 'Knowledge graph', icon: 'Network', description: 'Labels and definitions in the graphs this workspace can read' },
   { id: 'maps', kind: 'feature', feature: 'maps', label: 'Maps', icon: 'MapPin', description: 'Map layers' },
@@ -86,6 +87,15 @@ export const WEB_ENGINES: readonly { id: string; label: string; icon: string; de
 ];
 export const WEB_ENGINE_IDS: readonly string[] = WEB_ENGINES.map(e => e.id);
 export const webEngineScopeId = (engineId: string) => `web.${engineId}`;
+
+/**
+ * Every source of the search the workspace's offer names or leaves out
+ * (`search_source/<id>`, the API's `search.sources.ALL_SOURCES`).
+ */
+export const SEARCH_SOURCE_IDS: readonly string[] = [
+  ...FEATURE_SCOPES.map(s => s.id),
+  ...WEB_ENGINES.map(e => webEngineScopeId(e.id)),
+];
 
 /** Engines the workspace has not switched off. */
 export function allowedWebEngines(disabled: readonly string[]): string[] {

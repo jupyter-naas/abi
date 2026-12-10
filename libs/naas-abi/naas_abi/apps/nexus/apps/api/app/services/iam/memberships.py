@@ -36,9 +36,10 @@ a new organization or workspace are written as ``api`` for no user.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, TypeVar
@@ -84,7 +85,13 @@ from naas_abi_core.services.iam.IAMService import (
     attachment_resource,
     group_resource,
 )
-from naas_abi_core.services.iam.names import is_membership_scope, within, within_owner
+from naas_abi_core.services.iam.names import (
+    container_of_scope,
+    is_below,
+    is_membership_scope,
+    within,
+    within_owner,
+)
 from starlette.concurrency import run_in_threadpool
 
 _T = TypeVar("_T")
@@ -136,6 +143,37 @@ class Member:
     # Their level ("member", "viewer") in the container's organization (#905); None
     # when they are in no level group there (a role of before, held directly).
     level: str | None = None
+
+
+@dataclass(frozen=True)
+class RoleRef:
+    """One of a person's roles at a container (Workspace settings › Users › Role): a group
+    they are a member of (``kind`` "group"), or a policy attached to them (``kind`` "policy",
+    at ``scope``; None: unscoped)."""
+
+    kind: str
+    id: str
+    name: str
+    scope: str | None = None
+    # The container's own group, shown for everyone who reaches it, held or not (an
+    # admin reaches it through "<W> admins" or their organization's admins).
+    implied: bool = False
+    # A group's owner (its container, ``PLATFORM`` for the platform's).
+    owner: str | None = None
+
+
+@dataclass(frozen=True)
+class RoleGroups:
+    """The groups a container's Role is made of (Users › Role): its own group ("<W>
+    workspace"), its admins group, the level groups; and the groups never offered there
+    (``elsewhere``: its organization's people and admins, managed in Organization ›
+    Users, and Workspace admins, kept in step with the admins groups)."""
+
+    own: str | None = None
+    admins: str | None = None
+    members: str | None = None
+    viewers: str | None = None
+    elsewhere: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -347,18 +385,94 @@ class _Plan:
     org_admin_after: bool | None = None
 
 
+def _user_of(record: Any) -> str:
+    """The id Nexus names an IAM user by: a user of the built-in login of before by
+    its Nexus id (its subject), anyone else by its principal id."""
+    if record.issuer == LEGACY_NEXUS_ISSUER and record.subject:
+        return str(record.subject)
+    return str(record.id)
+
+
 class _Reading:
     """One read of who holds what through groups, as ``api`` (IAM's thread): the
-    groups, their members and the people's membership containers, each read once."""
+    groups, their members, the people and their membership containers, each read
+    once. The ``prefetch_*`` methods read many of them together (#1789): a list of
+    a workspace's people then costs a bounded number of store reads, not one per
+    group and per person; what they fill is what the one-at-a-time reads would have
+    read, and a reading without them (an IAM with no batch reads) reads lazily."""
 
     def __init__(self, iam: Any) -> None:
         self.iam = iam
         self._groups: dict[str, Any] = {}
         self._members: dict[str, list[str]] = {}
         self._containers: dict[str, list[str]] = {}
+        self._dates: dict[str, dict[str, datetime | None]] = {}
+        self._principals: dict[str, Any] = {}
         self._levels: Levels | None = None
         self._tops: dict[str, dict[str, str]] = {}
         self._legacy: dict[str, str] | None = None
+
+    def _batch(self, name: str, ids: list[str]) -> Any:
+        """``iam.<name>(ids)`` as ``api``; None when this IAM has no such read."""
+        read = getattr(self.iam, name, None)
+        if read is None or not ids:
+            return None
+        with as_service_account("api"):
+            try:
+                return read(ids)
+            except NotImplementedError:
+                return None
+
+    def prefetch_groups(self, group_ids: Iterable[str]) -> None:
+        """Read the groups ``group`` would read, together."""
+        wanted = [g for g in dict.fromkeys(group_ids) if g not in self._groups]
+        found = self._batch("get_groups", wanted)
+        if found is None:
+            return
+        for group_id in wanted:
+            self._groups[group_id] = found.get(group_id)
+
+    def prefetch_members(self, group_ids: Iterable[str]) -> None:
+        """Read the members (and their joining dates) ``members`` and ``dates``
+        would read, together."""
+        wanted = [g for g in dict.fromkeys(group_ids) if g and g not in self._members]
+        found = self._batch("list_groups_member_dates", wanted)
+        if found is None:
+            return
+        for group_id in wanted:
+            dates = found.get(group_id) or {}
+            self._members[group_id] = sorted(dates)
+            self._dates.setdefault(group_id, dict(dates))
+
+    def prefetch_containers(self, principal_ids: Iterable[str]) -> None:
+        """Read the membership containers ``containers`` would read, together."""
+        wanted = [p for p in dict.fromkeys(principal_ids) if p not in self._containers]
+        found = self._batch("list_memberships_of", wanted)
+        if found is None:
+            return
+        for principal_id in wanted:
+            self._containers[principal_id] = sorted(
+                {m.container for m in found.get(principal_id, [])}
+            )
+
+    def prefetch_principals(self, principal_ids: Iterable[str]) -> None:
+        """Read the principals ``principal`` would read, together."""
+        wanted = [p for p in dict.fromkeys(principal_ids) if p not in self._principals]
+        found = self._batch("get_principals", wanted)
+        if found is None:
+            return
+        for principal_id in wanted:
+            self._principals[principal_id] = found.get(principal_id)
+
+    def principal(self, principal_id: str) -> Any:
+        """The principal, None when IAM does not find it."""
+        if principal_id not in self._principals:
+            with as_service_account("api"):
+                try:
+                    self._principals[principal_id] = self.iam.get_principal(principal_id)
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    self._principals[principal_id] = None
+        return self._principals[principal_id]
 
     def group(self, group_id: str) -> Any:
         if group_id not in self._groups:
@@ -377,6 +491,16 @@ class _Reading:
                 except (IAMNotFoundError, ResourceNotFoundError):
                     self._members[group_id] = []
         return self._members[group_id]
+
+    def dates(self, group_id: str) -> dict[str, datetime | None]:
+        """When each member joined ``group_id`` (None: before IAM kept the date)."""
+        if group_id not in self._dates:
+            with as_service_account("api"):
+                try:
+                    self._dates[group_id] = dict(self.iam.list_group_member_dates(group_id))
+                except (IAMNotFoundError, ResourceNotFoundError, NotImplementedError):
+                    self._dates[group_id] = {}
+        return self._dates[group_id]
 
     def containers(self, principal_id: str) -> list[str]:
         """The containers ``principal_id`` is a member of (its membership groups)."""
@@ -409,6 +533,27 @@ class _Reading:
                 if within_owner(group.owner_scope, container):
                     found.append((member, container))
         return found
+
+    def reached_at(
+        self, group_id: str, scope: str, at: str, members_at: Callable[[], set[str]]
+    ) -> list[str]:
+        """The members a group's attachment at ``scope`` reaches at the container
+        ``at`` alone: ``reached_through`` narrowed to ``at``, reading only what can
+        land there. Each member when ``scope`` is ``at``; at ``${my workspaces}``,
+        those of them who are members of ``at`` (``members_at``), when ``at`` is
+        within the group's owner. Nothing for another scope, without a read."""
+        membership = is_membership_scope(scope)
+        if not membership and scope != at:
+            return []
+        group = self.group(group_id)
+        if group is None or group.status == "deleted":
+            return []
+        if not membership:
+            return list(self.members(group_id))
+        if not within_owner(group.owner_scope, at):
+            return []
+        wanted = members_at()
+        return [member for member in self.members(group_id) if member in wanted]
 
     def roles_of(self, principal_id: str) -> dict[str, list[str]]:
         """``{scope: [role]}`` the principal holds: its own role attachments and
@@ -475,10 +620,47 @@ class _Reading:
         return {p: found[p] for p in principals if p in found}
 
 
+def _records(iam: Any) -> Any | None:
+    """What reads the IAM store's records without a decision, in the engine: the
+    service's cached records (``IAMService.records``, as fresh as its decisions),
+    else its store; None for an IAM with neither (over NATS)."""
+    return getattr(iam, "records", None) or getattr(iam, "store", None)
+
+
+def _prefetch_roles(
+    store: Any, principal_ids: list[str], group_records: dict[str, Any]
+) -> tuple[dict[str, list[str]], dict[str, list[Any]]] | None:
+    """For ``roles_at`` (#1789): each person's groups and attachments, and the
+    records of their groups (into ``group_records``, None for one not found), in
+    three store reads; None when there is no store with batch reads (then each
+    person is read on their own)."""
+    if store is None or not principal_ids:
+        return None
+    try:
+        groups_of = store.groups_of_members(principal_ids)
+        missing = [
+            g
+            for g in dict.fromkeys(g for held in groups_of.values() for g in held)
+            if g not in group_records
+        ]
+        records = store.get_principals(missing) if missing else {}
+        attachments = store.attachments_for(principal_ids)
+    except (AttributeError, NotImplementedError):
+        return None
+    for group_id in missing:
+        group_records[group_id] = records.get(group_id)
+    by_principal: dict[str, list[Any]] = {}
+    for attachment in attachments:
+        by_principal.setdefault(attachment.principal_id, []).append(attachment)
+    return groups_of, by_principal
+
+
 class Memberships:
     def __init__(self, authz: Authz = AUTHZ) -> None:
         self._authz = authz
         self._listeners: list[RolesListener] = []
+        # The organizations' fan-outs to their workspaces still running (kept alive).
+        self._background: set[asyncio.Task[None]] = set()
         # Whether a (legacy) Nexus user id is a user Nexus has; set where the
         # users live (the application's startup). None: every id is vouched for.
         self.known_user: Callable[[str], Awaitable[bool]] | None = None
@@ -522,12 +704,29 @@ class Memberships:
             await CONTAINER_DEFAULTS.sync_scope(scope)
         workspace = workspace_of(scope) if is_workspace_container(scope) else None
         if workspace is None:
+            # An organization's roles reach each of its workspaces (its admins are
+            # theirs): what follows who belongs to them follows, in the background.
+            org = org_of(scope) if (is_org_container(scope) or is_below(scope)) else None
+            if org is not None and not dropped and self._listeners:
+                task = asyncio.create_task(self._notify_workspaces_of(org))
+                self._background.add(task)
+                task.add_done_callback(self._background.discard)
             return
+        await self._tell(workspace, dropped, scope)
+
+    async def _tell(self, workspace: str, dropped: bool, scope: str) -> None:
         for listener in list(self._listeners):
             try:
                 await listener(workspace, dropped)
             except Exception:  # noqa: BLE001 - a derived view never fails the change
                 logger.exception(f"Roles listener {listener!r} failed for {scope}")
+
+    async def _notify_workspaces_of(self, org_id: str) -> None:
+        for container in await self._containers(org_id):
+            if is_workspace_container(container):
+                workspace = workspace_of(container)
+                if workspace:
+                    await self._tell(workspace, False, container)
 
     # -- users and principals ----------------------------------------------------
 
@@ -568,9 +767,7 @@ class Memberships:
     def _user_id(self, iam: Any, principal_id: str) -> str:
         with as_service_account("api"):
             record = iam.get_principal(principal_id)
-        if record.issuer == LEGACY_NEXUS_ISSUER and record.subject:
-            return str(record.subject)
-        return str(record.id)
+        return _user_of(record)
 
     async def principal_id(self, user_id: str) -> str:
         """The IAM principal of a Nexus user (a user Nexus knows), created on first sight."""
@@ -615,6 +812,346 @@ class Memberships:
                 if (is_org_container(c.name) or is_workspace_container(c.name))
                 and (org_id is None or org_of(c.name) == org_id)
             )
+
+        return await self._run(work)
+
+    async def role_groups(self, scope: str) -> RoleGroups:
+        """The groups of ``scope``'s Role (``RoleGroups``): a workspace's own and admins
+        groups (its organization's people and admins managed in Organization › Users), an
+        organization's people and admins groups, or at the platform (``PLATFORM``) its
+        admins group; the level groups everywhere. As ``api``."""
+        org = org_of(scope) if scope != PLATFORM else None
+        workspace = is_workspace_container(scope)
+        org_scope = org_container(org) if org is not None and workspace else None
+        grouped = (
+            await self._grouped_of([scope, *([org_scope] if org_scope else [])])
+            if scope != PLATFORM
+            else {}
+        )
+        here = grouped.get(scope)
+        there = grouped.get(org_scope) if org_scope else None
+
+        def work(iam: Any) -> RoleGroups:
+            levels = LEVELS.peek(iam)
+            if scope == PLATFORM:
+                return RoleGroups(
+                    own=None,
+                    admins=levels.platform_admins if levels else None,
+                    members=levels.members if levels else None,
+                    viewers=levels.viewers if levels else None,
+                    elsewhere=frozenset({levels.workspace_admins} if levels else set()),
+                )
+            elsewhere = {
+                g
+                for g in (
+                    there.members_group_id if there else None,
+                    there.admins_group_id if there else None,
+                    levels.workspace_admins if levels else None,
+                    levels.platform_admins if levels else None,
+                )
+                if g
+            }
+            return RoleGroups(
+                own=str(here.members_group_id) if here and here.members_group_id else None,
+                admins=str(here.admins_group_id) if here and here.admins_group_id else None,
+                members=levels.members if levels else None,
+                viewers=levels.viewers if levels else None,
+                elsewhere=frozenset(str(g) for g in elsewhere),
+            )
+
+        return await self._run(work)
+
+    async def workspace_groups(
+        self, org_id: str, workspace_ids: Sequence[str]
+    ) -> list[tuple[str, str | None, str | None, str, str]]:
+        """Each of the organization's workspaces whose people are groups: ``(id, its own
+        group, its admins group, their names)``, as an organization's Role offers them."""
+        records = []
+        for workspace_id in workspace_ids:
+            record = await CONTAINER_DEFAULTS.grouped_record(
+                workspace_container(org_id, workspace_id)
+            )
+            if record is not None:
+                records.append((workspace_id, record))
+
+        def work(iam: Any) -> list[tuple[str, str | None, str | None, str, str]]:
+            def name(group_id: str | None) -> str:
+                if not group_id:
+                    return ""
+                try:
+                    return str(iam.get_group(group_id).name)
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    return group_id
+
+            return [
+                (
+                    workspace_id,
+                    str(r.members_group_id) if r.members_group_id else None,
+                    str(r.admins_group_id) if r.admins_group_id else None,
+                    name(r.members_group_id),
+                    name(r.admins_group_id),
+                )
+                for workspace_id, r in records
+            ]
+
+        return await self._run(work)
+
+    @staticmethod
+    def bears_on(owner: str, scope: str) -> bool:
+        """Whether a group ``owner`` owns bears on ``scope``'s Role: the platform's and
+        ``scope``'s containers' at a workspace or an organization, and at an organization
+        its workspaces' too (placing someone in them); at the platform its own alone."""
+        if scope == PLATFORM:
+            return owner == PLATFORM
+        if within_owner(owner, scope):
+            return True
+        return is_org_container(scope) and owner != PLATFORM and org_of(owner) == org_of(scope)
+
+    async def held_at(
+        self, scope: str, principal_id: str
+    ) -> tuple[set[str], dict[str, str | None]]:
+        """What ``principal_id`` holds that bears on the container ``scope``, as a change
+        of their Role reads it: the groups they are in that the platform, ``scope``'s
+        organization or ``scope`` owns, and the policies attached to them at ``scope``,
+        at a container holding it, at ``${my workspaces}`` or unscoped (policy -> the
+        scope it is attached at). Only what is kept in step with their groups is left out
+        (it follows them); as ``api``."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.access_model import (
+            COMPANIONS,
+            GRAPH_GRANT_INFIX,
+            GRAPH_GRANT_PREFIX,
+        )
+
+        def work(iam: Any) -> tuple[set[str], dict[str, str | None]]:
+            groups = {
+                str(g.id)
+                for g in iam.list_principal_groups(principal_id)
+                if g.status != "deleted" and self.bears_on(g.owner_scope, scope)
+            }
+            policies: dict[str, str | None] = {}
+            for attachment in iam.list_attachments(principal_id=principal_id):
+                where = attachment.scope
+                if scope == PLATFORM:
+                    if where is not None:
+                        continue
+                elif not (
+                    where is None
+                    or is_membership_scope(where)
+                    or within_owner(container_of_scope(where), scope)
+                ):
+                    continue
+                policy_id = str(attachment.policy_id)
+                if policy_id in COMPANIONS or policy_id in policies:
+                    continue
+                try:
+                    name = str(iam.get_policy(policy_id).name)
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    name = ""
+                if name.startswith(GRAPH_GRANT_PREFIX) and GRAPH_GRANT_INFIX in name:
+                    continue
+                policies[policy_id] = where
+            return groups, policies
+
+        return await self._run(work)
+
+    async def names_of(self, group_ids: Sequence[str], policy_ids: Sequence[str]) -> dict[str, str]:
+        """The names of these groups and policies (id -> name; an unknown one is left
+        out), read from the engine's store, as ``api``: what a person's page lists of
+        their Role, which the route authorized its caller to read."""
+
+        def work(iam: Any) -> dict[str, str]:
+            store = _records(iam) or iam
+            names: dict[str, str] = {}
+            for group_id in group_ids:
+                try:
+                    group = store.get_principal(group_id)
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    continue
+                if group is not None:
+                    names[group_id] = str(group.name or group_id)
+            for policy_id in policy_ids:
+                try:
+                    policy = store.get_policy(policy_id)
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    continue
+                if policy is not None:
+                    names[policy_id] = str(policy.name or policy_id)
+            return names
+
+        return await self._run(work)
+
+    async def roles_at(self, scope: str, principal_ids: Sequence[str]) -> dict[str, list[RoleRef]]:
+        """What counts of each person's roles at the container ``scope`` (Users › Role),
+        in this order:
+
+        1. ``scope``'s own group ("<W> workspace"), for everyone who reaches it: held, or
+           ``implied`` for an admin who reaches it through an admins group;
+        2. what gives them their place: their organization's admins group, else
+           ``scope``'s admins group, else their level (Members, Viewers);
+        3. the other groups they are in that the platform, ``scope``'s organization or
+           ``scope`` owns (capability groups, groups made by an admin; never another
+           workspace's);
+        4. the policies attached to them at ``scope``, at a container holding it, at
+           ``${my workspaces}`` or unscoped: a name once.
+
+        What is automatic is left out: "<O> people", Workspace admins, the level of an
+        admin, and the policies kept in step with groups (core's companions of the
+        platform roles, a workspace's shared-graph grants). Two reads a person, as ``api``."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.access_model import (
+            COMPANIONS,
+            GRAPH_GRANT_INFIX,
+            GRAPH_GRANT_PREFIX,
+        )
+
+        org = org_of(scope) if scope != PLATFORM else None
+        org_scope = org_container(org) if org is not None else None
+        grouped = (
+            await self._grouped_of([scope, *([org_scope] if org_scope else [])])
+            if scope != PLATFORM
+            else {}
+        )
+        here = grouped.get(scope)
+        # At a workspace its organization's; at the organization its own (the same).
+        there = grouped.get(org_scope) if org_scope else None
+        own_group = here.members_group_id if here else None
+        here_admins = here.admins_group_id if here else None
+        org_admins = there.admins_group_id if there else None
+
+        def kept_in_step(policy_id: str, name: str) -> bool:
+            return policy_id in COMPANIONS or (
+                name.startswith(GRAPH_GRANT_PREFIX) and GRAPH_GRANT_INFIX in name
+            )
+
+        def bears(attachment_scope: str | None) -> bool:
+            if attachment_scope is None or is_membership_scope(attachment_scope):
+                return True
+            return within_owner(container_of_scope(attachment_scope), scope)
+
+        def work(iam: Any) -> dict[str, list[RoleRef]]:
+            levels = LEVELS.peek(iam)
+            # A level is its organization's (#905): the level groups of ``scope``'s
+            # organization (at the platform, any organization's, found below). The
+            # platform's two are the models of each level ("Member models", "Viewer
+            # models"), kept in step with the levels: automatic once they are.
+            top = top_of(scope) if scope != PLATFORM else None
+            tops = LEVELS.peek_of(iam, top) if top is not None else None
+            level_groups: set[str] = set(tops.level_groups) if tops else set()
+            model_groups = {levels.members, levels.viewers} if levels else set()
+            # At the platform, its admins group is what gives a platform admin their place.
+            place = here_admins or (
+                levels.platform_admins if scope == PLATFORM and levels else None
+            )
+            automatic = {
+                g
+                for g in (
+                    there.members_group_id if there else None,
+                    levels and levels.workspace_admins,
+                )
+                if g
+            }
+            own_name = ""
+            if own_group:
+                try:
+                    own_name = iam.get_group(own_group).name
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    own_name = ""
+            names: dict[str, str] = {}
+            # Read from the store the service reads (in the engine), through its record
+            # caches (#1833): a list of a hundred people asks no decision per group of
+            # each (the route authorized its caller), and a list read again no store read.
+            store = _records(iam)
+            group_records: dict[str, Any] = {}
+
+            def policy_name(policy_id: str) -> str:
+                if policy_id not in names:
+                    try:
+                        found = (store or iam).get_policy(policy_id)
+                        names[policy_id] = found.name if found is not None else policy_id
+                    except (IAMNotFoundError, ResourceNotFoundError):
+                        names[policy_id] = policy_id
+                return names[policy_id]
+
+            batch = _prefetch_roles(store, list(dict.fromkeys(principal_ids)), group_records)
+
+            def groups_of(principal_id: str) -> list[Any]:
+                if store is None:
+                    return list(iam.list_principal_groups(principal_id))
+                found = []
+                held = batch[0].get(principal_id, []) if batch else store.groups_of(principal_id)
+                for group_id in held:
+                    if group_id not in group_records:
+                        try:
+                            group_records[group_id] = store.get_principal(group_id)
+                        except (IAMNotFoundError, ResourceNotFoundError):
+                            group_records[group_id] = None
+                    group = group_records[group_id]
+                    if group is not None and group.kind == "group":
+                        found.append(group)
+                return found
+
+            def attachments_of(principal_id: str) -> list[Any]:
+                if batch:
+                    return list(batch[1].get(principal_id, []))
+                return list((store or iam).list_attachments(principal_id=principal_id))
+
+            def rank(ref: RoleRef) -> int:
+                if ref.kind == "policy":
+                    return 4
+                if ref.id == own_group:
+                    return 0
+                if ref.id in (org_admins, place):
+                    return 1
+                return 2 if ref.id in level_groups else 3
+
+            found: dict[str, list[RoleRef]] = {}
+            for principal_id in dict.fromkeys(principal_ids):
+                groups = [
+                    g
+                    for g in groups_of(principal_id)
+                    if g.status != "deleted"
+                    and (
+                        within_owner(g.owner_scope, scope)
+                        # At the platform: their level of each organization.
+                        or (scope == PLATFORM and getattr(g, "level_group", False))
+                    )
+                ]
+                held = {str(g.id) for g in groups}
+                if scope == PLATFORM:
+                    level_groups |= {str(g.id) for g in groups if getattr(g, "level_group", False)}
+                hidden = set(automatic) | {
+                    str(g.id)
+                    for g in groups
+                    if str(g.id) in model_groups and not getattr(g, "level_group", False)
+                }
+                if org_admins and org_admins in held:
+                    # At a workspace, its own admins group is theirs anyway; at the
+                    # organization, it is the organization's admins group itself.
+                    hidden |= level_groups | (
+                        {here_admins} if here_admins and here_admins != org_admins else set()
+                    )
+                elif place and place in held:
+                    hidden |= level_groups
+                refs: dict[tuple[str, str], RoleRef] = {}
+                if own_group and own_name:
+                    refs[("group", own_group)] = RoleRef(
+                        "group", own_group, own_name, implied=own_group not in held, owner=scope
+                    )
+                for group in groups:
+                    key = ("group", str(group.id))
+                    if key not in refs and str(group.id) not in hidden:
+                        refs[key] = RoleRef(
+                            "group", str(group.id), group.name, owner=str(group.owner_scope)
+                        )
+                for attachment in attachments_of(principal_id):
+                    if not bears(attachment.scope):
+                        continue
+                    name = policy_name(attachment.policy_id)
+                    key = ("policy", name)
+                    if key in refs or kept_in_step(str(attachment.policy_id), name):
+                        continue
+                    refs[key] = RoleRef("policy", attachment.policy_id, name, attachment.scope)
+                found[principal_id] = sorted(refs.values(), key=lambda r: (rank(r), r.name.lower()))
+            return found
 
         return await self._run(work)
 
@@ -676,13 +1213,41 @@ class Memberships:
             if at is not None:
                 since[key] = min(at, since.get(key, at))
 
-        for role, policy in _POLICY_OF.items():
-            for attachment in iam.list_attachments(policy_id=policy):
+        # One scope asked: a group's attachment is read only where it can land
+        # there (``reached_at``), and who is a member of ``scope`` is one read of
+        # its membership groups, not one per person of every group.
+        container_members: set[str] | None = None
+
+        def members_at_scope() -> set[str]:
+            nonlocal container_members
+            if container_members is None:
+                with as_service_account("api"):
+                    container_members = set(iam.list_container_members(scope))
+            return container_members
+
+        attached = {
+            role: list(iam.list_attachments(policy_id=policy))
+            for role, policy in _POLICY_OF.items()
+        }
+        self._prefetch(
+            reading,
+            [a for found in attached.values() for a in found],
+            scope,
+            grouped,
+        )
+        for role, found_attached in attached.items():
+            for attachment in found_attached:
                 if attachment.scope is None:
                     continue
                 if not attachment.principal_id.startswith("grp_"):
                     if not is_membership_scope(attachment.scope):
                         add(attachment.scope, attachment.principal_id, role, attachment.created_at)
+                    continue
+                if scope is not None:
+                    for member in reading.reached_at(
+                        attachment.principal_id, attachment.scope, scope, members_at_scope
+                    ):
+                        add(scope, member, role, None)
                     continue
                 for member, where in reading.reached_through(
                     attachment.principal_id, attachment.scope
@@ -697,23 +1262,27 @@ class Memberships:
             )
             known = reading.levels_of(people | admins, container)
             wide = wide_scope(container)
+            joined: dict[str, datetime] = {}
+            for group_id in (record.members_group_id, record.admins_group_id):
+                for principal, at in (reading.dates(str(group_id)) if group_id else {}).items():
+                    if at is not None:
+                        joined[principal] = min(at, joined.get(principal, at))
             for principal in sorted(people | admins):
                 add(
                     container,
                     principal,
                     "admin" if principal in admins else known.get(principal, VIEWER),
-                    None,
+                    joined.get(principal),
                 )
                 if wide is not None and principal in admins:
                     add(wide, principal, "admin", None)
+        reading.prefetch_principals(principal for _where, principal in held)
         users: dict[str, str | None] = {}
         found: dict[str, list[Member]] = {}
         for (where, principal_id), names in held.items():
             if principal_id not in users:
-                try:
-                    users[principal_id] = self._user_id(iam, principal_id)
-                except (IAMNotFoundError, ResourceNotFoundError):
-                    users[principal_id] = None
+                record = reading.principal(principal_id)
+                users[principal_id] = _user_of(record) if record is not None else None
             user_id = users[principal_id]
             if user_id is None:
                 continue
@@ -730,6 +1299,48 @@ class Memberships:
             where: sorted(members, key=lambda m: (-_RANK[m.role], m.user_id))
             for where, members in found.items()
         }
+
+    @staticmethod
+    def _prefetch(
+        reading: _Reading,
+        attached: list[Any],
+        scope: str | None,
+        grouped: dict[str, DefaultsRecord] | None,
+    ) -> None:
+        """Read together what ``members_by_scope``'s pass reads one at a time
+        (#1789): the groups attached where they can land (at ``scope``, or at
+        ``${my workspaces}``); the members and joining dates of those that reach
+        it, of the grouped containers' groups and of the level groups; and, for
+        every container, the membership containers of the members of the groups
+        attached at ``${my workspaces}``."""
+        landing = [
+            a
+            for a in attached
+            if a.scope is not None
+            and a.principal_id.startswith("grp_")
+            and (scope is None or a.scope == scope or is_membership_scope(a.scope))
+        ]
+        reading.prefetch_groups(a.principal_id for a in landing)
+        wanted: list[str] = []
+        spread: list[str] = []
+        for attachment in landing:
+            group = reading.group(attachment.principal_id)
+            if group is None or group.status == "deleted":
+                continue
+            membership = is_membership_scope(attachment.scope)
+            if scope is not None and membership and not within_owner(group.owner_scope, scope):
+                continue
+            wanted.append(attachment.principal_id)
+            if scope is None and membership:
+                spread.append(attachment.principal_id)
+        for record in (grouped or {}).values():
+            wanted += [str(g) for g in (record.members_group_id, record.admins_group_id) if g]
+        levels = reading.levels()
+        if levels is not None:
+            wanted += [levels.viewers, levels.members]
+        reading.prefetch_members(wanted)
+        if spread:
+            reading.prefetch_containers(m for g in spread for m in reading.members(g))
 
     async def org_directory(self, org_id: str) -> list[DirectoryEntry]:
         """The organization's directory (``DirectoryEntry``): its members, then the
@@ -1054,7 +1665,6 @@ class Memberships:
             for policy, where in [*plan.detach, *plan.mirrored]:
                 iam.detach_policy(policy, plan.principal_id, where)
             self._sync_admin_models(iam, plan.principal_id)
-            self._follow_platform_files(iam, plan.principal_id)
         self._follow(plan.principal_id)
         if plan.level_join or plan.level_leave:
             logger.info(
@@ -1113,18 +1723,6 @@ class Memberships:
                 iam.add_group_member(group_id, principal_id)
             elif best_level != level and group_id in ids:
                 iam.remove_group_member(group_id, principal_id)
-
-    @staticmethod
-    def _follow_platform_files(iam: Any, principal_id: str) -> None:
-        """Keep the person in the Platform Files group of each workspace they belong
-        to, and in no other (``platform_files``, #1590). As ``api``. A failure is
-        logged: the next start puts every group back in step."""
-        from naas_abi.apps.nexus.apps.api.app.services.iam import platform_files
-
-        try:
-            platform_files.follow(iam, principal_id)
-        except Exception:  # noqa: BLE001 - the membership change stands
-            logger.exception(f"Platform Files could not follow {principal_id}")
 
     async def level_of(self, user_id: str, container: str | None) -> str | None:
         """The person's level ("member", "viewer") in ``container``'s organization
@@ -1910,17 +2508,6 @@ class Memberships:
         self._authz.forget_workspace(workspace_id)
         return container
 
-    @staticmethod
-    def _forget_platform_files(iam: Any, workspace_id: str) -> None:
-        """A deleted workspace's Platform Files group goes with it (#1590); a failure
-        is logged, the next start deletes it."""
-        from naas_abi.apps.nexus.apps.api.app.services.iam import platform_files
-
-        try:
-            platform_files.forget_workspace(iam, workspace_id)
-        except Exception:  # noqa: BLE001 - the workspace is gone either way
-            logger.exception(f"The Platform Files group of {workspace_id} could not be deleted")
-
     async def register_org(self, org_id: str) -> str:
         """Register an organization with IAM as a container; returns its name."""
         return await self._run(
@@ -1971,7 +2558,6 @@ class Memberships:
             held = await self._holders_below(scope)
             await self._run(lambda iam: iam.delete_container(SERVICE, WORKSPACE, workspace_id))
             await self._run(lambda iam: self._follow(*held))
-            await self._run(lambda iam: self._forget_platform_files(iam, workspace_id))
             self._authz.forget_workspace(workspace_id)
             LEVELS.forget_top(scope)
             await self._notify(scope, dropped=True)

@@ -1,1 +1,1 @@
-export { default } from './table';
+export { default } from './dataset-table';

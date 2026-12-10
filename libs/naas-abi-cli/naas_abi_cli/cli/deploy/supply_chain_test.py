@@ -205,7 +205,9 @@ def test_nexus_web_runs_the_tag_the_release_workflow_publishes(
     workflow = (REPO / ".github/workflows/build_nexus_web_container.yml").read_text(
         encoding="utf-8"
     )
-    assert 'VERSION="${RELEASE_TAG#naas-abi-v}"' in workflow
+    # The prepare job's output, which every later job tags with.
+    assert 'echo "version=${RELEASE_TAG#naas-abi-v}"' in workflow
+    assert '-t "${IMAGE}:${VERSION}"' in workflow
     monkeypatch.setattr(images_module, "version", lambda _name: installed)
     assert images_module.nexus_web_tag() == published
 

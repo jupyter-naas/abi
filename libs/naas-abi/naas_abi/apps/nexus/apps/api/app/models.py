@@ -10,6 +10,7 @@ from datetime import datetime
 from naas_abi.apps.nexus.apps.api.app.core.database import Base
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Date,
@@ -766,8 +767,8 @@ class SkillModel(Base):
 
 
 class SkillWorkspaceSwitchModel(Base):
-    """An organization skill turned on or off in one workspace of its organization,
-    by that workspace's admins."""
+    """Unused: an organization skill is no longer switched per workspace (no route
+    reads or writes it). Kept until a migration drops the table."""
 
     __tablename__ = "skill_workspace_switches"
 
@@ -965,6 +966,23 @@ class MapsSettingsModel(Base):
 
     workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
     settings = Column(Text, nullable=False)  # JSON MapsWorkspaceSettings
+    updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+# ============================================
+# Platform
+# ============================================
+
+
+class PlatformSettingModel(Base):
+    """A setting of the platform a platform admin changed, one JSON document per key
+    (``colors``: Platform Settings › General's primary and accent, over ``tenant:``)."""
+
+    __tablename__ = "platform_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, nullable=False)  # JSON
     updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 
@@ -1318,3 +1336,81 @@ class AnalyticsJobModel(Base):
 
     name = Column(String(64), primary_key=True)
     last_run_at = Column(DateTime(timezone=False), nullable=False)
+
+
+# ============================================
+# Workspace activity (migration 0075, docs/adr/20261202_workspace_activity.md)
+# ============================================
+
+
+class WorkspaceActivityModel(Base):
+    """A change made in a workspace (a graph, a dataset, a deck, a task, ...): who did
+    what to which resource, and when. Members read the rows of what they may read."""
+
+    __tablename__ = "workspace_activity"
+    __table_args__ = (
+        Index("idx_workspace_activity_ws_at", "workspace_id", "created_at"),
+        Index(
+            "idx_workspace_activity_resource",
+            "workspace_id",
+            "resource_type",
+            "resource_id",
+            "created_at",
+        ),
+    )
+
+    id = Column(String(48), primary_key=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    # No foreign key: a removed account's changes stay on the record.
+    actor_id = Column(String(255), nullable=True)
+    # created, updated, deleted, run, paused, resumed
+    action = Column(String(32), nullable=False)
+    # graph, ontology, dataset, slides, documents, sheets, task, file, app, orchestration
+    resource_type = Column(String(32), nullable=False)
+    resource_id = Column(String(1024), nullable=False)
+    summary = Column(String(500), nullable=False, default="")
+    # What the resource is called when the change was made (migration 0076): a task's
+    # id is a uuid, its title is what a reader recognises.
+    resource_label = Column(String(255), nullable=False, default="", server_default="")
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+# ============================================
+# Folder archives prepared in the background (migration 0080, #1786 S2,
+# docs/adr/20261204_prepared_folder_archives.md)
+# ============================================
+
+
+class FileArchiveJobModel(Base):
+    """A folder archive a person asked for: built into object storage by a worker,
+    downloaded by them until ``expires_at``. Datetimes are naive UTC."""
+
+    __tablename__ = "file_archive_jobs"
+    __table_args__ = (
+        Index("idx_file_archive_jobs_user_status", "user_id", "status"),
+        Index("idx_file_archive_jobs_status_created", "status", "created_at"),
+        Index("idx_file_archive_jobs_expires_at", "expires_at"),
+    )
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    # No foreign key: My Files, Platform Files and System Files belong to no workspace.
+    workspace_id = Column(String(255), nullable=True)
+    scope = Column(String(32), nullable=False)
+    # The folder's storage path, as authorized when the job was asked for.
+    path = Column(Text, nullable=False)
+    filename = Column(String(1024), nullable=False)
+    # pending, running, ready, failed, cancelled, expired
+    status = Column(String(16), nullable=False, default="pending")
+    file_count = Column(Integer, nullable=False, default=0)
+    total_bytes = Column(BigInteger, nullable=False, default=0)
+    done_files = Column(Integer, nullable=False, default=0)
+    done_bytes = Column(BigInteger, nullable=False, default=0)
+    archive_bytes = Column(BigInteger, nullable=True)
+    error_code = Column(String(64), nullable=True)
+    storage_key = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    started_at = Column(DateTime(timezone=False), nullable=True)
+    finished_at = Column(DateTime(timezone=False), nullable=True)
+    expires_at = Column(DateTime(timezone=False), nullable=True)

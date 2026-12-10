@@ -528,6 +528,7 @@ class TestScopeSwitches:
             "slides",
             "sheets",
             "datasets",
+            "vectors",
             "ontology",
             "graph",
             "maps",

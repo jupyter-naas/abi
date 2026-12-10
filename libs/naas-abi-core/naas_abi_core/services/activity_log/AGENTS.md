@@ -34,8 +34,10 @@ Nexus System app (Data tab) browses actors and their events read-only this way.
 ```python
 class IActivityLogAdapter:
     def record(event: ActivityEvent) -> None
+    def record_many(events: list[ActivityEvent]) -> None   # a batch, in order
     def query(actor_id: str, query: ActivityLogQuery | None = None) -> list[ActivityEvent]
     def query_stream(actor_id, query=None)  # context manager -> Iterator[ActivityEvent]
+    def query_across(query=None, actors=None)  # every actor, by time (default: actors read in turn)
     def list_actors() -> list[str]
     def shutdown() -> None
 
@@ -47,11 +49,32 @@ class IActivityLogDomain:    # same surface
 
 ```python
 record(event)                            # swallows exceptions, logs warning
+record_many(events)                      # a batch, each event under its own actor
 query(actor_id, query=None) -> list[ActivityEvent]
 query_stream(actor_id, query=None)       # with ... as events: same filters, lazily
+query_across(query=None, actors=None)    # with ... as events: every actor, by time
 list_actors() -> list[str]
 shutdown()                               # close adapter resources
 ```
+
+### Batches
+
+`record_many(events)` stores a batch in order: each actor's events get
+increasing `seq` in the batch's order, as if recorded one by one. An event the
+store refuses keeps no other out (the adapter raises the first error once the
+others are stored); the service, like `record`, never raises. Over NATS it is
+one request (`record_many`, a `RecordManyRequest`). The document adapter
+stores the batch in one `put_batch` of the Document Service (#1847): one call
+(one NATS request from an engine whose Document Service is remote) and one
+transaction, which creates each actor's events at its next seqs, then moves
+each actor document's `newest_seq` once by compare-and-set; a batch past
+1,000 writes or about 1 MiB of events is cut into several, one after the
+other. The SQLite adapter writes each actor's events in one transaction.
+
+Nexus records its `http.request` events this way: its middleware queues each
+event in the process (`ActivityLogBatcher`, bounded, the oldest dropped and
+counted when full) and a flusher thread sends batches as `api` (at most 200
+events, else every 2 s), so no request waits for the log.
 
 ### Streamed queries
 
@@ -68,6 +91,32 @@ sessions on `abi.svc.activity_log.v1.transfer` (operation `query`, metadata a
 `adapters/activity_log_stream_codec.py`); the core client and the SDK facade
 pin the snapshot before opening and have no unary fallback.
 
+### Across actors
+
+`query_across(query, actors)` reads the events of every actor (or of `actors`)
+in one stream ordered by `timestamp`, then actor, then `seq` (newest first with
+`newest_first`), inside the `with`; `limit` bounds the whole stream. It pages by
+time (`since` / `until`): `before_seq` and `after_seq`, one actor's cursor, are
+refused. The port's default reads each actor's `query_stream` in turn, one
+open at a time (a remote store bounds the transfer sessions a caller holds:
+a quarter of a host's), then orders them by time, taking an actor's `seq`
+order to follow its timestamps; it holds the `limit` newest (or oldest) events,
+or every match without a `limit`. The document adapter reads one
+query of the `events` collection ordered by its `timestamp` index, a page at a
+time: a frame is a range of that index, not a read of each actor's log, and
+the order is the events' time even where an actor's `seq` is not (a slow
+request is recorded after quicker ones that arrived later). Nexus's Requests
+page reads its frames this way (#1916). Wired with IAM, the stream keeps the
+actors the caller may `QueryStream` and leaves the others out.
+
+Over NATS, `query_across` is ONE transfer session (operation `query_across`,
+metadata a `QueryAcross`: the filter, and the actors when `some_actors` is
+set): the engine runs its service's `query_across`, so the store's own read and
+the IAM filter happen there, and streams the same `ActivityEvents` frames. The
+client pins `until` to now when the query leaves it open. A list of actors too
+long for a transfer's metadata (16 KiB) is not sent: the engine reads every
+actor the caller may read and the client keeps the ones named.
+
 ## Authorization
 
 `ActivityLogService` checks every operation with IAM when it is wired with it
@@ -83,25 +132,37 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
 | Operation | Action | Resource |
 |---|---|---|
 | `record` | `activity_log:Record` | `actor/<the call's actor>` |
+| `record_many` | `activity_log:Record` | `actor/<each event's actor_id>`, once per actor |
 | `query` | `activity_log:Query` | `actor/<actor_id>` |
 | `query_stream` | `activity_log:QueryStream` | `actor/<actor_id>` |
+| `query_across` | `activity_log:QueryStream` | each actor read (the others left out) |
 | `list_actors` | `activity_log:ListActors` | each actor listed |
 | `shutdown` | `activity_log:Shutdown` | `service/-` |
 
-- **The actor is the call's**, never the event's `actor_id`: the call's user,
-  else the calling service account's name (`call_actor()`). The recorded event's
-  `actor_id` is overwritten with it. An anonymous call records nothing.
-- `record` still never raises: a denied or anonymous record is logged and dropped.
+- **For `record`, the actor is the call's**, never the event's `actor_id`: the
+  call's user, else the calling service account's name (`call_actor()`). The
+  recorded event's `actor_id` is overwritten with it. An anonymous call records
+  nothing.
+- **For `record_many`, each event keeps its `actor_id`**, and the caller needs
+  `Record` on each actor the batch names (checked once per actor per batch). A
+  user (or `api` acting for one) holds it only on their own actor through
+  `builtin.self`; the first-party accounts (`api`, `engine`) hold
+  `activity_log:*`. The events of a refused actor are dropped, the others kept;
+  an anonymous call records nothing.
+- `record` and `record_many` never raise: a denied or anonymous record is
+  logged and dropped.
 - Every user reads and records their own log through `builtin.self`.
 - A caller who cannot see an actor gets `ResourceNotFoundError` (`NOT_FOUND`);
   one who can see it but not perform the action gets `PermissionDeniedError`
   (`PERMISSION_DENIED`).
 - Over NATS, a streamed query first pins its snapshot with `query`, so it also
   needs `Query`.
-- Nexus records one `http.request` per request inside the request's context
-  (`api` on behalf of the signed-in user), so its actor is the user's id. A
-  request with no signed-in user is recorded as `api`, with `anonymous: true`.
-  Logs written earlier name actors `user:<id>` and `anonymous`.
+- Nexus records one `http.request` per request. Its actor is read from the
+  request's context when the event is queued (`api` on behalf of the signed-in
+  user), so it is the user's id; the batch is then recorded as `api`
+  (`record_many`). A request with no signed-in user is recorded as `api`, with
+  `anonymous: true`. Logs written earlier name actors `user:<id>` and
+  `anonymous`.
 
 ## Available Adapters
 
@@ -113,8 +174,12 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
 `ActivityLogDocumentAdapter` gets the Document Service through
 `ActivityLogService.set_services` (`wire_services`), as cache tiers do. In NATS
 mode that is the NATS facade. Each actor's `seq` is the next number after its
-newest event, written create-only, and retried on conflict, so two engines
-recording for one actor lose nothing.
+newest event, written create-only. A batch is one `put_batch` transaction:
+its events, then each actor document by compare-and-set, all stored or none.
+On a conflict (another engine wrote first) nothing is stored: the adapter
+reads the batch's actors again by key and retries, so two engines recording
+for one actor lose nothing and reuse no seq. The module docstring of
+`ActivityLogDocumentAdapter.py` has the rules.
 
 ## Copying the SQLite logs into documents
 
@@ -166,8 +231,11 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/activity_log/tests/activ
 
 ## Adding a new adapter
 
-1. Implement `IActivityLogAdapter` in `adapters/secondary/<Name>Adapter.py`.
-2. Keep `record` **fail-open** — never raise out of the adapter into the service.
+1. Implement `IActivityLogAdapter` in `adapters/secondary/<Name>Adapter.py`,
+   `record_many` included (or raise `NotImplementedError` if the backend cannot
+   store a batch).
+2. The service keeps `record` and `record_many` **fail-open**: what an adapter
+   raises is logged, never raised to the caller.
 3. Run the generic contract tests against it (`tests/activity_log__secondary_adapter__generic_test.py`).
 4. Add a `ActivityLogFactory.<Name>(...)` builder if there's a sensible default config.
 

@@ -918,7 +918,6 @@ def test_inject_augments_user_message_when_collection_exists(monkeypatch) -> Non
     @dataclass
     class _FakeMatch:
         metadata: dict
-        payload: dict
         score: float = 0.9
 
     class _FakeVectorStore:
@@ -928,8 +927,11 @@ def test_inject_augments_user_message_when_collection_exists(monkeypatch) -> Non
         def search_similar(self, collection_name, query_vector, k, **kwargs):
             return [
                 _FakeMatch(
-                    metadata={"user_id": "u", "filename": "report.txt"},
-                    payload={"text": "Important fact from the document."},
+                    metadata={
+                        "user_id": "u",
+                        "filename": "report.txt",
+                        "text": "Important fact from the document.",
+                    },
                 )
             ]
 
@@ -962,6 +964,55 @@ def test_inject_augments_user_message_when_collection_exists(monkeypatch) -> Non
     assert sources == ["report.txt"]
 
 
+def test_inject_embeds_the_question_with_the_index_model(monkeypatch) -> None:
+    """The index records the model its vectors come from: the question is embedded
+    with it (and its dimension), not with the caller's default."""
+    from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import (
+        build_chat_collection_name,
+    )
+    from naas_abi_core.services.vector_store.IVectorStorePort import CollectionInfo
+
+    @dataclass
+    class _FakeMatch:
+        metadata: dict
+        score: float = 0.9
+
+    queries: list[int] = []
+
+    class _FakeVectorStore:
+        def list_collections(self):
+            return [build_chat_collection_name("conv-1")]
+
+        def get_collection_info(self, collection_name):
+            return CollectionInfo(collection_name, 16, "cosine", 1, "hash-v1")
+
+        def search_similar(self, collection_name, query_vector, k, **kwargs):
+            queries.append(len(query_vector))
+            return [_FakeMatch(metadata={"user_id": "u", "filename": "a.txt", "text": "Fact."})]
+
+    class _FakeEngine:
+        class services:
+            vector_store = _FakeVectorStore()
+
+    class _FakeModule:
+        engine = _FakeEngine()
+
+        @classmethod
+        def get_instance(cls):
+            return cls()
+
+    monkeypatch.setattr("naas_abi.ABIModule", _FakeModule, raising=False)
+
+    service = _make_service_with_no_adapter()
+    msgs = [_msg("user", "Tell me about the document.")]
+    result, sources = service._inject_chat_vector_context(
+        provider_messages=msgs, conversation_id="conv-1", user_id="u"
+    )
+
+    assert queries == [16]
+    assert sources == ["a.txt"]
+
+
 def test_inject_skips_chunks_from_other_users(monkeypatch) -> None:
     """Chunks belonging to a different user must not be injected (user isolation)."""
     from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import (
@@ -971,7 +1022,6 @@ def test_inject_skips_chunks_from_other_users(monkeypatch) -> None:
     @dataclass
     class _FakeMatch:
         metadata: dict
-        payload: dict
         score: float = 0.9
 
     class _FakeVectorStore:
@@ -981,8 +1031,11 @@ def test_inject_skips_chunks_from_other_users(monkeypatch) -> None:
         def search_similar(self, collection_name, query_vector, k, **kwargs):
             return [
                 _FakeMatch(
-                    metadata={"user_id": "other-user", "filename": "secret.txt"},
-                    payload={"text": "Secret data belonging to another user."},
+                    metadata={
+                        "user_id": "other-user",
+                        "filename": "secret.txt",
+                        "text": "Secret data belonging to another user.",
+                    },
                 )
             ]
 
@@ -1858,3 +1911,82 @@ async def test_an_unreachable_memory_says_so_and_when_to_retry() -> None:
             "user-1", "conv-1"
         )
     assert str(stopped.value) == NOT_SHARED_MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_complete_chat_request_keeps_to_the_workspaces_models(monkeypatch) -> None:
+    """In a workspace limited to some models (``iam/workspace_models``): an agent with a
+    provider of its own on another model is refused, an in-process agent's picked model
+    runs on the workspace's default."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import workspace_models
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import WorkspaceModels
+
+    async def only_qwen(workspace_id):
+        return WorkspaceModels(frozenset({"qwen-3.8"}), "qwen-3.8")
+
+    monkeypatch.setattr(workspace_models, "models_in_workspace", only_qwen)
+    now = datetime.now()
+    captured: dict = {}
+
+    async def _fake_complete_chat(
+        messages, config, system_prompt, thread_id=None, injection_preamble=None, workspace_id=None
+    ):
+        captured["llm_model"] = config.llm_model
+        return "answer"
+
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.services.chat.service.complete_with_provider",
+        _fake_complete_chat,
+    )
+
+    async def turn(provider: ResolvedProvider, llm_model: str | None):
+        adapter = SimpleNamespace(
+            get_conversation_by_id_for_user=AsyncMock(return_value=_conversation(now)),
+            create_message=AsyncMock(),
+            touch_conversation=AsyncMock(),
+        )
+        # The engine agent's memory is adopted first (#904): nothing to adopt here.
+        service = ChatService(adapter=adapter, agent_memory=lambda *a: None)
+        service.get_or_create_conversation = AsyncMock(return_value="conv-1")
+        service.resolve_provider = AsyncMock(return_value=provider)
+        service.build_provider_messages_with_agents = AsyncMock(
+            return_value=[ChatInputMessage(role="user", content="hello")]
+        )
+        return await service.complete_chat_request(
+            request=CompleteChatInput(
+                message="hello",
+                agent="aia",
+                workspace_id="ws-1",
+                messages=[ChatInputMessage(role="user", content="hello")],
+            ),
+            user_id="user-1",
+            now=now,
+        )
+
+    own = ResolvedProvider(
+        id="p1",
+        name="OpenAI",
+        type="openai",
+        enabled=True,
+        endpoint="https://api.openai.com/v1",
+        api_key="k",
+        account_id=None,
+        model="gpt-4o-mini",
+    )
+    refused = await turn(own, None)
+    assert refused.provider_used == "OpenAI (refused)"
+    assert "not offered in this workspace" in refused.assistant_content
+    assert "llm_model" not in captured
+    inprocess = ResolvedProvider(
+        id="p2",
+        name="Abi",
+        type="abi",
+        enabled=True,
+        endpoint="inprocess://abi",
+        api_key=None,
+        account_id=None,
+        model="Abi",
+        llm_model="gpt-x",
+    )
+    done = await turn(inprocess, None)
+    assert done.assistant_content == "answer" and captured["llm_model"] == "qwen-3.8"

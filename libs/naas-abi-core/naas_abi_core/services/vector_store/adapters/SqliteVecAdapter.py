@@ -13,6 +13,12 @@ Tradeoffs vs Qdrant:
     table. Not implemented here.
   * Filter DSL is restricted to single-field equality on metadata via
     ``json_extract`` — enough for the common case used in dev pipelines.
+  * A row's ``payload`` column holds the nested payload older code wrote; it is
+    read back merged into the metadata (metadata keys win) and never written;
+    an update of the metadata, which replaces it whole, clears it.
+  * A collection's embedding model is kept in its own table,
+    ``collection_models``, beside ``collections`` (made by ``initialize`` in a
+    store of any age; no row: nothing recorded).
   * Behavior is intentionally a subset of the Qdrant adapter so it can be
     swapped at config time without code changes.
 """
@@ -29,14 +35,26 @@ from typing import Any
 import numpy as np
 
 from ..IVectorStorePort import (
+    DEFAULT_TEXT_FIELDS,
     CollectionInfo,
     IVectorStorePort,
     SearchResult,
     VectorDocument,
     VectorPage,
+    check_collection_name,
+    merge_legacy_payload,
+    must_write_embedding_model,
+    scan_text,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _metadata(row: sqlite3.Row) -> dict[str, Any]:
+    """A row's metadata, with the legacy ``payload`` column merged in (metadata wins)."""
+    metadata = json.loads(row["metadata"]) if row["metadata"] else {}
+    legacy = json.loads(row["payload"]) if row["payload"] else None
+    return merge_legacy_payload(metadata, legacy)
 
 
 _SUPPORTED_METRICS = {"cosine", "euclidean", "l2", "dot", "l1"}
@@ -96,9 +114,7 @@ class SqliteVecAdapter(IVectorStorePort):
             if self._conn is not None:
                 return
 
-            os.makedirs(
-                os.path.dirname(self.persistence_path) or ".", exist_ok=True
-            )
+            os.makedirs(os.path.dirname(self.persistence_path) or ".", exist_ok=True)
 
             # Local import: sqlite_vec is a native dep, only pulled in when
             # the adapter is actually instantiated.
@@ -138,6 +154,11 @@ class SqliteVecAdapter(IVectorStorePort):
                 );
                 CREATE INDEX IF NOT EXISTS idx_vectors_collection
                     ON vectors(collection);
+                CREATE TABLE IF NOT EXISTS collection_models (
+                    collection TEXT PRIMARY KEY
+                        REFERENCES collections(name) ON DELETE CASCADE,
+                    embedding_model TEXT NOT NULL
+                );
                 """
             )
 
@@ -168,6 +189,7 @@ class SqliteVecAdapter(IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs: Any,
     ) -> None:
         # Validate metric early so callers see ValueError, not opaque
@@ -177,16 +199,72 @@ class SqliteVecAdapter(IVectorStorePort):
             raise ValueError("dimension must be a positive integer")
         with self._lock:
             conn = self._require()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO collections(name, dimension, distance_metric)"
+                    " VALUES(?, ?, ?)",
+                    (collection_name, dimension, distance_metric.lower()),
+                )
+                self._record_model(conn, collection_name, embedding_model)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+    @staticmethod
+    def _record_model(
+        conn: sqlite3.Connection, collection_name: str, embedding_model: str | None
+    ) -> None:
+        conn.execute(
+            "DELETE FROM collection_models WHERE collection = ?", (collection_name,)
+        )
+        if embedding_model is not None:
             conn.execute(
-                "INSERT OR REPLACE INTO collections(name, dimension, distance_metric)"
-                " VALUES(?, ?, ?)",
-                (collection_name, dimension, distance_metric.lower()),
+                "INSERT INTO collection_models(collection, embedding_model)"
+                " VALUES(?, ?)",
+                (collection_name, embedding_model),
             )
+
+    def _recorded_model(self, collection_name: str) -> str | None:
+        row = (
+            self._require()
+            .execute(
+                "SELECT embedding_model FROM collection_models WHERE collection = ?",
+                (collection_name,),
+            )
+            .fetchone()
+        )
+        return row[0] if row is not None else None
+
+    def set_collection_embedding_model(
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
+    ) -> None:
+        with self._lock:
+            conn = self._require()
+            conn.execute("BEGIN IMMEDIATE")  # the count and the write, together
+            try:
+                self._collection_info(collection_name)
+                if must_write_embedding_model(
+                    collection_name,
+                    self._recorded_model(collection_name),
+                    embedding_model,
+                    self.count_vectors(collection_name),
+                    correct,
+                ):
+                    self._record_model(conn, collection_name, embedding_model)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def delete_collection(self, collection_name: str) -> None:
         with self._lock:
             conn = self._require()
-            # FK ON DELETE CASCADE removes the vectors rows.
+            # FK ON DELETE CASCADE removes the vectors and model rows.
             conn.execute("DELETE FROM collections WHERE name = ?", (collection_name,))
 
     def list_collections(self) -> list[str]:
@@ -235,7 +313,6 @@ class SqliteVecAdapter(IVectorStorePort):
                         doc.id,
                         _pack_vector(vec),
                         json.dumps(doc.metadata) if doc.metadata else None,
-                        json.dumps(doc.payload) if doc.payload else None,
                     )
                 )
             conn.execute("BEGIN IMMEDIATE")
@@ -243,7 +320,7 @@ class SqliteVecAdapter(IVectorStorePort):
                 conn.executemany(
                     "INSERT OR REPLACE INTO vectors"
                     "(collection, id, vector, metadata, payload)"
-                    " VALUES(?, ?, ?, ?, ?)",
+                    " VALUES(?, ?, ?, ?, NULL)",
                     rows,
                 )
                 conn.execute("COMMIT")
@@ -270,10 +347,12 @@ class SqliteVecAdapter(IVectorStorePort):
                     f"SqliteVecAdapter only supports simple equality filters; "
                     f"got nested value for key {key!r}"
                 )
+            # The metadata, then the legacy payload column (metadata wins).
             clauses.append(
-                "json_extract(metadata, '$.' || ?) = ?"
+                "COALESCE(json_extract(metadata, '$.' || ?),"
+                " json_extract(payload, '$.' || ?)) = ?"
             )
-            params.extend([key, value])
+            params.extend([key, key, value])
         return " AND " + " AND ".join(clauses), params
 
     def search(
@@ -303,25 +382,43 @@ class SqliteVecAdapter(IVectorStorePort):
 
             results: list[SearchResult] = []
             for row in rows:
-                metadata = (
-                    json.loads(row["metadata"])
-                    if include_metadata and row["metadata"]
-                    else None
-                )
-                payload = json.loads(row["payload"]) if row["payload"] else None
-                vec = (
-                    _unpack_vector(row["vector"], dim) if include_vectors else None
-                )
+                metadata = (_metadata(row) or None) if include_metadata else None
+                vec = _unpack_vector(row["vector"], dim) if include_vectors else None
                 results.append(
                     SearchResult(
                         id=row["id"],
                         score=float(row["distance"]),
                         vector=vec,
                         metadata=metadata,
-                        payload=payload,
                     )
                 )
             return results
+
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        """A substring scan of the collection, in ``list_vectors`` order."""
+        check_collection_name(collection_name)
+        with self.list_vectors_stream(
+            collection_name, include_vectors=include_vectors
+        ) as documents:
+            return scan_text(
+                documents,
+                query,
+                list(fields or DEFAULT_TEXT_FIELDS),
+                k,
+                filter=filter,
+                include_vectors=include_vectors,
+            )
+
+    def supports_text_search(self) -> bool:
+        return True
 
     def get_vector(
         self,
@@ -347,8 +444,7 @@ class SqliteVecAdapter(IVectorStorePort):
             return VectorDocument(
                 id=row["id"],
                 vector=vec,
-                metadata=json.loads(row["metadata"]) if row["metadata"] else {},
-                payload=json.loads(row["payload"]) if row["payload"] else None,
+                metadata=_metadata(row),
             )
 
     def update_vector(
@@ -357,7 +453,6 @@ class SqliteVecAdapter(IVectorStorePort):
         vector_id: str,
         vector: np.ndarray | None = None,
         metadata: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
     ) -> None:
         with self._lock:
             conn = self._require()
@@ -374,11 +469,9 @@ class SqliteVecAdapter(IVectorStorePort):
                 sets.append("vector = ?")
                 params.append(_pack_vector(arr))
             if metadata is not None:
-                sets.append("metadata = ?")
+                # Replaces the whole metadata, a legacy payload's keys included.
+                sets.append("metadata = ?, payload = NULL")
                 params.append(json.dumps(metadata))
-            if payload is not None:
-                sets.append("payload = ?")
-                params.append(json.dumps(payload))
             if not sets:
                 return
             params.extend([collection_name, vector_id])
@@ -443,8 +536,7 @@ class SqliteVecAdapter(IVectorStorePort):
                     vector=_unpack_vector(row["vector"], dim)
                     if include_vectors
                     else np.array([], dtype=np.float32),
-                    metadata=json.loads(row["metadata"]) if row["metadata"] else {},
-                    payload=json.loads(row["payload"]) if row["payload"] else None,
+                    metadata=_metadata(row),
                 )
                 for row in rows[:limit]
             ]
@@ -459,4 +551,5 @@ class SqliteVecAdapter(IVectorStorePort):
                 dimension=dim,
                 distance_metric=metric,
                 size=self.count_vectors(collection_name),
+                embedding_model=self._recorded_model(collection_name),
             )

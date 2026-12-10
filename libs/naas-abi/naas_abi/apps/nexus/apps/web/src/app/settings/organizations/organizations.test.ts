@@ -194,6 +194,33 @@ describe('NewOrganization', () => {
     expect(navigate).toHaveBeenCalledWith('/organizations/org-c/settings');
   });
 
+  it("starts from the platform's default offer, or copies another organization's", async () => {
+    const { fetcher, calls } = api(
+      { 'POST /api/organizations': () => ({ status: 200, body: { id: 'org-c', name: 'Gamma', slug: 'gamma' } }) },
+      ORGS
+    );
+    const navigate = vi.fn();
+    mounted = await mount(NewOrganization, { fetcher, navigate });
+    await mounted.flush();
+    const offer = field('offer_from') as HTMLSelectElement;
+    expect([...offer.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['', 'Platform default for new organizations'],
+      ['org-a', 'Acme'],
+      ['org-b', 'Beta Corp'],
+    ]);
+    expect(offer.value).toBe('');
+
+    await mounted.type(field('name'), 'Gamma');
+    await mounted.select(offer, 'org-b');
+    await mounted.click(mounted.host.querySelector('[data-action="create"]'));
+    await mounted.flush();
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      name: 'Gamma',
+      slug: 'gamma',
+      offer_from: 'org-b',
+    });
+  });
+
   it('keeps a slug typed by hand, refuses an invalid one, and says a taken one', async () => {
     const { fetcher } = api(
       { 'POST /api/organizations': () => ({ status: 400, body: { detail: 'Slug already exists' } }) },
@@ -213,6 +240,9 @@ describe('NewOrganization', () => {
     await mounted.click(create());
     await mounted.flush();
     expect(mounted.host.querySelector('[role="alert"]')?.textContent).toBe('Slug already exists');
+    // As Organization › General: an untitled first block, then its Offer, Contact and Address.
+    expect(mounted.host.querySelector('.org-settings-card-heading-title')).toBeNull();
+    expect([...mounted.host.querySelectorAll('section h3')].map((h) => h.textContent)).toEqual(['Offer', 'Contact', 'Address']);
     expect(navigate).not.toHaveBeenCalled();
   });
 });

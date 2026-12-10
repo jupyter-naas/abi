@@ -39,7 +39,7 @@ admin's turn, where the agent holds the admin's tools (roles, invitations).
 
 Decision:
 
-- Writing a workspace skill is the workspace's admins' (`ManageWorkspaceSkills`, catalog 18), an organization skill
+- Writing a workspace skill is the workspace's admins' (`ManageWorkspaceSkills`, catalog 26), an organization skill
   the organization's (as before). A personal skill stays any member's, and applies only to its author.
 - The chat's system prompt (and the preamble of in-process agents) carries the instructions of the turn user's own
   **personal** skills only (`scope == "user"` and created by them): nobody else may change one, so its text is
@@ -62,7 +62,7 @@ Decision:
     check applies (the skills the user may use now), so a skill deleted, turned off or no longer allowed expands no
     more. The cost is the skill's text once per run of it in the transcript.
 - The Skills agent's `get_workspace_skill` marks another person's prompt as content (`written_by`, `note`).
-- Workspace agents follow the same rule: `CreateAgent`, `UpdateAgent`, `DeleteAgent` are admin level (catalog 18;
+- Workspace agents follow the same rule: `CreateAgent`, `UpdateAgent`, `DeleteAgent` are admin level (catalog 26;
   `services/agents/AGENTS.md`).
 
 Consequences:

@@ -45,6 +45,11 @@ def world(monkeypatch: pytest.MonkeyPatch):
             search_suggestions_per_user=RequestRate(requests=2, window_seconds=60),
         ),
     )
+
+    async def allowed(*_args, **_kwargs) -> None:
+        return None  # the engine is offered: decided in search__primary_adapter__iam_test
+
+    monkeypatch.setattr(search_api.authz, "require", allowed)
     app = FastAPI()
     app.include_router(search_api.router, prefix="/api/search")
     app.dependency_overrides[get_search_service] = lambda: search
@@ -59,7 +64,7 @@ def world(monkeypatch: pytest.MonkeyPatch):
 def _web(http: TestClient, user: str):
     return http.post(
         "/api/search/web",
-        json={"query": "nexus", "engine": "wikipedia"},
+        json={"query": "nexus", "engine": "wikipedia", "workspace_id": "ws-1"},
         headers={"x-user": user},
     )
 
@@ -75,7 +80,9 @@ def test_suggestions_are_refused_past_the_rate_of_a_user(world) -> None:
     http, search = world
 
     codes = [
-        http.get("/api/search/suggestions?query=nex", headers={"x-user": "alice"}).status_code
+        http.get(
+            "/api/search/suggestions?query=nex&workspace_id=ws-1", headers={"x-user": "alice"}
+        ).status_code
         for _ in range(3)
     ]
 

@@ -1,7 +1,7 @@
 import asyncio
 import contextvars
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from threading import Event as ThreadingEvent
 from threading import RLock, Thread
 from typing import Self
@@ -27,6 +27,14 @@ def _send_timeout(payload: bytes) -> float:
     # A message above the broker limit is stored first (claim check): allow
     # for its size, at a conservative 4 MiB/s.
     return _DEFAULT_TIMEOUT_SECONDS + len(payload) / (4 * 1024 * 1024)
+
+
+def _batch_timeout(messages: Sequence[tuple[str, bytes]]) -> float:
+    # One deadline for the whole batch, sized as for one message as large as
+    # all of them together.
+    return _DEFAULT_TIMEOUT_SECONDS + sum(len(p) for _, p in messages) / (
+        4 * 1024 * 1024
+    )
 
 
 class NATSJetStreamAdapter(IBusAdapter):
@@ -296,6 +304,32 @@ class NATSJetStreamAdapter(IBusAdapter):
         # control back, matching the "block until it completes" contract of
         # the sync bridge.
         await flush_to_broker(nc)
+
+    def publish_many(self, topic: str, messages: Sequence[tuple[str, bytes]]) -> None:
+        """Publish a batch in one broker round-trip: every frame is buffered,
+        in order, on the one publish connection, then flushed once. The loop
+        of :meth:`publish` pays a flush per message; a triple-store insert
+        publishes one per triple. As for :meth:`publish`, a failed batch is
+        not replayed: part of it may have been sent."""
+        if not messages:
+            return
+        batch = [(self._subject(topic, key), payload) for key, payload in messages]
+        timeout = _batch_timeout(messages)
+        with self.__publish_lock:
+            self._run_coro(
+                self._do_publish_many_async(topic, batch, timeout),
+                timeout=timeout,
+            )
+
+    async def _do_publish_many_async(
+        self, topic: str, batch: list[tuple[str, bytes]], timeout: float
+    ) -> None:
+        nc, _js = await self._ensure_connection_async()
+        scope = claim_check.topic_scope(topic)
+        for subject, payload in batch:
+            body, headers = await claim_check.prepare(nc, payload, scope=scope)
+            await nc.publish(subject, body, headers=headers)
+        await flush_to_broker(nc, timeout=timeout)
 
     def subscribe(
         self, topic: str, routing_key: str, callback: Callable[[bytes], None]

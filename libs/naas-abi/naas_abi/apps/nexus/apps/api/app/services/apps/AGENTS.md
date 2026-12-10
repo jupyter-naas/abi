@@ -27,6 +27,33 @@ on/off state of its own for an app.
   READY remote modules the caller may open there and the workspace offers (`authz.filter_scopes`), the platform
   admin included; no role holds an app by itself. `access-token`, `remote-grant` and the workspace a remote app opens in (`remote/access.py`) ask
   the same scope (`authz.require_scope`). A workspace that should not offer an app denies it in a policy.
+- **Portal SSO.** `POST /api/apps/sso-token` mints a short-lived ES256 token (`pages_sso.py`) for the portal of
+  one module app, in the workspace's organization. `app_id` is required (without it, 422) and `module:OpenApp` on
+  that app decides who may ask. In order: a request made with a key that has a limit is a 403
+  (`refuse_a_limited_credential`, as for a link: the portal's session would be a credential of its own); an audience
+  that is not a bare hostname is a 400; an id that is no app's is a 400; no OpenApp on it is a 403; an app the
+  catalog of loaded modules lacks is a 400, a remote app's too (it opens at `/app-html/remote/`, with no portal
+  host, and the web app never asks for it); an audience that is not that app's host (`pages_sso_audiences`, a
+  hostname without its port) is a 400; no `pages_sso_signing_key` is a 503; a hostname that `pages_sso_portals`
+  does not register to the workspace's organization is a 403. The last two come after OpenApp, so they tell
+  nothing to someone who may not open the app.
+  - **Signed by Nexus alone.** `pages_sso_signing_key` (`PAGES_SSO_SIGNING_KEY`) is a P-256 private key in PEM;
+    portals verify with `GET /api/apps/pages-sso/jwks.json` (public) and hold no secret, so no portal can mint a
+    sign-in, for itself or for another. The HMAC secrets sign nothing: the shared `pages_sso_secret`, and
+    `pages_sso_secrets` (one per app, from main before the merge of #904). `NexusConfig` still accepts both keys
+    (a project that sets them loads) and, when one is not empty, logs how to move to the signing key; the API logs
+    the same at start while `PAGES_SSO_SECRET` or `PAGES_SSO_SECRETS` is set where `Settings` reads
+    (`config.settings_environment`: the process environment over `.env`, `retired_secret_warning`).
+  - **The token names its app and its organization.** Its claims are `iss`, `aud` (the bare hostname), `app` (the
+    app id), `org`, `sub` (the user's id), `email` (the signed-in user; the body cannot name another), `scope`,
+    `iat`, `exp` and `jti`. `verify_pages_sso_token(..., organization_id=, app_id=)` checks `org`, and `app` when
+    given; a portal that does not name the app still accepts the token.
+  - **The dev origin.** On a local Nexus on loopback, the setting `nexus_dev_app_urls` (`NEXUS_DEV_APP_URLS`:
+    `id=url`, comma-separated) may add the host of that app's dev origin (`pages_sso.dev_app_url`). The map has no
+    built-in entries. That host must be registered to the organization too.
+  - **The web app needs nothing.** The Apps page always sends `app_id` (`portalSsoTokenRequest`), and on any error
+    it frames the app without `?sso=`.
+  - A view refuses the route.
 - **A remote app is installed while a READY module serves it** (`_remote_app_info`): the Apps pages and the
   workspace settings list only installed apps, as for a loaded module's.
 - **No per-workspace switch.** The app-config routes (`GET|POST /api/apps/{ws}`, `GET|PATCH|DELETE
@@ -67,10 +94,11 @@ any DOM XSS in any installed app ran with the web origin's authority (its sessio
   catalog app named by its exact id (`catalog_app`; `module_app_dir` finds no folder for any other id, so `a:b/c` for
   module `a.b`'s app `c`, allowed by an offer of module `a` whole, copies nothing), then `module:OpenApp` on that app.
   The copy holds the app's browser files alone.
-- **Pages SSO** (`pages_sso.py`, #904 C13): a token is minted only for a hostname the configuration registers to the
-  organization of the workspace (`pages_sso_portals`), names that organization (`org`) and hostname (`aud`), and is
-  signed with ES256 by `pages_sso_signing_key`; portals verify with `GET /api/apps/pages-sso/jwks.json` (public) and
-  hold no secret. The HMAC `pages_sso_secret` is retired (ignored, with a warning).
+- **Pages SSO** (`pages_sso.py`, #904 C13): a token is minted only for an app the caller may open, for its host,
+  when the configuration registers that hostname to the organization of the workspace (`pages_sso_portals`); it
+  names the app (`app`), that organization (`org`) and hostname (`aud`), and is signed with ES256 by
+  `pages_sso_signing_key`; portals verify with `GET /api/apps/pages-sso/jwks.json` (public) and hold no secret. The
+  HMAC secrets are retired (ignored, with a warning). See "A portal token is for one app" below.
 - **No credentials in a listing**: the apps and modules APIs return no `demo_login` / `demo_password` (#904 Cn2).
 
 Consequences:
@@ -79,7 +107,7 @@ Consequences:
   grant (People, Personnel Cockpit: `web/lib/nexus.js`). An app that calls an API declares it in `api_paths`; one
   that mounted routes under `/app-html/<module>/<app>/` for its page moves them under `/api/` and declares them.
 - A link sent in an email still opens when the user clicks it from Nexus or types it; from another site it is refused.
-- A Pages portal moves from the shared secret to the JWKS and checks `org` and `aud`; a deployment sets
+- A Pages portal moves from its HMAC secret to the JWKS and checks `org` and `aud`; a deployment sets
   `pages_sso_signing_key` (a P-256 private key in PEM) and its `pages_sso_portals` (YAML, or `PAGES_SSO_PORTALS` as JSON).
 - **Accepted residual: a grant URL itself can be sent to someone.** `/app-module/<grant>/…` and `/app-remote/<grant>/…`
   carry their grant in the path, so a link to one, mailed by its owner, opens the owner's app session (the page then
@@ -88,6 +116,34 @@ Consequences:
   and the Nexus web and API hosts may be different sites. What bounds it: the grant opens one app, for one user,
   eight hours at most, revocable; the page runs sandboxed and acts on nothing but that app's own paths; the victim is
   in a session of the attacker's, not the reverse (no data of the victim's is reachable through it).
+
+## Decisions
+
+- **A dev origin is an audience on a local Nexus on loopback only.** Decision: the SSO route takes the host of an
+  app's `nexus_dev_app_urls` entry as an audience while `nexus_env` is `local` and `frontend_url` is on a loopback
+  host (`localhost`, `*.localhost`, a loopback address); the map is a `Settings` field, read like every other
+  setting. Consequences: `nexus_env` defaults to `local` and no deploy template sets it for the API, so it alone
+  would honour the map on a deployed Nexus; `frontend_url` is the web app's public origin there, so a forgotten
+  `NEXUS_DEV_APP_URLS` adds nothing. `abi dev up` (`http://localhost:<port>`) and `abi deploy local`
+  (`https://nexus.localhost` by default) keep it. A deployment that leaves `frontend_url` at its loopback default would count
+  as local, but its sign-in already sends people to that origin. The web app gates the iframe separately
+  (`next dev` only, `applyDevAppUrl`).
+
+- **A portal token is for one app, of one organization, signed by Nexus alone (#904 C13, merged with main's
+  per-app tokens).** Decision: a token names its app (`app`, asked with `module:OpenApp`), its hostname (`aud`,
+  that app's host) and the workspace's organization (`org`, the hostname registered to it in `pages_sso_portals`),
+  and is signed with ES256; portals verify with the JWKS. Main had moved, before this merge, from one shared HMAC
+  secret to one HMAC secret per app (`pages_sso_secrets`) and had left JWT + JWKS out, since a per-app secret mints
+  only that portal's sign-ins. The audit (C13) asked for asymmetric signing and an organization binding: with any
+  HMAC secret the portal holds what signs, so a leaked or hostile portal mints sign-ins for any user it names, and
+  nothing tied a portal to one organization. The merge keeps main's checks on the app and the ES256 signing and the
+  organization binding of #904; the per-app secrets are retired. There is no form without `app_id` (it asked only
+  `nexus:UseApp`, which every member holds, and took any hostname). Consequences: operators set
+  `pages_sso_signing_key` and register each portal's hostnames to its organization; a deployment that had
+  `pages_sso_secrets` gets no token until then, with a warning at start; portals move from HMAC to the JWKS and
+  check `org` (and `app` if they want); external apps that are not portals get no token and no email in their URL;
+  two apps on one host no longer accept each other's tokens when the portal checks `app`. `nexus:UseApp` stays
+  declared, deprecated (`../iam/catalog/apps.py`), asked by no route.
 
 ## In a view
 
@@ -109,6 +165,11 @@ uv run --frozen pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/a
 
 `adapters/primary/apps__primary_adapter__FastAPI_iam_test.py`: who lists, opens and links apps, the listing exactly
 what IAM allows (a Deny removes an app), an admin or owner with no policy listing and opening none, the grant `path`, no
-demo credentials, Pages SSO per organization. `module_app_routes_test.py`: the sandbox of `/app-module/` and
-`/app-html/`, the redirect and the cross-site refusal, the CORS of an app's API. `pages_sso_test.py`: ES256, `org` and
-`aud`. `../auth/credential_boundaries_test.py`: the `app` credential's reach.
+demo credentials. The portal SSO route there too (`test_*sso*`, `test_a_dev_origin_*`, `test_two_apps_on_one_host_*`,
+`test_a_pages_sso_token_is_for_a_portal_of_the_workspaces_organization`): who mints, for which email, app,
+organization and audience, the 422 without `app_id`, the 503 without a signing key, the dev origin's gate.
+`module_app_routes_test.py`: the sandbox of `/app-module/` and `/app-html/`, the redirect and the cross-site refusal,
+the CORS of an app's API. `pages_sso_test.py`: ES256, `app`, `org` and `aud`, the audiences, the dev map, the loopback
+check and the start-up warning of the retired secrets. The settings: `../../core/config_test.py` (a retired secret in
+the environment or `.env`) and `libs/naas-abi/naas_abi/ABIModule_test.py` (the retired keys in the YAML).
+`../auth/credential_boundaries_test.py`: the `app` credential's reach.

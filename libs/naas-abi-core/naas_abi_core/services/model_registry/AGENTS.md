@@ -80,6 +80,7 @@ Covers registration, provider pinning, fallback, off-catalog routing, defaults, 
 - **Catalog** model (preferred for stable IDs): call `register(canonical_id, model)` at module load.
 - **Off-catalog** model (provider knows how to build it on demand): call `register_chat_provider(provider, factory)` (or `register_embedding_provider`). The factory receives the canonical/model ID string and returns the live instance.
 - Always call `validate_defaults()` at startup if you set defaults via `InMemory(default_chat_model=..., default_embedding_model=...)`.
+- **An embedding model's query instruction.** A model that expects an instruction before each search query declares it on its `EmbeddingModel`: `query_template` (names `{text}`, may name `{task}`; anything else raises `ValueError`) and `query_task` (None: `DEFAULT_QUERY_TASK`). A caller that embeds a query formats it with `model.query_text(text)`; documents are embedded as they are. Both fields cross NATS in the descriptor's metadata (`query_template`, `query_task`). ADR `docs/adr/20261202_vector_collection_embedding_model.md`, decision 6.
 
 ## Authorization (`iam_catalog.py`)
 
@@ -118,6 +119,14 @@ and `<owner>.stream_close`; a large call also uses the `transfer.*` subjects).
   the model's own action. Any other model, and `Embed`, stay the caller's. A
   context variable, set in process only; `gated_model_ids(model)` reads which
   models an agent was built with from the registry's gates.
+- **A host's substitute** (`register_model_substitute`, `substitute_chat_model`).
+  The host (Nexus) may say which chat model a container uses instead of the one
+  asked: `(container, canonical id) -> canonical id`, or `PermissionDeniedError`
+  to refuse it there. The NATS primary asks it with the request's container
+  before it resolves a chat model (`resolve`, `chat`, `chat_stream`) and drops the
+  pinned provider and variant when it switches; never for an embedding. In-process
+  turns are the host's to retarget (it holds their models). Core does not know why
+  (Nexus: a workspace's offer, ADR `20261126_models_in_the_offer`).
 
 ## Remote registry and inference
 

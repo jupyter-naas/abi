@@ -147,14 +147,25 @@ def apply_access_settings(iam: Any) -> None:
         LEVELS.get(iam)
     except Exception:  # noqa: BLE001 - made on first need otherwise
         logger.exception("The level groups and policies could not be made")
-    # Platform Files given with the workspace (#1590): its two policies, and each
-    # workspace's group in step with the workspace's people.
-    from naas_abi.apps.nexus.apps.api.app.services.iam import platform_files
+    # The offers written before this version's sections (Orchestrations' actions).
+    from naas_abi.apps.nexus.apps.api.app.services.iam.offer_upgrade import upgrade_offers
 
     try:
-        platform_files.ensure_configured(iam)
-    except Exception:  # noqa: BLE001 - kept in step at each membership change otherwise
-        logger.exception("Platform Files could not be put in step with the workspaces")
+        with as_service_account("api"):
+            if done := upgrade_offers(iam):
+                logger.info(f"Upgraded {done} offers to this version's sections")
+    except Exception:  # noqa: BLE001 - kept as written until the next start
+        logger.exception("The offers could not be upgraded")
+    # What each group of the access model is for, given to those made before (schema 9).
+    from naas_abi.apps.nexus.apps.api.app.services.iam.group_descriptions import (
+        describe_groups,
+    )
+
+    try:
+        if done := describe_groups(iam):
+            logger.info(f"Described {done} groups of the access model")
+    except Exception:  # noqa: BLE001 - shown without one until the next start
+        logger.exception("The access model's groups could not be described")
 
 
 async def register_catalog() -> None:

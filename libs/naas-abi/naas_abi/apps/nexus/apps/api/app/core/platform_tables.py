@@ -95,6 +95,12 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Existing accounts invited to an organization they do not belong to yet: the "
             "grant waits for the person to accept or decline it.",
         ),
+        (
+            "workspace_activity",
+            "Workspace activity",
+            "Changes made in each workspace (graphs, datasets, decks, tasks, files, ...): who, "
+            "what and when, read by its members.",
+        ),
     ),
     *_section(
         "Sign-in & security",
@@ -171,6 +177,15 @@ _ENTRIES: list[PlatformTableEntry] = [
         ),
     ),
     *_section("Apps", ("app_configs", "Apps", "Apps installed in each workspace.")),
+    *_section(
+        "Files",
+        (
+            "file_archive_jobs",
+            "Prepared archives",
+            "Folder archives prepared in the background for a person: their progress, "
+            "and the zip kept in object storage until it expires.",
+        ),
+    ),
     *_section(
         "Workflows",
         (
@@ -269,6 +284,15 @@ _ENTRIES: list[PlatformTableEntry] = [
         ("search_settings", "Search settings", "Search settings per workspace."),
         ("search_topics", "Search topics", "Search topics per workspace."),
     ),
+    *_section(
+        "Platform",
+        (
+            "platform_settings",
+            "Platform settings",
+            "Settings a platform admin changed over the configuration, one JSON document per "
+            "key (colors: Platform Settings › General's primary and accent).",
+        ),
+    ),
 ]
 
 # Registry order is section order: Platform Settings lists the tables this way.
@@ -276,6 +300,9 @@ PLATFORM_TABLES: dict[str, PlatformTableEntry] = {entry.name: entry for entry in
 
 # Tables of nexus.db (or of the models) that Platform Settings never serves, and why.
 EXCLUDED_TABLES: dict[str, str] = {
+    "nexus_job_claims": "Which API process last ran each once-for-all job (a purge, a "
+    "backfill) and when: coordination between processes, rewritten as they run, nothing "
+    "for a person to read or change.",
     "oidc_login_requests": "Sign-ins in flight: each row is a PKCE code verifier, a nonce and "
     "hashed state, kept for minutes. Nothing in it is worth reading and all of it is secret.",
     "abi_servers": "No migration creates it (a model of the legacy ABI server routes): nexus.db "

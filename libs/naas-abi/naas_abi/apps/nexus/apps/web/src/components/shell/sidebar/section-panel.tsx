@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
-import { ColumnResizeHandle, useColumnResize } from '../column-resize-handle';
+import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { panelSectionOnPage } from '../home-route';
 
 const sectionLoading = () => (
@@ -29,6 +29,10 @@ const FilesSection = dynamic(() => import('./files-section').then((m) => m.Files
   loading: sectionLoading,
 });
 const DatasetsSection = dynamic(() => import('./datasets-section').then((m) => m.DatasetsSection), {
+  ssr: false,
+  loading: sectionLoading,
+});
+const VectorsSection = dynamic(() => import('./vectors-section').then((m) => m.VectorsSection), {
   ssr: false,
   loading: sectionLoading,
 });
@@ -60,6 +64,10 @@ const TasksSection = dynamic(() => import('./tasks-section').then((m) => m.Tasks
   ssr: false,
   loading: sectionLoading,
 });
+const OrchestrationsSection = dynamic(
+  () => import('./orchestrations-section').then((m) => m.OrchestrationsSection),
+  { ssr: false, loading: sectionLoading },
+);
 const MarketplaceSection = dynamic(
   () => import('./marketplace-section').then((m) => m.MarketplaceSection),
   { ssr: false, loading: sectionLoading },
@@ -80,6 +88,7 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   search: () => import('./search-section'),
   files: () => import('./files-section'),
   datasets: () => import('./datasets-section'),
+  vectors: () => import('./vectors-section'),
   ontology: () => import('./ontology-section'),
   graph: () => import('./knowledge-graph-section'),
   code: () => import('./code-section'),
@@ -87,6 +96,7 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   documents: () => import('./documents-section'),
   sheets: () => import('./sheets-section'),
   tasks: () => import('./tasks-section'),
+  orchestrations: () => import('./orchestrations-section'),
   marketplace: () => import('./marketplace-section'),
   apps: () => import('./apps-section'),
   workspaces: () => import('./workspaces-section'),
@@ -101,6 +111,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canMarketplace = useFeature('marketplace');
   const canSearch = useFeature('search');
   const canOntology = useFeature('ontology');
@@ -109,6 +120,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
   const canTasks = useFeature('tasks');
+  const canOrchestrations = useFeature('orchestrations');
 
   if (section === 'maps' && canMaps) return <MapsSection collapsed={false} detailOnly />;
   if (section === 'search' && canSearch) return <SearchSection collapsed={false} detailOnly />;
@@ -117,11 +129,13 @@ function SectionContent({ section }: { section: SidebarSection }) {
   if (section === 'graph' && canGraph) return <KnowledgeGraphSection collapsed={false} detailOnly />;
   if (section === 'files' && canFiles) return <FilesSection collapsed={false} detailOnly />;
   if (section === 'datasets' && canDatasets) return <DatasetsSection collapsed={false} detailOnly />;
+  if (section === 'vectors' && canVectors) return <VectorsSection collapsed={false} detailOnly />;
   if (section === 'code') return <CodeSection collapsed={false} detailOnly />;
   if (section === 'slides' && canSlides) return <SlidesSection collapsed={false} detailOnly />;
   if (section === 'documents' && canDocuments) return <DocumentsSection collapsed={false} detailOnly />;
   if (section === 'sheets' && canSheets) return <SheetsSection collapsed={false} detailOnly />;
   if (section === 'tasks' && canTasks) return <TasksSection collapsed={false} detailOnly />;
+  if (section === 'orchestrations' && canOrchestrations) return <OrchestrationsSection collapsed={false} detailOnly />;
   if (section === 'apps') return <AppsSection collapsed={false} detailOnly />;
   if (section === 'marketplace' && canMarketplace) return <MarketplaceSection collapsed={false} detailOnly />;
   // Opened by the workspace mark (workspace-switcher.tsx).

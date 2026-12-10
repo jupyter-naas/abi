@@ -93,3 +93,23 @@ describe('what a group is', () => {
     ]);
   });
 });
+
+
+describe('a level the organization caps (#1690)', () => {
+  it('is not offered, the current level kept to be seen', async () => {
+    const { withinCeiling } = await import('./access-levels');
+    const row = {
+      key: 'service:triple_store',
+      kind: 'service' as const,
+      name: 'triple_store',
+      label: 'Triple store',
+      level: 'admin' as const,
+      choices: ['none', 'read', 'write', 'admin'] as ('none' | 'read' | 'write' | 'admin')[],
+      actions: {},
+      ceiling: 'read' as const,
+    };
+    expect(withinCeiling(row).choices).toEqual(['none', 'read', 'admin']);
+    expect(withinCeiling({ ...row, level: 'none' }).choices).toEqual(['none', 'read']);
+    expect(withinCeiling({ ...row, ceiling: null }).choices).toEqual(row.choices);
+  });
+});

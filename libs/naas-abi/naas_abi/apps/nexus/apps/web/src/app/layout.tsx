@@ -5,11 +5,14 @@ import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
 import { AuthSessionManager } from '@/components/auth-session-manager';
 import { ReceivedInvitations } from '@/components/invitations/received-invitations';
 import { ThemeProvider } from '@/components/theme-provider';
+import { Toaster } from '@/components/ui/toast';
 import { ViewBanner } from '@/components/view-as/view-banner';
 import { TenantProvider } from '@/contexts/tenant-context';
 import { WebSocketProvider } from '@/contexts/websocket-context';
 import { serverRuntimeConfig } from '@/lib/server-runtime-config';
+import { parseDevAppUrls } from '@/lib/app-html';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
+import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
 import './globals.css';
 
 const inter = localFont({
@@ -103,10 +106,22 @@ export default async function RootLayout({
   // per request, as a nonce must be new on each.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   // Inline, so the config is there before /runtime-config.js and any module.
-  const runtimeConfig = serverRuntimeConfig();
+  const runtimeConfig = {
+    ...serverRuntimeConfig(),
+    // Catalog id → dev URL, for `next dev` only (`NEXUS_DEV_APP_URLS`).
+    devAppUrls:
+      process.env.NODE_ENV === 'production' ? {} : parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS),
+  };
 
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+      <head>
+        {/* The workspace's or organization's colors this page last showed, before it paints: no
+            flash of the platform's colors on a hard refresh (lib/brand-color-cache.ts). A plain
+            inline script, run while the HTML is read: next/script's beforeInteractive waits for
+            Next's runtime, after the first paint. */}
+        <script id="nexus-brand-colors-boot" dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }} />
+      </head>
       <body className={`${inter.className} antialiased`}>
         {/* Plain scripts, parsed before the app's modules run (they run only once the page
             hydrates, from data streamed after these): during a view ("View as") the
@@ -145,6 +160,8 @@ export default async function RootLayout({
               <AnalyticsPageTracker />
               {children}
             </WebSocketProvider>
+            {/* The app's one toast stack: any component calls toast() from components/ui/toast. */}
+            <Toaster />
           </TenantProvider>
         </ThemeProvider>
       </body>

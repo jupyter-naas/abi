@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { BarChart3 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { SettingsEmpty } from '@/components/settings/settings-ui';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
 import { UserFilter, WorkspaceFilter } from './filters';
 import { PeriodControl } from './period-control';
@@ -28,6 +27,8 @@ import { UsersTab } from './tabs/users-tab';
 import { WorkspacesTab } from './tabs/workspaces-tab';
 import { useAnalytics } from './use-analytics';
 import type { UsersResponse, WorkspacesResponse } from './types';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Checkbox } from '@/components/ui/checkbox';
 
 // Chats (the conversations table, a conversation, its export) and one user's detail load on
 // first open (#1609). The other tabs are under 1 kB each once compressed: a chunk of their
@@ -56,8 +57,12 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
   const [tab, setTab] = useState<AnalyticsTab>('overview');
   const hasWorkspaces = scopeHasWorkspaces(scope);
 
-  const users = useAnalytics<UsersResponse>(scope, '/users', DIRECTORY_FILTERS, { skip: refused });
-  const workspaces = useAnalytics<WorkspacesResponse>(scope, '/workspaces', DIRECTORY_FILTERS, {
+  // A platform admin may count the platform admins too: off by default, and the
+  // user list then offers them.
+  const includeAdmins = access?.can_include_admins === true && filters.includeAdmins === true;
+  const directoryFilters = useMemo(() => ({ ...DIRECTORY_FILTERS, includeAdmins }), [includeAdmins]);
+  const users = useAnalytics<UsersResponse>(scope, '/users', directoryFilters, { skip: refused });
+  const workspaces = useAnalytics<WorkspacesResponse>(scope, '/workspaces', directoryFilters, {
     skip: refused || !hasWorkspaces,
   });
   const directory = useMemo(() => users.data?.directory ?? [], [users.data]);
@@ -82,7 +87,7 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
   if (accessStatus === 'error' && !access) return <ErrorBlock message="The analytics access could not be read." />;
   if (refused) {
     return (
-      <SettingsEmpty
+      <EmptyState framed
         icon={<BarChart3 size={40} className="opacity-40" />}
         title="You cannot read these analytics"
         description={`Your role and policies do not let you read this ${
@@ -94,7 +99,7 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
 
   const tabProps: AnalyticsTabProps = {
     scope,
-    filters,
+    filters: { ...filters, includeAdmins },
     timeZone,
     granularity: periodGranularity(filters.period),
     onUserPick,
@@ -120,6 +125,21 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
           onChange={(period) => setFilters((f) => ({ ...f, period }))}
           timeZone={timeZone}
         />
+        {access?.can_include_admins === true && (
+          <Checkbox
+            checked={includeAdmins}
+            onCheckedChange={(checked) =>
+              setFilters((f) => ({
+                ...f,
+                includeAdmins: checked,
+                // A picked admin is let go with the admins.
+                userId: checked ? f.userId : ALL,
+              }))
+            }
+            label="Include admins"
+            title="Count the platform admins' visits too (platform admins only)"
+          />
+        )}
       </div>
 
       <nav aria-label="Analytics views" className="flex flex-wrap items-center gap-1 border-b border-border">

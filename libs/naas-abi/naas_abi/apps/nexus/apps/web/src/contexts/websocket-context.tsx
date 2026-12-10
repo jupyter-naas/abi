@@ -59,7 +59,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       path: websocketPath,
       // The session's cookie travels with the handshake.
       withCredentials: true,
-      transports: ['websocket', 'polling'],
+      // WebSocket only, no long-polling fallback: the API may run several workers,
+      // and the polls of one session could reach a worker that does not know it.
+      // The server offers the WebSocket alone (services/websocket/runtime.py).
+      transports: ['websocket'],
       reconnection: true,
       reconnectionDelay: 1000,
       reconnectionAttempts: 5

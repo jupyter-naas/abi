@@ -57,6 +57,8 @@ class IDatasetPort:
     def inlined_row_count(name, *, namespace="default") -> int
     def list_snapshots() -> list[DatasetSnapshotInfo]
     def namespace_version(namespace) -> int | None
+    def history(name, *, namespace="default") -> list[DatasetSnapshotInfo]
+    def stats(*, namespace=None) -> list[DatasetStats]  # name, namespace, updated_at, size_bytes
     def drop(name, *, namespace="default") -> None
 ```
 
@@ -64,6 +66,17 @@ class IDatasetPort:
 process (the NATS client); DuckLake runs to completion and ignores it. `None`
 keeps the adapter's default. `DatasetService` passes it on only when given, so
 an adapter written before the keyword keeps working for other calls.
+
+`history` lists the snapshots that created the table or changed its rows or schema,
+oldest first (each a `snapshot_id` for `query`); `stats` gives every dataset's last
+change (`updated_at`, None once that snapshot expired) and `size_bytes`, in one call
+for a listing. DuckLake reads `ducklake_snapshot_changes` (as `namespace_version`)
+plus the table's `begin_snapshot`, and leaves out file maintenance
+(`MAINTENANCE_CHANGES`: flush, rewrite, merge), so compaction does not make a table
+look fresh. `size_bytes` sums the live data files and the live delete files on live
+data files: rows inlined in the catalog are in no file and not counted (a small table
+can be 0 bytes until flushed), nor are files kept for time travel. ADR
+`docs/adr/20261201_dataset_table_history_and_size.md`.
 
 `DatasetSpec` carries `name`, `namespace`, columns (`string|integer|bigint|double|boolean|date|timestamp|json`), partitions (`column` + `identity|year|month|day`), and `primary_key`. Primary-key columns must exist. DuckLake does not enforce uniqueness; the key only defines `MERGE INTO` matching for upsert, and ordinary appends can create duplicate keys.
 
@@ -93,6 +106,7 @@ services:
         max_retries: 10
         retry_base_delay_seconds: 0.05
         retry_max_delay_seconds: 1.0
+        list_cache_seconds: 1.0
 ```
 
 Default is that block.
@@ -156,6 +170,35 @@ Eviction drops cache ownership without closing active readers' connections.
 Flush clears the snapshot cache; a failed pinned query retires its connection
 without replaying SQL. These are bounded process-local connection defaults,
 not a result cache or a change to snapshot retention.
+
+`list` is the one read cached by result (#1832): the Datasets page and the
+search list continuously, and the list only changes when the lake's snapshot
+moves. Per process, the adapter keeps:
+
+- the current snapshot id, read again at most every `list_cache_seconds`
+  (default 1 s; 0 reads it on every call), and at once after any write
+  through this adapter: `create`, `write`, `write_stream`, `drop`, `flush`,
+  `compact`, `clean_up` (all in `_write_transaction`), and a `query` or
+  `query_stream` whose SQL is not only `SELECT`/`EXPLAIN` statements (DDL
+  such as `ALTER TABLE ... RENAME`, `COMMENT ON`, DML, `CALL`);
+- the list per `(namespace or all, snapshot_id)`, at most
+  `LIST_CACHE_ENTRIES` (256), all of the newest snapshot listed: a new
+  snapshot retires the older lists. The catalog query bounds every row by
+  the snapshot (`begin_snapshot <= id < end_snapshot`), so a list is exactly
+  that snapshot's even when a commit lands during the read;
+- each spec parsed once per distinct comment text, at most
+  `SPEC_CACHE_ENTRIES` (4096): an unchanged dataset in a new snapshot keeps
+  its parsed spec (`describe` uses it too).
+
+Staleness bound: a list shows every commit made through this adapter before
+the call, and a commit by another writer (another process or adapter, or a
+DuckLake maintenance function called inside a `SELECT`) at most
+`list_cache_seconds` plus one snapshot read after it. Concurrent callers of
+one key share one read (single flight); the cache lock is never held during
+a catalog read, and a snapshot read that a write overlapped is not kept.
+Each call returns a new list of frozen `DatasetInfo`, so a caller cannot
+change what the next one gets. The IAM filter stays in `DatasetService.list`
+(`ResourceGuard.filter`), on every call: only the store read is cached.
 
 Ambiguous object-store transport failures are not replayed automatically: a timeout
 may arrive after metadata committed, and replaying an append could duplicate rows.
@@ -256,6 +299,8 @@ in the adapter.
 | `List` | list | each `dataset/<ns>/<name>` | `list` |
 | `ListSnapshots` | list | `catalog/-` | `list_snapshots` |
 | `Describe` | read | `dataset/<ns>/<name>` | `describe` |
+| `History` | read | `dataset/<ns>/<name>` | `history` |
+| `Stats` | list | each `dataset/<ns>/<name>` | `stats` |
 | `NamespaceVersion` | read | `namespace/<ns>` | `namespace_version` |
 | `Query` | read | every `dataset/<ns>/<name>` the SQL references | `query` |
 | `QueryStream` | read | as `Query` | transfer, operation `query` |
@@ -313,7 +358,7 @@ in the adapter.
   spec's validation errors map to `INVALID_ARGUMENT`. Any other `ValueError`
   comes from a backend (DuckDB, pyarrow), may name paths or connection strings,
   and is an internal error: logged, never sent.
-* `list` keeps the datasets the caller may list.
+* `list` keeps the datasets the caller may list; `stats` the ones it may `Stats`.
 
 ## Decision: datasets are platform-level and shared across organizations
 

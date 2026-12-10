@@ -59,6 +59,20 @@ class RecordResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class RecordManyRequest(_message.Message):
+    __slots__ = ("context", "events")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    events: _containers.RepeatedCompositeFieldContainer[ActivityEvent]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., events: _Optional[_Iterable[_Union[ActivityEvent, _Mapping]]] = ...) -> None: ...
+
+class RecordManyResponse(_message.Message):
+    __slots__ = ("error",)
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
 class QueryRequest(_message.Message):
     __slots__ = ("context", "actor_id", "filter")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
@@ -76,6 +90,16 @@ class QueryResponse(_message.Message):
     events: ActivityEvents
     error: _common_pb2.CallError
     def __init__(self, events: _Optional[_Union[ActivityEvents, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class QueryAcross(_message.Message):
+    __slots__ = ("filter", "some_actors", "actors")
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    SOME_ACTORS_FIELD_NUMBER: _ClassVar[int]
+    ACTORS_FIELD_NUMBER: _ClassVar[int]
+    filter: ActivityLogQueryFilter
+    some_actors: bool
+    actors: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, filter: _Optional[_Union[ActivityLogQueryFilter, _Mapping]] = ..., some_actors: bool = ..., actors: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ActivityEvents(_message.Message):
     __slots__ = ("events",)

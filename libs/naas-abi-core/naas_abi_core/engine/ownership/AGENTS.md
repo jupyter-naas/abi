@@ -39,6 +39,13 @@ Around the lease, in the engine:
   `nats.micro`'s `Service.stop`, which cancels them. Every shared subscription
   ends through `stop_delivery` before it drains: nats-py's `Subscription.drain`
   alone can drop a request routed between its PING and its UNSUB.
+- **An `api` engine holds IAM, nothing else** (#1796). Role `api` (the HTTP API
+  apart from the engine, `ABI_PROCESS_MODE=api`) is a client whose IAM and identity
+  run in process on the store the serving engine shares, signing with the keys it
+  published (`EngineServiceLoader.load_identity_services`,
+  `build_clients(iam=, identity=)`). It never takes the lease, waits up to
+  `serving_wait_seconds` for the serving engine and refuses without it or without
+  its keys (`engine/serving_engine.py`). ADR `docs/adr/20261204_engine_process_apart.md`.
 - **A client engine opens nothing.** With role `client` (or `auto` next to a
   serving engine) every service comes from
   `EngineNATSDependencies.build_clients`: NATS clients only, no owner, no
@@ -72,7 +79,7 @@ each service (diverging in-process state, file locks on embedded stores) even wi
 serves, proven by the lease; the engine claims before it opens any backend, so a refused engine has no side effects.
 Roles (`nats.engine.role` or `ABI_ENGINE_ROLE`, which wins): `serve` (default) takes the lease and hosts the jobs; `client`
 never takes it and is NATS clients only (scripts, notebooks next to the serving engine); `auto` serves when nobody does and
-is a client otherwise, never standing by (CLI commands such as `abi chat` use it). A held lease with no rollout id or the
+is a client otherwise, never standing by (CLI commands such as `abi chat` use it). `api` is a client that keeps IAM and identity in process on the shared store: the HTTP API apart from the engine. A held lease with no rollout id or the
 holder's: watch the key for one `lease_seconds`, fail if the holder renews (the error names its host, pid, version, rollout and
 start time), take over if not (a crash restart works after at most one lease period). A different rollout id
 (`ABI_ROLLOUT_ID`): stand by, load services and modules so the process reports ready, serve once the lease is taken, stop the

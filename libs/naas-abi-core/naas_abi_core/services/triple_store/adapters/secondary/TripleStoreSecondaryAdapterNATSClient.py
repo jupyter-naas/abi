@@ -30,7 +30,7 @@ whatever ``CallError.code`` comes back.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
 import rdflib
@@ -40,6 +40,9 @@ from naas_abi_core.engine.nats_rpc import NatsRPCClient, NatsRPCError
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.proto.triple_store.v1 import triple_store_pb2
 from naas_abi_core.services.iam.enforcement import raise_authorization_error
+from naas_abi_core.services.triple_store.adapters.triple_store_n3_terms import (
+    term_from_n3,
+)
 from naas_abi_core.services.triple_store.adapters.triple_store_nats_contract import (
     AUTH_HEADER,
     SUBJECT_PREFIX,
@@ -59,7 +62,6 @@ from naas_abi_core.services.triple_store.TripleStorePorts import (
 )
 from rdflib import Graph, URIRef, Variable
 from rdflib.term import Identifier
-from rdflib.util import from_n3
 
 _EVENT_TO_PB = {
     OntologyEvent.INSERT: triple_store_pb2.ONTOLOGY_EVENT_TYPE_INSERT,
@@ -102,9 +104,13 @@ def _pb_to_query_result(pb: triple_store_pb2.QueryResult) -> rdflib.query.Result
     instances (several existing callers, e.g.
     ``naas_abi_core.utils.SPARQL`` and ``TripleStoreService`` itself, do
     ``assert isinstance(row, rdflib.query.ResultRow)``), and each bound
-    value round-trips through ``rdflib.util.from_n3`` back into a properly
-    typed ``URIRef``/``Literal``/``BNode`` -- see the ``.proto`` file's
-    header comment for why that matters.
+    value round-trips back into a properly typed ``URIRef``/``Literal``/
+    ``BNode``, exactly as ``rdflib.util.from_n3`` reads it -- see the
+    ``.proto`` file's header comment for why that matters.
+
+    Terms are immutable: a value repeated in the result (a type, a role, a
+    predicate) is decoded once and its term shared by the rows, and so is each
+    ``Variable``.
     """
     result = rdflib.query.Result(pb.result_type)
     if pb.result_type == "ASK":
@@ -112,28 +118,38 @@ def _pb_to_query_result(pb: triple_store_pb2.QueryResult) -> rdflib.query.Result
     elif pb.result_type in ("CONSTRUCT", "DESCRIBE"):
         result.graph = _nt_to_graph(pb.construct_triples_nt)
     else:
-        result.vars = [Variable(v) for v in pb.select.vars]
-        result.bindings = [
-            {
-                Variable(name): _term_from_n3(value)
-                for name, value in row.bindings.items()
-            }
-            for row in pb.select.rows
-        ]
+        variables = {name: Variable(name) for name in pb.select.vars}
+        result.vars = [variables[name] for name in pb.select.vars]
+        terms: dict[str, Identifier] = {}
+        bindings: list[Mapping[Variable, Identifier]] = []
+        for row in pb.select.rows:
+            binding: dict[Variable, Identifier] = {}
+            for name, value in row.bindings.items():
+                variable = variables.get(name)
+                if variable is None:
+                    variable = variables[name] = Variable(name)
+                term = terms.get(value)
+                if term is None:
+                    term = terms[value] = _term_from_n3(value)
+                binding[variable] = term
+            bindings.append(binding)
+        result.bindings = bindings
     return result
 
 
 def _term_from_n3(value: str) -> Identifier:
     """Parse one wire-encoded N3 term back into a real rdflib term.
 
-    ``rdflib.util.from_n3`` is typed as ``Node | str | None`` for the
-    general case (it also accepts bare, non-N3 strings), but every value
-    this client ever receives was written by the primary adapter via
-    ``Term.n3()`` -- always a well-formed term -- so this narrows that back
-    down to ``Identifier`` (the common base of URIRef/Literal/BNode) rather
-    than propagating the wider type into every binding.
+    ``term_from_n3`` returns what ``rdflib.util.from_n3`` returns (without
+    its decoding cost for the forms ``Term.n3()`` writes), typed as
+    ``Node | str | None`` for the general case (it also accepts bare, non-N3
+    strings), but every value this client ever receives was written by the
+    primary adapter via ``Term.n3()`` -- always a well-formed term -- so this
+    narrows that back down to ``Identifier`` (the common base of
+    URIRef/Literal/BNode) rather than propagating the wider type into every
+    binding.
     """
-    term = from_n3(value)
+    term = term_from_n3(value)
     if not isinstance(term, Identifier):
         raise TypeError(f"Unexpected non-term N3 value on the wire: {value!r}")
     return term

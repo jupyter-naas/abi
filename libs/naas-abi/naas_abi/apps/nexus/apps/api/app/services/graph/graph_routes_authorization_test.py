@@ -307,6 +307,29 @@ async def test_members_write_and_only_admins_clear_or_drop(stack) -> None:
 
 
 @pytest.mark.asyncio
+async def test_graph_changes_are_the_workspaces_activity_and_refusals_are_not(
+    stack, workspace_activity
+) -> None:
+    app, _, _ = stack
+    g = await make_graph(app)
+    tables = routes(g)
+    async with client(app, "member") as member:
+        added = await send(member, tables["write"]["node"], g)
+        assert added.status_code == 200, added.text
+        assert (await send(member, tables["admin"]["delete"], g)).status_code == 403
+    async with client(app, "admin") as admin:
+        assert (await send(admin, tables["admin"]["delete"], g)).status_code == 200
+    assert [
+        (e.workspace_id, e.actor_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        (WS, "admin", "created", "graph", g, "Sales"),
+        (WS, "member", "updated", "graph", g, "Added Ada"),
+        (WS, "admin", "deleted", "graph", g, "Deleted it"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_strangers_and_other_workspaces_are_refused_everywhere(stack) -> None:
     app, _, _ = stack
     g = await make_graph(app)

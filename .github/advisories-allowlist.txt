@@ -6,8 +6,6 @@
 
 GHSA-45c3-73f7-pv4m ignore  # dnspython 2.8.0: in the Nexus API lock only; dnspython 2.9 needs Python 3.11, the Nexus API supports 3.10
 GHSA-vvf4-9x63-8xvv ignore  # dnspython 2.8.0: in the Nexus API lock only; dnspython 2.9 needs Python 3.11, the Nexus API supports 3.10
-GHSA-wj6h-64fc-37mp until-fixed  # ecdsa 0.19.2: no fixed release; pulled in by python-jose
-PYSEC-2026-1325 until-fixed  # ecdsa 0.19.2: no fixed release; pulled in by python-jose
 GHSA-gr75-jv2w-4656 ignore  # langchain-anthropic 0.3.22: held by langchain-anthropic<0.4; lifted with the LangChain 1.x upgrade
 PYSEC-2026-2556 ignore  # langchain-anthropic 0.3.22: held by langchain-anthropic<0.4; lifted with the LangChain 1.x upgrade
 GHSA-2g6r-c272-w58r ignore  # langchain-core 0.3.86: held by the LangChain 0.3 integrations; lifted with the LangChain 1.x upgrade
@@ -31,8 +29,6 @@ PYSEC-2026-2575 ignore  # langgraph-sdk 0.2.15: held by langgraph 1.0; lifted wi
 PYSEC-2026-4240 ignore  # langgraph-sdk 0.2.15: held by langgraph 1.0; lifted with the LangGraph upgrade
 GHSA-r374-rxx8-8654 ignore  # paramiko 3.5.1: held by paramiko<4 (naas-abi-core)
 PYSEC-2026-2858 until-fixed  # paramiko 3.5.1: held by paramiko<4 (naas-abi-core)
-GHSA-3qf3-8w2g-rqmx until-fixed  # python-jose 3.5.0: no fixed release; a declared dependency of naas-abi that only a Nexus API test imports
-PYSEC-2026-4298 until-fixed  # python-jose 3.5.0: no fixed release; a declared dependency of naas-abi that only a Nexus API test imports
 GHSA-6655-6qjp-jx7x ignore  # soupsieve 2.10: only below Python 3.11.5; soupsieve 4 needs 3.11.5
 GHSA-7g44-g9rc-x53w ignore  # soupsieve 2.10: only below Python 3.11.5; soupsieve 4 needs 3.11.5
 GHSA-mmhr-3c5m-f64f ignore  # soupsieve 2.10: only below Python 3.11.5; soupsieve 4 needs 3.11.5

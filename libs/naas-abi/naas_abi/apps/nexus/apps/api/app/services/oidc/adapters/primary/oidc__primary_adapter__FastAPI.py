@@ -213,6 +213,9 @@ async def get_session(
     memory and sends it as ``X-CSRF-Token`` on every request that changes state.
     Never stored by a cache (#904 An1)."""
     response.headers["Cache-Control"] = "no-store"
+    unavailable = runtime.refresh_unavailable(request)
+    if unavailable is not None:
+        raise unavailable
     session = getattr(request.state, "nexus_session", None)
     secret = runtime.session_secret(request.headers)
     if session is None or secret is None:
@@ -239,6 +242,9 @@ async def create_web_pass(request: Request) -> dict:
     host (``web_pass.py``)."""
     if getattr(request.state, "nexus_csrf_failed", False):
         raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+    unavailable = runtime.refresh_unavailable(request)
+    if unavailable is not None:
+        raise unavailable
     session = getattr(request.state, "nexus_session", None)
     if session is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in")

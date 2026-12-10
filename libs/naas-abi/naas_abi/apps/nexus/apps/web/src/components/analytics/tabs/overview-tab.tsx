@@ -72,7 +72,7 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
               <BarList
                 items={data.top_users.map<BarItem>((u) => ({
                   key: u.user_id,
-                  label: u.user_email,
+                  label: u.platform_admin ? `${u.user_email} (admin)` : u.user_email,
                   sublabel: `${u.sessions} sessions · ${u.page_views} views`,
                   value: u.total_events,
                 }))}

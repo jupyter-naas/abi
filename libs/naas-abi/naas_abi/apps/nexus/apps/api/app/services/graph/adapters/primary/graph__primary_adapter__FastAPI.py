@@ -104,6 +104,9 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.service import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from naas_abi_core import logger
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import CacheExpiredError, CacheNotFoundError
@@ -401,6 +404,9 @@ async def create_graph(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "created", "graph", graph.uri, graph.label, label=graph.label
+    )
     return GraphInfo(
         id=graph.id,
         uri=graph.uri,
@@ -466,6 +472,7 @@ async def update_graph(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(payload.workspace_id, "updated", "graph", graph.uri, "Edited its details")
     return GraphDetail(
         id=graph.id,
         uri=graph.uri,
@@ -494,6 +501,7 @@ async def clear_graph(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(payload.workspace_id, "updated", "graph", payload.uri, "Cleared it")
     return {"status": "cleared"}
 
 
@@ -532,6 +540,7 @@ async def delete_graph(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(payload.workspace_id, "deleted", "graph", payload.uri, "Deleted it")
     return {"status": "deleted"}
 
 
@@ -564,6 +573,9 @@ async def create_individual(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, f"Added {payload.label}"
+    )
     return _node_to_schema(node)
 
 
@@ -591,6 +603,9 @@ async def delete_individual(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Removed an individual"
+    )
     return {"status": "deleted"}
 
 
@@ -622,6 +637,9 @@ async def add_data_property(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
     return {"status": "added"}
 
 
@@ -651,6 +669,9 @@ async def delete_data_property(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
     return {"status": "deleted"}
 
 
@@ -681,6 +702,9 @@ async def update_data_property(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
     return {"status": "updated"}
 
 
@@ -712,6 +736,9 @@ async def add_object_property(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
     return {"status": "added"}
 
 
@@ -741,6 +768,9 @@ async def delete_object_property(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
     return {"status": "deleted"}
 
 
@@ -774,6 +804,9 @@ async def update_object_property(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    await record_activity(
+        payload.workspace_id, "updated", "graph", payload.graph_uri, "Edited an individual"
+    )
     return {"status": "updated"}
 
 
@@ -1077,6 +1110,7 @@ async def import_graph_file(
     except Exception as exc:
         logger.warning("Graph upload import failed: %s", exc)
         raise HTTPException(status_code=400, detail="Failed to import file") from exc
+    await record_activity(workspace_id, "updated", "graph", graph_uri, f"Imported {count} triples")
     return {"status": "imported", "count": count}
 
 

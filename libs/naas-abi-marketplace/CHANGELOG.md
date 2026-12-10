@@ -2,6 +2,59 @@
 
 <!-- version list -->
 
+## v5.2.0 (2026-12-09)
+
+### Bug Fixes
+
+- **people**: Guard chosen names, drops and renames against other graphs' datasets
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`6954d99`](https://github.com/jupyter-naas/abi/commit/6954d994142a32a9b697659e49566529e063f44c))
+
+- **people**: Keep the registry's rows, re-run a failed switch, lower-case registry
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`2a3db9a`](https://github.com/jupyter-naas/abi/commit/2a3db9ad4bba3742cc8e5e3b7a5e615aa7eedb7f))
+
+### Features
+
+- **people**: Dataset names chosen by the instance, with a description
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e650d75`](https://github.com/jupyter-naas/abi/commit/e650d759a6a568154ca7e8df44d740715fbe5b2e))
+
+### Testing
+
+- **people**: Neutral names in the registry resolver tests
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e31e06a`](https://github.com/jupyter-naas/abi/commit/e31e06a9bf38680ad320969dbc98e350fa5b314f))
+
+
+## v5.1.1 (2026-12-09)
+
+### Bug Fixes
+
+- **marketplace**: Give as_api overrides Expose's signature and load the document pipelines again
+  ([#1930](https://github.com/jupyter-naas/abi/pull/1930),
+  [`cd56fbe`](https://github.com/jupyter-naas/abi/commit/cd56fbec3c62bfdad067dae05045105267320503))
+
+### Documentation
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+
+## v5.1.0 (2026-12-03)
+
+### Features
+
+- **document**: The vector pipelines record their collection's embedding model
+  ([`d4e4862`](https://github.com/jupyter-naas/abi/commit/d4e4862100c066809a259df7f2e2a3c52d132996))
+
+### Refactoring
+
+- Callers write and read the vector's metadata, no nested payload
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`dd16631`](https://github.com/jupyter-naas/abi/commit/dd166314af21947869462279c09cb61ab57c943d))
+
+
 ## v5.0.0 (2026-11-19)
 
 ### Bug Fixes

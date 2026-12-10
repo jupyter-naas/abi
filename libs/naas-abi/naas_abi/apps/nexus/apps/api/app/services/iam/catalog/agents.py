@@ -12,7 +12,7 @@ ACTIONS = (
     # An agent's configuration (name, prompt, model, the workspace default);
     # there is no on/off switch: who uses an agent is IAM's alone. A workspace
     # agent's prompt is the system prompt of everyone who chats with it, admins
-    # included, so writing one is the admins' (audit #904, C1; catalog 18).
+    # included, so writing one is the admins' (audit #904, C1; catalog 26).
     action("CreateAgent", "admin", "agent", feature="agents"),
     action("UpdateAgent", "admin", "agent", feature="agents"),
     action("DeleteAgent", "admin", "agent", feature="agents"),
@@ -30,7 +30,7 @@ ACTIONS = (
     action("DeleteSkill", "write", "skill", feature="skills"),
     # A workspace skill is listed in every member's chat: making one, changing
     # or deleting one (its author may still take it back), and widening a
-    # personal skill to the workspace, also need this (catalog 18). A personal
+    # personal skill to the workspace, also need this (catalog 26). A personal
     # skill needs only the actions above, and reaches only its author's turns.
     action(
         "ManageWorkspaceSkills",

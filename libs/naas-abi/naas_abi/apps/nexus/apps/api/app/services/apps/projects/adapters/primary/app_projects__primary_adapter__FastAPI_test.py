@@ -109,6 +109,29 @@ def test_create_edit_save_flow(client: TestClient) -> None:
     ] == [slug]
 
 
+def test_an_apps_changes_are_the_workspaces_activity(
+    client: TestClient, workspace_activity
+) -> None:
+    slug = _create(client)["slug"]
+    client.put(
+        f"/api/app-projects/{slug}/file",
+        json={"workspace_id": WS, "path": "styles.css", "content": "h1{color:red}"},
+    )
+    client.post(f"/api/app-projects/{slug}/save", json={"workspace_id": WS, "message": "Red"})
+    client.post(f"/api/app-projects/{slug}/save", json={"workspace_id": WS})  # nothing to save
+    assert workspace_activity.entries[-1].summary == "Saved: Red"
+    client.patch(f"/api/app-projects/{slug}", json={"workspace_id": WS, "archived": True})
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        (WS, "created", "app", slug, "Budget Tracker"),
+        # The edit, the save and the archive, a moment apart: one change.
+        (WS, "updated", "app", slug, "Archived"),
+    ]
+
+
 def test_rules_map_to_http_errors(client: TestClient) -> None:
     slug = _create(client)["slug"]
     resp = client.put(
@@ -174,7 +197,7 @@ def test_preview_token_is_the_only_key(client: TestClient) -> None:
     token = path.split("/")[2]
 
     assert client.get("/app-preview/forged-token/").status_code == 401
-    from jose import jwt
+    import jwt
 
     old_session = jwt.encode(
         {"sub": "u-1", "aud": "abi:session", "jti": "j"},

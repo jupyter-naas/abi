@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { toast } from '@/components/ui/toast';
 import { createDeferredStorage } from '@/lib/deferred-storage';
 import type { WorkspaceFeatureFlags } from '@/lib/feature-access';
 import { DEFAULT_NAV_ORDER, mergeNavOrder } from '@/lib/sidebar-nav';
@@ -190,7 +191,7 @@ export interface GitCommit {
 }
 
 // Sidebar expandable sections
-export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'search' | 'files' | 'datasets' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings';
+export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'search' | 'files' | 'datasets' | 'vectors' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings';
 
 // Lab left the dock; Events moved to Platform Settings › System › Events.
 // `board` is the panel id Tasks had before its rename.
@@ -286,6 +287,10 @@ interface WorkspaceState {
   contextPanelOpen: boolean;
   toggleContextPanel: () => void;
   setContextPanelOpen: (open: boolean) => void;
+  /** The Activity panel (recent changes), beside the Abi pane. Not persisted. */
+  activityPanelOpen: boolean;
+  toggleActivityPanel: () => void;
+  setActivityPanelOpen: (open: boolean) => void;
   /** Width of the dock (icon nav). Persisted. Same default as the feature column. */
   dockWidth: number;
   setDockWidth: (width: number) => void;
@@ -413,6 +418,10 @@ interface WorkspaceState {
   applyWorkspaceTheme: (workspaceId: string, updates: Partial<WorkspaceTheme>) => void;
   getCurrentWorkspace: () => Workspace | null;
   fetchWorkspaces: () => Promise<void>;
+  /** Whether the API answered the workspaces once since the page loaded (never persisted):
+   *  until then the app waits (`useWorkspacesReady`), rather than showing no client workspace,
+   *  no colors, or "no workspace" while the API starts. */
+  workspacesReady: boolean;
 
   // Branch actions
   createBranch: (name: string, description?: string, baseBranchId?: string) => WorkspaceBranch;
@@ -567,6 +576,27 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
   archived: Boolean(conversation.archived),
 });
 
+/** What a workspace change drops from the Abi pane: it closes, and forgets the
+ *  previous workspace's threads and agent. It reopens on an agent of the new
+ *  workspace (agents sync binds its default, or Abi), never one kept in memory:
+ *  messages sent from it ran with the old workspace's agent (#1967). */
+function paneResetOnWorkspaceChange(): Pick<
+  WorkspaceState,
+  | 'contextPanelOpen'
+  | 'paneConversationId'
+  | 'paneOpenTabIds'
+  | 'paneAgent'
+  | 'paneAgentExplicitlySelected'
+> {
+  return {
+    contextPanelOpen: false,
+    paneConversationId: null,
+    paneOpenTabIds: [],
+    paneAgent: '',
+    paneAgentExplicitlySelected: false,
+  };
+}
+
 /** In-flight GET /api/workspaces, shared by concurrent fetchWorkspaces() callers. */
 let inFlightWorkspacesFetch: Promise<void> | null = null;
 
@@ -621,6 +651,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   contextPanelOpen: false,
   toggleContextPanel: () => set((state) => ({ contextPanelOpen: !state.contextPanelOpen })),
   setContextPanelOpen: (open) => set({ contextPanelOpen: open }),
+  activityPanelOpen: false,
+  toggleActivityPanel: () => set((state) => ({ activityPanelOpen: !state.activityPanelOpen })),
+  setActivityPanelOpen: (open) => set({ activityPanelOpen: open }),
   dockWidth: DOCK_WIDTH_DEFAULT,
   setDockWidth: (width) => set({ dockWidth: clampDockWidth(width) }),
   sectionPanelWidth: 256,
@@ -1107,12 +1140,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         id,
       ),
       activeConversationId: null,
-      // Pane tabs are workspace-scoped. Leaving paneConversationId on a thread
-      // from the previous workspace made send update a hidden conversation while
-      // the right pane stayed empty (composer cleared, nothing visible).
-      ...(state.currentWorkspaceId !== id
-        ? { paneConversationId: null, paneOpenTabIds: [] as string[] }
-        : {}),
+      // The pane is workspace-scoped: its tabs, and its agent. Leaving
+      // paneConversationId on a thread from the previous workspace made send
+      // update a hidden conversation while the right pane stayed empty; leaving
+      // paneAgent sent with the previous workspace's agent.
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
     if (previousId !== id) {
       // Selected slugs are not workspace-keyed. A leftover deck/doc from the
@@ -1282,6 +1314,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   // GIT-BASED WORKSPACE SYSTEM
   // ============================================
   workspaces: [],
+  workspacesReady: false,
   currentWorkspaceId: null,
   recentWorkspaceIds: [],
   recentCommits: [],
@@ -1319,6 +1352,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         workspace.id,
       ),
+      ...paneResetOnWorkspaceChange(),
     }));
 
     return workspace;
@@ -1329,6 +1363,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       workspaces: state.workspaces.filter((w) => w.id !== id),
       currentWorkspaceId: state.currentWorkspaceId === id ? null : state.currentWorkspaceId,
       recentWorkspaceIds: state.recentWorkspaceIds.filter((recentId) => recentId !== id),
+      ...(state.currentWorkspaceId === id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1340,6 +1375,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         id,
       ),
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1391,7 +1427,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       
       if (!response.ok) {
         if (response.status === 403) {
-          alert('⚠️ Permission denied: Only workspace admins can change theme settings.');
+          toast.error('Permission denied', 'Only workspace admins can change theme settings.');
         } else {
           console.error('Failed to update workspace theme:', response.status);
         }
@@ -1400,7 +1436,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       }
     } catch (error) {
       console.error('Failed to update workspace theme:', error);
-      alert('❌ Failed to save theme changes. Please try again.');
+      toast.error('Failed to save theme changes', 'Please try again.');
       // Revert optimistic update on error
       await get().fetchWorkspaces();
     }
@@ -1479,13 +1515,16 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         featureFlags: ws.feature_flags,
       }));
 
-      set({ workspaces });
+      set({ workspaces, workspacesReady: true });
       
       // If no current workspace or current one not in list, select first
       const { currentWorkspaceId } = get();
       if (!currentWorkspaceId || !workspaces.find(w => w.id === currentWorkspaceId)) {
         if (workspaces.length > 0) {
-          set({ currentWorkspaceId: workspaces[0].id });
+          set({
+            currentWorkspaceId: workspaces[0].id,
+            ...(currentWorkspaceId ? paneResetOnWorkspaceChange() : {}),
+          });
         }
       }
     } catch (error) {

@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
 from naas_abi.apps.nexus.apps.api.app.core.branding_values import BrandingValidators
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
@@ -24,19 +24,39 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
     _delete_old_avatar,
     _get_object_storage,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+    is_safe_drive_id,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     MEMBERSHIPS,
     LastOrgAdminError,
     MembershipDenied,
+    UnknownUserError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     PLATFORM,
     org_container,
     workspace_of,
 )
-from naas_abi.apps.nexus.apps.api.app.services.organizations import domain_proof
+from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
+    KEEP,
+    ROLES_BATCH_MAX,
+    HeldRolesView,
+    MemberRolesInput,
+    RoleChange,
+    RoleOptionsView,
+    RoleOptionView,
+    RoleRefView,
+    change_roles,
+    held_roles,
+    role_groups_of,
+    role_options,
+    roles_of_batch,
+    roles_of_people,
+)
+from naas_abi.apps.nexus.apps.api.app.services.organizations import domain_proof, logo_store
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
 )
@@ -51,6 +71,7 @@ from naas_abi.apps.nexus.apps.api.app.services.organizations.service import (
     OrganizationDomainAlreadyExistsError,
     OrganizationDomainNotAllowedError,
     OrganizationHasWorkspacesError,
+    OrganizationOfferSourceNotFoundError,
     OrganizationOwnerRemovalError,
     OrganizationService,
     OrganizationSlugAlreadyExistsError,
@@ -256,6 +277,9 @@ class OrganizationCreate(BrandingValidators, OrganizationIdentityFields):
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
+    # Another organization whose offer the new one copies (its admins may read it), rather
+    # than the platform's offer for new organizations (``default_org_offer``).
+    offer_from: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class OrganizationUpdate(BrandingValidators, OrganizationIdentityFields):
@@ -328,6 +352,8 @@ class OrganizationMember(BaseModel):
     user_created: bool = False
     sign_in_email_sent: bool = False
     workspace_member_id: str | None = None
+    # Users › Role: their groups and policies at the organization.
+    roles: list[RoleRefView] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _org_admin_of_role(self) -> OrganizationMember:
@@ -539,8 +565,15 @@ class BillingUpgrade(BaseModel):
     plan: str
 
 
-def _to_schema(row: OrganizationRecord) -> Organization:
-    return Organization(**row.__dict__)
+def _to_schema(row: OrganizationRecord, current_user_role: str | None = None) -> Organization:
+    return Organization(
+        **{
+            **row.__dict__,
+            "logo_url": logo_store.public_logo_url(row.logo_url),
+            "logo_rectangle_url": logo_store.public_logo_url(row.logo_rectangle_url),
+        },
+        current_user_role=current_user_role,
+    )
 
 
 def _to_branding(row: OrganizationRecord) -> OrganizationBranding:
@@ -548,8 +581,8 @@ def _to_branding(row: OrganizationRecord) -> OrganizationBranding:
         id=row.id,
         name=row.name,
         slug=row.slug,
-        logo_url=row.logo_url,
-        logo_rectangle_url=row.logo_rectangle_url,
+        logo_url=logo_store.public_logo_url(row.logo_url),
+        logo_rectangle_url=logo_store.public_logo_url(row.logo_rectangle_url),
         logo_emoji=row.logo_emoji,
         primary_color=row.primary_color or "#22c55e",
         accent_color=row.accent_color,
@@ -581,8 +614,9 @@ def _member_denied(role: str) -> HTTPException:
     return HTTPException(status_code=403, detail="You do not have permission to change this member")
 
 
+# Organization logos uploaded before the drive layout (#1970): on the API's local
+# disk, relative to its working directory. Read (and archived) only.
 ORG_LOGO_UPLOAD_DIR = Path("uploads") / "org-logos"
-ORG_LOGO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_IMAGE_TYPES = {
     "image/png": ".png",
@@ -614,8 +648,8 @@ async def list_organizations(
     rows = await service.list_organizations(user_id=current_user.id)
     # Each organization with the caller's role there, read once from IAM: the account
     # menu decides Organization Settings from this one answer.
-    roles = await service.memberships.scopes_of(current_user.id, level="org")
-    return [Organization(**row.__dict__, current_user_role=roles.get(row.id)) for row in rows]
+    roles = await service.organization_roles(current_user.id, [row.id for row in rows])
+    return [_to_schema(row, current_user_role=roles.get(row.id)) for row in rows]
 
 
 @router.get("/{org_id}", dependencies=[guard("GetOrganization", workspace=None, org="org_id")])
@@ -632,7 +666,7 @@ async def get_organization(
     row = await service.get_organization(org_id=org_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return Organization(**row.__dict__, current_user_role=role)
+    return _to_schema(row, current_user_role=role)
 
 
 @router.post("", dependencies=[declares("CreateOrganization")])
@@ -644,6 +678,12 @@ async def create_organization(
     # Checked on the new organization's own name.
     org_id = new_org_id()
     await authz.require("CreateOrganization", user=current_user, id=org_id)
+    # Copying another organization's offer reads it: whoever may not read it is told
+    # there is no such organization, as for one that does not exist.
+    if org.offer_from and not await authz.allowed(
+        "ListOrganizationCatalog", user=current_user, org=org.offer_from
+    ):
+        raise HTTPException(status_code=404, detail="No organization to copy the offer from")
     try:
         row = await service.create_organization(
             org_id=org_id,
@@ -673,9 +713,14 @@ async def create_organization(
             default_theme=org.default_theme,
             identity={field: getattr(org, field) for field in ORGANIZATION_IDENTITY_FIELDS},
             now=datetime.now(UTC).replace(tzinfo=None),
+            offer_from=org.offer_from,
         )
     except OrganizationSlugAlreadyExistsError as exc:
         raise HTTPException(status_code=400, detail="Slug already exists") from exc
+    except OrganizationOfferSourceNotFoundError as exc:
+        raise HTTPException(
+            status_code=404, detail="No organization to copy the offer from"
+        ) from exc
 
     return _to_schema(row)
 
@@ -741,6 +786,89 @@ async def delete_organization(
     return {"status": "deleted", "id": org_id}
 
 
+LOGO_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+
+
+# The organization field each logo kind is stored in.
+LOGO_FIELDS = {"square": "logo_url", "rectangle": "logo_rectangle_url"}
+
+
+async def _upload_org_logo(
+    org_id: str,
+    kind: str,
+    file: UploadFile,
+    service: OrganizationService,
+    storage: ObjectStorageService,
+) -> dict:
+    """Store the logo in Organization Files (``logo_store``); the previous one is archived."""
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid file type")
+    contents = await file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+
+    org = await service.get_organization(org_id=org_id)
+    if org is None or not is_safe_drive_id(org_id):
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    now = datetime.now(UTC)
+    saved = logo_store.save_logo(
+        storage, org_id, kind, contents, ALLOWED_IMAGE_TYPES[file.content_type], now
+    )
+    url = logo_store.logo_url(org_id, kind, saved.digest)
+    field = LOGO_FIELDS[kind]
+    previous = getattr(org, field)
+    if url != previous:
+        updated = await service.update_organization(
+            org_id=org_id,
+            updates=OrganizationUpdateInput(
+                logo_url=url if kind == "square" else None,
+                logo_rectangle_url=url if kind == "rectangle" else None,
+                updated_at=now.replace(tzinfo=None),
+                set_fields={field, "updated_at"},
+            ),
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        _archive_legacy_logo(storage, org_id, previous, now)
+    return {field: url, "filename": saved.key, "changed": saved.changed}
+
+
+def _archive_legacy_logo(
+    storage: ObjectStorageService, org_id: str, previous: str | None, now: datetime
+) -> None:
+    """A logo from before the drive layout: kept in the drive's archives, off the disk."""
+    filename = logo_store.legacy_logo_filename(previous)
+    if filename is None:
+        return
+    path = ORG_LOGO_UPLOAD_DIR / filename
+    if path.is_file():
+        logo_store.archive_legacy_logo(storage, org_id, filename, path.read_bytes(), now)
+        path.unlink(missing_ok=True)
+
+
+def _logo_response(content: bytes, extension: str) -> Response:
+    headers = {"Cache-Control": "private, max-age=86400"}
+    if extension == ".svg":
+        # An uploaded SVG must never run script on our origin.
+        headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        )
+        headers["X-Content-Type-Options"] = "nosniff"
+    return Response(
+        content=content,
+        media_type=LOGO_MIME_TYPES.get(extension, "application/octet-stream"),
+        headers=headers,
+    )
+
+
 @router.post(
     "/{org_id}/upload-logo-square",
     dependencies=[
@@ -757,38 +885,9 @@ async def upload_org_logo_square(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(status_code=400, detail="Invalid file type")
-    contents = await file.read()
-    if len(contents) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
-
-    ext = ALLOWED_IMAGE_TYPES[file.content_type]
-    filename = f"org-{org_id}-square{ext}"
-    filepath = ORG_LOGO_UPLOAD_DIR / filename
-    with open(filepath, "wb") as file_handle:
-        file_handle.write(contents)
-
-    org = await service.get_organization(org_id=org_id)
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-
-    if org.logo_url and org.logo_url.startswith("/uploads/org-logos/"):
-        old = ORG_LOGO_UPLOAD_DIR / os.path.basename(org.logo_url)
-        old.unlink(missing_ok=True)
-
-    updated = await service.update_organization(
-        org_id=org_id,
-        updates=OrganizationUpdateInput(
-            logo_url=f"/uploads/org-logos/{filename}",
-            updated_at=datetime.now(UTC).replace(tzinfo=None),
-            set_fields={"logo_url", "updated_at"},
-        ),
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    return {"logo_url": updated.logo_url}
+    return await _upload_org_logo(org_id, "square", file, service, object_storage)
 
 
 @router.post(
@@ -807,38 +906,31 @@ async def upload_org_logo_rectangle(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(status_code=400, detail="Invalid file type")
-    contents = await file.read()
-    if len(contents) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+    return await _upload_org_logo(org_id, "rectangle", file, service, object_storage)
 
-    ext = ALLOWED_IMAGE_TYPES[file.content_type]
-    filename = f"org-{org_id}-rectangle{ext}"
-    filepath = ORG_LOGO_UPLOAD_DIR / filename
-    with open(filepath, "wb") as file_handle:
-        file_handle.write(contents)
 
-    org = await service.get_organization(org_id=org_id)
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
+@public_router.get("/{org_id}/logo/{kind}")
+async def get_org_logo(
+    org_id: str,
+    kind: str,
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
+) -> Response:
+    """The organization logo from its drive, else a legacy file on this API's disk.
 
-    if org.logo_rectangle_url and org.logo_rectangle_url.startswith("/uploads/org-logos/"):
-        old = ORG_LOGO_UPLOAD_DIR / os.path.basename(org.logo_rectangle_url)
-        old.unlink(missing_ok=True)
-
-    updated = await service.update_organization(
-        org_id=org_id,
-        updates=OrganizationUpdateInput(
-            logo_rectangle_url=f"/uploads/org-logos/{filename}",
-            updated_at=datetime.now(UTC).replace(tzinfo=None),
-            set_fields={"logo_rectangle_url", "updated_at"},
-        ),
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    return {"logo_rectangle_url": updated.logo_rectangle_url}
+    Public: ``<img>`` tags (sidebar, account menu, login page) cannot send a bearer token.
+    """
+    if not is_safe_drive_id(org_id) or kind not in logo_store.LOGO_KINDS:
+        raise HTTPException(status_code=404, detail="Logo not found")
+    stored = logo_store.read_logo(object_storage, org_id, kind)
+    if stored is not None:
+        return _logo_response(stored.content, stored.extension)
+    for filename in logo_store.legacy_logo_filenames(org_id, kind):
+        path = ORG_LOGO_UPLOAD_DIR / filename
+        if path.is_file():
+            return _logo_response(path.read_bytes(), path.suffix)
+    raise HTTPException(status_code=404, detail="Logo not found")
 
 
 def _workspace_payload(
@@ -858,8 +950,8 @@ def _workspace_payload(
         "logo_url": resolve_stored_asset_url(ws.logo_url),
         "logo_emoji": ws.logo_emoji,
         "workspace_group": ws.workspace_group,
-        "organization_logo_url": resolve_stored_asset_url(org_logo_url),
-        "organization_logo_rectangle_url": resolve_stored_asset_url(org_logo_rect_url),
+        "organization_logo_url": logo_store.public_logo_url(org_logo_url),
+        "organization_logo_rectangle_url": logo_store.public_logo_url(org_logo_rect_url),
         # The deployment's enabled features: a policy gives each.
         "features": offered_features(settings.feature_flags),
     }
@@ -1075,11 +1167,22 @@ async def sync_org_member_workspaces(
 )
 async def list_org_members(
     org_id: str,
+    roles: bool = Query(True, description="With each one's Role; false: the list alone."),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> list[OrganizationMember]:
+    """The organization's people, with their Role in it (``roles=false``: without it,
+    read then a page at a time from ``GET …/members/roles``)."""
     rows = await service.list_members(org_id=org_id)
-    return [OrganizationMember(**row.__dict__) for row in rows]
+    if not roles:
+        return [OrganizationMember(**row.__dict__) for row in rows]
+    found = await roles_of_people(
+        org_container(org_id), [str(r.principal_id) for r in rows if r.principal_id]
+    )
+    return [
+        OrganizationMember(**row.__dict__, roles=found.get(str(row.principal_id), []))
+        for row in rows
+    ]
 
 
 def _invite_profile(invite: OrganizationMemberInvite) -> dict[str, str]:
@@ -1103,6 +1206,165 @@ async def _sync_member_drive(
     await user_drive_profile.sync_user_drive_profile_safely(
         db, object_storage, user_id, datetime.now(UTC)
     )
+
+
+async def _org_workspace_groups(
+    service: OrganizationService, org_id: str
+) -> list[tuple[str, str | None, str | None, str, str]]:
+    workspaces = await service.list_all_workspaces(org_id=org_id)
+    return await MEMBERSHIPS.workspace_groups(org_id, [w.id for w in workspaces])
+
+
+@router.get(
+    "/{org_id}/members/role-options",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can list organization members",
+        )
+    ],
+)
+async def org_member_role_options(
+    org_id: str,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+) -> RoleOptionsView:
+    """What a member's Role in the organization may hold, as the caller may give it:
+    the levels, its people and admins groups, its workspaces' groups (to place them
+    there), its other groups the caller lists, and the policies the caller may attach
+    here."""
+    container = org_container(org_id)
+    groups = await role_groups_of(container)
+    more: list[RoleOptionView] = []
+    for ws, own, admins, own_name, admins_name in await _org_workspace_groups(service, org_id):
+        if own:
+            more.append(RoleOptionView(kind="group", id=own, name=own_name, workspace=ws))
+        if admins:
+            more.append(
+                RoleOptionView(
+                    kind="group", id=admins, name=admins_name, workspace=ws, administers=True
+                )
+            )
+    return await role_options(current_user, container, groups, listed_at=container, more=more)
+
+
+@router.get(
+    "/{org_id}/members/roles",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can list organization members",
+        )
+    ],
+)
+async def org_members_roles(
+    org_id: str,
+    principal: list[str] = Query(default_factory=list, max_length=ROLES_BATCH_MAX),
+) -> dict[str, list[RoleRefView]]:
+    """Organization › Users › Role of the people asked by their IAM id (a page of them)."""
+    return await roles_of_batch(org_container(org_id), principal)
+
+
+@router.get(
+    "/{org_id}/members/{user_id}/roles",
+    dependencies=[
+        guard(
+            "ListOrganizationMembers",
+            org="org_id",
+            literal="-",
+            denied="Only admins can view member details",
+        )
+    ],
+)
+async def org_member_roles(org_id: str, user_id: str) -> HeldRolesView:
+    """What a member holds in the organization (its groups and its workspaces'), as a
+    change of their Role starts from."""
+    try:
+        principal = await MEMBERSHIPS.principal_id(user_id)
+    except UnknownUserError as exc:
+        raise HTTPException(status_code=404, detail="Member not found") from exc
+    container = org_container(org_id)
+    return await held_roles(container, principal, await role_groups_of(container))
+
+
+@router.put(
+    "/{org_id}/members/{user_id}/roles",
+    dependencies=[
+        guard(
+            "UpdateOrganizationMember",
+            org="org_id",
+            id="user_id",
+            denied="Only admins can update member roles",
+        )
+    ],
+)
+async def set_org_member_roles(
+    org_id: str,
+    user_id: str,
+    body: MemberRolesInput,
+    current_user: User = Depends(get_current_user_required),
+    service: OrganizationService = Depends(get_organization_service),
+    people: PeopleServicePort = Depends(get_people_service),
+) -> MemberRolesInput:
+    """Make a member's Role in the organization the groups and policies asked: their
+    level, the org admin seat and their workspaces (each with its admins group) all or
+    nothing through the people service (the last org admin stays), the other groups
+    and the policies attached here as the caller."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot change your own access")
+    try:
+        principal = await MEMBERSHIPS.principal_id(user_id)
+    except UnknownUserError as exc:
+        raise HTTPException(status_code=404, detail="Member not found") from exc
+    container = org_container(org_id)
+    groups = await role_groups_of(container)
+    ws_groups = await _org_workspace_groups(service, org_id)
+    wanted = set(body.groups)
+
+    def placed(source: set[str]) -> dict[str, bool]:
+        return {
+            ws: bool(admins and admins in source)
+            for ws, own, admins, _o, _a in ws_groups
+            if (own and own in source) or (admins and admins in source)
+        }
+
+    async def seats(change: RoleChange, held: set[str]) -> set[str]:
+        desired, current = placed(wanted), placed(held)
+        workspaces = (
+            None
+            if desired == current
+            else [WorkspaceAccess(id=ws, admin=admin) for ws, admin in sorted(desired.items())]
+        )
+        level = None if change.level in (KEEP, None) else str(change.level)
+        if level is not None or change.admin is not None or workspaces is not None:
+            with people_errors(_member_denied):
+                await people.change_access(
+                    user_id=user_id,
+                    organization_id=org_id,
+                    by=current_user,
+                    level=level,
+                    org_admin=change.admin,
+                    workspaces=workspaces,
+                    among=[ws for ws, *_rest in ws_groups],
+                )
+        return {g for _ws, own, admins, _o, _a in ws_groups for g in (own, admins) if g}
+
+    held, _ = await MEMBERSHIPS.held_at(container, principal)
+    await change_roles(
+        user=current_user,
+        scope=container,
+        principal_id=principal,
+        body=body,
+        groups=groups,
+        reaches_otherwise=bool(held & groups.elsewhere),
+        attach_at=container,
+        seats=seats,
+    )
+    return await held_roles(container, principal, groups)
 
 
 @router.get(

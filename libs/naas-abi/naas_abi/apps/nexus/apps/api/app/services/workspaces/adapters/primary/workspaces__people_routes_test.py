@@ -215,6 +215,27 @@ async def test_adding_a_candidate_puts_them_in_the_workspace_only(api) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_candidate_is_added_without_an_invitation_when_asked(api, monkeypatch) -> None:
+    """Invite user's "Add to workspace": in, and no mail (so no invitation limit)."""
+    counted: list[str] = []
+
+    async def count(*_args, **_kwargs) -> None:
+        counted.append("limit")
+
+    monkeypatch.setattr(workspaces_module, "check_invitation_mail_quota", count)
+    async with api.as_("wsadmin") as http:
+        added = await http.post(
+            "/api/workspaces/ws-1/members",
+            json={"user_id": "flora", "level": "viewer", "notify": False},
+        )
+    assert added.status_code == 201, added.text
+    assert added.json()["sign_in_email_sent"] is False
+    assert await role("flora", WS1) == "viewer"
+    (asked,) = api.people.named("add_existing")
+    assert asked["notify"] is False and counted == []
+
+
+@pytest.mark.asyncio
 async def test_an_add_says_whether_the_person_was_told(api) -> None:
     """The notice is the service's to send: the answer says what happened."""
     api.people.sent = False
@@ -236,6 +257,26 @@ async def test_a_workspace_only_person_is_never_given_an_org_role(api) -> None:
     assert await role("flo", ORG) is None
     row = next(m for m in directory if m["user_id"] == "flo")
     assert (row["role"], row["source"], row["status"]) == (None, "workspace", "active")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", ["/api/workspaces/ws-1/members", "/api/organizations/org-1/members"])
+async def test_the_people_come_alone_and_their_roles_a_page_at_a_time(api, base) -> None:
+    """Users reads its people first (``roles=false``), then their Role a page at a time
+    (``GET …/members/roles``), as the full list gives it."""
+    async with api.as_("admin") as http:
+        full = (await http.get(base)).json()
+        index = (await http.get(f"{base}?roles=false")).json()
+        principals = [row["principal_id"] for row in index if row["principal_id"]]
+        query = "&".join(f"principal={p}" for p in principals)
+        roles = await http.get(f"{base}/roles?{query}")
+    assert [row["user_id"] for row in index] == [row["user_id"] for row in full]
+    assert all(row["roles"] == [] for row in index)
+    assert roles.status_code == 200, roles.text
+    assert any(row["roles"] for row in full)
+    for row in full:
+        if row["principal_id"]:
+            assert roles.json().get(row["principal_id"], []) == row["roles"], row["user_id"]
 
 
 @pytest.mark.asyncio
@@ -662,3 +703,39 @@ async def test_a_workspace_owner_leaves_only_by_an_owner_and_never_as_the_last(a
         removed = await http.delete("/api/organizations/org-1/members/flo/access")
     assert removed.status_code == 200, removed.text
     assert await role("flo", WS2) is None and await role("flo", WS1) is None
+
+
+# -- a member's profile, read at the workspace ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_reads_a_members_account_and_organization_profile(api) -> None:
+    async with api.as_("admin") as http:
+        found = await http.get("/api/workspaces/ws-1/members/member/profile")
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert (body["user_id"], body["name"], body["email"]) == (
+        "member",
+        "Member",
+        "member@example.com",
+    )
+    assert body["organization_id"] == "org-1"
+    assert set(body["organization_profile"]) == {
+        "organization",
+        "job_title",
+        "service_line",
+        "country",
+        "interest",
+        "bio",
+        "avatar",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_profile_is_read_only_of_a_member_of_this_workspace(api) -> None:
+    async with api.as_("admin") as http:
+        # flo is in ws-2, not ws-1: nothing to say about them here.
+        assert (await http.get("/api/workspaces/ws-1/members/flo/profile")).status_code == 404
+    async with api.as_("stranger") as http:
+        refused = await http.get("/api/workspaces/ws-1/members/member/profile")
+        assert refused.status_code in (403, 404)

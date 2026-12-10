@@ -82,12 +82,31 @@ message ListObjectsResponse {
 message ListObjectsRecursiveRequest {
   abi.common.v1.CallContext context = 1;
   string prefix = 2;
+  // Answer `summaries` (each object's size) instead of `keys`. A server that
+  // predates the field answers `keys`: the client then knows it cannot.
+  bool with_sizes = 3;
+  // With `with_sizes`: stop listing past this many objects, or past this many
+  // bytes in total, and say so (`ObjectSummaries.truncated`).
+  optional int64 max_objects = 4;
+  optional int64 max_bytes = 5;
 }
 message ListObjectsRecursiveResponse {
   oneof result {
     Keys keys = 1;
     abi.common.v1.CallError error = 2;
+    ObjectSummaries summaries = 3;
   }
+}
+
+message ObjectSummary {
+  string path = 1;
+  int64 size_bytes = 2;
+  optional google.protobuf.Timestamp modified_time = 3;
+}
+message ObjectSummaries {
+  repeated ObjectSummary objects = 1;
+  // The listing stopped at a limit of the request: more objects lie under the prefix.
+  bool truncated = 2;
 }
 
 message Keys {
