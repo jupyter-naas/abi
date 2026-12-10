@@ -24,8 +24,12 @@ agent session routes, which check it too.
 ``logins_offered``: people's own logins (the feature ``agent_session_logins``).
 With no container, whether the platform offers it (``feature_exists``): adding a
 login checks it, as logins are a person's own. With a container, whether the
-workspace's offer names it too: an organisation that turns it off stops its
-members' logins there.
+workspace's offer names it too, and whether each offer above it (its
+organisation's, the platform's) still offers it there, as the Features page says
+"offered": an organisation that turns it off stops its members' logins in each of
+its workspaces, even one whose own offer still names it. A login has no IAM check
+of its own in the workspace (it is a person's, at the platform), so this check is
+the one that bounds it.
 
 The offer is read on Nexus's loop, where its database sessions live, from the
 service's worker thread, which waits. An offer this cannot read raises: the
@@ -101,20 +105,26 @@ class WorkspaceOfferCheck(OfferCheck):
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
 
-    def _offer(self, container: str) -> Any:
+    def _read(self, container: str, cache: dict[str, tuple[Any, float]], read: Any) -> Any:
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
             running = None
         if running is self._loop:
-            # On the loop's own thread a wait would block it: the cached offer only.
+            # On the loop's own thread a wait would block it: the cached value only.
             # An expired entry is not read: the offer may have changed since.
-            cached = authz.AUTHZ._offers.get(container)
+            cached = cache.get(container)
             if cached is None or cached[1] <= time.monotonic():
                 raise OfferNotReadError(f"The offer of {container} is not read yet")
             return cached[0]
-        future = asyncio.run_coroutine_threadsafe(authz.AUTHZ.offer_of(container), self._loop)
+        future = asyncio.run_coroutine_threadsafe(read(container), self._loop)
         return future.result(READ_SECONDS)
+
+    def _offer(self, container: str) -> Any:
+        return self._read(container, authz.AUTHZ._offers, authz.AUTHZ.offer_of)
+
+    def _ceiling(self, container: str) -> Any:
+        return self._read(container, authz.AUTHZ._ceilings, authz.AUTHZ.ceiling_of)
 
     def feature_offered(self, container: str | None) -> bool:
         workspace = workspace_container_of(container)
@@ -144,7 +154,15 @@ class WorkspaceOfferCheck(OfferCheck):
         if workspace is None:
             return False
         offer = self._offer(workspace)
-        return offer is None or LOGINS_FEATURE in offer.features
+        if offer is not None and LOGINS_FEATURE not in offer.features:
+            return False
+        # What the workspace names, its organisation (or the platform) may no
+        # longer offer: the Features page's "offered" (``feature_access.service``).
+        from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import offered
+
+        ceiling = list(self._ceiling(workspace))
+        resource = nexus_resource("feature", container=workspace, id=LOGINS_FEATURE)
+        return not ceiling or offered(ceiling, resource, workspace)
 
     def caller_may_use(self, container: str | None) -> bool:
         """Whether the call's caller may use the feature in the workspace of

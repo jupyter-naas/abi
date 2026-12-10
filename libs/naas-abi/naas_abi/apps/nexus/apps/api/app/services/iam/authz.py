@@ -102,6 +102,9 @@ _CONTAINER_CACHE_SECONDS = 30.0
 # How long a workspace's offer is remembered, the same way: a change made here forgets
 # every one (``forget_offers``).
 _OFFER_CACHE_SECONDS = 30.0
+# The most policies read above a workspace's "<W> access" (its organization's, the
+# platform's): as the Features page reads them.
+_MAX_CEILING = 8
 
 
 class AuthzDenied(HTTPException):
@@ -140,6 +143,7 @@ class Authz:
     def __init__(self) -> None:
         self._containers: dict[str, tuple[str, float]] = {}
         self._offers: dict[str, tuple[Any, float]] = {}
+        self._ceilings: dict[str, tuple[tuple[Any, ...], float]] = {}
 
     # -- identity ------------------------------------------------------------
 
@@ -187,10 +191,12 @@ class Authz:
     def forget_workspaces(self) -> None:
         self._containers.clear()
         self._offers.clear()
+        self._ceilings.clear()
 
     def forget_offers(self) -> None:
         """Read each workspace's offer again (one was changed)."""
         self._offers.clear()
+        self._ceilings.clear()
 
     async def offer_of(self, container: str) -> Any:
         """What ``container`` (a workspace's) offers: its "<W> access" read as an
@@ -227,6 +233,44 @@ class Authz:
         offer = await run_in_threadpool(read)
         self._offers[container] = (offer, now + _OFFER_CACHE_SECONDS)
         return offer
+
+    async def ceiling_of(self, container: str) -> tuple[Any, ...]:
+        """The policies above ``container``'s "<W> access" (a workspace's): its
+        organization's offer, then the platform's, as IAM chains them by parent. What
+        they do not offer, "<W> access" does not give, even when it still names it: the
+        Features page reads them so (``feature_access.service.offered``). Empty when
+        the workspace has no record or no access policy: nothing narrows it."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+            CONTAINER_DEFAULTS,
+        )
+        from naas_abi_core.engine.call_context import as_service_account
+        from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError, ResourceNotFoundError
+
+        now = time.monotonic()
+        found = self._ceilings.get(container)
+        if found is not None and found[1] > now:
+            return found[0]
+        record = await CONTAINER_DEFAULTS.record_of(container)
+        policy_id = getattr(record, "access_policy_id", None)
+
+        def read() -> tuple[Any, ...]:
+            above: list[Any] = []
+            if not policy_id:
+                return ()
+            with as_service_account(NEXUS_IDENTITY):
+                try:
+                    parent_id = runtime.iam().get_policy(policy_id).parent_id
+                    while parent_id and len(above) < _MAX_CEILING:
+                        policy = runtime.iam().get_policy(parent_id)
+                        above.append(policy)
+                        parent_id = policy.parent_id
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    pass  # a policy removed since: what was read still bounds it
+            return tuple(above)
+
+        ceiling = await run_in_threadpool(read)
+        self._ceilings[container] = (ceiling, now + _OFFER_CACHE_SECONDS)
+        return ceiling
 
     async def where(self, *, workspace: str | None = None, org: str | None = None) -> str | None:
         """The container a decision is made in: the workspace's (looked up, unless

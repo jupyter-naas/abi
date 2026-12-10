@@ -2299,7 +2299,11 @@ an `error` event with the rule's code):
   can occur only with `offer_check: false` (single-user development);
 * the session's workspace offers `agent_session_logins`
   (`login_not_offered`; checked at each prompt too: a prompt after the offer
-  ended is refused with that `error` event, and the agent stops);
+  ended is refused with that `error` event, and the agent stops). In Nexus
+  the workspace's own offer and each offer above it count (its
+  organisation's, the platform's), as the Features page says "offered": an
+  organisation that turns the feature off stops its members' logins in each
+  of its workspaces, even one whose own offer still names it;
 * the login is `ok` and has room (`usage_limit`, `login_not_usable`).
 
 **In the sandbox.** The OpenShell delivery (`takes_logins`) grants the

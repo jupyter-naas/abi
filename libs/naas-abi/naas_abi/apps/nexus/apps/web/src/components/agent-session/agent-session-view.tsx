@@ -51,6 +51,7 @@ import {
 import { openRequests } from '@/lib/agent-sessions/reducer';
 import { placementText } from '@/lib/agent-sessions/run-on';
 import { runsOnText, usageWaitText } from '@/lib/agent-sessions/credential';
+import { stoppedNote } from '@/lib/agent-sessions/stop-note';
 import { listLogins, ORGANISATION, type LoginList } from '@/lib/agent-logins';
 import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
@@ -645,7 +646,9 @@ export function AgentSessionView({
           ) : (
             <>
               {state === 'stopped' && (
-                <p className="agent-session-note">The agent stopped after a time with no work. A new message starts it again.</p>
+                <p className="agent-session-note" data-testid="agent-session-stopped-note">
+                  {stoppedNote(view, session?.usage_wait_until)}
+                </p>
               )}
               {takenOver && (
                 <p className="agent-session-note" data-testid="agent-session-taken-over-note">
