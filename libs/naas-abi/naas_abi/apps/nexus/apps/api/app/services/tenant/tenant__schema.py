@@ -1,4 +1,9 @@
-from pydantic import BaseModel, Field
+import re
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# A color the platform stores: ``#rrggbb``, what the web app's brand colors read.
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 class TenantResponse(BaseModel):
@@ -17,8 +22,14 @@ class TenantResponse(BaseModel):
     og_image_url: str | None = None
     logo_rectangle_url: str | None = None
     logo_emoji: str | None = None
+    # The effective colors: a platform admin's (Platform Settings › General), else the
+    # configuration's (``tenant.primary_color``, ``tenant.accent_color``).
     primary_color: str
     accent_color: str
+    # The configuration's, which a reset brings back, and whether stored ones take over.
+    configured_primary_color: str | None = None
+    configured_accent_color: str | None = None
+    colors_customized: bool = False
     background_color: str
     font_family: str | None = None
     font_url: str | None = None
@@ -33,3 +44,22 @@ class TenantResponse(BaseModel):
     show_powered_by: bool
     login_footer_text: str | None = None
     apps: list[ExternalAppResponse] = Field(default_factory=list)
+
+
+class PlatformColorsUpdate(BaseModel):
+    """``PUT /api/tenant/colors``: each ``#rrggbb``, or null for the configuration's."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    primary_color: str | None = None
+    accent_color: str | None = None
+
+    @field_validator("primary_color", "accent_color")
+    @classmethod
+    def _hex(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not HEX_COLOR.match(value):
+            raise ValueError("a color is #rrggbb")
+        return value

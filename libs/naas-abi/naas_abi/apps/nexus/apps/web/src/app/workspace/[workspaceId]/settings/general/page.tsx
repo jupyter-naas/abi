@@ -2,21 +2,19 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Brush,
   Camera,
-  Check,
   Image as ImageIcon,
   Palette,
   RefreshCw,
   Save,
   Trash2,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
+import { ColorChoices } from '@/components/settings/color-choices';
 import { toast } from '@/components/ui/toast';
 import { useSuperadminAccess } from '@/hooks/use-superadmin-access';
 import { usePermissionCache } from '@/lib/permission-cache';
@@ -108,7 +106,6 @@ export default function GeneralSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
-  const [customColor, setCustomColor] = useState(theme.primaryColor);
   const [uploading, setUploading] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -122,10 +119,6 @@ export default function GeneralSettingsPage() {
   const [wallpaperDirty, setWallpaperDirty] = useState(false);
   // The organization's colors, offered first among the color choices.
   const [orgColors, setOrgColors] = useState<{ name: string; value: string }[]>([]);
-
-  useEffect(() => {
-    if (workspace) setCustomColor(workspace.theme?.primaryColor || DEFAULT_THEME.primaryColor);
-  }, [workspace]);
 
   const organizationId = workspace?.organizationId;
   useEffect(() => {
@@ -202,7 +195,6 @@ export default function GeneralSettingsPage() {
 
   const handleColorChange = (color: string) => {
     updateWorkspaceTheme({ primaryColor: color });
-    setCustomColor(color);
   };
 
   const trimmedName = name.trim();
@@ -318,7 +310,6 @@ export default function GeneralSettingsPage() {
       primaryColor: DEFAULT_THEME.primaryColor,
       accentColor: DEFAULT_THEME.accentColor,
     });
-    setCustomColor(DEFAULT_THEME.primaryColor);
   };
 
   // The Organization field: the workspace's own and, for who may move it, where it may go.
@@ -344,9 +335,6 @@ export default function GeneralSettingsPage() {
     setMoveTo(null);
     toast({ tone: 'success', title: `${workspace.name} moved to ${to.label}` });
   };
-
-  const selectedRing = 'ring-2 ring-foreground ring-offset-2 ring-offset-background';
-  const isCustomColor = !colorChoices.some((c) => c.value === theme.primaryColor);
 
   return (
     <div className="workspace-general space-y-6">
@@ -605,68 +593,17 @@ export default function GeneralSettingsPage() {
       >
         <div className="space-y-6">
           <Field label="Primary Color" hint={`Current: ${theme.primaryColor}`}>
-            <div className="flex flex-wrap gap-3">
-              {colorChoices.map((color) => (
-                <button
-                  key={color.value}
-                  type="button"
-                  onClick={() => handleColorChange(color.value)}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center transition-transform hover:scale-110',
-                    theme.primaryColor === color.value && selectedRing
-                  )}
-                  style={{ backgroundColor: color.value }}
-                  title={color.name}
-                >
-                  {theme.primaryColor === color.value && <Check size={18} className="text-white" />}
-                </button>
-              ))}
-
-              <div className="relative">
-                <input
-                  type="color"
-                  value={customColor}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="absolute inset-0 h-10 w-10 cursor-pointer opacity-0"
-                  title="Custom color"
-                />
-                <div
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center border-2 border-dashed border-muted-foreground/50',
-                    isCustomColor && selectedRing
-                  )}
-                  style={{ backgroundColor: isCustomColor ? theme.primaryColor : 'transparent' }}
-                >
-                  {isCustomColor ? (
-                    <Check size={18} className="text-white" />
-                  ) : (
-                    <Brush size={16} className="text-muted-foreground" />
-                  )}
-                </div>
-              </div>
-            </div>
+            <ColorChoices choices={colorChoices} value={theme.primaryColor} onChange={handleColorChange} custom />
           </Field>
 
           <Field label="Accent Color" hint={`Current: ${theme.accentColor || 'Not set'}`}>
-            <div className="flex flex-wrap gap-3">
-              {colorChoices.map((color) => (
-                <button
-                  key={color.value}
-                  type="button"
-                  onClick={() => updateWorkspaceTheme({ accentColor: color.value })}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center transition-transform hover:scale-110',
-                    theme.accentColor === color.value && selectedRing
-                  )}
-                  style={{ backgroundColor: color.value }}
-                  title={color.name}
-                >
-                  {theme.accentColor === color.value && <Check size={16} className="text-white" />}
-                </button>
-              ))}
-            </div>
+            <ColorChoices
+              choices={colorChoices}
+              value={theme.accentColor ?? ''}
+              onChange={(color) => updateWorkspaceTheme({ accentColor: color })}
+              size={16}
+            />
           </Field>
-
         </div>
       </Card>
 

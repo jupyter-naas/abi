@@ -130,6 +130,7 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Analytics", "analytics_legacy_replayed"),
         ("Search", "search_settings"),
         ("Search", "search_topics"),
+        ("Platform", "platform_settings"),
     ]
     # One section is one run of tables: the page groups them in this order.
     sections = [entry.section for entry in PLATFORM_TABLES.values()]
@@ -187,6 +188,7 @@ _NOT_SECRET: dict[tuple[str, str], str] = {
     ("file_archive_jobs", "storage_key"): "where a prepared archive's zip is kept in storage",
     ("analytics_events", "event_key"): "a sha256 of the user and the tracker's event id",
     ("analytics_legacy_replayed", "event_key"): "analytics_events.event_key, a sha256",
+    ("platform_settings", "key"): "the setting's name (colors), not a credential",
 }
 
 
