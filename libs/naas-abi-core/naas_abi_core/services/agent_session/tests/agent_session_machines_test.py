@@ -12,6 +12,7 @@ import pytest
 from naas_abi_proto.node import contract
 
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
+from naas_abi_core.engine.nats_auth import parse_key
 from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreDocumentAdapter import (
     CODES,
     MACHINES,
@@ -254,7 +255,8 @@ def test_no_code_and_no_key_is_stored_in_clear(stored_world, documents):
     enrolment = enrolled(world, world.alice)
     stored = _all_values(documents)
     assert enrolment.key not in stored
-    assert enrolment.key.split("_")[-1] not in stored
+    # The secret is base64url: it can hold "_", so take all that follows the key id.
+    assert parse_key(enrolment.key)[2] not in stored
     for code in (open_code, open_code.replace("-", "")):
         assert code not in stored
     assert code_digest(open_code) in stored
