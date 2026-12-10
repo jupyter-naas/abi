@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.26.0 (2026-12-10)
+
+### Features
+
+- **nexus**: Platform admins edit the platform's primary and accent colors in Settings › General
+  ([#1972](https://github.com/jupyter-naas/abi/pull/1972),
+  [`b863b15`](https://github.com/jupyter-naas/abi/commit/b863b153e9672768fb152af9dc3e20735e26fe26))
+
+
 ## v7.25.0 (2026-12-10)
 
 ### Bug Fixes
