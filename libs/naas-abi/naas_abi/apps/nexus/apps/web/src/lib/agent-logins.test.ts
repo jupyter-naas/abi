@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  LOGINS_NOT_OFFERED,
   type LoginList,
   LoginsError,
   ORGANISATION,
@@ -42,6 +43,16 @@ describe('the calls', () => {
     await listLogins({ refresh: true }, fetcher);
     expect(fetcher).toHaveBeenNthCalledWith(1, '/api/agent-logins');
     expect(fetcher).toHaveBeenNthCalledWith(2, '/api/agent-logins?refresh=true');
+  });
+
+  it('says that logins are not offered when the list is a 404, not that a login is gone', async () => {
+    const fetcher = vi.fn().mockResolvedValue(reply(404, { detail: 'Not found' }));
+    const failure = await listLogins({}, fetcher).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(LoginsError);
+    expect((failure as LoginsError).code).toBe(LOGINS_NOT_OFFERED);
+    expect((failure as LoginsError).status).toBe(404);
+    expect((failure as LoginsError).message).toMatch(/not offered/);
+    expect((failure as LoginsError).message).not.toMatch(/not there any more/);
   });
 
   it('sends the token once, in the body, with its edges trimmed, and never the owner', async () => {

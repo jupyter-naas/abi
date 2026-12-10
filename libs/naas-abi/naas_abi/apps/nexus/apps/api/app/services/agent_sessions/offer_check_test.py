@@ -8,17 +8,20 @@ import asyncio
 import threading
 import time
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions import offer_check
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.offer_check import (
     FEATURE,
+    LOGINS_FEATURE,
     WorkspaceOfferCheck,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
-from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer, offer_document
+from naas_abi_core.services.iam.policy import PolicyDocument
 
 WS = workspace_container("org-1", "ws-1")
 
@@ -49,6 +52,26 @@ def offers(monkeypatch) -> dict[str, Any]:
     monkeypatch.setattr(authz.AUTHZ, "offer_of", offer_of)
     monkeypatch.setattr(authz, "feature_exists", lambda key: key == FEATURE)
     return held
+
+
+@pytest.fixture
+def ceilings(monkeypatch) -> dict[str, tuple[Any, ...]]:
+    """The policies above each container's "<W> access", as ``Authz.ceiling_of``
+    gives them (none: nothing above narrows it)."""
+    held: dict[str, tuple[Any, ...]] = {}
+
+    async def ceiling_of(container: str) -> tuple[Any, ...]:
+        return held.get(container, ())
+
+    monkeypatch.setattr(authz.AUTHZ, "ceiling_of", ceiling_of)
+    monkeypatch.setattr(authz, "feature_exists", lambda key: key in (FEATURE, LOGINS_FEATURE))
+    return held
+
+
+def _offering(*features: str) -> Any:
+    """A policy above a workspace (an organisation's offer) that offers ``features``."""
+    document = offer_document(Offer(features=frozenset(features)))
+    return SimpleNamespace(document=PolicyDocument.from_dict(document))
 
 
 def test_the_feature_and_the_models_come_from_the_offer(loop, offers):
@@ -174,3 +197,56 @@ def test_no_other_container_in_a_workspace_takes_its_offer(loop, offers):
         assert check.feature_offered(container) is False
         assert check.model_offered(container, "m-1") is False
         assert check.caller_may_use(container) is False
+
+
+def test_logins_need_the_workspace_s_offer_and_each_offer_above_it(loop, offers, ceilings):
+    """As the Features page says "offered": the workspace names the feature, and
+    its organisation's offer (and the platform's) still offers it there."""
+    check = WorkspaceOfferCheck(loop)
+    offers[WS] = Offer(features=frozenset({FEATURE, LOGINS_FEATURE}))
+    ceilings[WS] = (_offering(FEATURE, LOGINS_FEATURE), _offering(FEATURE, LOGINS_FEATURE))
+    assert check.logins_offered(WS) is True
+    assert check.logins_offered(PROJECT) is True
+    # The organisation stops it; the workspace still names it.
+    ceilings[WS] = (_offering(FEATURE), _offering(FEATURE, LOGINS_FEATURE))
+    assert check.logins_offered(WS) is False
+    assert check.logins_offered(PROJECT) is False
+    # The platform stops it.
+    ceilings[WS] = (_offering(FEATURE, LOGINS_FEATURE), _offering(FEATURE))
+    assert check.logins_offered(WS) is False
+    # The workspace's own offer still counts, and nothing above narrows a workspace in none.
+    ceilings[WS] = ()
+    assert check.logins_offered(WS) is True
+    offers[WS] = Offer(features=frozenset({FEATURE}))
+    assert check.logins_offered(WS) is False
+    # With no allow-list yet, the offers above still narrow it.
+    offers[WS] = None
+    ceilings[WS] = (_offering(FEATURE),)
+    assert check.logins_offered(WS) is False
+    # Adding a login asks the platform only: it is a person's own.
+    assert check.logins_offered(None) is True
+    for container in ("", "abi:", "abi:nexus:organization/org-1"):
+        assert check.logins_offered(container) is False
+
+
+def test_on_the_loops_own_thread_only_a_cached_ceiling_is_read(loop, offers, monkeypatch):
+    check = WorkspaceOfferCheck(loop)
+    monkeypatch.setattr(authz, "feature_exists", lambda key: key == LOGINS_FEATURE)
+    offered_here = Offer(features=frozenset({LOGINS_FEATURE}))
+    monkeypatch.setattr(authz.AUTHZ, "_offers", {WS: (offered_here, time.monotonic() + 60)})
+    ceilings: dict[str, Any] = {}
+    monkeypatch.setattr(authz.AUTHZ, "_ceilings", ceilings)
+
+    async def on_the_loop() -> Any:
+        try:
+            return check.logins_offered(WS)
+        except offer_check.OfferNotReadError as exc:
+            return exc
+
+    found = asyncio.run_coroutine_threadsafe(on_the_loop(), loop).result(5)
+    assert isinstance(found, offer_check.OfferNotReadError)
+    ceilings[WS] = ((_offering(FEATURE),), time.monotonic() + 60)
+    assert asyncio.run_coroutine_threadsafe(on_the_loop(), loop).result(5) is False
+    ceilings[WS] = ((_offering(LOGINS_FEATURE),), time.monotonic() - 1)  # expired
+    found = asyncio.run_coroutine_threadsafe(on_the_loop(), loop).result(5)
+    assert isinstance(found, offer_check.OfferNotReadError)

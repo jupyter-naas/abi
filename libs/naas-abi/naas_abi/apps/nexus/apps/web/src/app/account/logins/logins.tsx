@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import {
   CLAUDE_CODE_TOKEN,
+  LOGINS_NOT_OFFERED,
   type Login,
   type LoginList,
   LoginsError,
@@ -34,6 +35,8 @@ function messageOf(error: unknown, fallback: string): string {
 export default function LoginsPage() {
   const [list, setList] = useState<LoginList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The platform does not offer own logins: nothing to add, nothing to load again.
+  const [notOffered, setNotOffered] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [addBusy, setAddBusy] = useState(false);
@@ -47,8 +50,14 @@ export default function LoginsPage() {
     setLoadError(null);
     try {
       setList(await listLogins({ refresh }));
+      setNotOffered(false);
       setNow(Date.now());
     } catch (failure) {
+      if (failure instanceof LoginsError && failure.code === LOGINS_NOT_OFFERED) {
+        setList(null);
+        setAdding(false);
+        setNotOffered(true);
+      }
       setLoadError(messageOf(failure, 'Could not load your logins.'));
     }
   }, []);
@@ -121,14 +130,16 @@ export default function LoginsPage() {
         title="Logins"
         subtitle="Your own Claude subscription, for your agent sessions"
         actions={
-          <button
-            onClick={() => setAdding(true)}
-            disabled={adding || list === null}
-            className="account-api-keys-create-button"
-          >
-            <Plus size={16} />
-            Add a login
-          </button>
+          notOffered ? undefined : (
+            <button
+              onClick={() => setAdding(true)}
+              disabled={adding || list === null}
+              className="account-api-keys-create-button"
+            >
+              <Plus size={16} />
+              Add a login
+            </button>
+          )
         }
       />
 
@@ -153,9 +164,11 @@ export default function LoginsPage() {
             <p role="alert" className="account-api-keys-error">
               {loadError}
             </p>
-            <button onClick={() => void load()} className="account-api-keys-create-form-cancel">
-              Try again
-            </button>
+            {!notOffered && (
+              <button onClick={() => void load()} className="account-api-keys-create-form-cancel">
+                Try again
+              </button>
+            )}
           </div>
         ) : list === null ? (
           <div className="account-api-keys-empty" aria-busy="true">

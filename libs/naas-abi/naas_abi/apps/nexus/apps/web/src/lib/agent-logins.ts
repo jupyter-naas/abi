@@ -15,6 +15,10 @@ export const CLAUDE_CODE_TOKEN = 'claude_code_token';
 /** The order entry for the organisation's key, after or between own logins. */
 export const ORGANISATION = 'organisation';
 export const MAX_TOKEN = 4096;
+/** The code of a list that is a 404: the platform does not offer own logins. */
+export const LOGINS_NOT_OFFERED = 'LOGINS_NOT_OFFERED';
+export const NOT_OFFERED_MESSAGE =
+  'Own logins are not offered on this platform. A platform admin can offer them.';
 export const MAX_LOGIN_NAME = 100;
 
 export type LoginState = 'ok' | 'out' | 'rejected' | 'unreadable';
@@ -130,6 +134,8 @@ export async function listLogins(
   fetcher: Fetcher = authFetch,
 ): Promise<LoginList> {
   const response = await fetcher(refresh ? `${BASE}?refresh=true` : BASE);
+  // The list is never "a login that is gone": its 404 says the feature is off.
+  if (response.status === 404) throw new LoginsError(NOT_OFFERED_MESSAGE, 404, LOGINS_NOT_OFFERED);
   if (!response.ok) throw await failure(response, 'Could not load your logins.');
   return (await response.json()) as LoginList;
 }
