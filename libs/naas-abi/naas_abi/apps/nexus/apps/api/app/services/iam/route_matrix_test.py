@@ -234,6 +234,21 @@ def test_the_capability_routes_declare_what_they_authorize(table) -> None:
     assert found == CAPABILITY_ROUTES
 
 
+# Platform Settings › General › Colors (#1972): the platform's own action, on the
+# platform-level ``platform_branding``; the read stays public (``GET /api/tenant``).
+PLATFORM_COLOR_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("PUT", "/api/tenant/colors"): ("UpdatePlatformColors",),
+    ("DELETE", "/api/tenant/colors"): ("UpdatePlatformColors",),
+}
+
+
+def test_the_platform_color_routes_declare_what_they_authorize(table) -> None:
+    found = {key: tuple(d.action for d in _declared(table[key])) for key in PLATFORM_COLOR_ROUTES}
+    assert found == PLATFORM_COLOR_ROUTES
+    assert TYPES_BY_NAME[TYPE_OF["UpdatePlatformColors"]].placement == "platform"
+    assert _declared(table[("GET", "/api/tenant")]) == []
+
+
 def test_a_write_method_never_authorizes_only_a_read(table) -> None:
     offenders = []
     for key, calls in table.items():

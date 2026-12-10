@@ -1,6 +1,7 @@
 /**
  * Platform Settings › General: the site's identity, as `GET /api/tenant` answers it
- * (the `tenant:` block of the configuration). No React: the middleware reads the path.
+ * (the `tenant:` block of the configuration). No React: the middleware reads the path. The
+ * colors a platform admin sets over it are `colors-model.ts`'s.
  */
 
 export const PLATFORM_GENERAL_PATH = '/settings/general';
@@ -16,8 +17,14 @@ export interface SiteIdentity {
   logo_url?: string | null;
   logo_rectangle_url?: string | null;
   logo_emoji?: string | null;
+  /** The effective colors: the platform's own, else the configuration's. */
   primary_color: string;
   accent_color: string;
+  /** The configuration's (`tenant.primary_color`, `tenant.accent_color`): what a reset gives. */
+  configured_primary_color?: string | null;
+  configured_accent_color?: string | null;
+  /** Whether the platform's own colors take over the configuration's. */
+  colors_customized?: boolean;
   background_color: string;
   font_family?: string | null;
   login_card_max_width: string;
@@ -114,8 +121,6 @@ export function siteIdentitySections(
       id: 'sign-in',
       title: 'Sign-in page',
       rows: [
-        { key: 'primary_color', label: 'Primary color', value: color(site.primary_color) },
-        { key: 'accent_color', label: 'Accent color', value: color(site.accent_color) },
         { key: 'background_color', label: 'Background color', value: color(site.background_color) },
         { key: 'login_card_color', label: 'Card color', value: color(site.login_card_color) },
         { key: 'login_text_color', label: 'Text color', value: color(site.login_text_color) },
@@ -140,3 +145,4 @@ export function siteIdentitySections(
     },
   ];
 }
+
