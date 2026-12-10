@@ -54,7 +54,14 @@ socket: it starts the sandbox containers (on the host network: on macOS,
 Docker Desktop's host networking must be on; `up` checks its settings file,
 `ABI_NODE_SKIP_HOST_NETWORK_CHECK=1` skips the check). The gateway stays up when
 `up` stops, so that the sandboxes outlive the node; `down` stops it (its volume
-stays); `remove` deletes it, its volume, the sandbox containers and volumes of
+stays). The sandboxes' containers stop with the gateway (or stay bound to the
+old one), and at its next start the gateway shows each sandbox in its old
+phase, then starts it again: some go to `Error` ("already bound to another
+supervisor"), which `StartSandbox` refuses. So when `up` starts the gateway,
+`JailedSessions.settle` waits for that (at most 20 s), then stops each sandbox
+in `Error`; the session's next `open` starts it again with its files
+(`OpenShellClient.ensure_running`: stop an `Error` sandbox, wait for a
+stopping one, start a stopped one); `remove` deletes it, its volume, the sandbox containers and volumes of
 its namespace, and its images: the gateway's and the sandbox images the node
 used (`images.json` in the state folder), when no other container uses them.
 
@@ -85,7 +92,9 @@ used (`images.json` in the state folder), when no other container uses them.
   (`contract.output_subject_ok`): it pulls with its own NATS rights. It is on the node's own subtree, not a connection inbox, so
   it outlives a key rotation; it is in the queue group too. stderr: a 4 KiB
   tail for `status`. The end: a close frame `1000 exit <n>` (1011 when the
-  stream was lost). The source releases itself `LINGER_SECONDS` after the
+  stream was lost; `1001 The node stopped` when the node stops it, at
+  `abi-node down` or a revoked key: the engine then takes the node as lost
+  and ends a running turn `interrupted`, not as an agent exit). The source releases itself `LINGER_SECONDS` after the
   close was taken (a reader whose last pull was lost pulls it again).
 - `kill` stops the process tree (the gateway's stop wrapper; in direct mode
   TERM to the group, KILL after 5 s). A process not pulled for 60 s
@@ -175,8 +184,10 @@ key revoked; 4 connection lost; 5 Python too old.
 - `tests/test_node_server.py`: a real nats-server, a fake engine, the fake
   gateway (`naas_abi_sdk.openshell.fake_gateway`): frames, input, kill,
   resize, status, the 60 s rule with a fake clock, `close_session`, the
-  heartbeat, a node restart, direct mode, two first opens of one session, an
-  ended process's output for a late pull, the credential scan.
+  heartbeat, a node restart, a sandbox in `Error` after the gateway stopped
+  (stopped, started, its files kept) and `settle`, direct mode, two first
+  opens of one session, an ended process's output for a late pull, the
+  credential scan.
 - Core `engine/nats_websocket_integration_test.py`: rotation (no process
   dropped, the old key refused), a rotation that fails part of the way (the
   old connection stays, the new key is revoked or kept to revoke), revocation

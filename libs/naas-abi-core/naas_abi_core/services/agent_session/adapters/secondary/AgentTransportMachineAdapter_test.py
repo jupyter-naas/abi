@@ -457,7 +457,7 @@ def test_a_node_that_started_again_has_lost_the_process(rig):
         try:
             rpc = Rpc(connection)
             await rpc.open_session()
-            rig.node.lose()
+            rig.node.crash()  # no close frame
             rig.node.come_back()  # its heartbeat goes on: the process is gone
             assert await asyncio.wait_for(connection.wait(), TIMEOUT) == LOST_STATUS
             assert connection.lost

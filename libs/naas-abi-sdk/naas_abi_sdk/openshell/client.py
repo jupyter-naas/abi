@@ -114,6 +114,11 @@ class OpenShellError(Exception):
         self.code = code
 
 
+# The phases from which StartSandbox starts a sandbox.
+STARTABLE_PHASES = frozenset(
+    {"SANDBOX_PHASE_STOPPED", "SANDBOX_PHASE_SUSPENDED", "SANDBOX_PHASE_COMPLETED"}
+)
+
 # The codes of a call the caller's request made wrong.
 INVALID_CODES = frozenset({"INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE"})
 
@@ -802,6 +807,54 @@ class OpenShellClient:
             "StopSandbox",
             pb.StopSandboxRequest(workspace_scope=self.selector(workspace), name=name),
         )
+
+    def ensure_running(self, workspace: str, name: str) -> None:
+        """The sandbox ready again, with its files, from the phase it is in.
+
+        ``StartSandbox`` takes a sandbox that is stopped, suspended or
+        completed only. A sandbox whose containers stopped with the gateway
+        (the gateway stopped, the machine started again) is in ``Error``
+        when the gateway starts again: it is stopped first, then started. A
+        sandbox that is stopping is waited for; one that is starting is
+        waited for until it is ready."""
+        phase = self._phase(workspace, name)
+        if phase == "SANDBOX_PHASE_READY":
+            return
+        if phase not in ("SANDBOX_PHASE_PROVISIONING", "SANDBOX_PHASE_STARTING"):
+            if phase == "SANDBOX_PHASE_ERROR":
+                try:
+                    self.stop_sandbox(workspace, name)
+                except OpenShellError as exc:
+                    # An Error of a failed main process starts at once.
+                    if exc.code != "FAILED_PRECONDITION":
+                        raise
+                else:
+                    self._wait_stopped(workspace, name)
+            elif phase in ("SANDBOX_PHASE_STOPPING", "SANDBOX_PHASE_SUSPENDING"):
+                self._wait_stopped(workspace, name)
+            self.start_sandbox(workspace, name)
+        self.wait_ready(workspace, name)
+
+    def _phase(self, workspace: str, name: str) -> str:
+        found = self.sandbox(workspace, name)
+        if found is None:
+            raise OpenShellError(f"Sandbox {name} disappeared", "FAILED")
+        return stubs()[1].SandboxPhase.Name(found.status.phase)
+
+    def _wait_stopped(self, workspace: str, name: str) -> None:
+        deadline = time.monotonic() + self.ready_timeout
+        while True:
+            phase = self._phase(workspace, name)
+            if phase in STARTABLE_PHASES:
+                return
+            if phase == "SANDBOX_PHASE_DELETING":
+                raise OpenShellError(f"Sandbox {name} is being deleted", "FAILED")
+            if time.monotonic() >= deadline:
+                raise OpenShellError(
+                    f"Sandbox {name} not stopped within {self.ready_timeout}s ({phase})",
+                    "TIMEOUT",
+                )
+            self._sleep(0.5)
 
     def logs(self, workspace: str, name: str, lines: int = 200) -> list[Any]:
         pb = stubs()[1]
