@@ -743,6 +743,14 @@ the grant at once, and the organization's admin then wrote into that person's dr
 - **A level is read and changed in an organization.** `Memberships.level_of(user, container)`, `set_level(user,
   level, top=)`, `clear_level(user, top)`; `Member.level` and `DirectoryEntry.level` are the level in that
   container's organization; `AccessSummary.levels` lists `(top, level)` (`level` is the highest, for what showed one).
+- **Users › Role offers the organization's levels** (`Memberships.role_groups`, `iam_admin/roles.py`). A
+  workspace's or an organization's Role offers and reads the level groups of its organization (`top_of`, found with
+  `LEVELS.peek_of`: none offered before the organization's are made); the platform's Role offers no level. "Member
+  models", "Viewer models" and "Workspace admins" are never a Role's choice (`RoleGroups.elsewhere`): a change of
+  Role never joins or leaves them. A level picked there goes through `set_level(..., top=)` (the workspace route as
+  `people.set_level(container=)`, the organization's as `change_access`); a level cleared goes through
+  `Memberships.leave_level(principal, top, by=, where=)`, checked as the caller by the same level-group rule, made as
+  `api`, the model groups following (`workspaces__cross_organization_routes_test.py`, the Role tests).
 - **Models stay the platform's.** A model is named at the platform, where no group of an organization is attached:
   "Member models" (a Member somewhere) and "Viewer models" (a Viewer somewhere, a Member nowhere) hold the model
   sets, unscoped, and `Memberships._sync_admin_models` keeps their members in step with the levels, as "Workspace

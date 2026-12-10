@@ -112,6 +112,8 @@ model. Read-only tools are not wrapped.
 | `invite_organization_member`, `remove_organization_member`, `update_organization_member_role` | same | always |
 | `create_skill`, `update_skill`, `delete_skill` | `naas_abi/tools/skills_tools.py` | always |
 | `write_text_file` | `naas_abi/tools/files_tools.py` | always |
+| `run_orchestration`, `cancel_orchestration_run`, `pause_orchestration` | `naas_abi/tools/orchestrations_tools.py` | always; the prompt shows a start's input |
+| `delete_collection_vectors`, `delete_vector_collection` | `naas_abi/tools/vectors_tools.py` | always |
 | `run_terminal` | `tools/workspace_tools.py` | always; the prompt names the files the agent wrote without asking since the last confirmed command on the same checkout (the coding workspace's sidecar), or in the conversation when none is bound (`with_unconfirmed_writes`, `UNASKED_WRITES`; cleared when a confirmed command runs) |
 | `write_file` | `tools/workspace_tools.py` | outside `~/project` or under `.git/` in any case (`write_needs_asking`); other writes are recorded (`note_unconfirmed_write`), an approved one is not |
 | `run_in_coding_sandbox`, `run_coding_harness_task` | `naas_abi/tools/coding_tools.py` | always, naming the files written unasked; an approved harness task answers `once` to the requests of its session and of the subagent sessions it creates, until it ends (`OpencodeHarnessClient._ApprovedTaskPermissions`: the task is sent once the event stream is subscribed; a failed answer is retried and does not stop the watch) |

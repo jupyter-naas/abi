@@ -44,7 +44,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     MEMBERSHIPS,
     AccessSummary,
-    MembershipDenied,
     UnknownUserError,
     is_user_principal_id,
 )
@@ -54,7 +53,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     workspace_container,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
-    KEEP,
     ROLES_BATCH_MAX,
     HeldRolesView,
     MemberRolesInput,
@@ -526,10 +524,10 @@ async def set_user_roles(
     current_user: User = Depends(get_current_user_required),
     service: AccountService = Depends(get_account_service),
 ) -> MemberRolesInput:
-    """Make a person's Role at the platform the groups and policies asked: their level,
-    whether they are a platform admin (the accounts' own rule: the platform keeps one),
-    the platform's other groups and the policies attached without a scope, as the
-    caller."""
+    """Make a person's Role at the platform the groups and policies asked: whether they
+    are a platform admin (the accounts' own rule: the platform keeps one), the
+    platform's other groups and the policies attached without a scope, as the caller.
+    A level is each organization's (#905): the platform's Role has none."""
     user_id, principal = await _person(account_id)
     if user_id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot change your own access")
@@ -542,11 +540,6 @@ async def set_user_roles(
                     user_id, name=None, is_superadmin=change.admin, actor=current_user.id
                 )
             )
-        if change.level not in (KEEP, None):
-            try:
-                await MEMBERSHIPS.set_level(user_id, str(change.level), by=current_user)
-            except MembershipDenied as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
         return {groups.admins} if groups.admins else set()
 
     await change_roles(

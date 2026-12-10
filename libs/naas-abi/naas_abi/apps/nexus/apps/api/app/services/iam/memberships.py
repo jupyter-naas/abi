@@ -819,7 +819,10 @@ class Memberships:
         """The groups of ``scope``'s Role (``RoleGroups``): a workspace's own and admins
         groups (its organization's people and admins managed in Organization › Users), an
         organization's people and admins groups, or at the platform (``PLATFORM``) its
-        admins group; the level groups everywhere. As ``api``."""
+        admins group. The level groups are those of ``scope``'s organization (a workspace
+        in none: its own; ``top_of``), when made; the platform has none, its "Member
+        models" and "Viewer models" follow the levels and are never offered (#905). As
+        ``api``."""
         org = org_of(scope) if scope != PLATFORM else None
         workspace = is_workspace_container(scope)
         org_scope = org_container(org) if org is not None and workspace else None
@@ -833,29 +836,33 @@ class Memberships:
 
         def work(iam: Any) -> RoleGroups:
             levels = LEVELS.peek(iam)
+            # Kept in step with the levels and the admins groups: never a Role's choice.
+            followed = (
+                {levels.workspace_admins, levels.members, levels.viewers} if levels else set()
+            )
             if scope == PLATFORM:
                 return RoleGroups(
                     own=None,
                     admins=levels.platform_admins if levels else None,
-                    members=levels.members if levels else None,
-                    viewers=levels.viewers if levels else None,
-                    elsewhere=frozenset({levels.workspace_admins} if levels else set()),
+                    elsewhere=frozenset(followed),
                 )
+            top = top_of(scope)
+            found = LEVELS.peek_of(iam, top) if top is not None else None
             elsewhere = {
                 g
                 for g in (
                     there.members_group_id if there else None,
                     there.admins_group_id if there else None,
-                    levels.workspace_admins if levels else None,
                     levels.platform_admins if levels else None,
+                    *followed,
                 )
                 if g
             }
             return RoleGroups(
                 own=str(here.members_group_id) if here and here.members_group_id else None,
                 admins=str(here.admins_group_id) if here and here.admins_group_id else None,
-                members=levels.members if levels else None,
-                viewers=levels.viewers if levels else None,
+                members=found.members if found else None,
+                viewers=found.viewers if found else None,
                 elsewhere=frozenset(str(g) for g in elsewhere),
             )
 
@@ -2181,6 +2188,58 @@ class Memberships:
         before = await self._run(work, as_api=by is None, user=by)
         await self._audit(changes)
         return before
+
+    async def leave_level(
+        self, principal_id: str, top: str, *, by: Any, where: Sequence[str] = ()
+    ) -> bool:
+        """The person leaves ``top``'s level groups (Users › Role, no level any more).
+        Checked as ``by`` by IAM's level-group rule, confined to the organization, as
+        ``set_level`` is: the platform admin, its org admins, or an admin of one of the
+        person's containers in it (or of ``where``); made as ``api``, the platform's
+        model groups following, and audited with who asked. Whether they held one."""
+        changes: list[GroupChange] = []
+        asked = _asker(by)
+        grouped_where = [w for w in await self._grouped_of(where) if within(w, top)]
+
+        def work(iam: Any) -> bool:
+            levels = LEVELS.peek_of(iam, top)
+            if levels is None:
+                return False
+            with as_service_account("api"):
+                mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+                containers = [
+                    m.container
+                    for m in iam.list_memberships(principal_id)
+                    if within(m.container, top)
+                ]
+            held = [g for g in levels.level_groups if g in mine]
+            named = list(dict.fromkeys([*grouped_where, *containers]))
+            if by is not None:
+                for group in held:
+                    if not (
+                        iam.authorize(REMOVE_MEMBER, group_resource(group, top)).allowed
+                        or any(
+                            iam.authorize(REMOVE_MEMBER, group_resource(group, c)).allowed
+                            for c in named
+                        )
+                    ):
+                        raise MembershipDenied(
+                            str(PermissionDeniedError(REMOVE_MEMBER, group_resource(group, top)))
+                        )
+            with as_service_account("api"):
+                for group in held:
+                    iam.remove_group_member(group, principal_id)
+                    changes.append(
+                        GroupChange(REMOVE_MEMBER, group, principal_id, top, asked, _now())
+                    )
+                if held:
+                    self._sync_admin_models(iam, principal_id)
+                    self._follow(principal_id)
+            return bool(held)
+
+        left = await self._run(work, as_api=by is None, user=by)
+        await self._audit(changes)
+        return left
 
     async def clear_level(self, user_id: str, top: str) -> None:
         """Leave both level groups of ``top``, as Nexus (the take-back of a person who

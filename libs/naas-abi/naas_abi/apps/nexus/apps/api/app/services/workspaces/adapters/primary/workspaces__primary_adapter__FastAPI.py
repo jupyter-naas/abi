@@ -1006,7 +1006,11 @@ async def set_member_roles(
                 )
             if change.level not in (KEEP, None):
                 await people.set_level(
-                    user_id=user_id, level=str(change.level), by=current_user, where=[container]
+                    user_id=user_id,
+                    level=str(change.level),
+                    by=current_user,
+                    container=container,
+                    where=[container],
                 )
             if change.admin is True:
                 await people.set_workspace_admin(

@@ -288,3 +288,158 @@ async def test_a_workspace_in_no_organization_is_given_only_to_one_of_its_people
         assert made.status_code == 200, made.text
     assert _held(world, "dan") == before
     assert await MEMBERSHIPS.role_at("carol", world.solo.container) == "admin"
+
+
+# -- Users › Role, the editor of main's df640e217 and a240dad60 (#904 round 3) ------------
+
+
+@pytest.fixture
+def roles_api(api):
+    """``api``, with the IAM admin service the Role changes go through (its audit kept
+    in memory) and following group changes as Nexus does."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin import runtime
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engine import (
+        EngineIamGateway,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.service import IamAdminService
+    from naas_abi.apps.nexus.apps.api.app.services.iam_admin.testing import MemoryAudit
+
+    audit = MemoryAudit()
+    previous = runtime.configure(
+        lambda: IamAdminService(EngineIamGateway(), audit, follow_group=runtime.follow_group)
+    )
+    yield api
+    runtime.configure(previous)
+
+
+def _levels(world, top: str):
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS
+
+    with as_service_account("api"):
+        return LEVELS.of(world.iam, top)
+
+
+def _models(world):
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS
+
+    with as_service_account("api"):
+        return LEVELS.get(world.iam)
+
+
+def _a_policy_at(world, user: str, container: str) -> str:
+    """A policy attached to ``user`` at ``container``: something they use there besides
+    a level, so their Role may go without one."""
+    with as_service_account("api"):
+        policy = world.iam.create_policy(
+            f"Reports {user}",
+            {
+                "version": "2026-10-13",
+                "statements": [
+                    {
+                        "effect": "Allow",
+                        "actions": ["nexus:UseFeature"],
+                        "resources": ["${scope}/nexus:feature/chat"],
+                    }
+                ],
+            },
+        )
+        world.iam.attach_policy(policy.id, world.principal(user), container)
+    return str(policy.id)
+
+
+@pytest.mark.asyncio
+async def test_a_role_offers_and_reads_the_level_of_its_organization(roles_api) -> None:
+    api = roles_api
+    """A workspace's or an organization's Role offers that organization's level groups,
+    and reads the level from them; the platform's model groups are never a level (#905)."""
+    world = api.nexus
+    org_a, models = _levels(world, ORG_A), _models(world)
+    async with api.as_("aadmin") as http:
+        options = (await http.get("/api/workspaces/ws-a/members/role-options")).json()
+        held = (await http.get("/api/workspaces/ws-a/members/bob/roles")).json()
+        at_org = (await http.get("/api/organizations/org-a/members/bob/roles")).json()
+    offered = {o["id"]: o.get("level") for o in options["groups"] if o["kind"] == "level"}
+    assert offered == {org_a.members: "member", org_a.viewers: "viewer"}
+    assert {o["id"] for o in options["groups"]}.isdisjoint({models.members, models.viewers})
+    assert org_a.members in held["groups"] and org_a.members in at_org["groups"]
+    assert not {models.members, models.viewers} & {*held["groups"], *at_org["groups"]}
+
+
+@pytest.mark.asyncio
+async def test_a_level_changed_in_a_workspaces_role_is_its_organizations_alone(roles_api) -> None:
+    api = roles_api
+    """Mallory, admin of ws-a, makes Bob a Viewer through his Role in ws-a: his level in
+    org-a changes, org-b's level groups do not, the platform's model groups follow."""
+    world = api.nexus
+    org_a, org_b, models = _levels(world, ORG_A), _levels(world, ORG_B), _models(world)
+    bob = world.principal("bob")
+    org_b_before = (_members(world, org_b.members), _members(world, org_b.viewers))
+    async with api.as_("mallory") as http:
+        held = (await http.get("/api/workspaces/ws-a/members/bob/roles")).json()
+        wanted = [g for g in held["groups"] if g != org_a.members] + [org_a.viewers]
+        r = await http.put(
+            "/api/workspaces/ws-a/members/bob/roles",
+            json={"groups": wanted, "policies": held["policies"]},
+        )
+    assert r.status_code == 200, r.text
+    groups, _ = _held(world, "bob")
+    assert org_a.viewers in groups and org_a.members not in groups
+    assert (_members(world, org_b.members), _members(world, org_b.viewers)) == org_b_before
+    assert await MEMBERSHIPS.level_of("bob", world.wa.container) == "viewer"
+    assert await MEMBERSHIPS.level_of("bob", world.wb.container) == "viewer"
+    assert models.viewers in groups and models.members not in groups
+    assert bob in _members(world, org_a.viewers)
+
+
+@pytest.mark.asyncio
+async def test_a_level_cleared_in_a_workspaces_role_is_left(roles_api) -> None:
+    api = roles_api
+    """Carol keeps a policy in ws-a and Mallory clears her level there: she leaves
+    org-a's level group for real, keeps org-b's, and the platform's model groups follow
+    the level she still has (Member in org-b)."""
+    world = api.nexus
+    org_a, org_b, models = _levels(world, ORG_A), _levels(world, ORG_B), _models(world)
+    policy = _a_policy_at(world, "carol", world.wa.container)
+    async with api.as_("mallory") as http:
+        held = (await http.get("/api/workspaces/ws-a/members/carol/roles")).json()
+        wanted = [g for g in held["groups"] if g not in (org_a.members, org_a.viewers)]
+        r = await http.put(
+            "/api/workspaces/ws-a/members/carol/roles",
+            json={"groups": wanted, "policies": held["policies"]},
+        )
+        after = (await http.get("/api/workspaces/ws-a/members/carol/roles")).json()
+    assert r.status_code == 200, r.text
+    assert policy in held["policies"]
+    groups, _ = _held(world, "carol")
+    assert not {org_a.members, org_a.viewers} & groups
+    assert not {org_a.members, org_a.viewers} & set(after["groups"])
+    assert await MEMBERSHIPS.level_of("carol", world.wa.container) is None
+    assert org_b.members in groups
+    assert models.members in groups
+
+
+@pytest.mark.asyncio
+async def test_a_level_changed_in_an_organizations_role_is_its_own_alone(roles_api) -> None:
+    api = roles_api
+    """An org-a admin makes Carol a Viewer through her Role in org-a: org-b's level
+    groups do not change."""
+    world = api.nexus
+    org_a, org_b = _levels(world, ORG_A), _levels(world, ORG_B)
+    org_b_before = (_members(world, org_b.members), _members(world, org_b.viewers))
+    async with api.as_("aadmin") as http:
+        held = (await http.get("/api/organizations/org-a/members/carol/roles")).json()
+        wanted = [g for g in held["groups"] if g != org_a.members] + [org_a.viewers]
+        r = await http.put(
+            "/api/organizations/org-a/members/carol/roles",
+            json={"groups": wanted, "policies": held["policies"]},
+        )
+    assert r.status_code == 200, r.text
+    groups, _ = _held(world, "carol")
+    assert org_a.viewers in groups and org_a.members not in groups
+    assert (_members(world, org_b.members), _members(world, org_b.viewers)) == org_b_before
+    assert await MEMBERSHIPS.level_of("carol", world.wb.container) == "member"
+
+
+def _members(world, group_id: str) -> set[str]:
+    with as_service_account("api"):
+        return set(world.iam.list_group_members(group_id))

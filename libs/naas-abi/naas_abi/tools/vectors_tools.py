@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 
 from naas_abi.agents.feature.context import active_feature_resource_id
 from naas_abi.agents.feature.runtime import (
@@ -426,7 +427,14 @@ def vectors_tools() -> list[BaseTool]:
 
         return _call(op)
 
+    # A deletion cannot be undone (#908, C3): a turn that read untrusted content waits
+    # for the user.
     @tool
+    @needs_confirmation(
+        lambda collection, ids: (
+            f"Delete {len(ids or [])} vector(s) from the collection {collection}"
+        )
+    )
     def delete_collection_vectors(collection: str, ids: list[str]) -> Any:
         """Delete vectors by id from a collection placed in this workspace (the
         platform's are read-only here). Workspace owners and admins only. Returns the
@@ -461,6 +469,11 @@ def vectors_tools() -> list[BaseTool]:
         return _call(op)
 
     @tool
+    @needs_confirmation(
+        lambda collection: (
+            f"Delete the vector collection {collection} and every vector in it"
+        )
+    )
     def delete_vector_collection(collection: str) -> Any:
         """Drop a collection with every vector in it. Platform admins only; name the
         collection explicitly."""

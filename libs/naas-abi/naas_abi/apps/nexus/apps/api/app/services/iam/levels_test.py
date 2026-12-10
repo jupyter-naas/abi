@@ -478,20 +478,26 @@ async def test_a_role_is_the_groups_and_policies_that_bear_on_the_workspace(worl
 @pytest.mark.asyncio
 async def test_the_role_groups_of_an_organization_and_of_the_platform(world):
     """An organization's Role is made of its people and admins groups (and its workspaces'
-    groups, to place someone in them); the platform's of its admins group; the levels at
-    each. A workspace's Role leaves its organization's to Organization › Users."""
+    groups, to place someone in them); the platform's of its admins group. The levels are
+    the organization's, at it and in its workspaces; the platform has none, and its model
+    groups are never a Role's choice (#905). A workspace's Role leaves its organization's
+    to Organization › Users."""
     await _team(world)
     org = await MEMBERSHIPS.role_groups(ORG)
     ws = await MEMBERSHIPS.role_groups(world.W)
     platform = await MEMBERSHIPS.role_groups(PLATFORM)
+    with as_service_account("api"):
+        mine, models = LEVELS.of(world.iam, ORG), LEVELS.get(world.iam)
     assert org.own and org.admins and {org.own, org.admins}.isdisjoint({ws.own, ws.admins})
     assert {org.own, org.admins} <= ws.elsewhere
-    assert platform.own is None and platform.admins and platform.members == org.members
+    assert (org.members, org.viewers) == (ws.members, ws.viewers) == mine.level_groups
+    assert platform.own is None and platform.admins
+    assert platform.members is None and platform.viewers is None
+    for groups in (org, ws, platform):
+        assert {models.members, models.viewers} <= groups.elsewhere
     member = world.principal("member")
     at_org, _ = await MEMBERSHIPS.held_at(ORG, member)
-    at_platform, _ = await MEMBERSHIPS.held_at(PLATFORM, member)
     assert ws.own in at_org and org.members in at_org
-    assert ws.own not in at_platform and org.members in at_platform
 
 
 @pytest.mark.asyncio
