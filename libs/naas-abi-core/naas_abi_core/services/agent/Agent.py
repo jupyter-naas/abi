@@ -1074,11 +1074,11 @@ class Agent(Expose):
                 if t.name not in _agent_names:
                     _agents.append(t)
                     _agent_names.add(t.name)
-                    for tool in t.as_tools():
-                        tool = Agent.validate_tool_name(tool)
-                        if tool.name not in _tool_names:
-                            _tools.append(tool)
-                            _tool_names.add(tool.name)
+                    for agent_tool in t.as_tools():
+                        agent_tool = Agent.validate_tool_name(agent_tool)
+                        if agent_tool.name not in _tool_names:
+                            _tools.append(agent_tool)
+                            _tool_names.add(agent_tool.name)
             else:
                 # Accept both Tool and BaseTool
                 if hasattr(t, "name"):
@@ -1092,11 +1092,11 @@ class Agent(Expose):
             if agent.name not in _agent_names:
                 _agents.append(agent)
                 _agent_names.add(agent.name)
-                for tool in agent.as_tools():
-                    tool = Agent.validate_tool_name(tool)
-                    if tool.name not in _tool_names:
-                        _tools.append(tool)
-                        _tool_names.add(tool.name)
+                for agent_tool in agent.as_tools():
+                    agent_tool = Agent.validate_tool_name(agent_tool)
+                    if agent_tool.name not in _tool_names:
+                        _tools.append(agent_tool)
+                        _tool_names.add(agent_tool.name)
 
         return _tools, _agents
 
