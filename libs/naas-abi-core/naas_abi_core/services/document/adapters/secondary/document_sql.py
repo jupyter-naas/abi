@@ -45,6 +45,9 @@ from naas_abi_core.services.document.DocumentPort import (
 # A document's estimated size is its stored JSON plus this, for its id,
 # timestamps and version on the wire.
 DOCUMENT_OVERHEAD = 64
+# PostgreSQL field indexes hold this many characters of a string, datetime or
+# bytes value: their B-tree entries stay bounded (``DocumentSQL.index_text``).
+INDEX_TEXT_PREFIX = 256
 
 
 class SortParts(NamedTuple):
@@ -144,6 +147,14 @@ class DocumentSQL(ABC):
         text = f"(CASE WHEN {kind} = {string_type} THEN {scalar} WHEN {tag} = 'datetime' THEN {value} WHEN {tag} = 'bytes' THEN {binary} ELSE '' END COLLATE {self.id_collation})"
         return SortParts(f"({rank})", f"({numeric})", text)
 
+    @staticmethod
+    def index_text(text: str) -> str:
+        """The text part of a PostgreSQL field index: its first
+        ``INDEX_TEXT_PREFIX`` characters (``index_statements``). A query
+        repeats this expression, word for word, for the planner to use the
+        index on a range or an order of strings, datetimes or bytes."""
+        return f"left({text}, {INDEX_TEXT_PREFIX})"
+
     def equal(self, expression: str, value: Value, params: list[Any]) -> str:
         # Appends to `params` in the exact left-to-right order its
         # placeholders appear in the returned fragment; callers append their
@@ -227,6 +238,15 @@ class DocumentSQL(ABC):
                     f"CAST({self.p} AS NUMERIC)" if numeric_comparison else self.p
                 )
                 clause = f"{rank} = {self.p} AND {numeric if is_numeric else text} {compare} {placeholder}"
+                if self.pg and not is_numeric:
+                    # The index holds the text's prefix (``index_text``), not
+                    # the text: bound the prefix too, so that the index scans
+                    # the range instead of every entry of the field. Implied
+                    # by the comparison above (a prefix is monotonic), and
+                    # ``numeric`` is 0 for every non-numeric rank.
+                    bound = {"lt": "<=", "lte": "<=", "gt": ">=", "gte": ">="}[operator]
+                    params.append(target)
+                    clause += f" AND {numeric} = 0 AND {self.index_text(text)} {bound} {self.index_text(self.p)}"
             clauses.append(f"({clause})")
         return " AND ".join(clauses) or "TRUE"
 
@@ -321,7 +341,7 @@ class DocumentSQL(ABC):
                     if self.pg:
                         # B-tree entries are bounded even for arbitrarily long
                         # strings/bytes. Queries still compare the full value.
-                        parts = parts._replace(text=f"left({parts.text}, 256)")
+                        parts = parts._replace(text=self.index_text(parts.text))
                     expressions.extend(parts)
             statements.append(
                 (
@@ -700,9 +720,28 @@ class DocumentSQL(ABC):
                 key[1] = str(key[1])
             condition += f" AND ({', '.join(parts)}) {'<' if descending else '>'} ({', '.join(placeholders)})"
             params.extend(key)
+            if order_by is not None and self.pg:
+                # The same bound on the field index's own columns (implied:
+                # the text's prefix is monotonic), so that a page starts its
+                # index scan at the cursor instead of the first entry.
+                indexed = f"{parts[0]}, {parts[1]}, {self.index_text(parts[2])}"
+                bound = (
+                    f"{self.p}, CAST({self.p} AS NUMERIC), {self.index_text(self.p)}"
+                )
+                condition += (
+                    f" AND ({indexed}) {'<=' if descending else '>='} ({bound})"
+                )
+                params.extend(key[:3])
         params.append(limit + 1)
+        # PostgreSQL orders by the field index's columns first, the text's
+        # prefix then the text: the same order, read from the index.
+        sort_keys = (
+            [parts[0], parts[1], self.index_text(parts[2]), *parts[2:]]
+            if order_by is not None and self.pg
+            else parts
+        )
         ordering = ", ".join(
-            part + (" DESC" if descending else " ASC") for part in parts
+            part + (" DESC" if descending else " ASC") for part in sort_keys
         )
         items: list[Document] = []
         more = False

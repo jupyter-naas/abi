@@ -239,12 +239,6 @@
 }
 
 /* Live traffic */
-.system-traffic-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
 
 .system-traffic-state {
   display: inline-flex;
@@ -259,12 +253,6 @@
   color: #D97706;
 }
 
-.system-traffic-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
 
 /* Links */
 .system-link {

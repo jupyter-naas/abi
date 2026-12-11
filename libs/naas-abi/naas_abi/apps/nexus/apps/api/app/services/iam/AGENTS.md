@@ -176,6 +176,7 @@ module per router family:
 | `code.py`, `settings.py`, `platform.py`, `realtime.py` | `code`, `code_settings`; `secret`, `provider_model`, `abi_server`; `analytics` (deprecated, see below), `analytics_conversation` (`policy_only`), `system`; `presence`, `speech`. Analytics are read in a scope: `ReadOrganizationAnalytics` on the organization, `ReadWorkspaceAnalytics` on the workspace (both `admin`), a conversation's messages `ReadAnalyticsConversation` in its workspace, which no role holds (`docs/adr/20261119_analytics_scoped_rollups.md`) |
 | `users.py` | `user` (platform: the platform's accounts, Platform Settings › Users, `services/accounts`): `ListUsers`, `InviteUser`, `UpdateUser`, `SuspendUser`, `ResumeUser`, `DeleteUser`; no role reaches it, the platform admin holds it |
 | `drives.py` | `drive` (platform: the storage backends, Platform Settings › Drives, `services/drives`): `ListDrives`; no role reaches it, the platform admin holds it |
+| `branding.py` | `platform_branding` (platform singleton: the platform's own colors, Platform Settings › General, `services/tenant`): `UpdatePlatformColors` (change or reset them); no role reaches it, the platform admin holds it. The read is the public `GET /api/tenant`; an organization's and a workspace's branding stay `UpdateOrganization` / `UpdateWorkspace` |
 
 The kernel services have catalogs of their own (core's `iam_catalog.py` of each service); a route that
 only forwards to the kernel declares the kernel action. Choices that differ from "viewers read, members
@@ -331,8 +332,8 @@ there is a level. Nothing is attached to a person.
 
 | Level | Groups | What they hold |
 |---|---|---|
-| Viewer | "Viewers" (level, platform) + "<W> workspace" | `builtin.viewer` and "Viewer access" (features apps, datasets, vectors; `module:OpenApp`) at `${my workspaces}`; "Models · embeddings" |
-| Member | "Members" (level, platform) + "<W> workspace" | `builtin.member` and "Member access" (features apps, chat, files, datasets, graph, maps, ontology, search, vectors; `UseAgent`, `OpenApp`) at `${my workspaces}`; "Models · member", "Models · embeddings" |
+| Viewer | "Viewers" (level, platform) + "<W> workspace" | `builtin.viewer` and "Viewer access" (features apps; `module:OpenApp`) at `${my workspaces}`; "Models · embeddings" |
+| Member | "Members" (level, platform) + "<W> workspace" | `builtin.member` and "Member access" (features apps, chat, files, datasets, graph, maps, ontology, search, tasks, vectors; `UseAgent`, `OpenApp`) at `${my workspaces}`; "Models · member", "Models · embeddings" |
 | Workspace admin | Member + "<W> admins" | `builtin.admin` and "Workspace admin access" (every feature; agents, apps, workflows, pipelines) at `${my workspaces}`, W alone; "Workspace admins" (platform): "Models · all" |
 | Org admin | "<O> admins" (+ "<O> people") | "<O> access" below O, `builtin.admin` at O and below it; "Workspace admins" |
 | Platform admin | "Platform admins" (platform) | `builtin.platform_admin`; `set_platform_admin` (`users.is_superadmin`) |

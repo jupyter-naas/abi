@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTenant } from '@/contexts/tenant-context';
+import { workspaceOrPlatformColors } from '@/lib/platform-colors';
+import { useWorkspaceStore } from '@/stores/workspace';
 
 function isLightColor(hex: string): boolean {
   const c = hex.replace('#', '');
@@ -21,8 +23,11 @@ export default function WorkspaceFeatureNotAvailablePage() {
   const fallbackPath = `/workspace/${workspaceId}/chat`;
   const blockedPath = from ? decodeURIComponent(from) : null;
 
-  const primaryColor = tenant.primary_color || '#34D399';
-  const accentColor = tenant.accent_color || '#1FA574';
+  // Inside the workspace: its colors win over the platform's (Platform Settings › General).
+  const workspaceTheme = useWorkspaceStore(
+    (state) => state.workspaces.find((w) => w.id === state.currentWorkspaceId)?.theme
+  );
+  const { primary: primaryColor, accent: accentColor } = workspaceOrPlatformColors(workspaceTheme, tenant);
   const cardColor = tenant.login_card_color || '#FFFFFF';
   const radius = `${tenant.login_border_radius || '0'}px`;
   const cardIsLight = isLightColor(cardColor);

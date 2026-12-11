@@ -46,7 +46,7 @@ const ids = (actions: PlatformActions | null) =>
   visiblePlatformSettingsGroups(actions).flatMap((group) => group.items.map((item) => item.id));
 
 // The first group has no heading: the Platform tab names it.
-const GROUPS = [null, 'Access', 'Features', 'System', 'Activity', 'Resources', 'Data'];
+const GROUPS = [null, 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data'];
 const items = (label: string | null) =>
   (platformSettingsGroups.find((group) => group.label === label)?.items ?? []).map((item) => [
     item.label,
@@ -54,7 +54,7 @@ const items = (label: string | null) =>
   ]);
 
 describe('platformSettingsGroups', () => {
-  it('is its pages (no heading), then Access, Features, System, Activity, Resources and Data', () => {
+  it('is its pages (no heading), then Access, Features, System, Observability, Resources and Data', () => {
     expect(platformSettingsGroups.map((group) => group.label)).toEqual(GROUPS);
     expect(items(null)).toEqual([
       ['General', '/settings/general'],
@@ -96,12 +96,11 @@ describe('platformSettingsGroups', () => {
       ['Layers', '/settings/system/layers'],
       ['Diagrams', '/settings/system/diagrams'],
     ]);
-    expect(items('Activity')).toEqual([
-      ['Live traffic', '/settings/activity/traffic'],
-      ['Traces', '/settings/activity/traces'],
-      ['Events', '/settings/activity/events'],
-      ['Event store', '/settings/activity/event-store'],
-      ['Activity log', '/settings/activity/log'],
+    // What happened, who called, how it ran (#1916): Traces left System, its URL did not.
+    expect(items('Observability')).toEqual([
+      ['Activity', '/settings/activity'],
+      ['Requests', '/settings/activity/requests'],
+      ['Traces', '/settings/system/traces'],
     ]);
     expect(items('Resources')).toEqual([
       // Workflows first: what the modules bring that no feature shows yet.
@@ -166,7 +165,9 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    expect(ids(platformAdmin)).toHaveLength(50);
+    // 48: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
+    // Datasets and Vectors moved from Access to the Features group (#1911).
+    expect(ids(platformAdmin)).toHaveLength(48);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -287,7 +288,9 @@ describe('parsePlatformSettingsRoute', () => {
   it('parses System, Activity and service pages, the Access pages and a person under Users', () => {
     expect(parsePlatformSettingsRoute('/settings/system').item?.id).toBe('system-overview');
     expect(parsePlatformSettingsRoute('/settings/system/orchestrations').item?.id).toBe('system-orchestrations');
-    expect(parsePlatformSettingsRoute('/settings/activity/events').item?.id).toBe('system-events');
+    expect(parsePlatformSettingsRoute('/settings/activity').item?.id).toBe('system-events');
+    // Requests is its own page, not the Activity page it sits under.
+    expect(parsePlatformSettingsRoute('/settings/activity/requests').item?.id).toBe('system-requests');
     expect(parsePlatformSettingsRoute('/settings/system/bus').item?.id).toBe('service-bus');
     expect(parsePlatformSettingsRoute('/settings/resources/models').item?.id).toBe('service-model_registry');
     expect(parsePlatformSettingsRoute('/settings/data/documents').item?.id).toBe('service-document');
@@ -309,7 +312,8 @@ describe('parsePlatformSettingsRoute', () => {
   });
 
   it('matches the longest item', () => {
-    expect(platformSettingsItemFor('/settings/activity/traces?trace=abc')?.id).toBe('system-traces');
+    expect(platformSettingsItemFor('/settings/system/traces?trace=abc')?.id).toBe('system-traces');
+    expect(platformSettingsItemFor('/settings/system/traces?view=live')?.id).toBe('system-traces');
     expect(platformSettingsItemFor('/settings/data/documents?item=ns%2Fa')?.id).toBe('service-document');
     expect(platformSettingsItemFor('/settings/systemic')).toBeNull();
     expect(platformSettingsItemFor('/settings')).toBeNull();

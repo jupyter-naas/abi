@@ -387,6 +387,9 @@ export const useAgentsStore = create<AgentsState>()(
             const { useWorkspaceStore } = await import('./workspace');
             if (get().agentsWorkspaceId !== workspaceId) return;
             const ws = useWorkspaceStore.getState();
+            // A roster answered after the person left its workspace selects
+            // nothing: the pane would bind an agent of the workspace they left.
+            if (ws.currentWorkspaceId !== workspaceId) return;
             const currentSelected = ws.selectedAgent;
             const preferred = pickWorkspaceDefaultAgent(formattedAgents);
             if (!preferred) return;

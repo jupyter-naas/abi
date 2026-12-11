@@ -17,7 +17,6 @@ import {
   Globe,
   HardDrive,
   Hash,
-  History,
   IdCardLanyard,
   KeyRound,
   Layers,
@@ -30,8 +29,7 @@ import {
   PackageCheck,
   Palette,
   Radar,
-  Radio,
-  ScrollText,
+  ArrowLeftRight,
   Server,
   Database,
   DatabaseZap,
@@ -55,6 +53,7 @@ import { ACCESS_SECTIONS, type AccessSection } from '@/components/access/access-
 import {
   INFRASTRUCTURE_DIAGRAMS_PATH,
   INFRASTRUCTURE_LAYERS_PATH,
+  OBSERVABILITY_VIEWS,
   SYSTEM_VIEWS,
   systemViewPath,
   type SystemView,
@@ -117,17 +116,15 @@ const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   agents: Bot,
   modules: Blocks,
   nats: Cable,
-  traffic: Radio,
   traces: Waypoints,
   events: Activity,
+  requests: ArrowLeftRight,
 };
 
 /** The icon of each service's page: its view's icon (services/), one per page of the sidebar. */
 export const SERVICE_ICONS: Record<string, LucideIcon> = {
   discovery: Radar,
   bus: MessagesSquare,
-  event: History,
-  activity_log: ScrollText,
   model_registry: Cpu,
   secret: LockKeyhole,
   email: Mail,
@@ -297,8 +294,8 @@ export const DIAGRAMS_ITEM: PlatformSettingsNavItem = {
   needs: READ_SYSTEM,
 };
 
-// Discovery sits by Modules, Bus by NATS and the Event store by Events: each shows the
-// same things as its neighbour, until the two pages are one.
+// Discovery sits by Modules and Bus by NATS: each shows the same things as its neighbour,
+// until the two pages are one.
 /** Pages that keep the shell's padding (Administration: General, Organizations, Users;
  * Resources › Drives; and Access). The other pages (System, Activity, Resources, Data)
  * lay out their own panes with their own padding; Nexus tables have their own layout.
@@ -357,14 +354,11 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
     ],
   },
   {
-    label: 'Activity',
-    items: [
-      systemItem('traffic'),
-      systemItem('traces'),
-      systemItem('events'),
-      serviceItem('event'),
-      serviceItem('activity_log'),
-    ],
+    // What happened: the event log, its figures and its types (#1871). Who called the API: the
+    // activity log's requests (#1873). How it ran: every call end to end, searched or live
+    // (#1872). One group since #1916; their URLs stay where they were.
+    label: 'Observability',
+    items: OBSERVABILITY_VIEWS.map(systemItem),
   },
   {
     label: 'Resources',

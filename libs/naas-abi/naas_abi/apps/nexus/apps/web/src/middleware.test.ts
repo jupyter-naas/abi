@@ -57,7 +57,8 @@ describe('middleware auth redirects', () => {
       '/settings/tables/users',
       '/settings/tables/users/user-1',
       '/settings/system',
-      '/settings/activity/events',
+      '/settings/activity',
+      '/settings/activity/requests',
       '/settings/data/documents',
       '/settings/access/policies',
       '/settings/access/policies/builtin.owner',
@@ -122,12 +123,16 @@ describe('middleware auth redirects', () => {
       requestFor('/workspace/ws-1/admin/system?tab=traces&trace=abc', cookies),
     );
     expect(traces.headers.get('location')).toBe(
-      'https://nexus.example.com/settings/activity/traces?trace=abc',
+      'https://nexus.example.com/settings/system/traces?trace=abc',
     );
     const access = middleware(requestFor('/org/acme/workspace/ws-1/admin/system?tab=access', cookies));
     expect(access.headers.get('location')).toBe('https://nexus.example.com/settings/access');
     const events = middleware(requestFor('/workspace/ws-1/admin/events', cookies));
-    expect(events.headers.get('location')).toBe('https://nexus.example.com/settings/activity/events');
+    expect(events.headers.get('location')).toBe('https://nexus.example.com/settings/activity');
+    const store = middleware(requestFor('/settings/activity/event-store?q=bus', cookies));
+    expect(store.headers.get('location')).toBe('https://nexus.example.com/settings/activity?q=bus&view=types');
+    const oldEvents = middleware(requestFor('/settings/activity/events?event=e1', cookies));
+    expect(oldEvents.headers.get('location')).toBe('https://nexus.example.com/settings/activity?event=e1');
     const data = middleware(requestFor('/settings/system/data?service=cache', cookies));
     expect(data.headers.get('location')).toBe('https://nexus.example.com/settings/data/cache');
   });
