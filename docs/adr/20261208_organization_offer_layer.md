@@ -1,8 +1,12 @@
 # An organization's own offer, under the platform's limit
 
-- **Status:** Accepted
+- **Status:** Superseded by `20261211_single_organization_access`
 - **Date:** 2026-12-08
 - **Updates:** `20261126_access_levels` (point 6), `20261208_default_organization_offer`
+
+> Superseded on 2026-12-11 by `20261211_single_organization_access`: one policy per organization,
+> "<O> access", owned by O, in place of the two layers below. "<O> offer", `offer_policy_id` and the
+> `/api/platform/organizations/{id}/…` routes are gone; the move `organization_access_v2` folds them.
 
 ## Context
 
