@@ -178,3 +178,75 @@ describe('the search of a Settings column', () => {
     ]);
   });
 });
+
+describe('the Features pages of an organization and of the platform', () => {
+  const orgLink = (page: string, label: string, icon = Bot) => ({ href: `/organizations/acme/settings/${page}`, label, icon });
+  const ORG: SettingsLevel = {
+    id: 'organization',
+    label: 'Organization',
+    index: '/organizations/acme/settings/general',
+    groups: [
+      { label: null, links: [orgLink('general', 'General', Users)] },
+      { label: 'Access', links: [orgLink('features', 'Features', SlidersHorizontal), orgLink('modules', 'Modules', Package)] },
+      { label: 'Features', links: [orgLink('datasets', 'Datasets', Database), orgLink('files', 'Files', Files)] },
+    ],
+  };
+  const PLATFORM: SettingsLevel = {
+    id: 'platform',
+    label: 'Platform',
+    index: '/settings/general',
+    groups: [
+      { label: null, links: [{ href: '/settings/general', label: 'General', icon: Users }] },
+      {
+        label: 'Access',
+        links: [
+          { href: '/settings/access/features', label: 'Features', icon: SlidersHorizontal },
+          { href: '/settings/access/modules', label: 'Modules', icon: Package },
+        ],
+      },
+      {
+        label: 'Features',
+        links: [
+          { href: '/settings/features/datasets', label: 'Datasets', icon: Database },
+          { href: '/settings/features/files', label: 'Files', icon: Files },
+        ],
+      },
+    ],
+  };
+
+  it('hang under the organization’s Access › Features, folded, with no Features heading', async () => {
+    NAV.path = '/organizations/acme/settings/general';
+    mounted = await mount(SettingsLevelsNav, { level: ORG });
+    await mounted.flush();
+    expect([...mounted.host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Access']);
+    expect(hrefs(mounted)).toEqual([
+      '/organizations/acme/settings/general',
+      '/organizations/acme/settings/features',
+      '/organizations/acme/settings/modules',
+    ]);
+    await mounted.click(mounted.host.querySelector('a[href="/organizations/acme/settings/features"] + button[data-action="subgroup"]')!);
+    expect(hrefs(mounted)).toEqual([
+      '/organizations/acme/settings/general',
+      '/organizations/acme/settings/features',
+      '/organizations/acme/settings/datasets',
+      '/organizations/acme/settings/files',
+      '/organizations/acme/settings/modules',
+    ]);
+  });
+
+  it('hang under the platform’s Access › Features, unfolded when one of them is open', async () => {
+    NAV.path = '/settings/features/files';
+    mounted = await mount(SettingsLevelsNav, { level: PLATFORM });
+    await mounted.flush();
+    expect([...mounted.host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Access']);
+    expect(mounted.host.querySelector('a[href="/settings/access/features"] + button[data-action="subgroup"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(hrefs(mounted)).toEqual([
+      '/settings/general',
+      '/settings/access/features',
+      '/settings/features/datasets',
+      '/settings/features/files',
+      '/settings/access/modules',
+    ]);
+    expect(mounted.host.querySelector('nav a[aria-current="page"]')?.getAttribute('href')).toBe('/settings/features/files');
+  });
+});

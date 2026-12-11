@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DRIVES_ITEM,
+  FEATURE_DETAIL_ITEMS,
   firstPlatformSettingsPath,
   holds,
   GENERAL_ITEM,
@@ -136,7 +137,10 @@ describe('platformSettingsGroups', () => {
     expect(new Set(all.map((item) => item.id)).size).toBe(all.length);
     expect(new Set(all.map((item) => item.href)).size).toBe(all.length);
     expect(all.every((item) => item.icon)).toBe(true);
-    expect(new Set(all.map((item) => item.icon)).size).toBe(all.length);
+    // The Features pages take a workspace's icons (the same feature, the same icon at every
+    // level), some also a store's or Access › Models': every other page has one of its own.
+    const own = all.filter((item) => !FEATURE_DETAIL_ITEMS.includes(item));
+    expect(new Set(own.map((item) => item.icon)).size).toBe(own.length);
   });
 
   it('needs nexus:ListUsers or iam:ListAttachments for Users, nexus:ListDrives for Drives, its own IAM actions for each Access page, nexus:ReadSystem for the rest', () => {

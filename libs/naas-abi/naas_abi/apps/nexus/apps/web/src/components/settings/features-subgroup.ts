@@ -2,15 +2,17 @@ import { create } from 'zustand';
 import type { SettingsLinkGroup } from './settings-levels';
 
 /**
- * A workspace's Features pages (and the policy they set) sit under Access › Features in the
- * Settings column, as a sub-group folded by default; it opens when one of its pages is open (a
- * Configure link of Access › Features leads there). Pure, but for the fold state.
+ * The Features pages of a level (a workspace's, an organization's, the platform's) sit under its
+ * Access › Features in the Settings column, as a sub-group folded by default; it opens when one
+ * of its pages is open (a Configure link of Access › Features leads there). Pure, but for the
+ * fold state.
  */
 export const FEATURES_GROUP_LABEL = 'Features';
 
-/** The link the sub-group hangs from: Access › Features. */
+/** The link the sub-group hangs from: Access › Features (`…/settings/features` in a workspace
+ *  or an organization, `/settings/access/features` on the platform). */
 export function isAccessFeaturesLink(href: string): boolean {
-  return /\/settings\/features\/?$/.test(href.replace(/[?#].*$/, ''));
+  return /\/settings\/(access\/)?features\/?$/.test(href.replace(/[?#].*$/, ''));
 }
 
 /** The groups as the column draws them: the Features group folded into Access › Features (when

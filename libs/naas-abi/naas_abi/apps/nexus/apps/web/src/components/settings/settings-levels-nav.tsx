@@ -32,10 +32,10 @@ export function SettingsLevelsNav({
   // A workspace's column: the policy its Features and Access pages set (`?policy=`), picked under
   // the Features heading and carried by their links.
   const workspaceId = level?.id === 'workspace' ? level.index.split('/')[2] : null;
-  // A workspace's Features pages hang under Access › Features, folded by default; one of them
-  // open (a Configure link of Access › Features) unfolds them.
-  const { groups: shownGroups, features } =
-    level?.id === 'workspace' ? foldFeaturesGroup(level.groups) : { groups: level?.groups ?? [], features: null };
+  // A level's Features pages (a workspace's, an organization's, the platform's) hang under its
+  // Access › Features, folded by default; one of them open (a Configure link of Access ›
+  // Features) unfolds them.
+  const { groups: shownGroups, features } = level ? foldFeaturesGroup(level.groups) : { groups: [], features: null };
   const subgroupOpen = useFeaturesSubgroup((s) => s.open);
   const setSubgroupOpen = useFeaturesSubgroup((s) => s.setOpen);
   const featurePageOpen = !!features && features.links.some((link) => link.href === active);

@@ -32,17 +32,13 @@ import {
   ArrowLeftRight,
   Server,
   Database,
-  DatabaseZap,
   Files,
   Search,
-  Shapes,
   SlidersHorizontal,
-  Sparkles,
   Spline,
   Table2,
   TerminalSquare,
   Users,
-  VectorSquare,
   Group,
   Waypoints,
   Zap,
@@ -254,15 +250,15 @@ export const ORGANIZATION_OFFER_ITEMS: PlatformSettingsNavItem[] = [
   { id: 'access-modules', label: 'Modules', href: `${PLATFORM_ACCESS_PATH}/modules`, icon: Package, needs: READ_SYSTEM },
 ];
 
-/** A feature's detail, A to Z as a workspace's Features group (#1911, #1913). Icons of their own:
- *  the stores', the model registry's and Access › Models' are taken. */
+/** A feature's detail, A to Z as a workspace's Features group (#1911, #1913), with its icons: the
+ *  same feature, the same icon at every level (some are also the stores' or Access › Models'). */
 export const FEATURE_DETAIL_ITEMS: PlatformSettingsNavItem[] = [
-  { id: 'features-datasets', label: 'Datasets', href: PLATFORM_FEATURE_PAGES.datasets, icon: DatabaseZap, needs: READ_SYSTEM },
+  { id: 'features-datasets', label: 'Datasets', href: PLATFORM_FEATURE_PAGES.datasets, icon: Database, needs: READ_SYSTEM },
   { id: 'features-files', label: 'Files', href: PLATFORM_FEATURE_PAGES.files, icon: Files, needs: READ_SYSTEM },
-  { id: 'features-models', label: 'Models', href: PLATFORM_FEATURE_PAGES.chat, icon: Sparkles, needs: READ_SYSTEM },
-  { id: 'features-ontologies', label: 'Ontologies', href: PLATFORM_FEATURE_PAGES.ontology, icon: Shapes, needs: READ_SYSTEM },
+  { id: 'features-models', label: 'Models', href: PLATFORM_FEATURE_PAGES.chat, icon: Cpu, needs: READ_SYSTEM },
+  { id: 'features-ontologies', label: 'Ontologies', href: PLATFORM_FEATURE_PAGES.ontology, icon: BrainCircuit, needs: READ_SYSTEM },
   { id: 'features-search', label: 'Search', href: PLATFORM_FEATURE_PAGES.search, icon: Search, needs: READ_SYSTEM },
-  { id: 'features-vectors', label: 'Vectors', href: PLATFORM_FEATURE_PAGES.vectors, icon: VectorSquare, needs: READ_SYSTEM },
+  { id: 'features-vectors', label: 'Vectors', href: PLATFORM_FEATURE_PAGES.vectors, icon: VectorsIcon, needs: READ_SYSTEM },
 ];
 
 /** Platform settings › Models: the model sets (who chats with which model directly), read from

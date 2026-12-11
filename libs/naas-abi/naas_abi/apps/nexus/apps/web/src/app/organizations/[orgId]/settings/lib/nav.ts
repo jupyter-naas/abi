@@ -13,13 +13,13 @@ import {
   Boxes,
   SlidersHorizontal,
   Package,
-  DatabaseZap,
-  VectorSquare,
+  Database,
   Cpu,
   Files,
   BrainCircuit,
   Search,
 } from 'lucide-react';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
 
@@ -58,14 +58,14 @@ export const orgSettingsNav: OrgSettingsNavItem[] = [
   { slug: 'core-services', label: 'Core Services', icon: ServerCog, adminOnly: true, group: 'Access' },
   { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
   // "<O> offer"'s detail, as a workspace's Features group (#1912): read and edited by its owners
-  // and admins (the API also lets the platform's). Icons of their own: the stores' are taken.
-  // A to Z, as a workspace's (#1913: Files, Models, Ontologies, Search), with its icons.
-  { slug: 'datasets', label: 'Datasets', icon: DatabaseZap, adminOnly: true, group: 'Features' },
+  // and admins (the API also lets the platform's). A to Z, as a workspace's (#1913: Files,
+  // Models, Ontologies, Search), with its icons. Folded under Access › Features in the column.
+  { slug: 'datasets', label: 'Datasets', icon: Database, adminOnly: true, group: 'Features' },
   { slug: 'files', label: 'Files', icon: Files, adminOnly: true, group: 'Features' },
   { slug: 'models', label: 'Models', icon: Cpu, adminOnly: true, group: 'Features' },
   { slug: 'ontologies', label: 'Ontologies', icon: BrainCircuit, adminOnly: true, group: 'Features' },
   { slug: 'search', label: 'Search', icon: Search, adminOnly: true, group: 'Features' },
-  { slug: 'vectors', label: 'Vectors', icon: VectorSquare, adminOnly: true, group: 'Features' },
+  { slug: 'vectors', label: 'Vectors', icon: VectorsIcon, adminOnly: true, group: 'Features' },
   { slug: 'domains', label: 'Domains', icon: Globe, adminOnly: true, hidden: true },
   { slug: 'servers', label: 'Servers', icon: Server, adminOnly: true, hidden: true },
   { slug: 'services', label: 'Services', icon: Boxes, adminOnly: true, hidden: true },
