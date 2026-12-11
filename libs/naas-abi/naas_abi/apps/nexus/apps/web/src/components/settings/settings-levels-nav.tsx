@@ -29,8 +29,8 @@ export function SettingsLevelsNav({
 }) {
   const pathname = usePathname() ?? '';
   const active = level ? activeSettingsHref([level], pathname) : null;
-  // A workspace's column: the policy its Features and Access pages set (`?policy=`), picked under
-  // the Features heading and carried by their links.
+  // A workspace's column: the policy its Features and Access pages set (`?policy=`), picked atop
+  // those pages and carried by their links.
   const workspaceId = level?.id === 'workspace' ? level.index.split('/')[2] : null;
   // A level's Features pages (a workspace's, an organization's, the platform's) hang under its
   // Access › Features, folded by default; one of them open (a Configure link of Access ›
@@ -75,7 +75,6 @@ export function SettingsLevelsNav({
       return [
         <div key={group.label ?? index} className="settings-level-group">
           {group.label && <h2 className="settings-level-group-title">{group.label}</h2>}
-          {policy?.picker(group)}
           <ul className="settings-layout-nav-list">
             {links.map((link) =>
               features && isAccessFeaturesLink(link.href)
@@ -85,7 +84,6 @@ export function SettingsLevelsNav({
                     label: 'the Features pages',
                     children: (
                       <div data-features-subgroup="">
-                        {policy?.picker(features)}
                         <ul className="settings-layout-nav-list">{featureLinks.map((sub) => item(sub, policy))}</ul>
                       </div>
                     ),

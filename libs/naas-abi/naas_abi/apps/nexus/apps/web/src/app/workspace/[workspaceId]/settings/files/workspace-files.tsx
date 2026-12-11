@@ -80,9 +80,10 @@ export function WorkspaceFiles({
 }: {
   /** A workspace's id, or the target of an offer above it (`lib/access-model/target`). */
   workspaceId: string;
-  /** Platform settings: the Organization picker (an organization, or New organizations). */
+  /** Platform settings: the Organization picker (an organization, or New organizations).; a
+   *  workspace's Settings: its Policy picker (`WorkspacePolicyPicker`). */
   pickerPrefix?: ReactNode;
-  /** The policy picked in the Settings column (`?policy=`); "<W> access" when null. */
+  /** The policy picked atop the page (`?policy=`); "<W> access" when null. */
   policyId?: string | null;
   offerApi?: OfferApi;
   featureApi?: FeatureAccessApi;

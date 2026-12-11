@@ -9,6 +9,8 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ workspaceId: 'ws-1' }),
   usePathname: () => '/workspace/ws-1/settings/models',
   useSearchParams: () => ({ get: (key: string) => (key === 'policy' ? NAV.policy : null) }),
+  // The Policy picker atop the page opens it on another policy.
+  useRouter: () => ({ push: () => undefined }),
 }));
 vi.mock('next/link', async () => {
   const { createElement } = await import('react');
@@ -46,7 +48,7 @@ describe('Workspace settings › Models', () => {
     expect(mounted.host.querySelector('a[data-action="model-catalog"]')?.getAttribute('href')).toBe('/workspace/ws-1/settings/models/catalog');
   });
 
-  it('reads the policy picked in the Settings column', async () => {
+  it('reads the policy picked atop the page (`?policy=`)', async () => {
     NAV.policy = 'pol_g';
     READ.mockResolvedValue({ models: { offered: ['gpt-a'], default: 'gpt-a', every: false, available: [] } });
     mounted = await mount(ModelsPage, {});

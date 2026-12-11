@@ -129,7 +129,7 @@ export type WorkspaceOfferEditorProps = {
   /** Only this policy's page shows it: the editor stays empty when "<W> access" is another. */
   policyId?: string;
   /** The policy read and written: "<W> access" by default, or another policy of the workspace
-   *  picked in the Settings column (`?policy=`, the pages under Features). */
+   *  picked atop the page (`?policy=`, the pages under Features). */
   editedPolicy?: string | null;
   /** The workspace's name, for the words. */
   workspaceName?: string;

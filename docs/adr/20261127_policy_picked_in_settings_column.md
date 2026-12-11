@@ -1,6 +1,6 @@
 # The policy a workspace's Features and Access pages set is picked in the Settings column
 
-- **Status:** Accepted
+- **Status:** Accepted; decision 1 superseded by `20261211_policy_picked_atop_each_page.md` (the picker sits atop each page)
 - **Date:** 2026-11-27
 - **Builds on:** `20261126_access_levels.md` (another policy of the workspace, edited as its offer), `20261126_models_in_the_offer.md`, `20261125_offer_gives_outside_resources.md`.
 

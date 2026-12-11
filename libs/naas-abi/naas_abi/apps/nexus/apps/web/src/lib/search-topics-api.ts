@@ -39,7 +39,7 @@ export const topicsApi = {
    * sources the workspace no longer offers.
    */
   setScopeEnabled: async (workspaceId: string, scopeId: string, enabled: boolean, policyId?: string | null) => {
-    // `?policy=`: another policy of the workspace, picked in the Settings column.
+    // `?policy=`: another policy of the workspace, picked atop the page.
     const policy = policyId ? `?policy=${encodeURIComponent(policyId)}` : '';
     const response = await authFetch(
       `${getApiUrl()}/api/workspaces/${encodeURIComponent(workspaceId)}/offer/search-sources${policy}`,

@@ -11,7 +11,7 @@ import { usePolicyHref } from '@/components/settings/use-policy-href';
  * row it sits in.
  */
 export function ModuleLink({ workspaceId, module, className }: { workspaceId: string; module: string; className?: string }) {
-  // Modules opens on the policy picked in the column, as the page the link sits on.
+  // Modules opens on the policy of the page the link sits on.
   const policyHref = usePolicyHref();
   if (!module) return null;
   return (

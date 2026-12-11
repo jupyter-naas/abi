@@ -31,6 +31,7 @@ import { EnableBulkBar, EnabledCell, ModuleItemsStatus } from '@/components/sett
 import { moduleItemKey } from '@/components/settings/module-items-model';
 import { policyOfSearch } from '@/components/settings/settings-policy';
 import { useModuleItems } from '@/components/settings/use-module-items';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 import {
   AGENT_COLUMNS,
@@ -51,7 +52,7 @@ import { usePolicyHref } from '@/components/settings/use-policy-href';
 const AGENT_KINDS: OfferKind[] = ['agents'];
 
 export default function AgentsPage() {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const params = useParams();
   const router = useRouter();
@@ -195,6 +196,8 @@ export default function AgentsPage() {
           </>
         }
       />
+      {/* The policy the page sets, under its words, as on every page of Features and Access. */}
+      {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
       <ModuleItemsStatus state={catalog} />
 

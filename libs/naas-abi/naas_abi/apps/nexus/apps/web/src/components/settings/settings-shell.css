@@ -276,15 +276,10 @@
   padding-right: 36px;
 }
 
-/* The Features pages and their policy, 12px in behind a rule: the pages' highlight and the
+/* The Features pages, 12px in behind a rule: the pages' highlight and the
    filter's tint span the same width, from the rule to the column's edge. */
 .settings-nav-subgroup {
   margin: var(--space-1) 0 var(--space-1) 12px;
   border-left: 1px solid var(--border-hex);
-}
-
-/* The policy those pages set, first under the rule. */
-.settings-nav-subgroup .settings-policy-picker {
-  padding: 0 0 var(--space-1);
 }
 
