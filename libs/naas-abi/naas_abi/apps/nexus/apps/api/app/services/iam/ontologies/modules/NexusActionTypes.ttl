@@ -16,7 +16,7 @@
   abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
   abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
 
-# nexus: 219 actions.
+# nexus: 220 actions.
 
 <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1386,6 +1386,14 @@
     rdfs:label "nexus:UpdateOrganizationMember"@en ;
     skos:definition "A run of the IAM action nexus:UpdateOrganizationMember, a admin action on member."@en ;
     abi:iamAction "nexus:UpdateOrganizationMember" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdatePlatformColors> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdatePlatformColors"@en ;
+    skos:definition "A run of the IAM action nexus:UpdatePlatformColors, a admin action on platform_branding."@en ;
+    rdfs:comment "Change the platform's primary and accent colors, or reset them to the configuration's."@en ;
+    abi:iamAction "nexus:UpdatePlatformColors" ;
     abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/UpdateProject> a owl:Class ;

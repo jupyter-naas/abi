@@ -25,7 +25,7 @@ abi:SettingsEventOntology a owl:Ontology ;
   dc11:date "2026-12-09"^^xsd:date .
 
 # ConfigurationChange: a secret, a server, an ABI server, a provider model or the
-# default repository created, changed or deleted.
+# default repository created, changed or deleted, or the platform's colors set.
 settings:ConfigurationChange a owl:Class ;
     rdfs:label "ConfigurationChange"@en ;
     rdfs:subClassOf abi:AdminChange ;
@@ -39,7 +39,8 @@ settings:ConfigurationChange a owl:Class ;
         <http://ontology.naas.ai/abi/action/nexus/ImportSecrets>,
         <http://ontology.naas.ai/abi/action/nexus/SetDefaultRepo>,
         <http://ontology.naas.ai/abi/action/nexus/UpdateAbiServer>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdatePlatformColors>,
         <http://ontology.naas.ai/abi/action/nexus/UpdateProviderModel>,
         <http://ontology.naas.ai/abi/action/nexus/UpdateSecret>,
         <http://ontology.naas.ai/abi/action/nexus/UpdateServer> ;
-    skos:definition "An administration change to the configuration a workspace or the platform keeps in its settings: a secret, a server, an ABI server, a provider model or the default repository created, changed or deleted. A secret's value is never part of the record."@en .
+    skos:definition "An administration change to the configuration a workspace or the platform keeps in its settings: a secret, a server, an ABI server, a provider model or the default repository created, changed or deleted, or the platform's colors set or reset. A secret's value is never part of the record."@en .
