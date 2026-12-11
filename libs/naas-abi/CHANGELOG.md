@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v7.27.0 (2026-12-11)
+
+### Features
+
+- **nexus**: Register remote modules' maps manifests as seeds
+  ([`d17c798`](https://github.com/jupyter-naas/abi/commit/d17c798407482ff973ea882a2502d8d2d214908a))
+
+
 ## v7.26.0 (2026-12-10)
 
 ### Features
