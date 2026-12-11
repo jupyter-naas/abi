@@ -96,7 +96,7 @@ export function MapsMapView() {
               workspaceId={workspaceId}
               takenIds={takenBasemapIds}
               onCreated={(basemapId) => {
-                useMapsStore.getState().setBasemap(basemapId);
+                useMapsStore.getState().setBasemap(workspaceId, basemapId);
               }}
             />
           </>
