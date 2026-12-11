@@ -20,6 +20,7 @@ import {
   takeLegacyLocalGroups,
 } from './maps-layer-groups';
 import { useGraphMapLayers } from './use-graph-map-layers';
+import { chosenBasemapOf } from './maps-basemap-choice';
 
 /**
  * Every Maps data layer for the current workspace. `entries` omits layers hidden
@@ -31,7 +32,7 @@ export function useMapLayers() {
   const graphLayers = useGraphMapLayers();
   const loadLayouts = useMapsStore((s) => s.loadLayouts);
   const workspace = useMapsStore((s) => workspaceLayoutsOf(s, workspaceId));
-  const storedBasemap = useMapsStore((s) => s.basemapId);
+  const chosenBasemap = useMapsStore((s) => chosenBasemapOf(s.basemapByWorkspace, workspaceId));
   const storeLoading = useMapsStore((s) => s.loading);
   const storeError = useMapsStore((s) => s.error);
   const catalogLoaded = useMapsStore((s) => Boolean(workspaceId && s.byWorkspace[workspaceId]));
@@ -98,7 +99,8 @@ export function useMapLayers() {
   );
   // Every group label in use (hidden layers included), for the group pickers.
   const layerGroups = useMemo(() => layerGroupLabels(all.map((entry) => entry.group)), [all]);
-  const basemapId = storedBasemap;
+  // The user's pick in this workspace, else the catalog default.
+  const basemapId = chosenBasemap ?? workspace.defaultBasemapId;
 
   return {
     workspaceId,

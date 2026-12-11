@@ -14,6 +14,7 @@ import {
 import { formatMapsToolbarViewLine } from '../lib/maps-toolbar-view';
 import { MapsBasemapControl } from './maps-basemap-control';
 import { useWorkspaceBasemaps } from '../lib/use-workspace-basemaps';
+import { chosenBasemapOf } from '../lib/maps-basemap-choice';
 import { MapsCountryClusterControl } from './maps-country-cluster-control';
 import { useCountryCenters } from '../lib/use-country-centers';
 import { MapsLocateControl } from './maps-locate-control';
@@ -171,8 +172,13 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
     if (legendLayerId && legend) merged[legendLayerId] = legend;
     return Object.keys(merged).length ? merged : undefined;
   }, [feedLegendsByLayerId, legendLayerId, legend]);
-  const storedBasemap = useMapsStore((s) => s.basemapId);
-  const setBasemap = useMapsStore((s) => s.setBasemap);
+  const basemapWorkspaceId = workspaceId || mapLayers.workspaceId || '';
+  const storedBasemap = useMapsStore((s) => chosenBasemapOf(s.basemapByWorkspace, basemapWorkspaceId));
+  const storeBasemap = useMapsStore((s) => s.setBasemap);
+  const setBasemap = useCallback(
+    (id: string) => storeBasemap(basemapWorkspaceId, id),
+    [storeBasemap, basemapWorkspaceId],
+  );
   const basemap = normalizeBasemapId(
     basemapId ?? storedBasemap,
     basemapDefs,
@@ -814,7 +820,7 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
         <MapsBasemapControl
           basemapId={basemap}
           basemapDefs={pickerDefs}
-          workspaceId={workspaceId || mapLayers.workspaceId || ''}
+          workspaceId={basemapWorkspaceId}
           onBasemapChange={setBasemap}
         />
         <MapsLocateControl
