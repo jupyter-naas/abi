@@ -249,10 +249,15 @@ describe('isPlatformSettingsPath', () => {
   it("serves a feature's detail pages under /settings/features/, bare /settings/features staying a workspace link", () => {
     expect(isPlatformSettingsPath('/settings/features/datasets')).toBe(true);
     expect(isPlatformSettingsPath('/settings/features/vectors')).toBe(true);
-    for (const page of ['models', 'search', 'files', 'ontologies']) {
+    for (const page of ['models', 'search', 'files', 'ontologies', 'agents', 'apps', 'orchestrations']) {
       expect(isPlatformSettingsPath(`/settings/features/${page}`)).toBe(true);
     }
     expect(isPlatformSettingsPath('/settings/features')).toBe(false);
+    // Bare `/settings/agents`, `/settings/apps`, `/settings/orchestrations` stay workspace links (#1982).
+    for (const page of ['agents', 'apps', 'orchestrations']) {
+      expect(isPlatformSettingsPath(`/settings/${page}`)).toBe(false);
+      expect(platformSettingsRedirect(`/settings/${page}`)).toBeNull();
+    }
     expect(isPlatformSettingsPath('/settings/features/unknown')).toBe(false);
   });
 });

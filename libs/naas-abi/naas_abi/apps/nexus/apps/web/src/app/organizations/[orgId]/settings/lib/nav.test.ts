@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Bot, LayoutGrid, Network } from 'lucide-react';
 
 import {
   isOrgAdminRole,
@@ -56,10 +57,13 @@ describe('org settings nav', () => {
       'features',
       'core-services',
       'modules',
+      'agents',
+      'apps',
       'datasets',
       'files',
       'models',
       'ontologies',
+      'orchestrations',
       'search',
       'vectors',
     ]);
@@ -70,15 +74,23 @@ describe('org settings nav', () => {
 describe('org settings nav › Features (#1912)', () => {
   it("gives a feature's detail its own heading after Access, for owners and admins", () => {
     const features = orgSettingsNavForRole('admin', { access: BOTH }).filter((item) => item.group === 'Features');
+    // Agents, Apps and Orchestrations: Access › Modules on their kinds (#1982). A to Z.
     expect(features.map((item) => [item.slug, item.label])).toEqual([
+      ['agents', 'Agents'],
+      ['apps', 'Apps'],
       ['datasets', 'Datasets'],
       ['files', 'Files'],
       ['models', 'Models'],
       ['ontologies', 'Ontologies'],
+      ['orchestrations', 'Orchestrations'],
       ['search', 'Search'],
       ['vectors', 'Vectors'],
     ]);
+    // A workspace's icons (`components/shell/settings-nav.tsx`).
+    const icon = (slug: string) => features.find((item) => item.slug === slug)?.icon;
+    expect([icon('agents'), icon('apps'), icon('orchestrations')]).toEqual([Bot, LayoutGrid, Network]);
     expect(slugs('member', null)).not.toContain('datasets');
+    expect(slugs('member', null)).not.toContain('agents');
   });
 
   it("links a feature's row of Access › Features to its page, for the features that have one", () => {
@@ -89,6 +101,9 @@ describe('org settings nav › Features (#1912)', () => {
     expect(orgFeaturePage('org-1', 'ontology')).toBe('/organizations/org-1/settings/ontologies');
     expect(orgFeaturePage('org-1', 'search')).toBe('/organizations/org-1/settings/search');
     expect(orgFeaturePage('org-1', 'files')).toBe('/organizations/org-1/settings/files');
+    expect(orgFeaturePage('org-1', 'agents')).toBe('/organizations/org-1/settings/agents');
+    expect(orgFeaturePage('org-1', 'apps')).toBe('/organizations/org-1/settings/apps');
+    expect(orgFeaturePage('org-1', 'orchestrations')).toBe('/organizations/org-1/settings/orchestrations');
     expect(orgFeaturePage('org-1', 'graph')).toBeNull();
   });
 });
@@ -139,10 +154,13 @@ describe('org settings nav › Analytics', () => {
       'features',
       'core-services',
       'modules',
+      'agents',
+      'apps',
       'datasets',
       'files',
       'models',
       'ontologies',
+      'orchestrations',
       'search',
       'vectors',
     ]);

@@ -18,6 +18,9 @@ import {
   Files,
   BrainCircuit,
   Search,
+  Bot,
+  LayoutGrid,
+  Network,
 } from 'lucide-react';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
@@ -59,11 +62,15 @@ export const orgSettingsNav: OrgSettingsNavItem[] = [
   { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
   // "<O> access"'s detail, as a workspace's Features group (#1912): read and edited by its owners
   // and admins (and by the platform's, from Platform settings). A to Z, as a workspace's (#1913: Files,
-  // Models, Ontologies, Search), with its icons. Folded under Access › Features in the column.
+  // Models, Ontologies, Search; #1982: Agents, Apps, Orchestrations, Access › Modules on their
+  // kinds), with its icons. Folded under Access › Features in the column.
+  { slug: 'agents', label: 'Agents', icon: Bot, adminOnly: true, group: 'Features' },
+  { slug: 'apps', label: 'Apps', icon: LayoutGrid, adminOnly: true, group: 'Features' },
   { slug: 'datasets', label: 'Datasets', icon: Database, adminOnly: true, group: 'Features' },
   { slug: 'files', label: 'Files', icon: Files, adminOnly: true, group: 'Features' },
   { slug: 'models', label: 'Models', icon: Cpu, adminOnly: true, group: 'Features' },
   { slug: 'ontologies', label: 'Ontologies', icon: BrainCircuit, adminOnly: true, group: 'Features' },
+  { slug: 'orchestrations', label: 'Orchestrations', icon: Network, adminOnly: true, group: 'Features' },
   { slug: 'search', label: 'Search', icon: Search, adminOnly: true, group: 'Features' },
   { slug: 'vectors', label: 'Vectors', icon: VectorsIcon, adminOnly: true, group: 'Features' },
   { slug: 'domains', label: 'Domains', icon: Globe, adminOnly: true, hidden: true },
@@ -171,10 +178,13 @@ export function orgSettingsSectionPath(orgId: string, slug: string): string {
 /** The features with a page in the organization's Features group, by key (`chat`'s is Models,
  *  `ontology`'s Ontologies, as a workspace's `FEATURE_PAGES`). */
 const ORG_FEATURE_PAGES: Readonly<Record<string, string>> = {
+  agents: 'agents',
+  apps: 'apps',
   datasets: 'datasets',
   files: 'files',
   chat: 'models',
   ontology: 'ontologies',
+  orchestrations: 'orchestrations',
   search: 'search',
   vectors: 'vectors',
 };

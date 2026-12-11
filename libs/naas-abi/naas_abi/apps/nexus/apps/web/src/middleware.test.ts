@@ -65,6 +65,9 @@ describe('middleware auth redirects', () => {
       '/settings/users/usr_1',
       '/settings/features/datasets',
       '/settings/features/vectors',
+      '/settings/features/agents',
+      '/settings/features/apps',
+      '/settings/features/orchestrations',
     ]) {
       const response = middleware(requestFor(path, { 'nexus-auth-flag': 'true' }));
       expect(response.headers.get('location')).toBeNull();
