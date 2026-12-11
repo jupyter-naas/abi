@@ -235,6 +235,35 @@ async def test_a_feature_given_brings_its_naas_abi_agent_and_takes_it_back(nexus
 
 
 @pytest.mark.asyncio
+async def test_a_cap_keeps_the_workspace_within_its_offer(nexus, acme, service, nexus_db):
+    """Issue #1974: a level capped in "<W> access" is written beside the offer; the
+    offer is still read, so what the workspace shows stays within it, the platform admin's
+    view included, and the cap still denies what is above its level."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.user_features import user_feature_flags
+
+    state = await service.save_levels(
+        "olivia", "alpha", "service", {"service:triple_store": "read"}
+    )
+    assert {row["key"]: row["level"] for row in state["rows"]}["service:triple_store"] == "read"
+    document = _access(nexus, acme).document
+    assert offer_of(document).features == {"chat", "files"}
+
+    CONTAINER_DEFAULTS.session_factory = nexus_db
+    AUTHZ.forget_offers()
+    try:
+        offer = await AUTHZ.offer_of(ALPHA)
+        assert offer is not None and offer.features == {"chat", "files"}
+        flags = await user_feature_flags("root", [("acme", "alpha")], FEATURES)
+        assert {key for key, on in flags["alpha"].items() if on} <= {"chat", "files", "settings"}
+    finally:
+        AUTHZ.forget_offers()
+    with use_call_context(NexusIam.context("bob")):
+        assert not nexus.iam.authorize(
+            "triple_store:Insert", f"{ALPHA}/triple_store:graph/g"
+        ).allowed
+
+
+@pytest.mark.asyncio
 async def test_only_is_refused_per_feature(nexus, acme, service):
     state = await service.save(
         "olivia",

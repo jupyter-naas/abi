@@ -832,13 +832,18 @@ def ceiling_of(documents: Sequence[Any]) -> Offer | None:
 def in_offer_form(document: Any) -> bool:
     """Whether ``document`` is an allow-list this module wrote: only offer sections
     (or the ``Nothing`` placeholder), Allows but for the Denies of W's own graphs
-    (``OfferGraphsDeny``). A ceiling of an older version (a wildcard and its Denies, the
-    sets' move's) is not: the access migration (S4) converts it."""
+    (``OfferGraphsDeny``) and the access levels' caps (``AccessLevelCap``, Denies kept
+    beside the offer, which ``offer_of`` does not read). A ceiling of an older version (a
+    wildcard and its Denies, the sets' move's) is not: the access migration (S4) converts
+    it."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.access_levels import is_cap
     from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import NOTHING_SID
 
     def fits(sid: Any, effect: str) -> bool:
         section = offer_section(sid)
         if section in DENY_SECTIONS:
+            return effect == "Deny"
+        if section is None and is_cap(sid):
             return effect == "Deny"
         return (section is not None or sid == NOTHING_SID) and effect == "Allow"
 

@@ -136,6 +136,34 @@ def test_nothing_offered_is_the_nothing_document_and_other_statements_are_kept()
     assert item_pattern("apps", "a b", "x/y") == "${scope}/module:app/a%20b/x%2Fy"
 
 
+def test_a_cap_beside_the_offer_keeps_it_an_offer():
+    """Issue #1974: the access levels' caps (``AccessLevelCap``, Deny) live in "<W> access"
+    beside the offer; the policy stays an allow-list, read as the same offer, and a rewrite
+    of the offer keeps the caps."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+
+    offer = Offer.of(agents=[("acme.sales", "SalesAgent")], features=["chat", "files"])
+    capped = access_levels.with_levels(
+        offer_document(offer), "cap", {"feature:graph": "read", "service:triple_store": "read"}
+    )
+    caps = [s for s in capped["statements"] if s["sid"].startswith(access_levels.CAP_SID)]
+    assert [s["sid"] for s in caps] == ["AccessLevelCap", "AccessLevelCap2"]
+    assert in_offer_form(capped)
+    assert offer_of(capped) == offer
+    rewritten = with_offer(capped, offer.merged(Offer.of(features=["datasets"])))
+    assert [s for s in rewritten["statements"] if s in caps] == caps
+    assert in_offer_form(rewritten)
+
+    # Only a cap's own shape: a Deny under no section, a cap that allows, or a grant
+    # (another policy's) is still no allow-list.
+    for stray in (
+        {**caps[0], "sid": "TurnedOff"},
+        {**caps[0], "effect": "Allow"},
+        {**caps[0], "sid": access_levels.GRANT_SID, "effect": "Allow"},
+    ):
+        assert not in_offer_form({**capped, "statements": [*capped["statements"], stray]})
+
+
 def test_the_seed_resolves_its_agents_and_names_what_it_cannot():
     offer, unresolved = offer_from_seed(
         agents=["acme.sales SalesAgent", "gone.module GoneAgent"],
