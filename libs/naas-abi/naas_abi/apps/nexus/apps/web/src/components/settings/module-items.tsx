@@ -3,7 +3,7 @@
 /**
  * The Enabled column of the pages under Features that list module items (Agents, Apps,
  * Workflows), its batch bar and what a save said: a table of switches, each change saved at once
- * into the policy picked in the Settings column, the rows selected enabled or disabled together,
+ * into the policy picked atop the page, the rows selected enabled or disabled together,
  * asked first. The items come from `useModuleItems`.
  */
 import type { MouseEvent } from 'react';

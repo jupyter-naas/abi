@@ -22,7 +22,7 @@ export function WorkspaceOfferPart({
   description?: string;
   /** Told after each change, e.g. to read the page's list again. */
   onChanged?: () => void;
-  /** The policy picked in the Settings column (`?policy=`); "<W> access" when null. */
+  /** The policy picked atop the page (`?policy=`); "<W> access" when null. */
   policyId?: string | null;
   /** The section's title; what the workspace offers (or the policy picked grants) by default. An
    *  organization's access, or the platform's, says its own (#1913). */

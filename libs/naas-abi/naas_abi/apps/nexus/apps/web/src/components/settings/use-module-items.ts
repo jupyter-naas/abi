@@ -2,7 +2,7 @@
 
 /**
  * Every item the workspace's modules bring of some kinds (Agents; Apps; Workflows and Pipelines),
- * offered or not by the policy picked in the Settings column (`?policy=`, "<W> access" by
+ * offered or not by the policy picked atop the page (`?policy=`, "<W> access" by
  * default), and the save that enables or disables them, as Access › Modules reads and writes them:
  * the offer (`createOfferApi`), the modules IAM lets the caller give (`publishers`) and each one's
  * items (`resources`). A table of switches: each change is one save, and said (`notice`). An access
@@ -96,7 +96,7 @@ export function useModuleItems({
   iamApi = DEFAULT_IAM_API,
 }: {
   workspaceId: string | null | undefined;
-  /** The policy picked in the Settings column; "<W> access" when null. */
+  /** The policy picked atop the page; "<W> access" when null. */
   policyId?: string | null;
   kinds: readonly OfferKind[];
   /** Read again when it changes (the Settings' Reload). */
