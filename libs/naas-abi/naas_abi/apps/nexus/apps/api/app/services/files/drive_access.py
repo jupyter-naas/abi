@@ -129,6 +129,7 @@ async def drive_modes(user: Any, workspace_id: str | None) -> dict[str, Mode]:
 __all__ = [
     "LABELS",
     "drive_modes",
+    "narrower",
     "needed",
     "offered",
     "org_files_mode",
