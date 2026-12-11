@@ -248,6 +248,34 @@ class Authz:
         self._offers[container] = (offer, now + _OFFER_CACHE_SECONDS)
         return offer
 
+    async def files_offered(self, workspace: str, field: str) -> str:
+        """The mode ``workspace``'s offer gives a drive outside it (``given_files``:
+        ``platform_files`` or ``org_files``, the ``GivenPlatformFiles`` and
+        ``GivenOrgFiles`` sections of "<W> access"): ``off``, ``read`` or ``write``.
+
+        ``off`` for a workspace IAM does not know, while the sets wait to become
+        policies (``upgrading``), and when the offer does not give it; Organization
+        Files only as the workspace's own organization's. ``write``, nothing to
+        narrow by, for a workspace whose offer cannot be read (no record, or a policy
+        that is no allow-list yet), as ``filter_scopes``."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam import given_files
+        from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
+
+        if field not in (given_files.PLATFORM_FILES, given_files.ORG_FILES):
+            raise ValueError(f"{field!r} is not platform_files or org_files")
+        container = None if upgrading() else await self.container_of(workspace)
+        if container is None:
+            return given_files.OFF
+        offer = await self.offer_of(container)
+        if offer is None:
+            return given_files.WRITE
+        if field == given_files.ORG_FILES:
+            given = offer.org_files
+            if given is None or given.organization != org_of(container):
+                return given_files.OFF
+            return given.mode
+        return offer.platform_files or given_files.OFF
+
     async def where(self, *, workspace: str | None = None, org: str | None = None) -> str | None:
         """The container a decision is made in: the workspace's (looked up, unless
         ``org`` says where it is), else the organization's, else the platform;
