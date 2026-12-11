@@ -38,8 +38,8 @@ function state(rows: OntologyRow[], every = false): OfferState {
   return {
     workspace_id: SCOPE,
     scope: SCOPE,
-    access_policy: { id: 'pol_offer', name: 'Acme offer', owner_scope: SCOPE },
-    policy: { id: 'pol_offer', name: 'Acme offer', owner_scope: SCOPE },
+    access_policy: { id: 'pol_offer', name: 'Acme access', owner_scope: SCOPE },
+    policy: { id: 'pol_offer', name: 'Acme access', owner_scope: SCOPE },
     editable: true,
     whole_module: '*',
     offered: { agents: [], apps: [], workflows: [], pipelines: [], jobs: [] },
@@ -56,7 +56,7 @@ const SALES = row({
   offered: false,
   closed_above: true,
   editable: false,
-  reason: 'Not offered by Acme access: open it there first.',
+  reason: 'Not offered by Platform access: open it there first.',
 });
 const BEFORE = state([AGENT, BFO, SALES]);
 
@@ -84,15 +84,13 @@ const box = (m: Mounted, id: string) =>
   m.host.querySelector(`tr[data-ontology="${id}"] input[data-offered]`) as HTMLInputElement | null;
 
 describe('the ontology files of an offer above a workspace (#1913)', () => {
-  it('writes an organization\'s offer, the platform\'s limit on it, or the default', async () => {
+  it('writes an organization\'s access, or the default', async () => {
     const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(BEFORE), { status: 200 }));
     const api = createOfferApi(fetcher);
     await api.saveOntologies('org:acme', { 'core:bfo.ttl': false });
-    await api.saveOntologies('org-limit:acme', { 'core:bfo.ttl': false });
     await api.saveOntologies('new-organizations', { 'core:bfo.ttl': true });
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       '/api/organizations/acme/offer/ontologies',
-      '/api/platform/organizations/acme/offer/ontologies',
       '/api/platform/default-organization/offer/ontologies',
     ]);
   });
@@ -102,7 +100,7 @@ describe('the ontology files of an offer above a workspace (#1913)', () => {
     expect(ontologyBulkChanges([AGENT, BFO, SALES], ['core:bfo.ttl', 'acme.sales:sales.ttl'], false)).toEqual({
       'core:bfo.ttl': false,
     });
-    expect(ontologyNote(SALES)).toBe('Not offered by Acme access: open it there first.');
+    expect(ontologyNote(SALES)).toBe('Not offered by Platform access: open it there first.');
   });
 
   it('lists each file, shows closed what is closed above, and saves a change at once', async () => {
@@ -114,7 +112,7 @@ describe('the ontology files of an offer above a workspace (#1913)', () => {
       'acme.sales:sales.ttl',
     ]);
     expect(box(m, 'acme.sales:sales.ttl')?.disabled).toBe(true);
-    expect(m.host.textContent).toContain('Not offered by Acme access');
+    expect(m.host.textContent).toContain('Not offered by Platform access');
     expect(m.host.textContent).toContain('2 of 3 files');
     await m.click(box(m, 'core:bfo.ttl'));
     await m.flush();
@@ -125,7 +123,7 @@ describe('the ontology files of an offer above a workspace (#1913)', () => {
   it('says when every file is offered, the ones added later too', async () => {
     const api = fakeApi();
     api.read.mockResolvedValue(state([AGENT, BFO], true));
-    const m = await render(api, 'org-limit:acme');
+    const m = await render(api, 'org:acme');
     expect(m.host.textContent).toContain('Every file · 2');
     expect(m.host.textContent).toContain('the ones added later too');
   });

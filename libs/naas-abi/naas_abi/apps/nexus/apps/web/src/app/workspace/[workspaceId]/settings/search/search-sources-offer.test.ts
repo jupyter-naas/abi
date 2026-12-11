@@ -19,15 +19,16 @@ function state(sources: string[], over: Partial<OfferState> = {}): OfferState {
   return {
     workspace_id: SCOPE,
     scope: SCOPE,
-    access_policy: { id: 'pol_offer', name: 'Acme offer', owner_scope: SCOPE },
-    policy: { id: 'pol_offer', name: 'Acme offer', owner_scope: SCOPE },
+    access_policy: { id: 'pol_offer', name: 'Acme access', owner_scope: SCOPE },
+    policy: { id: 'pol_offer', name: 'Acme access', owner_scope: SCOPE },
     editable: true,
     whole_module: '*',
     offered: { agents: [], apps: [], workflows: [], pipelines: [], jobs: [], search_sources: sources },
-    // The platform's limit offers Chats and Files alone.
+    // A policy above offering Chats and Files alone (the page shows any; nothing is above an
+    // organization's access today).
     search_sources_closed: Object.fromEntries(
       ['apps', 'documents', 'slides', 'sheets', 'datasets', 'vectors', 'ontology', 'graph', 'maps', 'agents', 'web.wikipedia', 'web.duckduckgo'].map(
-        (id) => [id, 'Acme access']
+        (id) => [id, 'Platform access']
       )
     ),
     ...over,
@@ -60,15 +61,13 @@ const box = (m: Mounted, id: string) =>
   m.host.querySelector(`tr[data-source="${id}"] input[data-offered]`) as HTMLInputElement | null;
 
 describe('the search sources of an offer above a workspace (#1913)', () => {
-  it('writes an organization\'s offer, the platform\'s limit on it, or the default', async () => {
+  it('writes an organization\'s access, or the default', async () => {
     const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(BEFORE), { status: 200 }));
     const api = createOfferApi(fetcher);
     await api.saveSearchSources('org:acme', { chat: false });
-    await api.saveSearchSources('org-limit:acme', { chat: false });
     await api.saveSearchSources('new-organizations', { chat: true });
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       '/api/organizations/acme/offer/search-sources',
-      '/api/platform/organizations/acme/offer/search-sources',
       '/api/platform/default-organization/offer/search-sources',
     ]);
   });
@@ -81,13 +80,13 @@ describe('the search sources of an offer above a workspace (#1913)', () => {
     const wiki = rows.find((row) => row.id === 'web.wikipedia')!;
     expect(chat.offered && chat.editable && chat.closedBy === null).toBe(true);
     expect(wiki.offered || wiki.editable).toBe(false);
-    expect(sourceNote(wiki)).toBe('Not offered by Acme access: open it there first.');
+    expect(sourceNote(wiki)).toBe('Not offered by Platform access: open it there first.');
     // A batch never opens what is closed above.
     expect(sourceBulkChanges(rows, ['chat', 'web.wikipedia'], true)).toEqual({});
     expect(sourceBulkChanges(rows, ['chat', 'web.wikipedia'], false)).toEqual({ chat: false });
   });
 
-  it('saves a source taken back at once, and keeps closed what the platform closes', async () => {
+  it('saves a source taken back at once, and keeps closed what is closed above', async () => {
     const api = fakeApi(state(['files']));
     const m = await render(api);
     expect(m.host.textContent).toContain('the workspaces of this organization may offer');

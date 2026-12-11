@@ -81,7 +81,7 @@ def has_ontologies(document: Any) -> bool:
 
 def has_every_file(document: Any) -> bool:
     """Whether ``document`` allows every ontology file (``EVERY_FILE``): an organization's
-    offer, or the platform's limit on it, before it named some."""
+    access before it named some."""
     return any(s.get("sid") == EVERY_FILE_SID for s in _statements(document))
 
 

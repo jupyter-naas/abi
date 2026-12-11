@@ -57,8 +57,8 @@ export const orgSettingsNav: OrgSettingsNavItem[] = [
   { slug: 'features', label: 'Features', icon: SlidersHorizontal, adminOnly: true, group: 'Access' },
   { slug: 'core-services', label: 'Core Services', icon: ServerCog, adminOnly: true, group: 'Access' },
   { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
-  // "<O> offer"'s detail, as a workspace's Features group (#1912): read and edited by its owners
-  // and admins (the API also lets the platform's). A to Z, as a workspace's (#1913: Files,
+  // "<O> access"'s detail, as a workspace's Features group (#1912): read and edited by its owners
+  // and admins (and by the platform's, from Platform settings). A to Z, as a workspace's (#1913: Files,
   // Models, Ontologies, Search), with its icons. Folded under Access › Features in the column.
   { slug: 'datasets', label: 'Datasets', icon: Database, adminOnly: true, group: 'Features' },
   { slug: 'files', label: 'Files', icon: Files, adminOnly: true, group: 'Features' },

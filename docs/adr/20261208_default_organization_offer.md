@@ -3,9 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-08
 
-> Updated by `20261208_organization_offer_layer`: the copy made here is the organization's "<O> access",
-> the platform's layer. The organization's own layer, "<O> offer", is made under it from its Allows; with
-> `offer_from`, only the source's "<O> access" is copied.
+> Updated by `20261211_single_organization_access`: the copy made here is the organization's one policy,
+> "<O> access", owned by O, with no parent; with `offer_from`, the source's "<O> access" is copied whole.
 
 ## Context
 

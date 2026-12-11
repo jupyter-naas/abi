@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Organization › Access › Features: the workspace page's own component on "<O> offer" (`org:<id>`),
+ * Organization › Access › Features: the workspace page's own component on "<O> access" (`org:<id>`),
  * the ceiling of every workspace of the organization, or another policy it owns (`?policy=`). A
  * feature's row links to its page in the organization's Features group (Datasets, Vectors).
  */

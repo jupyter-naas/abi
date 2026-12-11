@@ -155,7 +155,8 @@ export function WorkspaceModules({
     void load();
   }, [load]);
 
-  // A workspace shows what its organization offers alone (#1690); an organization, every module.
+  // A workspace shows what its organization offers alone (#1690); an organization's admins, what
+  // its access allows; the platform admin, every module (the API's ceiling).
   const ceiling = useMemo(() => ceilingFor(offer, listsEveryItem(workspaceId)), [offer, workspaceId]);
   const rows = useMemo(() => (offer ? moduleGroups(publishers, offer.offered, ceiling) : []), [offer, publishers, ceiling]);
   const table = useSettingsTable({

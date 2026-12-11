@@ -21,18 +21,18 @@ def _policy(name: str, offer: Offer, *, every_file: bool = False) -> SimpleNames
 
 
 def test_the_nearest_policy_closing_an_item_names_it():
-    offer = _policy("Acme offer", Offer.of(search_sources=["chat"], models=["a"]))
+    offer = _policy("Alpha access", Offer.of(search_sources=["chat"], models=["a"]))
     limit = _policy(
         "Acme access",
         Offer.of(search_sources=["chat", "files"], models=["a", "b"], default_model="b"),
     )
     found = bounds.bounds_of([offer, limit])
-    assert bounds.source_closed_by(found, "files") == "Acme offer"
-    assert bounds.source_closed_by(found, "web.wikipedia") == "Acme offer"
+    assert bounds.source_closed_by(found, "files") == "Alpha access"
+    assert bounds.source_closed_by(found, "web.wikipedia") == "Alpha access"
     assert bounds.source_closed_by(found, "chat") is None
-    assert bounds.model_closed_by(found, "b") == "Acme offer"
+    assert bounds.model_closed_by(found, "b") == "Alpha access"
     assert bounds.models_ceiling(found) == ["a"]
-    assert bounds.every_model_closed_by(found) == "Acme offer"
+    assert bounds.every_model_closed_by(found) == "Alpha access"
 
 
 def test_every_model_and_every_file_bound_nothing():

@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * Organization › Features › Models: the chat models "<O> offer" lets every workspace of the
- * organization use, within what the platform lets it use ("<O> access", whose closures show closed
- * above). The workspace page's own part of the offer, on `org:<id>` (#1913).
+ * Organization › Features › Models: the chat models "<O> access" lets every workspace of the
+ * organization use; its owners and admins narrow it, the platform admin also widens it. The
+ * workspace page's own part of the offer, on `org:<id>` (#1913).
  */
 import { useParams } from 'next/navigation';
 import { orgTarget } from '@/lib/access-model/target';

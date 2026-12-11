@@ -51,9 +51,9 @@ function setup(after: OfferState = OFFER) {
   return { offerApi, api };
 }
 
-async function render(parts: ReturnType<typeof setup>) {
+async function render(parts: ReturnType<typeof setup>, workspaceId = 'ws-1') {
   mounted = await mount(WorkspaceModules, {
-    workspaceId: 'ws-1',
+    workspaceId,
     api: parts.api,
     offerApi: parts.offerApi as unknown as OfferApi,
   });
@@ -239,5 +239,24 @@ describe('Settings › Access › Modules', () => {
       'pol_grants',
     );
     expect(mounted.host.querySelector('[data-modules-notice]')?.textContent).toBe('acme.people added to Analysts grants.');
+  });
+
+  it("lists an organization's admins no module beyond its access, the platform admin every one", async () => {
+    const ORG = 'abi:nexus:organization/acme';
+    const orgOffer = { ...OFFER, workspace_id: ORG, scope: ORG, access_policy: { id: 'pol_o', name: 'Acme access', owner_scope: ORG } };
+    // Its owners and admins (they only narrow it): the API's ceiling is the policy itself.
+    const admins = setup();
+    admins.offerApi.read.mockResolvedValue({
+      ...orgOffer,
+      ceiling: { agents: [{ module: 'acme.people', name: '*' }], apps: [], workflows: [], pipelines: [], jobs: [] },
+    });
+    let m = await render(admins, 'org:acme');
+    expect(rowKeys(m)).toEqual(['acme.people']);
+    await mounted?.unmount();
+    // The platform admin (who widens it): no ceiling, every module of the platform.
+    const platform = setup();
+    platform.offerApi.read.mockResolvedValue({ ...orgOffer, ceiling: null });
+    m = await render(platform, 'org:acme');
+    expect(rowKeys(m)).toEqual(['acme.people', 'acme.sales']);
   });
 });

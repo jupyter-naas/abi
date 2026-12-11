@@ -246,7 +246,6 @@ class NexusIam:
         from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
             CONTAINER_DEFAULTS,
             make_workspace,
-            org_offer_id,
         )
         from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
             org_container,
@@ -257,7 +256,7 @@ class NexusIam:
             org_record = CONTAINER_DEFAULTS._known.get(org_container(org))
             if org_record is None:
                 org_record = self.grouped_org(org)
-            parent = org_offer_id(org_record)
+            parent = org_record.access_policy_id
         self.workspace(org, workspace)
         with as_service_account("api"):
             record = make_workspace(
@@ -438,9 +437,8 @@ def store_old_roles(iam: IAMService) -> None:
 
 def widen_above(iam: IAMService, policy_id: str, change: Any) -> None:
     """Rewrite each policy above ``policy_id`` (a workspace's access: its organization's
-    "<O> offer", then "<O> access") with ``change(document) -> document``, the farthest
-    first: what an organization offers its workspaces is within the platform's limit
-    (ADR ``20261208_organization_offer_layer``). As the caller."""
+    "<O> access") with ``change(document) -> document``, the farthest first. As the
+    caller."""
     chain = []
     parent = iam.get_policy(policy_id).parent_id
     while parent:
@@ -456,8 +454,7 @@ def widen_above(iam: IAMService, policy_id: str, change: Any) -> None:
 
 def widen_down_to(iam: IAMService, policy_id: str, offer: Any) -> None:
     """``widen_offer`` with ``offer`` each policy above ``policy_id``, the farthest first,
-    then ``policy_id`` itself: an organization's "<O> offer" is widened within "<O> access",
-    the platform's limit (ADR ``20261208_organization_offer_layer``). As the caller."""
+    then ``policy_id`` itself: a sub-policy is widened within its chain. As the caller."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import widen_offer
 
     chain = [policy_id]
@@ -470,9 +467,9 @@ def widen_down_to(iam: IAMService, policy_id: str, offer: Any) -> None:
 
 
 def widen_org(iam: IAMService, record: Any, offer: Any) -> None:
-    """What organization ``record`` may use ("<O> access") and offers its workspaces ("<O>
-    offer"): both widened with ``offer``. As the caller."""
-    widen_down_to(iam, record.offer_policy_id or record.access_policy_id, offer)
+    """What organization ``record`` and its workspaces may use ("<O> access"), widened
+    with ``offer``. As the caller."""
+    widen_down_to(iam, record.access_policy_id, offer)
 
 
 def features_document(features: Sequence[str]) -> PolicyDocument:

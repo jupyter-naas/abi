@@ -63,16 +63,15 @@ def _default() -> IamAdminService:
 
 
 async def _org_access_of(org_id: str) -> str | None:
-    """What the organization offers its workspaces, as ``container_defaults`` recorded it:
-    "<O> offer" ("<O> access" for one recorded before it), the parent of its policies."""
+    """ "<O> access", as ``container_defaults`` recorded it for the organization: the
+    parent of its policies."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
         CONTAINER_DEFAULTS,
-        org_offer_id,
     )
     from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
 
     record = await CONTAINER_DEFAULTS.record_of(org_container(org_id))
-    return org_offer_id(record)
+    return record.access_policy_id if record is not None else None
 
 
 _provider: Provider = _default

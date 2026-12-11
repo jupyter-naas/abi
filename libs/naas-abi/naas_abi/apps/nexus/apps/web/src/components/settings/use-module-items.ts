@@ -116,7 +116,8 @@ export function useModuleItems({
       try {
         const read = await offerApi.read(workspaceId, policyId);
         const publishers = await iamApi.publishers(read.scope).catch(() => null);
-        // A workspace lists what its organization offers alone (#1690); an organization, all.
+        // A workspace lists what its organization offers alone (#1690); an organization's
+        // admins, what its access allows; the platform admin, every module (the API's ceiling).
         const wanted = catalogModules(
           publishers,
           read.offered,

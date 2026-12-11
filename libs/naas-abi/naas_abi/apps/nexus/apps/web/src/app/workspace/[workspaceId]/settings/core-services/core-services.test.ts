@@ -141,4 +141,24 @@ describe('Settings › Access › Services', () => {
     expect(level(ro, 'secret', 'write')?.disabled).toBe(true);
     expect(ro.host.textContent).toContain('IAM does not let you change Alpha access.');
   });
+
+  it("offers an organization's admins no level above its access, the platform admin every level", async () => {
+    // Its owners and admins: the API caps each row at the policy's own level.
+    const capped = state({ workspace_id: 'abi:nexus:organization/acme', rows: [{ ...ROWS[0], level: 'read', ceiling: 'read' }] });
+    const api = { read: vi.fn().mockResolvedValue(capped), save: vi.fn() };
+    let m = (mounted = await mount(CoreServices, { workspaceId: 'org:acme', api: api as unknown as AccessLevelsApi }));
+    await m.flush();
+    expect(level(m, 'triple_store', 'read')).not.toBeNull();
+    expect(level(m, 'triple_store', 'write')).toBeNull();
+    expect(level(m, 'triple_store', 'admin')).toBeNull();
+    await mounted.unmount();
+    // The platform admin: no ceiling, every level.
+    const open = state({ workspace_id: 'abi:nexus:organization/acme', rows: [{ ...ROWS[0], level: 'read', ceiling: null }] });
+    m = mounted = await mount(CoreServices, {
+      workspaceId: 'org:acme',
+      api: { read: vi.fn().mockResolvedValue(open), save: vi.fn() } as unknown as AccessLevelsApi,
+    });
+    await m.flush();
+    expect(level(m, 'triple_store', 'admin')).not.toBeNull();
+  });
 });

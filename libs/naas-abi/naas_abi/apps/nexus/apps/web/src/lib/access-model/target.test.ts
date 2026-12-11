@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   NEW_ORGANIZATIONS_TARGET,
   PLATFORM_TARGET,
-  isOrgLimitTarget,
   isOrgOfferTarget,
   isOrgTarget,
   listsEveryItem,
   orgIdOf,
-  orgLimitTarget,
   orgTarget,
   targetApiPath,
 } from './target';
@@ -31,21 +29,18 @@ describe('the target of Access › Features, Services and Modules', () => {
     expect(isOrgTarget(NEW_ORGANIZATIONS_TARGET)).toBe(false);
   });
 
-  it("is an organization's own offer, or the platform's limit on it, each at its own API (#1912)", () => {
-    expect(orgLimitTarget('acme')).toBe('org-limit:acme');
-    expect(targetApiPath(orgLimitTarget('acme'))).toBe('/api/platform/organizations/acme');
+  it("is one organization's access, the same API for Organization and Platform settings", () => {
     expect(targetApiPath(orgTarget('a c'))).toBe('/api/organizations/a%20c');
-    expect(isOrgTarget(orgLimitTarget('acme')) && isOrgLimitTarget(orgLimitTarget('acme'))).toBe(true);
-    expect(isOrgLimitTarget(orgTarget('acme'))).toBe(false);
-    expect([orgIdOf(orgTarget('acme')), orgIdOf(orgLimitTarget('acme')), orgIdOf('ws-1')]).toEqual([
-      'acme',
+    expect([orgIdOf(orgTarget('acme')), orgIdOf('ws-1'), orgIdOf(PLATFORM_TARGET)]).toEqual([
       'acme',
       null,
+      null,
     ]);
-    // The platform's offers list every module; an organization's own shows the limit above it.
-    expect(listsEveryItem(orgLimitTarget('acme'))).toBe(true);
-    expect(listsEveryItem(NEW_ORGANIZATIONS_TARGET)).toBe(true);
+    // The platform's offers list every module; an organization's access, what the API's
+    // ceiling says (every one for the platform admin, the policy's own for its admins).
     expect(listsEveryItem(orgTarget('acme'))).toBe(false);
+    expect(listsEveryItem(NEW_ORGANIZATIONS_TARGET)).toBe(true);
+    expect(listsEveryItem(PLATFORM_TARGET)).toBe(true);
     expect(listsEveryItem('ws-1')).toBe(false);
   });
 });

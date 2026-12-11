@@ -46,7 +46,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, Authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     DefaultsRecord,
-    org_offer_id,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS, MEMBER, VIEWER, Levels
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
@@ -2231,7 +2230,7 @@ class Memberships:
         for _user, org_id, key in entries:
             if key == "workflow_runners" and org_id and org_id not in bounds:
                 record = await CONTAINER_DEFAULTS.record_of(org_container(org_id))
-                bounds[org_id] = org_offer_id(record)
+                bounds[org_id] = record.access_policy_id if record is not None else None
 
         def work(iam: Any) -> tuple[int, list[str]]:
             joined, skipped = 0, []

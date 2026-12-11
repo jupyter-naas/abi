@@ -2,8 +2,8 @@
 
 /**
  * Features › Models above a workspace (#1913): the chat models the workspaces of an organization
- * may use ("<O> offer", Organization settings), the platform's limit on it ("<O> access") or what a
- * new organization starts offering (Platform settings, picked atop). The workspace page's own part
+ * may use ("<O> access", Organization settings, and Platform settings with the organization picked
+ * atop) or what a new organization starts offering (Platform settings). The workspace page's own part
  * of the offer (`WorkspaceOfferPart`, models), on the target; what a policy above closes shows
  * closed.
  */
@@ -27,7 +27,7 @@ export function ModelsOffer({
   pickerPrefix,
   api = DEFAULT_API,
 }: {
-  /** `org:<id>`, `org-limit:<id>` or `new-organizations` (`lib/access-model/target`). */
+  /** `org:<id>` or `new-organizations` (`lib/access-model/target`). */
   target: string;
   /** Platform settings: the Organization picker (an organization, or New organizations). */
   pickerPrefix?: ReactNode;

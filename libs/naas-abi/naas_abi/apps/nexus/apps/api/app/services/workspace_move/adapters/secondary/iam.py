@@ -17,7 +17,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     ContainerDefaults,
-    org_offer_id,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import MEMBER
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS, Memberships
@@ -94,8 +93,8 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
         if known is None:
             return None
         record = await self.defaults.record_of(org_container(organization_id))
-        # What the organization offers its workspaces: a moved one goes under it.
-        return org_offer_id(record)
+        # "<O2> access": a moved workspace goes under it.
+        return getattr(record, "access_policy_id", None) or None
 
     async def access_change(
         self, container: str, from_organization: str | None, to_access: str | None

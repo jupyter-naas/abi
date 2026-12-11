@@ -1,5 +1,5 @@
 /**
- * Platform settings › Features: the detail of a feature in an organization's offer, as a
+ * Platform settings › Features: the detail of a feature in an organization's access, as a
  * workspace's Features group (#1911). Access › Features switches a feature; its page here says
  * which of its namespaces or collections an organization offers (or a new organization starts
  * with), the organization picked atop (`?org=`). No React here: the middleware reads it
@@ -30,7 +30,7 @@ export function isPlatformFeaturePath(pathname: string): boolean {
   );
 }
 
-/** The page a feature's row links to, for `target` (an organization, `org-limit:<id>`, or New
+/** The page a feature's row links to, for `target` (an organization, `org:<id>`, or New
  *  organizations), picked there too; null for a feature with no page, or for the platform's own
  *  offer ("Platform access" names no namespace or collection). */
 export function platformFeaturePage(key: string, target: string): string | null {

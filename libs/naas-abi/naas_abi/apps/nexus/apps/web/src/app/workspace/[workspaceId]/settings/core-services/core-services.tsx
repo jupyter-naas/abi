@@ -89,8 +89,8 @@ export function CoreServices({
     void load();
   }, [load]);
 
-  // A workspace offers no level above its organization's cap (#1690), nor an organization's own
-  // offer above the platform's limit; the limit, every level (it is where the cap is set).
+  // A workspace offers no level above its organization's cap (#1690); an organization's admins
+  // none above what "<O> access" caps (the API's ceiling; none for the platform admin).
   const rows = useMemo(
     () => (listsEveryItem(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
     [state, workspaceId],

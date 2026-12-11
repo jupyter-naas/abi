@@ -59,7 +59,7 @@ export type OfferState = {
   maps?: MapsSummary;
   /** The ontology files it offers; null where the deployment has no ontology. */
   ontologies?: OfferOntologies | null;
-  /** What the policies above allow of the modules (the organization's offer for "<W> access"):
+  /** What the policies above allow of the modules ("<O> access" for "<W> access"):
    *  a workspace's settings show and offer that alone. Null (or absent): nothing bounds it. */
   ceiling?: Record<OfferKind, OfferItem[]> | null;
   /** Each search source a policy above closes, by the nearest closing it (#1913). */
@@ -78,8 +78,8 @@ export type ModelsPart = {
   every: boolean;
   /** The chat models the caller may list. */
   available: string[];
-  /** The models the policies above let be named (an organization's offer, the platform's limit
-   *  on it); null (or absent) when none names some only (#1913). */
+  /** The models the policies above let be named (a workspace's organization's access); null (or
+   *  absent) when none names some only (#1913). */
   ceiling?: string[] | null;
   /** The nearest policy above naming some models only: every model (`*`) is closed here. */
   every_closed_by?: string | null;
@@ -115,15 +115,15 @@ export type OntologyRow = {
   available: boolean;
   /** The caller may assign it here (`nexus:AssignOntology` in the workspace's organization). */
   assignable: boolean;
-  /** A policy above (an organization's offer, the platform's limit on it) does not offer it
-   *  (#1913): never given here, still taken back. */
+  /** A policy above (a workspace's organization's access) does not offer it (#1913): never given
+   *  here, still taken back. */
   closed_above?: boolean;
   editable: boolean;
   reason: string | null;
 };
 
 /** The Ontologies part: the offer's refs as written, a row per file, or why they are not listed;
- *  `every`: an organization's offer (or the platform's) allowing every file, the later ones too. */
+ *  `every`: an organization's access (or the platform's) allowing every file, the later ones too. */
 export type OfferOntologies = { offered: string[]; every?: boolean; rows: OntologyRow[]; error: string | null };
 
 /** What the offer gives of the graphs outside the workspace, and closes of its own. */
@@ -241,7 +241,7 @@ async function failure(response: Response, fallback: string): Promise<OfferError
 }
 
 export function createOfferApi(fetcher: Fetcher = authFetch) {
-  // A workspace's id, or `org:<id>` for an organization's offer (Organization › Access).
+  // A workspace's id, or `org:<id>` for an organization's access (Organization › Access).
   const path = (workspaceId: string) => `${targetApiPath(workspaceId)}/offer`;
   // `?policy=<id>`: another policy of the workspace, edited as its offer is (Access › Modules).
   const of = (policyId?: string | null) => (policyId ? `?policy=${encodeURIComponent(policyId)}` : '');
@@ -306,7 +306,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
       return (await response.json()) as OfferState;
     },
     /** Offer or stop offering ontology files (`{row id: offered}`), in one write of "<W> access"
-     *  (an organization's offer: every file, or those named). */
+     *  (an organization's access: every file, or those named). */
     saveOntologies: async (workspaceId: string, changes: Record<string, boolean>): Promise<OfferState> => {
       const response = await fetcher(`${path(workspaceId)}/ontologies`, {
         method: 'PUT',

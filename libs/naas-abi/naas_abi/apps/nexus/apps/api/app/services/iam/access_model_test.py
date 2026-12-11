@@ -805,7 +805,6 @@ async def _before_1585(nexus, nexus_db) -> None:
                     record.access_policy_id,
                     str(members.id),
                     record.admins_group_id,
-                    record.offer_policy_id,
                 )
             )
     async with nexus_db() as db:

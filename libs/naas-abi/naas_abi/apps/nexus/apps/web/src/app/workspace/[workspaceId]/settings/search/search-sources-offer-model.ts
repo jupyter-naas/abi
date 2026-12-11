@@ -1,7 +1,7 @@
 /**
  * Features › Search above a workspace (#1913), laid out as Settings › Users: one row per search
- * source (a Nexus feature, then a web engine) and whether the offer edited ("<O> offer", the
- * platform's limit on it, or what a new organization starts with) lets its workspaces offer it.
+ * source (a Nexus feature, then a web engine) and whether the offer edited ("<O> access", or what
+ * a new organization starts with) lets its workspaces offer it.
  * A source a policy above closes stays closed: never offered here, still taken back. A workspace's
  * own Search page adds its topics. Pure: the view is `search-sources-offer.tsx`.
  */
