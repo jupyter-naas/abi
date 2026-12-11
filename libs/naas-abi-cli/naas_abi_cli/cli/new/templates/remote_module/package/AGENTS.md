@@ -111,7 +111,10 @@ It is up when it logs `READY`. `ABI_HEALTH_PORT=8080` opens `/health` and
   with relative URLs (`fetch("api/...")`), and
   `request.scope["abi"]["user_id"]` is the signed-in user,
   `request.scope["abi"]["workspace_id"]` the workspace they opened the app
-  from (enable it on that workspace's Apps page). The page runs
+  from (enable it on that workspace's Apps page), and
+  `naas_abi_sdk.drives.may_use_platform_files(request)` whether they may
+  use Platform Files there (Nexus's decision: never ask IAM for the user
+  alone). The page runs
   sandboxed: no `localStorage` or `document.cookie`, and absolute URLs start
   with `root_path`. Bodies stream: read
   an upload with `request.stream()` (pass it to
