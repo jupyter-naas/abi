@@ -6,6 +6,7 @@ import {
   OFFER_KINDS,
   WHOLE_MODULE,
   type OfferChange,
+  type OfferItem,
   type OfferKind,
   type OfferState,
 } from '@/lib/access-model/workspace-offer';
@@ -120,6 +121,16 @@ export function modulesOf(
   return [...found.values()]
     .map((m) => ({ ...m, kinds: KIND_ORDER.filter((k) => m.kinds.includes(k)) }))
     .sort((a, b) => a.module.localeCompare(b.module));
+}
+
+/** What an access policy that narrows nothing (`allow_list` false: an older form) offers, as the
+ *  pages show it: each of `modules`, every kind of it, whole. */
+export function offeredWhole(modules: readonly Pick<OfferModule, 'module' | 'kinds'>[]): OfferState['offered'] {
+  const offered = Object.fromEntries(OFFER_KINDS.map(({ kind }) => [kind, [] as OfferItem[]])) as Record<OfferKind, OfferItem[]>;
+  for (const { module, kinds } of modules) {
+    for (const kind of kinds) offered[kind].push({ module, name: WHOLE_MODULE });
+  }
+  return offered;
 }
 
 /** A feature row as General answers it: offered to the workspace (Everyone) or not. */

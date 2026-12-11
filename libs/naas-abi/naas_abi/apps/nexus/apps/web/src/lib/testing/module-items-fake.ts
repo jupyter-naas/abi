@@ -15,6 +15,10 @@ export type FakeCatalog = {
   /** Each module's items by type (`agent`, `app`, `workflow`, `pipeline`). */
   modules?: Record<string, Partial<Record<string, { name: string; label?: string }[]>>>;
   editable?: boolean;
+  /** The API's `allow_list`: false for an access policy in an older form (#1910). */
+  allowList?: boolean;
+  /** The access policy read; null for a level that has none yet. */
+  accessPolicy?: OfferState['access_policy'];
   /** The API's ceiling (`OfferState.ceiling`): what an organization's admins may list (#1982). */
   ceiling?: Partial<Record<OfferKind, OfferItem[]>> | null;
 };
@@ -31,8 +35,10 @@ export function createModuleItemsFake() {
   const state = (): OfferState => ({
     workspace_id: 'ws-1',
     scope: SCOPE,
-    access_policy: { id: 'pol_access', name: 'Alpha access', owner_scope: SCOPE },
+    access_policy:
+      catalog.accessPolicy !== undefined ? catalog.accessPolicy : { id: 'pol_access', name: 'Alpha access', owner_scope: SCOPE },
     editable: catalog.editable ?? true,
+    ...(catalog.allowList !== undefined ? { allow_list: catalog.allowList } : {}),
     whole_module: '*',
     offered: { ...offered },
     ...(catalog.ceiling !== undefined ? { ceiling: catalog.ceiling as OfferState['ceiling'] } : {}),

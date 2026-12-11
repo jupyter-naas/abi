@@ -48,6 +48,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engi
     EngineIamGateway,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
+from naas_abi_core.services.iam.policy import POLICY_VERSION
 
 OLIVIA, ROOT, BOB = {"x-user": "olivia"}, {"x-user": "root"}, {"x-user": "bob"}
 ORG = "/api/organizations/acme"
@@ -304,3 +305,107 @@ def test_an_organizations_admins_offer_no_level_above_its_access_the_platform_ad
     assert rows[key]["ceiling"] == "read"
     assert all(r["ceiling"] is not None for r in rows.values())
     assert all(r["ceiling"] is None for r in _ok(api.get(path, headers=ROOT))["rows"])
+
+
+# -- an access policy in an older form (no allow-list yet) -----------------------------
+
+# A ceiling of an older version: a wildcard and its Denies, which the access migration
+# converts. It narrows nothing: everything it does not deny is allowed.
+OLDER = {
+    "version": POLICY_VERSION,
+    "statements": [
+        {
+            "sid": "Older",
+            "effect": "Allow",
+            "actions": ["module:*", "nexus:*"],
+            "resources": ["${scope}/*"],
+        },
+        {
+            "sid": "TurnedOff",
+            "effect": "Deny",
+            "actions": ["module:UseAgent"],
+            "resources": ["${scope}/module:agent/other/X"],
+        },
+    ],
+}
+AGENT = {"kind": "agents", "module": "acme.sales", "name": "Helper", "offered": False}
+
+
+@pytest.fixture
+def older(nexus, acme_org):
+    """ "Acme access" put back in an older form: its document as it is now."""
+    with use_call_context(NexusIam.context("root")):
+        policy = nexus.iam.get_policy(acme_org.access_policy_id)
+        nexus.iam.update_policy(policy.id, expected_revision=policy.revision, document=OLDER)
+    AUTHZ.forget_offers()
+    return _access_document(nexus, acme_org)
+
+
+def test_an_allow_list_reads_so_its_levels_and_every_file_statement_aside():
+    from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import is_allow_list
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import offer_document
+
+    document = offer_document(Offer.of(agents=[("acme.sales", "Helper")]))
+    assert is_allow_list(document)
+    key = access_levels.groups("service")[0].key
+    capped = access_levels.with_levels(document, "cap", {key: "none"})
+    assert is_allow_list(capped)
+    assert is_allow_list(ontologies_offer.with_every_file(capped, True))
+    # Nothing but a cap allows nothing: an allow-list too.
+    assert is_allow_list(access_levels.with_levels({"statements": []}, "cap", {key: "none"}))
+    assert not is_allow_list(OLDER)
+    assert not is_allow_list(access_levels.with_levels(OLDER, "cap", {key: "none"}))
+
+
+@pytest.mark.parametrize("headers", [OLIVIA, ROOT])
+def test_an_allow_list_access_says_so(api, headers):
+    """Acme's access names its sections (with an every-file statement): an allow-list."""
+    assert _ok(api.get(f"{ORG}/offer", headers=headers))["allow_list"] is True
+    levels = _ok(api.get(f"{ORG}/access-levels?kind=service", headers=headers))
+    assert levels["allow_list"] is True
+    assert _ok(api.get(f"{ORG}/feature-access", headers=headers))["allow_list"] is True
+
+
+@pytest.mark.parametrize("headers", [OLIVIA, ROOT])
+def test_an_access_in_an_older_form_reads_as_no_allow_list(api, older, headers):
+    state = _ok(api.get(f"{ORG}/offer", headers=headers))
+    assert state["allow_list"] is False
+    assert state["policy"]["name"] == "Acme access"
+    # It bounds nothing: no ceiling, its owners and admins included.
+    assert state["ceiling"] is None
+    levels = _ok(api.get(f"{ORG}/access-levels?kind=service", headers=headers))
+    assert levels["allow_list"] is False and levels["editable"] is False
+    assert "does not narrow anything yet" in levels["reason"]
+    assert _ok(api.get(f"{ORG}/feature-access", headers=headers))["allow_list"] is False
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("offer", {"changes": [AGENT]}),
+        ("offer", {"changes": [{**AGENT, "offered": True}]}),
+        ("offer/search-sources", {"changes": {"chat": False}}),
+        ("offer/models", {"models": ["model-a"], "default": "model-a"}),
+        ("offer/vectors", {"changes": {"acme_docs": False}}),
+        ("access-levels?kind=service", None),
+    ],
+)
+def test_a_write_to_an_access_in_an_older_form_is_refused_and_changes_nothing(
+    api, nexus, acme_org, older, path, body
+):
+    if body is None:
+        key = _ok(api.get(f"{ORG}/{path}", headers=ROOT))["rows"][0]["key"]
+        body = {"changes": {key: "read"}}
+    refused = api.put(f"{ORG}/{path}", json=body, headers=ROOT)
+    assert refused.status_code == 409, refused.text
+    assert "older form" in refused.json()["detail"]
+    assert _access_document(nexus, acme_org) == older
+
+
+def test_an_item_write_to_an_allow_list_access_still_applies(api, nexus, acme_org):
+    state = _ok(
+        api.put(f"{ORG}/offer", json={"changes": [{**AGENT, "offered": True}]}, headers=ROOT)
+    )
+    assert state["allow_list"] is True
+    assert offer_of(_access_document(nexus, acme_org)).offers("agents", "acme.sales", "Helper")
