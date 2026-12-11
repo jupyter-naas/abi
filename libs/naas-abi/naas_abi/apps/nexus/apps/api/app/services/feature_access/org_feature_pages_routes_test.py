@@ -275,3 +275,32 @@ def test_the_default_offer_is_set_by_the_platform_admin(api):
         )
     )
     assert [r["id"] for r in state["ontologies"]["rows"] if r["offered"]] == ["core:bfo.ttl"]
+
+
+def test_an_organizations_admins_see_no_module_beyond_its_access_the_platform_admin_every_one(
+    api, nexus, acme_org
+):
+    """Module names may be the deployment's own: an organization's owners and admins, who
+    only narrow "<O> access", get it as their ceiling (as a workspace's admins get their
+    organization's); the platform admin, who widens it, gets none (every module listed)."""
+    olivia = _ok(api.get(f"{ORG}/offer", headers=OLIVIA))
+    assert olivia["editable"] is True  # she narrows it
+    allowed = offer_of(_access_document(nexus, acme_org))
+    for kind in ("agents", "apps", "workflows"):
+        assert {(i["module"], i["name"]) for i in olivia["ceiling"][kind]} == set(
+            allowed.items(kind)
+        )
+    # Acme allows its module acme.sales whole: that alone, no other module of the platform.
+    assert olivia["ceiling"]["agents"] == [{"module": "acme.sales", "name": "*"}]
+    root = _ok(api.get(f"{ORG}/offer", headers=ROOT))
+    assert root["ceiling"] is None and root["offered"] == olivia["offered"]
+
+
+def test_an_organizations_admins_offer_no_level_above_its_access_the_platform_admin_any(api):
+    path = f"{ORG}/access-levels?kind=service"
+    key = _ok(api.get(path, headers=ROOT))["rows"][0]["key"]
+    _ok(api.put(path, json={"changes": {key: "read"}}, headers=ROOT))
+    rows = {r["key"]: r for r in _ok(api.get(path, headers=OLIVIA))["rows"]}
+    assert rows[key]["ceiling"] == "read"
+    assert all(r["ceiling"] is not None for r in rows.values())
+    assert all(r["ceiling"] is None for r in _ok(api.get(path, headers=ROOT))["rows"])

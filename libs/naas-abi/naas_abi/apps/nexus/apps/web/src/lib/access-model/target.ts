@@ -34,11 +34,13 @@ export const isNewOrganizationsTarget = (target: string) => target === NEW_ORGAN
 /** An organization's access, or the one new organizations copy: what workspaces may offer. */
 export const isOrgOfferTarget = (target: string) => isOrgTarget(target) || isNewOrganizationsTarget(target);
 
-/** Where a page has no ceiling above it and lists every module and feature: Platform access, an
- *  organization's access (no policy above it), the one new organizations copy. A workspace's
- *  pages show what its organization's access allows. */
-export const listsEveryItem = (target: string) =>
-  isPlatformTarget(target) || isOrgTarget(target) || isNewOrganizationsTarget(target);
+/** Where a page has no ceiling and lists every module and feature: the platform's own offers
+ *  (Platform access, the one new organizations copy). Everywhere else the API's `ceiling` says
+ *  what is listed: for a workspace, what its organization's access allows; for an
+ *  organization's access, nothing for the platform admin (who widens it: every item listed), the
+ *  policy itself for its owners and admins (who only narrow it: no module of the platform beyond
+ *  it shows, its names may be the deployment's own). */
+export const listsEveryItem = (target: string) => isPlatformTarget(target) || isNewOrganizationsTarget(target);
 
 export function targetApiPath(target: string): string {
   if (isPlatformTarget(target)) return '/api/platform';

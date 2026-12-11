@@ -36,9 +36,9 @@ describe('the target of Access › Features, Services and Modules', () => {
       null,
       null,
     ]);
-    // Nothing above an organization's access: it lists every module, as the platform's offers
-    // do; a workspace shows what its organization's access allows.
-    expect(listsEveryItem(orgTarget('acme'))).toBe(true);
+    // The platform's offers list every module; an organization's access, what the API's
+    // ceiling says (every one for the platform admin, the policy's own for its admins).
+    expect(listsEveryItem(orgTarget('acme'))).toBe(false);
     expect(listsEveryItem(NEW_ORGANIZATIONS_TARGET)).toBe(true);
     expect(listsEveryItem(PLATFORM_TARGET)).toBe(true);
     expect(listsEveryItem('ws-1')).toBe(false);

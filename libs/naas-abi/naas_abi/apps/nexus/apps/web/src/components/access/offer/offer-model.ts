@@ -63,9 +63,10 @@ export type OfferModule = {
   grantable: boolean;
 };
 
-/** The ceiling a page applies: the level above's ("<O> access" for a workspace); none where
- *  nothing is above (`listsEveryItem`: an organization's access, the platform's offers; every
- *  module shows there, as every feature does). */
+/** The ceiling a page applies, as the API reads it: the level above's ("<O> access" for a
+ *  workspace); for an organization's access, the policy itself to its owners and admins, none to
+ *  the platform admin; none on the platform's offers (`listsEveryItem`: every module shows
+ *  there, as every feature does). */
 export function ceilingFor(offer: Pick<OfferState, 'ceiling'> | null | undefined, listsEvery: boolean): OfferCeiling {
   return listsEvery ? null : (offer?.ceiling ?? null);
 }

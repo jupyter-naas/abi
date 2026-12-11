@@ -859,6 +859,31 @@ class FeatureAccessService:
         on_offer = target is None or not chain or target.id == chain[0].id
         return chain[1:] if on_offer else chain
 
+    @staticmethod
+    def _bounding(
+        session: IIAMService,
+        workspace_id: str,
+        access_id: str | None,
+        target: Policy | None,
+        above: list[Policy],
+    ) -> list[Policy]:
+        """The policies whose allow-list a page shows as its ceiling: those above the
+        policy edited (``above``); on an organization's "<O> access", which has none, the
+        policy itself for a caller who may not widen it (its owners and admins hold it, so
+        they only narrow, and see no module or level beyond it, as a workspace's admins see
+        what their organization allows). Whoever may change the platform's policies (the
+        platform admin) widens it: nothing bounds their page."""
+        if (
+            above
+            or target is None
+            or target.id != access_id
+            or workspace_id in (PLATFORM, DEFAULT_ORGANIZATION)
+            or not is_container(workspace_id)
+        ):
+            return above
+        widens = session.authorize("iam:UpdatePolicy", policy_resource("*", PLATFORM)).allowed
+        return [] if widens else [target]
+
     def _chain(self, policy_id: str | None) -> list[Policy]:
         """The access policy and the policies above it, read as Nexus (the ceiling is
         shown to whoever may see the workspace's configuration)."""
@@ -1221,6 +1246,7 @@ class FeatureAccessService:
                 ).allowed
             )
             above = self._above(access_id, target)
+            bounding = self._bounding(session, workspace_id, access_id, target, above)
             # What the policies above leave open of the models, sources and ontology files
             # (#1913): what they close shows closed, by the nearest that closes it.
             bounds = above_bounds.bounds_of(above)
@@ -1241,8 +1267,14 @@ class FeatureAccessService:
                 "whole_module": WHOLE_MODULE,
                 "offered": _offer_json(offer),
                 # What the policies above allow of the modules (None: nothing bounds it):
-                # a workspace's settings show and offer that alone (issue #1690).
-                "ceiling": _ceiling_json(ceiling_of([p.document for p in above])),
+                # a workspace's settings show and offer that alone (issue #1690); an
+                # organization's owners and admins, what "<O> access" allows (``_bounding``).
+                "ceiling": _ceiling_json(
+                    # Its own allow-list as written (caps and every-file statements aside).
+                    offer
+                    if bounding and bounding[0] is target
+                    else ceiling_of([p.document for p in bounding])
+                ),
                 # Each search source the policies above close, by the nearest closing it.
                 "search_sources_closed": sources_closed(bounds),
                 "files": file_rows(
@@ -2056,7 +2088,14 @@ class FeatureAccessService:
                 "rows": _with_ceilings(
                     access_levels.rows(document, mode, kind, keys),
                     access_levels.ceiling_levels(
-                        p.document for p in self._above(access_id, target)
+                        p.document
+                        for p in self._bounding(
+                            session,
+                            workspace_id,
+                            access_id,
+                            target,
+                            self._above(access_id, target),
+                        )
                     ),
                 ),
             }
