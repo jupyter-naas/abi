@@ -213,7 +213,7 @@ REASONS: dict[str, tuple[str, bool]] = {
     "level_global": ("A level is one choice: the highest held anywhere applies everywhere", False),
     "level_features": ("The level's features, within what the workspace offers", True),
     "viewer_features": (
-        "Viewers use the Viewer level's features (apps, datasets): a feature their role's "
+        "Viewers use the Viewer level's features (apps): a feature their role's "
         "features gave beyond those goes",
         False,
     ),

@@ -582,9 +582,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--data-path", default=None, help="Warehouse path for --catalog"
     )
+    parser.add_argument(
+        "--namespace",
+        default=None,
+        help="Dataset namespace to write (default: the config's data.namespace)",
+    )
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
+    # Imported here: graph_datasets imports this module.
+    from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
+        graph_datasets,
+    )
+
+    chosen = args.namespace and args.namespace != config["data"]["namespace"]
+    if chosen:
+        # The guard a graph's chosen name goes through: never the registry,
+        # nor the rule's space, where unregistered graphs keep their datasets.
+        try:
+            graph_datasets.check_chosen_name(config, args.namespace)
+        except ValueError as error:
+            parser.error(f"--namespace: {error}")
     print(f"Reading {args.graph}", flush=True)
     graph = load_graph(args.graph)
 
@@ -599,6 +617,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         service = default_dataset_service()
+
+    if chosen:
+        holder = graph_datasets.namespace_claimant(service, config, args.namespace)
+        if holder is not None:
+            parser.error(f"--namespace: {args.namespace} is the dataset of {holder}")
+        config = {**config, "data": {**config["data"], "namespace": args.namespace}}
 
     print("Writing datasets…", flush=True)
     publish(service, config, tables)

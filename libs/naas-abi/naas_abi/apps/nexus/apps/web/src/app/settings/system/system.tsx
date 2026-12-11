@@ -26,17 +26,26 @@ const POLL_MS = 10_000;
 // route thousands of modules, slow to compile in dev and to load and leave.
 const JobsTab = dynamic(() => import('./orchestrations/jobs').then((m) => m.JobsTab), { ssr: false, loading: () => <Loading /> });
 const AgentsTab = dynamic(() => import('./agents/agents').then((m) => m.AgentsTab), { ssr: false, loading: () => <Loading /> });
-const TracesTab = dynamic(() => import('./traces/traces').then((m) => m.TracesTab), { ssr: false, loading: () => <Loading /> });
+const TracesPage = dynamic(() => import('./traces/traces-page').then((m) => m.TracesPage), { ssr: false, loading: () => <Loading /> });
 const SystemModules = dynamic(() => import('./system-modules').then((m) => m.SystemModules), { ssr: false, loading: () => <Loading /> });
 const SystemNats = dynamic(() => import('./system-nats').then((m) => m.SystemNats), { ssr: false, loading: () => <Loading /> });
-const SystemTraffic = dynamic(() => import('./system-traffic').then((m) => m.SystemTraffic), { ssr: false, loading: () => <Loading /> });
-const EventsView = dynamic(() => import('./events/events-view').then((m) => m.EventsView), { ssr: false, loading: () => <Loading /> });
+const ActivityDashboard = dynamic(() => import('@/components/activity/activity-dashboard').then((m) => m.ActivityDashboard), {
+  ssr: false,
+  loading: () => <Loading />,
+});
+const RequestsDashboard = dynamic(() => import('@/components/requests/requests-dashboard').then((m) => m.RequestsDashboard), {
+  ssr: false,
+  loading: () => <Loading />,
+});
 
 // Views that lay out their own panes edge to edge (no padding, no page scroll).
-const OWN_REFRESH: SystemView[] = ['events', 'traffic', 'orchestrations', 'agents', 'traces'];
-const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events'];
-// Views that draw their own title: Orchestrations names the open job there, with a way back.
-const OWN_HEADER: readonly SystemView[] = ['orchestrations'];
+const OWN_REFRESH: SystemView[] = ['events', 'requests', 'orchestrations', 'agents', 'traces'];
+const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events', 'requests'];
+// Views that draw their own title: Orchestrations names the open job there, with a way back;
+// Traces puts its Search · Live tabs under its header; Activity its Overview · Events · Graph · Types
+// tabs above it, and the number of event types beside its title; Requests (#1873) its Overview ·
+// Requests · Actors tabs, and the number of requests of its frame.
+const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events', 'requests'];
 
 function Failed({ state }: { state: Extract<Loaded<unknown>, { ok: false }> }) {
   return <SourceNote label={state.status === 403 ? 'Access' : 'This view'} reason={state.reason} />;
@@ -66,7 +75,7 @@ function SystemViewBody({ view }: { view: SystemView }) {
       title={meta.label}
       subtitle={meta.description}
       actions={
-        // Events and Live traffic stream; Jobs, Agents and Traces have their own refresh.
+        // Events streams; Jobs, Agents and Traces (whose Live mode streams) have their own refresh.
         OWN_REFRESH.includes(view) ? undefined : <SystemRefresh onClick={refresh} />
       }
       flush={FLUSH.includes(view)}
@@ -84,13 +93,13 @@ function SystemViewBody({ view }: { view: SystemView }) {
         />
       )}
       {view === 'agents' && <AgentsTab nonce={nonce} />}
-      {view === 'traces' && <TracesTab nonce={nonce} />}
+      {view === 'traces' && <TracesPage nonce={nonce} />}
       {view === 'modules' && (
         <View state={modules} render={(data) => <SystemModules view={data} onChanged={refresh} />} />
       )}
       {view === 'nats' && <SystemNats server={server} connections={connections} jetstream={jetstream} />}
-      {view === 'traffic' && <SystemTraffic />}
-      {view === 'events' && <EventsView />}
+      {view === 'events' && <ActivityDashboard scope="platform" nonce={nonce} />}
+      {view === 'requests' && <RequestsDashboard scope="platform" nonce={nonce} />}
     </SystemFrame>
   );
 }

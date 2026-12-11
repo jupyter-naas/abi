@@ -63,7 +63,6 @@ const SERVICE_DESCRIPTIONS: Record<string, string> = {
   discovery: 'Modules found on the network, and their endpoints',
   bus: 'Messages between the engine’s services',
   event: 'The events the platform stores',
-  activity_log: 'Who did what, call by call',
   model_registry: 'Model providers and the models they serve',
   secret: 'The secrets modules use',
   email: 'The email service and what it sent',
