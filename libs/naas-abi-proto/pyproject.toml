@@ -39,7 +39,7 @@ build_command = """
 """
 
 [tool.semantic_release.commit_parser_options]
-path_filters = ["."]
+path_filters = [".", "!uv.lock", "!../../uv.lock"]
 
 [tool.semantic_release.branches.main]
 match = "main"
