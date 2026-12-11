@@ -15,6 +15,12 @@ export type FakeCatalog = {
   /** Each module's items by type (`agent`, `app`, `workflow`, `pipeline`). */
   modules?: Record<string, Partial<Record<string, { name: string; label?: string }[]>>>;
   editable?: boolean;
+  /** The API's `allow_list`: false for an access policy in an older form (#1910). */
+  allowList?: boolean;
+  /** The access policy read; null for a level that has none yet. */
+  accessPolicy?: OfferState['access_policy'];
+  /** The API's ceiling (`OfferState.ceiling`): what an organization's admins may list (#1982). */
+  ceiling?: Partial<Record<OfferKind, OfferItem[]>> | null;
 };
 
 export function createModuleItemsFake() {
@@ -22,23 +28,31 @@ export function createModuleItemsFake() {
   let offered: Record<OfferKind, OfferItem[]> = { agents: [], apps: [], workflows: [], pipelines: [], jobs: [] };
   const saves: { changes: OfferChange[]; policyId: string | null }[] = [];
   const reads: (string | null)[] = [];
+  /** The target of each read and save (a workspace, `org:<id>`, `new-organizations`). */
+  const readTargets: string[] = [];
+  const saveTargets: string[] = [];
 
   const state = (): OfferState => ({
     workspace_id: 'ws-1',
     scope: SCOPE,
-    access_policy: { id: 'pol_access', name: 'Alpha access', owner_scope: SCOPE },
+    access_policy:
+      catalog.accessPolicy !== undefined ? catalog.accessPolicy : { id: 'pol_access', name: 'Alpha access', owner_scope: SCOPE },
     editable: catalog.editable ?? true,
+    ...(catalog.allowList !== undefined ? { allow_list: catalog.allowList } : {}),
     whole_module: '*',
     offered: { ...offered },
+    ...(catalog.ceiling !== undefined ? { ceiling: catalog.ceiling as OfferState['ceiling'] } : {}),
   });
 
   const offer = {
-    read: async (_workspaceId: string, policyId?: string | null) => {
+    read: async (workspaceId: string, policyId?: string | null) => {
       reads.push(policyId ?? null);
+      readTargets.push(workspaceId);
       return state();
     },
-    save: async (_workspaceId: string, changes: OfferChange[], policyId?: string | null) => {
+    save: async (workspaceId: string, changes: OfferChange[], policyId?: string | null) => {
       saves.push({ changes, policyId: policyId ?? null });
+      saveTargets.push(workspaceId);
       for (const change of changes) {
         const kept = offered[change.kind].filter((i) => !(i.module === change.module && i.name === change.name));
         offered = { ...offered, [change.kind]: change.offered ? [...kept, { module: change.module, name: change.name }] : kept };
@@ -76,11 +90,15 @@ export function createModuleItemsFake() {
     iam,
     saves,
     reads,
+    readTargets,
+    saveTargets,
     set(next: FakeCatalog) {
       catalog = next;
       offered = { agents: [], apps: [], workflows: [], pipelines: [], jobs: [], ...next.offered } as Record<OfferKind, OfferItem[]>;
       saves.length = 0;
       reads.length = 0;
+      readTargets.length = 0;
+      saveTargets.length = 0;
     },
   };
 }

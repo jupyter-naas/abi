@@ -23,12 +23,14 @@ const AGENTS = vi.hoisted(() =>
 
 // The URL's search: no policy picked ("<W> access") unless a test sets `?policy=`.
 const URL_SEARCH = vi.hoisted(() => ({ current: '' }));
+// Where the router was told to go.
+const PUSHED = vi.hoisted(() => [] as string[]);
 
 vi.mock('next/navigation', () => ({
   // `usePolicyHref` and the Enabled column read the policy picked from the URL.
   useSearchParams: () => new URLSearchParams(URL_SEARCH.current),
   useParams: () => ({ workspaceId: 'ws-1' }),
-  useRouter: () => ({ push: () => undefined }),
+  useRouter: () => ({ push: (to: string) => PUSHED.push(to) }),
   usePathname: () => '/workspace/ws-1/settings/agents',
 }));
 vi.mock('@/stores/integrations', () => ({ useIntegrationsStore: () => ({ providers: [] }) }));
@@ -64,10 +66,12 @@ vi.mock('@/hooks/use-workspace-resources', async (importOriginal) => ({
 import AgentsPage from './page';
 import { pickColumnFilter as filterColumn } from '@/lib/testing/column-filter';
 import { moduleItemsFake } from '@/lib/testing/module-items-fake';
+import { usePolicyViewStore } from '@/components/settings/settings-policy-picker';
 
 let mounted: Mounted | null = null;
 beforeEach(() => {
   URL_SEARCH.current = '';
+  PUSHED.length = 0;
   // acme.people brings Coach (agent-01), offered by name.
   moduleItemsFake.set({
     modules: { 'acme.people': { agent: [{ name: 'Coach' }] } },
@@ -77,6 +81,7 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  usePolicyViewStore.setState({ views: {} });
 });
 
 const enabledBox = (m: Mounted, key: string) =>
@@ -121,6 +126,36 @@ describe('Workspace settings › Agents', () => {
     expect(shown()).toBe('Rows 1–20 of 45');
     // 45 agents drawn several times over: more than the default 5 s while the whole suite runs.
   }, 15_000);
+
+  it('has the Policy picker atop, "<W> access" first and picked; another policy opens the page on it', async () => {
+    const scope = 'abi:nexus:organization/acme/nexus:workspace/ws-1';
+    const access = { id: 'pol_access', name: 'Alpha access', owner_scope: scope };
+    const grants = { id: 'pol_g', name: 'Analysts grants', owner_scope: scope };
+    usePolicyViewStore.setState({
+      views: {
+        'ws-1|': {
+          status: 'ready',
+          state: {
+            workspace_id: 'ws-1',
+            scope,
+            access_policy: access,
+            policy: access,
+            policies: [access, grants],
+            members_group: null,
+            can: { create: true, attach: true, detach: true, widen: true },
+            features: [],
+          },
+        },
+      },
+    });
+    mounted = await mount(AgentsPage, {});
+    await mounted.flush();
+    const select = mounted.host.querySelector<HTMLSelectElement>('[data-policy-picker] select[data-field="policy"]');
+    expect([...(select?.options ?? [])].map((o) => o.textContent)).toEqual(['Alpha access', 'Analysts grants']);
+    expect(select?.value).toBe('pol_access');
+    await mounted.select(select, 'pol_g');
+    expect(PUSHED).toEqual(['/workspace/ws-1/settings/agents?policy=pol_g']);
+  });
 
   it('lists an agent without a model as Not assigned, a value of the Models filter', async () => {
     mounted = await mount(AgentsPage, {});

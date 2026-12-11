@@ -5,6 +5,7 @@
  *  access"), or an organization's Features (its "<O> access"), picked atop. */
 import { FeatureAccess } from '@/app/workspace/[workspaceId]/settings/features/feature-access';
 import { NEW_ORGANIZATIONS_TARGET, PLATFORM_TARGET } from '@/lib/access-model/target';
+import { platformFeaturePage } from '../../features/features-paths';
 import { OrganizationOffer } from '../organization-offer';
 import { PlatformFeatures } from '../platform-features';
 
@@ -22,6 +23,7 @@ export default function PlatformFeaturesPage() {
             initialPolicy={initialPolicy}
             onPolicyChange={onPolicyChange}
             pickerPrefix={pickerPrefix}
+            featureHref={(key) => platformFeaturePage(key, target)}
           />
         )
       }

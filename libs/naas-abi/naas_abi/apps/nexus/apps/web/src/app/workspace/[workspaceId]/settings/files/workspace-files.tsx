@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { isOrgOfferTarget } from '@/lib/access-model/target';
 import { Save } from 'lucide-react';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
@@ -59,7 +60,10 @@ function message(error: unknown, fallback: string): string {
 
 /**
  * Settings › Files: every kind of files the people of a workspace open, in one place, each within their
- * level. Workspace Files is the workspace's `files` feature (Everyone or Nobody); Organization, Platform
+ * level. Above a workspace (#1913: an organization's access, or what a new organization starts with,
+ * `workspaceId` its target): Workspace Files says whether its workspaces may
+ * offer their own; the files given outside a workspace are each workspace's to give, within what its
+ * admins hold (IAM bounds them by no policy above it), shown only. Workspace Files is the workspace's `files` feature (Everyone or Nobody); Organization, Platform
  * and System Files are the given sections of its offer (Off, Read, Read and write; System Files Off or
  * Read); My Files is a setting of the deployment, shown. A form: the choices wait for Save (faded until
  * something changes), the unsaved bar says so, and they are kept for a return to the page
@@ -72,9 +76,14 @@ export function WorkspaceFiles({
   featureApi = DEFAULT_FEATURE_API,
   description,
   policyId = null,
+  pickerPrefix,
 }: {
+  /** A workspace's id, or the target of an offer above it (`lib/access-model/target`). */
   workspaceId: string;
-  /** The policy picked in the Settings column (`?policy=`); "<W> access" when null. */
+  /** Platform settings: the Organization picker (an organization, or New organizations).; a
+   *  workspace's Settings: its Policy picker (`WorkspacePolicyPicker`). */
+  pickerPrefix?: ReactNode;
+  /** The policy picked atop the page (`?policy=`); "<W> access" when null. */
   policyId?: string | null;
   offerApi?: OfferApi;
   featureApi?: FeatureAccessApi;
@@ -108,6 +117,8 @@ export function WorkspaceFiles({
   }, [load]);
 
   const workspaceFiles: FeatureRow | null = features?.features.find((row) => row.key === FILES_FEATURE) ?? null;
+  // An organization's access, or what a new organization starts with.
+  const above = isOrgOfferTarget(workspaceId);
 
   // What the workspace holds (`workspace`: Workspace Files, Everyone or Nobody; a mode per section
   // of files), and the choices made over it, kept for a return to the page.
@@ -169,7 +180,11 @@ export function WorkspaceFiles({
       {
         key: 'workspace',
         label: 'Workspace Files',
-        description: workspaceFiles ? "The workspace's own files" : 'The Files feature is not enabled on this deployment',
+        description: !workspaceFiles
+          ? 'The Files feature is not enabled on this deployment'
+          : above
+            ? 'Each workspace’s own files: whether its workspaces may offer them'
+            : "The workspace's own files",
         value: workspaceFiles ? (values.workspace ?? null) : null,
         choices: workspaceFiles
           ? [
@@ -181,21 +196,35 @@ export function WorkspaceFiles({
         reason: workspaceFiles && !workspaceFiles.editable ? workspaceFiles.reason : null,
         order: 0,
       },
-      ...(offer.files ?? []).map((row, index) => ({
-        key: row.key,
-        label: row.label,
-        description: FILES_DESCRIPTIONS[row.key] ?? `${row.label}, given to this workspace`,
-        value: values[row.key] ?? null,
-        choices: row.modes.map((mode) => ({
-          value: mode,
-          label: MODE_LABELS[mode],
-          hint: MODE_HINTS[mode],
-          disabled: !row.choices.includes(mode),
-        })),
-        editable: row.editable,
-        reason: row.editable ? null : row.reason,
-        order: index + 1,
-      })),
+      ...(offer.files ?? []).map((row, index) =>
+        above
+          ? {
+              key: row.key,
+              label: row.label,
+              description: `${FILES_DESCRIPTIONS[row.key] ?? row.label}, given by each workspace within what its admins hold`,
+              value: null,
+              choices: [],
+              editable: false,
+              reason: null,
+              order: index + 1,
+              setBy: 'Set in each workspace',
+            }
+          : {
+              key: row.key,
+              label: row.label,
+              description: FILES_DESCRIPTIONS[row.key] ?? `${row.label}, given to this workspace`,
+              value: values[row.key] ?? null,
+              choices: row.modes.map((mode) => ({
+                value: mode,
+                label: MODE_LABELS[mode],
+                hint: MODE_HINTS[mode],
+                disabled: !row.choices.includes(mode),
+              })),
+              editable: row.editable,
+              reason: row.editable ? null : row.reason,
+              order: index + 1,
+            }
+      ),
     ];
     if (offer.my_files) {
       list.push({
@@ -212,7 +241,7 @@ export function WorkspaceFiles({
       });
     }
     return list;
-  }, [offer, workspaceFiles, values]);
+  }, [offer, workspaceFiles, values, above]);
   const table = useSettingsTable({
     rows,
     columns: FILES_COLUMNS,
@@ -252,6 +281,11 @@ export function WorkspaceFiles({
         </>
       }
     />
+    {pickerPrefix ? (
+      <div className="-mt-3 flex flex-wrap items-center justify-start gap-4" data-policy-picker="">
+        {pickerPrefix}
+      </div>
+    ) : null}
     {error && <Notice tone="error">{error}</Notice>}
     {dirty ? (
       <div className="org-settings-general-draft" role="status">
@@ -315,7 +349,7 @@ export function WorkspaceFiles({
                         {row.reason && <p className="workspace-features-note">{row.reason}</p>}
                       </>
                     ) : (
-                      <span className="text-xs text-muted-foreground">Set by the deployment</span>
+                      <span className="text-xs text-muted-foreground">{row.setBy ?? 'Set by the deployment'}</span>
                     )}
                   </td>
                 </tr>

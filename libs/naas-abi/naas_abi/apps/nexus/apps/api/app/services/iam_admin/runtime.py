@@ -63,7 +63,8 @@ def _default() -> IamAdminService:
 
 
 async def _org_access_of(org_id: str) -> str | None:
-    """ "<O> access", as ``container_defaults`` recorded it for the organization."""
+    """ "<O> access", as ``container_defaults`` recorded it for the organization: the
+    parent of its policies."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
         CONTAINER_DEFAULTS,
     )

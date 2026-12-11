@@ -32,6 +32,12 @@ written as the caller, and IAM decides every call.
   refused ("not offered in this workspace's organization"); an item beyond it is refused by IAM (422).
 - **Written on the policy's page** (an Allow outside the sections, a ceiling of an older version): the
   row is read-only and says so.
+- **An access policy in an older form** (no allow-list yet: `is_allow_list` false, a wildcard ceiling
+  and its Denies, levels and the every-file statement set aside) narrows nothing: every read answers
+  `allow_list: false` (`read_levels` also `editable: false` and the reason; `read_offer` no `ceiling`
+  of its own), and every write into it (`_set_document`, `save_levels`) is refused with
+  `NotAnAllowListError` (409), nothing changed, until the access migration converts it. Another policy
+  of the container is never refused so.
 - **Coexistence**: other policies naming the feature at the workspace are listed with it, Allow or
   Deny. A Deny wins as anywhere.
 - **Ontologies** (`OfferOntologies`, by ref): `read_offer` answers `ontologies` (`offered`: the refs as

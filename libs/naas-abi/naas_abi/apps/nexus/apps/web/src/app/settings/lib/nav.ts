@@ -20,6 +20,7 @@ import {
   IdCardLanyard,
   KeyRound,
   Layers,
+  LayoutGrid,
   LockKeyhole,
   Mail,
   MessagesSquare,
@@ -32,13 +33,13 @@ import {
   ArrowLeftRight,
   Server,
   Database,
-  DatabaseZap,
+  Files,
+  Search,
   SlidersHorizontal,
   Spline,
   Table2,
   TerminalSquare,
   Users,
-  VectorSquare,
   Group,
   Waypoints,
   Zap,
@@ -61,6 +62,9 @@ import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-mode
 import { PLATFORM_THEME_PATH } from '../theme/theme-model';
 import { PLATFORM_USERS_PATH } from '../users/users-model';
 import { PLATFORM_TABLES_PATH } from './tables';
+import { PLATFORM_FEATURE_PAGES } from '../features/features-paths';
+
+export { platformFeaturePage } from '../features/features-paths';
 import { safeDecode } from './page-helpers';
 import { SERVICE_PAGES, servicePagePath, servicePagesIn } from './service-pages';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
@@ -238,15 +242,28 @@ export const ACCESS_ITEMS: PlatformSettingsNavItem[] = ACCESS_SECTIONS.map((sect
 export const GROUPS_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-groups') as PlatformSettingsNavItem;
 export const POLICIES_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-policies') as PlatformSettingsNavItem;
 
-/** An organization's Features, Services, Modules, Datasets and Vectors (its "<O> access"), picked
- *  atop each page (Features also the platform's; all but Services also New organizations'). For the
- *  platform's admins. Datasets and Vectors have icons of their own: the stores' are taken. */
+/** An organization's Features, Services and Modules (its "<O> access"), picked atop each page
+ *  (Features also the platform's; all but Services also New organizations'). For the platform's
+ *  admins. */
 export const ORGANIZATION_OFFER_ITEMS: PlatformSettingsNavItem[] = [
   { id: 'access-features', label: 'Features', href: `${PLATFORM_ACCESS_PATH}/features`, icon: SlidersHorizontal, needs: READ_SYSTEM },
   { id: 'access-core-services', label: 'Core Services', href: `${PLATFORM_ACCESS_PATH}/core-services`, icon: ServerCog, needs: READ_SYSTEM },
   { id: 'access-modules', label: 'Modules', href: `${PLATFORM_ACCESS_PATH}/modules`, icon: Package, needs: READ_SYSTEM },
-  { id: 'access-datasets', label: 'Datasets', href: `${PLATFORM_ACCESS_PATH}/datasets`, icon: DatabaseZap, needs: READ_SYSTEM },
-  { id: 'access-vectors', label: 'Vectors', href: `${PLATFORM_ACCESS_PATH}/vectors`, icon: VectorSquare, needs: READ_SYSTEM },
+];
+
+/** A feature's detail, A to Z as a workspace's Features group (#1911, #1913), with its icons: the
+ *  same feature, the same icon at every level (some are also the stores' or Access › Models'). */
+export const FEATURE_DETAIL_ITEMS: PlatformSettingsNavItem[] = [
+  // Access › Modules on their kinds (#1982).
+  { id: 'features-agents', label: 'Agents', href: PLATFORM_FEATURE_PAGES.agents, icon: Bot, needs: READ_SYSTEM },
+  { id: 'features-apps', label: 'Apps', href: PLATFORM_FEATURE_PAGES.apps, icon: LayoutGrid, needs: READ_SYSTEM },
+  { id: 'features-datasets', label: 'Datasets', href: PLATFORM_FEATURE_PAGES.datasets, icon: Database, needs: READ_SYSTEM },
+  { id: 'features-files', label: 'Files', href: PLATFORM_FEATURE_PAGES.files, icon: Files, needs: READ_SYSTEM },
+  { id: 'features-models', label: 'Models', href: PLATFORM_FEATURE_PAGES.chat, icon: Cpu, needs: READ_SYSTEM },
+  { id: 'features-ontologies', label: 'Ontologies', href: PLATFORM_FEATURE_PAGES.ontology, icon: BrainCircuit, needs: READ_SYSTEM },
+  { id: 'features-orchestrations', label: 'Orchestrations', href: PLATFORM_FEATURE_PAGES.orchestrations, icon: Network, needs: READ_SYSTEM },
+  { id: 'features-search', label: 'Search', href: PLATFORM_FEATURE_PAGES.search, icon: Search, needs: READ_SYSTEM },
+  { id: 'features-vectors', label: 'Vectors', href: PLATFORM_FEATURE_PAGES.vectors, icon: VectorsIcon, needs: READ_SYSTEM },
 ];
 
 /** Platform settings › Models: the model sets (who chats with which model directly), read from
@@ -294,6 +311,7 @@ const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   MODELS_ITEM.id,
   ...ACCESS_ITEMS.map((item) => item.id),
   ...ORGANIZATION_OFFER_ITEMS.map((item) => item.id),
+  ...FEATURE_DETAIL_ITEMS.map((item) => item.id),
 ]);
 
 /** Whether a page lays out its own panes (its own padding, no shell padding). */
@@ -316,6 +334,10 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       ...ACCESS_ITEMS.filter((item) => item.id !== GROUPS_ITEM.id && item.id !== POLICIES_ITEM.id),
       MODELS_ITEM,
     ],
+  },
+  {
+    label: 'Features',
+    items: FEATURE_DETAIL_ITEMS,
   },
   {
     label: 'System',

@@ -189,4 +189,19 @@ describe('WorkspaceFiles', () => {
     await m.type(m.host.querySelector('input[type="search"]') as HTMLInputElement, 'my files');
     expect(order()).toEqual(['my_files']);
   });
+
+  it('above a workspace: Workspace Files stays a choice, the files given outside are each workspace\'s (#1913)', async () => {
+    mounted = await mount(WorkspaceFiles, {
+      workspaceId: 'org:acme',
+      offerApi: { read: vi.fn().mockResolvedValue(offer(FILES)) } as unknown as OfferApi,
+      featureApi: { read: vi.fn().mockResolvedValue(features([featureRow()])) } as unknown as FeatureAccessApi,
+    });
+    await mounted.flush();
+    const m = mounted;
+    expect(choice(m, 'workspace', 'everyone')?.getAttribute('aria-checked')).toBe('true');
+    // Given by each workspace, within what its admins hold: no mode to pick here.
+    expect(choice(m, 'org_files', 'read')).toBeNull();
+    expect(m.host.querySelector('[data-files="org_files"]')?.textContent).toContain('Set in each workspace');
+    expect(m.host.textContent).toContain('whether its workspaces may offer them');
+  });
 });

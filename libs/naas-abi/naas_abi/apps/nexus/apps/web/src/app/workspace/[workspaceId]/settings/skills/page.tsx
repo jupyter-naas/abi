@@ -37,7 +37,7 @@ import { usePolicyHref } from '@/components/settings/use-policy-href';
 const BULK_ACTIONS = onOffActions({ on: 'Enable', off: 'Disable' });
 
 export default function SkillsSettingsPage() {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const params = useParams();
   const router = useRouter();

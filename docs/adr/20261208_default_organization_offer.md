@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-08
 
+> Updated by `20261211_single_organization_access`: the copy made here is the organization's one policy,
+> "<O> access", owned by O, with no parent; with `offer_from`, the source's "<O> access" is copied whole.
+
 ## Context
 
 A new organization's "<O> access" offered nothing (`container_defaults.nothing_document`): every workspace

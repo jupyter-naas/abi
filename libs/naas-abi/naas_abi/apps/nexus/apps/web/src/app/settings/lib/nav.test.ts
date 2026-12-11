@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { Bot, LayoutGrid, Network } from 'lucide-react';
 import {
   DRIVES_ITEM,
+  FEATURE_DETAIL_ITEMS,
   firstPlatformSettingsPath,
   holds,
   GENERAL_ITEM,
@@ -8,6 +10,7 @@ import {
   NEXUS_TABLES_ITEM,
   ORGANIZATIONS_ITEM,
   parsePlatformSettingsRoute,
+  platformFeaturePage,
   platformSettingsGroups,
   platformSettingsItemFor,
   ACCESS_ITEMS,
@@ -45,7 +48,7 @@ const ids = (actions: PlatformActions | null) =>
   visiblePlatformSettingsGroups(actions).flatMap((group) => group.items.map((item) => item.id));
 
 // The first group has no heading: the Platform tab names it.
-const GROUPS = [null, 'Access', 'System', 'Observability', 'Resources', 'Data'];
+const GROUPS = [null, 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data'];
 const items = (label: string | null) =>
   (platformSettingsGroups.find((group) => group.label === label)?.items ?? []).map((item) => [
     item.label,
@@ -53,7 +56,7 @@ const items = (label: string | null) =>
   ]);
 
 describe('platformSettingsGroups', () => {
-  it('is its pages (no heading), then Access, System, Observability, Resources and Data', () => {
+  it('is its pages (no heading), then Access, Features, System, Observability, Resources and Data', () => {
     expect(platformSettingsGroups.map((group) => group.label)).toEqual(GROUPS);
     expect(items(null)).toEqual([
       ['General', '/settings/general'],
@@ -62,19 +65,30 @@ describe('platformSettingsGroups', () => {
       ['Users', '/settings/users'],
       ['Groups', '/settings/access/groups'],
     ]);
-    // Features, Services, Modules, Datasets and Vectors open an organization's, picked atop each page.
+    // Features, Services and Modules open an organization's, picked atop each page.
     expect(items('Access')).toEqual([
       ['Policies', '/settings/access/policies'],
       ['Features', '/settings/access/features'],
       ['Core Services', '/settings/access/core-services'],
       ['Modules', '/settings/access/modules'],
-      ['Datasets', '/settings/access/datasets'],
-      ['Vectors', '/settings/access/vectors'],
       ['Service accounts', '/settings/access/service-accounts'],
       ['Module approvals', '/settings/access/approvals'],
       ['Simulator', '/settings/access/simulator'],
       ['Audit', '/settings/access/audit'],
       ['Models', '/settings/models'],
+    ]);
+    // The detail of a feature, as a workspace's Features group (#1911): an organization's, picked atop.
+    // Agents, Apps and Orchestrations: Access › Modules on their kinds (#1982). A to Z.
+    expect(items('Features')).toEqual([
+      ['Agents', '/settings/features/agents'],
+      ['Apps', '/settings/features/apps'],
+      ['Datasets', '/settings/features/datasets'],
+      ['Files', '/settings/features/files'],
+      ['Models', '/settings/features/models'],
+      ['Ontologies', '/settings/features/ontologies'],
+      ['Orchestrations', '/settings/features/orchestrations'],
+      ['Search', '/settings/features/search'],
+      ['Vectors', '/settings/features/vectors'],
     ]);
     expect(items('System')).toEqual([
       ['Overview', '/settings/system'],
@@ -128,7 +142,16 @@ describe('platformSettingsGroups', () => {
     expect(new Set(all.map((item) => item.id)).size).toBe(all.length);
     expect(new Set(all.map((item) => item.href)).size).toBe(all.length);
     expect(all.every((item) => item.icon)).toBe(true);
-    expect(new Set(all.map((item) => item.icon)).size).toBe(all.length);
+    // The Features pages take a workspace's icons (the same feature, the same icon at every
+    // level), some also a store's or Access › Models': every other page has one of its own.
+    const own = all.filter((item) => !FEATURE_DETAIL_ITEMS.includes(item));
+    expect(new Set(own.map((item) => item.icon)).size).toBe(own.length);
+    const icon = (id: string) => FEATURE_DETAIL_ITEMS.find((item) => item.id === id)?.icon;
+    expect([icon('features-agents'), icon('features-apps'), icon('features-orchestrations')]).toEqual([
+      Bot,
+      LayoutGrid,
+      Network,
+    ]);
   });
 
   it('needs nexus:ListUsers or iam:ListAttachments for Users, nexus:ListDrives for Drives, its own IAM actions for each Access page, nexus:ReadSystem for the rest', () => {
@@ -157,9 +180,10 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    // 44: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
-    // Access gained Datasets and Vectors (#1895).
-    expect(ids(platformAdmin)).toHaveLength(44);
+    // 48: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
+    // Datasets and Vectors moved from Access to the Features group (#1911); 51: Agents, Apps and
+    // Orchestrations joined it (#1982).
+    expect(ids(platformAdmin)).toHaveLength(51);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -183,9 +207,18 @@ describe('what the caller sees', () => {
       'access-features',
       'access-core-services',
       'access-modules',
-      'access-datasets',
-      'access-vectors',
       'access-audit',
+    ]);
+    expect(ids(systemReader).filter((id) => id.startsWith('features-'))).toEqual([
+      'features-agents',
+      'features-apps',
+      'features-datasets',
+      'features-files',
+      'features-models',
+      'features-ontologies',
+      'features-orchestrations',
+      'features-search',
+      'features-vectors',
     ]);
     expect(ids(systemReader)).not.toContain('users');
     expect(ids(systemReader)).not.toContain('drives');
@@ -196,7 +229,18 @@ describe('what the caller sees', () => {
     const groups = visiblePlatformSettingsGroups(systemReader);
     expect(groups.map((group) => group.label)).toEqual(GROUPS);
     expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations']);
-    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules', 'Datasets', 'Vectors', 'Audit']);
+    expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
+    expect(groups[2].items.map((item) => item.label)).toEqual([
+      'Agents',
+      'Apps',
+      'Datasets',
+      'Files',
+      'Models',
+      'Ontologies',
+      'Orchestrations',
+      'Search',
+      'Vectors',
+    ]);
   });
 
   it('shows Users to whoever IAM lets list the users, and nothing else to them', () => {
@@ -225,6 +269,25 @@ describe('what the caller sees', () => {
     expect(holds(policies, { 'iam:CreatePolicy': true })).toBe(true);
     expect(holds(policies, { 'iam:ListAttachments': true })).toBe(true);
     expect(holds(policies, { 'iam:ListPolicies': false })).toBe(false);
+  });
+});
+
+describe('platformFeaturePage', () => {
+  it("is a feature's page under Features, the organization picked kept, for the features that have one", () => {
+    expect(platformFeaturePage('datasets', 'org:org-1')).toBe('/settings/features/datasets?org=org-1');
+    expect(platformFeaturePage('vectors', 'new-organizations')).toBe('/settings/features/vectors?org=new-organizations');
+    expect(platformFeaturePage('datasets', 'platform')).toBeNull();
+    // Chat's page is Models, the ontology's Ontologies, as a workspace's (#1913).
+    expect(platformFeaturePage('chat', 'org:org-1')).toBe('/settings/features/models?org=org-1');
+    expect(platformFeaturePage('ontology', 'new-organizations')).toBe('/settings/features/ontologies?org=new-organizations');
+    expect(platformFeaturePage('search', 'org:org-1')).toBe('/settings/features/search?org=org-1');
+    expect(platformFeaturePage('files', 'org:org-1')).toBe('/settings/features/files?org=org-1');
+    // Agents, Apps and Orchestrations: Access › Modules on their kinds (#1982).
+    expect(platformFeaturePage('agents', 'org:org-1')).toBe('/settings/features/agents?org=org-1');
+    expect(platformFeaturePage('apps', 'new-organizations')).toBe('/settings/features/apps?org=new-organizations');
+    expect(platformFeaturePage('orchestrations', 'org:org-1')).toBe('/settings/features/orchestrations?org=org-1');
+    expect(platformFeaturePage('agents', 'platform')).toBeNull();
+    expect(platformFeaturePage('graph', 'org:org-1')).toBeNull();
   });
 });
 

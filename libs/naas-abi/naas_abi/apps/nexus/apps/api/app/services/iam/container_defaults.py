@@ -1,11 +1,15 @@
 """Each organization and each workspace has its own access policy and default
 groups (``AGENTS.md``, "Access policies and default groups"; levels as groups, #1585).
 
-- **"<O> access"**, owned by the platform: what organization O may use. A new
-  organization's allows nothing (``nothing_document``): the platform admin widens
-  it. It is attached to "<O> admins" below the organization, so O's admins use what
-  it allows in each of O's workspaces and derive policies from it.
-- **"<W> access"**, owned by workspace W and a sub-policy of its organization's
+- **"<O> access"**, owned by organization O, with no parent (ADR
+  ``20261211_single_organization_access``): what O and its workspaces may use, an
+  allow-list (a copy of "Default organization access" when made: ``default_org_offer``).
+  It is attached to "<O> admins" below the organization, so O's admins use what it allows
+  in each of O's workspaces and derive O's policies from it. O's owners and admins narrow
+  it (Organization settings); the platform admin widens and reopens it (Platform
+  settings, the same pages). One recorded while the platform owned it is given to O once
+  (``organization_access``).
+- **"<W> access"**, owned by workspace W and a sub-policy of its organization's access
   (with no parent for a workspace in no organization): what W offers, its allow-list
   (``workspace_offer``) and ceiling. It is held by "<W> workspace" at W: a **bound**
   (core IAM, "Bounds"), which grants nothing itself and bounds what each person's
@@ -16,7 +20,8 @@ groups (``AGENTS.md``, "Access policies and default groups"; levels as groups, #
   "Workspace admin access" at ``${my workspaces}``, which reaches W alone (it is W's
   group) within W's bound.
 - **"<O> admins"**, owned by O: "<O> access" below O, ``builtin.admin`` at O and below
-  it (every workspace of O).
+  it (every workspace of O). Holding it, they narrow it; widening it (what they do not
+  hold) and lifting its Denies (which restrict them) are the platform admin's (core IAM).
 - **"<O> people"**, owned by O, a membership group of O: ``builtin.viewer`` and "Viewer
   access" at ``${my workspaces}``: the organization's people, at its own level too.
 
@@ -640,6 +645,23 @@ def grouped(iam: Any, record: DefaultsRecord) -> bool:
     return group.status != "deleted" and group.membership_of == record.container
 
 
+def give_to_org(iam: Any, policy_id: str, container: str) -> str | None:
+    """Give an "<O> access" the platform owns (``policy_id``) to its organization
+    ``container``, in place (core ``move_policies``): its id, its attachments and its
+    sub-policies stay, and nothing it grants changes (no decision reads a policy's owner,
+    only who administers it). None once it is O's; else why IAM refused (a document not
+    written for O's scope, an attachment or a sub-policy beyond O), and it stays the
+    platform's. As ``api``."""
+    policy = iam.get_policy(policy_id)
+    if policy.owner_scope == container:
+        return None
+    try:
+        iam.move_policies({str(policy.id): container})
+    except (ValueError, IAMConflictError) as exc:
+        return str(exc)
+    return None
+
+
 def make_org(
     iam: Any,
     org_id: str,
@@ -649,20 +671,28 @@ def make_org(
     made_before: MadeBefore | None = None,
     document: dict[str, Any] | None = None,
 ) -> DefaultsRecord:
-    """ "<O> access" (the platform's, allowing ``document``: nothing by default; a new
-    organization's is ``default_org_offer.document_for``) attached to "<O> admins"
-    below the organization, and the two groups; with ``adopt``, that policy instead,
+    """ "<O> access" (owned by the organization, with no parent, allowing ``document``:
+    nothing by default; a new organization's is ``default_org_offer.document_for``)
+    attached to "<O> admins" below the organization, and the two groups; with ``adopt``,
+    that policy instead (the sets' move's, given to the organization: ``give_to_org``),
     attached to nothing. Idempotent, and a failure leaves nothing. As ``api``."""
-    name, description = access_name(label), access_description(org_container(org_id), label)
+    container = org_container(org_id)
+    name, description = access_name(label), access_description(container, label)
     made = document if document is not None else nothing_document()
+    if adopt is not None:
+        refused = give_to_org(iam, adopt, container)
+        if refused:
+            logger.warning(f"{adopt} ({name}) stays the platform's, not {container}'s: {refused}")
     return _ensure(
         iam,
-        container=org_container(org_id),
+        container=container,
         label=label,
         access=adopt,
-        make_access=lambda: str(iam.create_policy(name, made, description=description).id),
+        make_access=lambda: str(
+            iam.create_policy(name, made, description=description, scope=container).id
+        ),
         find_access=lambda: _access_made_before(
-            iam, PLATFORM, name, description, scope=None, made_before=made_before
+            iam, container, name, description, scope=container, made_before=made_before
         ),
         adopted=adopt is not None,
     )
@@ -965,7 +995,7 @@ class ContainerDefaults:
                 )
             parent = org_record.access_policy_id
         # A workspace in an organization offers its seed and the enabled features,
-        # bounded by the organization's offer (its parent): the creator's picks never
+        # bounded by the organization's access (its parent): the creator's picks never
         # reach beyond it. One in none has no parent to bound it: it offers nothing
         # until the platform administrators widen it, as before; only the platform's
         # maps are given to it, as to any workspace (``platform_maps``).
@@ -982,8 +1012,9 @@ class ContainerDefaults:
         )
 
     async def dropped(self, store: DefaultsStore | None, container: str) -> None:
-        """After IAM deleted the container (with what it owned): forget its records
-        and, for an organization, delete its access policy, the platform's."""
+        """After IAM deleted the container (with what it owned, its "<O> access"
+        included): forget its records and, for an organization whose access the platform
+        still owns (not given to it yet: ``organization_access``), delete that policy."""
         record = self._known.get(container)
         if record is None and store is not None:
             record = await store.get(container)
@@ -1279,6 +1310,7 @@ def apply_seeded_offers(
     for org_id, offer in sorted(by_org.items()):
         record = records.get(org_container(org_id))
         try:
+            # The configuration is the platform's choice: it reaches the workspaces.
             if record is not None and widen_offer(iam, record.access_policy_id, offer):
                 report.offered.append(record.container)
         except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
@@ -1350,7 +1382,7 @@ def plan_and_apply(
                     org_id,
                     workspace_id,
                     label,
-                    parent=org_record.access_policy_id if org_record else None,
+                    parent=org_record.access_policy_id if org_record is not None else None,
                     made_before=made_before,
                     offer=offers.get(workspace_id),
                 )
@@ -1374,9 +1406,9 @@ def reparent_workspace_access(
     report: Report,
 ) -> None:
     """Put each recorded "<W> access" of a workspace in an organization that has no
-    parent under its organization's access, once that is recorded: one made while
-    the organization had no record (an earlier version made it so) is bounded by
-    the organization from then on. As ``api``."""
+    parent under its organization's access, once that is recorded: one made while the
+    organization had no record (an earlier version made it so) is bounded by the
+    organization from then on. As ``api``."""
     for workspace_id, (org_id, _label) in sorted(workspaces.items()):
         if not org_id:
             continue
@@ -1384,15 +1416,14 @@ def reparent_workspace_access(
         org_record = records.get(org_container(org_id))
         if record is None or not record.access_policy_id:
             continue
-        if org_record is None or not org_record.access_policy_id:
+        parent = org_record.access_policy_id if org_record is not None else None
+        if not parent:
             continue
         try:
             policy = iam.get_policy(record.access_policy_id)
             if policy.parent_id is not None:
                 continue
-            iam.update_policy(
-                policy.id, expected_revision=policy.revision, parent=org_record.access_policy_id
-            )
+            iam.update_policy(policy.id, expected_revision=policy.revision, parent=parent)
             report.reparented.append(record.container)
         except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
             logger.exception(f"The access of {record.container} is not under its organization's")
@@ -1552,6 +1583,7 @@ __all__ = [
     "align_all",
     "align_names",
     "defaults_store_of",
+    "give_to_org",
     "make_org",
     "make_workspace",
     "grouped",

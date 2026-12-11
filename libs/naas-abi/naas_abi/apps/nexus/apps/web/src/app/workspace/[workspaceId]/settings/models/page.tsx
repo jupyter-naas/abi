@@ -6,25 +6,20 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { SettingsPageHeader } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
 import { policyOfSearch } from '@/components/settings/settings-policy';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { WorkspaceOfferPart } from '@/components/settings/workspace-offer-part';
 import { usePolicyHref } from '@/components/settings/use-policy-href';
 import { createOfferApi, type ModelsPart } from '@/lib/access-model/workspace-offer';
+import { modelsBadge } from './models-offer';
 // The secondary button of Settings › Users.
 import '@/app/organizations/[orgId]/settings/users/users.css';
 
 const OFFER_API = createOfferApi();
 
-/** "Every model", or how many models the workspace uses. */
-function modelsBadge(part: ModelsPart | undefined): string | undefined {
-  if (!part) return undefined;
-  if (part.every) return 'Every model';
-  return `${part.offered.length} model${part.offered.length === 1 ? '' : 's'}`;
-}
-
 /**
  * Settings › Models: the chat models this workspace's chats use, its part of the offer (or what
- * the policy picked in the Settings column grants, `?policy=`). The models they are picked from
+ * the policy picked atop the page grants, `?policy=`). The models they are picked from
  * are the Model catalog (`models/catalog`), each opening its page.
  */
 export default function ModelsPage() {
@@ -71,6 +66,8 @@ function Models() {
           </Link>
         }
       />
+      {/* The policy the page sets, under its words, as on every page of Features and Access. */}
+      {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
       {workspaceId && (
         <WorkspaceOfferPart
           key={policy ?? ''}

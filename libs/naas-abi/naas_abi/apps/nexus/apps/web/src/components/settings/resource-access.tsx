@@ -1,9 +1,10 @@
 'use client';
 
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { policyOfSearch } from '@/components/settings/settings-policy';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { invalidateGraphExplorer } from '@/stores/graph-explorer';
@@ -82,6 +83,7 @@ function ResourceAccessRoute({ kind }: { kind: Kind }) {
       workspaceId={workspaceId}
       kind={kind}
       policyPicked={!!policy}
+      picker={<WorkspacePolicyPicker workspaceId={workspaceId} row />}
     />
   );
 }
@@ -95,12 +97,15 @@ export function ResourceAccessEditor({
   workspaceId,
   kind,
   policyPicked = false,
+  picker,
 }: {
   workspaceId: string;
   kind: Kind;
-  /** Another policy than "<W> access" is picked in the Settings column: these assignments are
+  /** Another policy than "<W> access" is picked atop the page: these assignments are
    *  the workspace's own (no policy of it holds them), which the page says. */
   policyPicked?: boolean;
+  /** Under the page's words: the Policy picker of the workspace's Features pages. */
+  picker?: ReactNode;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -262,11 +267,12 @@ export function ResourceAccessEditor({
         }
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
+      {picker}
       {policyPicked && (
         <Notice tone="info">
           <span data-policy-note="">
             {title} are given to the workspace as a whole: this page sets them for everyone in it, whatever policy
-            is picked in the column.
+            is picked above.
           </span>
         </Notice>
       )}

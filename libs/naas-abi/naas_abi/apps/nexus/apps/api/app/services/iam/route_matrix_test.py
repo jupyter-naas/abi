@@ -385,8 +385,8 @@ GROUPED = ("viewer", "member", "wadmin", "oadmin", "root", "stranger")
 def grouped_world():
     import asyncio
 
-    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import widen_offer
     from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import widen_org
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
     from naas_abi_core.engine.call_context import as_service_account
 
@@ -396,7 +396,7 @@ def grouped_world():
         org = nexus.grouped_org("org-1", "Org")
         offer = Offer.of(features=everything)
         with as_service_account("api"):
-            widen_offer(nexus.iam, org.access_policy_id, offer)
+            widen_org(nexus.iam, org, offer)
         workspace = nexus.grouped_workspace("org-1", "ws-1", "WS", offer=offer).container
         organization = org_container("org-1")
         for person in GROUPED:

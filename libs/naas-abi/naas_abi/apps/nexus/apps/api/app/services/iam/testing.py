@@ -435,6 +435,43 @@ def store_old_roles(iam: IAMService) -> None:
     iam.invalidate()
 
 
+def widen_above(iam: IAMService, policy_id: str, change: Any) -> None:
+    """Rewrite each policy above ``policy_id`` (a workspace's access: its organization's
+    "<O> access") with ``change(document) -> document``, the farthest first. As the
+    caller."""
+    chain = []
+    parent = iam.get_policy(policy_id).parent_id
+    while parent:
+        policy = iam.get_policy(parent)
+        chain.append(policy.id)
+        parent = policy.parent_id
+    for above in reversed(chain):
+        policy = iam.get_policy(above)
+        iam.update_policy(
+            above, expected_revision=policy.revision, document=change(policy.document)
+        )
+
+
+def widen_down_to(iam: IAMService, policy_id: str, offer: Any) -> None:
+    """``widen_offer`` with ``offer`` each policy above ``policy_id``, the farthest first,
+    then ``policy_id`` itself: a sub-policy is widened within its chain. As the caller."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import widen_offer
+
+    chain = [policy_id]
+    parent = iam.get_policy(policy_id).parent_id
+    while parent:
+        chain.append(str(parent))
+        parent = iam.get_policy(parent).parent_id
+    for policy in reversed(chain):
+        widen_offer(iam, policy, offer)
+
+
+def widen_org(iam: IAMService, record: Any, offer: Any) -> None:
+    """What organization ``record`` and its workspaces may use ("<O> access"), widened
+    with ``offer``. As the caller."""
+    widen_down_to(iam, record.access_policy_id, offer)
+
+
 def features_document(features: Sequence[str]) -> PolicyDocument:
     """Allow ``UseFeature`` on ``features`` where the policy is attached: what a
     "Features of <role>" policy grants."""

@@ -60,7 +60,7 @@ function toForm(model: Model): EditableFields {
 }
 
 export default function ModelDetailPage() {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const router = useRouter();
   const params = useParams();

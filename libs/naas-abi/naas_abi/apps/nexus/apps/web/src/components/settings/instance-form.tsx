@@ -77,7 +77,7 @@ export function UnsavedBar({
 
 /** Back to the list an instance's page was opened from, above its header. */
 export function InstanceBack({ href, label }: { href: string; label: string }) {
-  // Back keeps the policy picked in the column (`?policy=`).
+  // Back keeps the policy picked atop the page (`?policy=`).
   const policyHref = usePolicyHref();
   return (
     <div className="-mb-2">
