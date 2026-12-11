@@ -858,6 +858,19 @@ async def _after_boot(app: FastAPI) -> None:
     except Exception:  # noqa: BLE001 - standalone Nexus: no ABI engine, no module manifests
         modules = []
     register_module_manifests(app, modules)
+    # Remote modules (their own worker, in NATS discovery) serve theirs: a first
+    # read, bounded, then a refresh in this process for those that start later or
+    # change (#1979).
+    from naas_abi.apps.nexus.apps.api.app.services.maps.remote.factory import (
+        get_remote_maps_source,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.maps.remote.sync import (
+        start_remote_maps_sync,
+    )
+    from naas_abi_core.engine.call_context import as_service_account
+
+    with as_service_account("api"):
+        await start_remote_maps_sync(app, get_remote_maps_source())
     report_unknown_workspace_map_ids(app)
 
     # An ABI restart clears the settings pages' 24h API cache (after seeds, which
@@ -865,8 +878,6 @@ async def _after_boot(app: FastAPI) -> None:
     await asyncio.to_thread(_invalidate_settings_cache)
 
     # Tasks copy the context they are created in: Nexus's own housekeeping.
-    from naas_abi_core.engine.call_context import as_service_account
-
     with as_service_account("api"):
         # After seeds, so seeded users/workspaces are in the graph on first boot. By
         # one of the API processes starting together (#1795).
@@ -977,6 +988,10 @@ async def _shutdown(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import stop_analytics_jobs
 
     stop_analytics_jobs()
+
+    maps_remote_sync = getattr(app.state, "maps_remote_sync", None)
+    if maps_remote_sync is not None:
+        maps_remote_sync.cancel()
 
     from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.runtime import (
         stop_archive_jobs,
