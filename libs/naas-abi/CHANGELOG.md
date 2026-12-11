@@ -121,6 +121,22 @@
 
 <!-- version list -->
 
+## v7.28.0 (2026-12-11)
+
+### Documentation
+
+- **nexus**: The workspace default basemap in the maps AGENTS.md
+  ([`950d930`](https://github.com/jupyter-naas/abi/commit/950d93087c0c3d6d2a3485a2ab644d332d5c36b6))
+
+### Features
+
+- **nexus**: A workspace's default basemap, set and reset through the API
+  ([`72e1a78`](https://github.com/jupyter-naas/abi/commit/72e1a7842f498fc18a4913c1741d5a87dc7b7c5a))
+
+- **nexus-web**: Per-workspace basemap choice and the default in Settings → Maps
+  ([`0b6037f`](https://github.com/jupyter-naas/abi/commit/0b6037ff1ccfd2969b255415e85c95a44843c72a))
+
+
 ## v7.27.0 (2026-12-11)
 
 ### Features
