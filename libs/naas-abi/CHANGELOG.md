@@ -121,6 +121,61 @@
 
 <!-- version list -->
 
+## v7.29.0 (2026-12-11)
+
+### Bug Fixes
+
+- **nexus**: An access policy in an older form says it narrows nothing and is not rewritten
+  ([#1910](https://github.com/jupyter-naas/abi/pull/1910),
+  [`0680bd4`](https://github.com/jupyter-naas/abi/commit/0680bd472df8daf6f3e4cdcfe2f668435f16768c))
+
+- **nexus**: An organization's admins see no module or level beyond its access
+  ([#1910](https://github.com/jupyter-naas/abi/pull/1910),
+  [`43c76ca`](https://github.com/jupyter-naas/abi/commit/43c76ca7000675bc3011b9ec87af32caf4dbb6fb))
+
+- **nexus**: An organization's and the platform's Features pages fold under Access › Features, with
+  a workspace's icons ([#1910](https://github.com/jupyter-naas/abi/pull/1910),
+  [`fdecb63`](https://github.com/jupyter-naas/abi/commit/fdecb6380cc926d18996d47c47da9d95cd8407b7))
+
+- **nexus**: Settings show an access policy in an older form as allowing everything, read-only
+  ([#1910](https://github.com/jupyter-naas/abi/pull/1910),
+  [`2d00dbc`](https://github.com/jupyter-naas/abi/commit/2d00dbc5b613da8b369006616d458aab6702b3c6))
+
+### Features
+
+- **nexus**: Agents, Apps and Orchestrations pages at the organization and platform levels
+  ([#1982](https://github.com/jupyter-naas/abi/pull/1982),
+  [`e5050f9`](https://github.com/jupyter-naas/abi/commit/e5050f98e7812492902228f48886f0cf3d620060))
+
+- **nexus**: An organization's own offer under the platform's limit, and its Features pages
+  ([#1912](https://github.com/jupyter-naas/abi/pull/1912),
+  [`6516963`](https://github.com/jupyter-naas/abi/commit/65169637840ce15f88f410dde6bafe828aa19d3b))
+
+- **nexus**: Models, Search and Ontologies routes for an organization's offer and the platform's
+  ([#1913](https://github.com/jupyter-naas/abi/pull/1913),
+  [`cccc8d6`](https://github.com/jupyter-naas/abi/commit/cccc8d682c9a5b3932a2744ce3c6cd2d67447269))
+
+- **nexus**: Models, Search, Files and Ontologies pages for organizations and the platform
+  ([#1913](https://github.com/jupyter-naas/abi/pull/1913),
+  [`8d7b60a`](https://github.com/jupyter-naas/abi/commit/8d7b60a745a50d747cbf3573452993a8a063f15d))
+
+- **nexus**: One "<O> access" per organization, owned by it
+  ([#1910](https://github.com/jupyter-naas/abi/pull/1910),
+  [`68064da`](https://github.com/jupyter-naas/abi/commit/68064dacc1fe4205beb2861fb41996c8de2e2dab))
+
+- **nexus**: Pick a workspace's policy atop its Features and Access pages
+  ([#1910](https://github.com/jupyter-naas/abi/pull/1910),
+  [`665d96a`](https://github.com/jupyter-naas/abi/commit/665d96a5f57f11b4450b05222f50422bf507b7d5))
+
+- **nexus**: Platform settings › Features holds Datasets and Vectors
+  ([#1911](https://github.com/jupyter-naas/abi/pull/1911),
+  [`4da9b6b`](https://github.com/jupyter-naas/abi/commit/4da9b6bd2f3b34cbd9a63161e3889f9b12e645e6))
+
+- **nexus**: The platform's organization pages edit the same "<O> access"
+  ([#1910](https://github.com/jupyter-naas/abi/pull/1910),
+  [`1dde087`](https://github.com/jupyter-naas/abi/commit/1dde087010d0de5c13805141477176a6f70cff4f))
+
+
 ## v7.28.0 (2026-12-11)
 
 ### Documentation
