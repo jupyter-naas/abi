@@ -495,6 +495,24 @@ The user a call acts for travels in an `abi:delegated:agent` token (`sub` the us
 The claims `AgentHost` reads from a delegation itself are unverified and only decide
 which delegation it keeps; the engine verifies the token at every kernel call.
 
+### Decisions Nexus sends with an app request (`drives.py`)
+
+Some answers are Nexus's, not IAM's alone: whether the user may use Platform Files, or
+their workspace's Organization Files, **in the workspace** they opened the app from
+needs IAM for the user and the workspace's offer (ADR
+`20261211_workspace_drives_double_check`). IAM `explain` on the platform resource for
+the user answers the same in every workspace; a module must not use it for this.
+
+- Nexus decides it for each request it forwards (`HttpRequest.platform_files`,
+  `org_files`: `off`, `read`, `write`).
+- `app_host.py` keeps them only when discovery verified a user and the actor is Nexus's
+  service account (`drives.NEXUS_PRINCIPAL`: kind `service_account`, name `api`);
+  otherwise it clears them. It hands them to the app as `request.scope["abi"]["files"]`,
+  an unknown or empty mode read as `off`.
+- `drives.may_use_platform_files(request, write=False)`, `may_use_org_files` and
+  `drive_mode(request, drive)` read them. They need no IAM call and no manifest
+  permission. A job started from the request gets the answer as its input.
+
 ## Tests
 
 `integration.py`, `workflow.py`, `pipeline.py` (with `processes.py`: the shared

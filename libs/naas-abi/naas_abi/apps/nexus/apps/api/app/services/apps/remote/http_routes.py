@@ -13,7 +13,9 @@ A grant names the workspace the app opens in (``access.py``). The request is
 forwarded for the grant's user, narrowed to opening that app (the grant's
 scope): the host receives a delegation naming its module and the user,
 never the user's credential and never a header. The module gets the
-user's id and the workspace. Headers pass on allow-lists both ways. The
+user's id and the workspace, and what the user may do with Platform Files and
+Organization Files there (``drive_access``: IAM and the workspace's offer, #1988).
+Headers pass on allow-lists both ways. The
 module's cookies stay on its own path, under names of their own, and only those
 come back to it.
 """
@@ -57,7 +59,14 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import (
     RemoteAppStreamFailed,
     RemoteAppUnavailable,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.drive_access import drive_modes, narrower
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
+    OFF,
+    ORG_FILES,
+    PLATFORM_FILES,
+    READ,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
 from naas_abi.apps.nexus.apps.api.app.services.view_as.confinement import read_only_detail
 from naas_abi.apps.nexus.apps.api.app.services.view_as.port import LinkView
@@ -244,6 +253,23 @@ async def _container_of(workspace_id: str) -> str:
         return await AUTHZ.container_of(workspace_id) or ""
     except IAMUnavailableError:
         return ""
+
+
+async def _drives(user_id: str, workspace_id: str, *, read_only: bool) -> dict[str, str]:
+    """What the user may do with Platform Files and Organization Files in the workspace
+    (``off``, ``read``, ``write``), Nexus's decision (``drive_access``: IAM and the
+    workspace's offer), for the module's app to read instead of asking IAM for the user
+    alone. Never from the browser. None said without a user or a workspace; ``off``
+    while IAM is not there to say; at most ``read`` for a link made in a view."""
+    if not (user_id and workspace_id):
+        return {}
+    try:
+        modes: dict[str, str] = dict(await drive_modes(user_id, workspace_id))
+    except IAMUnavailableError:
+        return {PLATFORM_FILES: OFF, ORG_FILES: OFF}
+    if read_only:
+        modes = {key: narrower(mode, READ) for key, mode in modes.items()}  # type: ignore[arg-type]
+    return modes
 
 
 def _query(
@@ -512,6 +538,7 @@ async def serve_remote_app(
         root=grant_root(grant, module_id, app),
         presented=(grant, _bearer(request)),
         scope=granted.scope,
+        read_only=granted.view is not None,
     )
 
 
@@ -526,10 +553,12 @@ async def _forward(
     root: str,
     presented: tuple[str, ...],
     scope: tuple[dict, ...] | None = None,
+    read_only: bool = False,
 ) -> Response:
     """Send the request to the module's app. ``presented``: the credentials
     that authenticated it, kept out of the query the app gets. ``scope``: what
-    the grant narrows the user to (opening this app)."""
+    the grant narrows the user to (opening this app). ``read_only``: a link made in
+    a view, whose drives are said at most ``read``."""
     directory = get_remote_app_directory()
     try:
         limit = await directory.upload_limit(module_id, app)
@@ -554,6 +583,7 @@ async def _forward(
         user_id=user_id,
         workspace_id=workspace_id,
         container=await _container_of(workspace_id),
+        drives=await _drives(user_id, workspace_id, read_only=read_only),
         body_stream=rest,
         # The module holds to its own limit too, whatever this says.
         max_body_bytes=limit,

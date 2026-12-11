@@ -50,12 +50,35 @@ def archive_limits() -> ArchiveLimits:
     return ArchiveLimits(max_files=archive.max_files, max_bytes=archive.max_bytes)
 
 
-async def may_use_platform_files(user_id: str) -> bool:
-    """Whether ``user_id`` may open Platform Files: IAM's ``nexus:ListPlatformFiles``
-    at the platform, decided as ``GET /api/files/views`` decides it. A workspace gives
-    it to its people (Workspace settings > General › Platform Files, #1590). The
-    supported check for a module that lets a user reach the platform drive with their
-    own token; it replaces ``workspace_setting(..., "platform_drive_enabled")``."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+async def may_use_platform_files(
+    user_id: str, workspace_id: str | None = None, *, write: bool = False
+) -> bool:
+    """Whether ``user_id`` may use Platform Files (``write``: change them too) in
+    ``workspace_id``, decided as ``GET /api/files/views`` and the files routes decide it
+    (``services/files/drive_access.py``, #1988): IAM lets the user (a platform admin
+    may) **and** the workspace's offer gives them (``GivenPlatformFiles``, Workspace
+    settings › Files), in ``write`` mode for a write. Without a workspace, IAM's
+    ``nexus:ListPlatformFiles`` at the platform alone.
 
-    return await authz.allowed("ListPlatformFiles", user=user_id, id=("platform",))
+    The supported check for an in-engine module; pass the workspace the request comes
+    from, never one a browser names. A remote module reads Nexus's decision from its
+    request instead (``request.scope["abi"]["files"]``, SDK ``naas_abi_sdk.drives``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.drive_access import (
+        platform_files_mode,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import READ, WRITE
+
+    mode = await platform_files_mode(user_id, workspace_id)
+    return mode == WRITE if write else mode in (READ, WRITE)
+
+
+async def may_use_org_files(user_id: str, workspace_id: str, *, write: bool = False) -> bool:
+    """Whether ``user_id`` may use the Organization Files of ``workspace_id``'s
+    organization (``write``: change them too), decided as the files routes decide it:
+    IAM at the organization, with the workspace's ``files`` feature, **and** the
+    workspace's offer (``GivenOrgFiles``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.drive_access import org_files_mode
+    from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import READ, WRITE
+
+    mode = await org_files_mode(user_id, workspace_id)
+    return mode == WRITE if write else mode in (READ, WRITE)
