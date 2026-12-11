@@ -9,11 +9,13 @@ ACTIONS = (
     # "agents" feature is the settings section, which only changes them.
     action("ListAgents", "list", "agent"),
     action("GetAgent", "read", "agent"),
-    action("CreateAgent", "write", "agent", feature="agents"),
     # An agent's configuration (name, prompt, model, the workspace default);
-    # there is no on/off switch: who uses an agent is IAM's alone.
-    action("UpdateAgent", "write", "agent", feature="agents"),
-    action("DeleteAgent", "write", "agent", feature="agents"),
+    # there is no on/off switch: who uses an agent is IAM's alone. A workspace
+    # agent's prompt is the system prompt of everyone who chats with it, admins
+    # included, so writing one is the admins' (audit #904, C1; catalog 26).
+    action("CreateAgent", "admin", "agent", feature="agents"),
+    action("UpdateAgent", "admin", "agent", feature="agents"),
+    action("DeleteAgent", "admin", "agent", feature="agents"),
     # Reconciles the roster with the modules' agents. Every client sends it once
     # per session, so it stays with the members who may write; for a viewer the
     # route answers with the listing alone.
@@ -26,6 +28,17 @@ ACTIONS = (
     action("CreateSkill", "write", "skill", feature="skills"),
     action("UpdateSkill", "write", "skill", feature="skills"),
     action("DeleteSkill", "write", "skill", feature="skills"),
+    # A workspace skill is listed in every member's chat: making one, changing
+    # or deleting one (its author may still take it back), and widening a
+    # personal skill to the workspace, also need this (catalog 26). A personal
+    # skill needs only the actions above, and reaches only its author's turns.
+    action(
+        "ManageWorkspaceSkills",
+        "admin",
+        "skill",
+        feature="skills",
+        description="Make, change or delete the workspace's shared skills",
+    ),
     # Stamps ``last_used_at`` when a skill is invoked from the chat.
     action("MarkSkillUsed", "write", "skill", feature="skills"),
     action("UseSkill", "read", "skill"),

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.websocket import runtime
 
@@ -32,10 +34,17 @@ def socket(monkeypatch):
     monkeypatch.setattr(runtime.sio, "emit", emit)
     runtime.workspace_presence.clear()
     runtime.user_workspaces.clear()
+    monkeypatch.setattr(runtime, "_connected", {})
 
-    def connect(user_id: str) -> str:
+    def connect(user_id: str, credential: tuple[str, str] = ("cookie", "secret")) -> str:
         sid = f"sid-{user_id}"
-        sessions[sid] = {"user_id": user_id, "workspaces": set(), "broadcast": set()}
+        sessions[sid] = {
+            "user_id": user_id,
+            "credential": credential,
+            "workspaces": set(),
+            "broadcast": set(),
+        }
+        runtime._connected[sid] = user_id
         return sid
 
     return type(
@@ -185,3 +194,269 @@ async def test_a_joined_socket_is_in_its_workspace_room(team: NexusIam, monkeypa
 
     await runtime.leave_workspace(sid, {"workspace_id": "ws-1"})
     assert "workspace:ws-1" not in server.rooms(sid)
+
+
+# -- #904 C9: Socket.IO keeps packets out of the log ---------------------------------------------
+
+
+def test_socketio_does_not_log_packets_at_info() -> None:
+    """Engine.IO and Socket.IO log every packet's content at INFO (CONNECT's
+    ``auth`` with its token included): both stay at WARNING or above."""
+    import logging
+
+    assert runtime.sio.logger.getEffectiveLevel() >= logging.WARNING
+    assert runtime.sio.eio.logger.getEffectiveLevel() >= logging.WARNING
+
+
+@pytest.mark.asyncio
+async def test_a_connect_packet_with_a_token_logs_no_token(monkeypatch, caplog) -> None:
+    import logging
+
+    from engineio import packet as eio_packet
+    from engineio.async_socket import AsyncSocket
+
+    secret = "tok-0123456789-secret"
+    monkeypatch.setattr(runtime.sio.eio, "_trigger_event", AsyncMock())
+    caplog.set_level(logging.DEBUG)
+
+    socket = AsyncSocket(runtime.sio.eio, "eio-sid-1")
+    await socket.receive(eio_packet.Packet(eio_packet.MESSAGE, data=f'0{{"token":"{secret}"}}'))
+
+    assert secret not in caplog.text
+
+
+# -- #904 C8: private events, and sockets that outlive their rights ------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_connected_socket_is_in_its_users_own_room(monkeypatch) -> None:
+    """What is the user's alone (their ingestion jobs) goes to ``user:<id>``,
+    which their sockets enter when they connect, and nobody else's."""
+    import socketio
+
+    server = socketio.AsyncServer(async_mode="asgi")
+    monkeypatch.setattr(runtime, "sio", server)
+    monkeypatch.setattr(runtime, "_connected", {})
+    sessions: dict[str, dict] = {}
+    monkeypatch.setattr(server, "session", lambda s: _SessionContext(sessions.setdefault(s, {})))
+    sid = await server.manager.connect("eio-member", "/")
+
+    assert await runtime._accept(sid, "member", ("cookie", "secret")) is True
+
+    assert runtime.user_room("member") in server.rooms(sid)
+    assert runtime.user_room("other") not in server.rooms(sid)
+
+
+@pytest.mark.asyncio
+async def test_a_socket_whose_session_ended_is_disconnected(team: NexusIam, socket, monkeypatch):
+    """Logout, suspension or a revoked session: the next check disconnects the
+    socket, whatever rooms it is in."""
+    disconnect = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
+    live: dict[str, str | None] = {"secret-member": "member", "secret-admin": "admin"}
+
+    async def session_user(secret: str) -> str | None:
+        return live.get(secret)
+
+    monkeypatch.setattr(runtime, "_session_user", session_user)
+    member = socket.connect("member", ("cookie", "secret-member"))
+    admin = socket.connect("admin", ("cookie", "secret-admin"))
+    await runtime.join_workspace(member, {"workspace_id": "ws-1"})
+
+    live["secret-member"] = None  # the member signed out
+    await runtime.revalidate_sockets()
+
+    disconnect.assert_awaited_once_with(member)
+    assert admin in runtime._connected
+
+
+@pytest.mark.asyncio
+async def test_a_bearer_socket_is_disconnected_once_its_token_is_refused(
+    team: NexusIam, socket, monkeypatch
+) -> None:
+    disconnect = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
+    monkeypatch.setattr(runtime, "bearer_credential", AsyncMock(return_value=None))
+    sid = socket.connect("member", ("bearer", "expired-token"))
+
+    await runtime.revalidate_sockets()
+
+    disconnect.assert_awaited_once_with(sid)
+
+
+@pytest.mark.asyncio
+async def test_a_socket_leaves_a_workspace_its_user_lost(team: NexusIam, socket, monkeypatch):
+    """Removed from a workspace (or suspended there): the socket leaves its room
+    at the next check, and may no longer send into it."""
+    monkeypatch.setattr(runtime, "_session_user", AsyncMock(return_value="member"))
+    sid = socket.connect("member", ("cookie", "secret-member"))
+    await runtime.join_workspace(sid, {"workspace_id": "ws-1"})
+    assert socket.sessions[sid]["broadcast"] == {"ws-1"}
+
+    team.deny("member", ["nexus:*"], ["*"], team.workspace("org-1", "ws-1"))
+    await runtime.revalidate_sockets()
+
+    socket.leave_room.assert_awaited_with(sid, "workspace:ws-1")
+    assert socket.sessions[sid]["workspaces"] == set()
+    assert socket.sessions[sid]["broadcast"] == set()
+    assert "member" not in runtime.workspace_presence.get("ws-1", set())
+    data = {"workspace_id": "ws-1", "conversation_id": "conv-1"}
+    assert await runtime.typing_start(sid, data) == {"error": "workspace not joined"}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_keeps_the_socket_until_the_next_one(
+    team: NexusIam, socket, monkeypatch
+) -> None:
+    """A lookup that fails (the database away) is no answer: the socket stays,
+    and the next check decides."""
+    disconnect = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
+    monkeypatch.setattr(runtime, "_session_user", AsyncMock(side_effect=OSError("db down")))
+    socket.connect("member", ("cookie", "secret-member"))
+
+    await runtime.revalidate_sockets()
+
+    disconnect.assert_not_awaited()
+
+
+# -- review round 1: "cannot check now" is not "ended" ---------------------------------------------
+
+
+@pytest.fixture
+def sessions_of(monkeypatch):
+    """The session store as the socket check reads it: secret -> "live", "ended"
+    or "unavailable" (its provider away during a due refresh)."""
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime as oidc_runtime
+    from naas_abi.apps.nexus.apps.api.app.services.oidc.service import (
+        SessionRefreshUnavailable,
+    )
+
+    states: dict[str, str] = {}
+
+    class Db:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Service:
+        async def resolve(self, secret):
+            state = states.get(secret, "ended")
+            if state == "unavailable":
+                raise SessionRefreshUnavailable("idp")
+            if state == "ended":
+                return None
+            return SimpleNamespace(id=f"s-{secret}", user_id=secret.removeprefix("secret-"))
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", Db)
+    monkeypatch.setattr(oidc_runtime, "RUNTIME", SimpleNamespace(service=lambda db: Service()))
+    monkeypatch.setattr(runtime.view_as_runtime, "is_viewing", AsyncMock(return_value=False))
+    return states
+
+
+@pytest.mark.asyncio
+async def test_a_session_its_provider_cannot_refresh_now_keeps_its_socket(
+    team: NexusIam, socket, sessions_of, monkeypatch
+) -> None:
+    """The identity provider restarting while a session's refresh is due: the
+    socket stays, and the next check decides. A session that ended is still cut."""
+
+    async def gone(sid):  # as the server's disconnect handler does
+        runtime._connected.pop(sid, None)
+
+    disconnect = AsyncMock(side_effect=gone)
+    monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
+    away = socket.connect("member", ("cookie", "secret-member"))
+    ended = socket.connect("admin", ("cookie", "secret-admin"))
+    sessions_of["secret-member"] = "unavailable"
+    sessions_of["secret-admin"] = "ended"
+
+    await runtime.revalidate_sockets()
+
+    disconnect.assert_awaited_once_with(ended)
+    assert away in runtime._connected
+
+    sessions_of["secret-member"] = "live"
+    await runtime.revalidate_sockets()
+    assert disconnect.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_bearer_check_that_errors_keeps_the_socket(team: NexusIam, socket, monkeypatch):
+    """A token that cannot be checked now (IAM away) is not a refused one."""
+    disconnect = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
+    calls: list[dict] = []
+
+    async def bearer_credential(token, **kwargs):
+        calls.append(kwargs)
+        if kwargs.get("strict"):
+            raise OSError("IAM away")
+        return None
+
+    monkeypatch.setattr(runtime, "bearer_credential", bearer_credential)
+    socket.connect("member", ("bearer", "a-token"))
+
+    await runtime.revalidate_sockets()
+
+    disconnect.assert_not_awaited()
+    assert calls == [{"strict": True}]
+
+
+# -- the Origin check is never off (#904 review, from the #914 security note) ------
+#
+# engineio checks a browser's Origin only when ``cors_allowed_origins != []``: an
+# empty list turns the check off. A deployed Nexus whose ``api.cors_origins``
+# holds no https origin leaves ``trusted_cors_origins`` empty.
+
+
+def _deployed(monkeypatch, frontend_url: str, origins: list[str]) -> FastAPI:
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "frontend_url", frontend_url)
+    monkeypatch.setattr(
+        runtime.sio.eio, "cors_allowed_origins", runtime.sio.eio.cors_allowed_origins
+    )
+    # The server takes WebSocket only (#1797); the Origin is checked first, so a
+    # polling handshake shows it: polling is let in for these tests alone.
+    monkeypatch.setattr(runtime.sio.eio, "transports", ["polling", "websocket"])
+    app = FastAPI()
+    app.state.abi_cors_origins = origins
+    return runtime.init_websocket(app)
+
+
+async def _handshake(app: FastAPI, origin: str) -> int:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://nexus.example.com") as http:
+        r = await http.get("/ws/socket.io/?EIO=4&transport=polling", headers={"Origin": origin})
+    return r.status_code
+
+
+def test_the_server_starts_with_the_origin_check_on() -> None:
+    assert runtime.sio.eio.cors_allowed_origins != []
+
+
+@pytest.mark.asyncio
+async def test_no_trusted_origin_falls_back_to_the_https_web_app(monkeypatch) -> None:
+    app = _deployed(monkeypatch, "https://nexus.example.com", ["http://nexus.example.com"])
+
+    assert runtime.sio.eio.cors_allowed_origins == ["https://nexus.example.com"]
+    assert await _handshake(app, "https://evil.example") == 400
+    assert await _handshake(app, "https://nexus.example.com") == 200
+
+
+@pytest.mark.asyncio
+async def test_no_trusted_origin_and_no_https_web_app_refuses_every_origin(
+    monkeypatch,
+) -> None:
+    app = _deployed(monkeypatch, "http://nexus.example.com", ["http://nexus.example.com"])
+
+    assert runtime.sio.eio.cors_allowed_origins != []
+    assert await _handshake(app, "https://evil.example") == 400
+    assert await _handshake(app, "http://nexus.example.com") == 400

@@ -169,7 +169,12 @@ async def test_a_new_organization_and_workspace_get_their_access_and_groups(worl
         org_access.id,
     )
     # #1585: "<O> people" and "<W> workspace" (membership groups), and the admins.
-    assert {g.name for g in org_groups.values()} == {"Acme people", "Acme admins"}
+    assert {g.name for g in org_groups.values() if not g.level_group} == {
+        "Acme people",
+        "Acme admins",
+    }
+    # Its level groups (#905), when made: the organization's own, marked as such.
+    assert {g.name for g in org_groups.values() if g.level_group} <= {"Members", "Viewers"}
     assert {g.name for g in ws_groups.values()} == {"Alpha workspace", "Alpha admins"}
     assert org_groups[org_record.members_group_id].membership_of == org_container("acme")
     assert ws_groups[ws_record.members_group_id].membership_of == ALPHA

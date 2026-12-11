@@ -6,10 +6,12 @@ with ``configure``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import HTTPException
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
@@ -38,6 +40,15 @@ from starlette.datastructures import Headers
 from starlette.types import Scope
 
 CSRF_HEADER = "x-csrf-token"
+BINDING_COOKIE = "nexus_oidc_binding"
+# ``__Host-``: a browser keeps a cookie of this prefix only when it is Secure, has
+# Path=/ and no Domain, so no other origin of the site (a Coder app on a sibling
+# subdomain) can set one in its place (#904 A3).
+HOST_PREFIX = "__Host-"
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# Around a cookie pair, only what HTTP allows (space, tab); a name is visible ASCII.
+_OWS = " \t"
+_TOKEN_NAME = re.compile(r"[\x21-\x7e]+")
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # What a request is for, as the browser states it (``Sec-Fetch-Dest``): a page
 # or a frame showing an API response. The cookie never authenticates one: a link
@@ -53,6 +64,32 @@ def is_document_request(headers: Headers) -> bool:
         headers.get("sec-fetch-dest", "").strip().lower() in _DOCUMENT_DESTINATIONS
         or headers.get("sec-fetch-mode", "").strip().lower() == "navigate"
     )
+
+
+def secure_cookies() -> bool:
+    """Secure, except for a deployment served over plain http on this machine
+    (``abi dev``): a browser may keep a Secure cookie on http://localhost, but
+    Safari, scripts and proxies do not, and the sign-in would end in
+    ``browser_mismatch``. Anything else is Secure."""
+    url = urlparse(settings.frontend_url)
+    return not (url.scheme == "http" and url.hostname in _LOCAL_HOSTS)
+
+
+def _cookie_name(name: str) -> str:
+    return f"{HOST_PREFIX}{name}" if secure_cookies() else name
+
+
+def session_cookie_name() -> str:
+    """``__Host-<oidc_session_cookie>`` (``__Host-nexus_session``) wherever cookies
+    are Secure; the bare name only over plain http on this machine. A cookie of
+    the bare name is never read where the prefixed one is used: it is the one a
+    sibling subdomain can still plant."""
+    return _cookie_name(settings.oidc_session_cookie)
+
+
+def binding_cookie_name() -> str:
+    """The cookie binding a sign-in in flight to its browser, prefixed alike."""
+    return _cookie_name(BINDING_COOKIE)
 
 
 def redirect_uri() -> str:
@@ -128,19 +165,36 @@ def refresh_unavailable(request: Any) -> HTTPException | None:
     )
 
 
-def session_secret(headers: Headers) -> str | None:
-    from http.cookies import SimpleCookie
+def cookie_values(raw: str | None, name: str) -> list[str]:
+    """Every value of the cookie ``name`` in a ``Cookie`` header, in order. Lenient:
+    a malformed pair (no ``=``, a stray quote) is skipped, never the end of the
+    header, so a junk cookie set before the real one hides nothing (#904 A3).
 
-    raw = headers.get("cookie")
-    if not raw:
+    Only space and tab are trimmed around a name (RFC 6265's OWS), and a name with a
+    byte outside a token's ``0x21-0x7E`` is no cookie of ours: Starlette decodes the
+    header as Latin-1, and ``str.strip()`` would turn a cookie a browser keeps as
+    ``\xa0__Host-nexus_session`` (an ordinary name, so a sibling subdomain may set it
+    with ``Domain=``) into ``__Host-nexus_session`` (#906 security review)."""
+    found: list[str] = []
+    for pair in (raw or "").split(";"):
+        key, separator, value = pair.partition("=")
+        key = key.strip(_OWS)
+        if separator and key == name and _TOKEN_NAME.fullmatch(key):
+            found.append(value.strip(_OWS))
+    return found
+
+
+def session_secret(headers: Headers) -> str | None:
+    """The secret of the request's session cookie, None without exactly one. Two
+    cookies of the name (one set with ``Domain=`` by another origin of the site,
+    or a path-scoped one) name no session: which one is the browser's own cannot
+    be told, and neither is used."""
+    values = [
+        v for raw in headers.getlist("cookie") for v in cookie_values(raw, session_cookie_name())
+    ]
+    if len(values) != 1 or not values[0]:
         return None
-    cookie = SimpleCookie()
-    try:
-        cookie.load(raw)
-    except Exception:  # noqa: BLE001 - a malformed header names no session
-        return None
-    morsel = cookie.get(settings.oidc_session_cookie)
-    return morsel.value if morsel is not None and morsel.value else None
+    return values[0]
 
 
 async def cookie_auth(scope: Scope) -> CookieAuth | None:

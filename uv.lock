@@ -3696,6 +3696,7 @@ dependencies = [
     { name = "python-socketio" },
     { name = "pyyaml" },
     { name = "redis" },
+    { name = "regex" },
     { name = "sqlalchemy" },
     { name = "sqlite-vec" },
     { name = "structlog" },
@@ -3734,6 +3735,7 @@ requires-dist = [
     { name = "python-socketio", specifier = ">=5.16.1" },
     { name = "pyyaml" },
     { name = "redis", specifier = ">=5.0.0" },
+    { name = "regex", specifier = ">=2024.11.6" },
     { name = "sqlalchemy", specifier = ">=2.0.0" },
     { name = "sqlite-vec", specifier = ">=0.1.9" },
     { name = "structlog", specifier = ">=24.1.0" },
@@ -3939,7 +3941,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "authlib", specifier = ">=1.6,<2" },
+    { name = "authlib", specifier = ">=1.8,<2" },
     { name = "cryptography", specifier = ">=43" },
     { name = "naas-abi-proto", editable = "libs/naas-abi-proto" },
     { name = "naas-abi-sdk", editable = "libs/naas-abi-sdk" },

@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -233,15 +234,40 @@ _FREE_VARIABLE = re.compile(r"\$\{(?!scope\})[^}]+\}")
 _PROVIDER_NAME = re.compile(r"^[a-z0-9-]{1,32}$")
 
 
+def email_key(value: str | None) -> str | None:
+    """The one form an address of a pending grant is kept and matched in, or None
+    when it has none: the built-in IdP's rule (``naas_abi_idp.service.normalize_email``).
+    The local part is ASCII and lowercased, the domain in its IDNA ASCII form
+    (``xn--``); no control, format or space character. ``str.lower`` alone folds
+    look-alikes (U+212A KELVIN SIGN is ``k``), so an address a provider verified
+    could claim the grant of another one (#904 En1)."""
+    email = (value or "").strip()
+    if not email or len(email) > 320:
+        return None
+    if any(unicodedata.category(ch)[0] in "CZ" for ch in email):
+        return None
+    local, at, domain = email.rpartition("@")
+    if not at or not local or not domain or not local.isascii():
+        return None
+    local, domain = local.lower(), domain.lower()
+    if not domain.isascii():
+        try:
+            domain = domain.encode("idna").decode("ascii")
+        except UnicodeError:
+            return None
+    return f"{local}@{domain}"
+
+
 def _grantee(provider: str, value: str, *, email: bool = True) -> tuple[str, str]:
-    """A provider name, and an email (lower case) or a groups claim value."""
+    """A provider name, and an email (``email_key``) or a groups claim value."""
     if not _PROVIDER_NAME.match(provider or ""):
         raise ValueError(f"{provider!r} is not a provider name")
     value = (value or "").strip()
     if email:
-        value = value.lower()
-        if "@" not in value[1:-1] or any(c.isspace() for c in value):
+        key = email_key(value)
+        if key is None or "@" not in key[1:-1]:
             raise ValueError(f"{value!r} is not an email address")
+        value = key
     elif not value:
         raise ValueError("A binding names a groups claim value")
     return provider, value
@@ -2501,13 +2527,20 @@ class IAMService(IIAMService, PolicySource):
         self, action: str, group_id: str, member_id: str
     ) -> tuple[PrincipalRecord, tuple[str, ...]]:
         """``action`` (``iam:AddGroupMember`` or ``iam:RemoveGroupMember``) on
-        the group, as its owner names it. For a level group, also allowed to
-        whoever holds it on the group named in one of the person's containers
-        (within the group's owner): an admin of any of their workspaces, of
-        their organisation, the platform admin. Returns the group and those
-        containers (empty when the group's own name allowed it)."""
+        the group, as its owner names it. For a level group owned by a
+        container, also allowed to whoever holds it on the group named in one of
+        the person's containers within that owner: an admin of any of their
+        workspaces of the organisation, of the organisation, the platform admin.
+        A level group of the platform takes no such change: it would reach every
+        organisation (#905). Returns the group and those containers (empty when
+        the group's own name allowed it)."""
         group = self._find_group(group_id)
-        if group is not None and group.level_group and group.status != "deleted":
+        if (
+            group is not None
+            and group.level_group
+            and group.status != "deleted"
+            and group.owner_scope != PLATFORM_SCOPE
+        ):
             if self.authorize(
                 action, group_resource(group_id, group.owner_scope)
             ).allowed:
@@ -3909,8 +3942,7 @@ class IAMService(IIAMService, PolicySource):
     def _invited_caller(self, grant: PendingGrant) -> bool:
         """Whether ``grant`` invites the caller (its provider and email)."""
         return any(
-            record.provider == grant.provider
-            and (record.email or "").strip().lower() == grant.email
+            record.provider == grant.provider and email_key(record.email) == grant.email
             for record in self._callers()
         )
 
@@ -4912,7 +4944,10 @@ class IAMService(IIAMService, PolicySource):
         policy_id: str | None = None,
     ) -> list[PendingGrant]:
         if email is not None:
-            email = email.strip().lower()
+            key = email_key(email)
+            if key is None:
+                return []  # no grant is kept for an address with no key
+            email = key
         found = self.store.list_pending_grants(
             provider=provider, email=email, policy_id=policy_id
         )
@@ -4964,7 +4999,9 @@ class IAMService(IIAMService, PolicySource):
             or not user.provider
         ):
             return []
-        email = user.email.strip().lower()
+        email = email_key(user.email)
+        if email is None:
+            return []  # a look-alike or malformed address matches no grant
         # Every sign-in asks: the common answer (no invitation for this person)
         # costs one read of the revision, the index of who has pending grants
         # being rebuilt only when the store changed.
@@ -5473,6 +5510,35 @@ class IAMService(IIAMService, PolicySource):
         self.secrets.put(ENGINE_KEY_SECRET, created.value)
         return created.value
 
+    def expiring_module_keys(
+        self, within: timedelta, *, now: datetime | None = None
+    ) -> list[tuple[str, KeyRecord]]:
+        """The usable keys of module accounts that expire within ``within``,
+        with each account's name, soonest first. In process only (the engine's
+        warning, ``engine/key_expiry.py``): no caller is authorized."""
+        now = now or datetime.now(UTC)
+        names: dict[str, str | None] = {}
+        found: list[tuple[str, KeyRecord]] = []
+        for key in self.store.list_keys(None):
+            if (
+                key.kind != "service"
+                or key.expires_at is None
+                or not key.usable(now)
+                or key.expires_at > now + within
+            ):
+                continue
+            if key.principal_id not in names:
+                try:
+                    names[key.principal_id] = self.store.get_principal(
+                        key.principal_id
+                    ).name
+                except IAMNotFoundError:
+                    names[key.principal_id] = None
+            name = names[key.principal_id]
+            if name is not None and modules.parse_account(name) is not None:
+                found.append((name, key))
+        return sorted(found, key=lambda pair: pair[1].expires_at or now)
+
     def provision_first_party_module(
         self,
         project: str,
@@ -5609,7 +5675,7 @@ class IAMService(IIAMService, PolicySource):
 
         * A service account's key is ``service``: at most five active;
           ``ci/*`` keys expire in 90 days unless told otherwise, module keys
-          never do.
+          (``module/...``) in a year, and at most then.
         * A user's key is ``personal`` (default): an API key for
           ``abi:delegated:api-key``, or a coding environment's with
           ``audience=abi:delegated:coding`` and the environment as ``resource``.
@@ -6745,6 +6811,7 @@ def _platform_companion(
 # user's API keys, coding keys (one per environment), grants (one per open link).
 _KEY_LIMITS = {"service": 5, "api-key": 5, "coding": 50, "grant": 1000}
 _PERSONAL_YEAR = timedelta(days=365)
+_MODULE_KEY_YEAR = timedelta(days=365)
 _GRANT_LIFE = timedelta(hours=8)
 _GRANT_RETENTION = timedelta(days=1)
 
@@ -6776,6 +6843,14 @@ class _KeySpec:
         if requested is not None and requested <= now:
             raise ValueError("A key cannot expire in the past")
         if self.kind == "service":
+            if modules.parse_account(name) is not None:
+                # A module's key: a year by default and at most, rotated with
+                # overlap (five active keys); abi dev up makes one per start.
+                if requested is None:
+                    return now + _MODULE_KEY_YEAR
+                if requested > now + _MODULE_KEY_YEAR + timedelta(days=1):
+                    raise ValueError("A module key lasts one year at most")
+                return requested
             if requested is None and (name or "").startswith("ci/"):
                 return now + timedelta(days=90)
             return requested

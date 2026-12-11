@@ -1,9 +1,10 @@
 # Development services for the Nexus Makefile. Their credentials are fixed
-# (nexus/nexus, minioadmin), so they listen on this machine only.
+# (nexus/nexus, minioadmin), so they listen on this machine only. Images are
+# pinned by version and digest; Dependabot (docker-compose) updates them.
 services:
   # PostgreSQL database
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     container_name: nexus-postgres
     environment:
       POSTGRES_USER: nexus
@@ -21,7 +22,7 @@ services:
 
   # Redis for caching and sessions
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: nexus-redis
     ports:
       - "127.0.0.1:6379:6379"
@@ -35,7 +36,9 @@ services:
 
   # MinIO for S3-compatible file storage
   minio:
-    image: minio/minio:latest
+    # MinIO stopped publishing public images; pgsty/minio is built from its
+    # source, as in the repository's stack.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     container_name: nexus-minio
     environment:
       MINIO_ROOT_USER: minioadmin

@@ -13,7 +13,7 @@ from naas_abi_core.apps.api.module_routes import mount_module_apis
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
-KEY = "deployment-key"
+KEY = "deployment-key-5c1f8e2a9b7d4036e8a1"
 ORIGIN = "https://app.example.test"
 
 

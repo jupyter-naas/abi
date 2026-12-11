@@ -56,7 +56,8 @@ def test_members_and_up_broadcast(world, user: str) -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "broadcasted", "workspace_id": "ws-1"}
-    assert world.broadcasts == [("ws-1", "workspace.alert", {"ok": True})]
+    # Stamped with who sent it (#904, C8).
+    assert world.broadcasts == [("ws-1", "workspace.alert", {"ok": True, "sender_id": user})]
 
 
 @pytest.mark.parametrize("user", ["viewer", "stranger"])

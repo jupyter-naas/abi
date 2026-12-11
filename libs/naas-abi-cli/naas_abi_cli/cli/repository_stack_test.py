@@ -185,3 +185,28 @@ def test_the_repository_mcp_server_keeps_off_by_default_and_holds_no_key() -> No
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
     assert "ABI_API_KEY" not in names
     assert "MCP_ALLOWED_HOSTS" in names
+
+
+def _environment_keys(service: dict) -> set[str]:
+    environment = service.get("environment") or []
+    if isinstance(environment, dict):
+        return set(environment)
+    return {item.split("=", 1)[0] for item in environment}
+
+
+def test_the_web_app_and_caddy_never_get_the_deployment_key() -> None:
+    """Hn3: neither reads ABI_API_KEY; a copy in their environment is one
+    more place it leaks from (docker inspect, a crash dump)."""
+    services = _services()
+    for name in ("nexus-web", "caddy"):
+        assert "ABI_API_KEY" not in _environment_keys(services[name]), name
+
+
+def test_the_env_example_ships_no_deployment_key() -> None:
+    """H2: `.env.example` once held ABI_API_KEY=placeholder, which the API
+    accepted as the deployment's key. `abi dev up` and `abi stack start`
+    generate it."""
+    example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    assert not re.search(r"^\s*ABI_API_KEY\s*=", example, re.MULTILINE)
+    guide = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert "`ABI_API_KEY`, `NEXUS_API_URL`): copy those" not in guide

@@ -539,3 +539,33 @@ def test_new_project_keeps_a_placeholder_administrator_to_dev(
         assert refused.exit_code != 0
         assert "receives no mail" in refused.output
         assert 'owner_email: "admin@example.com"  ->' in refused.output
+
+
+def test_the_new_project_runs_its_own_abi_without_abi_trust(
+    tmp_path, monkeypatch
+) -> None:
+    """#915 (Hn11): `abi` re-runs as the project's own CLI only in a trusted
+    project; the one `abi new project` made is."""
+    from naas_abi_cli.cli import bootstrap
+
+    result = _invoke_new_project(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert bootstrap.is_trusted_project(tmp_path / "demo")
+    assert not bootstrap.is_trusted_project(tmp_path)
+
+
+def test_a_project_is_made_when_its_trust_cannot_be_recorded(
+    tmp_path, monkeypatch
+) -> None:
+    """A read-only or missing config folder: the project is made all the same
+    (module, dependencies), and the user is told to run `abi trust`."""
+
+    def unwritable(_root) -> None:
+        raise PermissionError(13, "Permission denied", "/home/x/.config")
+
+    monkeypatch.setattr(project, "trust_project", unwritable)
+    result = _invoke_new_project(tmp_path, monkeypatch)
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "demo" / "src").is_dir()
+    assert "abi trust" in result.output

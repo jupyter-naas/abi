@@ -91,8 +91,14 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_VectorStoreSe
     VectorStoreAdapterQdrantInMemoryConfiguration,
     VectorStoreServiceConfiguration,
 )
+from naas_abi_core.engine.engine_configuration.rendered_secrets import (
+    RenderedSecrets,
+)
+from naas_abi_core.engine.engine_configuration.rendered_secrets import (
+    finalize as finalize_secret,
+)
 from naas_abi_core.services.secret.Secret import Secret
-from naas_abi_core.services.secret.SecretPorts import ISecretAdapter
+from naas_abi_core.services.secret.SecretPorts import InvalidSecretKey, ISecretAdapter
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from rich.prompt import Prompt
 
@@ -877,9 +883,12 @@ class EngineConfiguration(BaseModel):
 
         # autoescape stays off intentionally: this renders YAML config, not HTML.
         # HTML-escaping would corrupt config values (e.g. & < > in secrets/URLs).
+        # A secret prints as a token, replaced once the YAML is parsed
+        # (rendered_secrets): its value is never YAML.
         env = Environment(  # nosec B701 - YAML rendering, no HTML/XSS surface
             loader=_YamlCommentAwareLoader(root),
             undefined=ChainableUndefined,
+            finalize=finalize_secret,
         )
 
         def load_csv(path: str, **reader_kwargs) -> list[dict]:
@@ -1019,13 +1028,19 @@ class EngineConfiguration(BaseModel):
 
             def __init__(
                 self,
+                rendered: RenderedSecrets,
                 secret_service: Secret | None = None,
                 bootstrap_dotenv_adapter: ISecretAdapter | None = None,
             ):
+                self.rendered = rendered
                 self.secret_service = secret_service
                 self.bootstrap_dotenv_adapter = bootstrap_dotenv_adapter
 
             def __getattr__(self, name):
+                value = self._lookup(name)
+                return self.rendered.value(value) if isinstance(value, str) else value
+
+            def _lookup(self, name):
                 if self.secret_service is None:
                     # This rule is used only when doing the first pass configuration to load the secret service.
 
@@ -1054,19 +1069,24 @@ class EngineConfiguration(BaseModel):
                         f"[bold yellow]Secret '{name}' not found.[/bold yellow] Please enter the value for [cyan]{name}[/cyan]",
                         password=False,
                     )
-                    self.secret_service.set(name, value)
+                    try:
+                        self.secret_service.set(name, value)
+                    except InvalidSecretKey as exc:
+                        # A name the store does not keep (ReservedSecretKey):
+                        # used for this boot only.
+                        logger.warning(f"Secret '{name}' is not saved: {exc}")
                     return value
                 return secret
 
-        first_pass_data = yaml.safe_load(
-            StringIO(
-                cls._render_yaml_template(
-                    env,
-                    yaml_content,
-                    secret=SecretServiceWrapper(
-                        bootstrap_dotenv_adapter=bootstrap_dotenv_adapter
-                    ),
-                )
+        first_pass_secrets = RenderedSecrets()
+        first_pass_data = first_pass_secrets.load(
+            cls._render_yaml_template(
+                env,
+                yaml_content,
+                secret=SecretServiceWrapper(
+                    first_pass_secrets,
+                    bootstrap_dotenv_adapter=bootstrap_dotenv_adapter,
+                ),
             )
         )
 
@@ -1078,11 +1098,14 @@ class EngineConfiguration(BaseModel):
 
         logger.debug(f"Yaml content: {yaml_content}")
 
+        rendered_secrets = RenderedSecrets()
         templated_yaml = cls._render_yaml_template(
-            env, yaml_content, secret=SecretServiceWrapper(secret_service)
+            env,
+            yaml_content,
+            secret=SecretServiceWrapper(rendered_secrets, secret_service),
         )
 
-        data = yaml.safe_load(StringIO(templated_yaml))
+        data = rendered_secrets.load(templated_yaml)
         if overlay:
             data = deep_merge(data, overlay)
 

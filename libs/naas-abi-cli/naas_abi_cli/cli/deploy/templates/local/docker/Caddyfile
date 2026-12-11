@@ -1,21 +1,8 @@
 {$PUBLIC_WEB_HOST:localhost} {
-    # A remote module's app link goes through nexus-web: the API redirects it
-    # to the app's grant URL, which nexus-web points at the API host. A remote
-    # app never runs on this host.
-    handle /app-html/remote/* {
-        reverse_proxy nexus-web:3000 {
-            header_up X-Forwarded-Proto {scheme}
-            header_up X-Forwarded-Host {host}
-        }
-    }
-    # Same-origin /app-html/ → ABI without forging ABI_API_KEY (anonymous
-    # browsers must present a scoped JWT / cookie / user Bearer).
-    handle /app-html/* {
-        reverse_proxy abi:9879 {
-            header_up X-Forwarded-Proto {scheme}
-            header_up X-Forwarded-Host {host}
-        }
-    }
+    # Everything on this host goes to nexus-web, /app-html/ included: a
+    # module's app (bundled or remote) never runs on this origin. nexus-web
+    # sends an app link to the app's grant URL on the API host, where the app
+    # runs sandboxed (/app-module/, /app-remote/).
     handle {
         reverse_proxy nexus-web:3000 {
             header_up X-Forwarded-Proto {scheme}

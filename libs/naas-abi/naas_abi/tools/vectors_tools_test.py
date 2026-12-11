@@ -14,6 +14,11 @@ from typing import Any
 
 import pytest
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
+from naas_abi_core.services.agent.confirmation import (
+    AWAITING_CONFIRMATION,
+    confirmations_granted,
+    run_confirmation,
+)
 
 from naas_abi.agents.feature.context import nexus_feature_context
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
@@ -38,7 +43,9 @@ def agent_world(world, monkeypatch) -> Iterator[Any]:  # noqa: F811
 
     monkeypatch.setattr(tools, "_service", service)
     monkeypatch.setattr(tools, "run_db", lambda fn: asyncio.run(fn(object())))
-    yield world
+    # The user confirmed each deletion (asking first: below).
+    with confirmations_granted():
+        yield world
 
 
 @contextmanager
@@ -313,3 +320,60 @@ def test_no_vector_data_field_but_metadata_reaches_the_model(agent_world) -> Non
     )
     for row in page["vectors"] + hits["hits"]:
         assert "payload" not in row
+
+
+def _turn(user: str) -> tuple[Any, Any]:
+    """A chat turn of ``user``: no grant (the fixture's is not the turn's), a channel
+    the chat would show its confirmations on. Its context and the store."""
+    import contextvars
+
+    from naas_abi_core.services.agent import confirmation
+
+    store = confirmation.PendingConfirmations()
+    ctx = contextvars.copy_context()
+
+    def bind() -> None:
+        confirmation._granted.set(False)
+        confirmation.agent_confirmation_channel.set(
+            confirmation.ConfirmationChannel(user_id=user, thread_id="t1", store=store)
+        )
+
+    ctx.run(bind)
+    return ctx, store
+
+
+def test_a_deletion_from_a_turn_waits_for_the_user(agent_world) -> None:
+    """C3 (#908): a turn that read a page or a document cannot delete vectors or drop a
+    collection by itself. A declined call deletes nothing; an approved one runs as the
+    turn that asked, IAM deciding again."""
+    found = {t.name: t for t in tools.vectors_tools()}
+
+    def call(ctx: Any, user: str, name: str, **args: Any) -> Any:
+        def run() -> Any:
+            with _as(user):
+                return found[name].invoke(args)
+
+        return ctx.run(run)
+
+    ctx, store = _turn("admin")
+    before = _run("admin", "describe_vector_collection", collection="chat_one")
+    vectors = call(
+        ctx, "admin", "delete_collection_vectors", collection="chat_one", ids=["c0"]
+    )
+    assert vectors["status"] == AWAITING_CONFIRMATION, vectors
+    assert "chat_one" in vectors["action"]
+    declined = run_confirmation(
+        vectors["confirmation_id"], user_id="admin", approve=False, store=store
+    )
+    assert declined["status"] == "declined"
+    assert _run("admin", "describe_vector_collection", collection="chat_one") == before
+
+    root, root_store = _turn("root")
+    drop = call(root, "root", "delete_vector_collection", collection="chat_one")
+    assert drop["status"] == AWAITING_CONFIRMATION, drop
+    assert "chat_one" in _names("admin")
+    done = run_confirmation(
+        drop["confirmation_id"], user_id="root", approve=True, store=root_store
+    )
+    assert done["status"] == "done", done
+    assert "chat_one" not in _names("admin")

@@ -292,6 +292,29 @@ def test_rate_limiting_stays_on_in_local_development() -> None:
     assert settings.rate_limit_enabled is True
 
 
+def test_usage_limits_set_in_nexus_config_reach_the_api_settings() -> None:
+    """``nexus_config.usage_limits`` (#904, C10): what a deployment sets is what the
+    API enforces, and a typo in a limit's name is refused, not ignored."""
+    from naas_abi import nexus_settings_kwargs
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    config = NexusConfig.model_validate(
+        {
+            "usage_limits": {
+                "model_turns_per_user": {"requests": 5, "window_seconds": 60},
+                "speech_models": ["openai/gpt-4o-mini-tts"],
+            }
+        }
+    )
+    settings = Settings(**nexus_settings_kwargs(config))
+
+    assert settings.usage_limits.model_turns_per_user.requests == 5
+    assert settings.usage_limits.speech_models == ["openai/gpt-4o-mini-tts"]
+    assert settings.usage_limits.model_turns_per_workspace.requests == 600
+    with pytest.raises(ValueError):
+        NexusConfig.model_validate({"usage_limits": {"model_turn_per_user": {}}})
+
+
 def test_nexus_urls_follow_the_environment_unless_yaml_sets_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -313,70 +336,90 @@ def test_nexus_urls_follow_the_environment_unless_yaml_sets_them(
     assert configured.api_url == "https://abi.example"
 
 
-def test_the_shared_pages_sso_secret_loads_and_is_ignored() -> None:
-    """``pages_sso_secret`` signed every portal's token; a project that still
-    sets it loads (``NexusConfig`` forbids unknown keys), and nothing signs with it."""
-    from naas_abi_core import logger
-
-    from naas_abi import nexus_settings_kwargs
-
-    said: list[str] = []
-    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
-    try:
-        config = NexusConfig.model_validate({"pages_sso_secret": "old-shared"})
-    finally:
-        logger.remove(sink)
-    assert "pages_sso_secret" not in nexus_settings_kwargs(config)
-    assert config.pages_sso_secrets == {}
-    assert any(
-        "pages_sso_secret is ignored" in line and "pages_sso_secrets" in line
-        for line in said
-    ), said
-    assert not any("old-shared" in line for line in said)
-
-
-def test_an_empty_pages_sso_secret_left_by_an_old_template_loads_silently() -> None:
-    from naas_abi_core import logger
-
-    from naas_abi import nexus_settings_kwargs
-
-    said: list[str] = []
-    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
-    try:
-        for empty in ("", "  ", None):
-            config = NexusConfig.model_validate({"pages_sso_secret": empty})
-            assert "pages_sso_secret" not in nexus_settings_kwargs(config)
-    finally:
-        logger.remove(sink)
-    assert not any("pages_sso_secret" in line for line in said), said
-
-
-def test_portal_sso_secrets_come_from_the_environment_as_json(
+def test_pages_sso_settings_follow_the_environment_unless_yaml_sets_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``PAGES_SSO_SECRETS`` is the map as JSON. An empty yaml map does not
-    override it, and an entry with an empty secret is no entry."""
+    """Review of #911: NexusConfig's empty default list shadowed
+    PAGES_SSO_PORTALS, so the portals could never come from the environment."""
     from naas_abi import nexus_settings_kwargs
     from naas_abi.apps.nexus.apps.api.app.core.config import Settings
 
     monkeypatch.setenv(
-        "PAGES_SSO_SECRETS", '{"acme.portal:site": "from-env", "acme.portal:other": ""}'
+        "PAGES_SSO_PORTALS",
+        '[{"organization": "acme", "hostnames": ["portal.acme.example"]}]',
     )
-    for yaml in (
-        {},
-        {"pages_sso_secrets": {}},
-        {"pages_sso_secrets": {"acme.portal:x": " "}},
-    ):
-        kwargs = nexus_settings_kwargs(NexusConfig.model_validate(yaml))
-        assert "pages_sso_secrets" not in kwargs, yaml
-        settings = Settings(_env_file=None, **kwargs)
-        assert settings.pages_sso_secrets == {"acme.portal:site": "from-env"}, yaml
+    monkeypatch.setenv("PAGES_SSO_SIGNING_KEY", "pem-from-env")
 
-    configured = NexusConfig(
-        pages_sso_secrets={"acme.portal:site": "from-yaml", "b:c": ""}
+    settings = Settings(**nexus_settings_kwargs(NexusConfig()))
+    assert [p.hostnames for p in settings.pages_sso_portals] == [
+        ["portal.acme.example"]
+    ]
+    assert settings.pages_sso_signing_key == "pem-from-env"
+
+    configured = Settings(
+        **nexus_settings_kwargs(
+            NexusConfig(
+                pages_sso_portals=[{"organization": "beta", "hostnames": ["b.example"]}]
+            )
+        )
     )
-    settings = Settings(_env_file=None, **nexus_settings_kwargs(configured))
-    assert settings.pages_sso_secrets == {"acme.portal:site": "from-yaml"}
+    assert [p.organization for p in configured.pages_sso_portals] == ["beta"]
+
+
+def test_the_retired_pages_sso_secrets_load_and_are_ignored() -> None:
+    """``pages_sso_secret`` (every portal's) and ``pages_sso_secrets`` (one per
+    app) were HMAC secrets a portal held; Nexus signs with ES256 now. A project
+    that still sets them loads (``NexusConfig`` forbids unknown keys), nothing
+    signs with them, and the warning names no value."""
+    from naas_abi_core import logger
+
+    from naas_abi import nexus_settings_kwargs
+
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
+    try:
+        config = NexusConfig.model_validate(
+            {
+                "pages_sso_secret": "old-shared",
+                "pages_sso_secrets": {"acme.portal:site": "old-per-app"},
+            }
+        )
+    finally:
+        logger.remove(sink)
+    kwargs = nexus_settings_kwargs(config)
+    assert "pages_sso_secret" not in kwargs and "pages_sso_secrets" not in kwargs
+    assert not hasattr(config, "pages_sso_secrets")
+    assert any(
+        "pages_sso_secret and pages_sso_secrets are ignored" in line
+        and "pages_sso_signing_key" in line
+        for line in said
+    ), said
+    assert not any("old-shared" in line or "old-per-app" in line for line in said)
+
+
+def test_an_empty_retired_secret_left_by_an_old_template_loads_silently() -> None:
+    from naas_abi_core import logger
+
+    from naas_abi import nexus_settings_kwargs
+
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
+    try:
+        for empty in (
+            {"pages_sso_secret": ""},
+            {"pages_sso_secret": "  "},
+            {"pages_sso_secret": None},
+            {"pages_sso_secrets": {}},
+            {"pages_sso_secrets": {"acme.portal:x": " "}},
+        ):
+            config = NexusConfig.model_validate(empty)
+            kwargs = nexus_settings_kwargs(config)
+            assert (
+                "pages_sso_secret" not in kwargs and "pages_sso_secrets" not in kwargs
+            )
+    finally:
+        logger.remove(sink)
+    assert not any("pages_sso_secret" in line for line in said), said
 
 
 def test_the_old_pages_sso_secret_env_signs_nothing(
@@ -385,10 +428,10 @@ def test_the_old_pages_sso_secret_env_signs_nothing(
     from naas_abi.apps.nexus.apps.api.app.core.config import Settings
 
     monkeypatch.setenv("PAGES_SSO_SECRET", "old-shared")
-    monkeypatch.delenv("PAGES_SSO_SECRETS", raising=False)
+    monkeypatch.setenv("PAGES_SSO_SECRETS", '{"acme.portal:site": "old-per-app"}')
     settings = Settings(_env_file=None)
-    assert settings.pages_sso_secrets == {}
     assert not hasattr(settings, "pages_sso_secret")
+    assert not hasattr(settings, "pages_sso_secrets")
 
 
 # --- the engine apart from the API (#1796) ---------------------------------------
@@ -534,23 +577,28 @@ def _with_store(
     return settings
 
 
+# Keys a start accepts (#904: twelve distinct characters at least); not secrets.
+STORED_KEY = "stored-worker-key-abcdefghijklmnopqrstuv"
+CONFIGURED_KEY = "configured-worker-key-abcdefghijklmnopqr"
+
+
 def test_an_api_worker_reads_the_stored_key(monkeypatch) -> None:
-    store = _SecretStore(stored="k" * 40)
+    store = _SecretStore(stored=STORED_KEY)
     settings = _with_store(monkeypatch, store)
 
     object.__new__(ABIModule)._resolve_secrets_key(may_generate=False)
 
-    assert settings.secrets_encryption_key == "k" * 40
+    assert settings.secrets_encryption_key == STORED_KEY
     assert store.written == []
 
 
 def test_an_api_worker_reads_the_configured_key(monkeypatch) -> None:
     store = _SecretStore()
-    settings = _with_store(monkeypatch, store, configured="c" * 40)
+    settings = _with_store(monkeypatch, store, configured=CONFIGURED_KEY)
 
     object.__new__(ABIModule)._resolve_secrets_key(may_generate=False)
 
-    assert settings.secrets_encryption_key == "c" * 40
+    assert settings.secrets_encryption_key == CONFIGURED_KEY
     assert store.written == []
 
 

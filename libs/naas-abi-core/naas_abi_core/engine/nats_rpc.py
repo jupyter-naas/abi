@@ -39,7 +39,7 @@ from naas_abi_core.engine.nats_transfer import TransferError
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_sdk import no_responders, overflow
-from naas_abi_sdk.messages import message_size
+from naas_abi_sdk.messages import message_size, secure_inboxes
 from naas_abi_sdk.telemetry import (
     TransferTrace,
     client_span,
@@ -402,7 +402,7 @@ class NatsRPCClient:
         async with self._connect_lock:
             if self._nc is not None and not self._nc.is_closed:
                 return self._nc
-            nc = NATSClient()
+            nc = secure_inboxes(NATSClient())
             try:
                 await nc.connect(
                     self._nats_url,

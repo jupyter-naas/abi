@@ -232,3 +232,34 @@ def test_a_password_change_through_the_admin_api_ends_the_users_sessions(
         == 200
     )
     assert service.get_session(cookie) is None
+
+
+def test_an_admin_lists_and_ends_a_users_sessions(admin, service):
+    user = service.create_user("alice@example.com")
+    first, _ = service.create_session(user, ["otp"])
+    second, _ = service.create_session(user, ["otp"])
+    listed = admin.get(f"/users/{user.id}/sessions")
+    assert listed.status_code == 200
+    sessions = listed.json()["sessions"]
+    assert len(sessions) == 2 and "user_id" not in sessions[0]
+    one = sessions[0]["id"]
+    assert admin.delete(f"/users/{user.id}/sessions/{one}").status_code == 204
+    assert len(admin.get(f"/users/{user.id}/sessions").json()["sessions"]) == 1
+    assert admin.delete(f"/users/{user.id}/sessions").status_code == 204
+    assert service.get_session(first) is None and service.get_session(second) is None
+    assert admin.get("/users/u_missing/sessions").status_code == 404
+
+
+def test_a_client_is_created_with_post_logout_uris(admin):
+    created = admin.post(
+        "/clients",
+        json={
+            "name": "app",
+            "redirect_uris": ["https://app.example/cb"],
+            "post_logout_redirect_uris": ["https://app.example/bye"],
+            "grant_types": ["authorization_code"],
+            "confidential": False,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["post_logout_redirect_uris"] == ["https://app.example/bye"]

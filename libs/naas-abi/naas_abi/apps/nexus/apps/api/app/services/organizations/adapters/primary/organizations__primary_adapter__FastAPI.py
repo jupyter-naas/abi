@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core.branding_values import BrandingValidators
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -252,7 +253,7 @@ class OrganizationIdentityFields(BaseModel):
         return value.lower()
 
 
-class OrganizationCreate(OrganizationIdentityFields):
+class OrganizationCreate(BrandingValidators, OrganizationIdentityFields):
     name: str = Field(..., min_length=1, max_length=200)
     slug: str = Field(..., min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$")
     logo_url: str | None = None
@@ -281,7 +282,7 @@ class OrganizationCreate(OrganizationIdentityFields):
     offer_from: str | None = Field(default=None, min_length=1, max_length=100)
 
 
-class OrganizationUpdate(OrganizationIdentityFields):
+class OrganizationUpdate(BrandingValidators, OrganizationIdentityFields):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     slug: str | None = Field(
         default=None, min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$"
@@ -1268,6 +1269,13 @@ async def org_members_roles(
     return await roles_of_batch(org_container(org_id), principal)
 
 
+async def _require_org_member(service: OrganizationService, org_id: str, user_id: str) -> None:
+    """404 unless ``user_id`` is one of the organization's people, as the other member
+    routes answer."""
+    if await service.get_organization_member(org_id=org_id, user_id=user_id) is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+
+
 @router.get(
     "/{org_id}/members/{user_id}/roles",
     dependencies=[
@@ -1279,9 +1287,14 @@ async def org_members_roles(
         )
     ],
 )
-async def org_member_roles(org_id: str, user_id: str) -> HeldRolesView:
+async def org_member_roles(
+    org_id: str,
+    user_id: str,
+    service: OrganizationService = Depends(get_organization_service),
+) -> HeldRolesView:
     """What a member holds in the organization (its groups and its workspaces'), as a
-    change of their Role starts from."""
+    change of their Role starts from. Someone not of it: 404."""
+    await _require_org_member(service, org_id, user_id)
     try:
         principal = await MEMBERSHIPS.principal_id(user_id)
     except UnknownUserError as exc:
@@ -1315,6 +1328,9 @@ async def set_org_member_roles(
     and the policies attached here as the caller."""
     if user_id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot change your own access")
+    # Only the organization's people: bringing someone in is an invitation, which an
+    # existing account accepts first (#905, Bn1).
+    await _require_org_member(service, org_id, user_id)
     try:
         principal = await MEMBERSHIPS.principal_id(user_id)
     except UnknownUserError as exc:
@@ -1453,8 +1469,10 @@ async def invite_org_member(
     put them in the organization (#1589): their level, org admin, each workspace
     named (with whether they administer it) and capability groups; with no
     workspace and no org admin, among the organization's people. The answer is the
-    same either way. IAM decided who may invite (the guard) and decides what each
-    group may be given by the caller (``by``)."""
+    same either way, but for someone who signed in before and is not of the
+    organization: they are asked first (#905, ``status: pending``), and nothing is
+    given or written in their drive until they accept. IAM decided who may invite (the
+    guard) and decides what each group may be given by the caller (``by``)."""
     try:
         grant = invite.grant(org_id)
     except ValueError as exc:
@@ -1485,6 +1503,10 @@ async def invite_org_member(
             profile=_invite_profile(invite),
             organization_id=org_id,
         )
+    if result.pending is not None:
+        # They signed in before and are not of the organization (#905): nothing is
+        # given, and nothing written in their drive, until they accept.
+        return added_result(result, None)
     member = await service.get_organization_member(org_id=org_id, user_id=result.user.id)
     await _sync_member_drive(db, object_storage, result.user.id)
     return added_result(result, OrganizationMember(**member.__dict__) if member else None)

@@ -70,6 +70,12 @@ rule of its own.
   `graph_policy_config.is_nexus_system_graph`) are in no workspace's catalog, view or
   assignment, even named.
 - Dropping or clearing a graph shared for writing is the owning workspace's alone.
+- **A graph's label, description and role are its owner's** (#904, B7). `/graph/update`
+  writes them in Nexus's application graph as `api`, where every workspace reading the
+  graph sees them: `GraphService.update_graph` asks IAM `triple_store:DropGraph` on the
+  graph first (the owning workspace's admins), so a workspace given shared write
+  changes its data, never what the owner named it. Members of the owning workspace
+  no longer edit them either (route matrix: `update` is with `clear` and `delete`).
 - Strings that reach SPARQL are escaped (`query/sparql_safe.py`): Nexus reads every
   graph as itself when it consults its application graph.
 - **Uploads are data.** `/analyze` and `/import` read at most `GRAPH_UPLOAD_MAX_BYTES`

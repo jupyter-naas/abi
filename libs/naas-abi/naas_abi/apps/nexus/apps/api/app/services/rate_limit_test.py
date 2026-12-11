@@ -52,3 +52,64 @@ async def test_check_rate_limit_counts_every_call(engine) -> None:
 
     with pytest.raises(HTTPException):
         await rate_limit.check_rate_limit("ip:1", "/register", limit=2)
+
+
+# -- the purge keeps every window whole (#904, An3) -------------------------------------------
+
+
+async def _insert(engine, id: str, age) -> None:
+    from datetime import datetime
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO rate_limit_events VALUES (:id, 'ip:1', '/x', :at)"),
+            {"id": id, "at": datetime.utcnow() - age},
+        )
+
+
+async def _left(engine) -> list[str]:
+    async with engine.connect() as conn:
+        return sorted((await conn.execute(text("SELECT id FROM rate_limit_events"))).scalars())
+
+
+@pytest.mark.asyncio
+async def test_the_purge_keeps_events_inside_a_configured_window_above_a_day(
+    engine, monkeypatch
+) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr(rate_limit.settings, "rate_limit_window_seconds", 7 * 24 * 3600)
+    await _insert(engine, "three-days", timedelta(days=3))
+    await _insert(engine, "eight-days", timedelta(days=8))
+
+    await rate_limit.cleanup_old_rate_limit_events()
+
+    assert await _left(engine) == ["three-days"]
+
+
+@pytest.mark.asyncio
+async def test_the_purge_keeps_events_inside_the_longest_window_asked_for(
+    engine, monkeypatch
+) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr(rate_limit, "_longest_window_seconds", 0)
+    await rate_limit.ensure_under_limit("ip:1", "/weekly", limit=10, window_seconds=5 * 24 * 3600)
+    await _insert(engine, "four-days", timedelta(days=4))
+    await _insert(engine, "six-days", timedelta(days=6))
+
+    await rate_limit.cleanup_old_rate_limit_events()
+
+    assert await _left(engine) == ["four-days"]
+
+
+@pytest.mark.asyncio
+async def test_the_purge_drops_what_no_window_counts(engine) -> None:
+    from datetime import timedelta
+
+    await _insert(engine, "recent", timedelta(minutes=5))
+    await _insert(engine, "two-days", timedelta(days=2))
+
+    await rate_limit.cleanup_old_rate_limit_events()
+
+    assert await _left(engine) == ["recent"]

@@ -140,3 +140,41 @@ def test_reply_keeps_to_reply_and_stream_inboxes(subject):
 )
 def test_reply_keeps_out_of_a_connections_own_inboxes(subject):
     assert not messages.reply_allowed(subject)
+
+
+# -- reply subjects nobody predicts (finding E2) ------------------------------------
+
+
+def test_a_connections_inboxes_and_reply_tokens_come_from_a_csprng():
+    """nats-py names inboxes and reply tokens with a NUID: a fixed prefix and a
+    stepped sequence, plus 16 random bits per request. A module that answered
+    one request of a shared connection could guess the next reply subject and
+    answer it first. A secured connection draws each from a CSPRNG."""
+    from nats.aio.client import Client
+    from nats.nuid import NUID
+
+    stock = NUID()
+    first, second = stock.next(), stock.next()
+    assert first[:12] == second[:12]  # what made them predictable
+
+    nc = messages.secure_inboxes(Client())
+    drawn = [bytes(nc._nuid.next()) for _ in range(2000)]
+    assert all(len(d) == 22 for d in drawn)  # the length nats-py parses replies by
+    assert len(set(drawn)) == len(drawn)
+    assert len({d[:12] for d in drawn}) == len(drawn)
+    assert nc.new_inbox() != nc.new_inbox()
+
+
+@pytest.mark.parametrize(
+    ("reply", "headers", "data", "answer"),
+    [
+        ("$JS.ACK.naas-abi-x.c.1.5.5.1.0", None, b"x", True),
+        ("", {"Status": "408"}, b"", True),
+        ("", {"Status": "404", "Description": "No Messages"}, b"", True),
+        ("", None, b'{"_class_uri": "x"}', False),
+        ("_INBOX.abc.def", {"Nats-Msg-Id": "1"}, b"x", False),
+    ],
+)
+def test_what_jetstream_sends_is_told_from_a_publish(reply, headers, data, answer):
+    msg = SimpleNamespace(reply=reply, headers=headers, data=data)
+    assert messages.jetstream_answer(msg) is answer

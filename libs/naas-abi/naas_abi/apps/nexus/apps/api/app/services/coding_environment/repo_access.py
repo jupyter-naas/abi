@@ -47,7 +47,12 @@ from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService
 from naas_abi_core.services.iam.names import NONE, PLATFORM, encode_id, encode_segment
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
-from naas_abi_core.services.source_control.SourceControlPorts import Repo
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    Branch,
+    BranchNotFoundError,
+    Proposal,
+    Repo,
+)
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
     repo_key,
@@ -130,6 +135,173 @@ def authorize_environment(iam: IIAMService | None, environment_id: str, workspac
     )
     if placed != PLATFORM and workspace_of(placed) != workspace_id:
         raise EnvironmentNotInWorkspace(environment_id)
+
+
+# The branches the office services (documents, sheets, slides, app projects) keep
+# in the shared repository, ``<prefix>/<workspace segment>/<slug>``: each is its
+# workspace's, though IAM grants the shared repository to every workspace.
+OFFICE_BRANCH_PREFIXES = frozenset({"documents", "sheets", "slides", "apps", "nexus-apps"})
+_SEGMENT = re.compile(r"[^a-zA-Z0-9._-]+")
+
+
+def workspace_segment(workspace_id: str) -> str:
+    """A workspace id as the office services write it in a branch name."""
+    return _SEGMENT.sub("-", (workspace_id or "").strip()).strip("-._")
+
+
+def is_shared_repo(repo_id: str) -> bool:
+    """Whether ``repo_id`` is the deployment's shared repository."""
+    return bool(settings.coding_repo_id) and repo_key(repo_id) == repo_key(settings.coding_repo_id)
+
+
+_PULL_REF = re.compile(r"^(?:refs/)?pull/\d+(?:/.*)?$|^#\d+$")
+
+
+def is_pull_ref(ref: str | None) -> bool:
+    """Whether ``ref`` names a pull request (``refs/pull/<n>/head``,
+    ``pull/<n>``, ``#<n>``), as a pull request's workflow run does."""
+    return bool(ref) and bool(_PULL_REF.match(ref or ""))
+
+
+class RefNotServed(LookupError):
+    """A request's ref the code section does not serve on the shared repository."""
+
+
+# A commit id in full: a short one is guessed (one in a few thousand 7-digit
+# prefixes names a commit of a large repository).
+_FULL_COMMIT = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+
+
+def foreign_office_branch(repo_id: str, name: str | None, workspace_id: str) -> bool:
+    """Whether the branch ``name`` (one the forge gave: a listed branch, a
+    proposal's source or target, a run's branch) is an office branch of the
+    shared repository that is not ``workspace_id``'s: another workspace's, or
+    one of before workspaces, with no workspace in its name. Case is ignored: on
+    a case-insensitive file system (local git on macOS) ``Documents/<ws>/x`` and
+    ``documents/<ws>/x`` are one ref."""
+    if not name or not is_shared_repo(repo_id):
+        return False
+    parts = name.casefold().split("/")
+    return parts[0] in OFFICE_BRANCH_PREFIXES and (
+        len(parts) < 3 or parts[1] != workspace_segment(workspace_id).casefold()
+    )
+
+
+def foreign_proposal(repo_id: str, proposal: Proposal, workspace_id: str) -> bool:
+    """Whether a proposal of the shared repository is another workspace's: its
+    source or target is another workspace's office branch. A source that is
+    the proposal's own pull ref (an AGit proposal, one whose fork is gone:
+    Forgejo gives ``refs/pull/<n>/head``) names no branch: the target judges."""
+    own_pull = {f"refs/pull/{proposal.number}/head", f"pull/{proposal.number}/head"}
+    branches = [proposal.target_branch]
+    if proposal.source_branch not in own_pull:
+        branches.append(proposal.source_branch)
+    return any(foreign_office_branch(repo_id, b, workspace_id) for b in branches)
+
+
+def _requested_branch(ref: str) -> str | None:
+    """The branch a request's ref names: ``refs/heads/<x>``, ``heads/<x>`` or a
+    short name ``<x>``. None for any other ref (``refs/...``: tags, remotes,
+    pull requests, notes)."""
+    for prefix in ("refs/heads/", "heads/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix) :] or None
+    if ref.startswith("refs/"):
+        return None
+    return ref
+
+
+def requested_branch(repo_id: str, name: str | None, workspace_id: str) -> str | None:
+    """The branch name a request gives (``refs/heads/<x>``, ``heads/<x>`` or
+    ``<x>``), by name only, with no lookup: for a branch to delete (the forge
+    answers its own "not found") and for a checkout when no forge is wired.
+    ``RefNotServed`` on the shared repository for another ref
+    (``refs/pull/...``) or another workspace's office branch. Another
+    repository is the workspace's own: the name goes on unchanged."""
+    if not name or not is_shared_repo(repo_id):
+        return name
+    branch = _requested_branch(name)
+    if branch is None or foreign_office_branch(repo_id, branch, workspace_id):
+        raise RefNotServed(name)
+    return branch
+
+
+def _lookup(sc: SourceControlService, repo_id: str, ref: str, workspace_id: str) -> Branch:
+    """The branch a request's ref names on the shared repository, read by its
+    exact name, or ``RefNotServed``. Read as ``api``: the route's own guard
+    decided the read, and a caller with ``GetFile`` needs no ``ListBranches``."""
+    branch = requested_branch(repo_id, ref, workspace_id)
+    if branch is None:
+        raise RefNotServed(ref)
+    try:
+        with as_service_account("api"):
+            return sc.get_branch(repo_id=repo_id, name=branch)
+    except BranchNotFoundError as exc:
+        raise RefNotServed(ref) from exc
+
+
+def served_ref(
+    sc: SourceControlService, repo_id: str, ref: str | None, workspace_id: str
+) -> str | None:
+    """The commit to read ``repo_id`` at, for a request's ``ref`` in
+    ``workspace_id`` (a file, a listing, commits, a new branch's source);
+    ``RefNotServed`` when the code section does not serve it.
+
+    On the shared repository it is an allow-list: a full commit id (40 or 64
+    hex digits), or a branch that exists by that exact name (``refs/heads/<x>``,
+    ``heads/<x>`` or ``<x>``) and is not another workspace's office branch,
+    passed on as its commit id: never a short name the forge or git could read
+    as another ref (``refs/<x>`` comes before ``refs/heads/<x>``). Everything
+    else is refused: a pull request's ``refs/pull/<n>/head`` (it holds the
+    commits of the branch it came from), any other namespace, a pseudo-ref
+    (``ORIG_HEAD``), a tag, a short commit id, a name in another case or that
+    does not exist. Another repository is the workspace's own: its refs go on
+    unchanged. ``None`` is the default branch."""
+    if not ref or not is_shared_repo(repo_id):
+        return ref
+    if _FULL_COMMIT.fullmatch(ref):
+        return ref.lower()
+    return _lookup(sc, repo_id, ref, workspace_id).commit_sha
+
+
+def served_branch(
+    sc: SourceControlService, repo_id: str, ref: str | None, workspace_id: str
+) -> str | None:
+    """The branch name to pass on, where the forge takes a branch (a
+    proposal's source and target, a checkout): on the shared repository, a
+    branch that exists by that exact name and is not another workspace's
+    office branch, or ``RefNotServed`` (a commit id too). Another repository's
+    ref goes on unchanged."""
+    if not ref or not is_shared_repo(repo_id):
+        return ref
+    return _lookup(sc, repo_id, ref, workspace_id).name
+
+
+def clone_url(sc: SourceControlService, repo_id: str) -> str:
+    """The URL a runtime clones ``repo_id`` from: the local git root's own, or
+    the forge's, with no credential in it (a URL is written to the checkout's
+    ``.git/config``)."""
+    repo = next((item for item in sc.list_repos() if f"{item.owner}/{item.name}" == repo_id), None)
+    if repo and repo.clone_url.startswith("file:"):
+        return repo.clone_url
+    return f"{settings.coding_git_clone_scheme}://{settings.coding_git_clone_host}/{repo_id}.git"
+
+
+async def repo_url_for_build(
+    sc: SourceControlService | None, repo_id: str | None
+) -> dict[str, str]:
+    """``{"repo_url": <clone URL with no credential>}`` for a start that builds a
+    workspace: Coder keeps a parameter's last value, and a workspace of before
+    kept one with a token in it. Nothing when the forge does not answer: the
+    start goes on (the template takes any credential out of the URL it kept),
+    never with a guessed URL."""
+    if sc is None or not repo_id:
+        return {}
+    try:
+        return {"repo_url": await run_in_threadpool(clone_url, sc, repo_id)}
+    except Exception as exc:  # noqa: BLE001 - the start does not need the forge
+        logger.warning(f"The clone URL of {repo_id} was not read, the start goes on: {exc}")
+        return {}
 
 
 def grant_write(sc: SourceControlService, repo_id: str, username: str) -> None:

@@ -111,6 +111,8 @@ class FakeIdP:
         self.jwks_cache_control: str | None = None
         # OIDC Core §12.2: a refresh response may leave the ID token out.
         self.refresh_returns_id_token = True
+        # What ``/userinfo`` answers: 200 (the user), else this status and no body.
+        self.userinfo_status = 200
         self.redirect_uri = redirect_uri
         self._lock = threading.Lock()
         self._keys: list[_Key] = [_new_key("RS256")]
@@ -120,6 +122,7 @@ class FakeIdP:
         self._pending: dict[str, _Pending] = {}
         self._codes: dict[str, _Code] = {}
         self._refresh: dict[str, tuple[str, str]] = {}  # token -> (client, subject)
+        self._access: dict[str, str] = {}  # access token -> subject
         self.revoked: list[str] = []
         self.token_requests: list[dict[str, str]] = []
         self.jwks_reads = 0
@@ -370,16 +373,33 @@ class FakeIdP:
         self, client: _Client, subject: str, *, nonce: str | None
     ) -> dict[str, Any]:
         refresh = secrets.token_urlsafe(32)
+        access = secrets.token_urlsafe(32)
         with self._lock:
             self._refresh[refresh] = (client.client_id, subject)
+            self._access[access] = subject
         return {
-            "access_token": secrets.token_urlsafe(32),
+            "access_token": access,
             "token_type": "Bearer",
             "expires_in": self.token_ttl_seconds,
             "refresh_token": refresh,
             "id_token": self.issue_id_token(
                 subject, audience=client.client_id, nonce=nonce
             ),
+        }
+
+    def _userinfo(self, authorization: str | None) -> tuple[int, dict[str, Any]]:
+        if self.userinfo_status != 200:
+            return self.userinfo_status, {}
+        scheme, _, token = (authorization or "").partition(" ")
+        with self._lock:
+            subject = self._access.get(token) if scheme.lower() == "bearer" else None
+            user = self._users.get(subject or "")
+        if user is None:
+            return 401, {"error": "invalid_token"}
+        return 200, {
+            "sub": user.subject,
+            "email": user.email,
+            "email_verified": user.email_verified,
         }
 
     def _revoke(self, form: Mapping[str, str], authorization: str | None) -> int:
@@ -439,6 +459,9 @@ def _handler(idp: FakeIdP) -> type[BaseHTTPRequestHandler]:
             elif parts.path == "/authorize":
                 status, headers, text = idp._authorize(query)
                 self._send(status, text, headers)
+            elif parts.path == "/userinfo":
+                status, body = idp._userinfo(self.headers.get("Authorization"))
+                self._send(status, body, {"Cache-Control": "no-store"})
             elif parts.path == "/end_session":
                 target = query.get("post_logout_redirect_uri")
                 self._send(

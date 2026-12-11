@@ -147,12 +147,9 @@ def publish_remote_agent(
             if route_name is None:
                 raise ValueError(f"Route name not found for agent {name}")
 
-            # Remove double slashes in route_name
-            route_name = (
-                f"agents/{route_name}/stream-completion?token={abi_api_key}".replace(
-                    "//", "/"
-                )
-            )
+            # Remove double slashes in route_name. The key goes in a header:
+            # the API refuses it as a ?token= query parameter.
+            route_name = f"agents/{route_name}/stream-completion".replace("//", "/")
 
             # Create a slug from the name
             slug = name.lower().replace(" ", "-").replace("_", "-")
@@ -170,7 +167,10 @@ def publish_remote_agent(
                 "model": model,
                 "temperature": temperature,
                 "type": agent_type,
-                "remote": {"url": f"{api_base_url}/{route_name}"},
+                "remote": {
+                    "url": f"{api_base_url}/{route_name}",
+                    "headers": {"Authorization": f"Bearer {abi_api_key}"},
+                },
                 "suggestions": suggestions,
             }
 

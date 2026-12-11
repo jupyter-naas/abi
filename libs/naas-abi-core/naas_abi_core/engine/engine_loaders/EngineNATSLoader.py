@@ -30,6 +30,8 @@ clients receive LangChain proxies instead of serialized live model objects.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from naas_abi_core import logger
 from naas_abi_core.engine import nats_dispatch, nats_runtime
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
@@ -150,12 +152,16 @@ class EngineNATSLoader:
                 self._verifier = nats_verifier(self.__configuration.nats.nats_url)
         return self._verifier
 
-    def expose_overflow(self, primaries: list[object]) -> list[object]:
+    def expose_overflow(
+        self, primaries: list[object], services: IEngine.Services | None = None
+    ) -> list[object]:
         """Start this process's RPC overflow host when it exposes primaries.
 
         Replies above the broker limit are parked there and uploaded requests
         read from there. Returns the
-        started host, stopped at shutdown with the primaries.
+        started host, stopped at shutdown with the primaries. ``services``:
+        their IAM names the engine's account, the one host whose host tokens
+        the overflow host takes.
         """
         nats_config = self.__configuration.nats
         if nats_config is None or not primaries or not nats_config.rpc_overflow.enabled:
@@ -163,7 +169,9 @@ class EngineNATSLoader:
         from naas_abi_core.engine import nats_overflow
 
         options = nats_config.rpc_overflow.model_dump(exclude={"enabled"})
-        host = nats_overflow.OverflowHost(self.verifier(), **options)
+        host = nats_overflow.OverflowHost(
+            self.verifier(), own_host=_engine_host(services), **options
+        )
         nc = nats_runtime.get_connection(nats_config.nats_url)
         try:
             nats_runtime.run_coro(host.start(nc))
@@ -234,6 +242,7 @@ class EngineNATSLoader:
         nc = nats_runtime.get_connection(nats_config.nats_url)
         started: list[object] = []
         if nats_config.discovery is not None:
+            from naas_abi_core.engine.nats_seal import engine_seal_key
             from naas_abi_core.services.discovery.discovery_factory import (
                 start_discovery,
             )
@@ -247,6 +256,8 @@ class EngineNATSLoader:
                         nats_config.discovery.lease_seconds,
                         # Every registration and use is authorized in process.
                         iam=services.iam if services.iam_available() else None,
+                        # The registry's seal: the key of the engine's login.
+                        seal_key=engine_seal_key(nats_config.nats_url),
                     )
                 )
             )
@@ -502,3 +513,23 @@ class EngineNATSLoader:
             started.append(primary_models)
 
         return started
+
+
+def _engine_host(services: IEngine.Services | None) -> Callable[[], str | None]:
+    """The subject token of the engine's account, read from IAM once, here (IAM
+    is loaded when the primaries start): never on the NATS loop, per request."""
+    token: str | None = None
+    if services is not None and services.iam_available():
+        from naas_abi_core.engine.call_context import as_service_account
+        from naas_abi_core.services.iam.modules import subject_token
+
+        try:
+            with as_service_account("engine"):
+                account = services.iam.find_service_account("engine")
+            token = subject_token(account.id) if account is not None else None
+        except Exception as exc:  # noqa: BLE001 - no host token is taken then
+            logger.warning(
+                "EngineNATSLoader: the engine's account is unknown, the overflow "
+                f"host takes no host token ({exc!r})"
+            )
+    return lambda: token

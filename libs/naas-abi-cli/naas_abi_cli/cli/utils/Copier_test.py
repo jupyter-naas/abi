@@ -110,3 +110,21 @@ def test_generation_succeeds_when_ruff_is_unavailable(
     out = _render(tmp_path, "x = '{{name}}'\n", {"name": "Thing"}, "mod.py")
 
     assert out.read_text(encoding="utf-8") == "x = 'Thing'\n"
+
+
+def test_bytecode_beside_a_template_is_not_copied(tmp_path: Path) -> None:
+    """pip byte-compiles every .py it installs, templates included: the
+    __pycache__ it leaves is not part of the template."""
+    templates = tmp_path / "templates"
+    (templates / "docker" / "__pycache__").mkdir(parents=True)
+    (templates / "docker" / "guard.py").write_text("x = 1\n", encoding="utf-8")
+    (templates / "docker" / "__pycache__" / "guard.cpython-312.pyc").write_bytes(
+        b"\xa7\r\r\n\x00"
+    )
+    (templates / "docker" / "stray.pyc").write_bytes(b"\xa7\r\r\n\x00")
+    destination = tmp_path / "out"
+    destination.mkdir()
+
+    Copier(str(templates), str(destination)).copy(values={})
+
+    assert sorted(p.name for p in (destination / "docker").iterdir()) == ["guard.py"]

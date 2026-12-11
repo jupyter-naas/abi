@@ -55,6 +55,8 @@ class InMemoryAdapter(ISourceControlAdapter):
         self._owners: dict[str, str] = {}  # username -> external id
         self._forge_users: dict[str, str] = {}  # external id -> username
         self._repos: dict[str, dict] = {}  # repo_id -> record
+        # token -> {"user": username, "label": label, "revoked": bool}
+        self._tokens: dict[str, dict] = {}
         self._counter = 0
 
     def _next_id(self, prefix: str) -> str:
@@ -245,6 +247,19 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> list[Commit]:
         repo = self._repo(repo_id)
         commits = repo.get("commits", [])
+        # A commit id reads from that commit, on the branch it was made on.
+        start = next(
+            (
+                i
+                for i, entry in enumerate(commits)
+                if isinstance(entry.get("commit"), Commit)
+                and entry["commit"].sha == ref
+            ),
+            None,
+        )
+        if start is not None:
+            ref = commits[start].get("ref")
+            commits = commits[start:]
         out: list[Commit] = []
         for entry in commits:
             if ref and entry.get("ref") not in (None, ref):
@@ -267,6 +282,42 @@ class InMemoryAdapter(ISourceControlAdapter):
         self, *, repo_id: str, username: str, permission: str = "write"
     ) -> None:
         self._repo(repo_id).setdefault("collaborators", {})[username] = permission
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        self._repo(repo_id).setdefault("collaborators", {}).pop(username, None)
+
+    def list_user_repos(self, *, username: str) -> list[str]:
+        return [
+            repo_id
+            for repo_id, record in self._repos.items()
+            if username in record.get("collaborators", {})
+        ]
+
+    def sweep_git_tokens(self) -> int:
+        return 0  # its tokens have no life to outlive
+
+    def _as(self, repo_id: str, actor: str | None) -> None:
+        """As the forge does for a user (``Sudo``): a private repository is
+        not found for one who is no collaborator of it."""
+        record = self._repo(repo_id)
+        if actor is None or not record.get("private", True):
+            return
+        if actor != record["owner"] and actor not in record.get("collaborators", {}):
+            raise RepoNotFoundError(repo_id)
+
+    def collaborators(self, repo_id: str) -> dict[str, str]:
+        """Who may reach ``repo_id`` with a token of theirs (tests)."""
+        return dict(self._repo(repo_id).get("collaborators", {}))
+
+    def token_reaches(self, token: str, repo_id: str) -> bool:
+        """Whether a git request with ``token`` reaches ``repo_id``: the token
+        is live and its user a collaborator (what a forge answers, tests)."""
+        record = self._tokens.get(token)
+        return (
+            record is not None
+            and not record["revoked"]
+            and record["user"] in self.collaborators(repo_id)
+        )
 
     @staticmethod
     def _to_repo(record: dict) -> Repo:
@@ -292,6 +343,13 @@ class InMemoryAdapter(ISourceControlAdapter):
             )
             for b in repo["branches"].values()
         ]
+
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        repo = self._repo(repo_id)
+        if name not in repo["branches"]:
+            raise BranchNotFoundError(f"{repo_id}@{name}")
+        sha = repo["branches"][name]["commit_sha"]
+        return Branch(name=name, commit_sha=sha, protected=name in repo["protection"])
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         repo = self._repo(repo_id)
@@ -320,7 +378,9 @@ class InMemoryAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
+        self._as(repo_id, actor)
         repo = self._repo(repo_id)
         number = len(repo["proposals"]) + 1
         record = {
@@ -331,7 +391,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             "state": PROPOSAL_OPEN,
             "source_branch": source_branch,
             "target_branch": target_branch,
-            "author": "in-memory",
+            "author": actor or "in-memory",
             "comments": [],
             "reviews": [],
             "merge_sha": None,
@@ -402,14 +462,16 @@ class InMemoryAdapter(ISourceControlAdapter):
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
+        self._as(repo_id, actor)
         record = self._proposal(repo_id, number)
         comment = Comment(
             id=self._next_id("comment"),
             path=path,
             line=line,
             body=body,
-            author="in-memory",
+            author=actor or "in-memory",
             created_at=None,
         )
         record["comments"].append(
@@ -438,15 +500,22 @@ class InMemoryAdapter(ISourceControlAdapter):
         ]
 
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
+        self._as(repo_id, actor)
         record = self._proposal(repo_id, number)
         state = _REVIEW_EVENTS.get(event.upper(), REVIEW_COMMENT)
         review = Review(
             id=self._next_id("review"),
             state=state,
             body=body,
-            author="in-memory",
+            author=actor or "in-memory",
             submitted_at=None,
         )
         record["reviews"].append(
@@ -478,7 +547,19 @@ class InMemoryAdapter(ISourceControlAdapter):
             "required_checks": list(required_checks),
         }
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        protection = self._repo(repo_id)["protection"].get(branch)
+        return int(protection["required_approvals"]) if protection else 0
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
+        self._as(repo_id, actor)
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
         protection = repo["protection"].get(record["target_branch"])
@@ -496,5 +577,21 @@ class InMemoryAdapter(ISourceControlAdapter):
         record["merge_sha"] = sha
         return MergeResult(merged=True, sha=sha, message="merged")
 
-    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
-        return self._next_id("git-token")
+    def mint_git_token(
+        self, *, user_id: str, external_id: str | None = None, label: str = ""
+    ) -> str:
+        token = self._next_id("git-token")
+        self._tokens[token] = {"user": user_id, "label": label, "revoked": False}
+        return token
+
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        revoked = 0
+        for record in self._tokens.values():
+            if (
+                record["user"] == user_id
+                and not record["revoked"]
+                and (label is None or record["label"] == label)
+            ):
+                record["revoked"] = True
+                revoked += 1
+        return revoked

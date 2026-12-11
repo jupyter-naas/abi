@@ -64,6 +64,32 @@ describe('authFetch', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
+  it('sends the session and its CSRF token to the API', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response(200));
+    await authFetch('https://api.example.test/api/workspaces', { method: 'POST' });
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    expect(init?.credentials).toBe('include');
+    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('csrf-1');
+  });
+
+  it.each([
+    'https://attacker.example/collect',
+    'https://api.example.test.attacker.example/collect',
+    'https://api.example.test@attacker.example/collect',
+    'http://api.example.test/collect',
+  ])('sends neither the session nor its CSRF token to %s', async (url) => {
+    vi.mocked(fetch).mockResolvedValue(response(401));
+    const answer = await authFetch(url, { method: 'POST' });
+    expect(answer.status).toBe(401);
+    // One plain request: no session re-read, no retry, and the session is kept.
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [sent, init] = vi.mocked(fetch).mock.calls[0];
+    expect(sent).toBe(url);
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).has('X-CSRF-Token')).toBe(false);
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+  });
+
   it('retries a request once the session is re-read', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(response(401))

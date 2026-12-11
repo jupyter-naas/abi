@@ -247,7 +247,7 @@ abi dev code            # the newest sign-in code mailed to the administrator
 abi dev code --email bob@example.com
 ```
 
-Self-registration is off in Nexus (there is no signup route): add people by invitation (`abi user invite`, the Nexus invite UI) or through `users:` in the configuration. Whether the provider lets anyone register is the provider's setting (`ABI_IDP_SIGNUP`; `abi dev up` turns it on). Scripts use a personal API key (`abi_pk_`, made in Nexus under Account, API keys): `NEXUS_ACCESS_TOKEN=abi_pk_... abi workspace list`.
+Self-registration is off in Nexus (there is no signup route): add people by invitation (`abi user invite`, the Nexus invite UI) or through `users:` in the configuration. Whether the provider lets anyone register is the provider's setting (`ABI_IDP_SIGNUP`; `abi dev up` turns it on while it listens on loopback only, or with `ABI_DEV_IDP_SIGNUP=1`). Scripts use a personal API key (`abi_pk_`, made in Nexus under Account, API keys): `NEXUS_ACCESS_TOKEN=abi_pk_... abi workspace list`.
 
 An older project upgrades with `abi user migrate` (dry run), then `abi user migrate --apply`: each account of the old password / magic-link login is made at the built-in provider with the same email; the person's first sign-in with the mailed code links it and keeps roles, groups and data. The API logs a reminder at start while accounts are not linked. `secret_key` no longer signs or encrypts anything: workspace secrets use `secrets_encryption_key` (generated as `NEXUS_SECRETS_KEY`; the API re-encrypts what is still under the old key at start).
 
@@ -470,7 +470,7 @@ Run all four services with `uv run abi dev up -d`, then `abi dev status` / `abi 
 
 Non-obvious gotchas discovered during setup:
 
-- **`.env` is required and gitignored.** It is auto-created on first `abi dev up`, seeding `ABI_API_KEY`, the broker's secrets (`NATS_ENGINE_PASSWORD`, `NATS_AUTH_PASSWORD`, `NATS_SYSTEM_PASSWORD`, `NATS_AUTH_CALLOUT_SEED`) and the identity provider's client secret (there is no admin password). The engine renders `config.yaml` through Jinja and **hard-fails non-interactively (no TTY) on missing `{{ secret.X }}` in active (non-comment) YAML**. Full-line YAML comments are left unrendered, so commented-out modules can keep example `{{ secret.X }}` placeholders. Deploy placeholders are in `.env.example` (`NAAS_API_KEY`, `ABI_API_KEY`, `NEXUS_API_URL`): copy those if missing. The root config also names `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GITHUB_ACCESS_TOKEN` in active YAML, so set them (a placeholder lets the API boot) through environment secrets or `.env`.
+- **`.env` is required and gitignored.** It is auto-created on first `abi dev up`, seeding `ABI_API_KEY`, the broker's secrets (`NATS_ENGINE_PASSWORD`, `NATS_AUTH_PASSWORD`, `NATS_SYSTEM_PASSWORD`, `NATS_AUTH_CALLOUT_SEED`) and the identity provider's client secret (there is no admin password). The engine renders `config.yaml` through Jinja and **hard-fails non-interactively (no TTY) on missing `{{ secret.X }}` in active (non-comment) YAML**. Full-line YAML comments are left unrendered, so commented-out modules can keep example `{{ secret.X }}` placeholders. Deploy placeholders are in `.env.example` (`NAAS_API_KEY`, `NEXUS_API_URL`): copy those if missing. Never write `ABI_API_KEY` by hand: `abi dev up` and `abi stack start` generate it, and the API refuses to start with a placeholder or a key shorter than 32 characters. The root config also names `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GITHUB_ACCESS_TOKEN` in active YAML, so set them (a placeholder lets the API boot) through environment secrets or `.env`.
 - **NATS ports are offset too.** `abi dev up` starts its own `nats-server` on an offset client port and hands the api its URL through `.abi/dev/dev.overlay.yaml`; the `127.0.0.1:4222` in `config.yaml` is the Docker stack's broker. `abi dev ports` lists the live ones; the broker's monitoring endpoint is the client port + 1000 (`/healthz`, `/connz`).
 - **For capable cloud models:** set `global_config.ai_mode: "cloud"`, uncomment a cloud provider module in `config.yaml`, replace `SECRET_REF` with a real Jinja secret, and add its key via environment secrets or `.env`.
 - **First API boot is slow (~2-3 min):** the worker loads every module/ontology and runs Nexus SQLite migrations before serving. Watch `abi dev logs api`; it is ready when `/docs` returns 200 (`GET http://localhost:<api-port>/docs`).
@@ -483,8 +483,13 @@ Decision:
 
 - Every action in `.github/workflows/` is pinned by commit, with its tag in a comment;
   Dependabot (`.github/dependabot.yml`) proposes updates once a release is a week old.
-- Dependabot checks weekly: uv (root, Nexus API), npm (Nexus), GitHub Actions and Docker
-  (the ABI images, Nexus, IdP). Minor and patch bumps come grouped, one pull request per
+- Dependabot checks weekly: uv (root, Nexus API), npm (Nexus), GitHub Actions, Docker
+  (every Dockerfile directory: the ABI images, Nexus, IdP, MCP, Fuseki, the CLI's
+  templates) and docker-compose (the root and Nexus compose files, and the CLI's
+  `deploy/templates/images/docker-compose.yml`, where the Jinja stack templates take
+  their images from). Every image is pinned by version and digest
+  (`libs/naas-abi-cli/naas_abi_cli/cli/deploy/supply_chain_test.py`; decision in
+  `libs/naas-abi-cli/AGENTS.md`). Minor and patch bumps come grouped, one pull request per
   ecosystem and directory; a major bump comes alone. At most 5 version-update pull
   requests stay open per entry and directory. `python` and `ubuntu` image bumps stay out
   of the Docker group; non-LTS `ubuntu` releases and odd `node` majors are ignored.
@@ -494,25 +499,60 @@ Decision:
 - Tooling the workflows install comes from hashed files in `.github/requirements/`
   (`*.in` and the `uv pip compile` command in each `.txt` header). Docker logins to
   ghcr.io use the job's `GITHUB_TOKEN`.
-- `release.yml` has two jobs. `release` versions, builds and tags each package and makes
-  its GitHub release; the release PAT is in one step's environment and the checkout keeps
-  no token. `publish` uploads the files `release` built (an artifact) to PyPI as the
-  trusted publisher (workflow `release.yml`, environment `pypi`), with `id-token: write`
-  and nothing else.
-- `deploy_api.yml` runs only after a `Build ABI Container` run that succeeded.
+- `release.yml` keeps the release PAT away from every build. `release` versions, tags
+  and pushes each package and makes its GitHub release; the PAT is in one step's
+  environment, the checkout keeps no token, and that step runs no build backend
+  (each package's `build_command` is `uv lock --no-build` only, and its
+  `build_command_env` passes the step's `UV_NO_BUILD=1` through semantic-release's
+  filtered environment).
+  `build` builds each released package from its tag with no secret and a read-only
+  token: `uv build --build-constraints .github/requirements/build.txt --require-hashes`
+  (hatchling, and setuptools for the packages without a `[build-system]`), under
+  `UV_EXCLUDE_NEWER`. `attest` attests the built files (`attest-build-provenance`) and
+  attaches them to the GitHub releases with the job token. `publish`, after `attest`,
+  uploads them to PyPI as the trusted publisher (workflow `release.yml`, environment `pypi`), with
+  `id-token: write` and nothing else. `publish-existing` uploads only files of the
+  tag's package that `release.yml` attested from `main` or `dev`.
+- Every workflow declares the permissions of its token (`contents: read` unless a job
+  asks for more). Jobs a pull request triggers hold no secret, and their scripts
+  interpolate nothing the pull request controls (`github.event.*`, a matrix computed
+  from its files): such values reach the script through `env:`, quoted. A marketplace
+  requirements file whose name is not an app name (`[a-z0-9][a-z0-9_]*.txt`) fails
+  the `changed` job, naming it. The project
+  template's workflow (`abi new project`) follows the same pins and permissions.
+- `deploy_api.yml` runs only after a `Build ABI Container` run that succeeded, and
+  deploys no public demo.
 - The root `uv.lock` and the Nexus API's resolve with a release-age cooldown
   (`[tool.uv] exclude-newer = "7 days"`, uv 0.9.17 or later). `make check-advisories`
   (`scripts/check_advisories.sh`, the `advisories` job of `pull_request.yml`) runs
-  `uv audit` on both and fails on any advisory that `.github/advisories-allowlist.txt`
-  does not list with its reason.
+  `uv audit` on both and `pnpm audit --prod --audit-level=moderate` on the Nexus
+  `pnpm-lock.yaml`, and fails on any advisory that `.github/advisories-allowlist.txt`
+  (uv) or `.github/npm-advisories-allowlist.txt` (npm) does not list with its reason,
+  and on a line of either whose id no lock reports any more (whole ids). Transitive npm fixes are
+  `pnpm.overrides` in the Nexus `package.json`, at releases a week old.
+- `make trivy-container-scan` fails on a HIGH or CRITICAL vulnerability of the release
+  image, except the ids `.trivyignore` lists, each with its reason on the line before
+  it (`tests/unit/test_container_scan.py`). An advisory accepted in
+  `.github/advisories-allowlist.txt` is there by its CVE id (Trivy's), with the same
+  reason: remove both lines together.
 - Projects that are never published carry names under the `naas-abi-` prefix:
   `naas-abi-workspace` (the root) and `naas-abi-nexus-api`.
 
 Consequences:
 
-- A lock refresh that moves past an allow-listed advisory leaves a stale line: remove it.
-  An advisory with no fixed release is listed `until-fixed`, and fails the check once a
-  fix exists.
+- A lock refresh that moves past an allow-listed advisory leaves a stale line, which
+  fails the check: remove it. An advisory with no fixed release is listed `until-fixed`,
+  and fails the check once a fix exists.
+- `build` runs after `release` has tagged, so a failed build would leave a version that
+  is never published. `make check-package-size` (the `package-size` job of every pull
+  request) builds the seven packages with the same `--build-constraints` and
+  `--require-hashes`, so such a build fails the pull request first: a new build backend
+  (a `[build-system]` requirement) goes into `.github/requirements/build.in`, with
+  `build.txt` compiled again.
+- Release files published before the `attest` job have no attestation:
+  `publish-existing` cannot upload them. Release them again instead.
+- The repository settings are the owner's: the `pypi` environment's deployment branches
+  and required reviewers, and the release PAT's scope.
 - A Dependabot security-update pull request on the IdP's `uv.lock` fails
   `libs/naas-abi-idp/tests/test_image.py` until `requirements.txt` is exported again on
   its branch.

@@ -6,10 +6,22 @@ const UPSTREAM =
   process.env.NEXT_PUBLIC_API_URL ??
   'http://localhost:9879';
 
-const APP_HTML_TOKEN_COOKIE = 'abi_app_html_token';
-
-/** Request headers the upstream needs to read the body and choose a response format. */
-const FORWARDED_REQUEST_HEADERS = ['content-type', 'accept', 'range', 'if-none-match', 'if-modified-since'];
+/**
+ * Request headers the upstream needs: to read the body, choose a response
+ * format, and tell a navigation from another site (``Sec-Fetch-*``: a link in
+ * a URL opens an app only from Nexus). Never a cookie of this origin.
+ */
+const FORWARDED_REQUEST_HEADERS = [
+  'content-type',
+  'accept',
+  'range',
+  'if-none-match',
+  'if-modified-since',
+  'sec-fetch-site',
+  'sec-fetch-mode',
+  'sec-fetch-dest',
+  'sec-fetch-user',
+];
 
 /** Response headers the browser gets from the upstream. */
 const RETURNED_RESPONSE_HEADERS = [
@@ -39,8 +51,9 @@ function publicApiBase(): string | null {
 }
 
 /**
- * Forward caller credentials only — never forge ``ABI_API_KEY``.
- * Accepts Authorization, ``?token=``, or the scoped app-html cookie.
+ * Forward caller credentials only — never forge ``ABI_API_KEY``: the
+ * Authorization header, or a ``?token=`` link. No cookie is forwarded and none
+ * is a credential: the session of this origin never reaches ``/app-html/``.
  * The content type is forwarded too: without it a multipart body loses its
  * boundary and the upstream cannot read any form field.
  */
@@ -55,25 +68,45 @@ function upstreamHeaders(request: NextRequest): HeadersInit {
     headers.Authorization = incoming;
   } else {
     const queryToken = request.nextUrl.searchParams.get('token');
-    const cookieToken = request.cookies.get(APP_HTML_TOKEN_COOKIE)?.value;
-    const token = queryToken || cookieToken;
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
+    if (queryToken) {
+      headers.Authorization = `Bearer ${queryToken}`;
     }
-  }
-  const cookie = request.headers.get('cookie');
-  if (cookie) {
-    headers.Cookie = cookie;
   }
   return headers;
 }
 
-/** A redirect to a remote app's grant URL goes to the API's origin. */
+/** A redirect to an app's grant URL (a remote or a bundled app's) goes to the API's origin. */
 function browserLocation(location: string, apiBase: string | null): string {
-  if (apiBase && location.startsWith('/app-remote/')) {
+  if (apiBase && (location.startsWith('/app-remote/') || location.startsWith('/app-module/'))) {
     return `${apiBase}${location}`;
   }
   return location;
+}
+
+/**
+ * The upstream URL of ``/app-html/<segments>``, or null for a path that would
+ * leave ``/app-html/``: a dot segment, an empty one, or one that holds a
+ * slash or a backslash, decoded or still encoded (``..%2Fapi``).
+ */
+function upstreamAppHtmlUrl(upstream: string, segments: string[], search: string): URL | null {
+  const encoded: string[] = [];
+  for (const segment of segments) {
+    let decoded = segment;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (!decoded || decoded === '.' || decoded === '..' || /[\\/]/.test(decoded) || /%2e|%2f|%5c/i.test(decoded)) {
+      return null;
+    }
+    encoded.push(encodeURIComponent(decoded));
+  }
+  const base = new URL(upstream.replace(/\/+$/, '') + '/');
+  const target = new URL(`app-html/${encoded.join('/')}${search}`, base);
+  const root = `${base.pathname}app-html/`;
+  if (target.origin !== base.origin || !target.pathname.startsWith(root)) return null;
+  return target;
 }
 
 /**
@@ -87,9 +120,10 @@ function browserLocation(location: string, apiBase: string | null): string {
  * it with a redirect to the app's grant URL on the API origin.
  */
 async function proxy(request: NextRequest, params: { path: string[] }) {
-  const subpath = params.path.join('/');
-  const qs = request.nextUrl.search;
-  const target = `${UPSTREAM.replace(/\/$/, '')}/app-html/${subpath}${qs}`;
+  const target = upstreamAppHtmlUrl(UPSTREAM, params.path ?? [], request.nextUrl.search);
+  if (!target) {
+    return NextResponse.json({ error: 'invalid app path' }, { status: 400 });
+  }
 
   try {
     // ``duplex`` lets fetch send a streamed body (Node); not in the DOM types.
@@ -103,7 +137,7 @@ async function proxy(request: NextRequest, params: { path: string[] }) {
       init.body = request.body;
       init.duplex = 'half';
     }
-    const res = await fetch(target, init);
+    const res = await fetch(target.toString(), init);
     const headers = new Headers();
     for (const name of RETURNED_RESPONSE_HEADERS) {
       // set-cookie may appear multiple times; Headers#get joins — prefer getSetCookie when available.

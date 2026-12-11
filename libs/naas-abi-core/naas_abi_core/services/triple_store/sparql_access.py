@@ -86,6 +86,8 @@ class Analysis:
     update: bool
     shape: ReadShape = field(default_factory=ReadShape)
     needs: tuple[Need, ...] = ()
+    # SERVICE or LOAD: the store would dereference an IRI itself.
+    reaches_out: bool = False
 
 
 # rdflib's SPARQL grammar is pyparsing, whose state is not thread-safe, and
@@ -115,7 +117,8 @@ def analyze(request: str, *, union_default_graph: bool = False) -> Analysis:
                     "Unparsable SPARQL request: neither a query nor an update"
                 ) from exc
     if query is not None:
-        return Analysis(update=False, shape=_shape(query))
+        shape = _shape(query)
+        return Analysis(update=False, shape=shape, reaches_out=shape.service)
     needs: list[Need] = []
     for operation in operations:
         for need in _operation_needs(operation):
@@ -123,7 +126,20 @@ def analyze(request: str, *, union_default_graph: bool = False) -> Analysis:
                 need = Need("Query", EVERY_GRAPH)
             if need not in needs:
                 needs.append(need)
-    return Analysis(update=True, needs=tuple(needs))
+    return Analysis(
+        update=True,
+        needs=tuple(needs),
+        reaches_out=any(_reaches_out(operation) for operation in operations),
+    )
+
+
+def _reaches_out(operation: CompValue) -> bool:
+    """Whether an update operation makes the store fetch an IRI: a ``LOAD``, or
+    a ``SERVICE`` in its ``WHERE``."""
+    if operation.name == "Load":
+        return True
+    where = _field(operation, "where")
+    return where is not None and _reads(where).service
 
 
 def read_shape(query: str) -> ReadShape:

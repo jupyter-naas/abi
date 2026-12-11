@@ -1,6 +1,5 @@
 import os
 import platform
-import subprocess
 
 from PIL import Image
 from rich.box import ROUNDED
@@ -172,8 +171,10 @@ def print_image(image_path: str):
             except Exception:  # noqa: BLE001,S110
                 pass  # Silently fail if we can't display the image
         elif platform.system() == "Windows":
+            # The path comes from tool output: it is handed to the file
+            # association as it is, never to a shell (#904, Fn8).
             try:
-                subprocess.run(["start", "", image_path], shell=True, check=False)  # nosec B602 - shell=True required for Windows 'start' command to open files
+                os.startfile(image_path)  # type: ignore[attr-defined]  # Windows only
             except Exception:  # noqa: BLE001,S110
                 pass
 

@@ -119,19 +119,28 @@ class EngineOwnershipLoader:
     ) -> EngineOwnership:
         import nats
         from naas_abi_core.engine.nats_naming import connection_name
+        from naas_abi_core.engine.nats_seal import engine_seal_key
         from naas_abi_core.engine.ownership.ownership_factory import (
             create_engine_ownership,
         )
         from naas_abi_sdk.lifeline import Lifeline
+        from naas_abi_sdk.messages import secure_inboxes
 
         # Closed for good (nats-py gave up reconnecting): see naas_abi_sdk.lifeline.
         self._lifeline = Lifeline("abi-engine-ownership")
-        self._nc = await nats.connect(
-            self.configuration.nats_url,
-            name=connection_name("abi-engine-ownership"),
-            closed_cb=self._lifeline.closed,
+        self._nc = secure_inboxes(
+            await nats.connect(
+                self.configuration.nats_url,
+                name=connection_name("abi-engine-ownership"),
+                closed_cb=self._lifeline.closed,
+            )
         )
-        return await create_engine_ownership(self._nc, me, settings.timing())
+        return await create_engine_ownership(
+            self._nc,
+            me,
+            settings.timing(),
+            seal_key=engine_seal_key(self.configuration.nats_url),
+        )
 
     def _require(self) -> EngineOwnership:
         if self._ownership is None:

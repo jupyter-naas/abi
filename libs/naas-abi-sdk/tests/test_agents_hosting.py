@@ -121,3 +121,15 @@ def test_document_memory_sets_up_the_checkpoint_collections():
         "langgraph_items_v2",
         "langgraph_parts_v2",
     ]
+
+
+def test_a_state_without_a_thread_gets_a_fresh_one():
+    """Not a default "1" that every agent run without a thread would share."""
+    import uuid
+
+    from naas_abi_sdk.agents import AgentSharedState
+
+    first, second = AgentSharedState(), AgentSharedState()
+    assert uuid.UUID(first.thread_id).version == 4
+    assert first.thread_id != second.thread_id
+    assert AgentSharedState(thread_id="t-1").thread_id == "t-1"

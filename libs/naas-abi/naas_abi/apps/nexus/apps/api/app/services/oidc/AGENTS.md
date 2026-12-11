@@ -21,7 +21,7 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
 |---|---|
 | `oidc/service.py` | `OidcSignInService`: `route`, `begin`, `complete`, `resolve` (the session a cookie names, refreshed when due), `logout`; the CSRF helpers; `PLACEHOLDER_EMAIL_DOMAIN` |
 | `oidc/port.py` | `OidcSessionPersistencePort`, `IdentityGateway`, `PrincipalGateway`, the records (`OidcUser`, `SessionRecord`, `LoginRequest`) |
-| `oidc/runtime.py` | `RUNTIME`: builds the service from the engine's identity and IAM; `session_secret`, `is_document_request`, the cookie-auth result; tests `configure` another |
+| `oidc/runtime.py` | `RUNTIME`: builds the service from the engine's identity and IAM; the cookie names (`session_cookie_name`, `binding_cookie_name`, `secure_cookies`), `session_secret` (a lenient parser: exactly one session cookie or none), `is_document_request`, the cookie-auth result; tests `configure` another |
 | `oidc/adapters/primary/` | `/api/auth/oidc/{providers,route,login,callback,session,logout,web-pass}` |
 | `oidc/web_pass.py` | The web app's pass: how the web app's own server routes know a browser is signed in (see "The web pass") |
 | `oidc/adapters/secondary/engine.py` | The engine's identity and IAM, in process (`EngineIdentityGateway`; `EngineIAMPrincipals` caches "is the principal active" for 5 s) |
@@ -46,10 +46,14 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   out every account it does not hold): it is a "Continue with ..." button and the target
   of a bare `/login`.
 - The engine builds the authorization URL and **redeems the code** with the provider's
-  client secret: Nexus never holds one. Nexus keeps the `state`, the `nonce` and the code
-  verifier server-side (`oidc_login_requests`, single use, 10 minutes), bound to the
-  browser by an httpOnly `nexus_oidc_binding` cookie (path `/api/auth/oidc`, `Lax`)
-  that the callback must present (`browser_mismatch` otherwise). `next` is reduced to a
+  client secret: Nexus never holds one. Nexus keeps the `state` (hashed), the `nonce` and the code
+  verifier (both encrypted under `secrets_encryption_key`, migration `0076`) server-side
+  (`oidc_login_requests`, single use, 10 minutes), bound to the browser by an httpOnly
+  `__Host-nexus_oidc_binding` cookie (`Secure`, path `/`, `Lax`; `nexus_oidc_binding` over plain
+  http on this machine) that the callback must present (`browser_mismatch` otherwise). A row
+  stored before the upgrade, in plaintext, opens to nothing: `expired_request`. The binding
+  cookie's old path (`/api/auth/oidc`) is cleared by `login` and the callback, so over plain http,
+  where the name is the same, a sign-in begun before the upgrade leaves no second cookie. `next` is reduced to a
   path of the web app (`safe_next_path`: never another origin).
 - Failures redirect to the web app's `/auth/login?sso_error=<code>` (`no_provider`,
   `unknown_provider`, `expired_request`, `browser_mismatch`, `sign_in_failed`,
@@ -65,7 +69,9 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   knowledge graph's `created_by`, the activity log, the kernel's personal resources) stays
   consistent. IAM resolves the real principal: its attachments, mapped groups and
   suspension apply on every kernel call Nexus makes for the user.
-- **Emails are never linked or trusted by default.** Only a *verified* email is stored. A
+- **Emails are never linked or trusted by default.** Only a *verified* email is stored, and
+  an address of an organization's verified domain only from the provider that domain routes
+  to (`may_assert`; see "Decision: an email is trusted from the provider entitled to it"). A
   verified email another account holds refuses the sign-in (`email_in_use`) until an
   administrator links the accounts (`iam:LinkUser`). An absent or unverified email is
   stored as `<principal id>@unverified.internal` (`.internal` is reserved and never
@@ -74,19 +80,37 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   count them as verified. A profile edit (`PATCH /me`) never changes the email: invitations
   find an account by email, and an address nobody proved would let a user take an
   invitation meant for another.
-- Every sign-in refreshes the name, and a verified email the row did not have yet.
+- Every sign-in refreshes the name, and a verified email the row did not have yet, only
+  through the row's own provider (`idp_provider`): an identity an administrator linked to it
+  does not rewrite it.
 
 ## The session
 
-- The cookie `nexus_session` (`oidc_session_cookie`) holds a random secret; Nexus stores its
-  SHA-256 (`auth_sessions.id`), the user, the IdP groups, and the provider's refresh and ID
-  tokens **encrypted** under `secrets_encryption_key`. httpOnly, `Secure` (except over plain
-  http on this machine, so `abi dev` works), `SameSite=lax` by default
+- The cookie `__Host-nexus_session` (`__Host-` + `oidc_session_cookie`; `session_cookie_name()`)
+  holds a random secret; Nexus stores its SHA-256 (`auth_sessions.id`), the user, the IdP groups,
+  and the provider's refresh and ID tokens **encrypted** under `secrets_encryption_key`.
+  httpOnly, `Secure`, `Path=/`, no `Domain`, `SameSite=lax` by default
   (`oidc_cookie_samesite`; a web app on another site than the API needs `none` and HTTPS on
   both, and the API's CORS allows `X-CSRF-Token`). It lasts `oidc_session_max_age_hours`
-  (7 days) at most.
+  (7 days) at most. Over plain http on this machine (`abi dev`, `secure_cookies()` false) a
+  browser keeps no `Secure` cookie everywhere, so the cookies keep their bare names
+  (`nexus_session`, `nexus_oidc_binding`), not `Secure`.
+- **Cookie tossing (#904 A3).** A browser keeps a `__Host-` cookie only when the host itself
+  set it (`Secure`, `Path=/`, no `Domain`), so another origin of the site (a coding app on
+  `*.coder.<web host>`) cannot plant one in its place; the bare `nexus_session` such an origin
+  can still set with `Domain=<parent>` is never read where the prefixed one is used. The
+  `Cookie` header is parsed leniently (`cookie_values`: a malformed pair is skipped, never the
+  end of the header), and a request carrying the session cookie twice names nobody. Only space
+  and tab are trimmed around a name, and a name must be exactly ours: Starlette decodes the
+  header as Latin-1, and Chrome keeps `\xa0__Host-nexus_session` (or `\x85…`) as an ordinary
+  cookie a sibling may set with `Domain=`, which `str.strip()` read as ours (#906 security review).
+  Such a look-alike is ignored, not counted as a duplicate, so planting one signs nobody out.
+  Sessions of before the rename (cookie `nexus_session` on a Secure deployment) end: people
+  sign in again once.
 - **The provider vouches for the user again** at `refresh_at`: at most 10 minutes after each
-  verification, earlier when the ID token expires sooner. A refresh the provider refuses ends
+  verification, earlier when the ID token expires sooner. A refresh whose answer has no ID
+  token is bound to the session's user by the provider's userinfo (`sub`), never by the
+  `principal_id` Nexus names (core `IdentityService.refresh`, #904 E5). A refresh the provider refuses ends
   the session; a provider that cannot be reached, or answers a 5xx (its storage failing under
   load), authenticates nothing until it answers, and ends nothing: the request that tried is
   answered **503 with `Retry-After`** (`refresh_unavailable`; the web app signs out on a 401
@@ -97,8 +121,13 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   whose holder died lapses by itself.
 - Each request also checks that the IAM principal is active (cached 5 s): a suspension ends
   the session within 5 s, and the kernel denies the user's calls at once.
-- **Logout** (`POST /api/auth/oidc/logout`, CSRF-checked) ends the session, revokes its
-  refresh token at the provider, ends the user's remote-app grants, ends the session's view
+- **Logout** (`POST /api/auth/oidc/logout`, CSRF-checked) ends the session the request
+  verified (`request.state.nexus_session`), never on a cookie's raw value alone (#904 A4). A cookie
+  whose session was not verified (its refresh is due and the provider cannot be reached, a lookup
+  failed) is ended too, by its digest, when the request carries that cookie's CSRF token, which no
+  other page can make; otherwise the web app would show the person signed out while the cookie signs
+  the next person at the computer in once the provider is back. Without that token (a form another
+  page posts) it is a 403. It revokes its refresh token at the provider, ends the user's remote-app grants, ends the session's view
   (below, recorded "sign-out"), and returns the provider's `end_session_url` when it has one.
 - **A view on the session** ([`view_as/AGENTS.md`](../view_as/AGENTS.md)): an administrator's cookie
   session can carry a read-only view of another person in one workspace, 15 minutes at most
@@ -118,6 +147,7 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   session secret, never stored, derived again on every request. The web app reads it from
   `GET /api/auth/oidc/session` and keeps it **in memory only**. Without it the request names
   nobody and authenticated routes answer 403 (`request.state.nexus_csrf_failed`).
+- `GET /api/auth/oidc/session` answers `Cache-Control: no-store`: no cache keeps the token.
 - **The cookie never authenticates a page or a frame.** A request the browser marks as a
   navigation (`Sec-Fetch-Mode: navigate`) or as a document, iframe, embed or object
   (`Sec-Fetch-Dest`) names nobody, and `/session` gives it no CSRF token: a link to an API
@@ -141,12 +171,55 @@ The session cookie stays on the API's host, and the web app runs on another one
 session, it asks `POST /api/auth/oidc/web-pass` (cookie session, CSRF-checked) for a **pass**, and hands
 it to the web app's `POST /api/web-pass`, which keeps it in an httpOnly, `SameSite=Strict` cookie of
 the web host (`nexus-web-pass`). Those routes ask `GET /api/auth/oidc/web-pass` (the pass in
-`X-Web-Pass`) whose pass it is, and keep the answer a minute at most; without a live pass they answer
+`X-Web-Pass`) whose pass it is, and keep the answer 15 seconds at most (a pass revoked at the API stops working there within them; #904, Gn7); without a live pass they answer
 401. The pass is a link (`apps/links.py`): an IAM grant of the user, audience `abi:delegated:app`, bound
 to `web-pass` and narrowed to nothing, eight hours at most and never past its session's end
 (`ActiveSession.expires_at`), revoked at sign-out with the remote app grants. It opens no app (the app routes take `/app-html/` and `app-remote/` resources only) and is never
 a session: all it says is who its user is. The web side is `apps/web/src/lib/web-pass.ts` (browser) and
 `web-pass-server.ts` (routes). Tests: `web_pass_test.py`.
+
+## Decision: an email is trusted from the provider entitled to it (#904 A1)
+
+Several providers can be configured, and a provider's `email_verified` only says what that
+provider checked (another organization's IdP, a directory where people edit their own address,
+a social provider). Invitations, the sign-in claim and `services/people` find an account by
+email, so an address one provider vouches for must not take what another person was given.
+
+Decision:
+
+- **An address of an organization's verified domain** (`organization_domains`, DNS-proved or set
+  by a platform admin; never a public mail domain) is trusted from the provider that domain
+  routes to, and from no other: `OidcSignInService.may_assert`. Another provider's verified claim
+  to it is as good as unverified: a new account gets the placeholder
+  (`<principal id>@unverified.internal`), an existing one keeps its email, an invited or old-login
+  row is not bound by it. Whichever organization verified the domain, as the login page routes.
+  A domain is one name in every spelling (`organizations/domain_proof.domain_spellings`: as typed,
+  IDNA ASCII `xn--` and Unicode, IDNA 2008 and 2003): domains are stored as typed and providers send
+  either form, so `xn--exmple-cua.com` is `exämple.com` in both adapters' `provider_for_domain`.
+- **Any other address** is trusted from any configured provider that verified it (or that
+  `trust_email` covers), as before: no organization owns it.
+- **The provider that vouched for a row's email is the row's provider** (`users.idp_provider`):
+  an email is written from a sign-in through that provider only, or by an invitation made through
+  it. No separate column is kept.
+- **Invitations follow** (`services/people`): an email of such a domain is invited through the
+  domain's provider (another one named is a 422, `NoProviderError`), and an existing account is
+  linked to it only when its row's provider is the domain's; another one (stored before the domain
+  was verified, or a row of the old login) gets no grant, no pending invitation and no mail, and
+  the inviting person a 409 (`EmailOfAnotherProviderError`, an `EmailTakenError`) until an
+  administrator links the accounts (`iam:LinkUser`).
+
+Consequences:
+
+- Verifying a domain changes who may assert its addresses from then on; rows stored before keep
+  their email (nothing is rewritten), and an invitation to one of them is refused until an
+  administrator links or fixes the account.
+- An organization whose old accounts sign in through the built-in provider while its domain routes
+  elsewhere names that provider on them (`users[].provider`), as before.
+- IAM's pending grants (`abi iam invite`) already name their provider: unchanged.
+- `add_existing` (by user id) refuses such an account the same way.
+- Tests: `oidc_sign_in_test.py::TestEmailsBoundToTheDomainsProvider` (with both spellings of a
+  domain), `people/service_test.py` (`test_an_account_of_another_provider_is_not_linked_to_an_email_of_the_domain`
+  and the tests after it), `people/adapters/secondary/postgres_test.py`, `organizations/domain_proof_test.py`.
 
 ## Credentials: which kind goes where
 
@@ -164,10 +237,12 @@ belongs (`auth/credentials.py`, `accepted_kinds(path)`):
   refused with a 403 that names it (`nexus_credential_refused`), never read as a session.
   Never decode a bearer token by hand: `bearer_credential` verifies it against the engine's
   IAM (keys, and `abi:session` tokens), and a token signed by Nexus does not exist.
-- **Everything else is not a session**: an app-html link, a preview link, a remote-app
+- **Everything else is not a session**: a link to every app, a preview link, a remote-app
   grant (they open their own routes) and an agent delegation (it is for the kernel and the
   module hosts) are refused here. A delegation names an actor (`act`) and is never a user's
-  own credential.
+  own credential. A bundled app's grant (an `/app-html/` link locked to one app) is the `app`
+  kind: accepted as its user on the `/api/` paths its manifest declares (`api_paths`) and
+  nowhere else, read-only when a view made it (`credentials.accepts`, `apps/AGENTS.md`).
 - A key's own limit (`abi_scope`) travels in the call's `CallContext`, so it bounds every
   Nexus decision as it bounds every kernel one: a key narrowed to reading files reads like its
   user and writes nothing. A credential made here has a reach of its own, so a request that

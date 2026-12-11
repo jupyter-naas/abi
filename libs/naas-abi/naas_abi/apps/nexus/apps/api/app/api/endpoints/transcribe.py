@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import JSONResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
+    User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.iam.any_workspace import (
     allowed_in_any_workspace,
 )
@@ -19,6 +23,8 @@ OPENAI_TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions"
 OPENROUTER_TRANSCRIBE_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
 OPENAI_TRANSCRIBE_MODEL = "gpt-4o-transcribe"
 OPENROUTER_TRANSCRIBE_MODEL = "openai/gpt-4o-transcribe"
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     dependencies=[
@@ -30,16 +36,11 @@ router = APIRouter(
 
 
 def _secret(name: str) -> str | None:
-    from naas_abi import ABIModule
-    from naas_abi_core.engine.call_context import as_service_account
+    # The platform's key, after the route authorized its caller: the secret
+    # store as ourselves, then the deployment's environment.
+    from naas_abi.apps.nexus.apps.api.app.services.platform_secret import platform_secret
 
-    # The platform's key, after the route authorized its caller: read as ourselves.
-    with as_service_account("api"):
-        value = ABIModule.get_instance().engine.services.secret.get(name)
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
+    return platform_secret(name)
 
 
 def resolve_transcription_backend() -> tuple[str, str, str] | None:
@@ -70,14 +71,16 @@ def resolve_transcription_backend() -> tuple[str, str, str] | None:
 @router.post("/", include_in_schema=False)
 async def transcribe_audio(
     audio: UploadFile = File(...),
-    conversation_id: str | None = Form(default=None, alias="conversation_id"),
+    conversation_id: str | None = Form(default=None, alias="conversation_id", max_length=100),
+    current_user: User = Depends(get_current_user_required),
 ) -> JSONResponse:
     if not audio.filename:
         filename = "recording.webm"
     else:
         filename = audio.filename
 
-    content = await audio.read()
+    # Read in chunks, refused (413) past the cap: never held whole in memory.
+    content = await read_upload(audio, usage_limits.limits().transcribe_max_bytes)
     if not content:
         return JSONResponse({"error": "Missing audio file"}, status_code=400)
 
@@ -92,6 +95,9 @@ async def transcribe_audio(
             },
             status_code=500,
         )
+
+    # The platform's key pays: counted per user, refused past the limits (#904, C10).
+    await usage_limits.transcription(current_user.id, size=len(content))
 
     url, api_key, model = backend
     preserved_conversation_id = (conversation_id or "").strip() or None
@@ -127,28 +133,37 @@ async def transcribe_audio(
             },
             status_code=504,
         )
+    # The provider's answer and the exception's text (addresses, keys it echoes)
+    # stay in the server log; the client gets a fixed message (#904, Cn7).
     except httpx.HTTPError as exc:
-        message = str(exc) if str(exc) else "Network error while calling transcription API"
+        logger.warning("Transcription request failed: %s: %s", type(exc).__name__, exc)
         return JSONResponse(
-            {"error": message, "conversation_id": preserved_conversation_id},
+            {
+                "error": "The transcription provider could not be reached",
+                "conversation_id": preserved_conversation_id,
+            },
             status_code=502,
         )
-    except Exception as exc:
-        message = str(exc) if str(exc) else "Unknown error"
+    except Exception:
+        logger.exception("Transcription request failed")
         return JSONResponse(
-            {"error": message, "conversation_id": preserved_conversation_id},
+            {"error": "Transcription failed", "conversation_id": preserved_conversation_id},
             status_code=500,
         )
 
     if response.status_code >= 400:
-        detail = response.text if response.text else ""
+        logger.warning(
+            "Transcription provider answered %s: %s",
+            response.status_code,
+            response.text[:500],
+        )
+        # A 502, never the provider's own status: its 401 is not the caller's session.
         return JSONResponse(
             {
-                "error": f"Transcription failed ({response.status_code})",
-                "detail": detail,
+                "error": f"Transcription failed (the provider answered {response.status_code})",
                 "conversation_id": preserved_conversation_id,
             },
-            status_code=response.status_code,
+            status_code=502,
         )
 
     try:

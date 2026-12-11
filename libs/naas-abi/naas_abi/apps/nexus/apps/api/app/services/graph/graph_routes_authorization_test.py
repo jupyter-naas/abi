@@ -164,7 +164,6 @@ def routes(g: str) -> dict[str, tuple]:
     }
     w = {
         "create": ("POST", "/create", None, {**ws, "label": "New"}, None),
-        "update": ("POST", "/update", None, {**ws, "uri": g, "label": "Renamed"}, None),
         "cache": ("POST", "/cache/clear", ws, None, None),
         "node": ("POST", "/nodes", None, {**body, "label": "Ada"}, None),
         "node-delete": ("POST", "/nodes/delete", None, {**body, "individual_uri": THING}, None),
@@ -202,6 +201,8 @@ def routes(g: str) -> dict[str, tuple]:
         "import": ("POST", "/import", None, None, {"file": RDF_FILE}),
     }
     admin = {
+        # A graph's label, description and role are its owner's (#904, B7).
+        "update": ("POST", "/update", None, {**ws, "uri": g, "label": "Renamed"}, None),
         "clear": ("POST", "/clear", None, {**ws, "uri": g}, None),
         "delete": ("POST", "/delete", None, {**ws, "uri": g}, None),
     }

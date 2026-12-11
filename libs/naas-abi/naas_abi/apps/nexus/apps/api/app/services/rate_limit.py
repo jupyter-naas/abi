@@ -13,6 +13,14 @@ from naas_abi.apps.nexus.apps.api.app.core.database import async_engine
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from sqlalchemy import text
 
+# The longest window asked for in this process (``event_retention``).
+_longest_window_seconds = 0
+
+
+def _remember_window(window_seconds: int) -> None:
+    global _longest_window_seconds
+    _longest_window_seconds = max(_longest_window_seconds, int(window_seconds))
+
 
 async def ensure_under_limit(
     identifier: str, endpoint: str, limit: int, window_seconds: int | None = None
@@ -23,6 +31,7 @@ async def ensure_under_limit(
         return
 
     window = settings.rate_limit_window_seconds if window_seconds is None else window_seconds
+    _remember_window(window)
     window_start = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=window)
     async with async_engine.begin() as conn:
         result = await conn.execute(
@@ -101,10 +110,29 @@ async def check_invitation_mail_quota(
     await check_rate_limit(scope, INVITATION_MAIL, settings.invitation_mails_per_day, _DAY_SECONDS)
 
 
+# The shortest time an event is kept: a day, the longest window of this module
+# (the invitation mails). ``event_retention`` keeps longer windows whole.
+EVENT_RETENTION = timedelta(hours=24)
+
+
+def event_retention() -> timedelta:
+    """How long an event is kept, read when the purge runs: no window loses an
+    event it still counts. The longest of a day, the configured default window
+    (``rate_limit_window_seconds``, which an operator may set above a day), the
+    explicit windows of this module, and the longest window asked for in this
+    process."""
+    return max(
+        EVENT_RETENTION,
+        timedelta(seconds=settings.rate_limit_window_seconds),
+        timedelta(seconds=_DAY_SECONDS),
+        timedelta(seconds=_longest_window_seconds),
+    )
+
+
 async def cleanup_old_rate_limit_events() -> None:
-    """Clean up rate limit events older than 24 hours (background task)."""
-    cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=24)
-    # cutoff_str removed
+    """Delete the rate limit events no window counts any more (older than
+    ``event_retention()``), on a schedule (``services/housekeeping``)."""
+    cutoff = datetime.now(UTC).replace(tzinfo=None) - event_retention()
 
     async with async_engine.begin() as conn:
         await conn.execute(

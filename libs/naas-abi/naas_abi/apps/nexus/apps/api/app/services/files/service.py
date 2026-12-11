@@ -7,7 +7,7 @@ import stat
 import tarfile
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -267,6 +267,24 @@ class FilesService:
             content_type=content_type,
         )
 
+    def _size_or_zero(self, path: str) -> int:
+        try:
+            return self._stat_file(path)[0] or 0
+        except Exception:
+            return 0  # a file that cannot be stat'ed is counted as it is read
+
+    def file_size(self, path: str) -> int:
+        """The size of the file ``path`` (0 when it cannot be read)."""
+        return self._size_or_zero(self.normalize_relative_path(path))
+
+    def total_bytes(self, path: str) -> int:
+        """Bytes of every file below the folder ``path`` (0 when there is none)."""
+        normalized = self.normalize_relative_path(path, allow_empty=True)
+        if not self._is_directory(normalized):
+            return 0
+        files, _dirs = self._collect_directory_tree(normalized)
+        return sum(self._size_or_zero(file_path) for file_path in files)
+
     def _stat_file(self, path: str) -> tuple[int, datetime | None]:
         prefix, key = self._split_file_path(path)
         meta = self.storage.get_object_metadata(prefix, key)
@@ -488,28 +506,55 @@ class FilesService:
             raise PreviewConversionError("Failed to convert presentation to PDF preview.") from exc
         return PdfPreviewData(content=pdf, filename=output_name)
 
-    def plan_folder_archive(self, path: str) -> ArchivePlan:
+    def tree(self, path: str) -> FileTree:
+        """What an operation on ``path`` reaches: the folder itself and every folder
+        and file below it, or the one file. Empty when nothing is there."""
+        normalized_path = self.normalize_relative_path(path)
+        if self._is_directory(normalized_path):
+            files, dirs = self._collect_directory_tree(normalized_path)
+            return FileTree(path=normalized_path, dirs=tuple(dirs), files=tuple(files))
+        if self._file_exists(normalized_path):
+            return FileTree(path=normalized_path, dirs=(), files=(normalized_path,))
+        return FileTree(path=normalized_path, dirs=(), files=())
+
+    def plan_folder_archive(
+        self,
+        path: str,
+        *,
+        files: Collection[str] | None = None,
+        max_bytes: int | None = None,
+    ) -> ArchivePlan:
         """The files of a folder archive, checked against ``archive_limits``.
 
         One check that the folder exists and one recursive listing with sizes,
         whatever the size of the tree; the listing stops at the first object
         past a limit (``ArchiveTooLargeError``, with ``truncated``). Raised
         here, before the response starts, so the client gets a 413 it can read.
+
+        ``files`` (listed by ``tree`` and narrowed to what the caller may read,
+        #904 B2) keeps the archive to those files; ``max_bytes`` lowers the byte
+        limit (``usage_limits.archive_max_bytes``; 0 or None: the limit as it is).
         """
         normalized_path = self.normalize_relative_path(path, allow_empty=True)
         if not self._is_directory(normalized_path):
             raise NotFoundError("Folder not found")
 
         limits = self.archive_limits
+        byte_limit = limits.max_bytes
+        if max_bytes is not None and max_bytes > 0:
+            byte_limit = min(byte_limit, max_bytes)
+        allowed = None if files is None else set(files)
         # Folder markers are objects too: room for one per file, then stop.
         objects, truncated = self._list_tree(
-            normalized_path, max_objects=2 * limits.max_files, max_bytes=limits.max_bytes
+            normalized_path, max_objects=2 * limits.max_files, max_bytes=byte_limit
         )
         root_prefix = f"{normalized_path}/" if normalized_path else ""
         entries: list[ArchiveEntry] = []
         total_bytes = 0
         for obj in objects:
             if not self._counted(obj.path):
+                continue
+            if allowed is not None and obj.path not in allowed:
                 continue
             arcname = obj.path[len(root_prefix) :] if obj.path.startswith(root_prefix) else ""
             if not arcname:
@@ -519,12 +564,12 @@ class FilesService:
             )
             total_bytes += obj.size
 
-        if truncated or len(entries) > limits.max_files or total_bytes > limits.max_bytes:
+        if truncated or len(entries) > limits.max_files or total_bytes > byte_limit:
             raise ArchiveTooLargeError(
                 file_count=len(entries),
                 total_bytes=total_bytes,
                 max_files=limits.max_files,
-                max_bytes=limits.max_bytes,
+                max_bytes=byte_limit,
                 truncated=truncated,
                 prepared=limits.prepared,
             )
@@ -601,10 +646,16 @@ class FilesService:
         if sink.pending:
             yield sink.drain()
 
-    def stream_folder_archive(self, path: str) -> tuple[str, Iterator[bytes]]:
+    def stream_folder_archive(
+        self,
+        path: str,
+        *,
+        files: Collection[str] | None = None,
+        max_bytes: int | None = None,
+    ) -> tuple[str, Iterator[bytes]]:
         """``plan_folder_archive`` then ``iter_folder_archive``: the file name and
         the zip's bytes."""
-        plan = self.plan_folder_archive(path)
+        plan = self.plan_folder_archive(path, files=files, max_bytes=max_bytes)
         return plan.filename, self.iter_folder_archive(plan)
 
     def folder_stats(self, path: str) -> FolderStats:
@@ -668,7 +719,9 @@ class FilesService:
         context = self.storage.get_object_stream(prefix, key)
         return _ObjectChunks(context=context, chunk_size=self.archive_chunk_size)
 
-    def extract_archive(self, path: str) -> FileInfoData:
+    def extract_archive(
+        self, path: str, *, before_write: Callable[[int], None] | None = None
+    ) -> FileInfoData:
         """Extract a stored archive into a sibling folder next to the archive.
 
         Destination is named after the archive stem (``foo.zip`` -> ``foo``).
@@ -715,6 +768,11 @@ class FilesService:
         except Exception as exc:
             raise InvalidArchiveError("Failed to read archive") from exc
 
+        # What it will write is known now (each member's declared size: a zip
+        # member is never read past it, a tar member's is exact): the caller may
+        # refuse it (a storage quota) before anything is written.
+        if before_write is not None:
+            before_write(budget.total)
         written = _ExtractBudget(self, len(archive_bytes))
         self._create_folder_marker(destination)
         # The parent changes whatever happens next: a folder, or a folder removed.
@@ -1272,6 +1330,33 @@ class _ZipSink(io.RawIOBase):
         self._chunks.clear()
         self.pending = 0
         return data
+
+
+@dataclass(frozen=True)
+class FileTree:
+    """A folder and what is below it (``dirs`` begins with the folder itself), or one
+    file: storage paths, as the routes authorize them."""
+
+    path: str
+    dirs: tuple[str, ...]
+    files: tuple[str, ...]
+
+    @property
+    def entries(self) -> tuple[str, ...]:
+        return (*self.dirs, *self.files)
+
+    @property
+    def below(self) -> FileTree:
+        """What is strictly below ``path``."""
+        return FileTree(
+            path=self.path,
+            dirs=tuple(d for d in self.dirs if d != self.path),
+            files=tuple(f for f in self.files if f != self.path),
+        )
+
+    def moved_to(self, new_path: str) -> tuple[str, ...]:
+        """Where each entry lands when ``path`` is renamed ``new_path``."""
+        return tuple(new_path + entry[len(self.path) :] for entry in self.entries)
 
 
 class _ExtractBudget:

@@ -137,6 +137,13 @@ holds a service key (`abi_sk_...`), never a signing secret. An admin creates bot
 abi iam service-account create module/default/acme.research --key
 ```
 
+The key expires in a year (the engine logs a warning naming it 30 days before). Replace it
+with overlap: `abi iam key rotate module/default/acme.research --overlap` makes a second
+key, deploy the new value, then run the `abi iam key revoke ...` it printed (an account
+holds five active keys). `abi dev up` makes a fresh key at every start.
+On another host than the broker's, connect over TLS (`tls://` in `ABI_NATS_URL`) or a
+private network: the key is the connection's password.
+
 The SDK logs in to the broker with the key (user `sa`, the key as password) and
 exchanges it at `abi.iam.v1.token` for an engine-signed token of at most ten
 minutes, renewed at half its life. The broker gives the connection only the
@@ -215,7 +222,10 @@ class ABIModule(BaseModule):
 
 - Triggers: `Cron` (six fields, seconds first, optional `time_zone`), `Every`
   (a Go duration or a timedelta, at least 1 s), `OnEvent(subject)` or
-  `OnEvent(event_type=..., filter={...})`.
+  `OnEvent(event_type=..., filter={...})`. An event trigger takes what was
+  published on its subject, never what JetStream delivered there (a fetch another
+  module aimed at it: `naas_abi_sdk.messages.jetstream_answer`), and an
+  `event_type` trigger only payloads that declare that type.
 - `max_concurrency` (default 1: no overlap), `timeout` (sets `ctx.cancelled`),
   `max_attempts` (default 1).
 - `skip_if_running=True` (on `@job`, `@workflow`, `declare_workflow` and

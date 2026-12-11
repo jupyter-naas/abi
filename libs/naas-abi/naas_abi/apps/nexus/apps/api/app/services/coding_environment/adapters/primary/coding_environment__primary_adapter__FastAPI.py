@@ -26,10 +26,10 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import replace
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import PlainTextResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
@@ -40,30 +40,52 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     CodingEnvironmentModel,
     WorkspaceModel,
 )
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
+from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import CODING, Credential
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment import (
+    agent_credentials,
+    forge_access,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+    account_username,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
     authorize_environment,
     authorize_repo,
     get_iam,
+    require_own_branch,
     require_path,
     require_ref,
+    require_requested_branch,
+    require_served_branch,
+    require_served_ref,
     source_control_error,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
+    RepoAccessDenied,
     RepoNameTaken,
+    RepoNotInWorkspace,
     belongs_to_workspace,
+    clone_url,
+    foreign_office_branch,
     grant_write,
     place_created_repo,
+    repo_url_for_build,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
+    authorize_repo as authorize_repo_now,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.sidecar_binding import (
+    start_rebinding,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import current_call_context, use_call_context
-from naas_abi_core.services.coding_environment.adapters.secondary.CoderAdapter import (
-    _sanitize_coder_username,
-)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    PHASE_ERROR,
+    PHASE_STOPPED,
     AccessDeniedError,
     AgentNeverConnectedError,
     CodingEnvironmentError,
@@ -155,20 +177,6 @@ def _get_source_control_service(request: Request) -> SourceControlService | None
     return service
 
 
-def _forge_username(name: str, email: str) -> str:
-    """Map a display name / email to a valid Forgejo username.
-
-    (lowercase alphanumeric + ``-_.``, must not start/end with a separator,
-    <=39 chars). Mirrors the Coder username sanitization so the same person
-    maps to a stable forge handle.
-    """
-
-    def slug(raw: str) -> str:
-        return re.sub(r"[^a-z0-9._-]+", "-", raw.strip().lower()).strip("-._")[:39].strip("-._")
-
-    return slug(name) or slug(email.split("@", 1)[0]) or "abi-user"
-
-
 def _default_repo_id(provided: str | None) -> str:
     """The repo to act on: an explicit one, else the configured default."""
     return provided or settings.coding_repo_id
@@ -224,13 +232,6 @@ async def _mint_agent_token(
     )
 
 
-def _coder_username(name: str | None, email: str) -> str:
-    """The Coder username for this user — same derivation the Coder adapter uses
-    for ``ensure_user``, so it matches the workspace owner in the container name
-    ``coder-<owner>-<workspace>``."""
-    return _sanitize_coder_username(name or "") or _sanitize_coder_username(email.split("@", 1)[0])
-
-
 def _continue_agent_ids() -> list[str]:
     """Agent ids to surface in Continue's model picker: every agent the OpenAI
     gateway exposes (minus internal ``_``-prefixed ones), with the configured
@@ -249,24 +250,48 @@ def _continue_agent_ids() -> list[str]:
     return ordered or ([default] if default else ["AbiAgent"])
 
 
+OFFICE_KINDS = ("documents", "sheets", "slides")
+
+
+def office_project(label: str | None) -> tuple[str, str] | None:
+    """``(kind, slug)`` of an office runtime's environment, from the label its
+    service records (``<kind>/<workspace segment>/<slug>``, or ``<kind>/<slug>``
+    before workspaces); None for a code environment."""
+    parts = (label or "").split("/")
+    if parts[0] not in OFFICE_KINDS or len(parts) not in (2, 3) or not parts[-1]:
+        return None
+    return parts[0], parts[-1]
+
+
+def environment_token_label(environment_id: str) -> str:
+    """What the git tokens of an environment are named for: revoked with it."""
+    return f"env-{environment_id}"[:40]
+
+
 def _prepare_clone(
     sc: SourceControlService,
     *,
     repo_id: str,
     external_id: str,
     email: str,
-    display_name: str,
     source_branch: str,
     new_branch: str | None,
-) -> tuple[str, str]:
+    source_ref: str | None = None,
+    with_token: bool = False,
+) -> tuple[str, str, str | None]:
     """Ensure the caller can push to ``repo_id`` on the right branch, and return
-    ``(authenticated_clone_url, checkout_branch)``.
+    ``(clone_url, checkout_branch, token)``.
+
+    The URL carries no credential. A Coder workspace asks for its own, short-lived,
+    through its git credential helper (``/git-credential``); a runtime that
+    clones on the engine host (``with_token``) gets a short-lived ``token`` for
+    that clone alone, None otherwise.
 
     Branch model: a workspace is created *on* ``source_branch`` (an existing
     branch); if ``new_branch`` is given it is created from ``source_branch``
     (branch-per-workspace) and becomes the checkout target.
     """
-    username = _forge_username(display_name, email)
+    username = account_username(external_id)
     sc.ensure_user(external_id=external_id, email=email, username=username)
     # Per-user push: the user pushes branch-per-workspace changes to a shared
     # monorepo they don't own, so they need write access. The caller checked
@@ -276,23 +301,15 @@ def _prepare_clone(
     if new_branch:
         existing = {b.name for b in sc.list_branches(repo_id=repo_id)}
         if new_branch not in existing:
-            sc.create_branch(repo_id=repo_id, name=new_branch, from_ref=source_branch)
+            # ``source_ref``: the source's commit, when the caller looked it up.
+            sc.create_branch(repo_id=repo_id, name=new_branch, from_ref=source_ref or source_branch)
         checkout = new_branch
     else:
         checkout = source_branch
 
-    repos = sc.list_repos()
-    repo = next((item for item in repos if f"{item.owner}/{item.name}" == repo_id), None)
-    if repo and repo.clone_url.startswith("file:"):
-        return repo.clone_url, checkout
-
-    token = sc.mint_git_token()
-    creds = f"{quote(username, safe='')}:{quote(token, safe='')}"
-    repo_url = (
-        f"{settings.coding_git_clone_scheme}://{creds}"
-        f"@{settings.coding_git_clone_host}/{repo_id}.git"
-    )
-    return repo_url, checkout
+    url = clone_url(sc, repo_id)
+    token = sc.mint_git_token(label="clone") if with_token and not url.startswith("file:") else None
+    return url, checkout, token
 
 
 # The template parameters a client may set, each with the values it takes.
@@ -474,7 +491,7 @@ async def _orchestrator_user(service: CodingEnvironmentService, user: User) -> s
         service.ensure_user,
         external_id=user.id,
         email=str(user.email),
-        username=user.name,
+        username=account_username(user.id),
     )
 
 
@@ -537,7 +554,7 @@ async def create_repo(
         raise HTTPException(status_code=503, detail="No git backend configured.")
     if iam is None:
         raise HTTPException(status_code=503, detail="Authorization is unavailable.")
-    username = _forge_username(current_user.name or "", str(current_user.email))
+    username = account_username(current_user.id)
     repo_id = f"{_repo_owner()}/{body.name}"
     row = (
         await db.execute(select(WorkspaceModel).where(WorkspaceModel.id == body.workspace_id))
@@ -618,6 +635,7 @@ async def repo_contents(
     if not repo or source_control is None:
         return []
     await authorize_repo(iam, repo, workspace_id, write=False)
+    ref = await require_served_ref(source_control, repo, ref, workspace_id)
     try:
         entries = await run_in_threadpool(
             source_control.list_contents, repo_id=repo, path=path, ref=ref
@@ -647,6 +665,7 @@ async def repo_file(
     if not repo or source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
     await authorize_repo(iam, repo, workspace_id, write=False)
+    ref = await require_served_ref(source_control, repo, ref, workspace_id)
     try:
         f = await run_in_threadpool(source_control.get_file, repo_id=repo, path=path, ref=ref)
     except SourceControlError as exc:
@@ -673,6 +692,7 @@ async def repo_commits(
     if not repo or source_control is None:
         return []
     await authorize_repo(iam, repo, workspace_id, write=False)
+    ref = await require_served_ref(source_control, repo, ref, workspace_id)
     try:
         commits = await run_in_threadpool(
             source_control.list_commits, repo_id=repo, ref=ref, limit=limit
@@ -700,7 +720,7 @@ async def generate_git_token(
     await authz.require("WriteCode", user=current_user, workspace=body.workspace_id)
     if source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
-    username = _forge_username(current_user.name or "", str(current_user.email))
+    username = account_username(current_user.id)
     repo_id = _default_repo_id(body.repo_id)
     if repo_id:
         await authorize_repo(iam, repo_id, body.workspace_id, write=True)
@@ -713,11 +733,113 @@ async def generate_git_token(
         )
         if repo_id:
             await run_in_threadpool(grant_write, source_control, repo_id, username)
-        # The token is the caller's: the service mints for the call's user.
-        token = await run_in_threadpool(source_control.mint_git_token)
+        # The token is the caller's: the service mints for the call's user. It
+        # is short-lived and reaches what IAM lets them write, nothing more.
+        token = await run_in_threadpool(source_control.mint_git_token, label="personal")
     except SourceControlError as exc:
         raise source_control_error(exc) from exc
     return GitTokenResponse(username=username, token=token)
+
+
+def coding_credential(request: Request) -> Credential | None:
+    """The credential the request came with (the identity middleware's)."""
+    return getattr(request.state, "nexus_credential", None)
+
+
+@router.post(
+    "/git-credential",
+    response_class=PlainTextResponse,
+    dependencies=[declares("WriteCode"), declares("source_control:MintGitToken")],
+)
+async def git_credential(
+    credential: Credential | None = Depends(coding_credential),
+    current_user: User = Depends(get_current_user_required),
+    source_control: SourceControlService | None = Depends(_get_source_control_service),
+    db: AsyncSession = Depends(get_db),
+    iam: IIAMService | None = Depends(get_iam),
+) -> PlainTextResponse:
+    """The git credential helper of a coding environment (C4): a short-lived
+    token for the repository the environment was provisioned on, in git's
+    credential format. No token is ever in its clone URL or its
+    ``.git/config``: git asks here for each fetch and push.
+
+    Only the environment's own key (a ``coding`` key, bound to its sidecar)
+    is taken. Each answer is IAM's now: the code section of the workspace, and
+    a write of the repository. A refusal also ends the person's forge access
+    IAM no longer gives (``forge_access``), so the tokens they hold stop too.
+    """
+    if credential is None or credential.kind != CODING or not credential.resource:
+        raise HTTPException(status_code=403, detail="An environment's own key is required.")
+    if source_control is None:
+        raise HTTPException(status_code=503, detail="No git backend configured.")
+    row = (
+        (
+            await db.execute(
+                select(CodingEnvironmentModel).where(
+                    CodingEnvironmentModel.user_id == credential.user_id,
+                    CodingEnvironmentModel.sidecar_base == credential.resource,
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if row is None or not row.repo_id or not row.workspace_id:
+        raise HTTPException(status_code=404, detail="Environment not found.")
+    caller = current_call_context().user
+    if caller is None:
+        raise HTTPException(status_code=403, detail="An environment's own key is required.")
+    # The key is narrowed to its workspace; the person's own rights decide.
+    acting = forge_access.acting_for(caller.id)
+    office = office_project(row.label)
+
+    def end_access() -> None:
+        # A code environment refused: what the person holds that IAM no longer
+        # gives ends too. An office runtime's refusal (its project's right) says
+        # nothing about the person's other access: nothing else ends.
+        if office is None:
+            with use_call_context(acting):
+                source_control.reconcile_forge_user()
+
+    def mint() -> str:
+        with use_call_context(acting):
+            try:
+                authorize_repo_now(iam, str(row.repo_id), str(row.workspace_id), write=True)
+            except (RepoNotInWorkspace, RepoAccessDenied):
+                end_access()
+                raise
+            return source_control.mint_git_token(label=environment_token_label(str(row.id)))
+
+    try:
+        try:
+            with use_call_context(acting):
+                if office is None:
+                    await authz.require(
+                        "WriteCode", user=current_user, workspace=str(row.workspace_id)
+                    )
+                else:
+                    # An office runtime (documents, sheets, slides): the right
+                    # its runtime route asks, on its project.
+                    kind, slug = office
+                    await authz.AUTHZ.require(
+                        "EnsureProjectRuntime",
+                        user=current_user,
+                        workspace=str(row.workspace_id),
+                        id=[kind, slug],
+                        feature=kind,
+                    )
+        except Exception:
+            await run_in_threadpool(end_access)
+            raise
+        token = await run_in_threadpool(mint)
+    except RepoNotInWorkspace as exc:
+        raise HTTPException(status_code=404, detail="Repository not found.") from exc
+    except RepoAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SourceControlError as exc:
+        raise source_control_error(exc) from exc
+    username = account_username(credential.user_id)
+    return PlainTextResponse(f"username={username}\npassword={token}\n")
 
 
 @router.get("/default-repo", dependencies=[guard("ReadCode")])
@@ -777,7 +899,11 @@ async def list_repo_branches(
         branches = await run_in_threadpool(source_control.list_branches, repo_id=repo)
     except SourceControlError as exc:
         raise source_control_error(exc) from exc
-    return [BranchResponse(name=b.name, protected=b.protected) for b in branches]
+    return [
+        BranchResponse(name=b.name, protected=b.protected)
+        for b in branches
+        if not foreign_office_branch(repo, b.name, workspace_id)
+    ]
 
 
 @router.post(
@@ -796,13 +922,17 @@ async def create_repo_branch(
     repo = _default_repo_id(body.repo_id)
     if not repo or source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
+    require_own_branch(repo, body.name, body.workspace_id)
     await authorize_repo(iam, repo, body.workspace_id, write=True)
+    source_branch = await require_served_ref(
+        source_control, repo, body.source_branch, body.workspace_id
+    )
     try:
         branch = await run_in_threadpool(
             source_control.create_branch,
             repo_id=repo,
             name=body.name,
-            from_ref=body.source_branch,
+            from_ref=source_branch,
         )
     except BranchNameConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -828,6 +958,8 @@ async def delete_repo_branch(
     if not repo or source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
     await authorize_repo(iam, repo, workspace_id, write=True)
+    # By its name, with no lookup: the forge answers its own "not found".
+    name = require_requested_branch(repo, name, workspace_id) or name
     try:
         await run_in_threadpool(source_control.delete_branch, repo_id=repo, name=name)
     except SourceControlError as exc:
@@ -906,27 +1038,55 @@ async def provision_environment(
     require_ref(body.source_branch, "source branch")
     require_ref(body.branch, "branch")
     params = client_template_params(body.params)
-    checkout_branch = body.branch or body.source_branch
+    source_branch = body.source_branch
+    source_ref: str | None = None
     repo_id = _default_repo_id(body.repo_id)
+    if repo_id:
+        require_own_branch(repo_id, body.branch, body.workspace_id)
     if repo_id and source_control is not None:
         # Cloning grants the caller write on the repository: only when they may.
         await authorize_repo(iam, repo_id, body.workspace_id, write=True)
+        if body.branch:
+            # A new branch is made from the source's commit, never its name.
+            source_ref = await require_served_ref(
+                source_control, repo_id, source_branch, body.workspace_id
+            )
+        else:
+            # The checkout itself: a branch, by its name.
+            source_branch = (
+                await require_served_branch(
+                    source_control, repo_id, source_branch, body.workspace_id
+                )
+                or source_branch
+            )
+    elif repo_id:
+        # Nothing is cloned with no forge: the name is checked, not looked up.
+        source_branch = (
+            require_requested_branch(repo_id, source_branch, body.workspace_id) or source_branch
+        )
+    checkout_branch = body.branch or source_branch
 
     # Auto-clone the chosen repo on the chosen branch (when a repo + git backend
     # are configured; otherwise the workspace just opens an empty folder).
     if repo_id and source_control is not None:
         try:
-            repo_url, checkout_branch = await run_in_threadpool(
+            repo_url, checkout_branch, git_token = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
                 repo_id=repo_id,
                 external_id=current_user.id,
                 email=str(current_user.email),
-                display_name=current_user.name or "",
-                source_branch=body.source_branch,
+                source_branch=source_branch,
                 new_branch=body.branch,
+                source_ref=source_ref,
+                with_token=service.clones_with_token,
             )
             params["repo_url"] = repo_url
+            if git_token:
+                params["git_username"] = account_username(current_user.id)
+                params["git_token"] = git_token
+            # Values of the person's choosing: the template passes them to its
+            # shell base64-encoded, never as script text.
             params["git_author_name"] = current_user.name or ""
             params["git_author_email"] = str(current_user.email)
         except SourceControlError as exc:
@@ -942,7 +1102,7 @@ async def provision_environment(
     # (template param), and embed (base, secret) in the token so the shim can
     # bind the tools to this exact container. owner/name derived server-side.
     ws_secret = secrets.token_hex(16)
-    coder_username = _coder_username(current_user.name, str(current_user.email))
+    coder_username = account_username(current_user.id)
     ws_base = (
         f"http://coder-{coder_username}-{body.name.lower()}:{_SIDECAR_PORT}"
         if coder_username
@@ -1128,8 +1288,15 @@ async def ensure_sandbox_runtime(
     iam: IIAMService | None = Depends(get_iam),
 ) -> SandboxRuntimeResponse:
     """Ensure a local sandbox + sidecar for the open repo (Slides-parity)."""
+    require_ref(branch, "branch")
     if source_control is not None:
         await authorize_repo(iam, repo_id, workspace_id, write=True)
+        branch = (
+            await require_served_branch(source_control, repo_id, branch, workspace_id) or branch
+        )
+    else:
+        # Nothing is cloned with no forge: the name is checked, not looked up.
+        branch = require_requested_branch(repo_id, branch, workspace_id) or branch
     label = _code_runtime_label(workspace_id=workspace_id, repo_id=repo_id, branch=branch)
     name = _sandbox_workspace_name(workspace_id=workspace_id, repo_id=repo_id, branch=branch)
 
@@ -1194,18 +1361,21 @@ async def ensure_sandbox_runtime(
     params: dict[str, str] = {"branch": branch, "sidecar_secret": ws_secret}
     if source_control is not None:
         try:
-            repo_url, checkout_branch = await run_in_threadpool(
+            repo_url, checkout_branch, git_token = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
                 repo_id=repo_id,
                 external_id=current_user.id,
                 email=str(current_user.email),
-                display_name=current_user.name or "",
                 source_branch=branch,
                 new_branch=None,
+                with_token=service.clones_with_token,
             )
             params["repo_url"] = repo_url
             params["branch"] = checkout_branch
+            if git_token:
+                params["git_username"] = account_username(current_user.id)
+                params["git_token"] = git_token
         except SourceControlError as exc:
             return SandboxRuntimeResponse(
                 ensured=False,
@@ -1335,12 +1505,39 @@ async def start_environment(
     workspace_id: str,
     current_user: User = Depends(get_current_user_required),
     service: CodingEnvironmentService = Depends(_get_coding_environment_service),
+    source_control: SourceControlService | None = Depends(_get_source_control_service),
+    db: AsyncSession = Depends(get_db),
     iam: IIAMService | None = Depends(get_iam),
 ) -> EnvironmentResponse:
     await authorize_environment(iam, environment_id, workspace_id)
     try:
         await _orchestrator_user(service, current_user)
-        status = await run_in_threadpool(service.start, workspace_id=environment_id)
+        row = await db.get(CodingEnvironmentModel, environment_id)
+        current = await run_in_threadpool(service.get_status, workspace_id=environment_id)
+        builds = current.phase in (PHASE_STOPPED, PHASE_ERROR)
+        params: dict[str, str] = {}
+        if builds and row is not None:
+            params.update(await repo_url_for_build(source_control, row.repo_id))
+        if builds and row is not None and row.sidecar_base:
+            # The build names the container after the owner's account now: its
+            # agent moves to that sidecar once the start succeeded.
+            status = await start_rebinding(
+                coding=service,
+                db=db,
+                row=row,
+                user_id=current_user.id,
+                workspace_id=workspace_id,
+                expected_base=(
+                    f"http://coder-{account_username(current_user.id)}-"
+                    f"{current.name.lower()}:{_SIDECAR_PORT}"
+                ),
+                label=current.name,
+                params=params,
+            )
+        else:
+            status = await run_in_threadpool(
+                service.start, workspace_id=environment_id, params=params or None
+            )
     except CodingEnvironmentError as exc:
         raise _http_error(exc) from exc
     return _to_env(status)
@@ -1375,6 +1572,7 @@ async def delete_environment(
     workspace_id: str,
     current_user: User = Depends(get_current_user_required),
     service: CodingEnvironmentService = Depends(_get_coding_environment_service),
+    source_control: SourceControlService | None = Depends(_get_source_control_service),
     db: AsyncSession = Depends(get_db),
     iam: IIAMService | None = Depends(get_iam),
 ) -> dict[str, str]:
@@ -1395,6 +1593,16 @@ async def delete_environment(
     if bound is not None:
         # The agent's key goes with its environment.
         await agent_credentials.arevoke_agent_keys(str(bound.user_id), bound.sidecar_base)
+    if source_control is not None:
+        # So do the git tokens its credential helper was given (the owner's,
+        # who is the caller: the kernel finds an environment for its owner only).
+        try:
+            await run_in_threadpool(
+                source_control.revoke_git_tokens,
+                label=environment_token_label(environment_id),
+            )
+        except (SourceControlError, NotImplementedError) as exc:
+            logger.warning(f"Git tokens of environment {environment_id} not revoked: {exc}")
     return {"status": "deleted"}
 
 

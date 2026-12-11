@@ -97,7 +97,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `IAMService_record_cache_test.py` | Principal, attachment and policy records through the caches (#1833): read once, decided per caller, a change here seen at once, another service's within the revision check, never past `cache_ttl_seconds`, immutable, `_TTLCache.get_many` |
 | `IAMService_membership_cache_test.py` | Who is in which group through the caches (#1850): read once, a batch reads only what is not cached, one read for concurrent readers, decided per caller, adds, removals, group and principal deletion and container changes seen at once here and by another service (SQLite, PostgreSQL) within the revision check and not before, never past `cache_ttl_seconds`, an unreadable revision drops them, immutable |
 | `IAMService_move_container_test.py` | Moving a container (#1857), on the memory, SQLite and PostgreSQL stores: what it holds keeps its access under the new path, the old parent's policies stop reaching it, the refusals, a failure midway changes nothing, re-registering at start; the store side is in `IAMStoreContract` |
-| `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception, markers, listing, `grantable` |
+| `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception (an organisation's level group changed only from within it, a platform one by no container's admin: #905), markers, listing, `grantable` |
 
 ## Ports
 
@@ -229,12 +229,16 @@ attachments `att_`). Ids never change and are never reused.
   add a user who belongs to nothing yet to a membership group, and that membership ties them
   to its top container; any other writer, and any other group, still takes only the users who
   belong there (#1585). Deleting a container clears the markers that name it.
-- **Level groups.** A group marked `level_group` ("Members", "Viewers") holds the generic
-  level policies at `${my workspaces}`. Who joins or leaves it is decided as for any group
-  (`iam:AddGroupMember` / `iam:RemoveGroupMember` on it), **or** by whoever holds that action
-  on the group as named in one of the person's containers within the group's owner
-  (`<container>/iam:group/<group>`: an admin of any of their workspaces, of their
-  organisation, the platform admin). Either way, its attachments at `${my workspaces}` are
+- **Level groups.** A group marked `level_group` (an organisation's "Members" and
+  "Viewers") holds the generic level policies at `${my workspaces}`. Who joins or leaves it
+  is decided as for any group (`iam:AddGroupMember` / `iam:RemoveGroupMember` on it),
+  **or**, for a level group owned by a container, by whoever holds that action on the group
+  as named in one of the person's containers within the group's owner
+  (`<container>/iam:group/<group>`: an admin of any of their workspaces of that
+  organisation, of the organisation, the platform admin). A level group of the platform
+  takes no such change: owned by the platform, it would reach every organisation, so only a
+  grant on its own name (the platform admin, `engine`, `api`) changes its members (#905,
+  "Levels per organisation"). Either way, its attachments at `${my workspaces}` are
   not checked against what the writer holds ("Grant only what you hold"), and the change is
   audited (`IAMService.add_audit_listener`, `AuditEvent`, and a log line). Marking or
   unmarking a level group is decided as `iam:UpdateGroup` on the group's platform name, which
@@ -1239,7 +1243,10 @@ in code by the service that owns them (`iam_catalog.py`, next to each service's
 catalog) and loaded at boot; no API changes them, so editing policies cannot open
 them. The seals: the built-in IdP's document namespace `idp` (namespace, collections
 and documents) and secrets `idp%2F*`, sealed to `idp` (and to the module id `idp`,
-`Seal.module_id`); `secret/iam%2F*`, sealed to `engine`. Seals match at any placement:
+`Seal.module_id`, in the platform's project only: `module/<project>/idp` where the
+project is `nats.discovery.project`, `modules.platform_project`; the module `idp` of
+another project owns nothing sealed, and the secret endpoint's allowlist,
+`secret_nats_contract.is_idp`, says the same); `secret/iam%2F*`, sealed to `engine`. Seals match at any placement:
 each is written for the platform and for any container (`names.anywhere`,
 `abi:document:namespace/idp` and `abi:*/document:namespace/idp`). An operator who needs the IdP's data back uses the IdP's own admin API
 or the database directly, outside ABI's authorization by design.
@@ -1663,11 +1670,14 @@ Attaching what is attached already, inviting again, binding again or adding a me
 group holds grants nothing new and is not checked.
 
 **The one exception: a level group.** Joining or leaving a group marked `level_group`
-changes a person's level in every container they are a member of. It is allowed to whoever
-may add or remove members of the group itself, and to whoever may on the group as named in
-one of the person's containers (an admin of any of their workspaces, an org admin, the
-platform admin: "Principals", "Level groups"), even where the writer holds less than the
-group's `${my workspaces}` policies give; those are not checked, its other attachments are.
+changes a person's level in every container they are a member of within the group's owner.
+It is allowed to whoever may add or remove members of the group itself, and, for a level
+group owned by a container, to whoever may on the group as named in one of the person's
+containers within that owner (an admin of any of their workspaces of the organisation, an
+org admin, the platform admin: "Principals", "Level groups"), even where the writer holds
+less than the group's `${my workspaces}` policies give; those are not checked, its other
+attachments are. A platform level group, reaching every organisation, takes the change from
+its own name only (#905).
 Every such change is audited (`AuditEvent`: the action, the group, the person, the writer
 and the user it acts for, the containers that allowed it). Only the platform's grants mark
 a level group.
@@ -2203,7 +2213,9 @@ add a permission.
   (`roles.DELEGATION_SIDS`), which `_derive` keeps out of its broker permissions.
   A module renews its delegation with its own token (same audience, `abi.iam.v1.exchange_token`
   is in `broker.IAM_ALWAYS`), an expired one too, until `abi_since` + 8 hours
-  (`MAX_DELEGATION_SECONDS`); then it is refused. A delegation for a suspended user is
+  (`MAX_DELEGATION_SECONDS`); then it is refused. A renewal also needs the key that signed
+  the token to be current (not retired: a retired key's copy could sign back-dated tokens)
+  and `abi_since` no later than `iat` (audit #904, E6). A delegation for a suspended user is
   refused at issue, and one already issued is denied at the next check.
 - **Scope** (`abi_scope`, `tokens.normalize_scope`): a list of Allow statements (at most
   32, 64 patterns each). An exchange only narrows: the subject's own scope is kept,
@@ -2260,7 +2272,12 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   (base64url, no padding). Only `sha256(secret)` is stored (a fast hash suffices for 256
   bits of entropy), compared in constant time; the key is shown once. The value reaches
   a module as `ABI_SERVICE_KEY`. At most five active per account; `ci/*` keys expire in 90
-  days by default, module keys never, personal keys within a year. Revocation takes effect at the next
+  days by default, module keys (`module/...`) in a year (by default and at most), personal
+  keys within a year. A module's key is replaced with overlap: `abi iam key rotate <account>
+  --overlap` makes a second key, deploy it, then revoke the first (the command prints how);
+  `abi dev up` makes a fresh one at every start. The serving engine logs a warning naming
+  each module key that expires within 30 days, at start and every six hours
+  (`engine/key_expiry.py`): for the built-in IdP's, an expired key means nobody signs in. Keys made before this rule keep the life they had (none). Revocation takes effect at the next
   exchange and at the broker within seconds: the engine's connection warden ends
   the key's connections, and the callout refuses them when they reconnect. `rotate_key` gives the new key a fresh default life and, at the
   limit of five, revokes the old key first. `last_used_at` is written at most
@@ -2275,7 +2292,8 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   primaries verify `abi:nats` only; discovery's `authorize_*` verifies the
   family (`for_audiences((), prefixes=(HOST_AUDIENCE_PREFIX,))`) and then
   requires the audience to be the calling host's own; the engine's job loader
-  likewise for the engine; the overflow host accepts both. `exchange_key(key,
+  likewise for the engine; the overflow host accepts `abi:nats` and the engine's
+  own host tokens (only the engine forwards host tokens there). `exchange_key(key,
   audience)` and `issue_service_token(name, audience=...)` mint them
   (`nats_auth.host_audience(sa)`), `issue_host_token(principal, sa)` is what the
   broker control stores in a trigger (the job's host, else the engine). For a
@@ -2471,7 +2489,11 @@ iam.list_idp_bindings(provider=None, policy_id=None)
 
 - **A pending grant** attaches a policy at a scope to an email on one provider
   before its user exists (`PendingGrant`; table `iam_pending_grants`, unique per
-  provider, email, policy and scope; the email is lower case). It is claimed at the
+  provider, email, policy and scope; the email in its one form, `email_key`: the built-in
+  IdP's rule, an ASCII local part lowercased and the domain in its IDNA ASCII form, so
+  `str.lower`'s folding of look-alikes such as U+212A KELVIN SIGN never makes two
+  addresses one, #904 En1; an address with no such form is refused, and a user whose
+  address has none claims nothing). It is claimed at the
   first sign-in of a user **of that provider whose record has that email verified**
   (`PrincipalRecord.provider`, `email`, `email_verified`, written by `ensure_user`
   from the token): never on another provider, never on an unverified address, and
@@ -2600,7 +2622,8 @@ The engine's broker control (`engine/nats_broker_control.py`,
 `abi.broker.v1.<operation>`) creates the streams and consumers modules use
 and writes the jobs stream for them, checked against `broker_grants`:
 modules never create or change a stream or a consumer. `broker.py` documents what each grant
-reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `$` or `_` is
+reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `nexus` (Nexus's
+own broadcasts, `nexus.coordination`: Socket.IO rooms and cache invalidations), `$` or `_` is
 refused at submission and approval. A module's connection is offered `broker.IAM_ALWAYS`
 only; the other IAM operations (every mutation, every list) need
 the matching `iam:` action. Bus and event grants follow the action
@@ -3054,8 +3077,8 @@ IAM resolves that scope when it decides, from the person's membership groups (on
 read, cached with the subject), within the owners of the policy and of its holder. The
 platform companion of a role reached so is derived, not stored. Attaching there is named at
 the platform; a level group is marked by the platform's grants, and joining or leaving one
-is allowed to the admins of any of the person's containers without the held check of its
-`${my workspaces}` policies, audited.
+is allowed to the admins of any of the person's containers within its owner without the held
+check of its `${my workspaces}` policies, audited (a platform level group: to none, #905).
 *Consequences.* One source of truth (the groups), and `explain` names both groups. A
 policy at `${my workspaces}` is checked where it reaches when it is attached and when a
 membership is made; a check that cannot know the containers holds it below every one.
@@ -3072,17 +3095,111 @@ allow. No stored field, no new scope: the rule reads `membership_of` and the att
 scope. A grant to all of W's people (a shared graph) is attached to "<W> workspace" elsewhere
 than at W (unscoped). Nexus makes a person's first membership itself, after authorizing it.
 
+**The engine's JetStream records are sealed; JetStream's answers are not messages (#918).**
+*Decision.* Modules share the engine's NATS account until they have their own, and JetStream
+writes wherever a module aims its answers. So the engine authenticates what it reads back: the
+ownership lease and the discovery registry carry an HMAC (`engine/nats_seal.py`) with a key
+derived from the password of the `engine` broker login, which every engine has before it opens
+a backend (the lease is claimed first) and no module has. An unsealed revision counts as no
+write at all. Every subscriber that acts on what it receives drops a message JetStream sent (a
+`$JS.ACK.` reply, or a `Status` header and no body), and the auth callout answers only its
+server's requests. A module's service key expires in a year, and the built-in IdP's seals admit
+`module/<platform project>/idp` only (`modules.platform_project`, set from
+`nats.discovery.project`).
+*Consequences.* A module can no longer make the serving engine step down (SIGTERM), keep a new
+one from starting, rewrite discovery, forge an event or a login admission. It can still flood
+the lease's key with pub acks until every renewal loses its compare-and-swap: the engine then
+fences (stops serving) until the flood ends ("Known limits"). The key is derived from the
+configured `nats.nats_url` (`nats_seal.engine_seal_key`), never from the server a connection
+happens to be on (one it learned has no login in its URL), and a URL that names a login but
+yields none raises rather than give the empty key. Changing the `engine` password changes the
+seal key: the lease and the registry written under the old one read as unsealed (an engine
+takes the lease over after one lease period; modules register again at their next renewal).
+During a rolling upgrade, a holder the release before seals wrote (every `Holder` field, no
+`seal`) is a live engine, as before: a new engine stands by or fails behind it, never takes it
+over; the registry that release wrote reads as empty once (modules register again). A new core subscriber must
+drop `jetstream_answer` messages. The root fix, modules in NATS accounts of their own, is a
+follow-up; "Known limits" lists what it still has to close. A delegation is renewed only
+while the key that signed it is current: a run quiet across a key's retirement (20 minutes
+after the next key signs, every 30 days) can no longer renew it, whether a job trigger
+waited in its queue or an agent run waited on a person (a confirmation); its calls for the
+person then fail (a delegation that cannot be had is never replaced by the module's own
+rights), and the person starts it again.
+
+**Levels per organisation (#905).**
+*Decision.* A level group is owned by the container whose people it serves (Nexus: each
+organisation's "Members" and "Viewers", each workspace in no organisation's own), so its
+`${my workspaces}` reaches only the person's containers within that owner (`within_owner`).
+The level-group exception (a container's admin moves a person between levels without the
+held check) applies only to such a group, and only from the person's containers within its
+owner. A level group of the platform takes no such change: only a grant on its own name
+changes its members. This supersedes, for levels, the rule of ADR
+`20261120_access_levels_and_groups` item 1 "A person's level is one choice … applies in all
+their workspaces": a person has one level in each organisation.
+*Consequences.* An admin of one organisation (or of one of its workspaces) can no longer
+change what a person may do in another (finding B1 of the audit #904): moving someone into
+or out of another organisation's level group is refused as for any group they may not
+administer (`IAMNotFoundError` or `PermissionDeniedError`), whatever path the call takes
+(Nexus, the IAM admin routes, NATS). A person may be a Member in one organisation and a
+Viewer in another. A platform level group made before (Nexus's "Members" and "Viewers" of
+#1585) keeps working for its members until Nexus moves them (`org_levels_v1`, Nexus
+`services/iam/AGENTS.md`), but no container's admin can change it any more. Models are
+named at the platform, where no group of an organisation is attached: the models of a level
+stay on platform groups that the module keeps in step (Nexus's "Member models").
+
 ## Known limits and open questions
 
-- **JetStream answers with fixed content where a module asks.** The server answers a module's
-  JetStream requests on the reply subject the module chose, with no permission check, and a stream
-  captures what lands on its subjects. With direct gets taken away, what a module can still aim that
-  way has content it does not choose (a pub ack, an empty acknowledgement, a fetch from its own
-  consumer): another topic's queue can still store a pub ack or an empty message, and bus messages
-  are not authenticated. The JetStream API ignores such deliveries; a job host drops a trigger or
-  cancel that is not sealed (`engine/AGENTS.md`). Proposed, not built: NATS accounts for modules.
-- **Quotas.** `ABI_CLAIM_CHECKS` has no size limit beyond its seven-day age, and the overflow host's
-  64 sessions and 1 GiB have no per-caller share: one module can fill either for everyone.
+- **JetStream answers where a module asks (audit #904, E1–E3; interim fix of #918).** Every module
+  shares one NATS account with the engine, and the server answers a JetStream request on the reply
+  subject its sender chose, with no permission check; a stream stores what lands on its subjects.
+  A module that may publish on one bus topic, fetch from one consumer or acknowledge one message
+  makes the server write:
+  - **a pub ack or an empty acknowledgement** (fixed content) onto any subject, stored as a new
+    revision when a stream captures it (`$KV.ABI_ENGINE.owner`, `$KV.ABI_DISCOVERY_<p>.registry`);
+  - **a fetched message of its choosing**, headers and all, delivered to the subscribers of any
+    subject. It keeps its own subject and carries a `$JS.ACK.` reply, and a stream that captures
+    the target stores it under its own subject, not the target's (verified on nats-server 2.14.7:
+    a fetch aimed at the registry key adds no revision of it). JetStream's status messages
+    (`Status` header, no body) land there too.
+
+  Closed by #918: the engine's lease and discovery registry are sealed (`engine/nats_seal.py`, HMAC
+  with a key derived from the `engine` login's password): a revision no engine wrote is read as
+  silence, never as a holder or a registry, and the next write replaces it, so a module can neither
+  make the serving engine step down (it used to SIGTERM itself) nor keep a new one from starting,
+  nor corrupt or rewrite discovery. The auth callout answers only the server's own requests (`$SYS._INBOX.` reply, signed
+  by the server it is connected to); live-event subscribers (SDK `LiveEvents`, core
+  `EventService.subscribe` through the bus), the job hosts' event bridges and bus fan-out
+  subscribers (SDK and core) drop what JetStream sent (`naas_abi_sdk.messages.jetstream_answer`), and
+  an event-type trigger takes only payloads that declare its type. Responders already answered
+  `_INBOX.` reply subjects only, and job triggers and cancels are sealed (`engine/AGENTS.md`).
+  Tests: `engine/nats_jetstream_answers_integration_test.py` (a real broker, the callout and a
+  module limited to one topic), `engine/ownership/ownership_service_test.py`,
+  `discovery/adapters/secondary/discovery_jetstream_test.py`, `engine/nats_auth_callout_test.py`.
+
+  What remains until modules have NATS accounts of their own (their own JetStream, the kernel
+  reached through exports and imports; a follow-up of #904): a sustained flood of pub acks on
+  `$KV.ABI_ENGINE.owner` can make every renewal lose its compare-and-swap (`FORGED_RETRIES` each
+  time), and the engine then fences (stops serving) until the flood ends, without stepping down;
+  a pub ack still lands as a message in
+  another topic's queue stream, a fetched message still reaches any other core subscriber (one that
+  acts on it without these checks: a new subscriber must drop `jetstream_answer` messages), bus
+  messages are not authenticated, and module fetches and acknowledgements still use `$JS.API`
+  subjects directly (routing them through the broker control was not done: the fetch's delivery
+  subject would still be the server's to honour, and every core subscriber now drops it).
+- **Reply inboxes (E2).** Every module may publish to `_INBOX.*.*` and `_INBOX.*.m.*.*`, the reply
+  subjects of requests: answering a request first is a matter of naming its reply subject. Every
+  connection of the engine, Nexus (SDK transport) and the SDK now draws inboxes and reply tokens
+  from a CSPRNG (`naas_abi_sdk.messages.secure_inboxes`, 131 bits each) instead of nats-py's NUID
+  (a fixed prefix and a stepped sequence plus 16 random bits), so a module that answered one
+  request of a shared connection cannot guess the next one's. Restricting a module's publish to
+  the inboxes of its own requests needs per-module accounts (or response permissions, which the
+  broker cannot scope to the requests a module was actually sent).
+- **Quotas.** The overflow host gives each caller (actor and user) a quarter of its sessions and of
+  its parked and spooled bytes (`nats_transfer.CALLER_SHARE`). `ABI_CLAIM_CHECKS` has no size limit
+  beyond its seven-day age and no per-caller share: JetStream limits a stream, not a subject
+  prefix, so one module can fill it for everyone. Per-caller shares come with per-module accounts
+  (JetStream limits per account). Callout passes carry finite `subs` and the broker's
+  `max_payload`; nats-server enforces no `data` limit on a user, so none is claimed.
 - **Revocation reads the wall clock twice.** A floor and an issue instant are two readings
   of a wall clock: the clock of the process that revoked, and the clock of the process that
   issued. Both directions have a result:
@@ -3106,7 +3223,17 @@ than at W (unscoped). Nexus makes a person's first membership itself, after auth
   last pushed token expires). In the other direction it fails closed: an old engine refuses
   a new token issued in the second of a revocation (see the #872 decision).
 - **The `engine` broker login** may use every subject but `$SYS.>`: the API, Nexus and jobs run on it.
-  It is not narrowed to the kernel subjects.
+  It is not narrowed to the kernel subjects, so it also reads service keys in clear in the request
+  bodies of `abi.iam.v1.token` (every key exchange). A process holding the engine password is the
+  engine: it also derives the seal key of the engine's records.
+- **`api` holds broad `iam:*`.** Nexus administers IAM for people (policies, groups, keys,
+  invitations, approvals), so a compromise of the Nexus API process is a compromise of IAM.
+- **The auth callout uses no xkey.** The server sends each login request, service key included,
+  in clear on `$SYS.REQ.USER.AUTH`, which only the `auth` login reads.
+- **No TLS on NATS client connections.** The templates bind the broker to loopback or a Docker
+  bridge, where that is fine. A module on another host must reach the broker over TLS (a `tls {}`
+  block in `nats.conf` and `tls://` in `ABI_NATS_URL`), or over a private network: its service key
+  is its password, and every message is in clear.
 - **Per-object sharing** of single conversations or files beyond personal resources is the
   relationship-based (OpenFGA) question: placement and identity policies cover workspace-level
   access; sharing one object means a statement naming it.

@@ -1,4 +1,5 @@
-"""Workspace secrets: viewers and members list them masked, admins change them."""
+"""Workspace secrets: admins list them masked and change them; viewers and members
+reach none of them (#904, B8)."""
 
 from __future__ import annotations
 
@@ -96,14 +97,52 @@ IMPORT = {"workspace_id": "ws-1", "env_content": "A=1\nB=2"}
 
 
 @pytest.mark.asyncio
-async def test_roles_below_admin_list_masked_values_only(world) -> None:
-    for role in ("viewer", "member", "admin", "owner"):
+async def test_only_admins_list_secrets_and_never_their_values(world) -> None:
+    """Masking showed 8 characters of every secret, to every viewer (#904, B8)."""
+    world.store.rows["s3"] = _secret("s3", "ws-1", "LONG_TOKEN", "tok-0123456789abcdefWXYZ")
+    for role in ("viewer", "member"):
+        async with world.as_(role) as http:
+            assert (await http.get("/api/secrets/ws-1")).status_code == 403, role
+    for role in ("admin", "owner"):
         async with world.as_(role) as http:
             response = await http.get("/api/secrets/ws-1")
             assert response.status_code == 200, role
-            (row,) = response.json()
-            assert row["masked_value"] == "sk-1****6789"
-            assert "sk-123456789" not in response.text
+            masked = {row["key"]: row["masked_value"] for row in response.json()}
+            # A short secret shows nothing; a long one its last 4 characters at most.
+            assert masked == {"OPENAI_API_KEY": "****", "LONG_TOKEN": "****WXYZ"}
+            assert "sk-1" not in response.text and "tok-" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_an_import_checks_each_key_and_value_as_create_does(world) -> None:
+    """``/import`` stored keys and values that ``POST /api/secrets`` refuses (#904, Bn3)."""
+    async with world.as_("admin") as http:
+        for content in (
+            "GOOD=1\nBAD/KEY=2",
+            "GOOD=1\nBAD$KEY=2",
+            f"{'K' * 201}=1",
+            f"BIG={'v' * 50_001}",
+            "GOOD=1\nBAD KEY!=",
+        ):
+            body = {"workspace_id": "ws-1", "env_content": content}
+            refused = await http.post("/api/secrets/import", json=body)
+            assert refused.status_code == 400, (content[:20], refused.text)
+        assert {r.key for r in world.store.rows.values()} == {"OPENAI_API_KEY", "OTHER"}
+        ok = {"workspace_id": "ws-1", "env_content": "# comment\nA.B-C D=1\n\nE_F='two'"}
+        assert (await http.post("/api/secrets/import", json=ok)).json() == {
+            "imported": 2,
+            "updated": 0,
+            "skipped": [],
+        }
+        # An empty value (``OPTIONAL=``, ``X=""``) is a usual .env line: skipped and
+        # named, never a reason to refuse the rest (review of #920).
+        usual = {"workspace_id": "ws-1", "env_content": 'G_H=3\nOPTIONAL=\nX=""'}
+        assert (await http.post("/api/secrets/import", json=usual)).json() == {
+            "imported": 1,
+            "updated": 0,
+            "skipped": ["OPTIONAL", "X"],
+        }
+        assert "OPTIONAL" not in {r.key for r in world.store.rows.values()}
 
 
 @pytest.mark.asyncio
@@ -130,6 +169,7 @@ async def test_only_admins_and_owners_change_secrets(world) -> None:
             assert (await http.post("/api/secrets/import", json=IMPORT)).json() == {
                 "imported": 2 if role == "admin" else 0,
                 "updated": 0 if role == "admin" else 2,
+                "skipped": [],
             }
     async with world.as_("admin") as http:
         assert (await http.delete("/api/secrets/s1")).json() == {"status": "deleted"}
@@ -179,3 +219,17 @@ async def test_the_runtime_resolves_a_secret_without_a_user(world) -> None:
     service = SecretsService(adapter=world.store)
     assert await service.resolve_runtime_secret("ws-1", "OPENAI_API_KEY") == "sk-123456789"
     assert await service.resolve_runtime_secret("ws-2", "OPENAI_API_KEY") is None
+
+
+@pytest.mark.asyncio
+async def test_a_secret_copied_into_another_row_reads_as_nothing(world) -> None:
+    """A value is sealed to its workspace and row: whoever can write the table cannot
+    move one secret into another row, or workspace, and have it used there (#904, Bn7)."""
+    async with world.as_("admin") as http:
+        made = (await http.post("/api/secrets", json=NEW)).json()
+    service = SecretsService(adapter=world.store)
+    assert await service.resolve_runtime_secret("ws-1", "NEW_KEY") == "a-long-secret-value"
+    world.store.rows["s1"].encrypted_value = world.store.rows[made["id"]].encrypted_value
+    world.store.rows["s2"].encrypted_value = world.store.rows[made["id"]].encrypted_value
+    assert await service.resolve_runtime_secret("ws-1", "OPENAI_API_KEY") is None
+    assert await service.resolve_runtime_secret("ws-2", "OTHER") is None

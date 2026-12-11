@@ -336,18 +336,25 @@ class DiscoveryService:
         """A module id is held by one principal at a time (``Register``).
 
         A module account (``module/<project>/<module_id>``, recorded by IAM)
-        registers only its own module. Any other principal may name a module
-        freely, so a module id is bound to the principal of its live
-        instances: nobody else can join them, and so nobody can take requests
-        meant for a running module.
+        registers only its own module, whatever its policy allows. ``owner``
+        is the caller's principal id (``sa_...``): its account is known by
+        the name its verified token carries, the call's principal. Any other
+        principal may name a module freely, so a module id is bound to the
+        principal of its live instances: nobody else can join them, and so
+        nobody can take requests meant for a running module.
         """
         module_id = req.descriptor.module_id
-        if owner.startswith(MODULE_ACCOUNT_PREFIX):
-            _require(
-                owner == f"{MODULE_ACCOUNT_PREFIX}{self.project}/{module_id}",
-                "PERMISSION_DENIED",
-                "A module registers only under its own service account",
-            )
+        caller = current_call_context().principal
+        names = {owner}
+        if caller.id == owner and caller.name:
+            names.add(caller.name)
+        for name in names:
+            if name.startswith(MODULE_ACCOUNT_PREFIX):
+                _require(
+                    name == f"{MODULE_ACCOUNT_PREFIX}{self.project}/{module_id}",
+                    "PERMISSION_DENIED",
+                    "A module registers only under its own service account",
+                )
         _require(
             all(
                 record.owner == owner

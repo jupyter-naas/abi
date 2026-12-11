@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -26,16 +27,25 @@ class BroadcastMessage(BaseModel):
     data: dict[str, Any]
 
 
+# What a member may broadcast (#904, C8): a workspace's own signals, named
+# ``workspace.<name>``. Never an event the server emits (``chat.ingestion.status``,
+# ``user_joined``, ``user_typing``, ``new_message``, ``platform_event``, ...), which
+# the web app trusts as the server's; and the payload says who sent it.
+BROADCAST_EVENT = re.compile(r"workspace\.[a-z0-9][a-z0-9_.-]{0,63}")
+
+
 @router.post("/broadcast", dependencies=[declares("Broadcast")])
 async def broadcast_to_workspace(
     message: BroadcastMessage,
     current_user: User = Depends(get_current_user_required),
 ) -> dict[str, str]:
     await authz.require("Broadcast", user=current_user, workspace=message.workspace_id)
+    if not BROADCAST_EVENT.fullmatch(message.event):
+        raise HTTPException(status_code=403, detail="Only workspace.<name> events may be broadcast")
     return await service.broadcast_to_workspace(
         workspace_id=message.workspace_id,
         event=message.event,
-        data=message.data,
+        data={**message.data, "sender_id": current_user.id},
     )
 
 

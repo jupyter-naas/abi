@@ -44,13 +44,15 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     MEMBERSHIPS,
     AccessSummary,
-    MembershipDenied,
     UnknownUserError,
     is_user_principal_id,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import PLATFORM
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
+    PLATFORM,
+    org_container,
+    workspace_container,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
-    KEEP,
     ROLES_BATCH_MAX,
     HeldRolesView,
     MemberRolesInput,
@@ -129,6 +131,8 @@ class AccessOrganization(BaseModel):
     id: str
     name: str
     org_admin: bool
+    # Their level in this organization (#905), None when they have none there.
+    level: str | None = None
 
 
 class AccessWorkspace(BaseModel):
@@ -136,6 +140,8 @@ class AccessWorkspace(BaseModel):
     name: str
     organization_id: str | None
     admin: bool
+    # Their level in the workspace's organization (in the workspace, for one in none).
+    level: str | None = None
 
 
 class AccessCapability(BaseModel):
@@ -155,6 +161,8 @@ class AdminUserAccess(BaseModel):
     name: str | None = None
     email: str | None = None
     avatar: str | None = None
+    # The highest of their levels (#905: a level is an organization's; each is named on
+    # its organization and workspaces below).
     level: str | None
     platform_admin: bool
     organizations: list[AccessOrganization]
@@ -435,6 +443,7 @@ async def user_access(account_id: str, db: AsyncSession = Depends(get_db)) -> Ad
             await db.execute(select(WorkspaceModel).where(WorkspaceModel.id.in_(ws_ids)))
         ).scalars()
     }
+    level_in = dict(summary.levels)
     account = await db.get(UserModel, summary.user_id)
     return AdminUserAccess(
         user_id=summary.user_id,
@@ -445,11 +454,19 @@ async def user_access(account_id: str, db: AsyncSession = Depends(get_db)) -> Ad
         level=summary.level,
         platform_admin=summary.platform_admin,
         organizations=[
-            AccessOrganization(id=o, name=orgs.get(o, o), org_admin=admin)
+            AccessOrganization(
+                id=o, name=orgs.get(o, o), org_admin=admin, level=level_in.get(org_container(o))
+            )
             for o, admin in summary.organizations
         ],
         workspaces=[
-            AccessWorkspace(id=w, name=workspaces.get(w, w), organization_id=o, admin=admin)
+            AccessWorkspace(
+                id=w,
+                name=workspaces.get(w, w),
+                organization_id=o,
+                admin=admin,
+                level=level_in.get(org_container(o) if o else workspace_container(None, w)),
+            )
             for o, w, admin in summary.workspaces
         ],
         capabilities=[
@@ -507,10 +524,10 @@ async def set_user_roles(
     current_user: User = Depends(get_current_user_required),
     service: AccountService = Depends(get_account_service),
 ) -> MemberRolesInput:
-    """Make a person's Role at the platform the groups and policies asked: their level,
-    whether they are a platform admin (the accounts' own rule: the platform keeps one),
-    the platform's other groups and the policies attached without a scope, as the
-    caller."""
+    """Make a person's Role at the platform the groups and policies asked: whether they
+    are a platform admin (the accounts' own rule: the platform keeps one), the
+    platform's other groups and the policies attached without a scope, as the caller.
+    A level is each organization's (#905): the platform's Role has none."""
     user_id, principal = await _person(account_id)
     if user_id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot change your own access")
@@ -523,11 +540,6 @@ async def set_user_roles(
                     user_id, name=None, is_superadmin=change.admin, actor=current_user.id
                 )
             )
-        if change.level not in (KEEP, None):
-            try:
-                await MEMBERSHIPS.set_level(user_id, str(change.level), by=current_user)
-            except MembershipDenied as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
         return {groups.admins} if groups.admins else set()
 
     await change_roles(

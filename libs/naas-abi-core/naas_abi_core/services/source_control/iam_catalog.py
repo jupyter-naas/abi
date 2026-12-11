@@ -74,6 +74,7 @@ CATALOG = ActionCatalog(
         _action("UpsertFiles", "write", ("branch", "repo"), "upsert_files"),
         _action("ListCommits", "list", ("repo",), "list_commits"),
         _action("ListBranches", "list", ("branch",), "list_branches"),
+        _action("GetBranch", "read", ("branch",), "get_branch"),
         _action("CreateBranch", "write", ("branch",), "create_branch"),
         _action("DeleteBranch", "write", ("branch",), "delete_branch"),
         _action("GetDiff", "read", ("repo",), "get_diff"),

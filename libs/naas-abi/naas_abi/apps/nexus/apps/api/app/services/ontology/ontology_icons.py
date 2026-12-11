@@ -6,6 +6,8 @@ import re
 from typing import Protocol
 from urllib.parse import urlparse
 
+from naas_abi.apps.nexus.apps.api.app.services.ontology.object_images import ICON_IMAGE_URL
+
 KINDS = frozenset({"entity", "relationship", "attribute", "annotation", "individual", "file"})
 ICON_NAME = re.compile(r"material-symbols-light:[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_ICON_VALUE = 2048
@@ -21,7 +23,9 @@ def valid_icon_value(icon: str) -> bool:
     if len(icon) > MAX_ICON_VALUE or "\n" in icon or "\r" in icon:
         return False
     if icon.startswith("/uploads/") and ".." not in icon and "//" not in icon[1:]:
-        return True
+        return True  # an image uploaded before they moved to the workspace's drive
+    if ICON_IMAGE_URL.fullmatch(icon):
+        return True  # an image uploaded to the workspace's drive (object_images)
     parsed = urlparse(icon)
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc) and parsed.username is None
 

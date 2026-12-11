@@ -18,8 +18,10 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.port import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.service import (
     _SKILLS_HANDOFF_NOTE,
+    AGENT_MEMORY_UNAVAILABLE,
     AGENT_SYSTEM_PROMPTS,
     REGENERATION_DIRECTIVE,
+    AgentMemoryUnavailable,
     ChatService,
     ResolvedProvider,
     _render_documents_context_block,
@@ -1239,6 +1241,8 @@ async def _every_skill(_user_id: str, _workspace_id: str, skills: list) -> list:
 @pytest.mark.asyncio
 async def test_build_system_prompt_includes_enabled_skills_catalog() -> None:
     skill = SimpleNamespace(
+        user_id="user-1",
+        scope="user",
         slug="weekly-report",
         name="Weekly report",
         description="Summarize the week",
@@ -1270,6 +1274,8 @@ async def test_build_system_prompt_includes_enabled_skills_catalog() -> None:
 @pytest.mark.asyncio
 async def test_build_abi_injection_preamble_includes_skills_and_user_profile() -> None:
     skill = SimpleNamespace(
+        user_id="user-1",
+        scope="user",
         slug="human-writing",
         name="Human Writing",
         description="Write like a human",
@@ -1301,6 +1307,8 @@ async def test_build_abi_injection_preamble_includes_skills_and_user_profile() -
 @pytest.mark.asyncio
 async def test_build_abi_injection_preamble_keeps_skills_on_follow_up_turns() -> None:
     skill = SimpleNamespace(
+        user_id="user-1",
+        scope="user",
         slug="clean-typography",
         name="Clean Typography",
         description="",
@@ -1640,6 +1648,271 @@ async def test_build_user_context_addendum_empty_when_lookup_fails() -> None:
     assert addendum == ""
 
 
+# --- agent memory: bound to the user before an engine agent's turn -----------------------
+
+
+def _own_conversation(now: datetime, user_id: str = "user-1") -> ChatConversationRecord:
+    return ChatConversationRecord(
+        id="conv-1",
+        workspace_id="ws-1",
+        user_id=user_id,
+        title="Title",
+        agent="aia",
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_engine_turn_adopts_the_memory_of_the_users_conversation() -> None:
+    """The engine decides from the conversation's creation time whether memory
+    stored before owners is the user's: Nexus hands it over."""
+    created = datetime(2026, 1, 2, 3, 4, 5)
+    adopted: list[tuple[str, datetime | None]] = []
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(created))
+    )
+    service = ChatService(adapter=adapter, agent_memory=lambda *a: adopted.append(a))
+
+    await service.adopt_agent_memory("user-1", "conv-1")
+
+    adapter.get_conversation_by_id_for_user.assert_awaited_once_with("conv-1", "user-1")
+    assert adopted == [("conv-1", created)]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_logged_and_the_turn_goes_on() -> None:
+    """Someone else's thread, or a call naming nobody: the turn's own writes are
+    refused with a clear message."""
+
+    def refuse(*_args) -> None:
+        raise PermissionError("someone else's")
+
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(datetime.now()))
+    )
+    await ChatService(adapter=adapter, agent_memory=refuse).adopt_agent_memory("user-1", "conv-1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError("nats: timeout"), RuntimeError("document service down")],
+)
+async def test_a_memory_that_was_not_adopted_stops_the_turn(failure: Exception) -> None:
+    """Run anyway, the turn's first write would claim the thread fresh and the
+    user's older memory would be out of reach for good: it must not run, so a
+    retry can still adopt."""
+
+    def unreachable(*_args) -> None:
+        raise failure
+
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(datetime.now()))
+    )
+    with pytest.raises(AgentMemoryUnavailable):
+        await ChatService(adapter=adapter, agent_memory=unreachable).adopt_agent_memory(
+            "user-1", "conv-1"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup", [RuntimeError("db down"), None])
+async def test_a_conversation_not_found_stops_the_turn_too(lookup) -> None:
+    adopted: list[tuple] = []
+    found = AsyncMock(side_effect=lookup) if lookup is not None else AsyncMock(return_value=None)
+    adapter = SimpleNamespace(get_conversation_by_id_for_user=found)
+    with pytest.raises(AgentMemoryUnavailable):
+        await ChatService(
+            adapter=adapter, agent_memory=lambda *a: adopted.append(a)
+        ).adopt_agent_memory("user-1", "conv-1")
+    assert adopted == []
+
+
+@pytest.mark.asyncio
+async def test_a_completion_whose_memory_was_not_adopted_runs_no_agent(monkeypatch) -> None:
+    called: list[str] = []
+
+    async def _fake_complete_chat(*_args, **_kwargs):
+        called.append("agent")
+        return "answer"
+
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.services.chat.service.complete_with_provider",
+        _fake_complete_chat,
+    )
+    provider = ResolvedProvider(
+        id="p1",
+        name="Abi",
+        type="abi",
+        enabled=True,
+        endpoint="inprocess://abi",
+        api_key=None,
+        account_id=None,
+        model="Abi",
+    )
+    service = _completing_service(provider, [])
+
+    def unreachable(*_args) -> None:
+        raise TimeoutError("nats: timeout")
+
+    service.agent_memory = unreachable
+
+    result = await service.complete_chat_request(
+        request=CompleteChatInput(
+            message="hello",
+            agent="abi",
+            workspace_id="ws-1",
+            messages=[ChatInputMessage(role="user", content="hello")],
+        ),
+        user_id="user-1",
+        now=datetime.now(),
+    )
+
+    assert called == []
+    assert result.provider_used == "Abi (error)"
+    # Its own message, not a provider-configuration hint.
+    content = result.assistant_content
+    assert content == AGENT_MEMORY_UNAVAILABLE
+    assert "provider configuration" not in content
+
+
+@pytest.mark.asyncio
+async def test_resolving_the_conversation_adopts_nothing() -> None:
+    """Only a turn that runs the engine agent touches its memory, whatever the
+    conversation (a client-chosen id included)."""
+    now = datetime.now()
+    adopted: list[tuple] = []
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(now)),
+        update_conversation_agent=AsyncMock(),
+    )
+    service = ChatService(adapter=adapter, agent_memory=lambda *a: adopted.append(a))
+
+    await service.get_or_create_conversation(
+        conversation_id="conv-1",
+        workspace_id="ws-1",
+        user_id="user-1",
+        request_message="hello",
+        agent="aia",
+        now=now,
+    )
+
+    assert adopted == []
+
+
+def _completing_service(provider: ResolvedProvider, adopted: list) -> ChatService:
+    now = datetime.now()
+    adapter = SimpleNamespace(
+        create_message=AsyncMock(return_value=_message("m-1", "user")),
+        touch_conversation=AsyncMock(),
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(now)),
+    )
+    service = ChatService(adapter=adapter, agent_memory=lambda *a: adopted.append(a))
+    service.get_or_create_conversation = AsyncMock(return_value="conv-1")
+    service.resolve_provider = AsyncMock(return_value=provider)
+    service.build_provider_messages_with_agents = AsyncMock(
+        return_value=[ChatInputMessage(role="user", content="hello")]
+    )
+    return service
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "endpoint", "adopts"),
+    [
+        ("abi", "inprocess://abi", True),
+        ("abi", "https://abi.example.com", False),
+        ("openai", "https://api.openai.com/v1", False),
+    ],
+)
+async def test_only_an_in_process_engine_turn_adopts_memory(
+    monkeypatch, kind: str, endpoint: str, adopts: bool
+) -> None:
+    async def _fake_complete_chat(*_args, **_kwargs):
+        return "answer"
+
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.services.chat.service.complete_with_provider",
+        _fake_complete_chat,
+    )
+    adopted: list[tuple] = []
+    provider = ResolvedProvider(
+        id="p1",
+        name="P",
+        type=kind,
+        enabled=True,
+        endpoint=endpoint,
+        api_key=None,
+        account_id=None,
+        model="m",
+    )
+    service = _completing_service(provider, adopted)
+
+    await service.complete_chat_request(
+        request=CompleteChatInput(
+            message="hello",
+            agent="abi",
+            workspace_id="ws-1",
+            messages=[ChatInputMessage(role="user", content="hello")],
+        ),
+        user_id="user-1",
+        now=datetime.now(),
+    )
+
+    assert [a[0] for a in adopted] == (["conv-1"] if adopts else [])
+
+
+@pytest.mark.asyncio
+async def test_by_default_the_engine_memory_adopts_as_the_requests_user(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.chat import service as chat_service
+    from naas_abi_core.engine.call_context import (
+        CallContext,
+        call_subject,
+        service_account,
+        use_call_context,
+        user,
+    )
+
+    created = datetime(2026, 1, 2)
+    seen: list[tuple] = []
+    monkeypatch.setattr(
+        chat_service,
+        "adopt_agent_thread",
+        lambda thread_id, existed_at: seen.append((thread_id, existed_at, call_subject())),
+    )
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(created))
+    )
+    with use_call_context(
+        CallContext(principal=service_account("api"), on_behalf_of=user("user-1"))
+    ):
+        await ChatService(adapter=adapter).adopt_agent_memory("user-1", "conv-1")
+
+    # In a worker thread, as the request's user.
+    assert seen == [("conv-1", created, "user-1")]
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_memory_says_so_and_when_to_retry() -> None:
+    from naas_abi_core.services.agent.thread_owners import (
+        NOT_SHARED_MESSAGE,
+        AgentMemoryNotShared,
+    )
+
+    def unreachable(*_args) -> None:
+        raise AgentMemoryNotShared()
+
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(datetime.now()))
+    )
+    with pytest.raises(AgentMemoryUnavailable) as stopped:
+        await ChatService(adapter=adapter, agent_memory=unreachable).adopt_agent_memory(
+            "user-1", "conv-1"
+        )
+    assert str(stopped.value) == NOT_SHARED_MESSAGE
+
+
 @pytest.mark.asyncio
 async def test_complete_chat_request_keeps_to_the_workspaces_models(monkeypatch) -> None:
     """In a workspace limited to some models (``iam/workspace_models``): an agent with a
@@ -1672,7 +1945,8 @@ async def test_complete_chat_request_keeps_to_the_workspaces_models(monkeypatch)
             create_message=AsyncMock(),
             touch_conversation=AsyncMock(),
         )
-        service = ChatService(adapter=adapter)
+        # The engine agent's memory is adopted first (#904): nothing to adopt here.
+        service = ChatService(adapter=adapter, agent_memory=lambda *a: None)
         service.get_or_create_conversation = AsyncMock(return_value="conv-1")
         service.resolve_provider = AsyncMock(return_value=provider)
         service.build_provider_messages_with_agents = AsyncMock(

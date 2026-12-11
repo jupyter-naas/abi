@@ -125,6 +125,10 @@ async def api(team, nexus_db, monkeypatch):
 
     app.dependency_overrides[get_db] = session
     people = team_people(USERS)
+    # Bob never signed in: an invitation gives him its grant at once. Someone who
+    # signed in and is not of the organization is asked first (#905), which
+    # ``workspaces__cross_organization_routes_test`` covers.
+    people.invited("bob")
     app.dependency_overrides[workspaces_module.get_service_registry] = lambda: SimpleNamespace(
         agents=None
     )

@@ -8,8 +8,11 @@ not act as the user. Eight hours at most, revocable, and never a session.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
+from naas_abi.apps.nexus.apps.api.app.services.view_as.port import LinkView
 from naas_abi_core.apps.api.abi_api_key_auth import (
     register_app_html_token_validator,
     routed_path,
@@ -48,10 +51,13 @@ def mint_app_html_access_token(
     user_id: str,
     expires_minutes: int | None = None,
     path_prefix: str | None = None,
+    not_after: datetime | None = None,
+    view: LinkView | None = None,
 ) -> tuple[str, int]:
     """Return ``(grant, expires_in_seconds)`` for ``/app-html/`` access: a link
     for ``user_id`` that opens ``path_prefix`` (default: every app), at most
-    eight hours."""
+    eight hours, and no longer than ``not_after`` (the link it is made from;
+    ``view``: the view that made that one)."""
     minutes = expires_minutes or settings.app_html_access_token_expire_minutes
     resource = links.APP_HTML_ROOT
     if path_prefix:
@@ -64,10 +70,35 @@ def mint_app_html_access_token(
         resource=resource,
         scope=(),
         minutes=minutes,
+        not_after=not_after,
         description=f"app-html link: {resource}"[:200],
+        view=view,
+    )
+
+
+def validate_app_api_grant(token: str, request: Request) -> bool:
+    """Accept a bundled app's grant, sent as a bearer, on the API paths its app
+    declares (``api_paths``) and the methods it may use there
+    (``credentials.accepts``): the engine's guard of module routes
+    (``module_routes``) asks this too, so a guarded module route answers the
+    app's page as a route that checks its caller does. Never from the query: a
+    URL carries no credential to an API."""
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+
+    if not token.startswith(GRANT_KEY_PREFIX):
+        return False
+    authorization = request.headers.get("authorization", "")
+    if authorization[7:].strip() != token or authorization[:7].lower() != "bearer ":
+        return False
+    credential = credentials.app_credential(token)
+    return credential is not None and credentials.accepts(
+        credential, routed_path(request), request.method
     )
 
 
 def register_nexus_app_html_jwt_auth() -> None:
-    """Wire Nexus JWT validation into the shared ``/app-html/`` middleware."""
+    """Wire Nexus's credentials into the engine's shared check (``/app-html/``
+    and the guarded module routes): an app link on its own folder, and an app's
+    grant on its declared API paths."""
     register_app_html_token_validator(validate_app_html_jwt)
+    register_app_html_token_validator(validate_app_api_grant)

@@ -186,6 +186,7 @@ OPERATIONS = {
         "list_commits",
         "list_branches",
         "create_branch",
+        "get_branch",
         "delete_branch",
         "get_diff",
         "create_proposal",

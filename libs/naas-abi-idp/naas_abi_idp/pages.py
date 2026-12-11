@@ -193,6 +193,18 @@ def password_page(
     return _page(branding, "Sign in", body)
 
 
+def logout_page(branding: Branding, *, action: str, csrf: str) -> str:
+    """Asked when a sign-out comes without a valid ``id_token_hint``: a link
+    another site sends the browser to ends nothing by itself."""
+    body = f"""<h1>Sign out?</h1>
+<p class="sub">Sign out of {escape(branding.app_name)} in this browser.</p>
+<form method="post" action="{_attr(action)}">
+<input type="hidden" name="csrf" value="{_attr(csrf)}">
+<button type="submit">Sign out</button>
+</form>"""
+    return _page(branding, "Sign out", body)
+
+
 def message_page(branding: Branding, title: str, message: str) -> str:
     body = f'<h1>{escape(title)}</h1>\n<p class="sub">{escape(message)}</p>'
     return _page(branding, title, body)

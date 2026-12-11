@@ -149,6 +149,35 @@ def test_outbound_address_check_keeps_public_addresses_in(address: str) -> None:
     assert outbound.address_refusal(address) is None
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        # 10.0.0.1 and 169.254.169.254 at the /96 position
+        "64:ff9b:1::a00:1",
+        "64:ff9b:1::a9fe:a9fe",
+        # 10.0.0.1 at the /48 position (RFC 6052: the u octet is skipped)
+        "64:ff9b:1:a00:0:100::",
+        # 127.0.0.1 at the /64 position
+        "64:ff9b:1:0:7f:0:1::",
+    ],
+)
+def test_outbound_address_check_unwraps_the_local_use_nat64_prefix(
+    address: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RFC 8215's 64:ff9b:1::/48 carries an IPv4 address as 64:ff9b::/96 does.
+
+    Python releases before the CVE-2024-4032 fix count the prefix as global:
+    the check must not rely on the release to refuse it.
+    """
+    import ipaddress
+
+    assert outbound.address_refusal(address) is not None
+    for name in ("is_private", "is_reserved"):
+        monkeypatch.setattr(ipaddress.IPv6Address, name, property(lambda self: False))
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_global", property(lambda self: True))
+    assert outbound.address_refusal(address) is not None
+
+
 def test_outbound_fetch_keeps_the_checked_address(
     server: _Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:

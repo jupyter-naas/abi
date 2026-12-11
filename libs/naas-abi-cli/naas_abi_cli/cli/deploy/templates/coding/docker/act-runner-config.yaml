@@ -5,7 +5,10 @@ log:
   level: info
 
 runner:
-  capacity: 2
+  # One job at a time: act names a Docker action's image after the action's
+  # path only, so a concurrent job of another repository could re-tag it
+  # between a job's build and its run.
+  capacity: 1
   timeout: 1h
   # Map runs-on labels to multi-arch images (node:* carry node + npm + git + bash
   # — enough for checkout/npm, and they run natively on Apple Silicon).
@@ -14,6 +17,8 @@ runner:
     - "ubuntu-22.04:docker://node:20-bookworm"
     - "ubuntu-24.04:docker://node:22-bookworm"
 
+# actions/cache: the runner's cache server scopes every entry to its
+# repository (act_runner 0.6.1).
 cache:
   enabled: true
 
@@ -26,3 +31,9 @@ container:
   privileged: false
   valid_volumes: []
   force_pull: false
+  # A Docker action's image is built for each job, never reused from another
+  # repository's job that built the same tag.
+  force_rebuild: true
+# Job containers start through ci-docker (DOCKER_HOST), which refuses the
+# options a workflow could use to reach the host: see
+# .deploy/docker/docker-guard/guard.py.

@@ -51,3 +51,14 @@ def test_get_user_workspaces_delegates_to_runtime(monkeypatch) -> None:
     workspaces = service.get_user_workspaces("user-1")
 
     assert workspaces == ["ws-1", "ws-2"]
+
+
+@pytest.mark.asyncio
+async def test_emit_to_user_reaches_that_users_room_only(monkeypatch) -> None:
+    """#904 C8: what is one person's (their ingestion jobs) never goes to a workspace room."""
+    emit = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "emit", emit)
+
+    await WebSocketService().emit_to_user("user-1", "chat.ingestion.status", {"job_id": "j-1"})
+
+    emit.assert_awaited_once_with("chat.ingestion.status", {"job_id": "j-1"}, room="user:user-1")

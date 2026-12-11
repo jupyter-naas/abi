@@ -104,6 +104,17 @@ class ArchiveTooLargeError(FilesDomainError):
         )
 
 
+class StorageQuotaExceededError(FilesDomainError):
+    """A write would take a drive past its storage quota."""
+
+    def __init__(self, quota_bytes: int):
+        self.quota_bytes = quota_bytes
+        super().__init__(
+            f"These files are at their storage quota ({quota_bytes // (1024 * 1024)} MB): "
+            "delete some before adding more"
+        )
+
+
 class ArchiveStreamError(FilesDomainError):
     """An archive could not be finished after its first bytes were sent: the
     stream ends there (the client sees an interrupted download)."""

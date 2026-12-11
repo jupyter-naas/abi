@@ -19,8 +19,9 @@ What makes it safe to let one module do that:
   Of the browser's cookies the module gets those and no other: never the Nexus
   session.
 * **Which headers.** Requests: content negotiation, ``Content-Type``,
-  ``User-Agent``, the module's cookies, and ``Authorization`` on its token
-  endpoints only (a client's own credential there). The client address is set
+  ``User-Agent``, ``Sec-Fetch-Site`` (the provider mails no code for a sign-in
+  another site started), the module's cookies, and ``Authorization`` on its
+  token endpoints only (a client's own credential there). The client address is set
   here, never taken from the request: it is ``request.client.host``, which
   uvicorn resolves from ``X-Forwarded-For`` only for the proxies in
   ``FORWARDED_ALLOW_IPS`` (the setting the rest of Nexus's rate limits use). Responses:
@@ -71,7 +72,8 @@ ROUTES: dict[str, frozenset[str]] = {
     "/token": frozenset({"POST"}),
     "/revoke": frozenset({"POST"}),
     "/userinfo": frozenset({"GET", "POST"}),
-    "/logout": frozenset({"GET"}),
+    # GET with an ID token hint signs out; without one, the page asks and POSTs.
+    "/logout": frozenset({"GET", "POST"}),
 }
 METHODS = ["GET", "POST"]
 # Where a client's own credential (Basic, or an access token) is the point.
@@ -81,7 +83,9 @@ MAX_QUERY_BYTES = 8 * 1024
 CLIENT_IP_HEADER = "x-abi-client-ip"
 COOKIE_PREFIX = "abi_idp_"
 
-_FORWARDED = frozenset({"accept", "accept-language", "content-type", "user-agent"})
+_FORWARDED = frozenset(
+    {"accept", "accept-language", "content-type", "user-agent", "sec-fetch-site"}
+)
 _RETURNED = frozenset(
     {
         "content-type",

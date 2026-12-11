@@ -26,8 +26,10 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     CreateOrLinkResult,
     Grant,
     IdentityGateway,
+    InvitationStatus,
     Level,
     NewUser,
+    PendingInvitation,
     PeopleMailer,
     PeopleStorePort,
     PlatformUser,
@@ -85,11 +87,41 @@ class _Rows(PeopleStorePort):
     async def forget_provisioned(self, provider, subject):
         return None
 
-    async def provider_for_domain(self, domain, organization_id):
+    async def provider_for_domain(self, domain):
         return None
 
     async def names(self, organization_id, workspace_id):
         return None, None
+
+    async def offer(self, invitation: PendingInvitation, *, now) -> PendingInvitation:
+        for found in list(self.fake.pending_invitations.values()):
+            if (found.user_id, found.top, found.status) == (
+                invitation.user_id,
+                invitation.top,
+                InvitationStatus.PENDING,
+            ):
+                self.fake.pending_invitations[found.id] = replace(
+                    found, status=InvitationStatus.REPLACED
+                )
+        self.fake.pending_invitations[invitation.id] = invitation
+        return invitation
+
+    async def invitation(self, invitation_id):
+        return self.fake.pending_invitations.get(invitation_id)
+
+    async def invitations_of(self, user_id):
+        return [
+            i
+            for i in reversed(self.fake.pending_invitations.values())
+            if i.user_id == user_id and i.status == InvitationStatus.PENDING
+        ]
+
+    async def decide(self, invitation_id, status, *, now, expected=InvitationStatus.PENDING):
+        found = self.fake.pending_invitations.get(invitation_id)
+        if found is None or found.status != expected:
+            return False
+        self.fake.pending_invitations[invitation_id] = replace(found, status=status)
+        return True
 
     async def commit(self):
         return None
@@ -116,12 +148,17 @@ class _Silent(PeopleMailer):
     async def added(self, **_kwargs):
         return True
 
+    async def asked_to_join(self, **_kwargs):
+        return True
+
 
 @dataclass
 class FakePeopleService:
     users: dict[str, PlatformUser] = field(default_factory=dict)
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     sent: bool = True
+    # Pending invitations of existing accounts (#905), by id.
+    pending_invitations: dict[str, PendingInvitation] = field(default_factory=dict)
 
     @classmethod
     def of(cls, *users: tuple[str, str, str | None]) -> FakePeopleService:
@@ -181,13 +218,15 @@ class FakePeopleService:
                 f"new-{len(self.users) + 1}", email, name, UserStatus.INVITED, provider
             )
             self.users[user.id] = user
+        pending = None
         if grant is not None:
             try:
-                await self._real().add_existing(user_id=user.id, grant=grant, by=by)
+                added = await self._real().add_existing(user_id=user.id, grant=grant, by=by)
             except Exception:
                 if created:
                     self.users.pop(user.id, None)
                 raise
+            pending = added.pending
         return CreateOrLinkResult(
             user=user,
             created=created,
@@ -195,6 +234,7 @@ class FakePeopleService:
             sign_in_email_sent=self.sent,
             warning=None,
             provider=NEXUS,
+            pending=pending,
         )
 
     async def add_existing(
@@ -209,16 +249,37 @@ class FakePeopleService:
         user = self.users.get(user_id)
         if user is None:
             raise UnknownUserError(user_id)
-        await self._real().add_existing(user_id=user_id, grant=grant, by=by, notify=notify)
-        return AddedUser(**user.__dict__, sign_in_email_sent=self.sent and notify)
+        added = await self._real().add_existing(user_id=user_id, grant=grant, by=by, notify=notify)
+        return AddedUser(
+            **user.__dict__, sign_in_email_sent=self.sent and notify, pending=added.pending
+        )
 
     async def set_level(
-        self, *, user_id: str, level: str, by: Any, where: Sequence[str] = ()
+        self,
+        *,
+        user_id: str,
+        level: str,
+        by: Any,
+        container: str,
+        where: Sequence[str] = (),
     ) -> Level | None:
         self.calls.append(
             ("set_level", {"user_id": user_id, "level": level, "by": getattr(by, "id", by)})
         )
-        return await self._real().set_level(user_id=user_id, level=level, by=by, where=where)
+        return await self._real().set_level(
+            user_id=user_id, level=level, by=by, container=container, where=where
+        )
+
+    async def invitations(self, *, by: Any) -> list[PendingInvitation]:
+        return await self._real().invitations(by=by)
+
+    async def accept(self, *, invitation_id: str, by: Any) -> PendingInvitation:
+        self.calls.append(("accept", {"id": invitation_id, "by": getattr(by, "id", by)}))
+        return await self._real().accept(invitation_id=invitation_id, by=by)
+
+    async def decline(self, *, invitation_id: str, by: Any) -> PendingInvitation:
+        self.calls.append(("decline", {"id": invitation_id, "by": getattr(by, "id", by)}))
+        return await self._real().decline(invitation_id=invitation_id, by=by)
 
     async def set_workspace_admin(
         self, *, user_id: str, workspace_id: str, admin: bool, by: Any

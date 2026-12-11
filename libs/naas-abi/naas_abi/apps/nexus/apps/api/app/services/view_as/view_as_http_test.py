@@ -226,7 +226,7 @@ class World:
         client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app),
             base_url=API,
-            cookies={"nexus_session": secret},
+            cookies={oidc_runtime.session_cookie_name(): secret},
             headers={"X-CSRF-Token": csrf_token(secret)},
         )
         client.session_secret = secret  # type: ignore[attr-defined]
@@ -699,7 +699,7 @@ async def test_the_websocket_handshake_is_refused_during_a_view(world) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.websocket import runtime as ws
 
     root = await world.sign_in("root")
-    environ = {"HTTP_COOKIE": f"nexus_session={root.session_secret}"}
+    environ = {"HTTP_COOKIE": f"{oidc_runtime.session_cookie_name()}={root.session_secret}"}
     assert await ws._cookie_session_user(environ) == "root"
 
     assert (await start(root, world, "carol")).status_code == 200

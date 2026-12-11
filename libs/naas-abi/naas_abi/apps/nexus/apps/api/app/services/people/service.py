@@ -26,6 +26,16 @@ identity (``services/oidc``), which keeps the roles.
 
 An email that already has a row is **linked**: nothing is made, the grants are
 given to that person. The answer never says which of the two happened.
+
+**Consent (#905).** Someone who has signed in already (``active``) and does not
+belong to the grant's organization yet is not put there: the grant is checked as the
+inviting person, then kept as a **pending invitation** (``PendingInvitation``), and the
+person is told. Nothing is given, in IAM or in their drive, until they accept it in
+Nexus (``accept``): the grant is then applied as the inviting person, who must still be
+allowed to give it. Someone who already belongs to the organization is given the grant
+at once, as before; so is a person who never signed in (their first sign-in is theirs
+to make). A level is the organization's (``Grant.level``): changing it in one
+organization changes nothing in another.
 """
 
 from __future__ import annotations
@@ -59,12 +69,17 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     AlreadyActiveError,
     AlreadyMemberError,
     CreateOrLinkResult,
+    EmailOfAnotherProviderError,
     EmailTakenError,
     Grant,
+    GrantNotHeldError,
     IdentityGateway,
+    InvitationStatus,
     Level,
     NewUser,
     NoProviderError,
+    NotOfOrganizationError,
+    PendingInvitation,
     PeopleMailer,
     PeopleStorePort,
     Placement,
@@ -73,6 +88,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     Provisioned,
     ProvisioningRefused,
     Seat,
+    UnknownInvitationError,
     UnknownUserError,
     UserStatus,
     WorkspaceAccess,
@@ -104,6 +120,9 @@ class _Access:
     seats: tuple[Seat, ...]
     places: tuple[str, ...]
     organization: str | None
+    # The container whose level the grant sets (#905): the organization, or the
+    # workspace for one in no organization.
+    top: str
 
     def level_after(self, current: Level | None) -> Level | None:
         """The level the person has afterwards: the one asked for; a Member for a
@@ -122,8 +141,18 @@ class _Access:
         return [s.container for s in self.seats if s.kind != CAPABILITY]
 
 
-# What a change did, to take it back: ``("join", seat)``, ``("level", level before)``.
+# What a change did, to take it back: ``("join", seat)``, ``("level", (container,
+# level before))``.
 _Done = tuple[str, Any]
+
+
+@dataclass(frozen=True)
+class _Inviter:
+    """The inviting person of a pending invitation, as the grant is checked."""
+
+    id: str
+    name: str
+
 
 # The order seats are joined in: where first (the person's tie), then what they
 # administer, then capabilities (which need the tie).
@@ -201,10 +230,11 @@ class PeopleService:
                 raise NoProviderError(f"{provider!r} is not an identity provider")
         existing = await self.store.by_email(email)
         if existing is not None:
+            await self._refuse_another_providers(existing, email)
             return await self._link(
                 existing, access, by, profile=kept_profile, organization_id=organization_id
             )
-        choice = await self._choose(email, provider, organization_id)
+        choice = await self._choose(email, provider)
         # 1. Authorized before anything exists: IAM accepts, as the inviting person,
         # every group and the level, or nothing is made.
         if access is not None:
@@ -240,6 +270,7 @@ class PeopleService:
                     choice.name, provisioned.subject, email, now=self._clock()
                 )
                 await self.store.commit()
+            await self._refuse_another_providers(taken.user, email)
             return await self._link(
                 taken.user, access, by, profile=kept_profile, organization_id=organization_id
             )
@@ -391,6 +422,65 @@ class PeopleService:
         except ProvisioningRefused:
             return None, True
 
+    async def _needs_consent(self, user: PlatformUser, access: _Access | None) -> bool:
+        """Whether giving ``access`` to ``user`` waits for their consent (#905): they
+        signed in already and do not belong to its organization yet."""
+        return (
+            access is not None
+            and user.status == UserStatus.ACTIVE
+            and not await self.access.belongs(user.id, access.top)
+        )
+
+    async def _offer(
+        self,
+        user: PlatformUser,
+        access: _Access,
+        by: Actor,
+        *,
+        profile: Mapping[str, str],
+        organization_id: str | None,
+    ) -> tuple[PendingInvitation, bool]:
+        """Keep ``access`` pending for ``user``'s consent, checked first as ``by``
+        (who may give it there, as for a person not made yet), and tell them. Nothing
+        is given. Returns the invitation and whether the mail went. They are not of the
+        organization: checked as for someone not made yet, so IAM also proves the
+        inviting person holds what each seat gives there (``Memberships._probe_held``)."""
+        await self.access.check(
+            None,
+            access.seats,
+            level=access.level_after(None),
+            by=by.id,
+            organization_id=access.organization,
+        )
+        now = self._clock()
+        invitation = await self.store.offer(
+            PendingInvitation(
+                id=f"minv_{uuid4().hex}",
+                user_id=user.id,
+                top=access.top,
+                grant=access.grant,
+                invited_by=by.id,
+                status=InvitationStatus.PENDING,
+                created_at=now,
+                profile=dict(profile),
+            ),
+            now=now,
+        )
+        await self.store.commit()
+        logger.info(
+            f"{user.id} is invited to {access.top} by {by.id}: pending their consent "
+            f"({invitation.id})"
+        )
+        placement = await self._placement(access, organization_id)
+        try:
+            sent = await self.mailer.asked_to_join(
+                to_email=user.email, inviter_name=_name(by), placement=placement
+            )
+        except Exception as exc:  # noqa: BLE001 - the invitation stands; they see it in Nexus
+            logger.warning(f"The invitation notice to {user.email} failed: {exc}")
+            sent = False
+        return invitation, sent
+
     async def _link(
         self,
         user: PlatformUser,
@@ -400,6 +490,19 @@ class PeopleService:
         profile: Mapping[str, str],
         organization_id: str | None,
     ) -> CreateOrLinkResult:
+        if access is not None and await self._needs_consent(user, access):
+            invitation, sent = await self._offer(
+                user, access, by, profile=profile, organization_id=organization_id
+            )
+            return CreateOrLinkResult(
+                user=user,
+                created=False,
+                provisioned=False,
+                sign_in_email_sent=sent,
+                warning=None,
+                provider=await self._known_provider_of(user),
+                pending=invitation,
+            )
         if access is not None:
             await self._apply(user.id, access, by)
         # Someone who exists has a profile of their own in the organization: a link
@@ -438,7 +541,21 @@ class PeopleService:
         user = await self.store.get(user_id)
         if user is None:
             raise UnknownUserError(user_id)
+        await self._refuse_another_providers(user, user.email)
         access = await self._plan(grant)
+        if access is not None and await self._needs_consent(user, access):
+            invitation, sent = await self._offer(
+                user, access, by, profile={}, organization_id=access.organization
+            )
+            return AddedUser(
+                id=user.id,
+                email=user.email,
+                name=user.name,
+                status=user.status,
+                provider=user.provider,
+                sign_in_email_sent=sent,
+                pending=invitation,
+            )
         if access is not None:
             await self._apply(user.id, access, by)
         sent = await self._notify(user, by, access, organization_id=None) if notify else False
@@ -452,17 +569,31 @@ class PeopleService:
         )
 
     async def set_level(
-        self, *, user_id: str, level: str, by: Actor, where: Sequence[str] = ()
+        self,
+        *,
+        user_id: str,
+        level: str,
+        by: Actor,
+        container: str,
+        where: Sequence[str] = (),
     ) -> Level | None:
-        """Make ``level`` the person's, in every workspace they work in, on behalf of
-        ``by``: the platform admin, an org admin, or an admin of any of the person's
-        workspaces may (IAM's level-group rule); audited with who asked. Returns the
-        level they had. ``where``: containers the change is asked from."""
+        """Make ``level`` the person's in ``container``'s organization (#905), in each
+        of their workspaces there and nowhere else, on behalf of ``by``: the platform
+        admin, that organization's admins, or an admin of any of the person's
+        workspaces in it may (IAM's level-group rule); audited with who asked. Returns
+        the level they had there. ``where``: containers the change is asked from
+        (``container`` by default)."""
         if level not in LEVELS:
             raise ValueError(f"Unknown level {level!r}")
         if await self.store.get(user_id) is None:
             raise UnknownUserError(user_id)
-        return await self.access.set_level(user_id, level, by=by.id, where=where)  # type: ignore[arg-type]
+        return await self.access.set_level(
+            user_id,
+            level,  # type: ignore[arg-type]
+            container=container,
+            by=by.id,
+            where=list(where) or [container],
+        )
 
     async def set_workspace_admin(
         self, *, user_id: str, workspace_id: str, admin: bool, by: Actor
@@ -484,7 +615,7 @@ class PeopleService:
             return
         if seat in held:
             return
-        current = await self.access.level_of(user_id)
+        current = await self.access.level_of(user_id, container)
         target: Level | None = "member" if current != "member" else None
         await self.access.check(
             user_id, [seat], level=target, by=by.id, organization_id=org_of(container)
@@ -492,7 +623,10 @@ class PeopleService:
         done: list[_Done] = []
         try:
             if target is not None:
-                done.append(("level", await self.access.set_level(user_id, target, by=by.id)))
+                before = await self.access.set_level(
+                    user_id, target, container=container, by=by.id, where=[container]
+                )
+                done.append(("level", (container, before)))
             if await self.access.join(user_id, seat, by=by.id, level="member"):
                 done.append(("join", seat))
         except Exception:
@@ -517,12 +651,18 @@ class PeopleService:
         organization's workspaces: those left out are left), their capability
         groups (the full set wanted of the organization's) and their level. None
         leaves that part as it is. Someone with no workspace left and no org admin
-        seat stays among the organization's people ("<O> people")."""
+        seat stays among the organization's people ("<O> people").
+
+        Only for a person who belongs to the organization already
+        (``NotOfOrganizationError`` otherwise): bringing someone in is an invitation,
+        which an existing account accepts first (#905, Bn1)."""
         if level is not None and level not in LEVELS:
             raise ValueError(f"Unknown level {level!r}")
         if await self.store.get(user_id) is None:
             raise UnknownUserError(user_id)
         org = await self.access.container("organization", organization_id)
+        if not await self.access.belongs(user_id, org):
+            raise NotOfOrganizationError(user_id, organization_id)
         joins: list[Seat] = []
         leaves: list[Seat] = []
 
@@ -561,7 +701,7 @@ class PeopleService:
         if workspaces is not None and not workspaces:
             if Seat(org, MEMBERSHIP) not in held and Seat(org, MEMBERSHIP) not in joins:
                 joins.insert(0, Seat(org, MEMBERSHIP))
-        current = await self.access.level_of(user_id)
+        current = await self.access.level_of(user_id, org)
         if level is None and any(s.kind == ADMINS and s.container != org for s in joins):
             level = "member" if current != "member" else None  # a workspace admin is a Member
         target = level if level is not None and level != current else None
@@ -577,8 +717,14 @@ class PeopleService:
                 if await self.access.join(user_id, seat, by=by.id, level=target or current):  # type: ignore[arg-type]
                     done.append(("join", seat))
             if target is not None:
-                before = await self.access.set_level(user_id, target, by=by.id)  # type: ignore[arg-type]
-                done.append(("level", before))
+                before = await self.access.set_level(
+                    user_id,
+                    target,  # type: ignore[arg-type]
+                    container=org,
+                    by=by.id,
+                    where=[s.container for s in joins if s.kind != CAPABILITY],
+                )
+                done.append(("level", (org, before)))
             for seat in sorted(leaves, key=lambda s: -_ORDER[s.kind]):
                 await self.access.leave(user_id, seat, by=by.id)
         except Exception:
@@ -628,20 +774,34 @@ class PeopleService:
             for g in dict.fromkeys(str(c).strip() for c in grant.capabilities)
             if g
         ]
-        return _Access(grant, tuple(seats), tuple(places), grant.organization_id)
+        # A workspace in no organization is its own: its level is its own.
+        return _Access(grant, tuple(seats), tuple(places), grant.organization_id, given_in)
 
     async def _apply(
-        self, user_id: str, access: _Access, by: Actor, *, done: list[_Done] | None = None
+        self,
+        user_id: str,
+        access: _Access,
+        by: Actor,
+        *,
+        done: list[_Done] | None = None,
+        held_ok: bool = False,
     ) -> None:
         """Put the person in the seats and at the level, on behalf of ``by``: all
         checked first, then the membership groups (their tie), the level, the admins
         groups and the capability groups. All or nothing: what this call did is
-        taken back on a failure (by the caller when it passes ``done``)."""
+        taken back on a failure (by the caller when it passes ``done``). A membership
+        seat they hold already is ``AlreadyMemberError``, unless ``held_ok`` (an
+        accepted invitation): then only what they do not hold is given."""
         held = await self.access.held(user_id, access.seats)
         for seat in access.seats:
-            if seat.kind == MEMBERSHIP and seat.container in access.places and seat in held:
+            if (
+                not held_ok
+                and seat.kind == MEMBERSHIP
+                and seat.container in access.places
+                and seat in held
+            ):
                 raise AlreadyMemberError(user_id, seat.container)
-        current = await self.access.level_of(user_id)
+        current = await self.access.level_of(user_id, access.top)
         level = access.level_after(current)
         target = level if level != current else None
         todo = sorted((s for s in access.seats if s not in held), key=lambda s: _ORDER[s.kind])
@@ -654,7 +814,10 @@ class PeopleService:
                 if await self.access.join(user_id, seat, by=by.id, level=level):
                     made.append(("join", seat))
             if target is not None:
-                made.append(("level", await self.access.set_level(user_id, target, by=by.id)))
+                before = await self.access.set_level(
+                    user_id, target, container=access.top, by=by.id, where=access.containers
+                )
+                made.append(("level", (access.top, before)))
             for seat in (s for s in todo if s.kind != MEMBERSHIP):
                 if await self.access.join(user_id, seat, by=by.id, level=level):
                     made.append(("join", seat))
@@ -668,12 +831,86 @@ class PeopleService:
             try:
                 if kind == "join":
                     await self.access.leave(user_id, what, by=None)  # type: ignore[arg-type]
-                elif what is None:
-                    await self.access.clear_level(user_id)
+                    continue
+                container, before = what
+                if before is None:
+                    await self.access.clear_level(user_id, container)
                 else:
-                    await self.access.set_level(user_id, what, by=None)  # type: ignore[arg-type]
+                    await self.access.set_level(user_id, before, container=container, by=None)
             except Exception as exc:  # noqa: BLE001 - logged, the rest goes on
                 logger.warning(f"Could not take back {kind} {what} of {user_id}: {exc}")
+
+    # =========================================================================
+    # Consent (#905): pending invitations of existing accounts
+    # =========================================================================
+
+    async def invitations(self, *, by: Actor) -> list[PendingInvitation]:
+        """The invitations waiting for ``by``'s consent, the newest first."""
+        return await self.store.invitations_of(by.id)
+
+    async def _pending_of(self, invitation_id: str, by: Actor) -> PendingInvitation:
+        invitation = await self.store.invitation(invitation_id)
+        if (
+            invitation is None
+            or invitation.user_id != by.id
+            or invitation.status != InvitationStatus.PENDING
+        ):
+            raise UnknownInvitationError(invitation_id)
+        return invitation
+
+    async def accept(self, *, invitation_id: str, by: Actor) -> PendingInvitation:
+        """``by`` accepts an invitation of theirs: claimed first (pending to accepted in
+        one write, so a decline or another accept answering it meanwhile wins and this
+        one gives nothing: ``UnknownInvitationError``), then its grant is applied, as
+        the inviting person, who must still be allowed to give it
+        (``GrantNotHeldError``: it is pending again), with the profile it set in the
+        organization. What the person holds already (a seat given meanwhile) is kept,
+        the rest given. ``UnknownInvitationError`` for none of theirs pending."""
+        invitation = await self._pending_of(invitation_id, by)
+        try:
+            access = await self._plan(invitation.grant)
+        except ValueError as exc:  # a workspace it named is gone
+            raise GrantNotHeldError(f"This invitation can no longer be accepted: {exc}") from exc
+        assert access is not None
+        if not invitation.invited_by:
+            raise GrantNotHeldError("This invitation names nobody who invited you")
+        inviter_row = await self.store.get(invitation.invited_by)
+        inviter = _Inviter(
+            invitation.invited_by,
+            (inviter_row.name if inviter_row else None) or invitation.invited_by,
+        )
+        if not await self.store.decide(invitation.id, InvitationStatus.ACCEPTED, now=self._clock()):
+            raise UnknownInvitationError(invitation_id)  # answered meanwhile
+        await self.store.commit()
+        try:
+            await self._apply(by.id, access, inviter, held_ok=True)
+            organization_id = access.organization
+            org_granted = organization_id is not None and (
+                access.grant.org_admin or not access.grant.workspaces
+            )
+            kept = _profile(invitation.profile)
+            if organization_id and kept and org_granted:
+                await self.store.write_profile(organization_id, by.id, kept)
+                await self.store.commit()
+        except Exception:
+            await self.store.rollback()
+            await self.store.decide(
+                invitation.id,
+                InvitationStatus.PENDING,
+                now=self._clock(),
+                expected=InvitationStatus.ACCEPTED,
+            )
+            await self.store.commit()
+            raise
+        logger.info(f"{by.id} accepted {invitation.id} to {invitation.top}")
+        return invitation
+
+    async def decline(self, *, invitation_id: str, by: Actor) -> PendingInvitation:
+        """``by`` declines an invitation of theirs: nothing is given."""
+        invitation = await self._pending_of(invitation_id, by)
+        await self.store.decide(invitation.id, InvitationStatus.DECLINED, now=self._clock())
+        await self.store.commit()
+        return invitation
 
     # =========================================================================
     # Mail, resending, activation
@@ -822,25 +1059,22 @@ class PeopleService:
     # Providers
     # =========================================================================
 
-    async def _choose(
-        self, email: str, requested: str | None, organization_id: str | None
-    ) -> ProviderInfo:
-        """The one asked for, else the one the organization's verified domain of the
-        email routes to, else the default, else the only one."""
+    async def _choose(self, email: str, requested: str | None) -> ProviderInfo:
+        """The provider the email's verified organization domain routes to (any
+        organization's: where the person signs in, and the one provider trusted with
+        the address, #904 A1), else the one asked for, else the default, else the
+        only one. One asked for that is not the domain's is refused."""
         known, default = await self.identity.providers()
         by_name = {p.name: p for p in known}
-        if requested:
-            found = by_name.get(requested)
-            if found is None:
-                raise NoProviderError(f"{requested!r} is not an identity provider")
-            return found
-        domain = email.rsplit("@", 1)[-1]
-        routed = (
-            None
-            if is_public_mail_domain(domain)
-            else await self.store.provider_for_domain(domain, organization_id)
-        )
-        for name in (routed, default):
+        if requested and requested not in by_name:
+            raise NoProviderError(f"{requested!r} is not an identity provider")
+        routed = await self._domain_provider(email)
+        if routed is not None and requested and requested != routed:
+            raise NoProviderError(
+                f"{email.rsplit('@', 1)[-1]} signs in through {routed!r}: "
+                "invite the address through it"
+            )
+        for name in (routed, requested, default):
             if name and name in by_name:
                 return by_name[name]
         if len(known) == 1:
@@ -850,6 +1084,26 @@ class PeopleService:
             if known
             else "No identity provider is configured"
         )
+
+    async def _domain_provider(self, email: str) -> str | None:
+        """The provider the email's verified organization domain routes to, if any
+        (never for a public mail domain)."""
+        domain = email.rsplit("@", 1)[-1]
+        if not domain or is_public_mail_domain(domain):
+            return None
+        return await self.store.provider_for_domain(domain)
+
+    async def _refuse_another_providers(self, user: PlatformUser, email: str) -> None:
+        """An account is linked to an email of an organization's verified domain only
+        when it signs in through the provider that domain routes to: its row's
+        provider is the one that vouched for its email (``services/oidc``). Another
+        one (stored before the domain was verified, or an old login's row) is given
+        nothing, told nothing, and the inviting person gets a 409 (#904 A1)."""
+        routed = await self._domain_provider(email)
+        if routed is not None and user.provider != routed:
+            raise EmailOfAnotherProviderError(
+                f"{email} belongs to an account that does not sign in through {routed!r}"
+            )
 
     async def _known_provider_of(self, user: PlatformUser) -> ProviderInfo | None:
         """The provider the person signs in with, None when it is not configured

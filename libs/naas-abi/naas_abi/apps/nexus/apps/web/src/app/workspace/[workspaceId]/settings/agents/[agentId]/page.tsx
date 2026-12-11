@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { getLogoUrl } from '@/lib/logo-url';
 import { readAgentRoster, useAgentsStore } from '@/stores/agents';
 import { useIntegrationsStore } from '@/stores/integrations';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { Input, Textarea } from '@/components/ui/input';
 import { InstanceHeader } from '@/components/access/instance-header';
@@ -68,6 +69,9 @@ export default function AgentEditPage() {
 
   const { agents, updateAgent } = useAgentsStore();
   const { refreshProviders } = useIntegrationsStore();
+  // An agent's prompt is the system prompt of everyone who chats with it: only
+  // the workspace's admins write one (the API refuses anyone else).
+  const canEdit = useWorkspaceAdministration(workspaceId).workspaceAdmin;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -253,8 +257,14 @@ export default function AgentEditPage() {
             <span>Built in this workspace</span>
           )
         }
-        actions={<FormSaveButton dirty={dirty} saving={saving} saved={saved} onSave={() => void handleSave()} />}
+        actions={
+          canEdit ? (
+            <FormSaveButton dirty={dirty} saving={saving} saved={saved} onSave={() => void handleSave()} />
+          ) : undefined
+        }
       />
+
+      {!canEdit && <Notice>Only the workspace&apos;s admins can change an agent.</Notice>}
 
       {error && (
         <Notice tone="error" icon={<XCircle size={14} />}>
@@ -271,11 +281,12 @@ export default function AgentEditPage() {
       <Card title="General">
         <div className="space-y-4">
           <Field label="Name">
-            <Input aria-label="Name" value={values.name} onChange={(e) => set('name')(e.target.value)} />
+            <Input aria-label="Name" disabled={!canEdit} value={values.name} onChange={(e) => set('name')(e.target.value)} />
           </Field>
           <Field label="Description">
             <Textarea
               aria-label="Description"
+              disabled={!canEdit}
               value={values.description}
               onChange={(e) => set('description')(e.target.value)}
               rows={3}
@@ -285,6 +296,7 @@ export default function AgentEditPage() {
           <Field label="System Prompt">
             <Textarea
               aria-label="System Prompt"
+              disabled={!canEdit}
               value={values.systemPrompt}
               onChange={(e) => set('systemPrompt')(e.target.value)}
               rows={12}
@@ -293,14 +305,14 @@ export default function AgentEditPage() {
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Provider">
-              <Input aria-label="Provider" value={values.provider} onChange={(e) => set('provider')(e.target.value)} />
+              <Input aria-label="Provider" disabled={!canEdit} value={values.provider} onChange={(e) => set('provider')(e.target.value)} />
             </Field>
             <Field label="Model ID">
-              <Input aria-label="Model ID" value={values.modelId} onChange={(e) => set('modelId')(e.target.value)} />
+              <Input aria-label="Model ID" disabled={!canEdit} value={values.modelId} onChange={(e) => set('modelId')(e.target.value)} />
             </Field>
           </div>
           <Field label="Logo URL">
-            <Input aria-label="Logo URL" value={values.logoUrl} onChange={(e) => set('logoUrl')(e.target.value)} />
+            <Input aria-label="Logo URL" disabled={!canEdit} value={values.logoUrl} onChange={(e) => set('logoUrl')(e.target.value)} />
           </Field>
         </div>
       </Card>

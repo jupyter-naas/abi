@@ -103,6 +103,41 @@ def render_added(
     return subject, text, html
 
 
+def render_asked_to_join(
+    *,
+    inviter_name: str | None,
+    workspace_name: str | None,
+    workspace_role: str | None,
+    organization_name: str | None,
+    organization_role: str | None,
+    to_email: str,
+) -> tuple[str, str, str]:
+    """``(subject, text, html)``: you are invited somewhere you do not belong yet, and
+    nothing is given until you accept it in the app (#905)."""
+    app_name = settings.email_app_name
+    who = inviter_name or "An administrator"
+    parts: list[str] = []
+    if workspace_name:
+        parts.append(f"{role_words(workspace_role)} of the workspace {workspace_name}")
+    if organization_name:
+        parts.append(f"{role_words(organization_role)} of {organization_name}")
+    where = " and ".join(parts) or "a member"
+    target = organization_name or workspace_name or app_name
+    subject = f"You are invited to join {target} on {app_name}"
+    url = login_url(to_email)
+    text = (
+        f"{who} invited you to join {app_name} as {where}.\n\n"
+        "Nothing changes until you accept: sign in and answer the invitation.\n\n"
+        f"Sign in: {url}\n"
+    )
+    html = (
+        f"<p>{escape(who)} invited you to join <b>{escape(app_name)}</b> as {escape(where)}.</p>"
+        "<p>Nothing changes until you accept: sign in and answer the invitation.</p>"
+        f'<p><a href="{escape(url, quote=True)}">Sign in</a></p>'
+    )
+    return subject, text, html
+
+
 async def send_added_notice(
     to_email: str,
     *,
@@ -112,14 +147,16 @@ async def send_added_notice(
     organization_name: str | None = None,
     organization_role: str | None = None,
     email_service: EmailService | None = None,
+    asked: bool = False,
 ) -> bool:
-    """Tell someone who already has an account where they were added. True when
-    the email service took it."""
+    """Tell someone who already has an account where they were added (``asked``:
+    where they are invited to join, waiting for their consent). True when the email
+    service took it."""
     service = email_service if email_service is not None else resolve_email_service()
     if service is None:
         logger.info("Email service unavailable: no notice for %s", to_email)
         return False
-    subject, text, html = render_added(
+    subject, text, html = (render_asked_to_join if asked else render_added)(
         inviter_name=inviter_name,
         workspace_name=workspace_name,
         workspace_role=workspace_role,

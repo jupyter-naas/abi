@@ -235,6 +235,36 @@ def test_the_catalog_url_redirects_to_a_fresh_grant(monkeypatch, forwarded, work
     assert claims["exp"] <= (datetime.now(UTC) + timedelta(hours=8)).timestamp() + 1
 
 
+def test_a_link_in_a_url_from_another_site_opens_no_app(monkeypatch, forwarded, workspaces):
+    """#904 Gn4: a crafted link carrying someone else's ``?token=``, followed
+    from another site, would open their app in the victim's browser."""
+    _presenting(monkeypatch, "u-7")
+    url = "/app-html/remote/acme.research/console/index.html?token=jwt"
+
+    crossed = _client().get(url, headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False)
+    typed = _client().get(url, headers={"Sec-Fetch-Site": "none"}, follow_redirects=False)
+
+    assert crossed.status_code == 403 and "location" not in crossed.headers
+    assert workspaces == [("u-7", "remote/acme.research:console", None)]  # typed only
+    assert typed.status_code == 307
+
+
+def test_a_link_from_another_site_opens_no_app_through_the_web_host(
+    monkeypatch, forwarded, workspaces
+):
+    """Review of #911: the web host's proxy forwards ?token= both in the query
+    and as the bearer, with Sec-Fetch-Site."""
+    _presenting(monkeypatch, "u-7")
+    response = _client().get(
+        "/app-html/remote/acme.research/console/index.html?token=jwt",
+        headers={"Authorization": "Bearer jwt", "Sec-Fetch-Site": "cross-site"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 403 and "location" not in response.headers
+    assert workspaces == []
+
+
 def test_a_grant_never_outlives_the_credential_it_was_exchanged_for(monkeypatch, forwarded):
     _presenting(monkeypatch, "u-7", minutes_left=1)  # a share link opened at its last minute
 
@@ -316,6 +346,30 @@ def test_an_api_key_caller_is_answered_without_a_grant(monkeypatch, forwarded):
     assert (request.method, request.path, request.query) == ("POST", "/api/save", "q=1")
     assert (request.user_id, request.workspace_id, request.body) == ("", "", b'{"a": 1}')
     assert request.root_path == "/app-html/remote/acme.research/console"
+
+
+def test_the_deployments_key_in_the_query_opens_no_remote_app(monkeypatch, forwarded):
+    """F7: the key is a header credential. ``?token=<ABI_API_KEY>`` is refused
+    before anything is forwarded; the header still works."""
+    key = "remote-app-deployment-key-4b8e1d7c2a9f6053"
+    monkeypatch.setenv("ABI_API_KEY", key)
+    _presenting(monkeypatch, "", minutes_left=None)
+
+    client = _client()
+    refused = client.get(
+        f"/app-html/remote/acme.research/console/api/rows?token={key}",
+        follow_redirects=False,
+    )
+    assert refused.status_code == 403
+    assert forwarded == []
+
+    answered = client.get(
+        "/app-html/remote/acme.research/console/api/rows",
+        headers={"Authorization": f"Bearer {key}"},
+        follow_redirects=False,
+    )
+    assert answered.status_code == 200
+    assert len(forwarded) == 1
 
 
 def test_a_grant_is_minted_and_read_for_a_user_and_an_app_only():
@@ -764,7 +818,7 @@ def test_a_logout_ends_the_users_grants_on_every_device(monkeypatch, forwarded):
     other = f"/app-remote/{_grant(user_id='u-out')}/acme.research/console"
     assert client.get(f"{mine}/").status_code == 200
 
-    assert links.revoke_remote_app_links("u-out") == 2
+    assert links.revoke_app_links("u-out") == 2
 
     for response in (
         client.get(f"{mine}/"),
@@ -1214,7 +1268,7 @@ def test_an_expired_or_unlisted_nexus_credential_still_leaves_the_query(forwarde
     stale_grant = _grant(app="board", user_id="u-stale")
     from naas_abi.apps.nexus.apps.api.app.services.apps import links
 
-    links.revoke_remote_app_links("u-stale")  # it opens nothing now
+    links.revoke_app_links("u-stale")  # it opens nothing now
 
     response = _client().get(
         f"{ROOT}/x?token={expired}&token=abi_pk_aaaaaaaaaaaaaaaa_x"

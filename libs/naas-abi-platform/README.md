@@ -38,7 +38,7 @@ abi-platform storage ls --root users                 # every tenant namespace
 abi-platform storage cp remote:naas_abi/x ./x --root # read a platform object
 ```
 
-This is full, unscoped read/write access and is currently **ungated** (any
-workspace token). It is meant for single-operator setups; when the platform goes
-multi-tenant, gate it on the caller's `is_superadmin` in the server's
-`_scope_base` (a `require_superadmin` dependency already exists).
+This is full, unscoped access, so the server gives it to platform admins only:
+reading needs `nexus:ReadRootStorage` and writing `nexus:WriteRootStorage`
+(IAM, checked in the server's `_scope_base`). Anyone else who passes `--root`
+gets a 403, never their own namespace in its place.

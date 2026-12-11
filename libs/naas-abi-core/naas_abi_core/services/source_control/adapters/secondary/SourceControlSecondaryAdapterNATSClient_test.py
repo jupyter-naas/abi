@@ -318,6 +318,12 @@ class TestSourceControlSecondaryAdapterNATSClient(
         with pytest.raises(RepoNotFoundError):
             client.list_branches(repo_id="nope/nope")
 
+    def test_get_branch_round_trip(self, client):
+        client.ensure_repo(owner="alice", name="proj")
+        client.create_branch(repo_id="alice/proj", name="feature", from_ref="main")
+        branch = client.get_branch(repo_id="alice/proj", name="feature")
+        assert branch.name == "feature"
+
 
 @pytest.mark.integration
 def test_wrong_secret_surfaces_as_runtime_error(nats_url):

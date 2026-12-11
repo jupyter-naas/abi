@@ -1,7 +1,9 @@
 """Contract every engine lease adapter must meet.
 
 An adapter's test subclasses ``GenericLeaseAdapterTest`` and implements
-``open_lease``: an async context manager yielding a lease on an empty store.
+``open_lease``: an async context manager yielding a lease on an empty store,
+and ``forge``: a revision of the record the adapter did not write, as a
+JetStream answer a module aimed at the key would add (a pub ack).
 """
 
 import asyncio
@@ -11,6 +13,7 @@ from contextlib import AbstractAsyncContextManager
 
 import pytest
 from naas_abi_core.engine.ownership.ownership_ports import (
+    UNKNOWN_HOLDER,
     EngineLeasePort,
     Holder,
     LeaseConflict,
@@ -32,6 +35,11 @@ def holder(name: str = "a", rollout_id: str = "") -> Holder:
 class GenericLeaseAdapterTest(ABC):
     @abstractmethod
     def open_lease(self) -> AbstractAsyncContextManager[EngineLeasePort]:
+        raise NotImplementedError()
+
+    @abstractmethod
+    async def forge(self, lease: EngineLeasePort) -> None:
+        """Write a revision of the record that the adapter did not write."""
         raise NotImplementedError()
 
     def run(self, scenario) -> None:
@@ -56,6 +64,46 @@ class GenericLeaseAdapterTest(ABC):
             assert record is not None
             assert record.revision == revision
             assert record.holder == holder("a", "r1")
+            assert record.sealed
+
+        self.run(scenario)
+
+    def test_a_revision_the_adapter_did_not_write_is_unsealed_and_names_nobody(self):
+        async def scenario(lease):
+            first = await lease.create(holder("a"))
+
+            await self.forge(lease)
+
+            record = await lease.read()
+            assert record.revision > first
+            assert not record.sealed
+            assert record.holder == UNKNOWN_HOLDER
+
+        self.run(scenario)
+
+    def test_a_forged_revision_is_replaced_by_an_update_at_it(self):
+        async def scenario(lease):
+            await lease.create(holder("a"))
+            await self.forge(lease)
+            forged = (await lease.read()).revision
+
+            assert await lease.update(holder("a"), forged) > forged
+
+            record = await lease.read()
+            assert record.sealed and record.holder == holder("a")
+
+        self.run(scenario)
+
+    def test_a_forged_record_on_a_free_lease_is_no_free_lease(self):
+        async def scenario(lease):
+            await self.forge(lease)
+
+            with pytest.raises(LeaseTaken):
+                await lease.create(holder("a"))
+            forged = await lease.read()
+            assert forged is not None and not forged.sealed
+            await lease.delete(forged.revision)
+            assert await lease.read() is None
 
         self.run(scenario)
 

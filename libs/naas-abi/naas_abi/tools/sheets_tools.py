@@ -97,7 +97,7 @@ def sheets_tools() -> list[BaseTool]:
         """
         if not agent_user_id.get():
             return {"error": "No authenticated user on this agent session."}
-        denied = store.require_agent_access(write=True)
+        denied = store.require_agent_access("CreateProject")
         if denied:
             return denied
         clean_title = resolve_workbook_title(title, sheets_brief.get() or "")

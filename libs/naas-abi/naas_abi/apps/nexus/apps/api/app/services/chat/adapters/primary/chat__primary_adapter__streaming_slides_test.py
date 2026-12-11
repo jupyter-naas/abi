@@ -84,6 +84,9 @@ def _install_fakes(monkeypatch: pytest.MonkeyPatch, capture: _Capture) -> None:
         def _inject_chat_vector_context(self, provider_messages, **_kwargs):
             return provider_messages, []
 
+        async def apply_skill_invocation(self, provider_messages, **_kwargs):
+            return provider_messages
+
         async def build_system_prompt(self, **_kwargs) -> str:
             return "system"
 
@@ -95,6 +98,9 @@ def _install_fakes(monkeypatch: pytest.MonkeyPatch, capture: _Capture) -> None:
 
         async def create_streaming_message_pair(self, **_kwargs):
             return None, "assistant-msg-1"
+
+        async def adopt_agent_memory(self, user_id: str, conversation_id: str) -> None:
+            return None
 
     @contextmanager
     def fake_bind_registry(_db):

@@ -25,6 +25,7 @@ from naas_abi_cli.cli.deploy.dokploy import (
     DokployDeployError,
     setup_dokploy_deploy,
 )
+from naas_abi_cli.cli.deploy.images import nexus_web_tag
 from naas_abi_cli.cli.deploy.local import setup_local_deploy
 
 # The secret block `abi new project` writes into config.local.yaml.
@@ -196,15 +197,14 @@ def test_traefik_routes_each_host_to_its_service(
 
     targets = {rule: service for service, rule in rules.values()}
     assert targets[web] == "nexus-web"
-    assert targets[f"{web} && PathPrefix(`/app-html/`)"] == "abi"
     assert targets[api] == "abi"
-
-    abi, nexus = _labels(services["abi"]), _labels(services["nexus-web"])
-    app_html = next(r for r, (_, rule) in rules.items() if "app-html" in rule)
-    nexus_web = next(r for r, (_, rule) in rules.items() if rule == web)
-    assert int(abi[f"traefik.http.routers.{app_html}.priority"]) > int(
-        nexus[f"traefik.http.routers.{nexus_web}.priority"]
+    # #904 G2: a module's app runs on the API host, sandboxed. The web host
+    # sends /app-html/ to nexus-web like everything else, never to the API.
+    assert not any("app-html" in rule for _, rule in rules.values())
+    assert all(
+        rule != web or service == "nexus-web" for service, rule in rules.values()
     )
+    nexus = _labels(services["nexus-web"])
     for name in ("abi", "nexus-web"):
         assert "dokploy-network" in services[name]["networks"]
         assert _labels(services[name])["traefik.docker.network"] == "dokploy-network"
@@ -290,7 +290,9 @@ def test_abi_is_built_from_the_project_dockerfile_without_a_source_mount(
     assert "abi" in built
     # The built-in identity provider is an SDK module with an image of its own.
     assert ("idp" in built) is nats
-    for name in set(built) - {"idp"}:
+    # Fuseki is built from its pinned base, as in the local stack.
+    assert services["fuseki"]["build"] == {"context": "./.deploy/docker/fuseki"}
+    for name in set(built) - {"idp", "fuseki"}:
         service = services[name]
         assert service["build"] == {"context": ".", "dockerfile": "Dockerfile"}
         for volume in service.get("volumes", []):
@@ -380,7 +382,7 @@ def test_regenerate_replaces_the_secrets_and_keeps_everything_else(
     _deploy(project)
     first = _env(project)
     text = (project / ENV_FILE).read_text(encoding="utf-8")
-    text = text.replace("NEXUS_WEB_TAG=latest", "NEXUS_WEB_TAG=v2")
+    text = text.replace(f"NEXUS_WEB_TAG={nexus_web_tag()}", "NEXUS_WEB_TAG=v2")
     (project / ENV_FILE).write_text(text + "MY_KEY=kept\n", encoding="utf-8")
 
     # No --domain: the hosts come from the file, nothing is asked.
@@ -978,3 +980,84 @@ def test_the_mcp_server_keeps_off_by_default_and_holds_no_key(
     compose = _deploy(_project(tmp_path, nats=nats), include_coding=coding)
 
     _assert_mcp_server_is_opt_in_and_keyless(compose["services"]["mcp-server"])
+
+
+# -- #914: production defaults of the deployed stack ------------------------------
+
+
+def _abi_environment(compose: dict) -> dict[str, str]:
+    return dict(
+        item.split("=", 1) for item in compose["services"]["abi"]["environment"]
+    )
+
+
+@pytest.mark.parametrize("coding", [False, True])
+def test_the_engine_runs_with_production_settings(tmp_path: Path, coding: bool) -> None:
+    """A2: production settings, docs off, https origins only, no debug logs."""
+    project = _project(
+        tmp_path,
+        nats=True,
+        config=_CONFIG.replace(
+            '    - "https://{{ secret.PUBLIC_WEB_HOST }}"\n',
+            '    - "http://{{ secret.PUBLIC_WEB_HOST }}"\n'
+            '    - "https://{{ secret.PUBLIC_WEB_HOST }}"\n'
+            '    - "http://{{ secret.PUBLIC_API_HOST }}"\n',
+        ),
+    )
+    kwargs = {"include_coding": True, "wildcard_cert_resolver": "dns"} if coding else {}
+    compose = _deploy(project, **kwargs)
+    environment = _abi_environment(compose)
+
+    assert environment["ENVIRONMENT"] == "production"
+    assert environment["LOG_LEVEL"] == "${LOG_LEVEL:-INFO}"
+    config = (project / CONFIG_FILE).read_text(encoding="utf-8")
+    assert '"http://' not in config
+    assert '"https://{{ secret.PUBLIC_WEB_HOST }}"' in config
+
+
+def test_the_api_believes_forwarded_addresses_from_dokploys_traefik_only(
+    tmp_path: Path,
+) -> None:
+    """H9: every app of the server shares dokploy-network: none of them may
+    name the client address. Only Traefik (`dokploy-traefik`) does."""
+    compose = _deploy(
+        _project(tmp_path, nats=True), include_coding=True, wildcard_cert_resolver="dns"
+    )
+    trusted = _abi_environment(compose)["FORWARDED_ALLOW_IPS"]
+
+    assert trusted == "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,dokploy-traefik}"
+    default = trusted.split(":-", 1)[1].rstrip("}").split(",")
+    assert not any("/" in entry or entry == "*" for entry in default)
+    # No workspace container answers for Traefik on a network of the API,
+    # where the API resolves the name too.
+    reserved = compose["services"]["coder-docker"]["environment"][
+        "DOCKER_GUARD_RESERVED_NAMES"
+    ]
+    assert "dokploy-traefik" in reserved.split(",")
+
+
+@pytest.mark.parametrize("weak", ["placeholder", "short-key"])
+def test_a_weak_api_key_in_the_env_is_replaced(tmp_path: Path, weak: str) -> None:
+    """H2 (review): a rerun keeps the values of .env.dokploy, but never a
+    deployment key the API refuses to start with."""
+    project = _project(tmp_path, nats=True)
+    _deploy(project)
+    text = (project / ENV_FILE).read_text(encoding="utf-8")
+    first = _env(project)["ABI_API_KEY"]
+    (project / ENV_FILE).write_text(
+        text.replace(f"ABI_API_KEY={first}", f"ABI_API_KEY={weak}"), encoding="utf-8"
+    )
+
+    _deploy(project)
+
+    key = _env(project)["ABI_API_KEY"]
+    assert key != weak and len(key) >= 32
+    # The other values are kept.
+    assert (
+        _env(project)["POSTGRES_PASSWORD"]
+        == dict(
+            line.split("=", 1)
+            for line in text.splitlines()
+            if line.startswith("POSTGRES_PASSWORD=")
+        )["POSTGRES_PASSWORD"]
+    )

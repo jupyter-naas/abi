@@ -8,13 +8,44 @@ import { findRepoRoot, resolveLocalImageFile } from './local-image-file';
 
 describe('resolveLocalImageFile', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'nexus-image-'));
-  mkdirSync(path.join(root, 'src', 'mod'), { recursive: true });
-  const rel = path.join('src', 'mod', 'portrait.png');
+  mkdirSync(path.join(root, 'src', 'mod', 'assets'), { recursive: true });
+  const rel = path.join('src', 'mod', 'assets', 'portrait.png');
   const abs = path.join(root, rel);
   writeFileSync(abs, 'png');
+  for (const dir of [
+    ['storage', 'datastore', 'ws1'],
+    ['storage', 'datastore', 'assets'],
+    ['Storage', 'datastore', 'assets'],
+    ['STORAGE', 'datastore', 'assets'],
+    ['src', 'mod', '.Git', 'assets'],
+    ['src', 'mod', 'data'],
+    ['src', 'mod', 'public'],
+  ]) {
+    mkdirSync(path.join(root, ...dir), { recursive: true });
+    writeFileSync(path.join(root, ...dir, 'x.png'), 'png');
+  }
 
-  it('resolves repo-relative image paths', () => {
-    assert.equal(resolveLocalImageFile('src/mod/portrait.png', root), abs);
+  it('resolves repo-relative image paths in an asset directory', () => {
+    assert.equal(resolveLocalImageFile('src/mod/assets/portrait.png', root), abs);
+    assert.equal(
+      resolveLocalImageFile('src/mod/public/x.png', root),
+      path.join(root, 'src', 'mod', 'public', 'x.png'),
+    );
+  });
+
+  it('reads nothing outside the asset directories (#904, G7)', () => {
+    // The object store of `abi dev` holds every workspace's files: never through this route.
+    assert.equal(resolveLocalImageFile('storage/datastore/ws1/x.png', root), null);
+    assert.equal(resolveLocalImageFile('storage/datastore/assets/x.png', root), null);
+    assert.equal(resolveLocalImageFile('src/mod/data/x.png', root), null);
+    // A case-insensitive file system (macOS) opens Storage/ as storage/: no case gets past.
+    assert.equal(resolveLocalImageFile('Storage/datastore/assets/x.png', root), null);
+    assert.equal(resolveLocalImageFile('STORAGE/datastore/assets/x.png', root), null);
+    assert.equal(resolveLocalImageFile('src/mod/.Git/assets/x.png', root), null);
+    assert.equal(
+      resolveLocalImageFile(pathToFileURL(path.join(root, 'storage', 'datastore', 'ws1', 'x.png')).href, root),
+      null,
+    );
   });
 
   it('resolves file URIs that sit under the repo', () => {

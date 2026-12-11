@@ -248,7 +248,7 @@ For a caller who may not read every graph:
 * the query runs over a `QueryDataset` of the graphs the caller may read:
   `GRAPH ?g` ranges over the readable named graphs and the default graph is the
   readable graphs only, whatever union-default setting the backend has;
-* a `SERVICE` anywhere needs every graph;
+* a `SERVICE` anywhere is refused, for every caller (see "SERVICE and LOAD" below);
 * an unparsable request is `Exceptions.InvalidRequest` (`INVALID_ARGUMENT`), and
   so is an update sent to `query_view`, for every caller (a view is queried,
   never updated; a view query is always parsed for this).
@@ -278,13 +278,13 @@ touches.
 | `INSERT DATA` | `Insert` |
 | `DELETE DATA` | `Remove` |
 | `DELETE/INSERT ... WHERE` | `Insert` and/or `Remove` on the targets, `Query` on the graphs `WHERE` reads |
-| `LOAD` | `Insert`, and `Query` on every graph: the store dereferences the source itself and it may be one of its own graphs |
+| `LOAD` | refused, for every caller (see "SERVICE and LOAD" below) |
 | `CLEAR` / `DROP` / `CREATE` | `ClearGraph` / `DropGraph` / `CreateGraph` |
 | `ADD` | `Query` on the source, `Insert` on the target |
 | `COPY`, `MOVE` | as `ADD`, plus `ClearGraph` on the target (they replace it), and `DropGraph` on the source for `MOVE` |
 
 `DEFAULT`, `NAMED`, `ALL` and graph variables need the action on every graph
-(in practice `graph/*`); a `SERVICE` anywhere in `WHERE` needs every graph,
+(in practice `graph/*`); a `SERVICE` anywhere in `WHERE` is refused,
 `USING` or not; on a union-default store a read of the default graph is a read
 of every graph. A request the parser cannot classify is refused
 (`INVALID_ARGUMENT`).
@@ -293,7 +293,56 @@ Each request is parsed once (`sparql_access.analyze`), under a lock of its own:
 rdflib's grammar (pyparsing) is not thread-safe. Other rdflib parsing in the
 process does not take it. A confined query therefore costs the graph list, a
 filter and one parse; broad callers pay none of it, except on a view, which is
-always parsed to refuse an update.
+always parsed to refuse an update, and a request that may hold `SERVICE` or
+`LOAD` (below).
+
+### SERVICE and LOAD (#921)
+
+*Decision.* `SERVICE` (in a query or an update's `WHERE`) and `LOAD` are refused
+with `PermissionDeniedError` for every caller: confined ones, those allowed every
+graph, the engine (`internal_call`) and a service wired into no IAM. The store
+would fetch the IRI itself, from its own host and network: rdflib's
+`evalServiceQuery` uses `urlopen` in process on the filesystem and
+object-storage adapters (any scheme, `file://` included), and Oxigraph
+(pyoxigraph and the server) and Fuseki federate over HTTP. Before, only confined
+callers were refused, and a caller allowed every graph reached the cloud
+metadata endpoint from the store host. `sparql_access.Analysis.reaches_out` says
+whether a request does, and every parse in the service refuses one
+(`__analyze`). A request is parsed for it when it holds a `\u` or `\U`
+(parsers expand escapes before they parse, so `\u0053ERVICE` is `SERVICE`), or
+when `SERVICE` or `LOAD` is followed, after SPARQL's whitespace (space, tab,
+CR, LF: not Python's `\s`, which takes U+1680, a letter to SPARQL) and comments
+(ending at CR or LF), by any character that may start what it takes
+(`_MAY_REACH_OUT`): anything but whitespace and punctuation no IRI, variable or
+prefixed name starts with. What may start a prefix is not enumerated: SPARQL's
+`PN_CHARS_BASE` holds ZWNJ, CJK punctuation, letter-like symbols and Kangxi
+radicals, which `\w` does not match. Whatever letter stands before it: Oxigraph needs no
+space after a boolean (`trueSERVICE <…>` is `true`, `SERVICE <…>`). Only right
+after `?`, `$` or `:` is it part of a variable or a prefixed name (`?load`,
+`ex:load`), which every parser reads whole. A
+parsed request whose escapes parsers read differently is refused
+(`InvalidRequest`, `_check_escapes`): rdflib takes eight hex digits after `\u`
+where the grammar takes four (`\u000abeef`), and JavaCC (Jena) reads
+`\uu0053`; what rdflib checks must be what the store runs. `TripleStoreService_federation_test.py` checks
+every form, escaped ones included, for a confined, a broad, the engine and a
+no-IAM caller, against a local listener that must see no connection.
+
+*Consequences.* A request that may reach out and that rdflib cannot parse (a
+store's own syntax, such as Jena's `text:query` next to a `SERVICE`) is refused
+with `InvalidRequest`, for every caller: the service cannot tell what the store
+would fetch. So is a request with escapes parsers read differently, and any
+request with a `\u` or `\U` is parsed. A name that ends in `service` or `load`
+and is followed by almost anything (`ex:myservice <…>`, `?x ex:preload ?y`) is
+parsed too, on purpose: a false match costs a parse, a missed one a request out. A
+request in a store's own syntax with no escape and no such keyword (one naming
+`schema:Service` or `ex:load`) is not parsed for it and runs as before on an
+engine without IAM. Federation and loading from a URL are not features of the
+store: data comes in through `insert`, the schema loader and module ontologies.
+The refusal names no graph, so a caller with no rights gets `PERMISSION_DENIED`
+rather than not-found. The stores themselves still federate when queried
+directly: the bundled `oxigraph_server` takes a bearer token, and Fuseki's port
+is published on loopback only, on the stack's network otherwise. What the
+engine sends never reaches out.
 
 ### Other rules
 

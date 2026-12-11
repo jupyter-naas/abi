@@ -79,9 +79,6 @@ READS = [
 ]
 # (method, route, body): state changes of the workspace's ontology.
 WRITES = [
-    ("POST", "/entity", {"name": "E"}),
-    ("POST", "/relationship", {"name": "R"}),
-    ("DELETE", "/entity-1", None),
     ("POST", "/import", {"content": "x", "filename": "x.ttl"}),
     (
         "PUT",
@@ -648,39 +645,16 @@ async def test_an_icon_is_set_only_on_what_the_caller_reads(team) -> None:
     assert all(("file", bfo) in allowed for allowed in allowed_sets)
 
 
-def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
-    from datetime import datetime
-
-    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__schemas import (  # noqa: E501
-        EntityCreate,
-    )
-
-    item = SimpleNamespace(
-        id="abi:Invoice",
-        name="Invoice",
-        type="entity",
-        description=None,
-        example=None,
-        parent_id=None,
-        parent_name=None,
-        created_at=datetime(2026, 12, 2),
-        updated_at=datetime(2026, 12, 2),
-    )
-    service = SimpleNamespace(
-        create_entity=AsyncMock(return_value=item), delete_item=AsyncMock(return_value=None)
-    )
-
-    async def run() -> None:
-        await http.create_entity(
-            EntityCreate(name="Invoice"), workspace_id="ws-1", ontology_service=service
-        )
-        await http.delete_item("abi:Invoice", workspace_id="ws-1", ontology_service=service)
-
-    asyncio.run(run())
-    assert [
-        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
-        for e in workspace_activity.entries
-    ] == [
-        ("ws-1", "created", "ontology", "abi:Invoice", "Invoice"),
-        ("ws-1", "deleted", "ontology", "abi:Invoice", ""),
-    ]
+@pytest.mark.asyncio
+async def test_the_in_memory_entity_routes_are_gone(team, ontology_app) -> None:
+    """``POST /entity``, ``POST /relationship`` and ``DELETE /{id}`` kept one list in
+    the API process, shared by every workspace, and no page used them (#904, Bn9)."""
+    app, _service = ontology_app
+    async with client(app, "admin") as http_client:
+        for method, route, body in (
+            ("POST", "/entity", {"name": "E"}),
+            ("POST", "/relationship", {"name": "R"}),
+            ("DELETE", "/entity-1", None),
+        ):
+            response = await http_client.request(method, _url(route, "ws-1"), json=body)
+            assert response.status_code in (404, 405), (route, response.status_code)

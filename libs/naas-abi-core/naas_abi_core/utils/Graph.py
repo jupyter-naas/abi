@@ -15,7 +15,12 @@ TIME = Namespace("http://www.w3.org/2006/time#")
 XSD = Namespace("http://www.w3.org/2001/XMLSchema#")
 CCO = Namespace("https://www.commoncoreontologies.org/")
 DCTERMS = Namespace("http://purl.org/dc/terms/")
-URI_REGEX = r"http:\/\/ontology\.naas\.ai\/.+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# An ontology individual's IRI, whole: anchored, since pydantic's ``pattern``
+# searches, and with IRI characters only between the host and the UUID (SPARQL's
+# IRIREF excludes space, <, >, ", {, }, |, ^, ` and \). Unanchored, with ``.+``,
+# a tool argument could close the IRI and add query text of its own before a
+# UUID that satisfies the pattern.
+URI_REGEX = r"^http:\/\/ontology\.naas\.ai\/[^\s<>\"{}|^`\\]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 
 class ABIGraph(rdfgraph):

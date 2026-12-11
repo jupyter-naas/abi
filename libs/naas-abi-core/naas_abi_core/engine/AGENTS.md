@@ -28,6 +28,8 @@ side.
 | `nats_credentials.py` | Where a core process's tokens and JWKS come from: the serving engine's own issuer, or a service key exchanged over NATS |
 | `nats_auth_callout.py` | The broker's auth callout, answered by the serving engine |
 | `nats_nkeys.py` | NATS nkeys and user JWTs for the callout |
+| `nats_seal.py` | Seals on the records the engine keeps in JetStream (lease, discovery registry), keyed by the `engine` login of `nats.nats_url` |
+| `key_expiry.py` | Warns about module service keys expiring within 30 days, at start and every six hours |
 | `nats_broker_control.py` | `abi.broker.v1.*`: the streams, consumers and job messages modules use, written by the engine |
 | `nats_rpc.py`, `nats_dispatch.py`, `nats_tracing.py`, `nats_runtime.py` | The RPC transport (`authenticate_request`), per-primary worker capacity (`DomainRPCDispatcher`), traced micro services, the shared client |
 | `nats_transfer.py`, `nats_overflow.py`, `nats_sessions.py` | Transfer sessions, RPC overflow host, session ownership at a handover |
@@ -178,6 +180,11 @@ audiences, lifetimes, rotation and revocation are in
   tokens takes a `host_token` and refuses to call a host without one. The broker control stores,
   in every trigger and cancel, a host token of the verified caller addressed to the job's host
   (the module's account, else the engine's).
+- **Reply subjects nobody predicts.** Every connection the engine, Nexus and the SDK make draws its
+  inboxes and reply tokens from a CSPRNG (`naas_abi_sdk.messages.secure_inboxes`), not nats-py's NUID
+  (a fixed prefix, a stepped sequence and 16 random bits): every module may publish to a reply inbox,
+  so the reply subject of a request is all that keeps one from answering it first. A new connection
+  that makes requests goes through it too.
 - **Every responder answers only `_INBOX.` reply subjects**
   (`naas_abi_sdk.messages.reply_allowed`): the engine's services drop a request asking for any
   other reply subject before running it (`nats_tracing.traced_handler`), and so do the SDK's
@@ -201,8 +208,18 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   expired or suspended one is refused at once), derives the subjects the account's policy allows
   (`broker_permissions`, see "Broker permissions" in `services/iam/AGENTS.md`) and answers with a
   user JWT signed by the account seed (`NATS_AUTH_CALLOUT_SEED`), valid until the key expires
-  (no expiry for a key without one), **without response permissions**. Each request is
-  answered on its own task, and each admission is recorded for the connection warden.
+  (no expiry for a key without one), **without response permissions**, with finite limits
+  (`subs`: 1024 for a module, 256 for another account; `payload`: the broker's `max_payload`;
+  nats-server enforces no user `data` limit). Each request is answered on its own task, at most
+  16 decided at once and 256 waiting (beyond, dropped: the server refuses the login at its
+  timeout and the client retries), and each admission is recorded for the connection warden.
+  Only the server's own requests are answered: on `$SYS.REQ.USER.AUTH`, with a `$SYS._INBOX.`
+  reply, signed (`iss`) by the server it names and the responder is connected to. A message a
+  module made JetStream deliver there (its own subject, a `$JS.ACK.` reply) or a request any other
+  nkey signed is dropped, so no module writes an admission (the warden would kick the wrong
+  connection). The callout assumes one nats-server (every template runs one): a cluster's other
+  servers sign their own requests, which this check drops, so a cluster needs an allowlist of its
+  servers' keys first.
 - **Connections end on IAM changes** (`nats_connection_warden.py`, ADR
   `20261119_kick_connections_on_iam_change`). The engine logs in to the broker's system account
   as `sys`. After an IAM change (made in this process, or the store's revision moving, checked
@@ -284,11 +301,25 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   claim checks by direct get (all refused), and sends its own token to the hosts it calls (which
   discovery refuses). Upgrade every module's `naas-abi-sdk` with the engine.
 
+- **What JetStream sends is no message.** A module that publishes on a topic, fetches from a
+  consumer or acknowledges a message picks where the server writes its answer (a pub ack, an empty
+  acknowledgement, the fetched message under its own subject with a `$JS.ACK.` reply, a status).
+  The engine's lease and discovery registry are sealed (`nats_seal.py`, `ownership/AGENTS.md`,
+  `services/discovery/AGENTS.md`), so such a revision is read as no write; the callout, the bus
+  subscribers (core and SDK), live events and job event bridges drop what JetStream sent
+  (`naas_abi_sdk.messages.jetstream_answer`). A new subscriber that acts on what it receives does
+  the same.
+- **The overflow host takes the engine's own host tokens only.** A host token (`abi:host:<sa>`) is
+  its caller's identity, read by the host it was sent to; only the engine presents host tokens to
+  its overflow host (for the callers of its own hosts), so one addressed to any other host is refused
+  (`nats_overflow._OwnHostOnly`), as discovery refuses one from any host but the one it names.
+
 **Known limits.** NATS accounts for modules (their own account with JetStream and the kernel
-reached through exports and imports) are proposed, not built: today a JetStream answer lands on the
-reply subject a module chose with fixed content (a pub ack, an empty acknowledgement, a fetch from
-its own consumer); see "Known limits" in `services/iam/AGENTS.md`. `ABI_CLAIM_CHECKS` and the
-overflow host have no per-caller quota.
+reached through exports and imports) are proposed, not built, as the root fix of the above: a pub
+ack still lands in another topic's queue stream, a fetched message still reaches any core
+subscriber that does not drop it, and `ABI_CLAIM_CHECKS` has no per-caller quota; see "Known
+limits" in `services/iam/AGENTS.md`. The callout uses no xkey, and NATS connections have no TLS:
+a module on another host connects over TLS or a private network.
 
 ## Configuration
 
@@ -310,6 +341,17 @@ identity: {...}                      # services/identity/AGENTS.md
 `nats.jwt_secret` is retired and refused at load: the engine signs ES256 tokens with keys IAM holds,
 and modules hold service keys (`ABI_SERVICE_KEY`; `ABI_SERVICE_TOKEN` and `NATS_JWT_SECRET` are gone).
 The broker's passwords and the callout seed are generated into `.env` on first run.
+
+**A secret is a value, never YAML (#921).**
+*Decision.* The configuration is a Jinja template rendered to YAML. Each `{{ secret.X }}` prints a
+random token (`engine_configuration/rendered_secrets.py`, Jinja's `finalize`); the YAML is parsed with
+the tokens, and each is replaced by its value in the scalar that holds it. A quoted or block scalar
+stays a string; a plain one without an explicit tag is typed from the value, as before
+(`port: {{ secret.PORT }}` is an int).
+*Consequences.* A secret holding quotes and newlines no longer closes its scalar and adds keys on the
+next boot. Only a bare `{{ secret.X }}` gets a token: a filter or an expression that builds a new
+string (`{{ secret.X | lower }}`, `{{ secret.A ~ secret.B }}`) prints that string into the YAML, so
+keep secrets bare in a configuration. `{% if secret.X %}` sees the value.
 
 ## The raw-send rule
 
@@ -333,6 +375,20 @@ checks that every kernel service sees the same context in process, through the c
 transport). Events published for a NATS call carry the user the caller acted for and the container of the call. A
 request with no verified user is anonymous and denied everywhere.
 
+**The engine seals what it keeps in JetStream, keyed by its own broker login (#918).**
+*Decision.* Every record a module could make JetStream write a revision of (the ownership lease,
+the discovery registry) carries an HMAC-SHA256 (`nats_seal.py`). The key is derived from the
+`engine` login of the configured `nats.nats_url` (`engine_seal_key`): every engine of the account
+has it before it opens a backend, no module does, and it needs no new secret or configuration (the
+task proposed a key in `IAMSecrets`, which the secret service holds: the lease is claimed before any
+backend opens). It is never read from the live connection, which may be reconnecting or on a server
+it learned (no login in that URL). An unsealed revision is read as no write.
+*Consequences.* A broker without a password gives an empty key, where anyone may write anything
+anyway; a URL that names a login and yields none raises instead. Rotating the `engine` password
+invalidates the seals once (an engine takes the lease over after one lease period; modules register
+again at their next renewal). Upgrading from the release before seals does not: its holder records
+still count as a live engine (`ownership/AGENTS.md`), and only its registry reads as empty once.
+
 **The broker confines each module; the engine writes what a module could abuse.**
 *Decision.* The broker has two static logins (`engine`, `auth`); everyone else is admitted by the auth callout with
 subjects derived from the approved policy; streams, consumers and job messages are written by the engine; hosts see
@@ -355,4 +411,8 @@ Tests that serve or call NATS endpoints use `nats_test_tokens.TEST_TOKENS` (`.ve
 `TEST_TOKENS.verifier`). Broker suites need `nats-server` on `PATH` and skip without it (`ABI_REQUIRE_NATS_SERVER=1`,
 set in CI, turns the skip into a failure). `call_context_integration_test.py` checks that every kernel service sees
 the same context in process, through the core client and over NATS; `nats_auth_callout_integration_test.py` runs real
-logins, renewals and revocations against a real broker.
+logins, renewals and revocations against a real broker. `nats_jetstream_answers_integration_test.py`
+has a module limited to one bus topic aim pub acks and fetches at the lease, the discovery registry,
+the callout and a live-event subject, with nothing changed (finding E1 of #904);
+`nats_reply_subjects_integration_test.py` checks that a request's reply subject shares nothing
+predictable with the last one.

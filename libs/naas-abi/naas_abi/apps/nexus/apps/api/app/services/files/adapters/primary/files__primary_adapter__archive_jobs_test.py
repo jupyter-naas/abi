@@ -139,6 +139,30 @@ async def test_a_person_who_cannot_read_the_folder_cannot_prepare_it(client) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_folder_with_a_hidden_file_is_not_prepared(client, team) -> None:
+    """A prepared archive holds every file below the folder: one a policy hides from
+    the caller keeps it from being prepared (403); the direct download leaves that
+    file out (#904, B2)."""
+    team.deny(
+        "member",
+        ["nexus:GetFile"],
+        ["${scope}/nexus:file/workspace/docs/deep/f0.txt"],
+        team.workspace("org-1", "ws-1"),
+    )
+    async with client("member") as http:
+        refused = await http.post("/api/files/archives", json=ask())
+        assert refused.status_code == 403, refused.text
+        assert (await http.get("/api/files/archives")).json() == {"archives": []}
+        direct = await http.get("/api/files/archive/docs", params={"workspace_id": "ws-1"})
+        assert direct.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(direct.content)) as archive:
+            assert "deep/f0.txt" not in archive.namelist()
+            assert "deep/f1.txt" in archive.namelist()
+    async with client("viewer") as http:
+        assert (await http.post("/api/files/archives", json=ask())).status_code == 202
+
+
+@pytest.mark.asyncio
 async def test_another_persons_archive_is_not_found(client) -> None:
     async with client("member") as http:
         job = (await http.post("/api/files/archives", json=ask())).json()

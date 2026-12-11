@@ -1,6 +1,6 @@
 // Workspace settings › Users: the pure part of the members table. A member's Role is the groups
 // they are in and the policies attached to them that bear on the workspace; their level (Member or
-// Viewer, in all their workspaces) is one of those groups.
+// Viewer, in all their workspaces of the organization: #905) is one of those groups.
 
 import { LEVEL_LABELS, memberStatus, readLevel, type Level, type MemberStatus } from '@/lib/people';
 

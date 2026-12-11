@@ -40,8 +40,23 @@ def test_by_default_the_app_is_served_without_reload_at_info(monkeypatch, uvicor
 
     (run,) = uvicorn_run
     assert run["reload"] is False
-    assert run["app"] == "app"
+    assert run["app"].app == "app"
     assert run["log_level"] == "info"
+
+
+def test_forwarded_headers_are_read_by_the_app_not_by_uvicorn(monkeypatch, uvicorn_run):
+    """H9: uvicorn's own proxy headers trust addresses only; the app's
+    middleware also trusts the proxy by its name (`caddy`, `dokploy-traefik`)."""
+    from naas_abi_core.apps.api.proxy_headers import ProxyHeadersMiddleware
+
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "127.0.0.1,caddy")
+    _start(monkeypatch)
+
+    (run,) = uvicorn_run
+    assert run["proxy_headers"] is False
+    assert "forwarded_allow_ips" not in run
+    assert isinstance(run["app"], ProxyHeadersMiddleware)
+    assert run["app"].trusted.spec == "127.0.0.1,caddy"
 
 
 def test_reload_does_not_force_debug(monkeypatch, uvicorn_run):
@@ -49,7 +64,7 @@ def test_reload_does_not_force_debug(monkeypatch, uvicorn_run):
 
     (run,) = uvicorn_run
     assert run["reload"] is True
-    assert run["app"] == "naas_abi_core.apps.api.api:get_app"
+    assert run["app"] == "naas_abi_core.apps.api.api:get_served_app"
     assert run["log_level"] == "info"
 
 
@@ -61,7 +76,7 @@ def test_abi_api_reload_turns_reload_on(monkeypatch, uvicorn_run):
 
     (run,) = uvicorn_run
     assert run["reload"] is True
-    assert run["app"] == "naas_abi_core.apps.api.api:get_app"
+    assert run["app"] == "naas_abi_core.apps.api.api:get_served_app"
 
 
 @pytest.mark.parametrize(

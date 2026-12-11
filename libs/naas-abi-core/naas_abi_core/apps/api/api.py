@@ -27,7 +27,6 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 # Authentication
 from fastapi.security import HTTPBearer
-from fastapi.security.utils import get_authorization_scheme_param
 from fastapi.staticfiles import StaticFiles
 
 print(
@@ -226,7 +225,32 @@ for _extra in (o.strip() for o in _extra_origins_env.split(",")):
     if _extra and _extra not in api_runtime_configuration.cors_origins:
         api_runtime_configuration.cors_origins.append(_extra)
 
-origins = list(api_runtime_configuration.cors_origins)
+
+def is_production(environment: str | None) -> bool:
+    """``ENVIRONMENT=production``: the deploy templates' word for a deployed
+    stack (Nexus reads the same variable). ``ENV`` only picks the config file
+    (``local`` in the `abi deploy local` stack), so it cannot say this."""
+    return (environment or "").strip().lower() == "production"
+
+
+def trusted_cors_origins(origins: list[str], environment: str | None) -> list[str]:
+    """The origins credentialed CORS answers. In production, ``https://`` ones
+    only: script injected into a plain-HTTP page of an allowed origin would
+    read the API's answers as the user."""
+    if not is_production(environment):
+        return list(origins)
+    kept = [origin for origin in origins if origin.lower().startswith("https://")]
+    dropped = [origin for origin in origins if origin not in kept]
+    if dropped:
+        logger.warning(
+            f"CORS: ENVIRONMENT=production trusts https origins only; ignoring {dropped}"
+        )
+    return kept
+
+
+origins = trusted_cors_origins(
+    list(api_runtime_configuration.cors_origins), os.getenv("ENVIRONMENT")
+)
 logger.debug(f"CORS origins: {origins}")
 
 app.add_middleware(
@@ -286,9 +310,12 @@ def branding_asset(name: str):
     return FileResponse(path)
 
 
-# Proxies whose X-Forwarded-For uvicorn believes: loopback plus private networks
-# (Caddy / docker bridge). A client reaching the API directly cannot pick the IP
-# that rate limits and audit logs key on. Override with FORWARDED_ALLOW_IPS.
+# Proxies whose X-Forwarded-For the API believes, when FORWARDED_ALLOW_IPS is
+# unset (a bare run, `abi dev`): loopback plus private networks. A client
+# reaching the API directly cannot pick the IP that rate limits and audit logs
+# key on. The deploy templates set FORWARDED_ALLOW_IPS to their proxy by name
+# (`caddy`, `dokploy-traefik`): other containers on a shared network are
+# private addresses too (proxy_headers.py).
 _DEFAULT_TRUSTED_PROXIES = (
     "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 )
@@ -298,23 +325,16 @@ def trusted_proxy_ips() -> str:
     return os.environ.get("FORWARDED_ALLOW_IPS") or _DEFAULT_TRUSTED_PROXIES
 
 
-# Bearer scheme that also accepts the API key as a ``?token=`` query parameter.
-# The key is configured out of band (``ABI_API_KEY``); no route ever issues it.
-class QueryOrHeaderBearer(HTTPBearer):
+# The deployment's key, from the Authorization header only: a ``?token=`` URL
+# ends in access logs, browser history and Referer headers. The key is
+# configured out of band (``ABI_API_KEY``); no route ever issues it.
+class HeaderBearer(HTTPBearer):
     async def __call__(self, request: Request) -> str | None:  # type: ignore[override]
-        authorization = request.headers.get("Authorization")
-        # Check header first
-        if authorization:
-            scheme, header_token = get_authorization_scheme_param(authorization)
-            if scheme.lower() == "bearer" and header_token:
-                return header_token
+        from naas_abi_core.apps.api.abi_api_key_auth import extract_bearer_token
 
-        # Then check query parameter
-        query_token = request.query_params.get("token")
-        if query_token:
-            return query_token
-
-        # No token found in either place
+        token = extract_bearer_token(request)
+        if token:
+            return token
         if self.auto_error:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -324,7 +344,11 @@ class QueryOrHeaderBearer(HTTPBearer):
         return None
 
 
-api_key_scheme = QueryOrHeaderBearer(scheme_name="ABI API key")
+# Former name, kept so modules that import it keep loading. It reads the
+# header only now.
+QueryOrHeaderBearer = HeaderBearer
+
+api_key_scheme = HeaderBearer(scheme_name="ABI API key")
 
 # Former name, kept so modules that import ``oauth2_scheme`` keep loading.
 oauth2_scheme = api_key_scheme
@@ -448,14 +472,20 @@ app.openapi = custom_openapi  # type: ignore[method-assign]
 _LOCAL_DEVELOPMENT_ENVS = frozenset({"", "local", "dev"})
 
 
-def api_docs_enabled(configuration: ApiConfiguration, env: str | None) -> bool:
+def api_docs_enabled(
+    configuration: ApiConfiguration, env: str | None, environment: str | None = None
+) -> bool:
     """Whether the API serves ``/openapi.json``, ``/docs`` and ``/redoc``.
 
     ``api.docs_enabled`` decides when it is set. Unset, the pages are served
-    for local development only: ENV unset, ``local`` or ``dev``.
+    for local development only: ENV unset, ``local`` or ``dev``, and
+    ENVIRONMENT not ``production`` (the deploy templates set it; their ENV
+    still picks the config file, ``local`` included).
     """
     if configuration.docs_enabled is not None:
         return configuration.docs_enabled
+    if is_production(environment):
+        return False
     return (env or "").strip().lower() in _LOCAL_DEVELOPMENT_ENVS
 
 
@@ -490,7 +520,9 @@ def mount_api_docs(target: FastAPI, *, title: str, favicon_url: str) -> None:
         )
 
 
-DOCS_ENABLED = api_docs_enabled(api_runtime_configuration, os.getenv("ENV"))
+DOCS_ENABLED = api_docs_enabled(
+    api_runtime_configuration, os.getenv("ENV"), os.getenv("ENVIRONMENT")
+)
 if DOCS_ENABLED:
     mount_api_docs(app, title=TITLE, favicon_url=favicon_url)
 else:
@@ -514,10 +546,42 @@ def render_landing_html(
     )
 
 
+def landing_policy(page: str = API_LANDING_HTML) -> str:
+    """The landing page's own Content-Security-Policy: its one inline style by
+    hash, its logo and favicon, no script. A deployed stack's strict default
+    policy (no inline style) would leave the page unstyled."""
+    import base64
+    import hashlib
+    import re
+
+    styles = re.findall(r"<style>(.*?)</style>", page, re.DOTALL)
+    hashes = " ".join(
+        "'sha256-"
+        + base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+        + "'"
+        for style in styles
+    )
+    style_src = hashes or "'none'"
+    return (
+        "default-src 'none'; "
+        f"style-src {style_src}; "
+        "img-src 'self' data: https:; "
+        "base-uri 'none'; "
+        "form-action 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
+_LANDING_POLICY = landing_policy()
+
+
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def root():
-    return render_landing_html(
-        TITLE, DESCRIPTION, logo_url, favicon_url, docs=DOCS_ENABLED
+    return HTMLResponse(
+        render_landing_html(
+            TITLE, DESCRIPTION, logo_url, favicon_url, docs=DOCS_ENABLED
+        ),
+        headers={"Content-Security-Policy": _LANDING_POLICY},
     )
 
 
@@ -601,7 +665,7 @@ def _load_runtime_routes():
 
 
 def get_app() -> FastAPI:
-    from naas_abi_core.apps.api.abi_api_key_auth import refuse_retired_abi_api_key
+    from naas_abi_core.apps.api.abi_api_key_auth import refuse_weak_abi_api_key
     from naas_abi_core.engine.call_context import as_service_account
 
     # Before the engine loads: the API apart from the engine (``api``) loads an
@@ -614,8 +678,9 @@ def get_app() -> FastAPI:
         if _nats_configuration is not None
         else "serve",
     )
-    # Before the engine loads: a retired key stops the start, it is not served.
-    refuse_retired_abi_api_key()
+    # Before the engine loads: a weak or retired key stops the start, it is
+    # not served.
+    refuse_weak_abi_api_key()
     try:
         # Still boot: agents resolve their models, modules seed data, and the
         # warmup thread starts here. The engine's own work, for no caller.
@@ -626,6 +691,14 @@ def get_app() -> FastAPI:
         raise
     _report_database_pools()
     return app
+
+
+def get_served_app():
+    """``get_app()`` behind the forwarded-headers middleware, outermost: every
+    middleware and route sees the client the trusted proxy names."""
+    from naas_abi_core.apps.api.proxy_headers import ProxyHeadersMiddleware
+
+    return ProxyHeadersMiddleware(get_app(), trusted_proxy_ips())
 
 
 def _report_database_pools() -> None:
@@ -655,7 +728,7 @@ def _report_database_pools() -> None:
         logger.warning(f"api: the PostgreSQL pools could not be counted: {exc!r}")
 
 
-def get_worker_app() -> FastAPI:
+def get_worker_app():
     """The app of one worker of several (``ABI_API_WORKERS`` > 1, #1797).
 
     Each worker is its own process: it stops when NATS is gone for good (its
@@ -668,7 +741,9 @@ def get_worker_app() -> FastAPI:
 
         exit_on_connection_loss()
     try:
-        return get_app()
+        # Behind the forwarded-headers middleware, as one process is: a worker
+        # sees the client the trusted proxy names, not the proxy (#904).
+        return get_served_app()
     except KeyboardInterrupt:
         raise
     except BaseException as exc:
@@ -811,8 +886,9 @@ def api():
         "host": host,  # nosec B104 - default binds all interfaces per configuration
         "port": port,
         "reload": reload_enabled,
-        "proxy_headers": True,
-        "forwarded_allow_ips": trusted_proxy_ips(),
+        # The app reads the forwarded headers itself (get_served_app): it
+        # also trusts a proxy by its name.
+        "proxy_headers": False,
         "log_level": _uvicorn_log_level(api_runtime_configuration.log_level),
     }
 
@@ -824,7 +900,7 @@ def api():
             "api: auto-reload is on (api.reload or ABI_API_RELOAD): uvicorn watches "
             "src/ and restarts the engine on every change. For local development only."
         )
-        run_kwargs["app"] = "naas_abi_core.apps.api.api:get_app"
+        run_kwargs["app"] = "naas_abi_core.apps.api.api:get_served_app"
         run_kwargs["factory"] = True
         # Watch application Python under src only. `libs/naas-abi` is a symlink
         # into the Nexus tree (tsx, .next-dev). kg.py and TTL are data, not
@@ -845,7 +921,7 @@ def api():
             "node_modules",
         ]
     else:
-        run_kwargs["app"] = get_app()
+        run_kwargs["app"] = get_served_app()
 
     uvicorn.run(**run_kwargs)
 

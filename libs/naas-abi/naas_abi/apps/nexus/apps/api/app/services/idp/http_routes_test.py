@@ -199,10 +199,13 @@ def test_the_module_gets_its_cookies_and_not_the_nexus_session(monkeypatch):
             "X-Forwarded-For": "6.6.6.6",
             "Origin": "https://evil.example",
             "Accept-Language": "fr",
+            "Sec-Fetch-Site": "cross-site",
         },
     )
     assert response.status_code == 200
     headers = dict(seen.requests[0].headers)
+    # The provider mails no code for a sign-in another site started.
+    assert headers["sec-fetch-site"] == "cross-site"
     assert headers["cookie"] == "abi_idp_login=rid-1; abi_idp_session=s-1; abi_idp_bad=a"
     assert "nexus_session" not in headers["cookie"]
     names = {k.lower() for k in headers}
@@ -211,6 +214,7 @@ def test_the_module_gets_its_cookies_and_not_the_nexus_session(monkeypatch):
         "accept-language",
         "content-type",
         "user-agent",
+        "sec-fetch-site",
         "cookie",
         "x-abi-client-ip",
     }
@@ -687,7 +691,10 @@ def test_signing_out_clears_the_session_cookie(idp_stack):
     client, mailer, _ = idp_stack
     _sign_in(client, mailer, _authorize(client))
     assert "abi_idp_session" in client.cookies
-    out = client.get("/idp/logout")
+    asked = client.get("/idp/logout")  # no ID token hint: the page asks first
+    assert asked.status_code == 200 and "abi_idp_session" in client.cookies
+    csrf = re.search(r'name="csrf" value="([^"]+)"', asked.text).group(1)
+    out = client.post("/idp/logout", data={"csrf": csrf})
     assert out.status_code == 200
     assert any(
         c.startswith("abi_idp_session=;") and "Max-Age=0" in c

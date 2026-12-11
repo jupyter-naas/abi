@@ -20,6 +20,7 @@ import { hasSession, useAuthStore } from './auth';
 import { useDocumentsStore } from './documents';
 import { useSlidesStore } from './slides';
 import { getApiUrl } from '@/lib/config';
+import { safeBranding } from '@/lib/branding-values';
 
 export type NavigationItem =
   | 'maps'
@@ -241,8 +242,6 @@ export interface OpenAppModule {
   icon_emoji?: string | null;
   category: string;
   app_url?: string | null;
-  demo_login?: string | null;
-  demo_password?: string | null;
   maintainer?: string | null;
   tier?: string | null;
   version?: string | null;
@@ -1465,7 +1464,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         console.error('Failed to fetch workspaces:', response.status);
         return;
       }
-      const apiWorkspaces = await response.json();
+      const apiWorkspaces = ((await response.json()) as Record<string, unknown>[]).map(safeBranding);
       const API_BASE = getApiUrl();
       const normalize = (url?: string | null) => (url && url.startsWith('/') ? `${API_BASE}${url}` : url || undefined);
       // NOTE: API_BASE/normalize defined once to avoid duplicate declarations
@@ -1920,7 +1919,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         workspaces: state.workspaces,
         currentWorkspaceId: state.currentWorkspaceId,
         recentWorkspaceIds: state.recentWorkspaceIds,
-        conversations: state.conversations,
+        // Titles and ids only: message bodies stay on the server, and a conversation
+        // opened after a reload reads them again (#904, Gn5).
+        conversations: state.conversations.map((c) => ({ ...c, messages: [] })),
         activeConversationId: state.activeConversationId,
         projects: state.projects,
         sidebarCollapsed: state.sidebarCollapsed,

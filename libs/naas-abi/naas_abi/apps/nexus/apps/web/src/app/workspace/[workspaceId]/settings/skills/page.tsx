@@ -21,6 +21,8 @@ import { UsersExportMenu } from '@/components/settings/users-table/users-table-a
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { useSkillsStore } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
+import { canDeleteSkill, canModifySkill } from '@/lib/skill-permissions';
 import {
   SCOPE_LABELS,
   SKILL_COLUMNS,
@@ -45,6 +47,7 @@ export default function SkillsSettingsPage() {
 
   const { skillsByWorkspace, fetchSkills, updateSkill, deleteSkill } = useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
+  const editor = { userId: currentUserId, ...useWorkspaceAdministration(workspaceId) };
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -88,11 +91,11 @@ export default function SkillsSettingsPage() {
 
   // The skills checked for a batch change (the rows shown: select all takes them).
   const selection = useRowSelection(useMemo(() => table.shown.map((skill) => skill.id), [table.shown]));
-  const canModifySkill = (skill: (typeof skills)[number]) => skill.scope !== 'user' || skill.userId === currentUserId;
+  const mayModify = (skill: (typeof skills)[number]) => canModifySkill(skill, editor);
   /** Enable or disable every selected skill the caller may change, one after the other. */
   const applyBulk = async (id: string) => {
     const enabled = id === 'on';
-    const picked = skills.filter((s) => selection.selected.has(s.id) && canModifySkill(s) && s.enabled !== enabled);
+    const picked = skills.filter((s) => selection.selected.has(s.id) && mayModify(s) && s.enabled !== enabled);
     setActionError(null);
     setNotice('');
     setSwitching(true);
@@ -169,7 +172,7 @@ export default function SkillsSettingsPage() {
         noun="skill"
         actions={BULK_ACTIONS}
         onApply={applyBulk}
-        skippedFor={() => skills.filter((s) => selection.selected.has(s.id) && !canModifySkill(s)).length}
+        skippedFor={() => skills.filter((s) => selection.selected.has(s.id) && !mayModify(s)).length}
         change="this change"
         disabled={switching}
       />
@@ -181,7 +184,7 @@ export default function SkillsSettingsPage() {
             leading={
               <SelectAllCell
                 selection={selection}
-                keys={table.shown.filter(canModifySkill).map((skill) => skill.id)}
+                keys={table.shown.filter(mayModify).map((skill) => skill.id)}
                 noun="skill"
                 disabled={switching}
               />
@@ -199,7 +202,8 @@ export default function SkillsSettingsPage() {
               table.shown.length === 0 && <SettingsTableNoMatch colSpan={SKILL_COLUMNS.length + 2} noun="skills" />
             )}
             {table.paged.pageRows.map((skill) => {
-              const canModify = skill.scope !== 'user' || skill.userId === currentUserId;
+              const canModify = mayModify(skill);
+              const canDelete = canDeleteSkill(skill, editor);
               return (
                 <tr
                   key={skill.id}
@@ -241,7 +245,7 @@ export default function SkillsSettingsPage() {
                     />
                   </td>
                   <td className="whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
-                    {canModify && (
+                    {canDelete && (
                       <Button
                         variant="destructive-ghost"
                         size="icon"

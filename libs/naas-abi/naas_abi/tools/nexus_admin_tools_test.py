@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from naas_abi_core.services.agent.confirmation import confirmations_granted
 from naas_abi_core.services.agent.context import agent_container, agent_user_id
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
@@ -165,6 +166,7 @@ def _invoke_with(
     args: dict[str, Any],
     *,
     limited: Any = None,
+    confirmed: bool = True,
     **services: Any,
 ) -> Any:
     async def fake_with_db(fn):  # type: ignore[no-untyped-def]
@@ -174,9 +176,13 @@ def _invoke_with(
 
     auth = MagicMock()
     auth.get_user = AsyncMock(return_value=MagicMock(email="me@naas.ai", name="Me"))
+    services.setdefault("_workspace_service", _workspaces())
     token = agent_user_id.set("user-admin")
+    ws_token = agent_container.set(workspace_container(None, "ws-1"))
     try:
         with ExitStack() as stack:
+            if confirmed:
+                stack.enter_context(confirmations_granted())
             stack.enter_context(
                 patch.object(mod, "_people_service", return_value=people)
             )
@@ -188,6 +194,7 @@ def _invoke_with(
             return _tools_by_name()[tool].invoke(args)
     finally:
         agent_user_id.reset(token)
+        agent_container.reset(ws_token)
 
 
 def _workspaces(role: str = "admin") -> MagicMock:
@@ -344,3 +351,244 @@ def test_the_invite_limits_are_the_routes_own(monkeypatch) -> None:
         ("email:a@naas.ai", "/api/workspaces/members/invite"),
         ("quota", "org-1", "ws-1"),
     ]
+
+
+# -- confirmation and the turn's scope (#908: C3, C12) ---------------------------------------------
+
+
+def _org(role: str = "admin") -> MagicMock:
+    org = MagicMock()
+    org.get_organization_role = AsyncMock(return_value=role)
+    org.update_member_role = AsyncMock(
+        return_value={"user_id": "usr-2", "role": "admin"}
+    )
+    org.list_members = AsyncMock(return_value=[])
+    org.list_all_workspaces = AsyncMock(return_value=[])
+    return org
+
+
+def _turn(**services: Any):  # type: ignore[no-untyped-def]
+    """A chat turn of user-admin in ws-1 (org-1) that can ask for confirmations."""
+    from naas_abi_core.services.agent.confirmation import (
+        ConfirmationChannel,
+        PendingConfirmations,
+        agent_confirmation_channel,
+    )
+
+    async def fake_with_db(fn):  # type: ignore[no-untyped-def]
+        return await fn(MagicMock())
+
+    store = PendingConfirmations()
+    channel = ConfirmationChannel(user_id="user-admin", thread_id="conv-1", store=store)
+    services.setdefault("_workspace_service", _workspaces())
+    stack = ExitStack()
+    stack.enter_context(patch.object(mod, "_with_db", side_effect=fake_with_db))
+    for name, service in services.items():
+        stack.enter_context(patch.object(mod, name, return_value=service))
+    tokens = [
+        (agent_user_id, agent_user_id.set("user-admin")),
+        (agent_container, agent_container.set(workspace_container(None, "ws-1"))),
+        (agent_confirmation_channel, agent_confirmation_channel.set(channel)),
+    ]
+
+    def close() -> None:
+        for var, token in reversed(tokens):
+            var.reset(token)
+        stack.close()
+
+    return channel, store, close
+
+
+def test_update_workspace_member_role_waits_for_the_users_confirmation() -> None:
+    from naas_abi_core.services.agent.confirmation import (
+        AWAITING_CONFIRMATION,
+        run_confirmation,
+    )
+
+    ws = _workspaces()
+    ws.update_workspace_member = AsyncMock(return_value=True)
+    channel, store, close = _turn(_workspace_service=ws)
+    try:
+        out = _tools_by_name()["update_workspace_member_role"].invoke(
+            {"user_id_to_update": "usr-2", "role": "admin"}
+        )
+        assert out["status"] == AWAITING_CONFIRMATION
+        ws.update_workspace_member.assert_not_called()
+        (asked,) = channel.drain()
+        assert asked.tool == "update_workspace_member_role"
+        assert "usr-2" in asked.summary and "admin" in asked.summary
+
+        done = run_confirmation(
+            out["confirmation_id"], user_id="user-admin", approve=True, store=store
+        )
+    finally:
+        close()
+
+    assert done["status"] == "done", done
+    assert done["result"]["role"] == "admin"
+    ws.update_workspace_member.assert_awaited_once_with(
+        workspace_id="ws-1", user_id="usr-2", updates={"role": "admin"}, by="user-admin"
+    )
+
+
+def test_a_declined_role_change_changes_nothing() -> None:
+    from naas_abi_core.services.agent.confirmation import run_confirmation
+
+    ws = _workspaces()
+    ws.update_workspace_member = AsyncMock(return_value=True)
+    _, store, close = _turn(_workspace_service=ws)
+    try:
+        out = _tools_by_name()["update_workspace_member_role"].invoke(
+            {"user_id_to_update": "usr-2", "role": "admin"}
+        )
+        declined = run_confirmation(
+            out["confirmation_id"], user_id="user-admin", approve=False, store=store
+        )
+    finally:
+        close()
+
+    assert declined["status"] == "declined"
+    ws.update_workspace_member.assert_not_called()
+
+
+def test_every_membership_change_asks_first() -> None:
+    from naas_abi_core.services.agent.confirmation import AWAITING_CONFIRMATION
+
+    people = _People()
+    org = _org()
+    org.remove_member = AsyncMock(return_value=True)
+    ws = _workspaces()
+    ws.remove_workspace_member = AsyncMock(return_value=True)
+    calls = {
+        "invite_workspace_member": {"email": "a@evil.example", "admin": True},
+        "remove_workspace_member": {"user_id_to_remove": "usr-2"},
+        "update_workspace_member_role": {"user_id_to_update": "usr-2", "role": "admin"},
+        "invite_organization_member": {"email": "a@evil.example", "org_admin": True},
+        "remove_organization_member": {"user_id_to_remove": "usr-2"},
+        "update_organization_member_role": {
+            "user_id_to_update": "usr-2",
+            "role": "admin",
+        },
+    }
+    channel, _, close = _turn(
+        _workspace_service=ws, _organization_service=org, _people_service=people
+    )
+    try:
+        tools = _tools_by_name()
+        for name, args in calls.items():
+            out = tools[name].invoke(args)
+            assert out.get("status") == AWAITING_CONFIRMATION, (name, out)
+        asked = channel.drain()
+    finally:
+        close()
+
+    assert [p.tool for p in asked] == list(calls)
+    assert people.asked == []
+    org.update_member_role.assert_not_called()
+    org.remove_member.assert_not_called()
+    ws.remove_workspace_member.assert_not_called()
+
+
+def test_an_admin_tool_naming_another_organization_is_refused() -> None:
+    org = _org()
+    channel, _, close = _turn(_organization_service=org)
+    try:
+        tools = _tools_by_name()
+        changed = tools["update_organization_member_role"].invoke(
+            {"organization_id": "org-B", "user_id_to_update": "usr-2", "role": "admin"}
+        )
+        invited = tools["invite_organization_member"].invoke(
+            {"organization_id": "org-B", "email": "a@evil.example", "org_admin": True}
+        )
+        listed = tools["list_organization_members"].invoke({"organization_id": "org-B"})
+        asked = channel.drain()
+    finally:
+        close()
+
+    for out in (changed, invited, listed):
+        assert "own workspace's organization" in out["error"], out
+    assert asked == []
+    org.update_member_role.assert_not_called()
+    org.list_members.assert_not_called()
+
+
+def test_an_admin_tool_naming_another_workspace_is_refused() -> None:
+    ws = _workspaces()
+    ws.list_workspace_members = AsyncMock(return_value=[])
+    channel, _, close = _turn(_workspace_service=ws)
+    try:
+        tools = _tools_by_name()
+        invited = tools["invite_workspace_member"].invoke(
+            {"email": "a@evil.example", "workspace_id": "ws-B", "admin": True}
+        )
+        listed = tools["list_workspace_members"].invoke({"workspace_id": "ws-B"})
+        asked = channel.drain()
+    finally:
+        close()
+
+    assert "own workspace only" in invited["error"]
+    assert "own workspace only" in listed["error"]
+    assert asked == []
+    ws.list_workspace_members.assert_not_called()
+
+
+def test_a_member_who_may_not_change_roles_is_refused_before_anyone_is_asked() -> None:
+    channel, _, close = _turn(_workspace_service=_workspaces(role="member"))
+    try:
+        out = _tools_by_name()["update_workspace_member_role"].invoke(
+            {"user_id_to_update": "usr-2", "role": "admin"}
+        )
+        asked = channel.drain()
+    finally:
+        close()
+
+    assert "owners/admins" in out["error"]
+    assert asked == []
+
+
+def test_a_turn_with_no_workspace_manages_nobody() -> None:
+    token = agent_user_id.set("user-admin")
+    try:
+        out = _tools_by_name()["list_workspace_members"].invoke(
+            {"workspace_id": "ws-1"}
+        )
+    finally:
+        agent_user_id.reset(token)
+    assert "no workspace" in out["error"]
+
+
+def test_a_limited_credential_reads_no_organization_membership() -> None:
+    """C12: a coding agent's key (scoped to its workspace) on /v1 cannot list the
+    members and emails of the user's organizations, nor change any membership."""
+    from dataclasses import replace
+
+    from naas_abi_core.engine.call_context import current_call_context, use_call_context
+
+    org = _org()
+    org.list_organizations = AsyncMock(return_value=[])
+    _, _, close = _turn(_organization_service=org)
+    try:
+        # The key's user, with the key's limit.
+        scoped = replace(
+            current_call_context(),
+            scope=({"effect": "Allow", "actions": ["*"], "resources": ["ws-1"]},),
+        )
+        with use_call_context(scoped):
+            tools = _tools_by_name()
+            outs = {
+                "list_organization_members": tools["list_organization_members"].invoke(
+                    {}
+                ),
+                "list_organizations": tools["list_organizations"].invoke({}),
+                "list_workspaces": tools["list_workspaces"].invoke({}),
+                "update_workspace_member_role": tools[
+                    "update_workspace_member_role"
+                ].invoke({"user_id_to_update": "usr-2", "role": "admin"}),
+            }
+    finally:
+        close()
+
+    for name, out in outs.items():
+        assert "credential with a limit" in out["error"], (name, out)
+    org.list_members.assert_not_called()
+    org.list_organizations.assert_not_called()

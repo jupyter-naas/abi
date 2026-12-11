@@ -85,8 +85,16 @@ x-abi-template: &abi_template
   extra_hosts:
     - "host.docker.internal:host-gateway"
   environment:
+    # Selects config.local.yaml.
     - ENV=local
-    - LOG_LEVEL=DEBUG
+    # A deployed stack: Nexus sends HSTS and its default CSP, serves no API
+    # docs and trusts https origins only; the engine's /docs are off too.
+    # `abi dev up` is the development runtime.
+    - ENVIRONMENT=production
+    - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    # Whose X-Forwarded-For the API believes: Caddy, by its service name,
+    # never a whole network (a coding workspace calls abi:9879 directly).
+    - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,caddy}
     - PYTHONPATH=/app
     - POSTGRES_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:${POSTGRES_PORT}/${POSTGRES_DB}
     - VECTOR_STORE_ADAPTER=qdrant
@@ -145,14 +153,14 @@ x-abi-template: &abi_template
     # The broker's monitoring port (nats.monitoring_url): the engine only.
     - nats-monitor
 {% if INCLUDE_CODING %}
-    # Workspaces reach the API here, and the API their exec sidecars.
+    # coder-docker finds the API here, and joins it to each workspace's own
+    # network: workspaces reach it there, and it their exec sidecars.
     - coding
 {% endif %}
 
 services:
   nexus-web:
     image: ${NEXUS_WEB_IMAGE}:${NEXUS_WEB_TAG}
-    pull_policy: always
     restart: unless-stopped
     ports:
       - 127.0.0.1:${NEXUS_WEB_PORT}:3000
@@ -170,8 +178,7 @@ services:
       - abi-network
 
   caddy:
-    image: caddy:2-alpine
-    pull_policy: always
+    image: {{ IMAGES.caddy }}
     restart: unless-stopped
     ports:
       - 80:80
@@ -245,8 +252,7 @@ services:
   # Stores agent conversation history, checkpoints, and persistent memory
   # Used by LangGraph for agent state management and memory retrieval
   postgres:
-    image: postgres:17-alpine  # Latest stable PostgreSQL
-    pull_policy: always
+    image: {{ IMAGES.postgres }}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -367,7 +373,15 @@ services:
       # because the server runs with ADMIN_PASSWORD; `$$` is a literal `$` in the
       # container shell (Compose would otherwise treat `$ADMIN_PASSWORD` as a
       # host-side variable).
-      test: ["CMD-SHELL", "curl -fsS -u admin:$$ADMIN_PASSWORD 'http://localhost:3030/ds/query?query=ASK%20%7B%20%3Fs%20%3Fp%20%3Fo%20%7D' >/dev/null || exit 1"]
+      # The password reaches curl on its stdin (-K -): a command line is
+      # public on the host (`ps`).
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'header = "Authorization: Basic %s"\n'
+          "$$(printf 'admin:%s' "$$ADMIN_PASSWORD" | base64 | tr -d '\n')" |
+          curl -fsS -K - 'http://localhost:3030/ds/query?query=ASK%20%7B%20%3Fs%20%3Fp%20%3Fo%20%7D'
+          >/dev/null || exit 1
       interval: 10s
       timeout: 10s
       retries: 10
@@ -388,8 +402,7 @@ services:
   # NOTE: "$$" is how docker-compose escapes a literal "$" so the shell (not
   # compose) expands the variable and the "/$/compact" admin path is preserved.
   fuseki-compact:
-    image: curlimages/curl:latest
-    pull_policy: always
+    image: {{ IMAGES.curl }}
     restart: unless-stopped
     depends_on:
       - fuseki
@@ -397,13 +410,18 @@ services:
       - ADMIN_PASSWORD=${FUSEKI_ADMIN_PASSWORD}
       - COMPACT_INTERVAL_SECONDS=${FUSEKI_COMPACT_INTERVAL_SECONDS}
     entrypoint: /bin/sh
-    command: >-
-      -c 'while true; do
-            sleep "$$COMPACT_INTERVAL_SECONDS";
-            echo "[fuseki-compact] triggering TDB2 compaction (deleteOld=true)...";
-            curl -fsS -u "admin:$$ADMIN_PASSWORD" -X POST "http://fuseki:3030/$$/compact/ds?deleteOld=true" ||
-              echo "[fuseki-compact] compaction request failed";
-          done'
+    # The password reaches curl on its stdin (-K -), never its command line.
+    command:
+      - -c
+      - |
+        while true; do
+          sleep "$$COMPACT_INTERVAL_SECONDS"
+          echo "[fuseki-compact] triggering TDB2 compaction (deleteOld=true)..."
+          printf 'header = "Authorization: Basic %s"\n' \
+            "$$(printf 'admin:%s' "$$ADMIN_PASSWORD" | base64 | tr -d '\n')" |
+            curl -fsS -K - -X POST "http://fuseki:3030/$$/compact/ds?deleteOld=true" ||
+            echo "[fuseki-compact] compaction request failed"
+        done
     networks:
       - abi-network
 
@@ -467,8 +485,7 @@ services:
   minio:
     # MinIO stopped publishing public images (quay.io/minio, minio/* on Docker Hub).
     # pgsty/minio is a community fork built from MinIO source, drop-in compatible.
-    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    pull_policy: always
+    image: {{ IMAGES.minio }}
     restart: unless-stopped
     command: server /data --console-address :9001
     environment:
@@ -489,8 +506,7 @@ services:
 
   # mc container to initialize the bucket on startup
   minio-init:
-    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
-    pull_policy: always
+    image: {{ IMAGES.mc }}
     depends_on:
       minio:
         condition: service_healthy
@@ -514,8 +530,7 @@ services:
 {% if NATS %}
     profiles: ["rabbitmq"]
 {% endif %}
-    image: rabbitmq:3-management
-    pull_policy: always
+    image: {{ IMAGES.rabbitmq }}
     restart: unless-stopped
     ports:
       - 127.0.0.1:5672:5672   # AMQP
@@ -549,8 +564,7 @@ services:
   nats:
     profiles: ["nats"]
 {% endif %}
-    image: nats:2.14.7-alpine
-    pull_policy: always
+    image: {{ IMAGES.nats }}
     restart: unless-stopped
     environment:
       # The broker's static users and its auth callout's trusted key (nats.conf).
@@ -599,6 +613,11 @@ services:
   # manifest of its own copy of naas-abi-idp, so it starts with nothing to do by
   # hand. A manifest that differs waits for review:
   #   abi iam module approve module/{{ DISCOVERY_PROJECT }}/idp
+  # The key expires in a year (the engine warns 30 days before): nobody signs in
+  # once it has. Replace it with overlap:
+  #   abi iam key rotate module/{{ DISCOVERY_PROJECT }}/idp --overlap
+  # put the new key in .env as IDP_SERVICE_KEY, docker compose up -d idp, then
+  # run the `abi iam key revoke ...` it printed.
   idp:
     build:
       context: ./.abi/libs/naas-abi-idp
@@ -622,6 +641,8 @@ services:
       - ABI_IDP_CLIENT_ID=abi
       - ABI_IDP_CLIENT_SECRET=${ABI_IDP_CLIENT_SECRET:?run abi deploy local}
       - ABI_IDP_REDIRECT_URIS=${NEXUS_API_URL}/api/auth/oidc/callback
+      # Where Nexus's sign-out returns (its frontend_url), matched exactly.
+      - ABI_IDP_POST_LOGOUT_REDIRECT_URIS=https://${PUBLIC_WEB_HOST}/auth/login
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
       abi:
@@ -633,8 +654,7 @@ services:
   # Redis - In-memory Cache / Message Broker
   # -----------------------------------------------------------------------------
   redis:
-    image: redis:7-alpine
-    pull_policy: always
+    image: {{ IMAGES.redis }}
     restart: unless-stopped
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
@@ -663,8 +683,7 @@ services:
   # Service Portal - Single-page navigation for all HTTP UIs
   # -----------------------------------------------------------------------------
   service-portal:
-    image: nginx:alpine
-    pull_policy: always
+    image: {{ IMAGES.nginx }}
     restart: unless-stopped
     ports:
       - 127.0.0.1:8080:80  # Service portal - http://localhost:8080
@@ -687,8 +706,7 @@ services:
   # Docker API limited to what that needs; it runs as its own user. It starts
   # once coder-owner made its owner.
   coder:
-    image: ghcr.io/coder/coder:v2.34.1
-    pull_policy: always
+    image: {{ IMAGES.coder }}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -713,9 +731,9 @@ services:
       # Let the Nexus web origin frame Coder app surfaces (default CSP is 'self').
       CODER_ADDITIONAL_CSP_POLICY: "frame-ancestors https://${PUBLIC_WEB_HOST:-localhost}"
       CODER_TELEMETRY_ENABLE: "false"
-      # Admin tokens are capped by max-admin-token-lifetime (default 168h/7d),
-      # which expired the IDE page weekly; allow up to ~1y.
-      CODER_MAX_ADMIN_TOKEN_LIFETIME: "8760h"
+      # Admin tokens are capped by max-admin-token-lifetime (default 168h/7d):
+      # 30 days, renewed by coding-init and by abi itself before they end.
+      CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"
     volumes:
       - coder_data:/home/coder
     networks:
@@ -733,8 +751,7 @@ services:
   # ran as root before). Coder starts only once it succeeded.
   # ---------------------------------------------------------------------------
   coder-owner:
-    image: ghcr.io/coder/coder:v2.34.1
-    pull_policy: always
+    image: {{ IMAGES.coder }}
     restart: "no"
     user: "0:0"
     depends_on:
@@ -781,24 +798,34 @@ services:
       - abi-network
 
   # ---------------------------------------------------------------------------
-  # coder-docker - the Docker API Coder provisions workspaces with: containers,
-  # images, networks and volumes, nothing else (no exec, no swarm, no secrets).
-  # Coder runs as its own user and never holds the socket.
+  # coder-docker - the Docker API Coder provisions workspaces with, through the
+  # guard (.deploy/docker/docker-guard/guard.py): never privileged, with no host
+  # path, device, host namespace or added capability, whatever the template
+  # asks; no exec. Coder runs as its own user and never holds the socket.
+  # A workspace connected to the coding network goes on a network of its own
+  # instead (a /28 of CODING_WORKSPACE_SUBNETS), which coder, forgejo and abi
+  # join under their names there: no workspace reaches another's ports.
   # ---------------------------------------------------------------------------
   coder-docker:
-    image: tecnativa/docker-socket-proxy:0.3.0@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
+    image: {{ IMAGES.python_alpine }}
     restart: unless-stopped
+    command: ["python", "/guard.py"]
     environment:
-      CONTAINERS: "1"
-      IMAGES: "1"
-      NETWORKS: "1"
-      VOLUMES: "1"
-      INFO: "1"
-      VERSION: "1"
-      POST: "1"
-      EXEC: "0"
+      # Its stack's own name: a guard acts on what carries its name only, so
+      # another stack's guard on this Docker host never reaches these.
+      DOCKER_GUARD_NAME: "{{ COMPOSE_PROJECT }}-coder"
+      DOCKER_GUARD_NETWORKS: "${CODING_WORKSPACE_DOCKER_NETWORK:?run abi deploy local --coding}"
+      # No workspace answers for the services the others call by name, nor
+      # for the proxy the API trusts by name (FORWARDED_ALLOW_IPS).
+      DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi,caddy"
+      DOCKER_GUARD_WORKSPACE_SUBNETS: "${CODING_WORKSPACE_SUBNETS:-10.213.0.0/16}"
+      DOCKER_GUARD_HUBS: "coder,forgejo,abi"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./.deploy/docker/docker-guard/guard.py:/guard.py:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks:
       - coder-docker
 
@@ -810,8 +837,7 @@ services:
   # internally at git.${PUBLIC_WEB_HOST}. Uses the shared Postgres `forgejo` DB
   # (created by initdb/004-create-forgejo-db.sql).
   forgejo:
-    image: codeberg.org/forgejo/forgejo:9
-    pull_policy: always
+    image: {{ IMAGES.forgejo }}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -837,26 +863,63 @@ services:
   # ---------------------------------------------------------------------------
   # Forgejo Actions runner (CI). coding-init registers it server-side with the
   # shared FORGEJO_RUNNER_REGISTRATION_TOKEN (40-hex), so the runner just uses
-  # the same value. Mounts docker.sock to spawn job containers, which run on
-  # the `ci` network (Forgejo only) without the socket (act-runner-config.yaml).
+  # the same value. It starts job containers through ci-docker, never the
+  # host's socket; they run on the `ci` network (Forgejo only), without a
+  # Docker socket of their own (act-runner-config.yaml).
   act-runner:
-    image: gitea/act_runner:latest
-    pull_policy: always
+    image: {{ IMAGES.act_runner }}
     restart: unless-stopped
     depends_on:
       coding-init:
         condition: service_completed_successfully
+      ci-docker:
+        condition: service_started
     environment:
       CONFIG_FILE: /config.yaml
+      DOCKER_HOST: "tcp://ci-docker:2375"
       GITEA_INSTANCE_URL: "http://forgejo:3000"
       GITEA_RUNNER_REGISTRATION_TOKEN: "${FORGEJO_RUNNER_REGISTRATION_TOKEN}"
       GITEA_RUNNER_NAME: "nexus-runner"
     volumes:
       - act_runner_data:/data
-      - /var/run/docker.sock:/var/run/docker.sock
       - ./.deploy/docker/act-runner-config.yaml:/config.yaml:ro
     networks:
       - ci
+      - ci-docker
+
+  # ---------------------------------------------------------------------------
+  # ci-docker - the Docker API the CI runner starts jobs with, through the
+  # guard. Whatever a pushed workflow asks (container options such as
+  # --pid=host, --cap-add, --security-opt, --device, -v /:/host, a host
+  # network), a job container runs unprivileged on the `ci` network only, its
+  # tool cache its own; builds are tagged act-*, and nothing of the stack is
+  # in reach.
+  # ---------------------------------------------------------------------------
+  ci-docker:
+    image: {{ IMAGES.python_alpine }}
+    restart: unless-stopped
+    command: ["python", "/guard.py"]
+    environment:
+      DOCKER_GUARD_NAME: "{{ COMPOSE_PROJECT }}-ci"
+      DOCKER_GUARD_NETWORKS: "{{ CODING_CI_DOCKER_NETWORK }}"
+      DOCKER_GUARD_EXEC: "1"
+      DOCKER_GUARD_BUILD_TAG_PREFIX: "act-"
+      DOCKER_GUARD_SCRATCH_VOLUMES: "act-toolcache"
+      # No job answers for Forgejo (other jobs' checkouts) or the runner.
+      DOCKER_GUARD_RESERVED_NAMES: "forgejo,act-runner"
+      # A job mounts the named volumes of its own task only (act_runner names
+      # them after the task's containers).
+      DOCKER_GUARD_VOLUME_SCOPE: "^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-"
+      # A Docker action's step runs in its job's network namespace (CI only).
+      DOCKER_GUARD_SHARED_NETNS: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./.deploy/docker/docker-guard/guard.py:/guard.py:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - ci-docker
 
   # ---------------------------------------------------------------------------
   # coding-init - one-shot bootstrap, runs on every `up` (idempotent). Waits for
@@ -865,7 +928,7 @@ services:
   # secret. Uses the docker socket to run Forgejo's CLI as the `git` user inside
   # the forgejo container, and curls the Coder API. abi + act-runner wait for it.
   coding-init:
-    image: docker:cli
+    image: {{ IMAGES.docker_cli }}
     restart: "no"
     depends_on:
       postgres:
@@ -890,6 +953,26 @@ services:
       - .:/host
     networks:
       - abi-network
+
+  # Keeps the Coder admin token abi reads at its start current: coding-init runs
+  # once, and a token lives 30 days. The same script, its renewal alone, in a
+  # loop (CODING_RENEW_LOOP): no Docker socket, no Forgejo.
+  coding-token-renew:
+    image: {{ IMAGES.docker_cli }}
+    restart: unless-stopped
+    depends_on:
+      coding-init:
+        condition: service_completed_successfully
+    environment:
+      CODING_RENEW_LOOP: "1"
+      CODER_ADMIN_EMAIL: "${CODER_ADMIN_EMAIL:-admin@example.com}"
+      CODER_ADMIN_PASSWORD: "${CODER_ADMIN_PASSWORD}"
+    entrypoint: ["/bin/sh", "/coding-bootstrap.sh"]
+    volumes:
+      - ./.deploy/docker/bootstrap-coding.sh:/coding-bootstrap.sh:ro
+      - .:/host
+    networks:
+      - abi-network
 {% endif %}
 
 {% if INCLUDE_HEADSCALE %}
@@ -897,8 +980,7 @@ services:
   # Headscale - Self-hosted Tailscale control server
   # -----------------------------------------------------------------------------
   headscale:
-    image: docker.io/headscale/headscale:stable
-    pull_policy: always
+    image: {{ IMAGES.headscale }}
     restart: unless-stopped
     command: ["serve"]
     ports:
@@ -926,8 +1008,7 @@ services:
 # Named volumes for persistent data storage across container restarts
 
   qdrant:
-    image: qdrant/qdrant:latest
-    pull_policy: always
+    image: {{ IMAGES.qdrant }}
     restart: unless-stopped
     ports:
       - 127.0.0.1:6333:6333
@@ -987,8 +1068,9 @@ networks:
   abi-network:
     driver: bridge  # Default Docker bridge network for internal communication
 {% if INCLUDE_CODING %}
-  # Coding workspaces (CODING_WORKSPACE_DOCKER_NETWORK): coderd, Forgejo and
-  # the API, none of the data services.
+  # The hubs of the coding workspaces (CODING_WORKSPACE_DOCKER_NETWORK):
+  # coderd, Forgejo and the API, none of the data services. A workspace never
+  # joins it: coder-docker puts each on a network of its own, with these.
   coding:
     driver: bridge
   # CI job containers (act-runner-config.yaml): Forgejo only.
@@ -996,6 +1078,10 @@ networks:
     driver: bridge
   # coderd and its Docker API.
   coder-docker:
+    driver: bridge
+    internal: true
+  # The CI runner and its Docker API: no job container joins it.
+  ci-docker:
     driver: bridge
     internal: true
 {% endif %}

@@ -72,6 +72,9 @@ class MemoryHttp(OIDCHttpPort):
     def post_form(self, url: str, data: Mapping[str, str], *, basic_auth=None):
         raise AssertionError("no token endpoint here")
 
+    def get_userinfo(self, url: str, *, access_token: str):
+        raise AssertionError("no userinfo endpoint here")
+
 
 @pytest.fixture
 def clock() -> Clock:

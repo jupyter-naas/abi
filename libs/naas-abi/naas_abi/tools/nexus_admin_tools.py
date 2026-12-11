@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any, TypeVar
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 from naas_abi_core.services.agent.context import agent_user_id
 
 from naas_abi.agents.feature.context import turn_workspace_id
@@ -280,8 +281,11 @@ async def _create_or_link(
             raise
         return {"error": str(answer.detail), "email": kwargs.get("email")}
     user = result.user
+    # Someone with an account outside the organization is asked first (#905): they
+    # join once they accept, and nothing is given until then.
+    pending = getattr(result, "pending", None) is not None
     return {
-        "status": "added",
+        "status": "pending" if pending else "added",
         "user": {
             "id": user.id,
             "email": user.email,
@@ -311,6 +315,342 @@ def _record_to_dict(record: Any) -> dict[str, Any]:
     return {"value": str(record)}
 
 
+# -- the turn's scope ------------------------------------------------------------------------------
+#
+# A turn acts on its own workspace and that workspace's organization, never on
+# another one a document or a page named: a membership, role or invitation tool
+# naming another is refused before anyone is asked. A credential with a limit
+# (a coding agent's key) reads and changes no membership at all.
+
+_NO_TURN_WORKSPACE = (
+    "This chat has no workspace. Open the chat from the workspace to manage its people."
+)
+
+
+def _limited(what: str) -> dict[str, str] | None:
+    """An error when the request came with a credential narrowed to something."""
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
+        refuse_a_limited_credential,
+    )
+
+    try:
+        refuse_a_limited_credential(what)
+    except PermissionDeniedError as exc:
+        return {"error": str(exc)}
+    return None
+
+
+def _turn_workspace(requested: str) -> str | dict[str, str]:
+    """The turn's workspace; an error when there is none or another is named."""
+    turn = turn_workspace_id()
+    if not turn:
+        return {"error": _NO_TURN_WORKSPACE}
+    requested = (requested or "").strip()
+    if requested and requested != turn:
+        return {
+            "error": "This chat acts on its own workspace only. Open the chat in "
+            "that workspace to manage it.",
+            "workspace_id": requested,
+        }
+    return turn
+
+
+def _turn_organization(user_id: str, requested: str) -> str | dict[str, str]:
+    """The organization of the turn's workspace; an error when another is named."""
+    turn = turn_workspace_id()
+    if not turn:
+        return {"error": _NO_TURN_WORKSPACE}
+
+    async def _run(db: Any) -> Any:
+        workspace = await _workspace_service(db).get_workspace(turn)
+        return getattr(workspace, "organization_id", None) if workspace else None
+
+    try:
+        organization_id = _run_async(_with_db(_run))
+    except Exception as exc:  # noqa: BLE001
+        return _tool_error(exc)
+    if not organization_id:
+        return {"error": "This chat's workspace has no organization."}
+    requested = (requested or "").strip()
+    if requested and requested != organization_id:
+        return {
+            "error": "This chat acts on its own workspace's organization only. "
+            "Open the chat in a workspace of that organization to manage it.",
+            "organization_id": requested,
+        }
+    return str(organization_id)
+
+
+async def _workspace_admin_error(
+    db: Any, user_id: str, workspace_id: str, what: str
+) -> dict[str, Any] | None:
+    role = await _workspace_service(db).get_workspace_role(
+        user_id=user_id, workspace_id=workspace_id
+    )
+    if role in ("owner", "admin"):
+        return None
+    return {
+        "error": f"Only workspace owners/admins can {what}",
+        "workspace_id": workspace_id,
+        "role": role,
+    }
+
+
+async def _org_admin_error(
+    db: Any, user_id: str, organization_id: str, what: str
+) -> dict[str, Any] | None:
+    role = await _organization_service(db).get_organization_role(
+        user_id=user_id, org_id=organization_id
+    )
+    if role in ("owner", "admin"):
+        return None
+    return {
+        "error": f"Only organization owners/admins can {what}",
+        "organization_id": organization_id,
+        "role": role,
+    }
+
+
+def _checked(fn: Callable[[Any], Awaitable[T]]) -> T | dict[str, str]:
+    """Run ``fn(db)``, reporting a refusal or a failure to the model."""
+    try:
+        return _run_async(_with_db(fn))
+    except MembershipDenied as exc:
+        return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return _tool_error(exc)
+
+
+# -- the changes, each confirmed by the user before it runs -----------------------------------------
+
+
+def _who(email: str = "", name: str = "") -> str:
+    return f"{name} <{email}>" if name else email
+
+
+@needs_confirmation(
+    lambda email, workspace_id, level, admin, role, name, **_: (
+        f"Add {_who(email, name)} to workspace {workspace_id}"
+        + (f" as {role}" if role else "")
+        + (f", level {level}" if level else "")
+        + (", as its admin" if admin else "")
+    ),
+    name="invite_workspace_member",
+)
+def _invite_workspace_member(
+    user_id: str,
+    email: str,
+    workspace_id: str,
+    level: str,
+    admin: bool,
+    name: str,
+    role: str,
+) -> Any:
+    async def _run(db: Any) -> Any:
+        from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+            workspace_grant,
+        )
+
+        refused = await _workspace_admin_error(
+            db, user_id, workspace_id, "invite members"
+        )
+        if refused is not None:
+            return refused
+        workspace = await _workspace_service(db).get_workspace(workspace_id)
+        if workspace is None:
+            return {"error": "Workspace not found", "workspace_id": workspace_id}
+        try:
+            grant = workspace_grant(
+                workspace.organization_id,
+                workspace_id,
+                level=level or None,
+                admin=admin or None,
+                role=role or None,
+                capabilities=(),
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        # The workspace only: a workspace admin never gives anything at the org.
+        return await _create_or_link(
+            db,
+            user_id,
+            limits_endpoint="/api/workspaces/members/invite",
+            workspace_id=workspace_id,
+            email=email,
+            name=name or None,
+            provider=None,
+            grant=grant,
+            organization_id=workspace.organization_id,
+        )
+
+    return _checked(_run)
+
+
+@needs_confirmation(
+    lambda target, workspace_id, **_: (
+        f"Remove user {target} from workspace {workspace_id}"
+    ),
+    name="remove_workspace_member",
+)
+def _remove_workspace_member(user_id: str, target: str, workspace_id: str) -> Any:
+    async def _run(db: Any) -> Any:
+        refused = await _workspace_admin_error(
+            db, user_id, workspace_id, "remove members"
+        )
+        if refused is not None:
+            return refused
+        removed = await _workspace_service(db).remove_workspace_member(
+            workspace_id=workspace_id, user_id=target, by=user_id
+        )
+        if not removed:
+            return {"error": "Member not found", "user_id": target}
+        return {"status": "removed", "user_id": target, "workspace_id": workspace_id}
+
+    return _checked(_run)
+
+
+@needs_confirmation(
+    lambda target, workspace_id, role, **_: (
+        f"Change the role of user {target} in workspace {workspace_id} to {role}"
+    ),
+    name="update_workspace_member_role",
+)
+def _update_workspace_member_role(
+    user_id: str, target: str, workspace_id: str, role: str
+) -> Any:
+    async def _run(db: Any) -> Any:
+        refused = await _workspace_admin_error(
+            db, user_id, workspace_id, "update members"
+        )
+        if refused is not None:
+            return refused
+        changed = await _workspace_service(db).update_workspace_member(
+            workspace_id=workspace_id,
+            user_id=target,
+            updates={"role": role},
+            by=user_id,
+        )
+        if not changed:
+            return {"error": "Member not found", "user_id": target}
+        return {
+            "status": "updated",
+            "user_id": target,
+            "workspace_id": workspace_id,
+            "role": role,
+        }
+
+    return _checked(_run)
+
+
+@needs_confirmation(
+    lambda organization_id, email, name, grant, **_: (
+        f"Add {_who(email, name)} to organization {organization_id}"
+        + (f", level {grant.level}" if grant.level else "")
+        + (", as an organization admin" if grant.org_admin else "")
+        + "".join(
+            f", to workspace {w.id}" + (" as its admin" if w.admin else "")
+            for w in grant.workspaces
+        )
+    ),
+    name="invite_organization_member",
+)
+def _invite_organization_member(
+    user_id: str,
+    organization_id: str,
+    email: str,
+    name: str,
+    workspace_id: str,
+    grant: Any,
+) -> Any:
+    async def _run(db: Any) -> Any:
+        org = _organization_service(db)
+        refused = await _org_admin_error(db, user_id, organization_id, "invite members")
+        if refused is not None:
+            return refused
+        if workspace_id:
+            org_workspaces = await org.list_all_workspaces(org_id=organization_id)
+            if workspace_id not in {ws.id for ws in org_workspaces}:
+                return {
+                    "error": "workspace_id must belong to this organization",
+                    "organization_id": organization_id,
+                    "workspace_id": workspace_id,
+                }
+        out = await _create_or_link(
+            db,
+            user_id,
+            limits_endpoint="/api/organizations/members/invite",
+            workspace_id=workspace_id or None,
+            email=email,
+            name=name or None,
+            provider=None,
+            grant=grant,
+            organization_id=organization_id,
+        )
+        if "error" not in out:
+            member = await org.get_organization_member(
+                org_id=organization_id, user_id=out["user"]["id"]
+            )
+            out["member"] = _record_to_dict(member) if member else None
+        return out
+
+    return _checked(_run)
+
+
+@needs_confirmation(
+    lambda organization_id, target, **_: (
+        f"Remove user {target} from organization {organization_id}"
+    ),
+    name="remove_organization_member",
+)
+def _remove_organization_member(user_id: str, organization_id: str, target: str) -> Any:
+    async def _run(db: Any) -> Any:
+        refused = await _org_admin_error(db, user_id, organization_id, "remove members")
+        if refused is not None:
+            return refused
+        removed = await _organization_service(db).remove_member(
+            org_id=organization_id, user_id=target, by=user_id
+        )
+        if not removed:
+            return {
+                "error": "Member not found or is the organization owner",
+                "user_id": target,
+            }
+        return {
+            "status": "removed",
+            "user_id": target,
+            "organization_id": organization_id,
+        }
+
+    return _checked(_run)
+
+
+@needs_confirmation(
+    lambda organization_id, target, role, **_: (
+        f"Change the role of user {target} in organization {organization_id} to {role}"
+    ),
+    name="update_organization_member_role",
+)
+def _update_organization_member_role(
+    user_id: str, organization_id: str, target: str, role: str
+) -> Any:
+    async def _run(db: Any) -> Any:
+        refused = await _org_admin_error(
+            db, user_id, organization_id, "update member roles"
+        )
+        if refused is not None:
+            return refused
+        member = await _organization_service(db).update_member_role(
+            org_id=organization_id, user_id=target, role=role, by=user_id
+        )
+        if member is None:
+            return {"error": "Member not found", "user_id": target}
+        return {"status": "updated", "member": _record_to_dict(member)}
+
+    return _checked(_run)
+
+
 def nexus_admin_tools() -> list[BaseTool]:
     @tool
     def list_organizations() -> Any:
@@ -318,17 +658,15 @@ def nexus_admin_tools() -> list[BaseTool]:
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
+        limited = _limited("list organizations")
+        if limited is not None:
+            return limited
 
         async def _run(db: Any) -> Any:
             rows = await _organization_service(db).list_organizations(user_id=user_id)
             return [_record_to_dict(row) for row in rows]
 
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        return _checked(_run)
 
     @tool
     def list_workspaces(organization_id: str = "") -> Any:
@@ -340,6 +678,9 @@ def nexus_admin_tools() -> list[BaseTool]:
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
+        limited = _limited("list workspaces")
+        if limited is not None:
+            return limited
         org_id = (organization_id or "").strip()
 
         async def _run(db: Any) -> Any:
@@ -356,32 +697,34 @@ def nexus_admin_tools() -> list[BaseTool]:
             rows = await _workspace_service(db).list_workspaces(user_id=user_id)
             return [_record_to_dict(row) for row in rows]
 
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        return _checked(_run)
 
     @tool
-    def create_workspace(name: str, slug: str, organization_id: str) -> Any:
-        """Create a workspace under an organization. Caller becomes owner.
+    def create_workspace(name: str, slug: str, organization_id: str = "") -> Any:
+        """Create a workspace in this chat's organization. Caller becomes owner.
 
         Requires org owner or admin. slug must be lowercase letters, digits, hyphens.
+        organization_id defaults to (and may only be) the organization of the
+        workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
         name = (name or "").strip()
         slug = (slug or "").strip().lower()
-        organization_id = (organization_id or "").strip()
-        if not name or not slug or not organization_id:
-            return {"error": "name, slug, and organization_id are required"}
+        if not name or not slug:
+            return {"error": "name and slug are required"}
         if not _SLUG_RE.match(slug):
             return {
                 "error": "slug must be lowercase letters, digits, and hyphens only",
                 "slug": slug,
             }
+        limited = _limited("create a workspace")
+        if limited is not None:
+            return limited
+        org_id = _turn_organization(user_id, organization_id)
+        if isinstance(org_id, dict):
+            return org_id
 
         async def _run(db: Any) -> Any:
             from naas_abi.apps.nexus.apps.api.app.services.workspaces.port import (
@@ -391,50 +734,37 @@ def nexus_admin_tools() -> list[BaseTool]:
                 WorkspaceSlugAlreadyExistsError,
             )
 
-            org = _organization_service(db)
-            role = await org.get_organization_role(
-                user_id=user_id, org_id=organization_id
-            )
-            if role not in ("owner", "admin"):
-                return {
-                    "error": "Only organization owners/admins can create workspaces",
-                    "organization_id": organization_id,
-                    "role": role,
-                }
+            refused = await _org_admin_error(db, user_id, org_id, "create workspaces")
+            if refused is not None:
+                return refused
             try:
                 record = await _workspace_service(db).create_workspace(
                     WorkspaceCreateInput(
                         name=name,
                         slug=slug,
                         owner_id=user_id,
-                        organization_id=organization_id,
+                        organization_id=org_id,
                     )
                 )
             except WorkspaceSlugAlreadyExistsError:
                 return {"error": "Slug already exists", "slug": slug}
             return {"status": "created", "workspace": _record_to_dict(record)}
 
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        return _checked(_run)
 
     @tool
     def list_workspace_members(workspace_id: str = "") -> Any:
-        """List members of a workspace (email, name, role, user_id, is_you).
+        """List members of this chat's workspace (email, name, role, user_id, is_you).
 
-        Defaults to the current chat workspace when workspace_id is omitted.
         is_you marks the signed-in user asking, so "what is my role?" is
-        answered from the row, not guessed.
+        answered from the row, not guessed. Only the workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
-        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
-        if not workspace_id:
-            return {"error": "workspace_id is required"}
+        workspace_id = _turn_workspace(workspace_id)
+        if isinstance(workspace_id, dict):
+            return workspace_id
 
         async def _run(db: Any) -> Any:
             from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import (
@@ -457,12 +787,7 @@ def nexus_admin_tools() -> list[BaseTool]:
                 for row in rows
             ]
 
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        return _checked(_run)
 
     @tool
     def invite_workspace_member(
@@ -473,124 +798,82 @@ def nexus_admin_tools() -> list[BaseTool]:
         name: str = "",
         role: str = "",
     ) -> Any:
-        """Add a person by email to a workspace: their platform account is made,
-        or the one their email already has is linked.
+        """Add a person by email to this chat's workspace: their platform account
+        is made, or the one their email already has is linked.
 
+        The user is asked to approve it in the chat before it happens.
         Requires workspace owner/admin. level: member or viewer (empty: keep
-        theirs; someone new is a member); it applies in all their workspaces.
-        admin: they administer this workspace. role (admin, member, viewer) is the
-        older form of both. Nothing is given at the organization. The person is
-        mailed: a sign-in link when new, a notice when they already had an account.
-        Defaults to the current chat workspace when workspace_id is omitted.
+        theirs; someone new is a member); it applies in all their workspaces of
+        the organization. admin: they administer this workspace. role (admin,
+        member, viewer) is the older form of both. Nothing is given at the
+        organization. The person is mailed: a sign-in link when new, a notice when
+        they already had an account. Someone who has an account and is not of the
+        organization yet is asked first (status "pending"): they join once they
+        accept. Only the workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
         email = (email or "").strip().lower()
-        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
         level = (level or "").strip().lower()
         role = (role or "").strip().lower()
-        display_name = (name or "").strip() or None
-        if not email or not workspace_id:
-            return {"error": "email and workspace_id are required"}
+        display_name = (name or "").strip()
+        if not email:
+            return {"error": "email is required"}
         if level and level not in _LEVELS:
             return {"error": f"level must be one of {sorted(_LEVELS)}", "level": level}
         if role and role not in _WS_ROLES:
             return {"error": f"role must be one of {sorted(_WS_ROLES)}", "role": role}
-
-        async def _run(db: Any) -> Any:
-            from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
-                workspace_grant,
-            )
-
-            ws = _workspace_service(db)
-            caller_role = await ws.get_workspace_role(
-                user_id=user_id, workspace_id=workspace_id
-            )
-            if caller_role not in ("owner", "admin"):
-                return {
-                    "error": "Only workspace owners/admins can invite members",
-                    "workspace_id": workspace_id,
-                    "role": caller_role,
-                }
-            workspace = await ws.get_workspace(workspace_id)
-            if workspace is None:
-                return {"error": "Workspace not found", "workspace_id": workspace_id}
-            try:
-                grant = workspace_grant(
-                    workspace.organization_id,
-                    workspace_id,
-                    level=level or None,
-                    admin=admin or None,
-                    role=role or None,
-                    capabilities=(),
-                )
-            except ValueError as exc:
-                return {"error": str(exc)}
-            # The workspace only: a workspace admin never gives anything at the org.
-            return await _create_or_link(
-                db,
-                user_id,
-                limits_endpoint="/api/workspaces/members/invite",
-                workspace_id=workspace_id,
-                email=email,
-                name=display_name,
-                provider=None,
-                grant=grant,
-                organization_id=workspace.organization_id,
-            )
-
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        limited = _limited("invite people")
+        if limited is not None:
+            return limited
+        ws_id = _turn_workspace(workspace_id)
+        if isinstance(ws_id, dict):
+            return ws_id
+        refused = _checked(
+            lambda db: _workspace_admin_error(db, user_id, ws_id, "invite members")
+        )
+        if refused is not None:
+            return refused
+        return _invite_workspace_member(
+            user_id=user_id,
+            email=email,
+            workspace_id=ws_id,
+            level=level,
+            admin=bool(admin),
+            name=display_name,
+            role=role,
+        )
 
     @tool
     def remove_workspace_member(user_id_to_remove: str, workspace_id: str = "") -> Any:
-        """Remove a member from a workspace. Requires workspace owner/admin.
+        """Remove a member from this chat's workspace. Requires workspace owner/admin.
 
-        Defaults to the current chat workspace when workspace_id is omitted.
+        The user is asked to approve it in the chat before it happens.
+        Only the workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
         target = (user_id_to_remove or "").strip()
-        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
-        if not target or not workspace_id:
-            return {"error": "user_id_to_remove and workspace_id are required"}
+        if not target:
+            return {"error": "user_id_to_remove is required"}
         if target == user_id:
             return {"error": "Cannot remove yourself from the workspace"}
-
-        async def _run(db: Any) -> Any:
-            ws = _workspace_service(db)
-            caller_role = await ws.get_workspace_role(
-                user_id=user_id, workspace_id=workspace_id
-            )
-            if caller_role not in ("owner", "admin"):
-                return {
-                    "error": "Only workspace owners/admins can remove members",
-                    "workspace_id": workspace_id,
-                    "role": caller_role,
-                }
-            removed = await ws.remove_workspace_member(
-                workspace_id=workspace_id, user_id=target, by=user_id
-            )
-            if not removed:
-                return {"error": "Member not found", "user_id": target}
-            return {
-                "status": "removed",
-                "user_id": target,
-                "workspace_id": workspace_id,
-            }
-
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        limited = _limited("remove people")
+        if limited is not None:
+            return limited
+        ws_id = _turn_workspace(workspace_id)
+        if isinstance(ws_id, dict):
+            return ws_id
+        refused = _checked(
+            lambda db: _workspace_admin_error(db, user_id, ws_id, "remove members")
+        )
+        if refused is not None:
+            return refused
+        return _remove_workspace_member(
+            user_id=user_id, target=target, workspace_id=ws_id
+        )
 
     @tool
     def update_workspace_member_role(
@@ -598,92 +881,69 @@ def nexus_admin_tools() -> list[BaseTool]:
         role: str,
         workspace_id: str = "",
     ) -> Any:
-        """Update a workspace member's role (admin/member/viewer).
+        """Update a member's role (admin/member/viewer) in this chat's workspace.
 
-        Requires workspace owner/admin. Defaults to the current chat workspace
-        when workspace_id is omitted.
+        The user is asked to approve it in the chat before it happens.
+        Requires workspace owner/admin. Only the workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
         target = (user_id_to_update or "").strip()
-        workspace_id = (workspace_id or "").strip() or turn_workspace_id()
         role = (role or "").strip().lower()
-        if not target or not workspace_id or not role:
-            return {"error": "user_id_to_update, role, and workspace_id are required"}
+        if not target or not role:
+            return {"error": "user_id_to_update and role are required"}
         if role not in _WS_ROLES:
             return {"error": f"role must be one of {sorted(_WS_ROLES)}", "role": role}
-
-        async def _run(db: Any) -> Any:
-            ws = _workspace_service(db)
-            caller_role = await ws.get_workspace_role(
-                user_id=user_id, workspace_id=workspace_id
-            )
-            if caller_role not in ("owner", "admin"):
-                return {
-                    "error": "Only workspace owners/admins can update members",
-                    "workspace_id": workspace_id,
-                    "role": caller_role,
-                }
-            changed = await ws.update_workspace_member(
-                workspace_id=workspace_id,
-                user_id=target,
-                updates={"role": role},
-                by=user_id,
-            )
-            if not changed:
-                return {"error": "Member not found", "user_id": target}
-            return {
-                "status": "updated",
-                "user_id": target,
-                "workspace_id": workspace_id,
-                "role": role,
-            }
-
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        limited = _limited("change roles")
+        if limited is not None:
+            return limited
+        ws_id = _turn_workspace(workspace_id)
+        if isinstance(ws_id, dict):
+            return ws_id
+        refused = _checked(
+            lambda db: _workspace_admin_error(db, user_id, ws_id, "update members")
+        )
+        if refused is not None:
+            return refused
+        return _update_workspace_member_role(
+            user_id=user_id, target=target, workspace_id=ws_id, role=role
+        )
 
     @tool
-    def list_organization_members(organization_id: str) -> Any:
-        """List members of an organization (email, name, role, user_id).
+    def list_organization_members(organization_id: str = "") -> Any:
+        """List members of this chat's organization (email, name, role, user_id).
 
-        Caller must be an organization member.
+        Caller must be an organization member. Only the organization of the
+        workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
-        organization_id = (organization_id or "").strip()
-        if not organization_id:
-            return {"error": "organization_id is required"}
+        limited = _limited("list an organization's members")
+        if limited is not None:
+            return limited
+        org_id = _turn_organization(user_id, organization_id)
+        if isinstance(org_id, dict):
+            return org_id
 
         async def _run(db: Any) -> Any:
             org = _organization_service(db)
-            role = await org.get_organization_role(
-                user_id=user_id, org_id=organization_id
-            )
+            role = await org.get_organization_role(user_id=user_id, org_id=org_id)
             if role is None:
                 return {
                     "error": "Not a member of this organization",
-                    "organization_id": organization_id,
+                    "organization_id": org_id,
                 }
-            rows = await org.list_members(org_id=organization_id)
+            rows = await org.list_members(org_id=org_id)
             return [_record_to_dict(row) for row in rows]
 
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        return _checked(_run)
 
     @tool
     def invite_organization_member(
-        organization_id: str,
         email: str,
+        organization_id: str = "",
         level: str = "",
         org_admin: bool = False,
         name: str = "",
@@ -692,29 +952,37 @@ def nexus_admin_tools() -> list[BaseTool]:
         role: str = "",
         workspace_role: str = "",
     ) -> Any:
-        """Add a person by email to an organization: their platform account is
-        made, or the one their email already has is linked.
+        """Add a person by email to this chat's organization: their platform
+        account is made, or the one their email already has is linked.
 
+        The user is asked to approve it in the chat before it happens.
         Requires org owner/admin. level: member or viewer (empty: keep theirs),
-        applying in all their workspaces. org_admin: they administer the
+        applying in all their workspaces of the organization. Someone who has an
+        account and is not of the organization yet is asked first (status
+        "pending"): they join once they accept. org_admin: they administer the
         organization. workspace_id: one of its workspaces they join
         (workspace_admin: they administer it); with none and no org_admin they
         join the organization's people. role (admin, member) and workspace_role
         (admin, member, viewer) are the older form; owner is no longer given.
         The person is mailed: a sign-in link when new, a notice otherwise.
+        Only the organization of the workspace this chat is in.
         """
+        from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+            Grant,
+            WorkspaceAccess,
+        )
+
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
-        organization_id = (organization_id or "").strip()
         email = (email or "").strip().lower()
         level = (level or "").strip().lower()
         role = (role or "").strip().lower()
-        display_name = (name or "").strip() or None
+        display_name = (name or "").strip()
         workspace_id = (workspace_id or "").strip()
         workspace_role = (workspace_role or "").strip().lower()
-        if not organization_id or not email:
-            return {"error": "organization_id and email are required"}
+        if not email:
+            return {"error": "email is required"}
         if level and level not in _LEVELS:
             return {"error": f"level must be one of {sorted(_LEVELS)}", "level": level}
         if role and role not in _ORG_ROLES:
@@ -731,161 +999,104 @@ def nexus_admin_tools() -> list[BaseTool]:
             }
         if not level and workspace_id and workspace_role:
             level = "viewer" if workspace_role == "viewer" else "member"
-
-        async def _run(db: Any) -> Any:
-            from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
-                Grant,
-                WorkspaceAccess,
-            )
-
-            org = _organization_service(db)
-            caller_role = await org.get_organization_role(
-                user_id=user_id, org_id=organization_id
-            )
-            if caller_role not in ("owner", "admin"):
-                return {
-                    "error": "Only organization owners/admins can invite members",
-                    "organization_id": organization_id,
-                    "role": caller_role,
-                }
-            if workspace_id:
-                org_workspaces = await org.list_all_workspaces(org_id=organization_id)
-                if workspace_id not in {ws.id for ws in org_workspaces}:
-                    return {
-                        "error": "workspace_id must belong to this organization",
-                        "organization_id": organization_id,
-                        "workspace_id": workspace_id,
-                    }
-            admin_of_it = workspace_admin or workspace_role == "admin"
-            grant = Grant(
-                organization_id,
-                level=(level or None),  # type: ignore[arg-type]
-                org_admin=org_admin or role == "admin",
-                workspaces=(
-                    (WorkspaceAccess(workspace_id, admin_of_it),)
-                    if workspace_id
-                    else ()
-                ),
-            )
-            out = await _create_or_link(
-                db,
-                user_id,
-                limits_endpoint="/api/organizations/members/invite",
-                workspace_id=workspace_id or None,
-                email=email,
-                name=display_name,
-                provider=None,
-                grant=grant,
-                organization_id=organization_id,
-            )
-            if "error" not in out:
-                member = await org.get_organization_member(
-                    org_id=organization_id, user_id=out["user"]["id"]
-                )
-                out["member"] = _record_to_dict(member) if member else None
-            return out
-
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        limited = _limited("invite people")
+        if limited is not None:
+            return limited
+        org_id = _turn_organization(user_id, organization_id)
+        if isinstance(org_id, dict):
+            return org_id
+        refused = _checked(
+            lambda db: _org_admin_error(db, user_id, org_id, "invite members")
+        )
+        if refused is not None:
+            return refused
+        admin_of_it = workspace_admin or workspace_role == "admin"
+        grant = Grant(
+            org_id,
+            level=(level or None),  # type: ignore[arg-type]
+            org_admin=org_admin or role == "admin",
+            workspaces=(
+                (WorkspaceAccess(workspace_id, admin_of_it),) if workspace_id else ()
+            ),
+        )
+        return _invite_organization_member(
+            user_id=user_id,
+            organization_id=org_id,
+            email=email,
+            name=display_name,
+            workspace_id=workspace_id,
+            grant=grant,
+        )
 
     @tool
-    def remove_organization_member(organization_id: str, user_id_to_remove: str) -> Any:
-        """Remove a member from an organization. Requires org owner/admin."""
-        user_id = _require_user_id()
-        if isinstance(user_id, dict):
-            return user_id
-        organization_id = (organization_id or "").strip()
-        target = (user_id_to_remove or "").strip()
-        if not organization_id or not target:
-            return {"error": "organization_id and user_id_to_remove are required"}
-        if target == user_id:
-            return {"error": "Cannot remove yourself from the organization"}
-
-        async def _run(db: Any) -> Any:
-            org = _organization_service(db)
-            caller_role = await org.get_organization_role(
-                user_id=user_id, org_id=organization_id
-            )
-            if caller_role not in ("owner", "admin"):
-                return {
-                    "error": "Only organization owners/admins can remove members",
-                    "organization_id": organization_id,
-                    "role": caller_role,
-                }
-            removed = await org.remove_member(
-                org_id=organization_id, user_id=target, by=user_id
-            )
-            if not removed:
-                return {
-                    "error": "Member not found or is the organization owner",
-                    "user_id": target,
-                }
-            return {
-                "status": "removed",
-                "user_id": target,
-                "organization_id": organization_id,
-            }
-
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
-
-    @tool
-    def update_organization_member_role(
-        organization_id: str,
-        user_id_to_update: str,
-        role: str,
+    def remove_organization_member(
+        user_id_to_remove: str, organization_id: str = ""
     ) -> Any:
-        """Update an organization member's role (owner/admin/member).
+        """Remove a member from this chat's organization. Requires org owner/admin.
 
-        Requires org owner/admin. Cannot change your own role.
+        The user is asked to approve it in the chat before it happens.
+        Only the organization of the workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
             return user_id
-        organization_id = (organization_id or "").strip()
+        target = (user_id_to_remove or "").strip()
+        if not target:
+            return {"error": "user_id_to_remove is required"}
+        if target == user_id:
+            return {"error": "Cannot remove yourself from the organization"}
+        limited = _limited("remove people")
+        if limited is not None:
+            return limited
+        org_id = _turn_organization(user_id, organization_id)
+        if isinstance(org_id, dict):
+            return org_id
+        refused = _checked(
+            lambda db: _org_admin_error(db, user_id, org_id, "remove members")
+        )
+        if refused is not None:
+            return refused
+        return _remove_organization_member(
+            user_id=user_id, organization_id=org_id, target=target
+        )
+
+    @tool
+    def update_organization_member_role(
+        user_id_to_update: str,
+        role: str,
+        organization_id: str = "",
+    ) -> Any:
+        """Update a member's role (owner/admin/member) in this chat's organization.
+
+        The user is asked to approve it in the chat before it happens.
+        Requires org owner/admin. Cannot change your own role. Only the
+        organization of the workspace this chat is in.
+        """
+        user_id = _require_user_id()
+        if isinstance(user_id, dict):
+            return user_id
         target = (user_id_to_update or "").strip()
         role = (role or "").strip().lower()
-        if not organization_id or not target or not role:
-            return {
-                "error": "organization_id, user_id_to_update, and role are required"
-            }
+        if not target or not role:
+            return {"error": "user_id_to_update and role are required"}
         if role not in _ORG_ROLES:
             return {"error": f"role must be one of {sorted(_ORG_ROLES)}", "role": role}
         if target == user_id:
             return {"error": "Cannot change your own organization role"}
-
-        async def _run(db: Any) -> Any:
-            org = _organization_service(db)
-            caller_role = await org.get_organization_role(
-                user_id=user_id, org_id=organization_id
-            )
-            if caller_role not in ("owner", "admin"):
-                return {
-                    "error": "Only organization owners/admins can update member roles",
-                    "organization_id": organization_id,
-                    "role": caller_role,
-                }
-            member = await org.update_member_role(
-                org_id=organization_id, user_id=target, role=role, by=user_id
-            )
-            if member is None:
-                return {"error": "Member not found", "user_id": target}
-            return {"status": "updated", "member": _record_to_dict(member)}
-
-        try:
-            return _run_async(_with_db(_run))
-        except MembershipDenied as exc:
-            return {"error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+        limited = _limited("change roles")
+        if limited is not None:
+            return limited
+        org_id = _turn_organization(user_id, organization_id)
+        if isinstance(org_id, dict):
+            return org_id
+        refused = _checked(
+            lambda db: _org_admin_error(db, user_id, org_id, "update member roles")
+        )
+        if refused is not None:
+            return refused
+        return _update_organization_member_role(
+            user_id=user_id, organization_id=org_id, target=target, role=role
+        )
 
     @tool
     def update_my_profile(

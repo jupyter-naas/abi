@@ -16,6 +16,11 @@ generated trees are skipped. Paths are shown as ``naas_abi/...`` or
 A pip-installed wheel only carries Python and packaged data; ``apps/web``
 sources exist on editable/vendored installs. A missing web path says so
 instead of looking like a typo.
+
+A search pattern comes from the model, so from whatever it read: it runs on the
+``regex`` engine with a time budget for the whole search (``_SEARCH_SECONDS``),
+and is at most ``_MAX_PATTERN_CHARS`` long, so a pattern that backtracks without
+end stops instead of holding a worker (#904, Cn8).
 """
 
 from __future__ import annotations
@@ -24,9 +29,11 @@ import fnmatch
 import importlib.util
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
+import regex
 from langchain_core.tools import BaseTool, tool
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -91,6 +98,9 @@ _MAX_LIST_ENTRIES = 400
 _MAX_SEARCH_RESULTS = 100
 _MAX_SEARCH_FILES = 20_000
 _MAX_LINE_CHARS = 300
+_MAX_PATTERN_CHARS = 500
+# Wall-clock budget of one search's matching, across every file it reads.
+_SEARCH_SECONDS = 5.0
 
 
 class SourcePathError(ValueError):
@@ -229,12 +239,12 @@ def read_source_file(
     }
 
 
-def _compile(pattern: str, ignore_case: bool) -> re.Pattern[str]:
-    flags = re.IGNORECASE if ignore_case else 0
+def _compile(pattern: str, ignore_case: bool) -> Any:  # a regex.Pattern (no stubs)
+    flags = regex.IGNORECASE if ignore_case else 0
     try:
-        return re.compile(pattern, flags)
-    except re.error:
-        return re.compile(re.escape(pattern), flags)
+        return regex.compile(pattern, flags)
+    except regex.error:
+        return regex.compile(regex.escape(pattern), flags)
 
 
 def search_source(
@@ -246,14 +256,17 @@ def search_source(
 ) -> dict[str, Any]:
     if not (pattern or "").strip():
         return {"error": "pattern is required."}
+    if len(pattern) > _MAX_PATTERN_CHARS:
+        return {"error": f"The pattern is longer than {_MAX_PATTERN_CHARS} characters."}
     target = resolve_source_path(path)
     if not target.exists():
         return _missing(path, target)
-    regex = _compile(pattern, ignore_case)
+    pattern_re = _compile(pattern, ignore_case)
     limit = max(1, min(int(max_results or 50), _MAX_SEARCH_RESULTS))
     name_glob = (glob or "").strip()
     matches: list[dict[str, Any]] = []
     scanned = 0
+    deadline = time.monotonic() + _SEARCH_SECONDS
     walker: Any = (
         [(str(target.parent), [], [target.name])]
         if target.is_file()
@@ -285,7 +298,21 @@ def search_source(
                 continue
             scanned += 1
             for number, line in enumerate(text.splitlines(), start=1):
-                if regex.search(line):
+                try:
+                    found = pattern_re.search(
+                        line, timeout=max(deadline - time.monotonic(), 0.001)
+                    )
+                except TimeoutError:
+                    return {
+                        "matches": matches,
+                        "truncated": True,
+                        "files_scanned": scanned,
+                        "error": (
+                            "The search took too long and was stopped: use a simpler "
+                            "pattern or a narrower path."
+                        ),
+                    }
+                if found:
                     matches.append(
                         {
                             "path": display,

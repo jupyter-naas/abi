@@ -87,7 +87,14 @@ SERVICE = "nexus"
 #     admin).
 # 25: the platform's colors (``platform_branding``, platform-level: ``UpdatePlatformColors``,
 #     Platform Settings > General), no role's.
-VERSION = 25
+# 26: a person's text is no instruction for others (audit #904, C1): ``CreateAgent``,
+#     ``UpdateAgent`` and ``DeleteAgent`` are ``admin``; ``ManageWorkspaceSkills``
+#     (admin) for workspace skills.
+# 27: workspace secrets are listed by their admins alone (audit #904, B8):
+#     ``ListSecrets`` is ``admin``; ``CreateOntologyEntity`` and
+#     ``DeleteOntologyEntity`` deprecated, authorizing nothing (their in-memory
+#     routes are removed, Bn9).
+VERSION = 27
 
 _MODULES = (
     organizations,

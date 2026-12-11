@@ -6,7 +6,10 @@ process that
 
 - refuses JSON-LD documents that name a context or an import by URL (only
   embedded contexts are read), before rdflib sees them;
-- cannot open network connections (an audit hook refuses them);
+- cannot open network connections or send a datagram (an audit hook refuses
+  them);
+- gets the allow-listed environment (``allowed_environment``), none of the
+  engine's keys, passwords or service URLs;
 - is killed when it runs longer than ``timeout``;
 - may use ``MAX_CHILD_MEMORY_BYTES`` of address space at most (where the
   platform supports the limit);
@@ -23,6 +26,7 @@ linear time. Run the call off the event loop (``asyncio.to_thread``).
 from __future__ import annotations
 
 import json
+import os
 import subprocess  # nosec B404 - runs this module with the current interpreter
 import sys
 import threading
@@ -30,6 +34,8 @@ import time
 from typing import Any
 
 from rdflib import Graph
+
+from naas_abi_core.utils.process_environment import allowed_environment
 
 FORMATS = frozenset({"turtle", "xml", "nt", "n3", "json-ld"})
 DEFAULT_TIMEOUT_SECONDS = 60.0
@@ -148,6 +154,7 @@ def parse_upload(
                 str(max_output_bytes),
             ],
             input=content,
+            env=_child_environment(),
             capture_output=True,
             timeout=max(0.0, deadline - time.monotonic()),
             check=False,
@@ -170,8 +177,32 @@ def parse_upload(
     return graph
 
 
+def _child_environment() -> dict[str, str]:
+    """The allow-list, and where this interpreter finds its packages when the
+    deployment says so (``PYTHONPATH``, the engine's own setting). On Windows,
+    ``SYSTEMROOT`` too: an interpreter does not start without it."""
+    extra = {}
+    if os.environ.get("PYTHONPATH"):
+        extra["PYTHONPATH"] = os.environ["PYTHONPATH"]
+    if sys.platform == "win32" and os.environ.get("SYSTEMROOT"):
+        extra["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    return allowed_environment(extra=extra)
+
+
+# ``sendto`` and ``sendmsg`` reach a host without ``connect``.
+_NETWORK_EVENTS = frozenset(
+    {
+        "socket.connect",
+        "socket.getaddrinfo",
+        "socket.sendto",
+        "socket.sendmsg",
+        "urllib.Request",
+    }
+)
+
+
 def _no_network(event: str, _args: tuple[Any, ...]) -> None:
-    if event in {"socket.connect", "socket.getaddrinfo", "urllib.Request"}:
+    if event in _NETWORK_EVENTS:
         raise PermissionError("an upload parser has no network")
 
 

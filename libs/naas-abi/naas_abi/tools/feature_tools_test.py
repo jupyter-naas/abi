@@ -128,7 +128,8 @@ def test_maps_real_catalog_has_the_builtin_layers() -> None:
         layer["id"]
         for layer in maps_tools.parse_maps_catalog(maps_tools.CATALOG_PATH.read_text())
     }
-    assert {"earthquakes", "wildfires", "presence"} <= ids
+    # The "presence" layer left the catalog (532c8f754).
+    assert {"earthquakes", "wildfires"} <= ids
 
 
 # ── Settings: secret values never reach the model ───────────────────────────
@@ -218,7 +219,7 @@ def test_member_list_marks_the_caller(monkeypatch) -> None:
 
 
 def test_membership_tools_pass_the_asking_user_and_report_iams_refusals(
-    monkeypatch,
+    monkeypatch, granted
 ) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
         MembershipDenied,
@@ -307,3 +308,13 @@ def test_membership_tools_pass_the_asking_user_and_report_iams_refusals(
     refuse["on"] = True
     out = tools["remove_workspace_member"].invoke({"user_id_to_remove": "u2"})
     assert out == {"error": "An admin cannot change an owner"}
+
+
+@pytest.fixture
+def granted():
+    """The user confirmed every guarded call (the confirmation itself is
+    ``nexus_admin_tools_test``'s and ``confirmation_test``'s)."""
+    from naas_abi_core.services.agent.confirmation import confirmations_granted
+
+    with confirmations_granted():
+        yield

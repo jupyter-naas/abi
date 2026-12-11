@@ -122,7 +122,9 @@ async def _load_skill(
             skill_id=skill_id,
         )
     except SkillPermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        # Someone else's personal skill: not found, as one that does not exist
+        # (#904, Bn5).
+        raise HTTPException(status_code=404, detail="Skill not found") from exc
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
     await authz.require(action, user=current_user, workspace=skill.workspace_id, id=skill.id)

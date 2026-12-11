@@ -21,6 +21,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.secrets import deprecated_encrypt
+from naas_abi.apps.nexus.apps.api.app.core.branding_values import BrandingValidators
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -192,7 +193,7 @@ class WorkspaceCatalogSeedInput(BaseModel):
     maps: dict[str, Any] | None = None
 
 
-class WorkspaceCreate(BaseModel):
+class WorkspaceCreate(BrandingValidators, BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     slug: str = Field(..., min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$")
     organization_id: str | None = None
@@ -215,7 +216,7 @@ class WorkspaceCreate(BaseModel):
     workspace_group: str | None = Field(default=None, max_length=100)
 
 
-class WorkspaceUpdate(BaseModel):
+class WorkspaceUpdate(BrandingValidators, BaseModel):
     owner_id: str | None = None
     # Never changed here: a workspace moves with ``POST /{id}/move`` (``workspace_move``).
     # Named so that a request sending it is refused, not silently ignored.
@@ -313,8 +314,9 @@ class WorkspaceMemberAdd(WorkspaceAccessInput):
 
 
 class WorkspaceMemberChange(BaseModel):
-    """A member's level (it applies in every workspace they work in) and whether
-    they administer this workspace; ``role``, the body of before."""
+    """A member's level (in the workspace's organization, #905: it applies in each of
+    their workspaces there) and whether they administer this workspace; ``role``, the
+    body of before."""
 
     level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
     admin: bool | None = None
@@ -342,11 +344,17 @@ class InferenceServer(BaseModel):
     endpoint: str
     description: str | None = None
     enabled: bool = True
-    api_key: str | None = None
+    # Whether a key is stored: never the key, nor its ciphertext (#904, Bn2).
+    has_api_key: bool = False
     health_path: str | None = None
     models_path: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+    @classmethod
+    def of(cls, record: Any) -> InferenceServer:
+        fields = {k: v for k, v in record.__dict__.items() if k != "api_key"}
+        return cls(**fields, has_api_key=bool(record.api_key))
 
 
 class InferenceServerCreate(BaseModel):
@@ -473,8 +481,10 @@ async def get_workspace_by_slug(
     if row is None or (view is not None and row.id != view.workspace_id):
         # A view (services/view_as) is of one workspace: another is not found.
         raise HTTPException(status_code=404, detail="Workspace not found")
-    # The slug names the workspace: a caller who cannot see it learns nothing of it.
-    await authz.require("GetWorkspace", user=current_user, workspace=row.id)
+    # The slug names the workspace: a caller who cannot see it learns nothing of it,
+    # not even that it exists (#904, Bn5).
+    if not await authz.allowed("GetWorkspace", user=current_user, workspace=row.id):
+        raise HTTPException(status_code=404, detail="Workspace not found")
     role = await service.get_workspace_role(current_user.id, row.id)
     flags = await _feature_flags(current_user, [row]) or {}
     return _to_schema(row, role, feature_flags=flags.get(row.id))
@@ -656,6 +666,15 @@ async def update_workspace(
                 raise HTTPException(
                     status_code=400,
                     detail="Workspace owner must be a member of the organization",
+                )
+        elif changes["owner_id"] != existing.owner_id:
+            # A workspace in no organization is its own (#905): someone who does not
+            # work in it is never made its admin without being asked.
+            container = await authz.AUTHZ.container_of(workspace_id)
+            if not container or not await MEMBERSHIPS.belongs_to(changes["owner_id"], container):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Workspace owner must already be a member of the workspace",
                 )
 
     try:
@@ -987,7 +1006,11 @@ async def set_member_roles(
                 )
             if change.level not in (KEEP, None):
                 await people.set_level(
-                    user_id=user_id, level=str(change.level), by=current_user, where=[container]
+                    user_id=user_id,
+                    level=str(change.level),
+                    by=current_user,
+                    container=container,
+                    where=[container],
                 )
             if change.admin is True:
                 await people.set_workspace_admin(
@@ -1146,6 +1169,14 @@ async def add_workspace_member(
         user = await people.add_existing(
             user_id=body.user_id, grant=grant, by=current_user, notify=body.notify
         )
+    if user.pending is not None:
+        # Not of the organization yet (#905): they join once they accept.
+        return {
+            "status": "pending",
+            "member": None,
+            "invitation": {"id": user.pending.id, "status": user.pending.status.value},
+            "sign_in_email_sent": user.sign_in_email_sent,
+        }
     member = await _added_member(
         service, workspace_id=workspace_id, user=user, role=_role_shown(grant)
     )
@@ -1194,6 +1225,10 @@ async def invite_workspace_member(
             profile=_profile_of(invite.profile),
             organization_id=workspace.organization_id,
         )
+    if result.pending is not None:
+        # They signed in before and are not of the organization (#905): nothing is
+        # given until they accept, so there is no member to show yet.
+        return added_result(result, None)
     member = await _added_member(
         service, workspace_id=workspace_id, user=result.user, role=_role_shown(grant)
     )
@@ -1279,9 +1314,10 @@ async def update_workspace_member(
     service: WorkspaceService = Depends(get_workspace_service),
     people: PeopleServicePort = Depends(get_people_service),
 ) -> dict[str, object]:
-    """Change a member's level (#1589: one choice, applying in every workspace they
-    work in; this workspace's admins may change it, audited) and whether they
-    administer this workspace. ``{role}``, the body of before, is still read."""
+    """Change a member's level (#1589: one choice in the workspace's organization,
+    applying in each of their workspaces there and nowhere else, #905; this
+    workspace's admins may change it, audited) and whether they administer this
+    workspace. ``{role}``, the body of before, is still read."""
     if body.level is not None or body.admin is not None:
         if user_id == current_user.id:
             raise HTTPException(status_code=400, detail="Cannot change your own access")
@@ -1302,11 +1338,14 @@ async def update_workspace_member(
                     user_id=user_id, workspace_id=workspace_id, admin=False, by=current_user
                 )
             if body.level is not None:
+                if not container:
+                    raise HTTPException(status_code=404, detail="Member not found")
                 await people.set_level(
                     user_id=user_id,
                     level=body.level,
                     by=current_user,
-                    where=[container] if container else [],
+                    container=container,
+                    where=[container],
                 )
             if body.admin:
                 await people.set_workspace_admin(
@@ -1344,7 +1383,7 @@ async def list_inference_servers(
     service: WorkspaceService = Depends(get_workspace_service),
 ) -> list[InferenceServer]:
     servers = await service.list_inference_servers(workspace_id=workspace_id)
-    return [InferenceServer(**server.__dict__) for server in servers]
+    return [InferenceServer.of(server) for server in servers]
 
 
 @router.post(
@@ -1368,7 +1407,7 @@ async def create_inference_server(
         health_path=server_data.health_path,
         models_path=server_data.models_path,
     )
-    return InferenceServer(**server.__dict__)
+    return InferenceServer.of(server)
 
 
 @router.patch(
@@ -1399,7 +1438,7 @@ async def update_inference_server(
     )
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
-    return InferenceServer(**server.__dict__)
+    return InferenceServer.of(server)
 
 
 @router.delete(

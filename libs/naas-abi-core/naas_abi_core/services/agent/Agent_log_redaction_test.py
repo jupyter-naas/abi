@@ -58,7 +58,7 @@ def test_a_failed_postgres_checkpointer_does_not_log_the_password(
 
     checkpointer = agent_module.create_checkpointer()
 
-    assert isinstance(checkpointer, MemorySaver)
+    assert isinstance(checkpointer.inner, MemorySaver)  # bound to owners
     text = "\n".join(logged)
     assert "s3cret-pw" not in text
     assert "Falling back to in-memory checkpointer" in text

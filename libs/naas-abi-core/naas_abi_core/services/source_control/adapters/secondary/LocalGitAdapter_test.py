@@ -267,3 +267,27 @@ def test_delete_repo_removes_the_checkout_and_an_empty_owner(
     assert (tmp_path / "git" / "team" / "two").is_dir()
     with pytest.raises(RepoNotFoundError):
         adapter.delete_repo(repo_id="abi/demo")
+
+
+def test_a_branch_name_reads_the_branch_before_any_other_ref(adapter: LocalGitAdapter) -> None:
+    """git resolves a short name in ``.git/`` and ``refs/`` before
+    ``refs/heads/``: a branch named ``pull/1/head`` would read the pull
+    request's ref of that name. The adapter reads the branch, as Forgejo does."""
+    import subprocess
+
+    adapter.ensure_repo(owner="abi", name="demo")
+    adapter.create_branch(repo_id="abi/demo", name="pull/1/head", from_ref="main")
+    adapter.upsert_file(
+        repo_id="abi/demo",
+        path="branch.txt",
+        content="the branch",
+        message="m",
+        branch="pull/1/head",
+    )
+    path = adapter._repo_path("abi/demo")
+    main = subprocess.run(
+        ["git", "rev-parse", "main"], cwd=path, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    subprocess.run(["git", "update-ref", "refs/pull/1/head", main], cwd=path, check=True)
+    names = [entry.name for entry in adapter.list_contents(repo_id="abi/demo", ref="pull/1/head")]
+    assert "branch.txt" in names

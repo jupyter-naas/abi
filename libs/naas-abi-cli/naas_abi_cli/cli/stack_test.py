@@ -96,7 +96,8 @@ def test_start_without_nats_keeps_the_broker_out_of_env(
 
     stack_module._start_stack()
 
-    assert set(_env(project)) == set(DATA_SERVICE_SECRETS)
+    # The data services' secrets and the deployment key: no broker password.
+    assert set(_env(project)) == {*DATA_SERVICE_SECRETS, "ABI_API_KEY"}
 
 
 def test_legacy_start_runs_the_legacy_profile_without_nats(
@@ -230,6 +231,37 @@ def test_a_browser_opens_where_there_is_a_graphical_session(
     assert stack_module._can_open_a_browser() is expected
 
 
+def test_stack_start_writes_a_strong_api_key(tmp_path: Path) -> None:
+    """H2: `abi stack start` replaces a missing, placeholder or short
+    ABI_API_KEY before Compose reads .env."""
+    env = tmp_path / ".env"
+    env.write_text("ABI_API_KEY=placeholder\n", encoding="utf-8")
+
+    stack_module._ensure_stack_secrets(tmp_path)
+
+    values = dict(
+        line.split("=", 1) for line in env.read_text().splitlines() if "=" in line
+    )
+    assert values["ABI_API_KEY"] != "placeholder"
+    assert len(values["ABI_API_KEY"]) >= 32
+
+
+def test_a_production_stack_opens_its_https_host(monkeypatch, tmp_path: Path) -> None:
+    """A2: a stack of `abi deploy local` runs in production (CORS trusts its
+    https hosts only): `abi stack start` opens the web host through Caddy."""
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  abi:\n    environment:\n      - ENVIRONMENT=production\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(stack_module, "_secret_service", lambda: None)
+    monkeypatch.setenv("PUBLIC_WEB_HOST", "nexus.example.com")
+    monkeypatch.setenv("NEXUS_USER_ADMIN_EMAIL", "ops@example.com")
+
+    assert stack_module._nexus_web_url() == (
+        "https://nexus.example.com/auth/login?email=ops%40example.com"
+    )
+
+
 def test_nexus_web_url_url_encodes_email(monkeypatch) -> None:
     monkeypatch.setattr(stack_module, "_secret_service", lambda: None)
     monkeypatch.setenv("NEXUS_WEB_PORT", "3042")
@@ -246,6 +278,35 @@ def test_nexus_web_url_falls_back_when_email_missing(monkeypatch) -> None:
     monkeypatch.setenv("NEXUS_WEB_PORT", "3042")
 
     assert stack_module._nexus_web_url() == "http://127.0.0.1:3042/auth/login"
+
+
+class _Secrets:
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = values
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+
+def test_a_variable_the_shell_exports_wins_over_the_store(monkeypatch) -> None:
+    # As when the configuration is rendered: the store no longer reads the
+    # environment itself (#921).
+    monkeypatch.setattr(
+        stack_module, "_secret_service", lambda: _Secrets({"NEXUS_WEB_PORT": "4000"})
+    )
+    monkeypatch.setenv("NEXUS_WEB_PORT", "5000")
+
+    assert stack_module._get_secret("NEXUS_WEB_PORT", "3042") == "5000"
+
+
+def test_the_store_answers_a_name_the_shell_does_not_export(monkeypatch) -> None:
+    monkeypatch.setattr(
+        stack_module, "_secret_service", lambda: _Secrets({"NEXUS_WEB_PORT": "4000"})
+    )
+    monkeypatch.delenv("NEXUS_WEB_PORT", raising=False)
+
+    assert stack_module._get_secret("NEXUS_WEB_PORT", "3042") == "4000"
+    assert stack_module._get_secret("NEXUS_USER_ADMIN_EMAIL") is None
 
 
 def test_start_stack_retries_compose_up_before_succeeding(monkeypatch) -> None:

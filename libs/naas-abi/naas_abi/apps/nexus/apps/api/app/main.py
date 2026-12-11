@@ -24,6 +24,14 @@ from naas_abi.apps.nexus.apps.api.app.core.frame_headers import (
     is_embeddable,
 )
 from naas_abi.apps.nexus.apps.api.app.core.logging import configure_logging
+from naas_abi.apps.nexus.apps.api.app.core.transport_security import (
+    LOCALHOST_ORIGIN_REGEX,
+    allows_any_localhost_origin,
+    is_development,
+    is_production,
+    sends_hsts,
+    trusted_cors_origins,
+)
 from naas_abi.apps.nexus.apps.api.app.core.user_content import harden_active_content
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_worker import (
     start_chat_ingestion_consumer,
@@ -356,8 +364,9 @@ async def _move_secrets_to_the_secrets_key(app: FastAPI) -> None:
         await db.commit()
     if moved.secrets or moved.session_tokens:
         log.warning(
-            "Re-encrypted %d workspace secret(s) and %d session token(s) under the secrets "
-            "key (NEXUS_SECRETS_KEY): the old SECRET_KEY encrypts nothing and signs nothing now.",
+            "Re-encrypted %d workspace secret(s), each bound to its row, and %d session "
+            "token(s) under the secrets key (NEXUS_SECRETS_KEY): the old SECRET_KEY "
+            "encrypts nothing and signs nothing now.",
             moved.secrets,
             moved.session_tokens,
         )
@@ -473,6 +482,19 @@ async def _prepare_iam() -> None:
                 except Exception:  # noqa: BLE001 - retried at the next start
                     await db.rollback()
                     log.exception("The access move did not run: the next start retries it")
+                # Then each organization's levels (#905): the platform's level groups
+                # of before become the models' groups, their people moved into the
+                # level groups of their organizations.
+                try:
+                    from naas_abi.apps.nexus.apps.api.app.services.iam import org_levels
+
+                    await org_levels.migrate(db)
+                except Exception:  # noqa: BLE001 - retried at the next start
+                    await db.rollback()
+                    log.exception(
+                        "The levels were not moved into each organization: the next start "
+                        "retries it"
+                    )
                 # The agents a workspace had turned off, of modules loaded since.
                 try:
                     await policy_tree.deny_deferred_agents(db)
@@ -610,13 +632,13 @@ async def _hint_unlinked_users() -> None:
         )
 
 
-def _warn_of_the_shared_pages_sso_secret() -> None:
-    """``PAGES_SSO_SECRET`` signed every portal's token; each app has its own now.
-    Read where ``Settings`` read it: the process environment and ``.env``."""
+def _warn_of_the_retired_pages_sso_secrets() -> None:
+    """``PAGES_SSO_SECRET`` and ``PAGES_SSO_SECRETS`` sign nothing: Nexus signs with
+    ES256 now. Read where ``Settings`` read them: the process environment and ``.env``."""
     from naas_abi.apps.nexus.apps.api.app.core.config import settings_environment
-    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import shared_secret_warning
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import retired_secret_warning
 
-    message = shared_secret_warning(settings_environment())
+    message = retired_secret_warning(settings_environment())
     if message:
         logging.getLogger(__name__).warning(message)
 
@@ -703,6 +725,22 @@ async def _place_workspace_resources() -> None:
             await placements.place_existing(db)
     except Exception:
         logging.getLogger(__name__).exception("Nexus could not place its workspaces' resources")
+
+
+async def _move_legacy_avatars() -> None:
+    """Move the pictures of the old avatar layout once (never on a read)."""
+    try:
+        from naas_abi import ABIModule
+        from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__FastAPI import (  # noqa: E501
+            move_legacy_avatars,
+        )
+
+        storage = ABIModule.get_instance().engine.services.object_storage
+        moved = await asyncio.to_thread(move_legacy_avatars, storage)
+        if moved:
+            logging.getLogger(__name__).info("Moved %d avatars of the old layout", moved)
+    except Exception:  # noqa: BLE001 - served from either place meanwhile; next start retries
+        logging.getLogger(__name__).warning("Legacy avatars not moved", exc_info=True)
 
 
 # A job every API process asks for at start, run by the one whose claim lands: the
@@ -805,7 +843,7 @@ async def _boot_section(app: FastAPI) -> None:
     _install_workspace_models()
     _watch_upgrade()
     await _hint_unlinked_users()
-    _warn_of_the_shared_pages_sso_secret()
+    _warn_of_the_retired_pages_sso_secrets()
 
     # Apply config-driven user/org/workspace seeds from config.yaml.
     from naas_abi.apps.nexus.apps.api.app.core.org_seed import apply_configuration_seeds
@@ -846,6 +884,7 @@ async def _after_boot(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.maps.manifests import (
         register_module_manifests,
     )
+    from naas_abi_core.engine.call_context import as_service_account
 
     try:
         from naas_abi import ABIModule
@@ -867,7 +906,6 @@ async def _after_boot(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.maps.remote.sync import (
         start_remote_maps_sync,
     )
-    from naas_abi_core.engine.call_context import as_service_account
 
     with as_service_account("api"):
         await start_remote_maps_sync(app, get_remote_maps_source())
@@ -877,20 +915,7 @@ async def _after_boot(app: FastAPI) -> None:
     # may have changed users, workspaces and organizations).
     await asyncio.to_thread(_invalidate_settings_cache)
 
-    # Tasks copy the context they are created in: Nexus's own housekeeping.
-    with as_service_account("api"):
-        # After seeds, so seeded users/workspaces are in the graph on first boot. By
-        # one of the API processes starting together (#1795).
-        asyncio.create_task(
-            run_claimed("identity_graph.start", BOOT_JOB_SECONDS, _sync_identity_graph)
-        )
-        # After seeds too: users and workspaces created before the drive writers get theirs.
-        asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives))
-        # After seeds and the moves: pending invitations become invited people.
-        asyncio.create_task(_migrate_pending_invitations())
-        # The access move's report: who gains and loses what, compared from IAM as
-        # it was before the move, while the API serves.
-        asyncio.create_task(_complete_access_report())
+    app.state.housekeeping = _start_housekeeping()
 
     try:
         start_chat_ingestion_consumer(app)
@@ -920,6 +945,30 @@ async def _after_boot(app: FastAPI) -> None:
         start_analytics_jobs(AsyncSessionLocal)
     except Exception:
         logging.getLogger(__name__).exception("Unable to start the analytics rollups")
+
+    # Connected sockets are checked again on a schedule (#904, C8): a session that
+    # ended is disconnected, a workspace or role taken away is left.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import (
+            start_socket_revalidation,
+        )
+
+        start_socket_revalidation()
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the socket checks")
+
+    # Rate limit events past every window and sessions that ended long ago are
+    # purged on a schedule (#904, An3); avatars of the old layout are moved once,
+    # off the read path (#904, An4).
+    try:
+        from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+        from naas_abi.apps.nexus.apps.api.app.services.housekeeping import start_housekeeping
+
+        with as_service_account("api"):
+            start_housekeeping(AsyncSessionLocal)
+            asyncio.create_task(_move_legacy_avatars())
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the housekeeping")
 
     # Pre-populate the agent class registry in the background so the first
     # GET /agents/ request returns instantly from cache instead of waiting
@@ -988,6 +1037,8 @@ async def _shutdown(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import stop_analytics_jobs
 
     stop_analytics_jobs()
+    for task in getattr(app.state, "housekeeping", None) or []:
+        task.cancel()
 
     maps_remote_sync = getattr(app.state, "maps_remote_sync", None)
     if maps_remote_sync is not None:
@@ -1003,6 +1054,38 @@ async def _shutdown(app: FastAPI) -> None:
         task.cancel()
     _BACKGROUND.clear()
     _stop_coordination()
+
+
+async def _sweep_git_tokens() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment import forge_access
+
+    await forge_access.sweep_forever()
+
+
+def _start_housekeeping() -> list[asyncio.Task[Any]]:
+    """Nexus's own housekeeping, in the background of the running loop (tasks
+    copy the context they are created in: ``api``'s)."""
+    from naas_abi_core.engine.call_context import as_service_account
+
+    with as_service_account("api"):
+        return [
+            # After seeds, so seeded users/workspaces are in the graph on first
+            # boot. By one of the API processes starting together (#1795).
+            asyncio.create_task(
+                run_claimed("identity_graph.start", BOOT_JOB_SECONDS, _sync_identity_graph)
+            ),
+            # After seeds too: users and workspaces created before the drive
+            # writers get theirs.
+            asyncio.create_task(run_claimed("drives.backfill", BOOT_JOB_SECONDS, _backfill_drives)),
+            # After seeds and the moves: pending invitations become invited people.
+            asyncio.create_task(_migrate_pending_invitations()),
+            # The access move's report: who gains and loses what, compared from IAM
+            # as it was before the move, while the API serves.
+            asyncio.create_task(_complete_access_report()),
+            # Forgejo's git tokens never expire on their own: the expired ones of
+            # every forge user are revoked each hour (coding_environment forge_access).
+            asyncio.create_task(_sweep_git_tokens()),
+        ]
 
 
 @asynccontextmanager
@@ -1067,7 +1150,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 # ABI_CORS_EXTRA_ORIGINS).
                 ancestors = frame_ancestors(
                     getattr(settings, "frontend_url", ""),
-                    getattr(request.app.state, "abi_cors_origins", ()),
+                    trusted_cors_origins(
+                        getattr(request.app.state, "abi_cors_origins", ()),
+                        settings.environment,
+                        settings.frontend_url,
+                    ),
                 )
                 response.headers["Content-Security-Policy"] = embed_csp(
                     response.headers.get("Content-Security-Policy"), ancestors
@@ -1081,21 +1168,26 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # Permissions policy (restrict features)
             response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
 
-            # HSTS (only in production)
-            if settings.environment == "production":
+            # HSTS whenever the web app is served over https (or in production),
+            # never to a loopback frontend (core/transport_security.py).
+            if sends_hsts(settings.environment, settings.frontend_url):
                 response.headers["Strict-Transport-Security"] = (
                     "max-age=31536000; includeSubDomains"
                 )
 
             # CSP (if configured) — skip bundled and preview app HTML; embed CSP set above.
-            if not embeddable and not trusted:
+            # The engine's landing page sends its own policy (its inline style by
+            # hash), and the docs pages (on in production only by api.docs_enabled)
+            # load their UI from a CDN: neither gets the default policy.
+            engine_page = path in _DOCS_PATHS or path == _LANDING_PATH
+            if not embeddable and not trusted and not engine_page:
                 # The route's own policy (a sandbox) stays in front of the global one.
                 own_policy = response.headers.get("Content-Security-Policy")
                 if settings.content_security_policy:
                     response.headers["Content-Security-Policy"] = _with_own_policy(
                         own_policy, settings.content_security_policy
                     )
-                elif settings.environment == "production":
+                elif is_production(settings.environment):
                     # Strict default CSP for production (no 'unsafe-*').
                     # Generate a per-response nonce in case any HTML is ever served via this app.
                     import secrets
@@ -1172,7 +1264,12 @@ def _register_startup_handlers(app: FastAPI) -> None:
 
 
 def _configure_middleware(app: FastAPI) -> None:
-    cors_origins = list(getattr(app.state, "abi_cors_origins", [settings.frontend_url]))
+    # A deployed Nexus trusts https origins only (core/transport_security.py).
+    cors_origins = trusted_cors_origins(
+        getattr(app.state, "abi_cors_origins", [settings.frontend_url]),
+        settings.environment,
+        settings.frontend_url,
+    )
     logger = logging.getLogger(__name__)
     cors_kwargs = {
         "allow_origins": cors_origins,
@@ -1189,11 +1286,12 @@ def _configure_middleware(app: FastAPI) -> None:
         ],
         "expose_headers": ["Content-Length", "Content-Range", "X-Nexus-Cache"],
     }
-    # In local development the web dev server can bind any free port (the allocator bumps
+    # Under `abi dev` the web dev server can bind any free port (the allocator bumps
     # to the next port when one is still in TIME_WAIT after a restart), so accept any
-    # localhost origin to avoid CORS breakage on every restart. Never enabled outside local/dev.
-    if settings.nexus_env == "local" or settings.environment == "development":
-        cors_kwargs["allow_origin_regex"] = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
+    # localhost origin to avoid CORS breakage on every restart. Development with a
+    # plain-HTTP frontend only: never a deployed stack, whatever its nexus_env.
+    if allows_any_localhost_origin(settings.environment, settings.frontend_url):
+        cors_kwargs["allow_origin_regex"] = LOCALHOST_ORIGIN_REGEX
     logger.info(
         f"[CORS] Configured origins: {cors_origins} (regex: {cors_kwargs.get('allow_origin_regex')})"
     )
@@ -1249,6 +1347,13 @@ def _configure_middleware(app: FastAPI) -> None:
     )
 
     app.add_middleware(RemoteAppPreflight)
+    # A bundled app's page (sandboxed, Origin: null) calls the API paths its app
+    # declares with its grant: answered outside the CORS middleware too.
+    from naas_abi.apps.nexus.apps.api.app.services.apps.module_app_routes import (
+        AppApiFromSandbox,
+    )
+
+    app.add_middleware(AppApiFromSandbox)
     # A remote app's path holds its grant: never print it in the access log.
     redact_grants_in_access_log()
 
@@ -1257,27 +1362,6 @@ def _configure_middleware(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.core.tracing import TracingMiddleware
 
     app.add_middleware(TracingMiddleware)
-
-
-async def serve_app_html(path: str) -> FileResponse:
-    """Serve a browser asset from any loaded module's apps directory.
-
-    Resolution uses the pre-built asset-path map from the apps catalog scan
-    so no module lookup is needed at request time.
-    """
-    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary.apps__primary_adapter__FastAPI import (
-        _scan_apps_html_paths,
-    )
-
-    html_map = _scan_apps_html_paths()
-    file_path = html_map.get(path)
-    if not file_path:
-        raise HTTPException(status_code=404, detail=f"App HTML not found: {path}")
-
-    if not Path(file_path).is_file():
-        raise HTTPException(status_code=404, detail="File not found on disk")
-
-    return FileResponse(file_path)
 
 
 async def serve_provider_logo(provider_id: str) -> FileResponse:
@@ -1394,12 +1478,12 @@ def _register_routes(app: FastAPI) -> None:
         methods=IDP_METHODS,
         include_in_schema=False,
     )
-    app.add_api_route(
-        "/app-html/{path:path}",
-        serve_app_html,
-        methods=["GET"],
-        dependencies=[Depends(require_abi_api_token)],
-    )
+    # Engine modules' apps: /app-module/<grant>/ serves them sandboxed, from this
+    # origin; /app-html/ answers the deployment's key and sends a user's link
+    # there (services/apps/module_app_routes.py).
+    from naas_abi.apps.nexus.apps.api.app.services.apps import module_app_routes
+
+    module_app_routes.add_routes(app, dependencies=[Depends(require_abi_api_token)])
     from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.primary.app_projects__primary_adapter__FastAPI import (
         redirect_app_preview_root,
         serve_app_preview,
@@ -1465,8 +1549,8 @@ def create_app(app: FastAPI | None = None):
             title="NEXUS API",
             description="The coordination platform API by naas.ai, powered by ABI",
             version="0.0.1",
-            docs_url="/docs" if settings.debug or settings.environment == "development" else None,
-            redoc_url="/redoc" if settings.debug or settings.environment == "development" else None,
+            docs_url="/docs" if settings.debug or is_development(settings.environment) else None,
+            redoc_url="/redoc" if settings.debug or is_development(settings.environment) else None,
             lifespan=lifespan,
         )
         attach_startup_handlers = False

@@ -284,7 +284,11 @@ async def change_roles(
     admins seat, an organization's workspaces) and returns the groups it took care of;
     the other groups are joined or left, and the policies attached (at ``attach_at``) or
     detached, as ``user`` through the IAM admin service, so IAM decides."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import top_of
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
+        MEMBERSHIPS,
+        MembershipDenied,
+    )
     from naas_abi.apps.nexus.apps.api.app.services.iam_admin.runtime import (
         get_iam_admin_service,
     )
@@ -303,10 +307,14 @@ async def change_roles(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     service = get_iam_admin_service()
     handled = await seats(change, held)
-    if change.level is None:
-        for level_group in (groups.members, groups.viewers):
-            if level_group and level_group in held:
-                await iam_answer(service.remove_member(user, level_group, principal_id))
+    top = top_of(scope)
+    if change.level is None and top is not None and held & {groups.members, groups.viewers}:
+        # The level is the organization's (#905): left as IAM's level-group rule lets
+        # the caller, the platform's model groups following.
+        try:
+            await MEMBERSHIPS.leave_level(principal_id, top, by=user, where=[scope])
+        except MembershipDenied as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
     for group_id in change.join:
         if group_id not in handled:
             await iam_answer(service.add_member(user, group_id, principal_id))

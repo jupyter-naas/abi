@@ -8,6 +8,8 @@ declared here.
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
 
+_DEPRECATED = "Deprecated: authorizes nothing (the in-memory ontology entity routes are removed)."
+
 TYPES = (
     rtype("view"),
     rtype("graph_cache", id="singleton"),
@@ -46,8 +48,15 @@ ACTIONS = (
     action("AssignOntology", "admin", "ontology", feature="ontology"),
     action("ExportOntology", "read", "ontology", feature="ontology"),
     action("ImportOntology", "write", "ontology", feature="ontology"),
-    action("CreateOntologyEntity", "write", "ontology", feature="ontology"),
-    action("DeleteOntologyEntity", "write", "ontology", feature="ontology"),
+    # Deprecated (catalog 27): their routes kept entities in the API's memory, shared
+    # by every workspace, and are removed (#904, Bn9). Kept declared for the policies
+    # that may name them; no route asks for them.
+    action(
+        "CreateOntologyEntity", "write", "ontology", feature="ontology", description=_DEPRECATED
+    ),
+    action(
+        "DeleteOntologyEntity", "write", "ontology", feature="ontology", description=_DEPRECATED
+    ),
     action("ListIcons", "list", "icon", feature="ontology"),
     action("UpdateIcons", "write", "icon", feature="ontology"),
     action("RefreshOntologyCache", "admin", "ontology", feature="ontology"),

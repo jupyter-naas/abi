@@ -10,6 +10,8 @@ from naas_abi.apps.nexus.apps.api.app.core.secret_key import (
     resolve_secrets_key,
 )
 
+STRONG = "Zq7-configured-secrets-key-4f1c9b2e8a"
+
 
 class FakeSecretStore:
     def __init__(self, values: dict[str, str] | None = None, persist: bool = True):
@@ -39,14 +41,14 @@ def test_a_custom_key_is_not_flagged_even_if_short() -> None:
 def test_configured_key_is_kept_and_nothing_is_written() -> None:
     store = FakeSecretStore()
 
-    assert resolve_secrets_key("configured-key", store) == "configured-key"
+    assert resolve_secrets_key(STRONG, store) == STRONG
     assert store.writes == []
 
 
 def test_stored_key_is_used_when_none_is_configured() -> None:
-    store = FakeSecretStore({SECRETS_KEY_NAME: "stored-key"})
+    store = FakeSecretStore({SECRETS_KEY_NAME: STRONG})
 
-    assert resolve_secrets_key("", store) == "stored-key"
+    assert resolve_secrets_key("", store) == STRONG
     assert store.writes == []
 
 
@@ -104,3 +106,20 @@ def test_without_a_legacy_key_only_the_published_defaults_remain() -> None:
     keys = legacy_secret_keys("", FakeSecretStore())
 
     assert set(keys) == set(INSECURE_SECRET_KEYS - {""})
+
+
+@pytest.mark.parametrize(
+    "key", ["configured-key", "x" * 40, "abababababababababababababababababab", "0123456789" * 3]
+)
+def test_a_short_or_repetitive_key_stops_the_start(key: str) -> None:
+    """A key a person typed is hashed into the encryption key as it is: a short one
+    is guessable offline from any ciphertext (#904, Bn7). Nothing is replaced: the
+    start stops and says how to move to a strong one."""
+    for configured, store in (
+        (key, FakeSecretStore()),
+        ("", FakeSecretStore({SECRETS_KEY_NAME: key})),
+    ):
+        with pytest.raises(RuntimeError, match="SECRET_KEY") as refused:
+            resolve_secrets_key(configured, store)
+        assert key not in str(refused.value)
+        assert store.writes == []

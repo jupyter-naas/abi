@@ -9,7 +9,7 @@ import {
   AppWindow, ExternalLink, RefreshCw, AlertTriangle, Info,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
+import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, moduleAppGrantUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
 import { getApiUrl, getDevAppUrlOverrides, getEnvironment } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { useAppsStore } from '@/stores/apps';
@@ -158,6 +158,10 @@ function EmbedView({
       };
     }
 
+    // A bundled app runs from the API origin too, sandboxed, under a grant in
+    // its path (never on this origin); its workspace is in its URL. Reopened
+    // under a fresh grant shortly before the grant expires.
+    let renew: ReturnType<typeof setTimeout> | undefined;
     (async () => {
       try {
         const res = await authFetch('/api/apps/access-token', {
@@ -165,7 +169,6 @@ function EmbedView({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             workspace_id: workspaceId,
-            expires_minutes: 60,
             // The API locks the link to the app's own folder.
             app_id: record.id,
           }),
@@ -173,28 +176,34 @@ function EmbedView({
         if (!res.ok) {
           throw new Error(`access-token HTTP ${res.status}`);
         }
-        const data = (await res.json()) as { access_token?: string };
-        const token = String(data.access_token || '').trim();
-        if (!token) {
-          throw new Error('access-token response missing token');
+        const data = (await res.json()) as { path?: string; path_prefix?: string; expires_in?: number };
+        const path = String(data.path || '').trim();
+        const prefix = String(data.path_prefix || '').trim();
+        if (!path || !prefix) {
+          throw new Error('access-token response missing path');
         }
         if (!cancelled) {
-          setEmbedUrl(withAppHtmlAccessToken(baseEmbedUrl, token));
+          setEmbedUrl(moduleAppGrantUrl(getApiUrl(), path, prefix, baseEmbedUrl, workspaceId));
+          const delay = remoteGrantRenewDelayMs(data.expires_in);
+          if (delay !== null) {
+            renew = setTimeout(() => setReloadKey((k) => k + 1), delay);
+          }
         }
       } catch (err) {
         if (!cancelled) {
-          setEmbedError(err instanceof Error ? err.message : 'Failed to mint app token');
+          setEmbedError(err instanceof Error ? err.message : 'Failed to open the app');
         }
       }
     })();
 
     return () => {
       cancelled = true;
+      if (renew) clearTimeout(renew);
     };
   }, [url, catalogUrl, baseEmbedUrl, reloadKey, workspaceId, record.id]);
 
   const handleLoad = useCallback(() => {
-    // Same-origin bundled apps are proxied via /app-html/ — never flag them blocked.
+    // A module's app (bundled or remote) is the API's: never flag it blocked.
     if (isBundledAppHtmlUrl(catalogUrl)) {
       setBlocked(false);
       return;

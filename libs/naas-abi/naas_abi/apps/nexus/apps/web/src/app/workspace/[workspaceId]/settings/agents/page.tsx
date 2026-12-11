@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { useIntegrationsStore } from '@/stores/integrations';
 import { SETTINGS_RECONCILE_MS, ensureAgentsSynced, useAgentsStore } from '@/stores/agents';
 import { useModelsStore, modelDisplayName } from '@/stores/models';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
@@ -70,6 +71,9 @@ export default function AgentsPage() {
   const { providers } = useIntegrationsStore();
   const { agents, deleteAgent, fetchAgents } = useAgentsStore();
   const { models, fetchModels } = useModelsStore();
+  // An agent's prompt is the system prompt of everyone who chats with it: only
+  // the workspace's admins write one (the API refuses anyone else).
+  const canEdit = useWorkspaceAdministration(workspaceId).workspaceAdmin;
   const { confirm: confirmDelete, dialog: confirmDialog } = useConfirm();
   // Every agent the workspace's modules bring, enabled or not by the policy picked in the Settings
   // column (`?policy=`); a change is saved at once, then the roster is read again.
@@ -188,10 +192,12 @@ export default function AgentsPage() {
           <>
             <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
             {/* A page, as Create workspace: the agent's page opens once it is created. */}
-            <Button onClick={() => router.push(policyHref(`/workspace/${workspaceId}/settings/agents/new`))} data-action="create">
-              <Plus size={16} />
-              Create agent
-            </Button>
+            {canEdit && (
+              <Button onClick={() => router.push(policyHref(`/workspace/${workspaceId}/settings/agents/new`))} data-action="create">
+                <Plus size={16} />
+                Create agent
+              </Button>
+            )}
           </>
         }
       />
@@ -323,21 +329,23 @@ export default function AgentsPage() {
                                   e.stopPropagation();
                                   handleOpenAgentEditor(agent.id);
                                 }}
-                                title="Edit"
+                                title={canEdit ? 'Edit' : 'View'}
                               >
                                 <Pencil size={14} />
                               </Button>
-                              <Button
-                                variant="destructive-ghost"
-                                size="icon"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteAgent(agent.id);
-                                }}
-                                title="Delete"
-                              >
-                                <Trash2 size={14} />
-                              </Button>
+                              {canEdit && (
+                                <Button
+                                  variant="destructive-ghost"
+                                  size="icon"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteAgent(agent.id);
+                                  }}
+                                  title="Delete"
+                                >
+                                  <Trash2 size={14} />
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </>

@@ -1,11 +1,16 @@
 """Every Nexus route needs a signed-in caller unless it is listed here.
 
 A new route that forgets its auth dependency fails this test instead of
-shipping open to the internet.
+shipping open to the internet. So do a new mount (static files, an ASGI app)
+and a module path left outside the engine's credential check
+(``unguarded_api_paths``, ``api_checks_its_callers``): #904 An5.
 """
 
 from __future__ import annotations
 
+import ast
+import importlib.util
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -67,7 +72,19 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/app-html/{path:path}"): (
         "capability URL (signed app-html access token, checked by its middleware)"
     ),
+    **{
+        (method, "/app-module/{grant}/{path:path}"): (
+            "capability URL (an app's grant, in its path: a bundled app, sandboxed)"
+        )
+        for method in ("GET", "HEAD")
+    },
     ("GET", "/provider-logos/{provider_id}"): "static provider logos",
+    ("GET", "/logos/{path:path}"): (
+        "the platform's logos: package files and storage/logos, nothing a user uploads"
+    ),
+    ("GET", "/api/apps/pages-sso/jwks.json"): (
+        "the public keys Pages portals verify their tokens with (a JWKS is public)"
+    ),
     **{
         (method, "/idp/{path:path}"): (
             "the built-in identity provider's pages and endpoints (a login has no user yet)"
@@ -75,6 +92,61 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         for method in ("GET", "POST")
     },
 }
+
+# Mounted ASGI apps, which no route dependency guards: path -> why it is open.
+PUBLIC_MOUNTS: dict[str, str] = {
+    "/avatars": "the default avatars shipped in the package (api/public/avatars)",
+    "/organizations": "the organization logos shipped in the package (api/public/organizations)",
+    "/uploads": (
+        "legacy branding files (fonts, logos) an operator placed in api/uploads; "
+        "no route writes there"
+    ),
+    "/ws": (
+        "Socket.IO: its connect handler takes a session and nothing else, every "
+        "room join asks IAM, and connected sockets are checked again on a schedule"
+    ),
+}
+
+# Modules whose own API is outside the engine's credential check, by the path
+# they declare in ``unguarded_api_paths`` (module, path) -> why.
+PUBLIC_MODULE_PATHS: dict[tuple[str, str], str] = {
+    (
+        "naas_abi_marketplace.domains.intelligence.modules.people",
+        "/api/people/portraits",
+    ): "portraits pages embed in <img> tags",
+    (
+        "naas_abi_marketplace.domains.intelligence.modules.people.apps.people",
+        "/api/people",
+    ): "the people app's router checks its caller itself",
+    (
+        "naas_abi_marketplace.domains.intelligence.modules.organizations",
+        "/api/organizations/logos",
+    ): "organization logos pages embed in <img> tags",
+    (
+        "naas_abi_marketplace.domains.personnel",
+        "/api/personnel-cockpit",
+    ): "the cockpit router checks its caller (a member of the workspace)",
+    (
+        "naas_abi_marketplace.domains.personnel.apps.cockpit",
+        "/api/personnel-cockpit",
+    ): "the cockpit router checks its caller (a member of the workspace)",
+}
+
+# Modules that check every caller of their API themselves (``api_checks_its_callers``).
+MODULES_CHECKING_THEIR_CALLERS: dict[str, str] = {
+    "naas_abi": "Nexus: its routes and mounts are the ones this test checks",
+}
+
+# The packages whose modules a deployment of this repository loads.
+MODULE_PACKAGES = (
+    "naas_abi",
+    "naas_abi_core",
+    "naas_abi_marketplace",
+    "naas_abi_sdk",
+    "naas_abi_idp",
+    "naas_abi_apps",
+    "naas_abi_platform",
+)
 
 SUPERADMIN_ONLY = {
     ("POST", "/api/ollama/pull"),
@@ -89,14 +161,22 @@ def _dependency_calls(dependant):
 
 
 @pytest.fixture(scope="module")
-def routes() -> dict[tuple[str, str], set]:
+def app() -> FastAPI:
+    """Nexus as ``create_app`` builds it: its routes, its static mounts and the
+    Socket.IO app."""
     config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
     with patch.object(ABIModule, "get_instance", return_value=config):
         from naas_abi.apps.nexus.apps.api.app import main
 
         app = FastAPI()
         main._register_routes(app)
+        main._mount_static_assets(app)
+        main.init_websocket(app)
+    return app
 
+
+@pytest.fixture(scope="module")
+def routes(app: FastAPI) -> dict[tuple[str, str], set]:
     table: dict[tuple[str, str], set] = {}
     for route in app.routes:
         if isinstance(route, APIRoute):
@@ -127,6 +207,93 @@ def test_every_route_requires_a_signed_in_caller_unless_listed(routes) -> None:
 
 def test_the_public_allowlist_has_no_stale_entries(routes) -> None:
     assert sorted(set(PUBLIC_ROUTES) - set(routes)) == []
+
+
+def test_every_route_is_a_checked_route_or_a_listed_mount(app: FastAPI) -> None:
+    """Nothing serves outside the two tables: no plain Starlette route, and no
+    mount that is not listed."""
+    from starlette.routing import Mount
+
+    unknown = []
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            continue
+        if isinstance(route, Mount):
+            if route.path not in PUBLIC_MOUNTS:
+                unknown.append(route.path)
+            continue
+        if getattr(route, "path", "") in (
+            "/openapi.json",
+            "/docs",
+            "/docs/oauth2-redirect",
+            "/redoc",
+        ):
+            continue
+        unknown.append(f"{type(route).__name__} {getattr(route, 'path', route)}")
+
+    assert unknown == []
+
+
+def test_the_mount_list_has_no_stale_entries(app: FastAPI) -> None:
+    from starlette.routing import Mount
+
+    mounted = {route.path for route in app.routes if isinstance(route, Mount)}
+    assert sorted(set(PUBLIC_MOUNTS) - mounted) == []
+
+
+def _declared_openings() -> tuple[set[tuple[str, str]], set[str]]:
+    """What the module classes of ``MODULE_PACKAGES`` declare, read from their
+    source: (module, path) of each ``unguarded_api_paths`` entry, and the
+    modules with ``api_checks_its_callers = True``."""
+    paths: set[tuple[str, str]] = set()
+    checking: set[str] = set()
+    for package in MODULE_PACKAGES:
+        spec = importlib.util.find_spec(package)
+        if spec is None or not spec.submodule_search_locations:
+            continue
+        for root in spec.submodule_search_locations:
+            for file in Path(root).rglob("*.py"):
+                if file.name.endswith("_test.py") or file.name.startswith("test_"):
+                    continue
+                source = file.read_text(encoding="utf-8", errors="replace")
+                if "unguarded_api_paths" not in source and "api_checks_its_callers" not in source:
+                    continue
+                relative = file.relative_to(root).with_suffix("")
+                parts = [package, *relative.parts]
+                if parts[-1] == "__init__":
+                    parts.pop()
+                module = ".".join(parts)
+                for node in ast.walk(ast.parse(source)):
+                    if not isinstance(node, ast.ClassDef):
+                        continue
+                    for statement in node.body:
+                        target = None
+                        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+                            target = statement.targets[0]
+                        elif isinstance(statement, ast.AnnAssign):
+                            target = statement.target
+                        if (
+                            not isinstance(target, ast.Name)
+                            or target.id not in ("unguarded_api_paths", "api_checks_its_callers")
+                            or statement.value is None
+                        ):
+                            continue
+                        # A literal, so that this test reads what the module declares.
+                        value = ast.literal_eval(statement.value)
+                        if target.id == "unguarded_api_paths":
+                            paths.update((module, path) for path in value)
+                        elif target.id == "api_checks_its_callers" and value is True:
+                            checking.add(module)
+    return paths, checking
+
+
+def test_every_module_path_outside_the_engine_check_is_listed() -> None:
+    """A module that opens a path of the engine's API to anonymous callers, or
+    checks its callers itself, is listed here with the reason."""
+    paths, checking = _declared_openings()
+
+    assert sorted(paths ^ set(PUBLIC_MODULE_PATHS)) == []
+    assert sorted(checking ^ set(MODULES_CHECKING_THEIR_CALLERS)) == []
 
 
 def test_ollama_control_routes_are_superadmin_only(routes) -> None:

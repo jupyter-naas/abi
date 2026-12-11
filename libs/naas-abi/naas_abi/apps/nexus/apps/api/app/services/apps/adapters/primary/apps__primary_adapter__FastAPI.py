@@ -10,7 +10,8 @@ Routes
 * ``POST   /api/apps/access-token``            — scoped link for ``/app-html/``
 * ``POST   /api/apps/remote-grant``            — open a remote module's app
 * ``POST   /api/apps/remote-grant/revoke``     — end the caller's remote app grants
-* ``POST   /api/apps/sso-token``               — sign-in token for one app's portal (OpenApp on ``app_id``)
+* ``POST   /api/apps/sso-token``               — ES256 token for one app's portal (OpenApp on ``app_id``), of the workspace's organization
+* ``GET    /api/apps/pages-sso/jwks.json``     — the public keys portals verify it with (public)
 
 Discovery mirrors the pattern used by the agents adapter
 (``agents__primary_adapter__FastAPI._get_agent_class_registry``): we walk
@@ -25,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
@@ -37,15 +39,21 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 )
 from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
+from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.secondary.workspace_organization import (  # noqa: E501
+    workspace_organization,
+)
 from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
     mint_app_html_access_token,
 )
+from naas_abi.apps.nexus.apps.api.app.services.apps.assets import BROWSER_ASSET_SUFFIXES
 from naas_abi.apps.nexus.apps.api.app.services.apps.links import LinkLimitReached
 from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
     dev_app_url,
     mint_pages_sso_token,
+    normalize_hostname,
     pages_sso_audiences,
-    portal_secrets,
+    portal_hostnames,
+    public_jwks,
 )
 from naas_abi.apps.nexus.apps.api.app.services.apps.port import (
     AppInfo,
@@ -72,6 +80,8 @@ from pydantic import BaseModel, Field
 _log = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
+# What anyone may read: the public keys Pages portals verify their tokens with.
+public_router = APIRouter()
 
 
 # ---------------------------------------------------------------------------
@@ -168,8 +178,6 @@ def _build_app_info(
         url=url,
         avatar_url=_resolve_avatar_url(manifest.get("avatar_url"), module_path),
         icon_emoji=manifest.get("icon_emoji"),
-        demo_login=manifest.get("demo_login"),
-        demo_password=manifest.get("demo_password"),
         version=manifest.get("version"),
         author=manifest.get("author"),
         license=manifest.get("license"),
@@ -260,24 +268,6 @@ def _scan_apps_catalog() -> tuple[AppInfo, ...]:
     return tuple(catalog)
 
 
-_APP_ASSET_SUFFIXES = {
-    ".css",
-    ".gif",
-    ".html",
-    ".ico",
-    ".jpeg",
-    ".jpg",
-    ".js",
-    ".json",
-    ".mjs",
-    ".png",
-    ".svg",
-    ".webp",
-    ".woff",
-    ".woff2",
-}
-
-
 @lru_cache(maxsize=1)
 def _scan_apps_html_paths() -> dict[str, str]:
     """``_scan_apps_html_assets``: each asset's file."""
@@ -326,7 +316,10 @@ def _scan_apps_html_assets() -> dict[str, tuple[str, str]]:
             if not manifest_path.is_file():
                 continue
             for asset_file in app_dir.rglob("*"):
-                if not asset_file.is_file() or asset_file.suffix.lower() not in _APP_ASSET_SUFFIXES:
+                if (
+                    not asset_file.is_file()
+                    or asset_file.suffix.lower() not in BROWSER_ASSET_SUFFIXES
+                ):
                     continue
                 rel = asset_file.relative_to(app_dir).as_posix()
                 url_key = f"{module_path_url}/{app_dir.name}/{rel}"
@@ -336,6 +329,96 @@ def _scan_apps_html_assets() -> dict[str, tuple[str, str]]:
                 )
     _log.info("Apps browser asset map built: %d entries", len(html_map))
     return html_map
+
+
+# A path an app declares: ``/api/`` and segments of URL-safe characters.
+_APP_API_PATH = re.compile(r"^/api(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){1,8}/?$")
+
+
+@lru_cache(maxsize=1)
+def _nexus_api_segments() -> frozenset[str]:
+    """The first segment of every Nexus route under ``/api/``: no app may
+    declare a path there."""
+    from naas_abi.apps.nexus.apps.api.app.api.router import api_router
+
+    found = {"ollama"}  # added by main.py, beside the router
+    for route in api_router.routes:
+        segment = str(getattr(route, "path", "")).lstrip("/").split("/", 1)[0]
+        if segment and not segment.startswith("{"):
+            found.add(segment)
+    return frozenset(found)
+
+
+def valid_app_api_path(path: object, *, nexus_segments: frozenset[str] | None = None) -> bool:
+    """Whether an app may declare ``path`` (its manifest's ``api_paths``): an
+    ``/api/`` path that is none of Nexus's own routes (the account, IAM, the
+    gateway, any route of the Nexus API). Which module mounts the path is not
+    checked: a manifest is the code of a module the engine loaded, trusted as
+    that code is, and an app may call another module's API as its user (that
+    module's routes still check the user, or the engine guard does)."""
+    if not isinstance(path, str) or not _APP_API_PATH.fullmatch(path):
+        return False
+    segments = path.strip("/").split("/")
+    if any(segment in {".", ".."} for segment in segments):
+        return False
+    if nexus_segments is None:
+        nexus_segments = _nexus_api_segments()
+    return segments[1] not in nexus_segments and segments[1] not in {"auth", "iam", "v1"}
+
+
+@lru_cache(maxsize=1)
+def _scan_app_api_paths() -> dict[str, tuple[str, ...]]:
+    """Each engine app's folder (``/app-html/<module/path>/<app>/``) and the
+    API paths its manifest declares (``api_paths``): where its grant acts for
+    its user (``services/auth/credentials.py``)."""
+    found: dict[str, tuple[str, ...]] = {}
+    for module in _iter_loaded_modules():
+        module_root = getattr(module, "module_root_path", None)
+        if not module_root:
+            continue
+        module_path = module.__class__.__module__
+        apps_dir = Path(module_root) / "apps"
+        if not apps_dir.is_dir() or _shadowed_by_remote_apps(module_path):
+            continue
+        for app_dir in apps_dir.iterdir():
+            manifest_path = app_dir / "manifest.json"
+            if not app_dir.is_dir() or app_dir.name.startswith("_") or not manifest_path.is_file():
+                continue
+            manifest = _read_manifest(manifest_path) or {}
+            declared = manifest.get("api_paths") or []
+            if not isinstance(declared, list):
+                declared = []
+            kept = tuple(path for path in declared if valid_app_api_path(path))
+            if len(kept) != len(declared):
+                _log.warning(
+                    "App %s:%s: api_paths %s refused (an /api/ path of its module's, "
+                    "never a Nexus route)",
+                    module_path,
+                    app_dir.name,
+                    [path for path in declared if path not in kept],
+                )
+            if kept:
+                root = f"{links.APP_HTML_ROOT}{module_path.replace('.', '/')}/{app_dir.name}/"
+                found[root] = tuple(path.rstrip("/") for path in kept)
+    return found
+
+
+def app_api_paths(app_root: str) -> tuple[str, ...]:
+    """The API paths the app whose folder is ``app_root`` declares; none for
+    any other folder."""
+    try:
+        return _scan_app_api_paths().get(app_root, ())
+    except Exception:  # noqa: BLE001 - no engine loaded: no app declares any
+        _log.debug("No app API paths to read for %s", app_root, exc_info=True)
+        return ()
+
+
+def all_app_api_paths() -> tuple[str, ...]:
+    """Every API path an app declares (their pages call them from an opaque origin)."""
+    try:
+        return tuple(sorted({p for paths in _scan_app_api_paths().values() for p in paths}))
+    except Exception:  # noqa: BLE001 - no engine loaded
+        return ()
 
 
 def _remote_avatar_url(avatar_url: str) -> str | None:
@@ -391,13 +474,28 @@ def apps_catalog() -> tuple[AppInfo, ...]:
     return _scan_apps_catalog()
 
 
+def catalog_app(app_id: str) -> AppInfo | None:
+    """The engine app whose catalog id is exactly ``app_id``; None for any
+    other id, one that names the same folder split another way included
+    (``a:b/c`` for module ``a.b``'s app ``c``)."""
+    try:
+        catalog = _scan_apps_catalog()
+    except Exception:  # noqa: BLE001 - no engine loaded: no app
+        _log.debug("No catalog to find %s in", app_id, exc_info=True)
+        return None
+    return next((app for app in catalog if app.app_id == app_id), None)
+
+
 def module_app_dir(app_id: str) -> Path | None:
-    """Folder on disk of a catalog app (``<module_path>:<app_name>``).
+    """Folder on disk of a catalog app, named by its exact catalog id
+    (``<module_path>:<app_name>``): an id split another way finds nothing.
 
     Read from the browser asset map, so a module that reshapes discovery
     (Bob's nested ``apps/<library>/<name>``) resolves like the Apps page.
     App projects use it to copy a module app ("Edit").
     """
+    if catalog_app(app_id) is None:
+        return None
     module_path, sep, app_name = app_id.partition(":")
     if not sep or not module_path or not app_name:
         return None
@@ -449,6 +547,9 @@ class AppHtmlAccessTokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     path_prefix: str | None = None
+    # Where the app opens: ``/app-module/<grant>/<module/path>/<app>/`` on the API
+    # origin, sandboxed (``module_app_routes.py``). Its files are below it.
+    path: str | None = None
 
 
 def _app_html_root(app: AppInfo) -> str:
@@ -494,9 +595,10 @@ async def create_app_html_access_token(
     body: AppHtmlAccessTokenRequest,
     current_user: User = Depends(get_current_user_required),
 ) -> AppHtmlAccessTokenResponse:
-    """Issue a time-limited link accepted by ``/app-html/`` (alongside ABI_API_KEY):
-    a revocable IAM grant for this user, never a session. It is locked to one
-    app (``path_prefix``), which the user may open in the workspace."""
+    """Issue a time-limited link to one app, which the user may open in the
+    workspace: a revocable IAM grant for this user, never a session, locked to
+    the app's folder (``path_prefix``). ``path`` is where the app opens with it,
+    sandboxed on the API origin."""
     app_id, path_prefix = _link_target(body)
     scope = app_scope(app_id)
     if scope is None:
@@ -516,10 +618,13 @@ async def create_app_html_access_token(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LinkLimitReached as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
+    from naas_abi.apps.nexus.apps.api.app.services.apps.module_app_routes import grant_root
+
     return AppHtmlAccessTokenResponse(
         access_token=token,
         expires_in=expires_in,
         path_prefix=path_prefix,
+        path=grant_root(token, path_prefix),
     )
 
 
@@ -596,18 +701,19 @@ async def create_remote_app_grant(
 async def revoke_remote_app_grants(
     current_user: User = Depends(get_current_user_required),
 ) -> Response:
-    """End every remote app grant of the current user, on every device (a logout
+    """End every app grant of the current user (remote and bundled apps), on every device (a logout
     does too). IAM checks ``iam:RevokeKey`` on each: every user holds it on their
     own keys."""
-    await links.arevoke_remote_app_links(current_user.id)
+    await links.arevoke_app_links(current_user.id)
     return Response(status_code=204)
 
 
 class PagesSsoTokenRequest(BaseModel):
-    """Mint a short-lived HMAC token for the portal of one app the caller may open.
+    """Mint a short-lived ES256 token for the portal of one app the caller may open.
 
     ``app_id`` (required) is the app (``module:OpenApp``), ``audience`` its portal
-    hostname. The email is the signed-in user; the body cannot name another.
+    hostname, registered to the workspace's organization. The email is the
+    signed-in user; the body cannot name another.
     """
 
     workspace_id: str = Field(..., min_length=1, max_length=100)
@@ -615,7 +721,8 @@ class PagesSsoTokenRequest(BaseModel):
         ...,
         min_length=1,
         max_length=255,
-        description="Portal hostname, e.g. portal.example.com",
+        description="Portal hostname, e.g. portal.example.com: the app's host, which the "
+        "configuration registers to the workspace's organization (pages_sso_portals)",
     )
     app_id: str = Field(..., min_length=1, max_length=200)
 
@@ -625,6 +732,7 @@ class PagesSsoTokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     audience: str
+    organization_id: str
 
 
 @router.post(
@@ -641,9 +749,10 @@ async def create_pages_sso_token(
     The email is always the signed-in user. The caller must be allowed to open
     the app (``module:OpenApp``), and the audience must be that app's host. On a
     local Nexus on loopback, ``nexus_dev_app_urls`` may add the host of that
-    app's dev origin (``dev_app_url``). The token names the app and is signed
-    with that app's own secret (``pages_sso_secrets``): an app without one has
-    no portal sign-in (404), said only to someone who may open it.
+    app's dev origin (``dev_app_url``). The audience must also be a hostname the
+    configuration registers to the workspace's organization (``pages_sso_portals``).
+    The token names the app and the organization, and is signed with ES256
+    (``pages_sso.py``): portals verify it with the public key set.
     """
     try:
         # The portal's session would be a credential of its own (oidc/AGENTS.md).
@@ -651,7 +760,9 @@ async def create_pages_sso_token(
     except PermissionDeniedError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     live = _live_settings()
-    audience = body.audience.strip().lower()
+    host = normalize_hostname(body.audience)
+    if host is None:
+        raise HTTPException(status_code=400, detail="audience must be a hostname")
     app_id = body.app_id.strip()
     scope = app_scope(app_id)
     if scope is None:
@@ -666,22 +777,46 @@ async def create_pages_sso_token(
         nexus_env=getattr(live, "nexus_env", ""),
         frontend_url=getattr(live, "frontend_url", ""),
     )
-    if audience not in pages_sso_audiences(app.url, dev_url):
+    if host not in pages_sso_audiences(app.url, dev_url):
         raise HTTPException(status_code=400, detail="audience is not this app")
-    secret = portal_secrets(getattr(live, "pages_sso_secrets", None)).get(app_id)
-    if not secret:
-        raise HTTPException(status_code=404, detail="This app has no portal sign-in")
+    # Looked up after OpenApp: the answers below tell nothing to someone who may
+    # not open the app.
+    if not live.pages_sso_signing_key:
+        raise HTTPException(status_code=503, detail="Pages SSO is not configured")
+    organization = await workspace_organization(body.workspace_id)
+    if organization is None or host not in portal_hostnames(
+        live.pages_sso_portals, organization[0], organization[1]
+    ):
+        raise HTTPException(status_code=403, detail="Not a portal of this workspace's organization")
     try:
         token, expires_in = mint_pages_sso_token(
             email=str(current_user.email),
-            audience=audience,
+            user_id=str(current_user.id),
+            organization_id=organization[0],
             app_id=app_id,
-            secret=secret,
+            audience=host,
+            signing_key=live.pages_sso_signing_key,
             expires_seconds=live.pages_sso_expire_seconds,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return PagesSsoTokenResponse(token=token, expires_in=expires_in, audience=audience)
+        _log.warning("Pages SSO: %s", exc)
+        raise HTTPException(status_code=503, detail="Pages SSO is not configured") from exc
+    return PagesSsoTokenResponse(
+        token=token, expires_in=expires_in, audience=host, organization_id=organization[0]
+    )
+
+
+@public_router.get("/pages-sso/jwks.json")
+async def pages_sso_jwks() -> dict:
+    """The public keys Pages portals verify tokens with: public, as a JWKS is."""
+    key = _live_settings().pages_sso_signing_key
+    if not key:
+        raise HTTPException(status_code=404, detail="Pages SSO is not configured")
+    try:
+        return public_jwks(key)
+    except ValueError as exc:
+        _log.warning("Pages SSO: %s", exc)
+        raise HTTPException(status_code=404, detail="Pages SSO is not configured") from exc
 
 
 @router.get(
@@ -696,13 +831,6 @@ async def list_apps(
     """The apps of the loaded modules and of READY remote modules that the caller
     may open in the workspace (``module:OpenApp``): IAM's decision alone, no
     per-workspace switch."""
-    try:
-        from naas_abi import ABIModule
-
-        loaded_modules = ABIModule.get_instance().engine.modules
-    except Exception:
-        loaded_modules = {}
-
     found = (*_scan_apps_catalog(), *await _remote_apps_catalog())
     catalog = await authz.filter_scopes(
         found,
@@ -711,26 +839,6 @@ async def list_apps(
         scope_of=lambda app: app_scope(app.app_id),
     )
 
-    results: list[AppInfo] = []
-    for app in catalog:
-        update: dict = {}
-
-        # Manifest values take precedence; only fall back to runtime config
-        # when the manifest omits the credential.
-        loaded_module = loaded_modules.get(app.module_path)
-        if loaded_module is not None:
-            cfg = getattr(loaded_module, "configuration", None)
-            if not app.demo_login:
-                update["demo_login"] = getattr(cfg, "demo_login", None) or None
-            if not app.demo_password:
-                update["demo_password"] = getattr(cfg, "demo_password", None) or None
-
-        # Bundled HTML apps are proxied by the Nexus web app (/app-html/ rewrite)
-        # so iframes load same-origin. Keep API-relative paths here.
-        if app.url and app.url.startswith("/app-html/"):
-            update["url"] = app.url
-
-        results.append(app.model_copy(update=update))
-
+    results: list[AppInfo] = list(catalog)
     results.sort(key=lambda a: (a.category, a.name.lower()))
     return AppsResponse(apps=results)

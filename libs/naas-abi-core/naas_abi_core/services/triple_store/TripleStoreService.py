@@ -3,6 +3,7 @@ import hashlib
 import inspect
 import io
 import os
+import re
 import threading
 import time
 import uuid
@@ -119,6 +120,63 @@ ASK WHERE {{
 
 
 # What a SPARQL Update may need, besides reading (sparql_access).
+# SERVICE or LOAD followed (after spaces and comments) by what may start what
+# each takes (an IRI, a prefixed name, a variable; or SILENT). A letter before it proves
+# nothing: a parser may need no space there (Oxigraph reads trueSERVICE as
+# true, SERVICE), so a name that ends in "service" before an IRI is parsed
+# too. Right after "?", "$" or ":" it is always part of a variable or a
+# prefixed name (?load, ex:load). A request with \u or \U is always parsed
+# (_may_reach_out). A match is parsed to tell (a literal may say it too).
+# SPARQL's whitespace only: Python's \s also takes U+1680, a letter to SPARQL
+# (a prefix may start with it). A comment ends at CR or LF.
+_SPACE = r"(?:[ \t\r\n]|#[^\r\n]*)*"
+# What may start a target: anything but a space or a character no IRI, variable
+# or prefixed name starts with. Not an enumeration of what may start a prefix
+# (SPARQL's PN_CHARS_BASE holds ZWNJ, CJK punctuation, letter-like symbols that
+# Python's \w does not): over-matching costs a parse, under-matching a request
+# out.
+_TARGET = r"[^ \t\r\n{}.;,()\[\]\"'>^|/*+=!&#]"
+_MAY_REACH_OUT = re.compile(
+    r"(?i)(?<![:?$])"
+    rf"(?:SERVICE|LOAD){_SPACE}{_TARGET}"
+)
+
+
+# SPARQL's escapes, as the grammar reads them: \u and four hex digits, \U and
+# eight.
+_SPEC_ESCAPE = re.compile(r"\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})")
+# What JavaCC (Jena) also reads as one: \uu...u and four hex digits.
+_JAVACC_ESCAPE = re.compile(r"\\u{2,}[0-9A-Fa-f]{4}")
+
+
+def _may_reach_out(request: str) -> bool:
+    """Whether ``request`` may hold SERVICE or LOAD: then it is parsed. Any
+    request with a ``\\u`` or ``\\U`` is: parsers expand escapes before they
+    parse, and not all the same way (``_check_escapes``)."""
+    if "\\u" in request or "\\U" in request:
+        return True
+    return _MAY_REACH_OUT.search(request) is not None
+
+
+def _check_escapes(request: str) -> None:
+    """Refuse a request whose escapes parsers read differently: rdflib takes
+    eight hex digits after ``\\u`` where the grammar takes four, and JavaCC
+    reads ``\\uu0053``. What rdflib parses must be what the store runs."""
+    from rdflib.plugins.sparql.parser import expandUnicodeEscapes
+
+    def spec(match: re.Match[str]) -> str:
+        return chr(int(match.group(1) or match.group(2), 16))
+
+    try:
+        same = expandUnicodeEscapes(request) == _SPEC_ESCAPE.sub(spec, request)
+    except ValueError:
+        same = False
+    if not same or _JAVACC_ESCAPE.search(request):
+        raise Exceptions.InvalidRequest(
+            "A SPARQL escape that parsers read differently is refused"
+        )
+
+
 _UPDATE_ACTIONS = (
     "Query",
     "Insert",
@@ -129,7 +187,9 @@ _UPDATE_ACTIONS = (
 )
 # What writes a graph: the schema graph takes these only from a caller who may load
 # every schema (LoadSchema on schema/*): a module loads its own through LoadSchema.
-_GRAPH_WRITES = frozenset({"Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph"})
+_GRAPH_WRITES = frozenset(
+    {"Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph"}
+)
 # Every triple of a query's default graph: a confined dump or export.
 _EVERYTHING = "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }"
 
@@ -363,12 +423,25 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
 
         ``updates=False`` (a view): an update is refused for every caller,
         broad ones included, so the request is always parsed.
+
+        ``SERVICE`` and ``LOAD`` are refused for every caller, the engine and a
+        store wired into no IAM included: the store would fetch the IRI itself,
+        from its host (rdflib's ``urlopen`` takes ``file://`` too; Oxigraph and
+        Fuseki federate over HTTP). Every parse refuses them (``__analyze``); a
+        request without either keyword in keyword position, escapes expanded, is
+        not parsed for it. One that has it and that rdflib cannot parse is
+        refused (``InvalidRequest``), whatever store would run it.
         """
+        analysis = None
+        if _may_reach_out(request):
+            analysis = self.__analyze(action, request)
         if self._guard.iam is None:
             return None
-        analysis = None if updates else self.__analyze(request)
-        if analysis is not None and analysis.update:
-            raise Exceptions.InvalidRequest("A SPARQL update is not a query")
+        if not updates:
+            if analysis is None:
+                analysis = self.__analyze(action, request)
+            if analysis.update:
+                raise Exceptions.InvalidRequest("A SPARQL update is not a query")
         actions = (action, *_UPDATE_ACTIONS) if updates else (action,)
         broad = all(self._guard.allows_every(a, GRAPH) for a in actions)
         # A caller allowed every graph is parsed all the same when the request
@@ -376,7 +449,7 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         if broad and (not updates or self.__schema_writer()):
             return None
         if analysis is None:
-            analysis = self.__analyze(request)
+            analysis = self.__analyze(action, request)
         if analysis.update:
             # Every name an IRI before any check: no answer depends on a later one.
             for need in analysis.needs:
@@ -398,20 +471,24 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
             self.__parsed_name(graph)
         for graph in shape.named:
             self.__graph(action, graph, parsed=True)
-        if shape.service:
-            raise PermissionDeniedError(
-                self._guard.action(action),
-                message=f"SERVICE needs {action} on every graph",
-            )
         return self.__dataset(action, shape)
 
-    def __analyze(self, request: str) -> sparql.Analysis:
-        return sparql.analyze(
+    def __analyze(self, action: str, request: str) -> sparql.Analysis:
+        """The request, parsed; refused when it reaches out (SERVICE, LOAD) or
+        when parsers would read its escapes differently."""
+        _check_escapes(request)
+        analysis = sparql.analyze(
             request,
             union_default_graph=getattr(
                 self.__triple_store_adapter, "union_default_graph", False
             ),
         )
+        if analysis.reaches_out:
+            raise PermissionDeniedError(
+                self._guard.action(action),
+                message="SERVICE and LOAD are refused: the store fetches no IRI",
+            )
+        return analysis
 
     def __confined_query(self, query: str, dataset: QueryDataset) -> Any:
         try:

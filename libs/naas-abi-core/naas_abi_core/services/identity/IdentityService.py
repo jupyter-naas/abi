@@ -35,6 +35,7 @@ from naas_abi_core.services.identity.IdentityPorts import (
     PrincipalSuspendedError,
     ProviderInfo,
     ProviderMetadata,
+    ProviderUnavailableError,
     ProvisionedUser,
     ProvisioningNone,
     ProvisioningPort,
@@ -438,12 +439,16 @@ class IdentityService(IIdentityService):
             # The provider keeps the refresh token it had issued.
             tokens = replace(tokens, refresh_token=refresh_token)
         if not tokens.id_token:
-            # OIDC Core §12.2: a refresh response may omit the ID token. The
-            # provider accepted the refresh token and the subject cannot change:
-            # what is left to check is IAM's side.
-            return self._sign_in(
-                self._still_signed_in(configured, principal_id), tokens
-            )
+            # OIDC Core §12.2: a refresh response may omit the ID token. Then the
+            # caller's ``principal_id`` is not taken on its word (#904 E5): the
+            # provider's userinfo names the subject of the new access token, and
+            # it must be the principal's at this provider.
+            user = self._still_signed_in(configured, principal_id)
+            if self._userinfo_subject(configured, tokens) != user.subject:
+                raise SignInError(
+                    "subject_changed", "The refresh token is another user's"
+                )
+            return self._sign_in(user, tokens)
         # A refreshed ID token names the same user.
         verified = self._verify_issued(configured, tokens, nonce=None)
         user = self._authenticate(verified)
@@ -452,6 +457,37 @@ class IdentityService(IIdentityService):
                 "subject_changed", "The refreshed token names another user"
             )
         return self._sign_in(user, tokens)
+
+    def _userinfo_subject(self, provider: IdentityProvider, tokens: TokenSet) -> str:
+        """The subject the provider's userinfo names for ``tokens``' access token:
+        what binds a refresh that sends no ID token to its user. A provider with
+        no userinfo endpoint, or that answers none, binds nothing: refused. Any
+        failure here is final (``SignInError``), never ``ProviderUnavailableError``."""
+        endpoint = self._keys[provider.name].metadata().userinfo_endpoint
+        if not endpoint or not tokens.access_token:
+            raise SignInError(
+                "subject_unknown",
+                f"Provider {provider.name} sent no ID token and has no userinfo",
+            )
+        try:
+            status, body = self._http.get_userinfo(
+                endpoint, access_token=tokens.access_token
+            )
+        except ProviderUnavailableError as exc:
+            # The token endpoint has accepted the refresh token, and may have
+            # rotated it: the old one is spent, so this is no "try again later"
+            # (a retry would replay it). Final: the user signs in again.
+            raise SignInError(
+                "subject_unknown",
+                f"Provider {provider.name}'s userinfo failed after the refresh: {exc}",
+            ) from exc
+        subject = body.get("sub") if status == 200 else None
+        if not isinstance(subject, str) or not subject:
+            raise SignInError(
+                "subject_unknown",
+                f"Provider {provider.name}'s userinfo named no subject (HTTP {status})",
+            )
+        return subject
 
     def _still_signed_in(
         self, provider: IdentityProvider, principal_id: str

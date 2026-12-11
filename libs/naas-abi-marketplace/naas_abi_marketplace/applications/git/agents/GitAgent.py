@@ -495,7 +495,7 @@ Constraints:
                 system_prompt=cls.system_prompt if local else OFF_PROMPT
             )
         if agent_shared_state is None:
-            agent_shared_state = AgentSharedState(thread_id="0")
+            agent_shared_state = AgentSharedState()
 
         return GitAgent(
             name=cls.name,

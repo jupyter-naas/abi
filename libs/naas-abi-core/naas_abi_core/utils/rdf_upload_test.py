@@ -211,3 +211,65 @@ def test_rdf_upload_keeps_what_the_parent_reads_bounded() -> None:
         parse_upload(three, "nt", timeout=30, max_output_bytes=40)
     assert str(info.value) == rdf_upload.TOO_LARGE
     assert len(parse_upload(three, "nt", timeout=30, max_triples=3)) == 3
+
+
+def test_rdf_upload_parser_sends_no_datagram() -> None:
+    """``sendto`` reaches a host without ``connect``: refused as well."""
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind(("127.0.0.1", 0))
+    receiver.settimeout(0.5)
+    port = receiver.getsockname()[1]
+    code = (
+        "import socket, sys\n"
+        "from naas_abi_core.utils import rdf_upload\n"
+        "sys.addaudithook(rdf_upload._no_network)\n"
+        "sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+        "try:\n"
+        f"    sock.sendto(b'leak', ('127.0.0.1', {port}))\n"
+        "except PermissionError:\n"
+        "    sys.exit(7)\n"
+        "sys.exit(0)\n"
+    )
+    try:
+        done = subprocess.run(  # nosec B603 - fixed argv
+            [sys.executable, "-c", code], capture_output=True, timeout=60, check=False
+        )
+        assert done.returncode == 7, done.stderr
+        with pytest.raises(TimeoutError):
+            receiver.recvfrom(16)
+    finally:
+        receiver.close()
+
+
+def test_rdf_upload_parser_gets_none_of_the_engine_secrets(monkeypatch) -> None:
+    """The child's environment is the allow-list, not the engine's."""
+    monkeypatch.setenv("NATS_ENGINE_PASSWORD", "broker-password")
+    monkeypatch.setenv("OPENAI_API_KEY", "provider-key")
+    seen: dict[str, object] = {}
+    real_run = subprocess.run
+
+    def run(argv, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(rdf_upload.subprocess, "run", run)
+    graph = parse_upload(b"<urn:a> <urn:p> <urn:b> .\n", "nt")
+
+    assert len(graph) == 1
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert "NATS_ENGINE_PASSWORD" not in env
+    assert "OPENAI_API_KEY" not in env
+
+
+def test_rdf_upload_parser_keeps_what_windows_needs_to_start(monkeypatch) -> None:
+    """A Windows interpreter cannot start without SYSTEMROOT: not a secret."""
+    monkeypatch.setattr(rdf_upload.sys, "platform", "win32")
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setenv("OPENAI_API_KEY", "provider-key")
+    env = rdf_upload._child_environment()
+    assert env["SYSTEMROOT"] == "C:\\Windows"
+    assert "OPENAI_API_KEY" not in env
+
+    monkeypatch.setattr(rdf_upload.sys, "platform", "linux")
+    assert "SYSTEMROOT" not in rdf_upload._child_environment()

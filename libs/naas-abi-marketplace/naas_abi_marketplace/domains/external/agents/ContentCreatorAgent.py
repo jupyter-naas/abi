@@ -92,7 +92,7 @@ Help the user accomplish their content creation tasks using the tools available 
             )
 
         if agent_shared_state is None:
-            agent_shared_state = AgentSharedState(thread_id="0")
+            agent_shared_state = AgentSharedState()
 
         return cls(
             name=cls.name,

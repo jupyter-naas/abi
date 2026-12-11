@@ -284,6 +284,17 @@ class OIDCHttpPort(ABC):
         ``ProviderUnavailableError`` when the endpoint cannot be reached.
         """
 
+    @abstractmethod
+    def get_userinfo(
+        self, url: str, *, access_token: str
+    ) -> tuple[int, Mapping[str, Any]]:
+        """GET a userinfo endpoint with ``access_token`` as the bearer; the status
+        and the JSON body (``{}`` when there is none).
+
+        ``ProviderUnavailableError`` when the endpoint cannot be reached or fails
+        (5xx).
+        """
+
 
 class ProvisioningPort(ABC):
     """How ABI makes sure a person exists at an identity provider (secondary):

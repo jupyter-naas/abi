@@ -360,4 +360,6 @@ class ChatSecondaryAdapterPostgres(ChatPersistencePort):
         row = result.scalar_one_or_none()
         if row is None:
             return None
-        return ChatSecretRecord(encrypted_value=row.encrypted_value)
+        return ChatSecretRecord(
+            encrypted_value=row.encrypted_value, workspace_id=row.workspace_id, id=row.id
+        )

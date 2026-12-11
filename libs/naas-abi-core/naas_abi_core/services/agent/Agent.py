@@ -8,6 +8,7 @@ import json
 import os
 import re
 import threading
+import time as time_module
 import uuid
 from collections.abc import Callable, Generator, Sequence
 from contextvars import copy_context
@@ -30,7 +31,7 @@ from urllib.parse import urlsplit
 import pydash as pd
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool, StructuredTool, Tool, tool
+from langchain_core.tools import BaseTool, StructuredTool, Tool, ToolException, tool
 from langgraph.prebuilt import InjectedState
 from naas_abi_core.models.Model import ChatModel
 from naas_abi_core.utils.Expose import Expose
@@ -63,6 +64,7 @@ from naas_abi_core.engine.context import (
     get_default_agent_checkpointer,
     get_default_event_service,
 )
+from naas_abi_core.services.agent.confirmation import TurnTrust, agent_turn_trust
 from naas_abi_core.services.agent.context import (
     DOCUMENTS_RECURSION_LIMIT,
     SLIDES_RECURSION_LIMIT,
@@ -85,6 +87,20 @@ from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
     AgentToolResponded,
     AgentUserMessageReceived,
 )
+from naas_abi_core.services.agent.OwnerBoundSaver import OwnerBoundSaver
+from naas_abi_core.services.agent.thread_owner_stores import (
+    InMemoryThreadOwners,
+    PostgresThreadOwners,
+)
+from naas_abi_core.services.agent.thread_owners import (
+    CLAIM_RACE_MESSAGE,
+    FOREIGN_THREAD_MESSAGE,
+    NO_CALLER_MESSAGE,
+    NoMemoryCaller,
+    ThreadClaimRace,
+    ThreadNotOwned,
+    memory_config,
+)
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
 from sse_starlette.sse import EventSourceResponse
@@ -99,6 +115,10 @@ _shared_checkpointer: BaseCheckpointSaver | None = None
 _shared_checkpointer_url: str | None = None
 _shared_postgres_connection: Any | None = None
 _shared_checkpointer_lock = threading.Lock()
+# The last time the shared POSTGRES_URL memory could not be built: (url, monotonic).
+_shared_postgres_failure: tuple[str, float] | None = None
+# How long adoption waits before connecting again after a failure.
+SHARED_POSTGRES_RETRY_SECONDS = 30.0
 
 
 def _close_shared_checkpointer() -> None:
@@ -106,7 +126,10 @@ def _close_shared_checkpointer() -> None:
     global _shared_checkpointer_url
     global _shared_postgres_connection
 
+    global _shared_postgres_failure
+
     conn = _shared_postgres_connection
+    _shared_postgres_failure = None
     _shared_checkpointer = None
     _shared_checkpointer_url = None
     _shared_postgres_connection = None
@@ -163,8 +186,64 @@ def _surface_refusal(response: AIMessage) -> AIMessage:
     )
 
 
+THREAD_NOT_OWNED_MESSAGE = FOREIGN_THREAD_MESSAGE
+
+
+def tool_error_message(tool_name: str, exc: BaseException) -> str:
+    """What the model, and so the chat, reads when ``tool_name`` fails.
+
+    Kept: a ``ToolException`` (how a tool tells the model what went wrong) and
+    IAM's refusal (it names the action refused). A pydantic ``ValidationError``
+    (arguments the tool's schema refuses) is told by field and reason, never by
+    value. Any other exception, ``ValueError`` and its library subclasses
+    included (a URL with its credentials, an address, bytes), is named by its
+    type only: its text stays in the server log (#904, Cn7)."""
+    if isinstance(exc, ToolException) or _iam_refusal(exc):
+        return f"Tool call {tool_name} failed: {exc!s}"
+    reasons = _validation_reasons(exc)
+    if reasons is not None:
+        return f"Tool call {tool_name} failed: invalid arguments: {reasons}"
+    return (
+        f"Tool call {tool_name} failed ({type(exc).__name__}). "
+        "The details are in the server log."
+    )
+
+
+def _iam_refusal(exc: BaseException) -> bool:
+    """IAM's refusal names the action refused, which the model may report."""
+    try:
+        from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    except ImportError:  # pragma: no cover - IAM ships with core
+        return False
+    return isinstance(exc, PermissionDeniedError)
+
+
+def _validation_reasons(exc: BaseException) -> str | None:
+    """``field: reason`` of each error of a pydantic ``ValidationError``, without
+    the input values; None for any other exception."""
+    try:
+        from pydantic import ValidationError
+    except ImportError:  # pragma: no cover - pydantic ships with core
+        return None
+    if not isinstance(exc, ValidationError):
+        return None
+    reasons = []
+    for error in exc.errors(
+        include_url=False, include_input=False, include_context=False
+    ):
+        where = ".".join(str(part) for part in error.get("loc", ())) or "arguments"
+        reasons.append(f"{where}: {error.get('msg', 'invalid')}")
+    return "; ".join(reasons) or "invalid"
+
+
 def _friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
+    if isinstance(exc, NoMemoryCaller):
+        return NO_CALLER_MESSAGE
+    if isinstance(exc, ThreadClaimRace):
+        return CLAIM_RACE_MESSAGE
+    if isinstance(exc, ThreadNotOwned):
+        return str(exc) or THREAD_NOT_OWNED_MESSAGE
     text = str(exc or "").strip()
     lowered = text.lower()
     if "recursion limit" in lowered:
@@ -427,7 +506,10 @@ def create_checkpointer() -> BaseCheckpointSaver:
     Inside a loaded engine, returns the engine's agent checkpointer (the
     Document Service, shared by every agent). Outside one, returns a
     PostgreSQL-backed checkpointer if POSTGRES_URL is set, otherwise an
-    in-memory checkpointer.
+    in-memory checkpointer. Each binds every thread to its owner
+    (``OwnerBoundSaver``). Only the in-memory one, which serves this process
+    alone, keeps memory for a call for nobody, so a script still remembers; a
+    script on ``POSTGRES_URL`` runs as a principal (``use_call_context``).
     """
     engine_checkpointer = get_default_agent_checkpointer()
     if engine_checkpointer is not None:
@@ -436,100 +518,135 @@ def create_checkpointer() -> BaseCheckpointSaver:
     postgres_url = os.getenv("POSTGRES_URL")
 
     if postgres_url:
-        global _shared_checkpointer
-        global _shared_checkpointer_url
-        global _shared_postgres_connection
-
         with _shared_checkpointer_lock:
-            if (
-                _shared_checkpointer is not None
-                and _shared_checkpointer_url == postgres_url
-            ):
-                # logger.debug("Reusing shared PostgreSQL checkpointer")
-                return _shared_checkpointer
+            shared = _shared_postgres(postgres_url, attempts=3)
+        if shared is not None:
+            return shared
 
-            if (
-                _shared_checkpointer is not None
-                and _shared_checkpointer_url is not None
-                and _shared_checkpointer_url != postgres_url
-            ):
-                logger.warning(
-                    "POSTGRES_URL changed at runtime, recreating shared checkpointer"
-                )
-                _close_shared_checkpointer()
-
-            try:
-                import time
-
-                from langgraph.checkpoint.postgres import PostgresSaver
-                from psycopg import Connection
-                from psycopg.rows import dict_row
-
-                # logger.debug(
-                #     f"Using PostgreSQL checkpointer for persistent memory: {postgres_url}"
-                # )
-
-                # Try connection with retries (PostgreSQL might still be starting)
-                max_retries = 3
-                for attempt in range(max_retries):
-                    try:
-                        # Create connection with proper configuration (matching from_conn_string)
-                        conn = Connection.connect(
-                            postgres_url,
-                            autocommit=True,
-                            prepare_threshold=0,
-                            row_factory=dict_row,
-                        )
-                        checkpointer = PostgresSaver(conn)
-
-                        # Setup tables if they don't exist
-                        checkpointer.setup()
-                        # logger.debug("PostgreSQL checkpointer tables initialized")
-
-                        _shared_checkpointer = checkpointer
-                        _shared_checkpointer_url = postgres_url
-                        _shared_postgres_connection = conn
-
-                        return checkpointer
-
-                    except Exception:
-                        if attempt < max_retries - 1:
-                            logger.warning(
-                                f"PostgreSQL connection attempt {attempt + 1} failed, retrying in 2 seconds..."
-                            )
-                            time.sleep(2)
-                        else:
-                            raise
-
-            except ImportError:
-                logger.error(
-                    "PostgreSQL checkpointer requested but langgraph.checkpoint.postgres not available. Falling back to in-memory."
-                )
-            except Exception as e:  # noqa: BLE001
-                # The URL carries the password: log its host only, and take
-                # the URL out of the driver's message (a DSN error echoes it).
-                error_msg = str(e).replace(postgres_url, "[POSTGRES_URL]")
-                if "nodename nor servname provided" in error_msg:
-                    logger.error(
-                        "PostgreSQL connection failed - cannot resolve hostname. Check if PostgreSQL is running and hostname is correct in POSTGRES_URL "
-                        f"(host: {urlsplit(postgres_url).hostname})"
-                    )
-                    logger.error(
-                        "Hint: If running outside Docker, use 'localhost' instead of 'postgres' in POSTGRES_URL"
-                    )
-                else:
-                    logger.error(
-                        f"Failed to initialize PostgreSQL checkpointer: {error_msg}"
-                    )
-                logger.error("Falling back to in-memory checkpointer")
-
-        # Fallback to in-memory checkpointer
-        return MemorySaver()
+        # Fallback to in-memory checkpointer. POSTGRES_URL names memory every
+        # caller of this process shares: none for a call for nobody here either.
+        return _in_memory_checkpointer(anonymous=False)
     else:
         # logger.debug(
         #     "Using in-memory checkpointer (set POSTGRES_URL for persistent memory)"
         # )
-        return MemorySaver()
+        return _in_memory_checkpointer(anonymous=True)
+
+
+def _shared_postgres(postgres_url: str, *, attempts: int) -> BaseCheckpointSaver | None:
+    """The shared ``POSTGRES_URL`` memory, built on first use (``attempts``
+    connections, 2 s apart); None when it cannot be built, the failure recorded
+    (``shared_postgres_checkpointer`` waits before trying again). Hold
+    ``_shared_checkpointer_lock``."""
+    global _shared_checkpointer
+    global _shared_checkpointer_url
+    global _shared_postgres_connection
+    global _shared_postgres_failure
+
+    if _shared_checkpointer is not None and _shared_checkpointer_url == postgres_url:
+        return _shared_checkpointer
+    if _shared_checkpointer is not None and _shared_checkpointer_url is not None:
+        logger.warning(
+            "POSTGRES_URL changed at runtime, recreating shared checkpointer"
+        )
+        _close_shared_checkpointer()
+
+    try:
+        import time
+
+        from langgraph.checkpoint.postgres import PostgresSaver
+        from psycopg import Connection
+        from psycopg.rows import dict_row
+
+        # Try connection with retries (PostgreSQL might still be starting)
+        for attempt in range(attempts):
+            try:
+                # Create connection with proper configuration (matching from_conn_string)
+                conn = Connection.connect(
+                    postgres_url,
+                    autocommit=True,
+                    prepare_threshold=0,
+                    row_factory=dict_row,
+                )
+                postgres = PostgresSaver(conn)
+
+                # Setup tables if they don't exist
+                postgres.setup()
+                owners = PostgresThreadOwners(
+                    conn, lock=getattr(postgres, "lock", None)
+                )
+                owners.setup()
+                # Shared by every caller of this process (a legacy engine
+                # without NATS too): no memory for a call for nobody.
+                checkpointer = OwnerBoundSaver(postgres, owners)
+
+                _shared_checkpointer = checkpointer
+                _shared_checkpointer_url = postgres_url
+                _shared_postgres_connection = conn
+                _shared_postgres_failure = None
+                return checkpointer
+
+            except Exception:
+                if attempt < attempts - 1:
+                    logger.warning(
+                        f"PostgreSQL connection attempt {attempt + 1} failed, retrying in 2 seconds..."
+                    )
+                    time.sleep(2)
+                else:
+                    raise
+
+    except ImportError:
+        logger.error(
+            "PostgreSQL checkpointer requested but langgraph.checkpoint.postgres not available. Falling back to in-memory."
+        )
+    except Exception as e:  # noqa: BLE001
+        # The URL carries the password: log its host only, and take
+        # the URL out of the driver's message (a DSN error echoes it).
+        error_msg = str(e).replace(postgres_url, "[POSTGRES_URL]")
+        if "nodename nor servname provided" in error_msg:
+            logger.error(
+                "PostgreSQL connection failed - cannot resolve hostname. Check if PostgreSQL is running and hostname is correct in POSTGRES_URL "
+                f"(host: {urlsplit(postgres_url).hostname})"
+            )
+            logger.error(
+                "Hint: If running outside Docker, use 'localhost' instead of 'postgres' in POSTGRES_URL"
+            )
+        else:
+            logger.error(f"Failed to initialize PostgreSQL checkpointer: {error_msg}")
+        logger.error("Falling back to in-memory checkpointer")
+    _shared_postgres_failure = (postgres_url, time_module.monotonic())
+    return None
+
+
+def _in_memory_checkpointer(*, anonymous: bool) -> BaseCheckpointSaver:
+    """This process's own memory, each thread bound to its owner. ``anonymous``:
+    keep memory for a call for nobody (a standalone script's)."""
+    return OwnerBoundSaver(MemorySaver(), InMemoryThreadOwners(), anonymous=anonymous)
+
+
+def shared_postgres_checkpointer() -> BaseCheckpointSaver | None:
+    """The agents' shared ``POSTGRES_URL`` memory, built here when no agent has
+    built it yet (agents are built lazily, after a turn binds its memory). One
+    connection attempt, no sleep; a failure is recorded, and none is tried
+    again for ``SHARED_POSTGRES_RETRY_SECONDS``. None when ``POSTGRES_URL`` is
+    unset or the memory cannot be reached."""
+    postgres_url = os.getenv("POSTGRES_URL")
+    if not postgres_url:
+        return None
+    with _shared_checkpointer_lock:
+        if (
+            _shared_checkpointer is not None
+            and _shared_checkpointer_url == postgres_url
+        ):
+            return _shared_checkpointer
+        failure = _shared_postgres_failure
+        if (
+            failure is not None
+            and failure[0] == postgres_url
+            and time_module.monotonic() - failure[1] < SHARED_POSTGRES_RETRY_SECONDS
+        ):
+            return None
+        return _shared_postgres(postgres_url, attempts=1)
 
 
 class AgentSharedState:
@@ -541,10 +658,14 @@ class AgentSharedState:
 
     def __init__(
         self,
-        thread_id: str = "1",
+        thread_id: str | None = None,
         current_active_agent: str | None = None,
         supervisor_agent: str | None = None,
     ):
+        # No thread given: a fresh one, never a shared default, whose memory
+        # another caller without a thread would read.
+        if thread_id is None:
+            thread_id = str(uuid.uuid4())
         assert isinstance(thread_id, str)
 
         self._thread_id = thread_id
@@ -847,7 +968,7 @@ class Agent(Expose):
         tools: list[Tool | BaseTool | Agent] | None = None,
         agents: list[Agent] | None = None,
         memory: BaseCheckpointSaver | None = None,
-        state: AgentSharedState = AgentSharedState(),
+        state: AgentSharedState | None = None,
         configuration: AgentConfiguration = AgentConfiguration(),
         event_queue: Queue | None = None,
         native_tools: list[dict] | None = None,
@@ -874,7 +995,8 @@ class Agent(Expose):
         logger.debug(f"'{self._name}' is being initialized")
         self._description = description
         self._markdown_pretty_display = markdown_pretty_display
-        self._state = state
+        # A state of its own unless given one (a default instance would be shared).
+        self._state = state if state is not None else AgentSharedState()
         self._original_tools = tools
         self._original_agents = agents
 
@@ -989,10 +1111,6 @@ class Agent(Expose):
             self._checkpointer = create_checkpointer()
         else:
             self._checkpointer = memory
-
-        # Randomize the thread_id to prevent the same thread_id to be used by multiple agents.
-        if os.getenv("ENV") == "dev":
-            self._state.set_thread_id(str(uuid.uuid4()))
 
         # We set the configuration.
         self._configuration = configuration
@@ -1768,8 +1886,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         if not extracted or cleaned.strip():
             return message
         if not all(
-            str(call.get("name") or "").startswith("transfer_to_")
-            for call in extracted
+            str(call.get("name") or "").startswith("transfer_to_") for call in extracted
         ):
             return message
 
@@ -2479,7 +2596,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                         update={
                             "messages": [
                                 ToolMessage(
-                                    content=f"Tool call {tool_name} failed: {e!s}",
+                                    content=tool_error_message(tool_name, e),
                                     name=tool_name,
                                     tool_call_id=tool_call["id"],
                                 )
@@ -2853,6 +2970,27 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         Yields:
             str: The model's response text
         """
+        # A turn no boundary bound (a script, the CLI) trusts the URLs of its own
+        # prompt, for this call only; the Nexus chat, /complete and the gateway
+        # bind the user's message alone (confirmation.py), never a preamble.
+        token = None
+        if agent_turn_trust.get() is None:
+            token = agent_turn_trust.set(
+                TurnTrust.from_text(self._stringify_content(prompt) or "")
+            )
+        try:
+            yield from self._stream_turn(prompt)
+        finally:
+            if token is not None:
+                try:
+                    agent_turn_trust.reset(token)
+                except ValueError:
+                    # Closed from another context (another turn's): its trust
+                    # is its own, and this one went with the context it was in.
+                    pass
+
+    def _stream_turn(self, prompt: str) -> Generator[dict[str, Any] | Any, None, None]:
+        """The turn of ``stream``, once its trust is bound."""
         prompt_str = self._stringify_content(prompt)
         self._publish_agent_event(
             AgentUserMessageReceived(
@@ -2869,7 +3007,9 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         notified = {}
 
         stream_config: RunnableConfig = {
-            "configurable": {"thread_id": self._state.thread_id}
+            # The caller travels with the run: the engine's memory binds each
+            # thread to it, and LangGraph saves writes outside this context.
+            "configurable": memory_config(self._state.thread_id)
         }
         # Default LangGraph limit is 25. A slides or documents turn (search,
         # then one batched write) needs more. 160 is the office-agent budget.
@@ -3231,7 +3371,18 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 
             fresh_state = AgentSharedState(thread_id=query.thread_id)
             new_agent = self.duplicate(agent_shared_state=fresh_state)
-            return new_agent.invoke(query.prompt)
+            try:
+                return new_agent.invoke(query.prompt)
+            except ThreadNotOwned as exc:
+                from fastapi import HTTPException
+
+                # Another principal's thread: refused, not a server error.
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            except ThreadClaimRace as exc:
+                from fastapi import HTTPException
+
+                # Released while claiming: a retry settles it.
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
 
         @router.post(
             f"/{route_name}/stream-completion" if route_name else "/stream-completion",

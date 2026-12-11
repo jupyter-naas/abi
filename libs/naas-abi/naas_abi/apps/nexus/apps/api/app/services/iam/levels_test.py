@@ -280,9 +280,13 @@ async def test_the_role_based_api_maps_onto_the_groups(world):
     people"."""
     await _team(world)
     levels = LEVELS.get(world.iam)
+    org_levels = LEVELS.of(world.iam, ORG)
     record = world.record
     assert _members(world, record.members_group_id) == {"viewer", "member", "wadmin"}
     assert _members(world, record.admins_group_id) == {"wadmin"}
+    # The organization's level groups (#905), and the platform's models groups in step.
+    assert _members(world, org_levels.members) == {"member", "wadmin"}
+    assert _members(world, org_levels.viewers) == {"viewer"}
     assert _members(world, levels.members) == {"member", "wadmin"}
     assert _members(world, levels.viewers) == {"viewer"}
     assert _members(world, levels.workspace_admins) == {"wadmin", "oadmin"}
@@ -298,19 +302,20 @@ async def test_the_role_based_api_maps_onto_the_groups(world):
     # Leaving the workspace keeps the level, which reaches nothing there any more.
     assert await MEMBERSHIPS.revoke("member", world.W)
     assert await MEMBERSHIPS.role_at("member", world.W) is None
-    assert await MEMBERSHIPS.level_of("member") == "member"
+    assert await MEMBERSHIPS.level_of("member", ORG) == "member"
 
 
 @pytest.mark.asyncio
-async def test_a_level_is_one_choice_for_every_workspace(world):
+async def test_a_level_is_one_choice_for_every_workspace_of_the_organization(world):
     await _team(world)
     beta = org_container("org-1") + "/nexus:workspace/ws-2"
     await MEMBERSHIPS.grant("member", "member", beta)
     assert await MEMBERSHIPS.role_at("member", beta) == "member"
-    # Made a viewer in W, by W's admin: a viewer in Beta too.
+    # Made a viewer in W, by W's admin: a viewer in Beta too, in the same organization
+    # (#905: and in no other).
     await MEMBERSHIPS.grant("member", "viewer", world.W, by=SimpleUser("wadmin"))
     assert await MEMBERSHIPS.role_at("member", beta) == "viewer"
-    assert await MEMBERSHIPS.level_of("member") == "viewer"
+    assert await MEMBERSHIPS.level_of("member", beta) == "viewer"
 
 
 @pytest.mark.asyncio
@@ -473,20 +478,26 @@ async def test_a_role_is_the_groups_and_policies_that_bear_on_the_workspace(worl
 @pytest.mark.asyncio
 async def test_the_role_groups_of_an_organization_and_of_the_platform(world):
     """An organization's Role is made of its people and admins groups (and its workspaces'
-    groups, to place someone in them); the platform's of its admins group; the levels at
-    each. A workspace's Role leaves its organization's to Organization › Users."""
+    groups, to place someone in them); the platform's of its admins group. The levels are
+    the organization's, at it and in its workspaces; the platform has none, and its model
+    groups are never a Role's choice (#905). A workspace's Role leaves its organization's
+    to Organization › Users."""
     await _team(world)
     org = await MEMBERSHIPS.role_groups(ORG)
     ws = await MEMBERSHIPS.role_groups(world.W)
     platform = await MEMBERSHIPS.role_groups(PLATFORM)
+    with as_service_account("api"):
+        mine, models = LEVELS.of(world.iam, ORG), LEVELS.get(world.iam)
     assert org.own and org.admins and {org.own, org.admins}.isdisjoint({ws.own, ws.admins})
     assert {org.own, org.admins} <= ws.elsewhere
-    assert platform.own is None and platform.admins and platform.members == org.members
+    assert (org.members, org.viewers) == (ws.members, ws.viewers) == mine.level_groups
+    assert platform.own is None and platform.admins
+    assert platform.members is None and platform.viewers is None
+    for groups in (org, ws, platform):
+        assert {models.members, models.viewers} <= groups.elsewhere
     member = world.principal("member")
     at_org, _ = await MEMBERSHIPS.held_at(ORG, member)
-    at_platform, _ = await MEMBERSHIPS.held_at(PLATFORM, member)
     assert ws.own in at_org and org.members in at_org
-    assert ws.own not in at_platform and org.members in at_platform
 
 
 @pytest.mark.asyncio
@@ -524,7 +535,8 @@ async def test_a_persons_page_names_their_groups_and_policies(world):
     """Users › a person lists their Role by name: groups and policies, an unknown id
     left out."""
     await _team(world)
-    levels = LEVELS.get(world.iam)
+    with as_service_account("api"):
+        levels = LEVELS.of(world.iam, ORG)  # a level is its organization's (#905)
     names = await MEMBERSHIPS.names_of([levels.members, "grp_gone"], ["builtin.member", "pol_gone"])
     assert names[levels.members] == "Members"
     assert names["builtin.member"]
@@ -563,8 +575,8 @@ async def test_the_people_gateway_joins_and_leaves_the_groups(world):
     await gateway.check("bob", seats, level="member", by="oadmin", organization_id="org-1")
     for seat in seats:
         assert await gateway.join("bob", seat, by="oadmin", level="member")
-    await gateway.set_level("bob", "member", by="oadmin")
-    record, levels = world.record, LEVELS.get(world.iam)
+    await gateway.set_level("bob", "member", container=world.W, by="oadmin")
+    record, levels = world.record, LEVELS.of(world.iam, ORG)
     assert "bob" in _members(world, record.admins_group_id)
     assert "bob" in _members(world, record.members_group_id)
     assert "bob" in _members(world, levels.members)
@@ -606,6 +618,25 @@ async def test_a_member_chats_with_the_member_set_and_a_viewer_does_not(world):
     assert not _can(world, "viewer", "model_registry:Chat", chosen)
     assert _can(world, "viewer", "model_registry:Embed", other)
     assert _can(world, "wadmin", "model_registry:Chat", other)
+
+
+@pytest.mark.asyncio
+async def test_access_of_names_a_level_per_organization_whatever_the_containers(world, monkeypatch):
+    """A membership container with no organization to name (the platform, a name of the
+    old grammar) is left out of the levels: never a failure (#905, review)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import memberships
+    from naas_abi_core.services.iam.names import PLATFORM, UNRESOLVED
+
+    await _team(world)
+    containers = memberships._Reading.containers
+
+    def with_unnamed(self, principal_id):
+        return [*containers(self, principal_id), PLATFORM, UNRESOLVED]
+
+    monkeypatch.setattr(memberships._Reading, "containers", with_unnamed)
+    summary = await MEMBERSHIPS.access_of("member")
+    assert summary is not None
+    assert summary.levels == ((ORG, "member"),) and summary.level == "member"
 
 
 # -- search sources (fix-permissions-offer) ----------------------------------------------

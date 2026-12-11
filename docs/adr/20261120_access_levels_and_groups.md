@@ -42,7 +42,8 @@ Administrators reason about people in two axes: **where** someone works (a works
    - **A Workspace Admin is a Member** with "<W> admins" for each workspace they administer.
    - **An Org Admin holds no level** (decided 2026-11-24): "<O> admins" reaches every workspace of O, so a level would give them nothing there. They hold one only when they also work where it does not reach (a workspace of another organization, or of none). The access move gives none otherwise, and takes out one a move of before left (said among the redundant groups).
    - **A person's level is one choice.** It can be changed by org admins, platform admins and the admins of any of the person's workspaces. It applies in all their workspaces and is audited. This is the one place where IAM allows a writer to change access beyond what they hold, and only for the generic level policies.
-   - **People with no workspace** are in "<O> people", a membership group of the organization. So are its admins and whoever holds a role at the organization itself. What it holds there is decision 12.
+    - **Superseded by #905** (security audit #904, finding B1): a level is chosen in each organization. Each organization owns its "Members" and "Viewers"; a level applies in the person's workspaces of that organization only, and only its admins (or the admins of the person's workspaces in it, or the platform admin) change it. Decision recorded in `libs/naas-abi-core/naas_abi_core/services/iam/AGENTS.md` ("Levels per organisation") and the Nexus `services/iam/AGENTS.md` ("Levels per organization and consent").
+  - **People with no workspace** are in "<O> people", a membership group of the organization. So are its admins and whoever holds a role at the organization itself. What it holds there is decision 12.
 
 2. **Generic level policies, written once.**
 
@@ -125,7 +126,7 @@ Administrators reason about people in two axes: **where** someone works (a works
 
 - **A person is a few group memberships and nothing attached to them directly.** On the audited deployment this means 491–651 memberships instead of 3,764 attachments, and 407 policies instead of 1,210. The higher figure counts a default admin assigned to the workspaces left empty.
 - **Core IAM evaluates a new scope.** Its memberships are cached per principal, invalidated on join and leave, and followed by the kick of the principal's connections. "Grant only what you hold" checks an addition to a membership group against what the group's level policies give there.
-- **A person has one level everywhere.** Administering a workspace is the only per-workspace exception. Being a Viewer in one workspace and a Member in another needs a capability group or a level change.
+- **A person has one level everywhere.** Administering a workspace is the only per-workspace exception. Being a Viewer in one workspace and a Member in another needs a capability group or a level change. *(Superseded by #905: one level per organization; a Viewer in one organization may be a Member in another.)*
 - **New modules reach no workspace until added to its allow-list,** where today they are offered everywhere unless denied.
 - **The catalog changes.** `DeleteWorkspace` moves to the Org Admin and `DeleteOrganization` to the Platform Admin. The Owner role stays declared, for the policies that name it, but nothing assigns it.
 - **People flows change in one place.** Since #1580, creating, adding and removing people goes through the people service's access gateway. Its grant changes from role and policies to level and groups, and the platform, organization and workspace user pages follow (S6).

@@ -204,3 +204,33 @@ def test_mcp_key_cache_keeps_only_live_entries(
 
     assert asyncio.run(verifier.verify_token(GOOD_KEY)) is not None
     assert "stale" not in verifier._accepted and len(verifier._accepted) == 1
+
+
+def test_a_revoked_key_is_refused_within_the_cache_bound(
+    server: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#904 Fn7: a key Nexus stops accepting is refused here at most
+    ``KEY_CACHE_SECONDS`` later; every tool call goes to Nexus with the key
+    anyway, which refuses it at once."""
+    import asyncio
+
+    assert server.KEY_CACHE_SECONDS <= 10
+
+    verifier = server.NexusKeyVerifier()
+    clock = [100.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    assert asyncio.run(verifier.verify_token(GOOD_KEY)) is not None
+
+    revoked = {"yes": False}
+    real_get = server.httpx.AsyncClient.get
+
+    async def get(self, url, **kwargs):
+        if revoked["yes"]:
+            return server.httpx.Response(401, request=server.httpx.Request("GET", url))
+        return await real_get(self, url, **kwargs)
+
+    monkeypatch.setattr(server.httpx.AsyncClient, "get", get)
+    revoked["yes"] = True
+
+    clock[0] += server.KEY_CACHE_SECONDS + 0.001
+    assert asyncio.run(verifier.verify_token(GOOD_KEY)) is None

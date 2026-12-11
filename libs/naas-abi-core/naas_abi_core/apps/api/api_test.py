@@ -435,7 +435,7 @@ def keyed_api(monkeypatch):
     monkeypatch.setattr(
         api, "engine", SimpleNamespace(get=lambda: SimpleNamespace(services=services))
     )
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
+    monkeypatch.setenv("ABI_API_KEY", "deployment-key-5c1f8e2a9b7d4036e8a1")
     app = FastAPI()
     for router in (
         api.agents_router,
@@ -465,9 +465,9 @@ def test_every_invocation_route_is_behind_the_deployment_key_check():
         if isinstance(route, APIRoute) and route.path.startswith(ROUTER_PREFIXES)
     ]
     for route in routes:
-        assert any(d.call is api.is_token_valid for d in route.dependant.dependencies), (
-            route.path
-        )
+        assert any(
+            d.call is api.is_token_valid for d in route.dependant.dependencies
+        ), route.path
 
 
 def test_a_personal_key_is_refused_on_every_invocation_route(keyed_api):
@@ -482,7 +482,9 @@ def test_a_personal_key_is_refused_on_every_invocation_route(keyed_api):
     client, iam = keyed_api
     with as_service_account("engine"):
         ada = iam.ensure_user("https://idp.example", "ada")
-    scope = ({"effect": "Allow", "actions": ["triple_store:Query"], "resources": ["*"]},)
+    scope = (
+        {"effect": "Allow", "actions": ["triple_store:Query"], "resources": ["*"]},
+    )
     with use_call_context(
         CallContext(principal=service_account("api"), on_behalf_of=user(ada.id))
     ):
@@ -532,7 +534,12 @@ def test_a_coding_agents_key_and_garbage_are_refused_too(keyed_api):
             resource="http://coder:8378",
             expires_at=datetime.now(UTC) + timedelta(days=1),
         ).value
-    for token in (coding, "abi_pk_aaaaaaaaaaaaaaaa_nope", "abi_sk_aaaaaaaaaaaaaaaa_nope", "x"):
+    for token in (
+        coding,
+        "abi_pk_aaaaaaaaaaaaaaaa_nope",
+        "abi_sk_aaaaaaaaaaaaaaaa_nope",
+        "x",
+    ):
         for prefix in ROUTER_PREFIXES:
             assert _post(client, prefix, token).status_code == 401, prefix
 
@@ -540,6 +547,6 @@ def test_a_coding_agents_key_and_garbage_are_refused_too(keyed_api):
 def test_the_deployment_key_still_runs_on_every_invocation_route_as_api(keyed_api):
     client, _ = keyed_api
     for prefix in ROUTER_PREFIXES:
-        response = _post(client, prefix, "deployment-key")
+        response = _post(client, prefix, "deployment-key-5c1f8e2a9b7d4036e8a1")
         assert (response.status_code, response.json()) == (200, {"ran": True}), prefix
     assert client.post("/agents/thing").status_code == 401  # no credential at all

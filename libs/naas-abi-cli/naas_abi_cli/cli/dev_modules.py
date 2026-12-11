@@ -19,6 +19,7 @@ No signing secret, broker password or other key reaches it: the CLI's own
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import string
@@ -159,17 +160,51 @@ def builtin_identity(issuer: str, client_secret: str) -> dict:
     }
 
 
-def idp_environment(api_origin: str, client_secret: str) -> dict[str, str]:
+def idp_environment(
+    api_origin: str,
+    client_secret: str,
+    *,
+    web_origin: str | None = None,
+    signup: bool = True,
+) -> dict[str, str]:
     """What the built-in IdP module is told: where it is served, the client ABI
-    signs in as, and (dev only, the mail goes to a local file) that an address
-    may register itself. ``api_origin``: where the browser reaches the API."""
-    return {
+    signs in as (and where Nexus's sign-out returns: its login page on
+    ``web_origin``), and, with ``signup`` (dev only, the mail goes to a local
+    file), that an address may register itself. ``api_origin``: where the
+    browser reaches the API."""
+    env = {
         IDP_ISSUER_ENV: f"{api_origin}/idp",
         "ABI_IDP_CLIENT_ID": IDP_CLIENT_ID,
         "ABI_IDP_CLIENT_SECRET": client_secret,
         "ABI_IDP_REDIRECT_URIS": f"{api_origin}/api/auth/oidc/callback",
-        "ABI_IDP_SIGNUP": "1",
     }
+    if web_origin:
+        env["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"] = f"{web_origin}/auth/login"
+    if signup:
+        env["ABI_IDP_SIGNUP"] = "1"
+    return env
+
+
+IDP_SIGNUP_ENV = "ABI_DEV_IDP_SIGNUP"
+
+
+def idp_signup_allowed(bind_host: str, env: Mapping[str, str]) -> bool:
+    """Whether ``abi dev up`` lets any address register at the built-in IdP:
+    on a loopback bind (``ABI_DEV_BIND_HOST``, 127.0.0.1 by default), where only
+    this machine reaches it. A wider bind (0.0.0.0) opens the sign-in page to
+    the network, so registration stays off there unless ``ABI_DEV_IDP_SIGNUP=1``
+    asks for it (``0`` turns it off on loopback too)."""
+    asked = env.get(IDP_SIGNUP_ENV, "").strip().lower()
+    if asked in ("1", "true", "yes", "on"):
+        return True
+    if asked in ("0", "false", "no", "off"):
+        return False
+    if bind_host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(bind_host).is_loopback
+    except ValueError:
+        return False
 
 
 def read_overlay(path: Path) -> dict:

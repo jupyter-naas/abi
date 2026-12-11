@@ -51,3 +51,24 @@ def test_naas_secret_keeps_its_api_key_out_of_errors_and_logs(monkeypatch):
     assert api_key not in str(raised.value)
     assert "https://secrets.example" in str(raised.value)
     assert logged and not any(api_key in line for line in logged)
+
+
+@pytest.mark.parametrize("operation", ["get", "remove"])
+def test_naas_secret_puts_the_key_in_one_path_segment(monkeypatch, operation):
+    # requests collapses dot segments: an unquoted "mod/../../admin/x" would
+    # reach https://api.naas.ai/admin/x with the API key.
+    import requests
+    from naas_abi_core.services.secret.adaptors.secondary.NaasSecret import NaasSecret
+
+    sent: list[str] = []
+
+    def record(url, *args, **kwargs):
+        sent.append(requests.Request("GET", url).prepare().url)
+        response = requests.Response()
+        response.status_code = 404
+        return response
+
+    monkeypatch.setattr(requests, operation if operation == "get" else "delete", record)
+    adapter = NaasSecret("key", "https://api.naas.ai")
+    getattr(adapter, operation)("mod/../../admin/x")
+    assert sent == ["https://api.naas.ai/secret/mod%2F..%2F..%2Fadmin%2Fx"]

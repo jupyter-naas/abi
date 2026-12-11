@@ -5,6 +5,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User
 from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
@@ -22,7 +23,10 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__prima
 from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__schemas import (
     ChatRequest,
 )
-from naas_abi.apps.nexus.apps.api.app.services.chat.service import ProviderNotConfiguredError
+from naas_abi.apps.nexus.apps.api.app.services.chat.service import (
+    AgentMemoryUnavailable,
+    ProviderNotConfiguredError,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ollama import DEFAULT_CHAT_MODEL_TAG
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
     ProviderConfig,
@@ -343,6 +347,7 @@ async def stream_chat_response(
 
     now = datetime.now(UTC).replace(tzinfo=None)
     client_ctx = request.context if isinstance(request.context, dict) else {}
+    confirmation_channel = None
 
     async with AsyncSessionLocal() as db:
         try:
@@ -353,6 +358,16 @@ async def stream_chat_response(
                     current_user=current_user,
                     now=now,
                 )
+                if provider.type == "abi":
+                    # The in-process engine agent reads its memory: bind it to
+                    # the user before the turn. Not bound, the turn does not run
+                    # (its first write would set the user's older memory aside).
+                    try:
+                        await registry.chat.adopt_agent_memory(
+                            str(current_user.id), conversation_id
+                        )
+                    except AgentMemoryUnavailable as exc:
+                        raise HTTPException(status_code=503, detail=str(exc)) from exc
                 # Tag agent-emitted events (AgentToolCalled, AgentAIMessageEmitted, …)
                 # with request identity. Set on the request's asyncio context so
                 # nested awaits and the Thread spawned by Agent.stream_invoke
@@ -385,6 +400,17 @@ async def stream_chat_response(
                 if email:
                     agent_user_email.set(str(email))
                 agent_chat_id.set(str(conversation_id))
+                # The turn can ask its user to confirm a tool call (an approve/deny
+                # prompt in this stream, answered at POST /confirmations/{id}); the
+                # URLs of the user's own message open without one.
+                from naas_abi_core.services.agent.confirmation import bind_turn
+
+                confirmation_channel = bind_turn(
+                    user_id=str(current_user.id),
+                    thread_id=str(conversation_id),
+                    user_message=request.message or "",
+                    channel=True,
+                )
                 # The agents this turn may run and reach as sub-agents: those
                 # the caller may use where the turn is stored, whatever the
                 # request names (the in-process runtime refuses any other).
@@ -611,6 +637,11 @@ async def stream_chat_response(
                     conversation_id=conversation_id,
                     user_id=current_user.id,
                 )
+                provider_messages = await registry.chat.apply_skill_invocation(
+                    provider_messages,
+                    user_id=current_user.id,
+                    workspace_id=request.workspace_id,
+                )
                 prior_messages = list(request.messages or [])
                 system_prompt = await registry.chat.build_system_prompt(
                     agent=request.agent,
@@ -800,7 +831,26 @@ async def stream_chat_response(
 
                 yield_data = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 yield yield_data
+                for frame in confirmation_frames():
+                    yield frame
                 await maybe_flush_incremental()
+
+        def confirmation_frames() -> list[str]:
+            """The tool calls the turn asked its user to confirm since the last
+            frame, each an approve/deny prompt for the web."""
+            if confirmation_channel is None:
+                return []
+            frames = []
+            for pending in confirmation_channel.drain():
+                frames.append(
+                    "data: "
+                    + json.dumps(
+                        {"event": "confirmation", "confirmation": pending.view()},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+            return frames
 
         async def persist_final_metadata() -> None:
             if not assistant_msg_id:

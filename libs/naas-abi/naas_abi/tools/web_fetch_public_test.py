@@ -16,8 +16,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpcore
 import pytest
+from naas_abi_core.services.agent.confirmation import confirmations_granted
 
 from naas_abi.tools import slides_tools, web_tools
+
+
+@pytest.fixture(autouse=True)
+def _confirmed() -> Iterator[None]:
+    """The address guard, past the user's confirmation (``web_tools_test``)."""
+    with confirmations_granted():
+        yield
+
 
 LOOPBACK = "127.0.0.1"
 PUBLIC = "93.184.216.34"

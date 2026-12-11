@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime, timedelta
 
+import jwt
 import pytest
 
 from naas_abi_core.engine import nats_auth
@@ -333,6 +334,48 @@ def test_a_renewal_never_outlives_the_cap(h, iam, bob, people):
         )
     cap = start + nats_auth.MAX_DELEGATION_SECONDS
     assert renewed.expires_at <= cap
+
+
+def _renew(h, iam, requester, token):
+    with h.as_(requester):
+        return iam.exchange_token(
+            TokenExchange(
+                subject_token=token,
+                subject_token_type=TOKEN_TYPE_JWT,
+                audience=AGENT_AUDIENCE,
+            )
+        )
+
+
+def test_a_delegation_signed_by_a_retired_key_is_not_renewed(h, iam, bob, people):
+    """Renewal verifies as of the token's own ``iat``: a key retired since (and
+    so maybe leaked: its private half is deleted, not destroyed everywhere)
+    would sign back-dated tokens that renew (finding E6)."""
+    now = datetime.now(UTC)
+    iam.tokens._clock = lambda: now - timedelta(hours=2)
+    first = _vouched(iam, bob.id, AGENT_AUDIENCE, resource=MODULE)
+    iam.tokens._clock = lambda: datetime.now(UTC)
+    assert _renew(h, iam, people, first.token).token  # its key is current
+    kid = jwt.get_unverified_header(first.token)["kid"]
+    iam.store.retire_signing_key(kid, now - timedelta(hours=1))
+    iam.exchange_verifier._fetched_at = float("-inf")  # the JWKS read again
+    with pytest.raises(InvalidServiceTokenError, match="retired"):
+        _renew(h, iam, people, first.token)
+
+
+def test_a_delegation_starting_after_it_was_issued_is_not_renewed(h, iam, bob, people):
+    """``abi_since`` after ``iat`` would push the 8-hour cap out of reach."""
+    issued = iam.tokens.issue(
+        bob.id,
+        kind="user",
+        audience=AGENT_AUDIENCE,
+        actor=people.id,
+        actor_name="module/acme/people",
+        since=int(time.time()) + 86_400,
+        resource=MODULE,
+    )
+    with pytest.raises((InvalidServiceTokenError, PermissionDeniedError)):
+        _renew(h, iam, people, issued.token)
 
 
 # -- scope: an exchange only narrows --------------------------------------------------------

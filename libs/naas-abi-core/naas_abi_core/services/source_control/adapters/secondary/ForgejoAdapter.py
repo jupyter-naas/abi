@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import base64
+import functools
 import posixpath
 import re
 import secrets
 import threading
 import time
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Callable, Iterator, Sequence
+from typing import Any, TypeVar
 from urllib.parse import quote
 
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -47,6 +48,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ValidationError,
     WorkflowRun,
 )
+from naas_abi_core.utils.Logger import logger
 
 # Forgejo/Gitea commit-status state -> normalized check state.
 _CHECK_SUCCESS = {"success"}
@@ -136,6 +138,39 @@ def _is_upsert_race(exc: BaseException) -> bool:
     )
 
 
+# How long a git token lives: a working day. Forgejo tokens do not expire on
+# their own; ``mint_git_token`` deletes them once past this.
+DEFAULT_GIT_TOKEN_TTL_SECONDS = 8 * 3600
+
+
+# 50 000 items at 50 a page: far more than a listing holds.
+_MAX_PAGES = 1000
+
+
+def _pages(
+    fetch: Callable[[int], Any], key: Callable[[dict[str, Any]], str]
+) -> Iterator[list[dict[str, Any]]]:
+    """The new items of each page of a listing (``fetch(page)``, from 1), until
+    a page brings none. The server caps a page (``[api] MAX_RESPONSE_ITEMS``, 50
+    by default, may be less): a short page is not the last one, an empty page
+    is. An item seen before (``key``) is not new, and a page limit stops the
+    loop too: a server that ignores ``page`` gives the same page again."""
+    seen: set[str] = set()
+    for page in range(1, _MAX_PAGES + 1):
+        result = fetch(page)
+        items = result if isinstance(result, list) else []
+        new = [i for i in items if isinstance(i, dict) and key(i) not in seen]
+        if not new:
+            return
+        seen.update(key(i) for i in new)
+        yield new
+
+
+def _repo_key(repo: dict[str, Any]) -> str:
+    owner = (repo.get("owner") or {}).get("login")
+    return str(repo.get("id") or repo.get("full_name") or f"{owner}/{repo.get('name')}")
+
+
 class ForgejoAdapter(ISourceControlAdapter):
     """Secondary adapter for Forgejo/Gitea over its REST API (v1).
 
@@ -153,9 +188,11 @@ class ForgejoAdapter(ISourceControlAdapter):
         organization: str = "",
         timeout: int = 30,
         session: Any | None = None,
+        git_token_ttl_seconds: int = DEFAULT_GIT_TOKEN_TTL_SECONDS,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._admin_token = admin_token
+        self._git_token_ttl = max(60, int(git_token_ttl_seconds))
         self._organization = organization
         self._timeout = timeout
         self._session = session if session is not None else _default_session()
@@ -171,6 +208,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         extra_headers: dict[str, str] | None = None,
         basic_auth: tuple[str, str] | None = None,
         raw: bool = False,
+        sudo: str | None = None,
     ) -> Any:
         if not _plain_route(path):
             raise ValidationError(f"Invalid API path: {path!r}")
@@ -187,6 +225,10 @@ class ForgejoAdapter(ISourceControlAdapter):
         }
         if extra_headers:
             headers.update(extra_headers)
+        if sudo and basic_auth is None:
+            # The admin token acts as ``sudo``: the forge records and checks
+            # that user (author, reviewer, merger), never the administrator.
+            headers["Sudo"] = sudo
         response = self._session.request(
             method, url, headers=headers, json=json, timeout=self._timeout
         )
@@ -378,16 +420,12 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_repo(created)
 
     def list_repos(self) -> list[Repo]:
-        # Every page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default).
-        repos: list[Repo] = []
-        page = 1
-        while True:
+        # Every page (``_pages``).
+        def fetch(page: int) -> Any:
             result = self._request("GET", f"/repos/search?limit=50&page={page}")
-            items = (result.get("data", []) if isinstance(result, dict) else result) or []
-            repos += [self._to_repo(r) for r in items]
-            if len(items) < 50:
-                return repos
-            page += 1
+            return result.get("data", []) if isinstance(result, dict) else result
+
+        return [self._to_repo(r) for items in _pages(fetch, _repo_key) for r in items]
 
     def add_collaborator(
         self, *, repo_id: str, username: str, permission: str = "write"
@@ -399,6 +437,56 @@ class ForgejoAdapter(ISourceControlAdapter):
             self._repo(repo_id, f"/collaborators/{_seg(username)}"),
             json={"permission": permission},
         )
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        try:
+            self._request(
+                "DELETE", self._repo(repo_id, f"/collaborators/{_seg(username)}")
+            )
+        except SourceControlError as exc:
+            if exc.status != 404:
+                raise  # 404: not a collaborator, or no such repository
+
+    def list_user_repos(self, *, username: str) -> list[str]:
+        # As the user: every repository it reaches, page by page; its own are
+        # not collaborations.
+        repo_ids: list[str] = []
+        listing = _pages(
+            lambda page: self._request(
+                "GET", f"/user/repos?limit=50&page={page}", sudo=username
+            ),
+            _repo_key,
+        )
+        for items in listing:
+            for repo in items:
+                owner = str((repo.get("owner") or {}).get("login") or "")
+                full_name = str(repo.get("full_name") or "")
+                # Collaborations only: a repository reached through a team is
+                # none, and remove_collaborator cannot take it away.
+                if (
+                    full_name
+                    and owner.lower() != username.lower()
+                    and self._is_collaborator(full_name, username)
+                ):
+                    repo_ids.append(full_name)
+        return repo_ids
+
+    def _is_collaborator(self, repo_id: str, username: str) -> bool:
+        """Whether ``username`` is a collaborator of ``repo_id``. A check the
+        forge does not answer counts as one: IAM is then asked, and the
+        removal still runs, rather than the whole mint failing."""
+        try:
+            self._request(
+                "GET", self._repo(repo_id, f"/collaborators/{_seg(username)}")
+            )
+        except SourceControlError as exc:
+            if exc.status == 404:
+                return False
+            logger.warning(
+                f"Whether {username} is a collaborator of {repo_id} could not be "
+                f"read ({exc.status}): taken as one"
+            )
+        return True
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -706,9 +794,25 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        branches = self._request("GET", self._repo(repo_id, "/branches"))
-        items = branches if isinstance(branches, list) else []
-        return [self._to_branch(b) for b in items]
+        # Every page, until an empty one: the server caps a page
+        # (MAX_RESPONSE_ITEMS, 50 by default, may be less). A page limit stops
+        # a server that ignores ``page`` (it gives the same page again).
+        listing = _pages(
+            lambda page: self._request(
+                "GET", self._repo(repo_id, f"/branches?limit=50&page={page}")
+            ),
+            lambda b: str(b.get("name") or ""),
+        )
+        return [self._to_branch(b) for items in listing for b in items]
+
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        # A wildcard route, as for delete: each segment encoded, slashes kept.
+        # Forgejo reads ``refs/heads/<name>`` only; a 404 is BranchNotFoundError.
+        branch = self._request("GET", self._repo(repo_id, f"/branches/{_segs(name)}"))
+        found = self._to_branch(branch if isinstance(branch, dict) else {})
+        if found.name != name:
+            raise BranchNotFoundError(name)
+        return found
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         branch = self._request(
@@ -743,6 +847,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
         payload: dict[str, Any] = {
             "title": title,
@@ -752,7 +857,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         }
         if reviewers:
             payload["assignees"] = reviewers
-        pull = self._request("POST", self._repo(repo_id, "/pulls"), json=payload)
+        pull = self._request(
+            "POST", self._repo(repo_id, "/pulls"), json=payload, sudo=actor
+        )
         return self._to_proposal(repo_id, pull)
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -823,6 +930,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
         if path is not None:
             review = self._request(
@@ -835,6 +943,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                         {"path": path, "body": body, "new_position": line}
                     ],
                 },
+                sudo=actor,
             )
             return Comment(
                 id=str(review.get("id", "")),
@@ -848,17 +957,25 @@ class ForgejoAdapter(ISourceControlAdapter):
             "POST",
             self._repo(repo_id, f"/issues/{int(number)}/comments"),
             json={"body": body},
+            sudo=actor,
         )
         return self._to_comment(comment)
 
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
         forge_event = _REVIEW_EVENTS.get(event.lower(), event.upper())
         review = self._request(
             "POST",
             self._repo(repo_id, f"/pulls/{int(number)}/reviews"),
             json={"event": forge_event, "body": body},
+            sudo=actor,
         )
         return self._to_review(review)
 
@@ -891,11 +1008,28 @@ class ForgejoAdapter(ISourceControlAdapter):
             },
         )
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        rules = self._request("GET", self._repo(repo_id, "/branch_protections"))
+        required = 0
+        for rule in rules if isinstance(rules, list) else []:
+            pattern = str(rule.get("rule_name") or rule.get("branch_name") or "")
+            if pattern and _glob_match(pattern, branch):
+                required = max(required, int(rule.get("required_approvals") or 0))
+        return required
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
         result = self._request(
             "POST",
             self._repo(repo_id, f"/pulls/{int(number)}/merge"),
             json={"Do": method},
+            sudo=actor,
         )
         if isinstance(result, dict) and result.get("sha"):
             return MergeResult(
@@ -903,30 +1037,159 @@ class ForgejoAdapter(ISourceControlAdapter):
             )
         return MergeResult(merged=True, sha=None, message=None)
 
-    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
-        # ``user_id`` is the forge USERNAME. Forgejo/Gitea's token endpoint
-        # requires BASIC auth as the user and rejects admin-token + Sudo
+    def mint_git_token(
+        self, *, user_id: str, external_id: str | None = None, label: str = ""
+    ) -> str:
+        # ``user_id`` is the forge USERNAME. Forgejo/Gitea's token endpoints
+        # require BASIC auth as the user and reject admin-token + Sudo
         # ("auth required"). So the admin resets a throwaway password, then we
-        # basic-auth as the user to mint a scoped token (the password is never
-        # persisted or returned). Token names must be unique per user. The
-        # PATCH keeps the user's binding to its principal (login_name).
+        # basic-auth as the user (the password is never persisted or returned).
+        # Forgejo tokens never expire: the name carries the end of the token's
+        # life (``abi-<label>-<unix end>-<hex>``), and each mint deletes the
+        # user's tokens past it (and those named before, with no end).
+        def mint(password: str) -> str:
+            now = int(time.time())
+            self._delete_expired(user_id, password, now)
+            token = self._request(
+                "POST",
+                f"/users/{_seg(user_id)}/tokens",
+                json={
+                    "name": (
+                        f"abi-{_token_label(label)}-{now + self._git_token_ttl}"
+                        f"-{secrets.token_hex(4)}"
+                    ),
+                    "scopes": ["write:repository"],
+                },
+                basic_auth=(user_id, password),
+            )
+            return str(token.get("sha1") or token.get("token") or "")
+
+        return self._as_user(user_id, external_id or user_id, mint)
+
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        user = self._user(user_id)
+        if user is None:
+            return 0
+        wanted = None if label is None else _token_label(label)
+
+        def revoke(password: str) -> int:
+            revoked = 0
+            for token_id, token_label, _end in self._abi_tokens(user_id, password):
+                if wanted is None or token_label == wanted:
+                    self._delete_token(user_id, password, token_id)
+                    revoked += 1
+            return revoked
+
+        # The PATCH keeps the user's binding to its principal (login_name).
+        return self._as_user(user_id, str(user.get("login_name") or user_id), revoke)
+
+    def sweep_git_tokens(self) -> int:
+        """Each forge user bound to a principal: of the local source
+        (``source_id`` 0, as ``find_user`` reads bindings: never an LDAP or
+        OAuth user, whose source the password reset would change), its
+        ``login_name`` set and not its own login, and no administrator. Its
+        expired ``abi-`` tokens go. A user the sweep cannot act as (two-factor
+        authentication, a prohibited login) is logged and skipped."""
+        swept = 0
+        listing = _pages(
+            lambda page: self._request(
+                "GET", f"/admin/users?source_id=0&limit=50&page={page}"
+            ),
+            lambda u: str(u.get("id") or u.get("login")),
+        )
+        for users in listing:
+            for user in users:
+                login = str(user.get("login") or "")
+                bound = str(user.get("login_name") or "")
+                if (
+                    not login
+                    or user.get("is_admin")
+                    or int(user.get("source_id") or 0) != 0
+                    or not bound
+                    or bound == login
+                ):
+                    continue
+                try:
+                    swept += self._as_user(
+                        login,
+                        bound,
+                        functools.partial(
+                            self._delete_expired, login, now=int(time.time())
+                        ),
+                    )
+                except SourceControlError as exc:
+                    if exc.status != 404:  # 404: gone since it was listed
+                        logger.warning(
+                            f"The expired git tokens of forge user {login} were not "
+                            f"revoked ({exc.status}): {exc}"
+                        )
+        return swept
+
+    def _delete_expired(self, username: str, password: str, now: int) -> int:
+        deleted = 0
+        for token_id, _label, end in self._abi_tokens(username, password):
+            if end is None or end <= now:
+                self._delete_token(username, password, token_id)
+                deleted += 1
+        return deleted
+
+    def _as_user(
+        self, username: str, external_id: str, work: Callable[[str], _T]
+    ) -> _T:
+        """Run ``work(password)`` with a throwaway password set for
+        ``username``: one at a time for a user in this process (a reset would
+        refuse the other's basic auth), tried once again after a 401 (another
+        process reset it in between)."""
+        with _user_lock(username):
+            for attempt in (1, 2):
+                password = self._user_password(username, external_id)
+                try:
+                    return work(password)
+                except AccessDeniedError as exc:
+                    if exc.status != 401 or attempt == 2:
+                        raise
+        raise AssertionError("unreachable")
+
+    def _user_password(self, username: str, external_id: str) -> str:
+        """A throwaway password the admin sets for ``username`` (keeping its
+        binding to ``external_id``), to call the token endpoints as it."""
         password = secrets.token_urlsafe(24)
         self._bind(
-            user_id,
-            external_id or user_id,
-            password=password,
-            must_change_password=False,
+            username, external_id, password=password, must_change_password=False
         )
-        token = self._request(
-            "POST",
-            f"/users/{_seg(user_id)}/tokens",
-            json={
-                "name": f"abi-{user_id}-{secrets.token_hex(4)}",
-                "scopes": ["write:repository"],
-            },
-            basic_auth=(user_id, password),
+        return password
+
+    def _abi_tokens(
+        self, username: str, password: str
+    ) -> list[tuple[str, str | None, int | None]]:
+        """``(id, label, end)`` of each token ``mint_git_token`` made for the
+        user; ``end`` None for one named before tokens carried their end."""
+        found: list[tuple[str, str | None, int | None]] = []
+        listing = _pages(
+            lambda page: self._request(
+                "GET",
+                f"/users/{_seg(username)}/tokens?limit=50&page={page}",
+                basic_auth=(username, password),
+            ),
+            lambda t: str(t.get("id")),
         )
-        return str(token.get("sha1") or token.get("token") or "")
+        for items in listing:
+            for token in items:
+                parsed = _parse_token_name(str(token.get("name") or ""))
+                if parsed is not None and token.get("id") is not None:
+                    found.append((str(token["id"]), *parsed))
+        return found
+
+    def _delete_token(self, username: str, password: str, token_id: str) -> None:
+        try:
+            self._request(
+                "DELETE",
+                f"/users/{_seg(username)}/tokens/{_seg(token_id)}",
+                basic_auth=(username, password),
+            )
+        except SourceControlError as exc:
+            if exc.status != 404:
+                raise  # 404: already gone
 
     # -- mappers ------------------------------------------------------------
 
@@ -1062,6 +1325,57 @@ class ForgejoAdapter(ISourceControlAdapter):
     def _actor(payload: dict) -> str:
         user = payload.get("user", {}) or {}
         return user.get("login", "") or payload.get("author", "")
+
+
+_USER_LOCKS: dict[str, threading.Lock] = {}
+_USER_LOCKS_GUARD = threading.Lock()
+_T = TypeVar("_T")
+
+
+def _user_lock(username: str) -> threading.Lock:
+    """One lock per forge user, for the calls that reset its password."""
+    with _USER_LOCKS_GUARD:
+        return _USER_LOCKS.setdefault(username.lower(), threading.Lock())
+
+
+def _glob_match(pattern: str, name: str) -> bool:
+    """A branch protection rule's glob, as Forgejo reads it: ``*`` and ``?``
+    stop at ``/``, ``**`` crosses it."""
+    regex = ""
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            regex += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            regex += "[^/]*"
+            i += 1
+        elif pattern[i] == "?":
+            regex += "[^/]"
+            i += 1
+        else:
+            regex += re.escape(pattern[i])
+            i += 1
+    return re.fullmatch(regex, name) is not None
+
+
+def _token_label(label: str) -> str:
+    """What a token is for, as its name carries it: lowercase letters, digits
+    and ``-``; ``git`` when nothing names it."""
+    return re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40] or "git"
+
+
+def _parse_token_name(name: str) -> tuple[str | None, int | None] | None:
+    """``(label, end)`` of a token ``mint_git_token`` named
+    (``abi-<label>-<end>-<hex>``); ``(None, None)`` for one named before
+    (``abi-<user>-<hex>``, no end); None for a token it did not make."""
+    if not name.startswith("abi-"):
+        return None
+    head, _, _hex = name.rpartition("-")
+    label_part, _, end = head.rpartition("-")
+    if not label_part.startswith("abi-") or not end.isdigit():
+        return (None, None)
+    return (label_part[len("abi-") :], int(end))
 
 
 def _default_session() -> Any:

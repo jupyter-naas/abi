@@ -705,7 +705,7 @@ def test_clone_url_uses_the_local_checkout_when_git_is_on_disk() -> None:
     and the document view shows "Coder runtime unavailable".
     """
     sc = _FakeRepoSC("file:///tmp/git/abi/monorepo")
-    url = documents_api._git_clone_url(sc, "abi/monorepo", username="git", token="local")
+    url = documents_api._git_clone_url(sc, "abi/monorepo")
     assert url == "file:///tmp/git/abi/monorepo"
     assert "forgejo" not in url
     # Three slashes and no fourth component: the username and token must not be
@@ -714,10 +714,11 @@ def test_clone_url_uses_the_local_checkout_when_git_is_on_disk() -> None:
     assert url.startswith("file:///")
 
 
-def test_clone_url_keeps_authenticated_http_for_a_real_forge() -> None:
+def test_clone_url_carries_no_credential_for_a_real_forge() -> None:
+    """A URL is written to the checkout\'s .git/config: no token in it (C4)."""
     sc = _FakeRepoSC("http://forgejo:3000/abi/monorepo.git")
-    url = documents_api._git_clone_url(sc, "abi/monorepo", username="git", token="tok en")
-    assert url.startswith("http://git:tok%20en@")
+    url = documents_api._git_clone_url(sc, "abi/monorepo")
+    assert "@" not in url
     assert url.endswith("/abi/monorepo.git")
 
 
@@ -726,8 +727,8 @@ def test_clone_url_falls_back_when_the_adapter_cannot_describe_the_repo() -> Non
         def ensure_repo(self, **_kwargs):
             raise RuntimeError("nope")
 
-    url = documents_api._git_clone_url(_Broken(), "abi/monorepo", username="git", token="t")
-    assert url.startswith("http://git:t@")
+    url = documents_api._git_clone_url(_Broken(), "abi/monorepo")
+    assert url.startswith("http://") and "@" not in url
 
 
 _LOCAL_SIDECAR_BASE = "http://127.0.0.1:18999"
@@ -1610,6 +1611,136 @@ def test_versions_from_commits_tracks_running_total_per_commit() -> None:
         "5": "0.2.0",
         "6": "0.2.1",
     }
+
+
+class _StoppedCoderWorkspace(_FakeLocalCoding):
+    """A Coder workspace of before the account rename (Cn5), stopped: Coder
+    names no sidecar (no runtime binding); the next build names the container
+    after the owner's new account."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self._name = name
+        self.phase = "stopped"
+        self.started: list[dict] = []
+
+    def _status(self):
+        from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+            WorkspaceStatus,
+        )
+
+        return WorkspaceStatus(
+            id="env-coder-1", name=self._name, phase=self.phase, agent_ready=True
+        )
+
+    def get_runtime_binding(self, *, workspace_id: str):
+        del workspace_id
+        return None
+
+    def get_status(self, *, workspace_id: str):
+        del workspace_id
+        return self._status()
+
+    def list_environments(self, *, user_id: str):
+        del user_id
+        return [self._status()]
+
+    def start(self, *, workspace_id: str, params=None):
+        del workspace_id
+        self.started.append(dict(params or {}))
+        self.phase = "running"
+        return self._status()
+
+    def stop(self, *, workspace_id: str):
+        del workspace_id
+        self.phase = "stopped"
+        return self._status()
+
+
+@pytest.mark.parametrize("forge_down", [False, True])
+@pytest.mark.parametrize("legacy_name", [False, True])
+def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
+    monkeypatch, tmp_path, legacy_name, forge_down
+) -> None:
+    """``legacy_name``: a workspace of before named ``sections-<slug>``; the URL
+    comes from the workspace's real name, not the name a new one gets."""
+    import anyio
+    from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+        account_username,
+    )
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    slug = "renamed-document"
+    name = (
+        documents_api._legacy_coder_workspace_name(slug)
+        if legacy_name
+        else documents_api._coder_workspace_name("ws-test", slug)
+    )
+    expected = f"http://coder-{account_username('user-1')}-{name.lower()}:8378"
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}"
+
+    async def _scenario():
+        engine = create_async_engine(db_url)
+        async with engine.begin() as conn:
+            await conn.run_sync(CodingEnvironmentModel.__table__.create)
+        session = async_sessionmaker(engine, expire_on_commit=False)()
+        session.add(
+            CodingEnvironmentModel(
+                id="env-coder-1",
+                workspace_id="ws-test",
+                user_id="user-1",
+                repo_id="abi/monorepo",
+                label=documents_api._runtime_label("ws-test", slug),
+                sidecar_base=f"http://coder-test-admin-{name.lower()}:8378",
+                sidecar_secret="secret-of-the-sidecar",
+            )
+        )
+        await session.commit()
+        coding = _StoppedCoderWorkspace(name)
+        sc = SourceControlService(InMemoryAdapter())
+        client = _sqlite_sections_client(monkeypatch, sc, session)
+        monkeypatch.setattr(documents_api, "_get_coding_environment", lambda _r: coding)
+
+        def _call() -> None:
+            client.post(
+                "/documents/projects",
+                json={"workspace_id": "ws-test", "title": "Renamed", "slug": slug},
+            )
+            if forge_down:
+                from naas_abi_core.services.source_control.SourceControlPorts import (
+                    SourceControlError,
+                )
+
+                def down():
+                    raise SourceControlError("Forgejo did not answer", status=503)
+
+                monkeypatch.setattr(sc, "list_repos", down)
+            res = client.post(
+                f"/documents/projects/{slug}/runtime", params={"workspace_id": "ws-test"}
+            )
+            assert res.status_code == 200, res.text
+
+        await anyio.to_thread.run_sync(_call)
+        row = (await session.execute(select(CodingEnvironmentModel))).scalars().one()
+        base = row.sidecar_base
+        await session.close()
+        await engine.dispose()
+        return base, coding.started
+
+    base, started = anyio.run(_scenario)
+    assert base == expected
+    assert started and started[0]["sidecar_secret"] == "secret-of-the-sidecar"
+    if forge_down:
+        # The start goes on without the forge, and sends no guessed URL.
+        assert "repo_url" not in started[0]
+    else:
+        # The build reads the clone URL again, with no credential in it.
+        assert "@" not in started[0]["repo_url"] and started[0]["repo_url"]
+    found = anyio.run(credentials.bearer_credential, started[0]["abi_token"])
+    assert found is not None and found.resource == expected
 
 
 def test_a_documents_changes_are_the_workspaces_activity(monkeypatch, workspace_activity) -> None:

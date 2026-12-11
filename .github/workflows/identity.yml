@@ -14,6 +14,10 @@ on:
       - 'libs/naas-abi/naas_abi/apps/nexus/apps/api/migrations/**'
       - '.github/workflows/identity.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   zitadel:
     name: Generic identity suite on Zitadel, and Nexus sign-in

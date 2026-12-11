@@ -101,6 +101,46 @@ NO_PROVIDER_CREDENTIALS = (
 )
 
 
+# OpenCode asks before it runs a command, edits a file or fetches a page; the
+# agent puts each request to the user (or refuses it where nobody can answer).
+OPENCODE_PERMISSION = {"bash": "ask", "edit": "ask", "webfetch": "ask"}
+
+
+# The read-only built-in agents keep edits refused; they ask before the rest.
+_READ_ONLY_PERMISSION = {"bash": "ask", "edit": "deny", "webfetch": "ask"}
+
+
+def opencode_permission_environment() -> dict[str, str]:
+    """The environment that keeps an OpenCode server to ``OPENCODE_PERMISSION``,
+    whatever the checkout it serves holds.
+
+    - The inline configuration (``OPENCODE_CONFIG_CONTENT``, above the project's
+      files) sets the permission at the top and pins it on each built-in agent:
+      an agent's own ``permission`` overrides the top-level one.
+    - Project configuration is not loaded (``OPENCODE_DISABLE_PROJECT_CONFIG``,
+      and ``OPENCODE_CONFIG_PROJECT_DISABLE``, the name newer versions read
+      first): a cloned repository's ``opencode.json``, ``.opencode/`` (its
+      agents among them) and the other agent directories OpenCode reads cannot
+      allow commands or edits, nor add an agent that does (OpenCode ``packages/cli/src/
+      server-process.ts`` sets ``config.project = false``;
+      ``packages/core/src/config/discovery.ts`` then walks no project directory).
+    """
+    config = {
+        "permission": OPENCODE_PERMISSION,
+        "agent": {
+            "build": {"permission": OPENCODE_PERMISSION},
+            "general": {"permission": OPENCODE_PERMISSION},
+            "plan": {"permission": _READ_ONLY_PERMISSION},
+            "explore": {"permission": _READ_ONLY_PERMISSION},
+        },
+    }
+    return {
+        "OPENCODE_CONFIG_CONTENT": json.dumps(config),
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
+    }
+
+
 def warn_no_opencode_credentials() -> None:
     logger.warning(NO_PROVIDER_CREDENTIALS)
 
@@ -203,7 +243,7 @@ class OpencodeAgent(Expose):
                 str(self.conf.port),
             ],
             cwd=self.conf.workdir,
-            env=allowed_environment(),
+            env=allowed_environment(extra=opencode_permission_environment()),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -498,8 +538,16 @@ class OpencodeAgent(Expose):
         for permission_id in self._collect_permission_ids(event):
             if permission_id in self._answered_permissions:
                 continue
-            # No permission is granted on the user's behalf: what OpenCode
-            # asks to do beyond its own rules is refused, and said so.
+            # No permission is granted on the user's behalf. In a turn that can
+            # ask (the Nexus chat), the user answers it; elsewhere it is refused.
+            if self._ask_the_user(session_id, permission_id, properties):
+                self._answered_permissions.add(permission_id)
+                self._notify_tool_response(
+                    AIMessage(
+                        content=f"Waiting for the user to approve opencode request `{permission_id}`"
+                    )
+                )
+                continue
             if await self._refuse_permission(client, session_id, permission_id):
                 self._answered_permissions.add(permission_id)
                 self._notify_tool_response(
@@ -562,6 +610,43 @@ class OpencodeAgent(Expose):
             output = state.get("output")
             if isinstance(output, str) and output:
                 self._notify_tool_response(AIMessage(content=output))
+
+    def _answer_permission(
+        self, session_id: str, permission_id: str, response: str
+    ) -> dict[str, Any]:
+        reply = httpx.post(
+            f"{self._base_url}/session/{session_id}/permissions/{permission_id}",
+            json={"response": response},
+            timeout=10.0,
+        )
+        if reply.status_code >= 300:
+            return {"error": f"opencode answered HTTP {reply.status_code}"}
+        return {"status": response, "permission": permission_id}
+
+    def _ask_the_user(
+        self, session_id: str, permission_id: str, properties: dict[str, Any]
+    ) -> bool:
+        """Put an OpenCode permission request to the turn's user; False when the
+        turn cannot ask. Approved: answered ``once``; declined: ``reject``."""
+        from naas_abi_core.services.agent.confirmation import request_confirmation
+
+        kind = str(properties.get("type") or properties.get("permission") or "action")
+        title = str(properties.get("title") or properties.get("pattern") or "")
+        pending = request_confirmation(
+            tool="opencode_permission",
+            summary=f"Let the coding agent run {kind}: {title}".rstrip(": "),
+            arguments={
+                "type": kind,
+                "title": title,
+                "pattern": properties.get("pattern"),
+                "metadata": properties.get("metadata"),
+            },
+            run=lambda: self._answer_permission(session_id, permission_id, "once"),
+            on_decline=lambda: self._answer_permission(
+                session_id, permission_id, "reject"
+            ),
+        )
+        return pending is not None
 
     async def _refuse_permission(
         self,

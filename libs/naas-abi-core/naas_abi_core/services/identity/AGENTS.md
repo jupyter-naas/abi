@@ -132,11 +132,18 @@ identity.end_session_url("acme", id_token_hint=..., post_logout_redirect_uri=...
   sign-in: a relying party re-verifies at the provider by then.
 - **A refresh** that returns an ID token must name the same user
   (`subject_changed` otherwise). One that returns none (OIDC Core §12.2) is
-  accepted: the provider took the refresh token and the subject cannot change,
-  so the service only checks that the session's principal is an active user of
-  this provider's issuer: its own identity there, or one linked to it
-  (`iam.identity_at`; a user of Nexus's old login linked at its first sign-in). `tokens.id_token` is then `None` and no groups are
-  re-read: the relying party keeps the ones it holds.
+  bound to its user by the provider (#904 E5): the session's principal must be an
+  active user of this provider's issuer (its own identity there, or one linked to it:
+  `iam.identity_at`; a user of Nexus's old login linked at its first sign-in), and the
+  provider's userinfo, asked with the new access token (`OIDCHttpPort.get_userinfo`),
+  must name that identity's subject (`subject_changed` otherwise): the caller's
+  `principal_id` is never taken on its word. A provider with no `userinfo_endpoint`, or
+  whose userinfo answers no `sub` or fails (unreachable, 5xx), refuses it (`subject_unknown`),
+  which ends the session: the token endpoint has accepted, and may have rotated, the refresh
+  token, so a retry would replay a spent one (and a provider with reuse detection would revoke
+  the family). Never `ProviderUnavailableError` once the exchange succeeded.
+  `tokens.id_token` is then `None` and no groups are re-read: the relying party keeps the
+  ones it holds.
 - **Key cache.** The JWKS is cached for its `Cache-Control: max-age` (300 s
   when none, an hour at most; `no-store`, `no-cache` and `max-age=0` mean no
   caching, so every verification reads it again). An unknown `kid` refetches it at most once every
@@ -272,7 +279,7 @@ for the contract to hold:
   cookie requests with a CSRF token derived from the session (an HMAC, never stored) and never let the
   cookie authenticate a navigation or a frame; never serve user bytes on the API origin that holds the cookie.
 - A web app on another site than the API needs `oidc_cookie_samesite: none` and HTTPS on both. Nexus
-  settings: `oidc_session_cookie` (`nexus_session`), `oidc_cookie_samesite` (`lax`),
+  settings: `oidc_session_cookie` (`nexus_session`, sent as `__Host-nexus_session` wherever cookies are `Secure`), `oidc_cookie_samesite` (`lax`),
   `oidc_session_max_age_hours` (168), `oidc_redirect_uri`.
 
 **Login routing.** The login page asks for an email first: a verified organization domain whose `provider`

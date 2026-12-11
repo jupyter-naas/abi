@@ -7,6 +7,7 @@ import { readRoleChips, type RoleChip } from '@/components/people/role-chips';
 import { create } from 'zustand';
 import { getApiUrl } from '@/lib/config';
 import { invalidateOrgBranding } from '@/lib/org-branding';
+import { safeBranding } from '@/lib/branding-values';
 import { authFetch } from './auth';
 import { classifyInviteAnswer, type InviteAnswer } from '@/lib/invitations';
 import {
@@ -95,7 +96,7 @@ export interface OrganizationMember {
   role: 'admin' | 'member' | 'viewer' | null;
   /** An admin of the organization ("<O> admins"): reaches every workspace of it. */
   orgAdmin: boolean;
-  /** Their level, in all their workspaces; null for a role of before held directly. */
+  /** Their level in this organization, in all their workspaces of it; null for a role of before held directly. */
   level: Level | null;
   /** Where they are linked to the organization from: the organization itself, or a workspace only. */
   source: 'organization' | 'workspace';
@@ -249,7 +250,7 @@ interface OrganizationState {
 
 export interface OrganizationInvite {
   email: string;
-  /** Their level, in all their workspaces; none keeps an existing person's. */
+  /** Their level in the organization, in all their workspaces of it; none keeps an existing person's there. */
   level?: Level | null;
   /** An admin of the organization. */
   orgAdmin?: boolean;
@@ -292,7 +293,8 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
         throw new Error('Failed to fetch branding');
       }
 
-      const data = await response.json();
+      // Shown on the shared login page: no value that fails its check (#904, G8).
+      const data = safeBranding(await response.json());
 
       const branding: OrganizationBranding = {
         id: data.id,
@@ -350,7 +352,7 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
       }
       const data = await response.json();
 
-      const organizations: Organization[] = data.map((org: any) => ({
+      const organizations: Organization[] = data.map(safeBranding).map((org: any) => ({
         id: org.id,
         name: org.name,
         slug: org.slug,
@@ -418,7 +420,7 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
         console.error('Failed to update organization:', response.status);
         return null;
       }
-      const org = await response.json();
+      const org = safeBranding(await response.json());
       const updated: Organization = {
         id: org.id, name: org.name, slug: org.slug, ownerId: org.owner_id,
         logoUrl: normalize(org.logo_url), logoRectangleUrl: normalize(org.logo_rectangle_url),

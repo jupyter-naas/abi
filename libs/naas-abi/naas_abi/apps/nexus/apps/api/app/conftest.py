@@ -25,6 +25,29 @@ def no_dns(monkeypatch):
     monkeypatch.setattr(domain_proof, "txt_records", lambda name: [])
 
 
+@pytest.fixture(autouse=True)
+def usage_events(tmp_path_factory, monkeypatch):
+    """The usage limits' events (``services/usage_limits.py``), in a SQLite file of
+    the test's own: routes count against the default limits. A test of a limit
+    sets ``config.settings.usage_limits`` itself; the engine is returned."""
+    import sqlite3
+
+    from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    path = tmp_path_factory.mktemp("usage") / "events.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE rate_limit_events (id TEXT PRIMARY KEY, identifier TEXT, "
+            "endpoint TEXT, created_at TIMESTAMP, units BIGINT NOT NULL DEFAULT 1)"
+        )
+    # No pool: each request opens its own connection, in whatever event loop runs it.
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}", poolclass=NullPool)
+    monkeypatch.setattr(usage_limits, "async_engine", engine)
+    return engine
+
+
 @pytest.fixture
 def nexus_iam():
     """A real IAM installed as Nexus's: orgs, workspaces and role attachments are

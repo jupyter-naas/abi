@@ -72,6 +72,8 @@ const CSRF_HEADER = 'X-CSRF-Token';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 import { getApiUrl } from '@/lib/config';
+import { isApiUrl } from '@/lib/api-origin';
+import { browserStorages, clearNexusStorage } from '@/lib/nexus-storage';
 import {
   SETTINGS_CACHE_HEADER,
   fetchWithSettingsCacheFallback,
@@ -125,27 +127,11 @@ export const useAuthStore = create<AuthState>()(
           isAuthenticated: false,
           error: null,
         });
-        // Clear all persisted stores to prevent data leakage between users
-        const storeKeys = [
-          'nexus-workspace-storage',
-          'nexus-integrations',
-          'nexus-agents',
-          'nexus-skills',
-          'nexus-search',
-          'nexus-ontology',
-          'nexus-knowledge-graph',
-          'nexus-servers',
-        ];
-        // Queued deferred writes would otherwise re-create these keys.
-        discardDeferredStorage(storeKeys);
-        // In a view `localStorage` is memory: the browser's own is kept aside for this clearing.
-        const browserStorage =
-          (typeof window !== 'undefined' &&
-            (window as { __nexusRealLocalStorage?: Storage }).__nexusRealLocalStorage) ||
-          undefined;
-        for (const key of storeKeys) {
-          try { (browserStorage ?? localStorage).removeItem(key); } catch { /* SSR safe */ }
-        }
+        // Every key of the browser's storage goes but the theme: nothing of this person
+        // stays for the next one (lib/nexus-storage.ts, #904 Gn5). Queued deferred
+        // writes would otherwise re-create the stores' keys.
+        discardDeferredStorage();
+        clearNexusStorage(browserStorages());
       },
 
       // Set user manually
@@ -390,6 +376,14 @@ export interface AuthFetchPolicy {
  * On a 401 the session is re-read once before giving up and signing out.
  */
 export async function authFetch(url: string, options: RequestInit = {}, policy: AuthFetchPolicy = {}): Promise<Response> {
+  // The session and its CSRF token go to the API alone: any other URL gets a
+  // plain request, whose answer never re-reads or ends the session.
+  const target = url.startsWith('http') ? url : `${getApiUrl()}${url}`;
+  if (!isApiUrl(target, getApiUrl())) {
+    const headers = new Headers(options.headers);
+    headers.delete(CSRF_HEADER);
+    return fetch(target, { ...options, headers, credentials: 'omit' });
+  }
   if (typeof window !== 'undefined') {
     identifyPermissions();
     const apiBase = getApiUrl();

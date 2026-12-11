@@ -179,7 +179,7 @@ export function ServersPanel({
       name: server.name,
       endpoint: server.endpoint,
       description: server.description || '',
-      apiKey: server.apiKey || '',
+      apiKey: '',
       healthPath: server.healthPath || '',
       modelsPath: server.modelsPath || '',
     });
@@ -528,7 +528,7 @@ export function ServersPanel({
                               type="password"
                               value={editForm.apiKey}
                               onChange={(e) => setEditForm({ ...editForm, apiKey: e.target.value })}
-                              placeholder="Optional"
+                              placeholder={servers.find((s) => s.id === editingId)?.hasApiKey ? 'Set (leave empty to keep it)' : 'Optional'}
                             />
                           </Field>
                           <Field label="Health Path">

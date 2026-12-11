@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.search.adapters.primary.search__primary_adapter__dependencies import (  # noqa: E501
@@ -98,6 +99,8 @@ async def web_search(
         workspace=request.workspace_id,
         id=web_source(request.engine),
     )
+    # Each search calls an external host: limited per user (#904, Bn11).
+    await usage_limits.web_search(current_user.id)
     try:
         response = await search_service.web_search(
             WebSearchRequestData(
@@ -168,4 +171,5 @@ async def get_suggestions(
     await authz.require(
         "UseSearchSource", user=current_user, workspace=workspace_id, id=web_source("wikipedia")
     )
+    await usage_limits.search_suggestions(current_user.id)
     return await search_service.get_suggestions(query=query, limit=limit)

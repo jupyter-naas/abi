@@ -37,6 +37,8 @@ from ..admin_credentials import (
     generate_nats_password,
 )
 from ..private_dir import is_secret_file, private_directory, private_file
+from .build_context import with_build_context_excludes
+from .images import nexus_web_tag, pinned_web_tag, stack_images
 from .local import (
     DEFAULT_ENV_VALUES,
     _build_hosts_from_domain,
@@ -76,11 +78,15 @@ _LOCAL_FILES = (
     "docker/postgres/initdb/005-create-ducklake-db.sql",
     "docker/nats/nats.conf",
     "docker/dagster/dagster.yaml",
+    # The fuseki service's build context: Fuseki 5.6 on a pinned base.
+    "docker/fuseki/Dockerfile",
+    "docker/fuseki/fuseki-server-launcher.sh",
 )
 _CODING_FILES = (
     "docker/postgres/initdb/003-create-coder-db.sql",
     "docker/postgres/initdb/004-create-forgejo-db.sql",
     "docker/bootstrap-coding.sh",
+    "docker/docker-guard/guard.py",
 )
 
 _SECRET_REF = re.compile(r"\{\{\s*secret\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
@@ -118,6 +124,7 @@ def _render_compose(
         keep_trailing_newline=True,
         trim_blocks=True,
     ).render(
+        IMAGES=stack_images(),
         NATS=nats,
         DISCOVERY_PROJECT=discovery_project,
         INCLUDE_CODING=include_coding,
@@ -472,7 +479,7 @@ def _env_layout(
         ("NEXUS_API_URL", fixed(hosts["NEXUS_API_URL"])),
         ("TRAEFIK_CERT_RESOLVER", fixed("letsencrypt")),
         ("NEXUS_WEB_IMAGE", fixed(DEFAULT_ENV_VALUES["NEXUS_WEB_IMAGE"])),
-        ("NEXUS_WEB_TAG", fixed(DEFAULT_ENV_VALUES["NEXUS_WEB_TAG"])),
+        ("NEXUS_WEB_TAG", fixed(nexus_web_tag())),
     ]
     infrastructure: list[tuple[str, Callable[[], str]]] = [
         ("ABI_API_KEY", uuid),
@@ -602,6 +609,19 @@ def _secrets_setup(seed_keys: list[str]) -> str:
     return setup
 
 
+def _refused(key: str, value: str) -> bool:
+    """A kept value the stack would refuse: a weak ``ABI_API_KEY`` (the API
+    does not start with it) is drawn again, and a web image tag that moves
+    (``latest``) gives way to the release installed with the CLI."""
+    if key == "NEXUS_WEB_TAG":
+        return pinned_web_tag(value) != value
+    if key != "ABI_API_KEY":
+        return False
+    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
+
+    return is_weak_abi_api_key(value)
+
+
 def _render_env(
     sections: list[tuple[str, list[tuple[str, Callable[[], str]]]]],
     existing: dict[str, str],
@@ -628,8 +648,10 @@ def _render_env(
         for key, factory in entries:
             if key in overrides:
                 value = overrides[key]
-            elif key in existing and (
-                not regenerate or getattr(factory, "keeps_existing", False)
+            elif (
+                key in existing
+                and (not regenerate or getattr(factory, "keeps_existing", False))
+                and not _refused(key, existing[key])
             ):
                 value = existing[key]
             else:
@@ -830,6 +852,15 @@ def setup_dokploy_deploy(
         content = _with_ignored(Path(project_path) / name, entries)
         if content is not None:
             files[name] = content
+    # Dokploy builds the project Dockerfile (`COPY . .`) on the server: no
+    # secret, backup or overlay reaches the image, at any depth.
+    dockerignore = files.get(".dockerignore")
+    if dockerignore is None:
+        path = Path(project_path) / ".dockerignore"
+        dockerignore = path.read_text(encoding="utf-8") if path.exists() else ""
+    excluded = with_build_context_excludes(dockerignore)
+    if excluded is not None:
+        files[".dockerignore"] = excluded
 
     if regenerate:
         backup_path = _backup_env(project_path, env_path)

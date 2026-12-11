@@ -31,7 +31,7 @@ def _app(app_name: str, **extra: Any) -> AppInfo:
 
 @pytest.fixture
 def apps(monkeypatch) -> dict[str, Any]:
-    catalog = [_app("wsr", demo_login="demo", demo_password="s3cret"), _app("docs")]
+    catalog = [_app("wsr"), _app("docs")]
     external = [
         SimpleNamespace(name="Status", url="https://status.example.com", description="")
     ]
@@ -81,13 +81,12 @@ def test_the_tools_switch_nothing(apps) -> None:
     assert set(apps["tools"]) == {"list_workspace_apps", "get_app"}
 
 
-def test_get_app_defaults_to_the_open_app_and_hides_the_password(apps) -> None:
+def test_get_app_defaults_to_the_open_app(apps) -> None:
     _open(WSR)
     out = apps["tools"]["get_app"].invoke({})
 
     assert out["app_id"] == WSR
-    assert out["has_demo_login"] is True
-    assert "s3cret" not in str(out)
+    assert "demo" not in str(out)
     assert out["open_in_nexus"] == "/workspace/ws-1/apps?open=acme.module%3Awsr"
 
 

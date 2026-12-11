@@ -94,6 +94,14 @@ def test_the_routes_take_the_kinds_they_were_made_for():
     assert accepted_kinds("/health") == {SESSION}
 
 
+def test_a_coding_key_also_reaches_its_git_credential_helper_and_nothing_near_it():
+    """The git credential helper of an environment answers its key alone (C4)."""
+    assert accepted_kinds("/api/coding-environments/git-credential") == {CODING}
+    assert accepted_kinds("/api/coding-environments/git-token") == {SESSION, API_KEY}
+    assert accepted_kinds("/api/coding-environments/git-credential/x") == {SESSION, API_KEY}
+    assert accepted_kinds("/api/coding-environments") == {SESSION, API_KEY}
+
+
 # -- Nexus signs nothing ------------------------------------------------------------------------
 
 # What an older Nexus signed with its ``secret_key``: read by nobody any more.
@@ -126,7 +134,9 @@ def test_a_token_signed_with_the_old_secret_is_no_credential(claims):
 
 def test_the_secret_key_signs_and_reads_no_token():
     """``secret_key`` signs no token. Nothing in Nexus imports a JWT
-    signer with it, and no module makes or reads a session of its own."""
+    signer with it, and no module makes or reads a session of its own. The
+    one token Nexus signs is a Pages portal's (``services/apps/pages_sso.py``):
+    ES256 with its own key, for a portal, never a session."""
     import re
     from pathlib import Path
 
@@ -134,6 +144,7 @@ def test_the_secret_key_signs_and_reads_no_token():
 
     root = Path(app.__file__).parent
     signers = re.compile(r"jwt\.encode\(|HS256|create_access_token|decode_token|current_secret_key")
+    pages_sso = "services/apps/pages_sso.py"
     offenders = [
         str(path.relative_to(root))
         for path in root.rglob("*.py")
@@ -141,7 +152,10 @@ def test_the_secret_key_signs_and_reads_no_token():
         and "tests" not in path.parts
         and signers.search(path.read_text(encoding="utf-8"))
     ]
-    assert offenders == []
+    assert offenders in ([], [pages_sso])
+    portal_signer = (root / pages_sso).read_text(encoding="utf-8")
+    assert 'ALGORITHM = "ES256"' in portal_signer
+    assert not re.search(r"HS256|secret_key|SESSION_AUDIENCE|abi:session", portal_signer)
 
 
 def test_the_session_modules_of_the_old_login_are_gone():

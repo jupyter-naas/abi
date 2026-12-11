@@ -57,6 +57,16 @@ ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
         "GET",
         "/api/invitations/providers",
     ): "the identity providers an invitation can go through: no tenant data",
+    ("GET", "/api/invitations/received"): (
+        "the caller's own invitations waiting for their consent (#905)"
+    ),
+    ("POST", "/api/invitations/received/{invitation_id}/accept"): (
+        "the caller consents to their own invitation; its grant is checked as the inviting "
+        "person, who must still be allowed to give it (#905)"
+    ),
+    ("POST", "/api/invitations/received/{invitation_id}/decline"): (
+        "the caller declines their own invitation: nothing is given (#905)"
+    ),
     ("GET", "/api/platform/cli"): "the abi-platform CLI script, the same text for everyone",
     ("GET", "/api/files/archives"): "the caller's own prepared folder archives",
     (
@@ -428,9 +438,15 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
     if guard.action in OWNER_ONLY_ACTIONS:
         return (False, False, False, False, True, False)
     kind = TYPES_BY_NAME[TYPE_OF[guard.action]]
+    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
     if kind.placement == "platform":
         viewer_reads = guard.action in PLATFORM_VIEWER_ACTIONS
-        return (viewer_reads,) * 4 + (True, False)
+        # Asked in a workspace, the feature is the level's too (#1926: Viewers use
+        # apps only, not datasets or vectors).
+        gated = feature is not None and guard.workspace is not None
+        viewer = viewer_reads and (not gated or feature in VIEWER_FEATURES)
+        member = viewer_reads and (not gated or feature in MEMBER_FEATURES)
+        return (viewer, member, viewer_reads, viewer_reads, True, False)
     level = LEVEL_OF[guard.action]
     reads = level in ("list", "read")
     writes = reads or level == "write"
@@ -438,7 +454,6 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
     viewer, member = reads, writes
     wadmin = writes if at_org else True
     oadmin = True
-    feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
     if feature is not None and not at_org:
         viewer = viewer and feature in VIEWER_FEATURES
         member = member and feature in MEMBER_FEATURES

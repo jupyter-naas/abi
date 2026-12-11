@@ -12,6 +12,8 @@ from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsC
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.pages_sso_config import PagesSsoPortal
+from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -627,13 +629,14 @@ class Settings(BaseSettings):
     # Lifetime of a link for opening /app-html apps (Bearer or ?token=): an IAM
     # grant: a longer setting is accepted and clamped to eight hours.
     app_html_access_token_expire_minutes: int = Field(default=60, ge=1, le=24 * 60)
-    # Portal sign-in (``services/apps/AGENTS.md``, "Portal SSO"): an app id
-    # (``<module_path>:<app_dir>``) to the HMAC secret its portal alone shares
-    # (env PAGES_SSO_SECRETS, as JSON). An app that is not listed gets no token.
-    # The old single ``pages_sso_secret`` / PAGES_SSO_SECRET signs nothing.
-    # ``| str``: a value that is not JSON reaches the validator instead of failing
-    # the settings source; it is read as no secrets, with an error logged.
-    pages_sso_secrets: dict[str, str] | str = Field(default_factory=dict)
+    # Opening the portal of a module app, in the workspace's organization, from
+    # Nexus (services/apps/pages_sso.py): a P-256 private key in PEM that signs the
+    # tokens (ES256; empty = off; portals verify with /api/apps/pages-sso/jwks.json),
+    # and the portals each organization registers. The HMAC secrets are retired
+    # (pages_sso_secret, then pages_sso_secrets): a portal held its secret, so it
+    # could forge sign-ins.
+    pages_sso_signing_key: str = ""
+    pages_sso_portals: list[PagesSsoPortal] = Field(default_factory=list)
     pages_sso_expire_seconds: int = Field(default=300, ge=30, le=15 * 60)
     # Local development: `id=url` pairs, comma-separated (NEXUS_DEV_APP_URLS). The
     # SSO route takes the host of an app's entry as an audience only on a local
@@ -667,6 +670,9 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = 300  # 5-minute window
     # Invitation emails one organization (or a workspace in none) may send a day.
     invitation_mails_per_day: int = 200
+    # What one user, workspace or client address may spend of the platform's
+    # model, speech and search budget, its disk and its CPU (services/usage_limits.py).
+    usage_limits: UsageLimitsConfig = Field(default_factory=UsageLimitsConfig)
 
     # Sign-in through the engine's identity providers (``identity.providers``).
     # The session is an httpOnly, Secure cookie the API holds; "none" is for a
@@ -679,15 +685,6 @@ class Settings(BaseSettings):
     # Origins of other relying parties of the built-in IdP (/idp); Nexus's own
     # (the redirect URI's and the web app's) are implied.
     idp_client_origins: list[str] = Field(default_factory=list)
-
-    @field_validator("pages_sso_secrets", mode="before")
-    @classmethod
-    def _read_portal_secrets(cls, value: Any) -> dict[str, str]:
-        from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
-            read_portal_secrets,
-        )
-
-        return read_portal_secrets(value)
 
     def model_post_init(self, __context: Any) -> None:
         """Adjust settings based on environment after initialization (pydantic v2 hook)."""

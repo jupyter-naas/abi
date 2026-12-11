@@ -10,10 +10,11 @@ from naas_abi.apps.nexus.apps.api.app.core.frame_headers import (
 )
 
 
-def test_only_app_html_previews_and_remote_apps_are_embeddable() -> None:
+def test_only_module_apps_previews_and_remote_apps_are_embeddable() -> None:
     assert is_embeddable("/app-html/bob/budget/index.html")
     assert is_embeddable("/app-preview/tok/index.html")
     assert is_embeddable("/app-remote/grant/acme.research/console/index.html")
+    assert is_embeddable("/app-module/grant/acme/ops/board/index.html")
     assert not is_embeddable("/api/app-projects/")
     assert not is_embeddable("/app-previewer/x")
 

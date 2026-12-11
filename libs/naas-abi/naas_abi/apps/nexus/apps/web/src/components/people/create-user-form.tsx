@@ -101,7 +101,7 @@ function emptyDraft(prefill?: { email?: string; name?: string }): CreateUserDraf
  * Create user: the form Organization settings › Users › New and Workspace settings › Members ›
  * New share. The person is created at once (invited until they first sign in), or linked when
  * the email already has an account; the answer is the same either way. One request carries their
- * level (in all their workspaces), the org admin toggle, every workspace with "admin", and the
+ * level (in all their workspaces of the organization), the org admin toggle, every workspace with "admin", and the
  * capability groups (#1589).
  */
 export function CreateUserForm({

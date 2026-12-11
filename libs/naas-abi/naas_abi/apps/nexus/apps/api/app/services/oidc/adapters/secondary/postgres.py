@@ -18,9 +18,11 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.port import (
     SessionRecord,
     UserConflictError,
 )
-from sqlalchemy import delete, func, select, update
+from naas_abi.apps.nexus.apps.api.app.services.organizations.domain_proof import domain_spellings
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 
 def _user(model: UserModel) -> OidcUser:
@@ -257,7 +259,7 @@ class OidcSessionSecondaryAdapterPostgres(OidcSessionPersistencePort):
             await self.db.execute(
                 select(OrganizationDomainModel.provider)
                 .where(
-                    func.lower(OrganizationDomainModel.domain) == domain.lower(),
+                    func.lower(OrganizationDomainModel.domain).in_(domain_spellings(domain)),
                     OrganizationDomainModel.is_verified.is_(True),
                     OrganizationDomainModel.provider.is_not(None),
                 )
@@ -348,6 +350,23 @@ class OidcSessionSecondaryAdapterPostgres(OidcSessionPersistencePort):
             .where(AuthSessionModel.id == session_id, AuthSessionModel.revoked_at.is_(None))
             .values(revoked_at=now, refresh_token_enc=None, id_token_enc=None)
         )
+
+    async def purge_ended_sessions(self, before: datetime) -> int:
+        newer = aliased(AuthSessionModel)
+        result = await self.db.execute(
+            delete(AuthSessionModel)
+            .where(
+                or_(AuthSessionModel.revoked_at < before, AuthSessionModel.expires_at < before),
+                exists()
+                .where(
+                    newer.user_id == AuthSessionModel.user_id,
+                    newer.created_at > AuthSessionModel.created_at,
+                )
+                .correlate(AuthSessionModel),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
 
     async def commit(self) -> None:
         await self.db.commit()

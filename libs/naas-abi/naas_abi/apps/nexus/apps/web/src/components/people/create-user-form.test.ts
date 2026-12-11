@@ -99,7 +99,7 @@ describe('Create user, from a workspace', () => {
     expect(field('org-role')).toBeNull();
     expect(mounted!.host.querySelector<HTMLInputElement>('#create-user-email')!.value).toBe('zoe@other.org');
     expect(mounted!.host.querySelector('[data-field="workspace-admin"]')?.textContent).toContain('Admin of Research');
-    // The level is the person's, in all their workspaces: the note says so.
+    // The level is the person's in the organization, in all their workspaces of it: the note says so.
     expect(mounted!.host.querySelector('[data-level-note]')?.textContent).toMatch(/all of this person.s workspaces/);
     // No organization workspaces to pick, and no org picture.
     expect(mounted!.host.querySelector('[data-workspace]')).toBeNull();

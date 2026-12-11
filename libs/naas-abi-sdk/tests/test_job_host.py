@@ -496,6 +496,73 @@ def test_event_bridge_turns_an_event_into_a_trigger():
     }
 
 
+def test_the_event_bridge_drops_what_jetstream_delivered_on_its_subject():
+    """A module fetching from its own queue picks where JetStream delivers:
+    the message keeps its own subject, carries JetStream's acknowledgement as
+    its reply, and triggers nothing."""
+    from naas_abi_sdk.jobs import OnEvent
+
+    js = JetStream()
+    trigger = OnEvent("evt.abc.>")
+    descriptor = JobDescriptor("on_put", triggers=(trigger,))
+    host = _host()
+    bridge = host._event_bridge(js, descriptor, trigger)
+    forged = (
+        SimpleNamespace(
+            subject="demo.inbox.a",
+            reply="$JS.ACK.naas-abi-x.c.1.5.5.1.0",
+            data=b'{"key": "a.csv"}',
+            headers=None,
+        ),
+        # Delivered under the subscribed subject all the same.
+        SimpleNamespace(
+            subject="evt.abc.x",
+            reply="$JS.ACK.naas-abi-x.c.1.6.6.1.0",
+            data=b'{"key": "a.csv"}',
+            headers=None,
+        ),
+        # A JetStream status sent to a fetch's reply subject.
+        SimpleNamespace(
+            subject="evt.abc.x", reply="", data=b"", headers={"Status": "408"}
+        ),
+    )
+
+    async def scenario():
+        for msg in forged:
+            await bridge(msg)
+        await asyncio.gather(*list(host._tasks))
+
+    asyncio.run(scenario())
+    assert js.published == []
+
+
+def test_an_event_type_trigger_takes_only_events_of_its_type():
+    """A pub ack a module aims at an event type's subject (``{"stream": ...,
+    "seq": ...}``) or an event of another class runs nothing."""
+    from naas_abi_sdk.jobs import OnEvent
+
+    own = "https://example.org/ontology#Put"
+    trigger = OnEvent(event_type=own)
+    root = trigger.subject[:-2]
+    descriptor = JobDescriptor("on_put", triggers=(trigger,))
+    js = JetStream()
+
+    def msg(data):
+        return SimpleNamespace(subject=f"{root}.x", reply="", data=data, headers={})
+
+    async def scenario():
+        host = _host()
+        for data in (
+            b'{"stream": "naas-abi-x", "seq": 4}',
+            json.dumps({"_class_uri": "https://example.org/ontology#Other"}).encode(),
+            json.dumps({"_class_uri": own, "key": "a.csv"}).encode(),
+        ):
+            await host.bridge_event(js, descriptor, msg(data), trigger)
+
+    asyncio.run(scenario())
+    assert [json.loads(p)["data"]["key"] for _, p, _ in js.published] == ["a.csv"]
+
+
 def _closing_scenario(handler, **kwargs):
     docs = Documents()
     kwargs.setdefault("close_grace_seconds", 0.05)

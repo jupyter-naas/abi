@@ -69,7 +69,8 @@ def client_for(monkeypatch):
         return TestClient(app, headers={"x-user": user})
 
     make.scoped_calls = scoped_calls  # type: ignore[attr-defined]
-    with knowledge_team():
+    with knowledge_team() as team:
+        make.team = team  # type: ignore[attr-defined]
         yield make
 
 
@@ -188,6 +189,27 @@ def test_switching_feeds_in_bulk(client_for) -> None:
     assert on.json() == {"hidden_feeds": ["earthquakes"]}
     assert admin.post(url, json={"ids": [], "hidden": True}).status_code == 422
     assert client_for("member").post(url, json={"ids": ["iss"], "hidden": True}).status_code == 403
+
+
+def test_switching_feeds_in_bulk_is_decided_for_each_feed(client_for) -> None:
+    """The bulk route was decided on ``layout/-`` and applied to every id sent: a feed
+    its admin may not switch went with the others (#904, B6)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
+
+    client_for.team.deny(
+        "admin",
+        ["nexus:SetLayoutVisibility"],
+        ["${scope}/nexus:layout/offices"],
+        workspace_container("org-1", "ws-1"),
+    )
+    admin = client_for("admin")
+    url = "/api/maps/layouts/feed-visibility?workspace_id=ws-1"
+    refused = admin.post(url, json={"ids": ["iss", "offices"], "hidden": True})
+    assert refused.status_code == 403, refused.text
+    single = "/api/maps/layouts/offices/feed-visibility?workspace_id=ws-1"
+    assert admin.put(single, json={"hidden": True}).status_code == 403
+    hidden = admin.post(url, json={"ids": ["iss"], "hidden": True}).json()["hidden_feeds"]
+    assert "iss" in hidden and "offices" not in hidden
 
 
 def test_preview_reports_errors_or_pins(client_for) -> None:

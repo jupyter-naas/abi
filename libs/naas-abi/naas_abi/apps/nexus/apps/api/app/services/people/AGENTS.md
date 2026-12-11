@@ -12,18 +12,18 @@ workspace routes code against).
 
 | File | Role |
 |---|---|
-| `port.py` | The contract's records (`UserStatus`, `Grant`, `WorkspaceAccess`, `Level`, `Seat`, `PlatformUser`, `CreateOrLinkResult`), its errors, and the ports: `PeopleStorePort` (rows), `IdentityGateway` (providers), `AccessGateway` (IAM: seats, join and leave, levels), `PeopleMailer` |
-| `service.py` | `PeopleService`: `create_or_link`, `add_existing`, `set_level`, `set_workspace_admin`, `change_access`, `get`, `by_email`, `search`, `resend`, `activate`, `provision` (the configuration's people) |
+| `port.py` | The contract's records (`UserStatus`, `Grant`, `WorkspaceAccess`, `Level`, `Seat`, `PlatformUser`, `CreateOrLinkResult`, `PendingInvitation`, `InvitationStatus`), its errors, and the ports: `PeopleStorePort` (rows, pending invitations), `IdentityGateway` (providers), `AccessGateway` (IAM: seats, join and leave, each organization's level, `belongs`), `PeopleMailer` |
+| `service.py` | `PeopleService`: `create_or_link`, `add_existing`, `set_level`, `set_workspace_admin`, `change_access`, `invitations`, `accept`, `decline` (consent, #905), `get`, `by_email`, `search`, `resend`, `activate`, `provision` (the configuration's people) |
 | `runtime.py` | `RUNTIME`, `get_people_service` (the route dependency); tests `configure` another |
-| `adapters/secondary/postgres.py` | `users` (`migrations/0074_users_status.sql`: `status`, `activated_at`), the organization profile, `provisioned_identities` |
+| `adapters/secondary/postgres.py` | `users` (`migrations/0074_users_status.sql`: `status`, `activated_at`), the organization profile, `provisioned_identities`, `membership_invitations` (`migrations/0075_membership_invitations.sql`) |
 | `adapters/secondary/engine.py` | The engine's identity (provisioning as `api`) and IAM (`EngineAccessGateway`: the seats of `iam/memberships`, checked as the inviting person and written as `api`; principals and take-backs as `api`) |
-| `adapters/secondary/mailer.py` | The invitation mail and the "you were added" notice of `services/invites` |
+| `adapters/secondary/mailer.py` | The invitation mail, the "you were added" notice of `services/invites` and the "you are invited to join" notice (#905) |
 
 ## Rules
 
 - **A grant is a level and groups** (#1589, ADR `docs/adr/20261120_access_levels_and_groups.md`). `Grant` names one
-  organization: `level` (`viewer` | `member`, one choice for all the person's workspaces; None keeps theirs, someone
-  with none who joins a workspace is a Member), `org_admin` ("<O> admins"), `workspaces` (`WorkspaceAccess(id,
+  organization: `level` (`viewer` | `member`, one choice in that organization, for all the person's workspaces of it
+  and nowhere else, #905; None keeps theirs there, someone with none there who joins a workspace is a Member), `org_admin` ("<O> admins"), `workspaces` (`WorkspaceAccess(id,
   admin)`: "<W> workspace", and "<W> admins" for an admin, who is a Member) and `capabilities` (capability group
   ids of the organization or the platform, `MEMBERSHIPS.capability_groups`). With no workspace and no org admin the
   person joins "<O> people". Nothing is attached to the person and Owner is not assigned (a `role` body of before
@@ -41,14 +41,38 @@ workspace routes code against).
 - **All or nothing.** A failure after the check leaves the groups this call joined, takes back the provider's
   account (only if this call made it), the principal (best effort: `api` holds no `iam:DeletePrincipal`, so the
   principal of a deleted account stays, holding nothing), and the row.
-- **No duplicate.** An email that has a row is linked: the grant is applied to it, an active person gets the
-  "added" notice, an invited one the invitation again. So is a row made meanwhile (`EmailTakenError` on insert)
+- **Consent (#905).** Someone who signed in already (`active`) and does not belong to the grant's organization
+  (`AccessGateway.belongs`: a membership group of it or of one of its containers, or a role held there) is not put
+  there by `create_or_link` (a link) nor `add_existing`: the grant is checked as the inviting person (as for a person
+  not made yet), then kept as a `PendingInvitation` (one per person and organization: a newer one `replaced` it), and
+  they get the "you are invited to join" notice. Nothing is given, in IAM or in their drive, until they `accept` it
+  (only the invited person; `UnknownInvitationError`, 404, for anyone else or once answered). Accepting claims it
+  first (`PeopleStorePort.decide` from pending, one write: an accept or a decline that answered it meanwhile wins and
+  this one gives nothing), then the grant is applied as the inviting person, who must still be allowed to give it
+  (`GrantNotHeldError`, 403, and it is pending again), what the person holds already kept and the rest given, with
+  the profile it set (under the link's rule); `decline` gives nothing. The row names a workspace only for an
+  invitation to a workspace in no organization (it goes with it). The answer says so
+  (`CreateOrLinkResult.pending`, `AddedUser.pending`; the routes answer `status: pending`, no member). Someone who
+  already belongs to the organization, and someone who never signed in, are given the grant at once, as before.
+- **No duplicate.** An email that has a row is linked: the grant is applied to it (or kept for their consent, above),
+  an active person gets the "added" notice, an invited one the invitation again. So is a row made meanwhile (`EmailTakenError` on insert)
   and the row of the provider's identity found under another email (signed in before with an unverified or
   changed one). `created` is internal: routes answer both the same way. Someone already in every membership group
   a grant names is `AlreadyMemberError` (409). The profile is written only with a grant (never about someone the
   call gave nothing).
-- **Levels and admins.** `set_level` changes a person's level everywhere; IAM allows it to org admins, platform
-  admins and the admins of any of the person's workspaces, and audits it. `set_workspace_admin` joins or leaves
+- **An email of a verified domain is its provider's (#904 A1).** The provider an invitation goes through is the
+  one the email's verified organization domain routes to, whichever organization verified it (`_choose`,
+  `PeopleStorePort.provider_for_domain`: the sign-in's routing), else the one asked for, else the default, else
+  the only one; another provider named for such an email is a `NoProviderError` (422). An existing account is
+  linked (or offered a pending invitation) only when its row's provider (`PlatformUser.provider`, the one that
+  vouched for its email: `services/oidc`, "Decision: an email is trusted from the provider entitled to it") is that
+  domain's; any other row holding the address is given nothing and told nothing, and the call raises
+  `EmailOfAnotherProviderError` (an `EmailTakenError`: 409) until an administrator links the accounts.
+  `add_existing` refuses the same account. The domain is matched in every spelling (`domain_spellings`:
+  Unicode and `xn--`).
+- **Levels and admins.** `set_level` changes a person's level in one organization (`container`: any of its
+  containers; a workspace in no organization is its own), and nowhere else (#905); IAM allows it to that
+  organization's admins, platform admins and the admins of any of the person's workspaces in it, and audits it. `set_workspace_admin` joins or leaves
   "<W> admins" (a Viewer made admin becomes a Member). `change_access` changes org admin, the level, the workspaces
   (among a set: those left out are left) and the capability groups in one call, all or nothing. The last org
   admin of an organization is `LastOrgAdminError` (409).

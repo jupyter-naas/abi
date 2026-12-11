@@ -59,6 +59,20 @@ def test_a_generated_stack_runs_on_nats_by_default(tmp_path: Path) -> None:
     assert "NATS_JWT_SECRET" not in env
 
 
+def test_the_web_host_serves_no_module_app_itself(tmp_path: Path) -> None:
+    """#904 G2: a module's app runs on the API host, sandboxed, never with the
+    web origin's authority. On the web host, /app-html/ reaches nexus-web, which
+    sends a link to the app's grant URL on the API host."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=True)
+    caddyfile = next(tmp_path.rglob("Caddyfile")).read_text(encoding="utf-8")
+    web = caddyfile[
+        caddyfile.index("{$PUBLIC_WEB_HOST") : caddyfile.index("{$PUBLIC_API_HOST")
+    ]
+
+    assert "abi:9879" not in web
+    assert "reverse_proxy nexus-web:3000" in web
+
+
 def test_a_generated_nats_stack_runs_the_idp_in_its_own_container(
     tmp_path: Path,
 ) -> None:
@@ -85,6 +99,10 @@ def test_a_generated_nats_stack_runs_the_idp_in_its_own_container(
     assert (
         environment["ABI_IDP_REDIRECT_URIS"]
         == "${NEXUS_API_URL}/api/auth/oidc/callback"
+    )
+    assert (
+        environment["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "https://${PUBLIC_WEB_HOST}/auth/login"
     )
     assert environment["ABI_IDP_CLIENT_SECRET"].startswith("${ABI_IDP_CLIENT_SECRET")
     # No broker password or signing secret is handed to it.
@@ -825,3 +843,119 @@ def test_the_mcp_server_keeps_off_by_default_and_holds_no_key(tmp_path: Path) ->
 
     _assert_mcp_server_is_opt_in_and_keyless(service)
     assert "MCP_ALLOWED_HOSTS=127.0.0.1:*,localhost:*" in service["environment"]
+
+
+# -- #914: production defaults of the deployed stack ------------------------------
+
+
+def _abi_environment(services: dict) -> dict[str, str]:
+    return dict(item.split("=", 1) for item in services["abi"]["environment"])
+
+
+@pytest.mark.parametrize("coding", [False, True])
+def test_the_engine_runs_with_production_settings(tmp_path: Path, coding: bool) -> None:
+    """A2: Nexus in production (HSTS, its default CSP, no docs, no localhost
+    CORS rule), the engine's API docs off, no debug logs."""
+    setup_local_deploy(
+        str(tmp_path), base_domain="example.com", nats=True, include_coding=coding
+    )
+    text = (tmp_path / "docker-compose.yml").read_text(encoding="utf-8")
+    environment = _abi_environment(_services(tmp_path / "docker-compose.yml"))
+
+    assert environment["ENVIRONMENT"] == "production"
+    # ENV still picks config.local.yaml: production is ENVIRONMENT's to say.
+    assert environment["ENV"] == "local"
+    assert environment["LOG_LEVEL"] == "${LOG_LEVEL:-INFO}"
+    assert "LOG_LEVEL=DEBUG" not in text
+
+
+@pytest.mark.parametrize("coding", [False, True])
+def test_the_api_believes_forwarded_addresses_from_caddy_only(
+    tmp_path: Path, coding: bool
+) -> None:
+    """H9: a coding workspace (or any other container) that calls abi:9879
+    directly cannot name the client address the per-IP limits count."""
+    setup_local_deploy(
+        str(tmp_path), base_domain="example.com", nats=True, include_coding=coding
+    )
+    services = _services(tmp_path / "docker-compose.yml")
+    trusted = _abi_environment(services)["FORWARDED_ALLOW_IPS"]
+
+    assert trusted == "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,caddy}"
+    default = trusted.split(":-", 1)[1].rstrip("}").split(",")
+    assert default == ["127.0.0.1", "::1", "caddy"]
+    assert not any("/" in entry or entry == "*" for entry in default)
+    # Caddy is the stack's only proxy, and no workspace network reaches it.
+    assert "caddy" in services
+    assert "coding" not in services["caddy"]["networks"]
+    if coding:
+        # No workspace container answers for Caddy on a network of the API,
+        # where the API resolves the name too.
+        reserved = services["coder-docker"]["environment"][
+            "DOCKER_GUARD_RESERVED_NAMES"
+        ]
+        assert "caddy" in reserved.split(",")
+
+
+def test_an_older_stack_is_regenerated_for_the_production_settings() -> None:
+    old = (
+        "services:\n  abi:\n    environment:\n      - ENV=local\n"
+        "      - LOG_LEVEL=DEBUG\n"
+    )
+    missing = local.outdated_stack(old)
+    assert any("ENVIRONMENT=production" in line for line in missing), missing
+    assert any("FORWARDED_ALLOW_IPS" in line for line in missing), missing
+
+    current = (
+        "services:\n  abi:\n    environment:\n      - ENVIRONMENT=production\n"
+        "      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,caddy}\n"
+    )
+    assert local.outdated_stack(current) == []
+
+
+def test_an_older_config_loses_its_plain_http_origins(tmp_path: Path) -> None:
+    """A2: `abi deploy local` (and `abi deploy dokploy`, which copies the
+    file) drops the http:// origins older projects listed."""
+    old = (
+        "api:\n"
+        "  cors_origins:\n"
+        '    - "http://{{ secret.PUBLIC_WEB_HOST }}"\n'
+        '    - "https://{{ secret.PUBLIC_WEB_HOST }}"\n'
+        '    - "http://{{ secret.PUBLIC_API_HOST }}"\n'
+        '    - "https://{{ secret.PUBLIC_API_HOST }}"\n'
+        "global_config:\n"
+        '  public_api_host: "{{ secret.PUBLIC_API_HOST }}"\n'
+    )
+    upgraded = local.upgrade_data_service_config(old)
+
+    assert upgraded == (
+        "api:\n"
+        "  cors_origins:\n"
+        '    - "https://{{ secret.PUBLIC_WEB_HOST }}"\n'
+        '    - "https://{{ secret.PUBLIC_API_HOST }}"\n'
+        "global_config:\n"
+        '  public_api_host: "{{ secret.PUBLIC_API_HOST }}"\n'
+    )
+    assert local.upgrade_data_service_config(upgraded) == upgraded
+
+
+@pytest.mark.parametrize("weak", ["placeholder", "short-key"])
+def test_deploy_local_replaces_a_weak_api_key(tmp_path: Path, weak: str) -> None:
+    """H2 (review): the API refuses to start with a placeholder or a short
+    key, so `abi deploy local` replaces one an older .env holds."""
+    (tmp_path / ".env").write_text(f"ABI_API_KEY={weak}\n", encoding="utf-8")
+
+    setup_local_deploy(str(tmp_path), base_domain="example.com", nats=True)
+
+    key = _env_values(tmp_path / ".env")["ABI_API_KEY"]
+    assert key != weak and len(key) >= 32
+    assert (tmp_path / ".env").read_text().count("ABI_API_KEY=") == 1
+
+
+def test_deploy_local_keeps_a_strong_api_key(tmp_path: Path) -> None:
+    strong = "a-strong-deployment-key-4c7e1b9d2f8a6035e1"
+    (tmp_path / ".env").write_text(f"ABI_API_KEY={strong}\n", encoding="utf-8")
+
+    setup_local_deploy(str(tmp_path), base_domain="example.com", nats=True)
+
+    assert _env_values(tmp_path / ".env")["ABI_API_KEY"] == strong

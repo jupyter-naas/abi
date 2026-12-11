@@ -73,6 +73,8 @@ class ABIModule(BaseModule[IdPConfiguration]):
         def build() -> IdPService:
             service = IdPService(store, secrets, mailer, config)
             service.seed_clients(config.clients)
+            # Addresses an older release stored are found in today's form.
+            service.migrate_emails()
             service.keys.active()  # the first signing key exists before the first request
             return service
 

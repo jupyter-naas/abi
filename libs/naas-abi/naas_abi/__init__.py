@@ -29,6 +29,8 @@ from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsC
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.pages_sso_config import PagesSsoPortal
+from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 
 
@@ -439,6 +441,14 @@ NEXUS_RENAMED_SETTINGS = {
 }
 
 
+def _set(value: Any) -> bool:
+    """Whether a retired setting holds something: a non-empty string, or a map
+    with a non-empty value."""
+    if isinstance(value, dict):
+        return any(str(v or "").strip() for v in value.values())
+    return bool(str(value or "").strip())
+
+
 class NexusConfig(BaseModel):
     """Nexus runtime settings wired into app.core.config.Settings."""
 
@@ -449,25 +459,28 @@ class NexusConfig(BaseModel):
     def _accept_the_login_settings_nexus_dropped(cls, data: Any) -> Any:
         """A project that configured the login Nexus used to have still
         loads: those keys are ignored, with a note saying why; ``secret_key`` and
-        two renamed settings keep their value. ``pages_sso_secret``, the secret
-        every portal shared, is ignored too: each portal app has its own in
-        ``pages_sso_secrets``."""
+        two renamed settings keep their value. The HMAC secrets of Pages SSO
+        (``pages_sso_secret``, which every portal shared, and ``pages_sso_secrets``,
+        one per app) are ignored too: Nexus signs with ES256 now."""
         if not isinstance(data, dict):
             return data
         data = dict(data)
         for old, new in NEXUS_RENAMED_SETTINGS.items():
             if old in data:
                 data.setdefault(new, data.pop(old))
-        if (
-            "pages_sso_secret" in data
-            and str(data.pop("pages_sso_secret") or "").strip()
-        ):
+        retired = [
+            name
+            for name in ("pages_sso_secret", "pages_sso_secrets")
+            if name in data and _set(data.pop(name))
+        ]
+        if retired:
             # An empty key (old templates) is dropped without a word: no portal used it.
             logger.warning(
-                "nexus_config: pages_sso_secret is ignored. No portal gets a token from it "
-                "any more: move the secret under the portal's app id in pages_sso_secrets "
-                '({"<module_path>:<app_dir>": "{{ secret.X }}"}, or the PAGES_SSO_SECRETS '
-                "JSON), and give each portal its own secret."
+                f"nexus_config: {' and '.join(retired)} "
+                f"{'is' if len(retired) == 1 else 'are'} ignored: Pages SSO tokens are "
+                "signed with ES256 now (pages_sso_signing_key, a P-256 private key in PEM), "
+                "and each organization registers its portals (pages_sso_portals). Portals "
+                "verify with /api/apps/pages-sso/jwks.json."
             )
         dropped = sorted(k for k in NEXUS_REMOVED_LOGIN_SETTINGS if k in data)
         for key in dropped:
@@ -502,8 +515,11 @@ class NexusConfig(BaseModel):
     # encrypted under ``secrets_encryption_key``.
     secrets_encryption_key: str = ""
     secret_key: str = ""
-    # App id (``<module_path>:<app_dir>``) to its portal's own sign-in secret.
-    pages_sso_secrets: dict[str, str] = Field(default_factory=dict)
+    # Pages portals of an organization (services/apps/pages_sso.py): the ES256
+    # key that signs their tokens (PEM; or PAGES_SSO_SIGNING_KEY) and the
+    # hostnames each organization registers.
+    pages_sso_signing_key: str = ""
+    pages_sso_portals: list[PagesSsoPortal] = Field(default_factory=list)
     pages_sso_expire_seconds: int = 300
     email_app_name: str = "NEXUS"
     email_from_address: EmailStr = "no-reply@nexus.example.com"
@@ -513,6 +529,8 @@ class NexusConfig(BaseModel):
     rate_limit_attempts: int = 5
     rate_limit_ip_attempts: int = 20
     rate_limit_window_seconds: int = 300
+    # Per user, workspace and client address (``UsageLimitsConfig``).
+    usage_limits: UsageLimitsConfig = Field(default_factory=UsageLimitsConfig)
 
     # Sign-in through the engine's identity providers (identity.providers).
     oidc_session_cookie: str = Field(
@@ -588,6 +606,8 @@ _ENV_OVERRIDABLE_NEXUS_FIELDS = (
     "nexus_env",
     "api_url",
     "frontend_url",
+    # Pages SSO: the portals may come from PAGES_SSO_PORTALS (JSON) too.
+    "pages_sso_portals",
 )
 
 
@@ -597,15 +617,9 @@ def nexus_settings_kwargs(nexus_config: NexusConfig) -> dict[str, Any]:
     for field in _ENV_OVERRIDABLE_NEXUS_FIELDS:
         if field not in nexus_config.model_fields_set:
             settings_kwargs.pop(field, None)
-    # An empty yaml map (``pages_sso_secrets: {}``, or only empty secrets) would
-    # override ``PAGES_SSO_SECRETS``.
-    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import portal_secrets
-
-    secrets = portal_secrets(settings_kwargs.get("pages_sso_secrets"))
-    if secrets:
-        settings_kwargs["pages_sso_secrets"] = secrets
-    else:
-        settings_kwargs.pop("pages_sso_secrets", None)
+    # Empty yaml (``pages_sso_signing_key: ""``) would override ``PAGES_SSO_SIGNING_KEY``.
+    if not str(settings_kwargs.get("pages_sso_signing_key") or "").strip():
+        settings_kwargs.pop("pages_sso_signing_key", None)
     return settings_kwargs
 
 

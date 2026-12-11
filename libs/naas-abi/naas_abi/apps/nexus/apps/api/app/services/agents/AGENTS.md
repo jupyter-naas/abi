@@ -32,9 +32,19 @@ the workspace built is `nexus:UseAgent` and the roles. The rows hold each agent'
   (`pick_workspace_chat_agent_id`, `pick_workspace_*_agent_id`) pick among the agents the caller may use. Chat
   (`authorize_agent_use`), `/v1` and the in-process turn (`bind_usable_agents`, `caller_usable_class_names`) ask IAM
   alone.
+- **No roster, no agent.** The in-process turn (`provider_runtime._turn_copy`) runs an agent only when its route
+  bound the agents the caller may use (`agent_workspace_enabled_class_names`); unset, it runs none (fails closed).
 - **A `model_id` is a name.** `POST /` and `PATCH /{id}` refuse one that is not letters, digits and `. _ : @ + / -`
   with no empty, `.` or `..` part (`model_id_refusal`, 422): it names a model or an agent on a workspace's ABI
   server, and chat places it in that server's URL as one encoded path segment, with the server's token in a header.
+- **Writing an agent is the admins'.** `CreateAgent`, `UpdateAgent` and `DeleteAgent` are admin level (catalog 26),
+  still behind the `agents` feature: a workspace agent's prompt is the system prompt of everyone who chats with it,
+  admins included, so a member who holds the feature lists and reads agents but writes none (audit #904, C1; the
+  decision is in `../skills/AGENTS.md`). The settings pages show members a read-only view, and the chat
+  sidebar offers "Set as default" (`is_default`, an `UpdateAgent`) to admins only. A workspace agent whose prompt a
+  member edited before this change keeps it, and the web still sends it as the system prompt to whoever picks the
+  agent (custom cloud agents run without tools; class-backed in-process agents ignore it): an admin should review
+  the prompts of the workspace's own agents once.
 - **A remote agent is listed while its module is READY** (`served_agents`, from discovery; all rows when discovery
   cannot be read). Its row is kept while the module is away, never deleted.
 - **A listing reads discovery from its snapshot and locks only to reconcile.** `served_agents` and the presentation

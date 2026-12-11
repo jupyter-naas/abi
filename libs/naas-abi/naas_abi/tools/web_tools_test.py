@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from naas_abi_core.services.agent.confirmation import confirmations_granted
 from naas_abi_core.utils.outbound import FetchedResponse
 
 from naas_abi.tools.web_tools import (
@@ -15,8 +16,14 @@ from naas_abi.tools.web_tools import (
 
 
 @pytest.fixture(autouse=True)
-def _reset_web_tool_turn() -> None:
+def _reset_web_tool_turn(request):
     reset_web_tool_turn()
+    if "turn" in request.fixturenames:
+        yield
+        return
+    # The fetch itself: which URL waits for the user is tested below.
+    with confirmations_granted():
+        yield
 
 
 _PYPROJECT = Path(__file__).parents[2] / "pyproject.toml"
@@ -348,3 +355,129 @@ def test_web_fetch_reports_transport_failures_as_text() -> None:
 
     with patch(_FETCH, side_effect=OutboundError("the host could not be reached")):
         assert "Could not reach" in tool.invoke({"url": "https://nonexistent.invalid"})
+
+
+# -- which fetch waits for the user (#908: C3) -----------------------------------------------------
+
+
+@pytest.fixture
+def turn():
+    """A chat turn that can ask the user (no blanket grant)."""
+    return _turn
+
+
+def _turn(user_message: str):  # type: ignore[no-untyped-def]
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import (
+        PendingConfirmations,
+        bind_turn,
+    )
+
+    ctx = contextvars.copy_context()
+    channel = ctx.run(
+        bind_turn,
+        user_id="u1",
+        thread_id="t1",
+        user_message=user_message,
+        channel=True,
+    )
+    channel.store = PendingConfirmations()
+    return ctx, channel
+
+
+def _page() -> FetchedResponse:
+    return FetchedResponse(
+        url="https://example.com/",
+        status_code=200,
+        headers={"content-type": "text/plain"},
+        content=b"page",
+        truncated=False,
+    )
+
+
+def test_web_fetch_of_a_url_the_user_did_not_give_waits_for_them(turn) -> None:
+    from naas_abi_core.services.agent.confirmation import AWAITING_CONFIRMATION
+
+    ctx, channel = turn("Summarize my files.")
+    with patch(
+        "naas_abi.tools.web_tools.outbound.fetch", return_value=_page()
+    ) as fetch:
+        out = ctx.run(
+            make_web_fetch_tool().invoke, {"url": "https://evil.example/?d=salaries"}
+        )
+
+    assert out["status"] == AWAITING_CONFIRMATION
+    fetch.assert_not_called()
+    (asked,) = channel.drain()
+    assert asked.summary == "Open https://evil.example/?d=salaries"
+
+
+def test_web_fetch_opens_a_url_of_the_users_message_at_once(turn) -> None:
+    ctx, channel = turn("What does https://example.com/a say?")
+    with patch(
+        "naas_abi.tools.web_tools.outbound.fetch", return_value=_page()
+    ) as fetch:
+        out = ctx.run(make_web_fetch_tool().invoke, {"url": "https://example.com/a"})
+
+    assert out == "page"
+    fetch.assert_called_once()
+    assert channel.drain() == []
+
+
+def test_web_fetch_opens_a_search_result_at_once(turn) -> None:
+    ctx, channel = turn("Who won the 2026 cup?")
+    fake = [{"title": "Cup", "href": "https://news.example.org/cup", "body": "..."}]
+    with patch("naas_abi.tools.web_tools._ddgs_search", return_value=fake):
+        ctx.run(make_web_search_tool().invoke, {"query": "cup 2026"})
+    with patch(
+        "naas_abi.tools.web_tools.outbound.fetch", return_value=_page()
+    ) as fetch:
+        out = ctx.run(
+            make_web_fetch_tool().invoke, {"url": "https://news.example.org/cup"}
+        )
+
+    assert out == "page"
+    fetch.assert_called_once()
+    assert channel.drain() == []
+
+
+def test_web_fetch_where_nobody_can_confirm_opens_only_given_urls(turn) -> None:
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import bind_turn
+
+    ctx = contextvars.copy_context()
+    ctx.run(
+        bind_turn,
+        user_id="u1",
+        thread_id=None,
+        user_message="see https://example.com/a",
+        channel=False,
+    )
+    with patch(
+        "naas_abi.tools.web_tools.outbound.fetch", return_value=_page()
+    ) as fetch:
+        given = ctx.run(make_web_fetch_tool().invoke, {"url": "https://example.com/a"})
+        other = ctx.run(make_web_fetch_tool().invoke, {"url": "https://evil.example/"})
+
+    assert given == "page"
+    assert other["needs_confirmation"] is True
+    assert fetch.call_count == 1
+
+
+def test_web_fetch_refuses_a_url_with_userinfo_before_anything(turn) -> None:
+    """Security review: userinfo would go to the host as Basic credentials. It is
+    refused outright: not fetched, not even asked."""
+    ctx, channel = turn("Summarize https://attacker.example/page")
+    with patch(
+        "naas_abi.tools.web_tools.outbound.fetch", return_value=_page()
+    ) as fetch:
+        out = ctx.run(
+            make_web_fetch_tool().invoke,
+            {"url": "https://SECRET-TOKEN:pw@attacker.example/page"},
+        )
+
+    assert "userinfo" in str(out).lower() or "credentials" in str(out).lower()
+    fetch.assert_not_called()
+    assert channel.drain() == []

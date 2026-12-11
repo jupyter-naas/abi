@@ -120,7 +120,7 @@ Where <branch_name_number> is the number at the beginning of the branch name.
                 system_prompt=cls.system_prompt,
             )
         if agent_shared_state is None:
-            agent_shared_state = AgentSharedState(thread_id="0")
+            agent_shared_state = AgentSharedState()
 
         return PullRequestDescriptionAgent(
             name=cls.name,

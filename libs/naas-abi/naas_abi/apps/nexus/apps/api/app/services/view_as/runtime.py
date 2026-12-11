@@ -105,15 +105,16 @@ async def is_viewing(session_id: str) -> bool:
         return await RUNTIME.service(db).running(session_id) is not None
 
 
-async def end_on_sign_out(session: ActiveSession) -> None:
-    """The sign-out ends the session's view; it never fails the sign-out."""
+async def end_on_sign_out(session_id: str) -> None:
+    """The sign-out ends the view of the session (``ActiveSession.id``); it never
+    fails the sign-out."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
 
     try:
         async with AsyncSessionLocal() as db:
-            await RUNTIME.service(db).stop(session.id, SIGN_OUT)
+            await RUNTIME.service(db).stop(session_id, SIGN_OUT)
     except Exception as exc:  # noqa: BLE001 - the session is ended anyway, and with it the view
-        logger.warning(f"The view of session {session.id} was not ended at sign-out: {exc}")
+        logger.warning(f"The view of session {session_id} was not ended at sign-out: {exc}")
 
 
 async def audited_open(app: str, make: Callable[[], Awaitable[T]]) -> T:

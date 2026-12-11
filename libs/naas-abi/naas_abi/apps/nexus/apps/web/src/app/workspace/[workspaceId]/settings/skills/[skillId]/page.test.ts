@@ -25,6 +25,11 @@ const STORE = vi.hoisted(() => {
   };
 });
 
+// An admin of the workspace and of its organization: they change every shared skill
+// (lib/skill-permissions; #904, the API refuses anyone else).
+vi.mock('@/hooks/use-workspace-administration', () => ({
+  useWorkspaceAdministration: () => ({ workspaceAdmin: true, organizationAdmin: true }),
+}));
 vi.mock('next/navigation', () => ({
   // No policy picked: "<W> access" (`usePolicyHref` reads the URL).
   useSearchParams: () => new URLSearchParams(),

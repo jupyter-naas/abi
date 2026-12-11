@@ -54,8 +54,8 @@ list() -> Dict[str, str | None]                     # merged view (earlier overr
 
 | Adapter | Backend / Notes |
 |---|---|
-| `DotenvSecretSecondaryAdaptor(path=".env", read_only=False, environment_first=False)` | Reads / writes `.env` files with thread-safe locking; reads fall back to the process environment. The file keeps only names docker compose reads (`[A-Za-z0-9_.[\]-]+`, `COMPOSE_NAME`, checked against compose v5.6); other keys, such as the engine's own `iam/...` and `idp/...` keys, go to the sidecar `<path>.sidecar` (mode 0600, not set in `os.environ`), since compose reads the project's `.env` too and refuses the whole file over one `/`. Reads cover both files. Opening the adapter never writes: `move_keys_to_sidecar(path)` moves such keys an earlier version wrote into the file (each file rewritten once, the lines as they are). `SecretAdapterConfiguration.load` runs it before opening a dotenv adapter that is not `read_only`, and `abi deploy local` before compose reads `.env`; the bootstrap adapter the config loader opens to resolve `ENV` only reads. `read_only=True` serves a file another process owns (e.g. a volume mounted `:ro`): `set` / `remove` skip it, so the fan-out still writes to the other adapters, and a `remove` leaves the key served from the file. `environment_first=True` reads the environment before the file, matching how `{{ secret.X }}` is rendered |
-| `NaasSecret(naas_api_key, naas_api_url=None)` | Naas API over HTTPS (Bearer token); a 401 raises `SecretAuthenticationError` naming the URL, never the key |
+| `DotenvSecretSecondaryAdaptor(path=".env", read_only=False, environment_first=False)` | Reads / writes `.env` files with thread-safe locking; never reads or writes the process environment, but with `environment_first` (see "Decision: the store is not the process environment"). The file keeps only names docker compose reads (`[A-Za-z0-9_.[\]-]+`, `COMPOSE_NAME`, checked against compose v5.6); other keys, such as the engine's own `iam/...` and `idp/...` keys, go to the sidecar `<path>.sidecar` (mode 0600, not set in `os.environ`), since compose reads the project's `.env` too and refuses the whole file over one `/`. Reads cover both files. Opening the adapter never writes: `move_keys_to_sidecar(path)` moves such keys an earlier version wrote into the file (each file rewritten once, the lines as they are). `SecretAdapterConfiguration.load` runs it before opening a dotenv adapter that is not `read_only`, and `abi deploy local` before compose reads `.env`; the bootstrap adapter the config loader opens to resolve `ENV` only reads. `read_only=True` serves a file another process owns (e.g. a volume mounted `:ro`): `set` / `remove` skip it, so the fan-out still writes to the other adapters, and a `remove` leaves the key served from the file. `environment_first=True` reads the environment before the file, matching how `{{ secret.X }}` is rendered, except for reserved names |
+| `NaasSecret(naas_api_key, naas_api_url=None)` | Naas API over HTTPS (Bearer token); the key is one quoted path segment (`/secret/mod%2Fx`); a 401 raises `SecretAuthenticationError` naming the URL, never the key |
 | `Base64Secret(secret_adapter, base64_secret_key)` | **Decorator** — wraps another adapter; keeps every secret in one base64 JSON object under a single key. Values are literal (no interpolation, no line syntax); an older dotenv blob is read without interpolation and rewritten as JSON on the next write |
 
 ## Instantiation
@@ -101,7 +101,9 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   string matches a prefix pattern whatever follows the prefix; a store that
   interpolated the raw string would run something else (a newline is `%0A` for
   the check and a second line in `.env`). A key must match
-  `[A-Za-z0-9_./:-]+` (`checked_key` in `SecretPorts.py`): `set` and `remove`
+  `[A-Za-z0-9_./:-]+` with no `.` or `..` segment (`checked_key` in
+  `SecretPorts.py`; `NaasSecret` builds a URL from the key, and `requests`
+  collapses `mod/../../admin/x` to `/admin/x`): `set` and `remove`
   raise `InvalidSecretKey` (`INVALID_ARGUMENT` over NATS) with no denied or
   not-found oracle, the dotenv adapter checks again, and `get` of any other key
   returns the default, since no such key exists.
@@ -116,6 +118,48 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   anyone else.
 * The endpoint's allowlist (`NATS RPC adapters` below) is checked first, so
   a module granted `secret:*` still reaches only its own prefix.
+
+## Decision: the store is not the process environment
+
+The dotenv adapter used to read `os.environ` after its files and to write
+`os.environ[key]` on `set`. Whoever may set secrets (Nexus sysadmin, the `api`
+account's `secret:Set` on `secret/*`) could then set `PYTHONPATH` or
+`LD_PRELOAD` (code in the next child process), a `*_PROXY` (provider traffic and
+its keys) or `ABI_API_KEY`, and `get` returned process secrets the files do not
+hold (`NATS_ENGINE_PASSWORD`).
+
+Decision:
+
+- No adapter writes `os.environ`. A value saved by this process wins over the
+  environment for its key until the process restarts.
+- `get` and `list` read the files only. The environment is read where the
+  configuration is rendered (`{{ secret.X }}` looks in `os.environ` first), and
+  by a dotenv adapter configured `environment_first: true` (what `abi deploy
+  dokploy` writes, for its Environment tab).
+- Reserved names (`is_reserved_name` in `SecretPorts.py`, without case:
+  `LD_*`, `DYLD_*`, `PYTHON*`, `GIT_*`, `NATS_*`, `*_PROXY`, `PATH`, `HOME`,
+  `SHELL`, `IFS`, `BASH_ENV`, `NODE_OPTIONS`, `JAVA_TOOL_OPTIONS`, `PERL5LIB`,
+  the certificate-authority variables, `ABI_API_KEY`, `ABI_CONFIG_OVERLAY`) are
+  never read from the environment, and `Secret.set` refuses them with
+  `ReservedSecretKey` (an `InvalidSecretKey`: `INVALID_ARGUMENT` over NATS,
+  `InvalidResource` in Nexus sysadmin). A value already in a file is still read,
+  and `remove` takes it out: a file written before the refusal may hold one
+  (`GIT_TOKEN`, `http_proxy`).
+
+Consequences:
+
+- A key that only the environment holds (a shell `export`, a compose
+  `environment:` entry) reaches the configuration, not `Secret.get`. A caller
+  that reads such a key at run time reads the environment itself, at its call
+  site: Nexus's provider keys go through `services/platform_secret.py` (the
+  store as `api`, then the environment, never for a reserved name), `abi stack`
+  reads `NEXUS_WEB_PORT` and the admin email from the environment first
+  (`_get_secret`), and agent memory jobs read `POSTGRES_URL` the same way.
+- A reserved name is set in the deployment (`.env` by hand, the compose file,
+  the platform's environment), never through the store; the store can still
+  remove one. The config loader's
+  prompt for a missing reserved secret uses the value for that boot without
+  saving it.
 
 ## Tests
 

@@ -10,6 +10,7 @@ never an organization's (``is_public_mail_domain``).
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 
 from starlette.concurrency import run_in_threadpool
 
@@ -62,6 +63,46 @@ def is_public_mail_domain(domain: str) -> bool:
     """A public mail provider's domain, or a name that is no organization's (no dot)."""
     name = domain.strip().lower().rstrip(".")
     return "." not in name or name in PUBLIC_MAIL_DOMAINS
+
+
+def domain_spellings(domain: str) -> tuple[str, ...]:
+    """Every spelling of one domain name, lowercased, without a trailing dot: as
+    given, its IDNA ASCII form (``xn--``) and its Unicode form, under IDNA 2008
+    (UTS 46, the ``idna`` package) and IDNA 2003 (Python's codec, the built-in
+    IdP's). An organization's domain is stored as it was typed, and a provider sends
+    either form: a lookup by one string alone let ``xn--exmple-cua.com`` pass for a
+    domain other than ``exämple.com`` (#906 review). A form that does not encode is
+    left out."""
+    name = unicodedata.normalize("NFC", domain.strip().rstrip(".")).lower()
+    found = [name]
+
+    def add(form: str | None) -> None:
+        form = (form or "").lower().rstrip(".")
+        if form and form not in found:
+            found.append(form)
+
+    try:
+        import idna
+    except ImportError:  # pragma: no cover - idna comes with email-validator
+        idna = None  # type: ignore[assignment]
+    if idna is not None:
+        for convert in (
+            lambda v: idna.encode(v, uts46=True).decode("ascii"),
+            lambda v: idna.decode(v, uts46=True),
+        ):
+            try:
+                add(convert(name))
+            except Exception:  # noqa: BLE001 - not a name IDNA 2008 encodes
+                pass
+    for convert in (
+        lambda v: v.encode("idna").decode("ascii"),
+        lambda v: v.encode("ascii").decode("idna"),
+    ):
+        try:
+            add(convert(name))
+        except (UnicodeError, ValueError):
+            pass
+    return tuple(found)
 
 
 def domain_token(org_id: str, domain: str) -> str:

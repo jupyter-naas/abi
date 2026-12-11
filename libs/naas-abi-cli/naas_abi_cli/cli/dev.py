@@ -78,11 +78,13 @@ from naas_abi_cli.cli.admin_credentials import (
 )
 from naas_abi_cli.cli.dev_modules import (
     IDP_ISSUER_ENV,
+    IDP_SIGNUP_ENV,
     builtin_identity,
     configured_identity,
     configured_nats,
     has_identity_providers,
     idp_environment,
+    idp_signup_allowed,
     is_builtin_idp,
     load_dev_modules,
     module_command,
@@ -881,9 +883,8 @@ def _launch_api(
     if config_overlay is not None:
         env[CONFIG_OVERLAY_ENV] = str(config_overlay)
     # Generated per project so Bearer auth works without a hand-authored .env.
-    # Never overwrites an explicit value from the parent environment.
-    if not env.get("ABI_API_KEY"):
-        env["ABI_API_KEY"] = ensure_api_key(_project_root() / ".env")
+    # An exported value is kept when the API accepts it (_dev_api_key).
+    env["ABI_API_KEY"] = _dev_api_key(env)
     # Engine boot phases (services → modules → ontologies) are DEBUG-level;
     # without this the long silence after "naas_abi_core imported" is opaque.
     env["LOG_LEVEL"] = _resolve_log_level(log_level)
@@ -1335,10 +1336,24 @@ def _start_module(module, overlay: dict) -> ServiceSpec:
     base = dict(os.environ)
     if is_builtin_idp(module):
         # Only the IdP is told the secret of the client Nexus signs in with.
+        ports = _load_or_create_instance()["ports"]
+        signup = idp_signup_allowed(BIND_HOST, os.environ)
+        if not signup and IDP_SIGNUP_ENV not in os.environ:
+            click.echo(
+                f"{module.name}: self-registration is off: abi dev listens on "
+                f"{BIND_HOST}, beyond this machine. Invite people (abi user invite), "
+                f"or set {IDP_SIGNUP_ENV}=1 to let any address register."
+            )
         base.update(
             idp_environment(
-                _api_origin(_load_or_create_instance()["ports"]),
+                _api_origin(ports),
                 ensure_idp_client_secret(_project_root() / ".env"),
+                web_origin=(
+                    f"http://{BROWSER_HOST}:{ports['nexus-web']}"
+                    if "nexus-web" in ports
+                    else None
+                ),
+                signup=signup,
             )
         )
     env = module_environment(
@@ -1690,15 +1705,34 @@ def _sign_in_hint(ports: dict[str, int]) -> list[str]:
     ]
 
 
-def _ensure_default_api_key_env() -> str:
-    """Ensure `.env` holds a generated ``ABI_API_KEY`` (never the old ``abi``).
+def _dev_api_key(environment: dict[str, str]) -> str:
+    """The ``ABI_API_KEY`` the dev services use: an exported one when the API
+    accepts it, else the project's `.env` key (generated when missing or
+    weak). An exported weak key (``dev-key``) would stop the api service at
+    start, so it gives way, with a warning."""
+    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
 
-    Also ``setdefault`` into the current process so spawned children inherit
-    the key via ``os.environ.copy()``. An explicit value in the process
-    environment wins. Only called from ``abi dev up``.
-    """
+    exported = environment.get("ABI_API_KEY")
+    if exported and not is_weak_abi_api_key(exported):
+        return exported
     key = ensure_api_key(_project_root() / ".env")
-    os.environ.setdefault("ABI_API_KEY", key)
+    if exported:
+        click.echo(
+            "⚠ The exported ABI_API_KEY is a placeholder or shorter than 32 "
+            "characters, which the API refuses: `abi dev` uses the key in .env "
+            "instead. Unset it, or export one of 32+ random characters.",
+            err=True,
+        )
+    return key
+
+
+def _ensure_default_api_key_env() -> str:
+    """Ensure `.env` holds a generated ``ABI_API_KEY`` (never the old ``abi``),
+    and put the key the services use into the current process, so spawned
+    children inherit it via ``os.environ.copy()``. An exported key wins when
+    the API accepts it. Only called from ``abi dev up``.
+    """
+    os.environ["ABI_API_KEY"] = _dev_api_key(dict(os.environ))
     return os.environ["ABI_API_KEY"]
 
 

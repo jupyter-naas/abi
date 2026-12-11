@@ -385,8 +385,9 @@ def test_a_workspace_admin_of_one_of_the_persons_workspaces_changes_their_level(
     bob = h.user("bob")
     _ensure_belongs(h, bob.id)
     _join(h, _membership_group(h, W).id, bob.id)
-    # The level grants more than the writer holds: owner, at every workspace of Bob.
-    level = _level_group(h, roles.OWNER)
+    # The level grants more than the writer holds: owner, at every workspace of
+    # Bob in the organisation that owns the level group.
+    level = _level_group(h, roles.OWNER, scope=org())
     audited = []
     h.iam.add_audit_listener(audited.append)
     w_admin = _admin_of(h, W, "w-admin")
@@ -407,7 +408,7 @@ def test_an_org_admin_and_the_platform_admin_change_a_persons_level(h):
     bob = h.user("bob")
     _ensure_belongs(h, bob.id)
     _join(h, _membership_group(h, W).id, bob.id)
-    level = _level_group(h, roles.OWNER)
+    level = _level_group(h, roles.OWNER, scope=org())
     org_admin = h.user("org-admin")
     h.attach(roles.ADMIN, org_admin.id, org() + "/*")
     platform_admin = h.user("root")
@@ -423,7 +424,7 @@ def test_a_plain_member_and_an_admin_elsewhere_do_not(h):
     bob = h.user("bob")
     _ensure_belongs(h, bob.id)
     _join(h, _membership_group(h, W).id, bob.id)
-    level = _level_group(h, roles.MEMBER)
+    level = _level_group(h, roles.MEMBER, scope=org())
     member = h.user("member")
     h.attach(roles.MEMBER, member.id, W)
     other_admin = _admin_of(h, W2, "w2-admin")
@@ -441,10 +442,87 @@ def test_the_exception_is_only_for_groups_marked_as_level_groups(h):
     bob = h.user("bob")
     _ensure_belongs(h, bob.id)
     _join(h, _membership_group(h, W).id, bob.id)
-    unmarked = _level_group(h, roles.MEMBER, level=False)
+    unmarked = _level_group(h, roles.MEMBER, level=False, scope=org())
     w_admin = _admin_of(h, W, "w-admin")
     with h.as_(w_admin), pytest.raises((PermissionDeniedError, IAMNotFoundError)):
         h.iam.add_group_member(unmarked.id, bob.id)
+
+
+# -- per-organisation levels (#905) --------------------------------------------------------
+
+
+def _in_two_organisations(h: IAMHarness):
+    """Bob works in W (org-1) and in OTHER_ORG_WS (org-2): a person of both."""
+    _register_world(h)
+    bob = h.user("bob")
+    _ensure_belongs(h, bob.id)
+    h.grant(
+        bob.id,
+        statement("Allow", ["nexus:GetOrganization"], ["${scope}"]),
+        scope=org("org-2"),
+    )
+    _join(h, _membership_group(h, W).id, bob.id)
+    _join(h, _membership_group(h, OTHER_ORG_WS).id, bob.id)
+    return bob
+
+
+def test_a_platform_level_group_takes_no_member_change_from_a_containers_admin(h):
+    """A level group the platform owns would reach every organisation: whoever
+    administers one of the person's workspaces may not move them in or out of it.
+    Only a grant on the group itself (the platform's) does."""
+    bob = _in_two_organisations(h)
+    platform_level = _level_group(h, roles.MEMBER)
+    w_admin = _admin_of(h, W, "w-admin")
+    audited = []
+    h.iam.add_audit_listener(audited.append)
+    with h.as_(w_admin), pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+        h.iam.add_group_member(platform_level.id, bob.id)
+    _join(h, platform_level.id, bob.id)
+    with h.as_(w_admin), pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+        h.iam.remove_group_member(platform_level.id, bob.id)
+    assert bob.id in h.iam.store.list_group_members(platform_level.id)
+    assert all(e.by != w_admin.id for e in audited)
+
+
+def test_an_organisations_level_group_is_changed_only_from_within_it(h):
+    """Bob is in a workspace of org-1 and one of org-2. The admin of his org-1
+    workspace changes nothing of his level in org-2, either way; the admin of his
+    org-2 workspace does, audited at that workspace."""
+    bob = _in_two_organisations(h)
+    org2_members = _level_group(h, roles.MEMBER, scope=org("org-2"))
+    org2_viewers = _level_group(h, roles.VIEWER, scope=org("org-2"))
+    _join(h, org2_viewers.id, bob.id)
+    org1_admin_of_w = _admin_of(h, W, "w-admin")
+    org1_admin = h.user("org1-admin")
+    h.attach(roles.ADMIN, org1_admin.id, org() + "/*")
+    for writer in (org1_admin_of_w, org1_admin):
+        with h.as_(writer), pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+            h.iam.add_group_member(org2_members.id, bob.id)
+        with h.as_(writer), pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+            h.iam.remove_group_member(org2_viewers.id, bob.id)
+    assert h.iam.store.list_group_members(org2_members.id) == []
+    assert h.iam.store.list_group_members(org2_viewers.id) == [bob.id]
+    assert not h.allowed("triple_store:Insert", graph("g", "org-2", "ws-9"), bob)
+
+    audited = []
+    h.iam.add_audit_listener(audited.append)
+    org2_admin_of_w = _admin_of(h, OTHER_ORG_WS, "w9-admin")
+    with h.as_(org2_admin_of_w):
+        h.iam.add_group_member(org2_members.id, bob.id)
+        assert h.iam.remove_group_member(org2_viewers.id, bob.id) is True
+    assert [e.containers for e in audited] == [(OTHER_ORG_WS,), (OTHER_ORG_WS,)]
+    assert h.allowed("triple_store:Insert", graph("g", "org-2", "ws-9"), bob)
+
+
+def test_an_organisations_level_reaches_only_its_own_workspaces(h):
+    """A Member of org-1 who is a Viewer of org-2: the org-1 level gives nothing in
+    org-2's workspace, and the org-2 level nothing in org-1's."""
+    bob = _in_two_organisations(h)
+    _join(h, _level_group(h, roles.MEMBER, scope=org()).id, bob.id)
+    _join(h, _level_group(h, roles.VIEWER, scope=org("org-2")).id, bob.id)
+    assert h.allowed("triple_store:Insert", graph("g"), bob)
+    assert not h.allowed("triple_store:Insert", graph("g", "org-2", "ws-9"), bob)
+    assert h.allowed("triple_store:Query", graph("g", "org-2", "ws-9"), bob)
 
 
 def test_joining_a_membership_group_is_checked_against_what_the_level_gives_there(h):

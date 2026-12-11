@@ -427,12 +427,13 @@ test-api-init: deps
 # Test API initialization in containerized environment
 test-api-init-container: build
 	@ echo "🔍 Testing API initialization in container with production secrets..."
+	@# `-e NAME`: the value comes from the environment, never the command line.
 	@ docker run --rm \
-		-e ABI_API_KEY="${ABI_API_KEY}" \
-		-e NAAS_API_KEY="${NAAS_API_KEY}" \
-		-e NAAS_CREDENTIALS_JWT_TOKEN="${NAAS_CREDENTIALS_JWT_TOKEN}" \
-		-e OPENAI_API_KEY="${OPENAI_API_KEY}" \
-		-e GITHUB_ACCESS_TOKEN="${GITHUB_ACCESS_TOKEN}" \
+		-e ABI_API_KEY \
+		-e NAAS_API_KEY \
+		-e NAAS_CREDENTIALS_JWT_TOKEN \
+		-e OPENAI_API_KEY \
+		-e GITHUB_ACCESS_TOKEN \
 		abi:latest uv run --no-dev python -m naas_abi_core.apps.api.test_init
 
 TTL_FILES := $(shell find libs -name '*.ttl' -not -path '*/.venv/*' 2>/dev/null)
@@ -478,8 +479,9 @@ check: deps check-core check-marketplace check-nexus
 check-package-size:
 	@ scripts/check_package_size.sh
 
-# Fail when uv.lock or the Nexus API's lock holds a package with an advisory
-# that .github/advisories-allowlist.txt does not record
+# Fail when uv.lock, the Nexus API's lock or the Nexus pnpm lock holds a package
+# with an advisory that its allow-list does not record (.github/advisories-allowlist.txt,
+# .github/npm-advisories-allowlist.txt), or an allow-list has a stale line
 check-advisories:
 	@ scripts/check_advisories.sh
 
@@ -562,9 +564,13 @@ fmt: deps
 bandit:
 	@uvx bandit -c bandit.yaml -r libs/naas-abi-core libs/naas-abi-cli libs/naas-abi -ll -ii
 
-# Container security scanning with trivy
+# Container security scanning with trivy: fails on a HIGH or CRITICAL
+# vulnerability, except those .trivyignore lists with their reason.
 trivy-container-scan: build
-	docker save abi:latest -o abi.tar && trivy image --input abi.tar && rm abi.tar
+	@docker save abi:latest -o abi.tar && \
+		trivy image --input abi.tar --exit-code 1 --severity HIGH,CRITICAL \
+			--ignorefile .trivyignore; \
+		status=$$?; rm -f abi.tar; exit $$status
 
 # =============================================================================
 # PACKAGE MANAGEMENT

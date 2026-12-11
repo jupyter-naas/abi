@@ -24,6 +24,10 @@ const AGENTS = vi.hoisted(() =>
 // The URL's search: no policy picked ("<W> access") unless a test sets `?policy=`.
 const URL_SEARCH = vi.hoisted(() => ({ current: '' }));
 
+// The workspace's admin: only they change an agent (#904, the API refuses anyone else).
+vi.mock('@/hooks/use-workspace-administration', () => ({
+  useWorkspaceAdministration: () => ({ workspaceAdmin: true, organizationAdmin: false }),
+}));
 vi.mock('next/navigation', () => ({
   // `usePolicyHref` and the Enabled column read the policy picked from the URL.
   useSearchParams: () => new URLSearchParams(URL_SEARCH.current),

@@ -1,13 +1,15 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import localFont from 'next/font/local';
-import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
 import { AuthSessionManager } from '@/components/auth-session-manager';
+import { ReceivedInvitations } from '@/components/invitations/received-invitations';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/toast';
 import { ViewBanner } from '@/components/view-as/view-banner';
 import { TenantProvider } from '@/contexts/tenant-context';
 import { WebSocketProvider } from '@/contexts/websocket-context';
+import { serverRuntimeConfig } from '@/lib/server-runtime-config';
 import { parseDevAppUrls } from '@/lib/app-html';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
 import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
@@ -94,39 +96,22 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-function getServerRuntimeConfig() {
-  return {
-    apiUrl:
-      process.env.NEXUS_API_URL ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      '',
-    env:
-      process.env.NEXUS_ENV ||
-      process.env.NEXT_PUBLIC_NEXUS_ENV ||
-      'local',
-    websocketPath:
-      process.env.NEXUS_WS_PATH ||
-      process.env.NEXT_PUBLIC_WS_PATH ||
-      '/ws/socket.io',
-    frontendUrl:
-      process.env.NEXUS_FRONTEND_URL ||
-      process.env.NEXT_PUBLIC_FRONTEND_URL ||
-      '',
-    devAppUrls:
-      process.env.NODE_ENV === 'production'
-        ? {}
-        : parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS),
-  };
-}
-
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Inline first so client modules never race an external /runtime-config.js
-  // load (App Router can schedule async chunks before beforeInteractive src).
-  const runtimeConfig = getServerRuntimeConfig();
+  // The page's CSP nonce (middleware.ts, lib/security-headers.ts): our inline scripts
+  // and next-themes' carry it; Next puts it on its own. Reading it renders every page
+  // per request, as a nonce must be new on each.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
+  // Inline, so the config is there before /runtime-config.js and any module.
+  const runtimeConfig = {
+    ...serverRuntimeConfig(),
+    // Catalog id → dev URL, for `next dev` only (`NEXUS_DEV_APP_URLS`).
+    devAppUrls:
+      process.env.NODE_ENV === 'production' ? {} : parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS),
+  };
 
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
@@ -134,33 +119,49 @@ export default function RootLayout({
         {/* The workspace's or organization's colors this page last showed, before it paints: no
             flash of the platform's colors on a hard refresh (lib/brand-color-cache.ts). A plain
             inline script, run while the HTML is read: next/script's beforeInteractive waits for
-            Next's runtime, after the first paint. */}
-        <script id="nexus-brand-colors-boot" dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }} />
+            Next's runtime, after the first paint. It carries the page's nonce, as the
+            scripts below (the CSP blocks an inline script without it). */}
+        <script
+          id="nexus-brand-colors-boot"
+          nonce={nonce}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }}
+        />
       </head>
       <body className={`${inter.className} antialiased`}>
-        {/* During a view ("View as") the browser keeps nothing: before any store exists. */}
-        <Script
+        {/* Plain scripts, parsed before the app's modules run (they run only once the page
+            hydrates, from data streamed after these): during a view ("View as") the
+            browser keeps nothing, before any store exists; then the runtime config. Each
+            carries the page's nonce; the browser hides it from the DOM once the script
+            ran, hence suppressHydrationWarning. */}
+        <script
           id="nexus-view-storage-guard"
-          strategy="beforeInteractive"
+          nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: VIEW_STORAGE_GUARD }}
         />
-        <Script
+        <script
           id="nexus-runtime-config-inline"
-          strategy="beforeInteractive"
+          nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{
-            __html: `window.__NEXUS_RUNTIME_CONFIG__=${JSON.stringify(runtimeConfig)};`,
+            __html: `window.__NEXUS_RUNTIME_CONFIG__=${JSON.stringify(runtimeConfig).replace(/</g, '\\u003c')};`,
           }}
         />
-        <Script src="/runtime-config.js" strategy="beforeInteractive" />
+        {/* Synchronous on purpose: the container's config (docker-entrypoint.sh) is in place before any module reads it. */}
+        {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+        <script src="/runtime-config.js" nonce={nonce} suppressHydrationWarning />
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
           enableSystem
           disableTransitionOnChange
+          nonce={nonce}
         >
           <TenantProvider>
             <AuthSessionManager />
             <ViewBanner />
+            <ReceivedInvitations />
             <WebSocketProvider>
               <AnalyticsPageTracker />
               {children}

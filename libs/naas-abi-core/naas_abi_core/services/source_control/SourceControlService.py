@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     as_service_account,
     call_subject,
+    current_call_context,
+    use_call_context,
     vouched_by_first_party,
 )
 from naas_abi_core.services.iam.guard import PLACEMENT_WRITER, ServiceGuard
@@ -13,6 +17,7 @@ from naas_abi_core.services.source_control.iam_catalog import CATALOG
 from naas_abi_core.services.source_control.names import (
     commit_ok,
     file_path_ok,
+    new_branch_name_ok,
     ref_ok,
     repo_id_ok,
     segment_ok,
@@ -25,6 +30,9 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
     ReviewSubmitted,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    REVIEW_APPROVED,
+    REVIEW_CHANGES_REQUESTED,
+    AccessDeniedError,
     Branch,
     BranchNotFoundError,
     Check,
@@ -84,6 +92,15 @@ def _branch_missing(repo_id: str, name: str):
 
 def _proposal_missing(repo_id: str, number: int | str):
     return lambda: ProposalNotFoundError(f"Proposal {number} not found in {repo_id}")
+
+
+# The review states that change a reviewer's verdict on a proposal; a dismissed
+# review never reaches the service (the adapters drop it).
+_VERDICTS = frozenset({REVIEW_APPROVED, REVIEW_CHANGES_REQUESTED})
+
+
+def _approves(event: str) -> bool:
+    return event.strip().lower() in ("approve", REVIEW_APPROVED)
 
 
 def repo_key(repo_id: str) -> str:
@@ -214,24 +231,134 @@ class SourceControlService(ServiceBase):
             vouched_email=vouched_by_first_party(),
         )
 
-    def mint_git_token(self, *, user_id: str | None = None) -> str:
-        """A git token for the call's principal's forge user (``ensure_user``
-        first). ``user_id`` is ignored: never take the user from a request."""
+    def mint_git_token(self, *, user_id: str | None = None, label: str = "") -> str:
+        """A short-lived git token for the call's principal's forge user
+        (``ensure_user`` first). ``user_id`` is ignored: never take the user
+        from a request. ``label`` names what the token is for
+        (``revoke_git_tokens``).
+
+        The token reaches what IAM lets its user write, and nothing else: the
+        collaborations IAM no longer allows are dropped first."""
         if not self._guard.enforcing:
             # A facade: the owner it calls binds the call's principal, so a
             # missing user is its to fill; a given one is checked here.
             if user_id:
                 _check_username(user_id)
-            return self._adapter.mint_git_token(user_id=user_id or "")
-        principal = self._principal()
-        self._guard.require("MintGitToken", "forge_user", principal)
-        username = self._adapter.find_user(external_id=principal)
+            return self._adapter.mint_git_token(user_id=user_id or "", label=label)
+        principal, username = self._own_forge_user()
         if username is None:
             raise ValidationError(
                 "The caller has no forge user yet: call ensure_user first"
             )
+        self._drop_collaborations(username)
+        return self._adapter.mint_git_token(
+            user_id=username, external_id=principal, label=label
+        )
+
+    def revoke_git_tokens(self, *, label: str | None = None) -> int:
+        """Revoke the git tokens of the call's principal's forge user: those of
+        ``label``, or every one. Returns how many."""
+        if not self._guard.enforcing:
+            return self._adapter.revoke_git_tokens(user_id="", label=label)
+        _, username = self._own_forge_user()
+        if username is None:
+            return 0
+        return self._adapter.revoke_git_tokens(user_id=username, label=label)
+
+    def reconcile_forge_user(self) -> list[str]:
+        """Put the call's principal's forge access in step with IAM: drop each
+        collaboration IAM no longer allows (``source_control:UpsertFile`` on the
+        repository), and when one is dropped, every git token of the user too
+        (a token reaches every repository of its user). Returns the
+        repositories dropped. Nexus calls it, acting for the person, when a
+        membership or a role of theirs changes."""
+        if not self._guard.enforcing:
+            return []  # nothing to put in step with: the owner it calls does
+        _, username = self._own_forge_user()
+        if username is None:
+            return []
+        dropped = self._drop_collaborations(username)
+        if dropped:
+            self._adapter.revoke_git_tokens(user_id=username)
+        return dropped
+
+    def end_forge_access(self, *, principal_id: str) -> list[str]:
+        """End every forge access of ``principal_id``: each collaboration and
+        each git token, whatever IAM would answer for them (their account is
+        deactivated or deleted, and may no longer be asked for). An admin action
+        on their forge user (``EnsureUser``): Nexus makes it as ``api``. Returns
+        the repositories dropped."""
+        if not self._guard.enforcing:
+            raise NotImplementedError("end_forge_access is the owner's")
+        self._guard.require("EnsureUser", "forge_user", principal_id)
+        username = self._adapter.find_user(external_id=principal_id)
+        if username is None:
+            return []
         _check_username(username)
-        return self._adapter.mint_git_token(user_id=username, external_id=principal)
+        dropped: list[str] = []
+        for repo_id in self._adapter.list_user_repos(username=username):
+            self._adapter.remove_collaborator(repo_id=repo_id, username=username)
+            dropped.append(repo_id)
+        self._adapter.revoke_git_tokens(user_id=username)
+        return dropped
+
+    def sweep_git_tokens(self) -> int:
+        """Revoke the expired git tokens of every forge user (the backend's
+        ``sweep_git_tokens``), so a token ends with its life even when its user
+        never mints again. The platform's: an admin action on every forge
+        user."""
+        if not self._guard.enforcing:
+            return self._adapter.sweep_git_tokens()
+        self._guard.require("EnsureUser", "forge_user", "-")
+        return self._adapter.sweep_git_tokens()
+
+    def _own_forge_user(self) -> tuple[str, str | None]:
+        """The call's principal and its forge username (None without one),
+        once ``MintGitToken`` on its own forge user is allowed."""
+        principal = self._principal()
+        self._guard.require("MintGitToken", "forge_user", principal)
+        username = self._adapter.find_user(external_id=principal)
+        if username is not None:
+            _check_username(username)
+        return principal, username
+
+    def _drop_collaborations(self, username: str) -> list[str]:
+        """Remove ``username`` from each repository it reaches that IAM no
+        longer lets the call's principal write. Runs in that principal's call."""
+        iam = self._guard.iam
+        if iam is None:
+            return []
+        # The person's rights decide, not the reach of the credential that
+        # asked: a key narrowed to one workspace keeps the others' access.
+        person = replace(current_call_context(), scope=None)
+        dropped: list[str] = []
+        for repo_id in self._adapter.list_user_repos(username=username):
+            if repo_id_ok(repo_id):
+                name = self._guard.name("repo", repo_key(repo_id))
+                with use_call_context(person):
+                    if iam.authorize("source_control:UpsertFile", name).allowed:
+                        continue
+            self._adapter.remove_collaborator(repo_id=repo_id, username=username)
+            dropped.append(repo_id)
+        return dropped
+
+    def _forge_actor(self) -> str | None:
+        """The forge user an operation the forge records (a proposal, a
+        comment, a review, a merge) is made as: the call's user's own. A call
+        for a user with no forge user is refused rather than made as the
+        forge's administrator; a service acting for no one acts as itself
+        (None)."""
+        if not self._guard.enforcing:
+            return None
+        username = self._adapter.find_user(external_id=self._principal())
+        if username is not None:
+            _check_username(username)
+            return username
+        if current_call_context().user is not None:
+            raise ValidationError(
+                "The caller has no forge user yet: call ensure_user first"
+            )
+        return None
 
     # -- repositories ----------------------------------------------------------------
 
@@ -420,8 +547,16 @@ class SourceControlService(ServiceBase):
             lambda branch: _branch(repo_id, branch.name),
         )
 
-    def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        """The branch of that exact name, or BranchNotFoundError."""
         _check_ref(name, "branch")
+        self._on_branch("GetBranch", repo_id, name)
+        return self._adapter.get_branch(repo_id=repo_id, name=name)
+
+    def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
+        # Never a name git reads elsewhere first (``pull/1/head``, ``ORIG_HEAD``).
+        if not new_branch_name_ok(name):
+            raise _invalid("branch", name)
         _check_ref(from_ref)
         self._on_branch("CreateBranch", repo_id, name)
         return self._adapter.create_branch(
@@ -465,6 +600,7 @@ class SourceControlService(ServiceBase):
             source_branch=source_branch,
             target_branch=target_branch,
             reviewers=reviewers,
+            actor=self._forge_actor(),
         )
         self.__publish_event(
             ProposalOpened(
@@ -524,15 +660,27 @@ class SourceControlService(ServiceBase):
             _check_path(path)
         self._on_proposal("AddComment", repo_id, number)
         return self._adapter.add_comment(
-            repo_id=repo_id, number=number, body=body, path=path, line=line
+            repo_id=repo_id,
+            number=number,
+            body=body,
+            path=path,
+            line=line,
+            actor=self._forge_actor(),
         )
 
     def submit_review(
         self, *, repo_id: str, number: int, event: str, body: str = ""
     ) -> Review:
         self._on_proposal("SubmitReview", repo_id, number)
+        actor = self._forge_actor()
+        if actor is not None and _approves(event):
+            proposal = self._adapter.get_proposal(repo_id=repo_id, number=number)
+            if proposal.author == actor:
+                raise AccessDeniedError(
+                    "The author of a proposal cannot approve it", status=403
+                )
         review = self._adapter.submit_review(
-            repo_id=repo_id, number=number, event=event, body=body
+            repo_id=repo_id, number=number, event=event, body=body, actor=actor
         )
         self.__publish_event(
             ReviewSubmitted(
@@ -566,9 +714,17 @@ class SourceControlService(ServiceBase):
         )
 
     def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+        """Merge a proposal as the call's forge user. Its author merges it into
+        a branch that needs approvals only with that many approvals of others:
+        the author's own never count."""
         self._on_proposal("Merge", repo_id, number)
+        actor = self._forge_actor()
         try:
-            result = self._adapter.merge(repo_id=repo_id, number=number, method=method)
+            if actor is not None:
+                self._require_approvals_of_others(repo_id, number, actor)
+            result = self._adapter.merge(
+                repo_id=repo_id, number=number, method=method, actor=actor
+            )
         except MergeBlockedError as exc:
             self.__publish_event(
                 ProposalMergeBlocked(repo_id=repo_id, number=number, reason=str(exc))
@@ -579,3 +735,34 @@ class SourceControlService(ServiceBase):
                 ProposalMerged(repo_id=repo_id, number=number, sha=result.sha)
             )
         return result
+
+    def _require_approvals_of_others(
+        self, repo_id: str, number: int, actor: str
+    ) -> None:
+        proposal = self._adapter.get_proposal(repo_id=repo_id, number=number)
+        if proposal.author != actor:
+            return  # the forge checks the approvals of a merge by someone else
+        required = self._adapter.required_approvals(
+            repo_id=repo_id, branch=proposal.target_branch
+        )
+        if required <= 0:
+            return
+        # Each reviewer's latest verdict counts, once: a second approval adds
+        # nothing, and one its reviewer replaced (changes requested) is none.
+        # A comment or a pending review changes no verdict (an inline comment
+        # is a COMMENT review): the forge still shows the approval.
+        latest: dict[str, str] = {}
+        for review in self._adapter.list_reviews(repo_id=repo_id, number=number):
+            if review.state in _VERDICTS:
+                latest[review.author] = review.state
+        approvals = sum(
+            1
+            for author, state in latest.items()
+            if state == REVIEW_APPROVED and author != actor
+        )
+        if approvals < required:
+            raise MergeBlockedError(
+                f"merge blocked: {approvals}/{required} approvals by others than "
+                "the author",
+                status=405,
+            )

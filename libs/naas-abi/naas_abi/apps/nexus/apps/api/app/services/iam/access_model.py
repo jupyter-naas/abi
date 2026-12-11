@@ -71,7 +71,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -97,8 +97,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.levels import (
     MEMBER,
     VIEWER,
     Levels,
+    TopLevels,
     ensure_levels,
+    ensure_top_levels,
     find_levels,
+    find_top_levels,
+    models_moved,
+    top_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     is_org_container,
@@ -719,10 +724,20 @@ def plan_people(
         found = find_capability(iam, org, "workflow_runners")
         if found:
             runners[org] = found
+    # Once the platform's groups hold the models only (#905, ``org_levels``), a level is
+    # an organization's: read from its level groups, given in each organization.
+    moved = models_moved(iam, levels)
+    org_levels: dict[str, TopLevels] = {}
+    if moved:
+        for top in sorted({top_of(c) or "" for c in inputs.containers()} - {""}):
+            found = find_top_levels(iam, top)
+            if found is not None:
+                org_levels[top] = found
     reading = _read(
         iam,
         [
             *by_group,
+            *(g for found in org_levels.values() for g in found.level_groups),
             *levels.level_groups,
             levels.platform_admins,
             levels.workspace_admins,
@@ -735,7 +750,8 @@ def plan_people(
     policy_names = {str(p.id): str(p.name) for p in policies}
     retired = _retired_policies(iam, policies)
     people: set[str] = set(reading.direct)
-    for group in (*by_group, *levels.level_groups, levels.platform_admins):
+    org_level_groups = [g for found in org_levels.values() for g in found.level_groups]
+    for group in (*by_group, *org_level_groups, *levels.level_groups, levels.platform_admins):
         people |= {m for m in reading.members.get(group, set()) if is_user(m)}
     plans: dict[str, PersonPlan] = {}
     for principal_id in sorted(people):
@@ -777,10 +793,19 @@ def plan_people(
                 org_roles[org_of(scope) or ""] = best
             else:
                 ws_roles[scope] = best
-        if levels.members in mine:
+        if moved:
+            pass  # the platform's groups say no level: each organization's does
+        elif levels.members in mine:
             plan.level_before = MEMBER
         elif levels.viewers in mine:
             plan.level_before = VIEWER
+
+        def level_at(container: str, mine: set[str] = mine) -> str | None:
+            found = org_levels.get(top_of(container) or "")
+            if found is None:
+                return None
+            return next((found.level_of_group(g) for g in found.level_groups if g in mine), None)
+
         # Already in the groups (a container grouped since #1585, or a move that
         # stopped half way): what they hold through them.
         for group in mine:
@@ -797,7 +822,9 @@ def plan_people(
                     )
                 else:
                     plan.org_people_of.add(org)
-                    plan.roles.setdefault(container, plan.level_before or "viewer")
+                    plan.roles.setdefault(
+                        container, level_at(container) or plan.level_before or "viewer"
+                    )
             elif kind == "admins":
                 ws_roles[container] = "admin"
                 plan.roles[container] = (
@@ -805,7 +832,9 @@ def plan_people(
                 )
             else:
                 plan.workspaces.add(container)
-                plan.roles.setdefault(container, plan.level_before or "viewer")
+                plan.roles.setdefault(
+                    container, level_at(container) or plan.level_before or "viewer"
+                )
         plan.workflow_runner = any(g in mine for g in runners.values())
         if plan.platform_admin:
             # Compared at the workspaces of the organizations they administered too.
@@ -823,10 +852,26 @@ def plan_people(
                 attachments,
                 retired,
                 policy_names,
+                _top_levels_of(iam, levels, org_levels) if moved else None,
             )
         plans[principal_id] = plan
     _drop_redundant(plans, by_group, reading.groups)
     return plans
+
+
+def _top_levels_of(
+    iam: Any, levels: Levels, known: Mapping[str, TopLevels]
+) -> Callable[[str], TopLevels]:
+    """Each organization's level groups, made when it has none yet (in the IAM moved,
+    the real one or a copy)."""
+    found = dict(known)
+
+    def of(top: str) -> TopLevels:
+        if top not in found:
+            found[top] = ensure_top_levels(iam, top, levels)
+        return found[top]
+
+    return of
 
 
 PLATFORM_ADMIN_COVERS = "a platform admin: builtin.platform_admin covers every container"
@@ -907,7 +952,11 @@ def _plan_member(
     attachments: Sequence[Any],
     retired: Mapping[str, str],
     names: Mapping[str, str],
+    top_levels: Callable[[str], TopLevels] | None = None,
 ) -> None:
+    """``top_levels``: once the platform's groups hold the models only (#905), the level
+    groups of each organization, where the level is given: in each organization the
+    person works in, unless they have a level there already."""
     level = plan.level_before
     for container, role in ws_roles.items():
         level = _higher(level, LEVEL_OF_ROLE[role])
@@ -939,12 +988,20 @@ def _plan_member(
         wanted.append(str(records[org_container(org)].admins_group_id))
     for container in sorted(plan.admin_of):
         wanted.append(str(records[container].admins_group_id))
-    if level is not None:
+    if level is not None and top_levels is not None:
+        places = [*plan.workspaces, *(org_container(o) for o in plan.org_people_of)]
+        for top in sorted({t for c in places if (t := top_of(c)) is not None}):
+            found = top_levels(top)
+            if found.members not in mine and found.viewers not in mine:
+                wanted.append(found.group_of(level))
+    elif level is not None:
         wanted.append(levels.group_of(level))
         other = levels.group_of(VIEWER if level == MEMBER else MEMBER)
         if other in mine:
             plan.leaves.append(other)
-    else:
+    elif top_levels is None:
+        # The platform's level groups of before #905. Once they hold the models
+        # only, they are kept in step with the levels elsewhere: not touched here.
         for group in levels.level_groups:
             if group in mine:
                 plan.leaves.append(group)
@@ -1283,11 +1340,24 @@ def _default_admin(iam: Any, inputs: Inputs, outcome: Outcome, levels: Levels) -
         plan.admin_of.add(container)
         plan.default_admin_of.add(container)
         report.default_admin_added.append(container)
-    if (
-        levels.members not in mine
-        and not plan.platform_admin
-        and (not plan.org_admin_of or _works_outside(plan))
-    ):
+    if plan.platform_admin:
+        pass
+    elif models_moved(iam, levels):
+        # A workspace admin is a Member, in the organization of each workspace (#905),
+        # but none in an organization they administer: its admins group reaches every
+        # workspace of it, so a level there gives nothing.
+        tops = {
+            t for c in empty if (t := top_of(c)) is not None and org_of(c) not in plan.org_admin_of
+        }
+        for top in sorted(tops):
+            found = ensure_top_levels(iam, top, levels)
+            if found.members not in mine:
+                if found.viewers in mine:
+                    iam.remove_group_member(found.viewers, principal_id)
+                _join(iam, found.members, principal_id)
+        if tops:
+            plan.level = MEMBER
+    elif levels.members not in mine and (not plan.org_admin_of or _works_outside(plan)):
         if levels.viewers in mine:
             iam.remove_group_member(levels.viewers, principal_id)
         _join(iam, levels.members, principal_id)

@@ -28,6 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 
 from naas_abi.agents.feature.runtime import (
     clip,
@@ -252,6 +253,14 @@ def _unavailable(found: dict[str, Any]) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _input_line(payload: dict[str, Any]) -> str:
+    """The run's input as the confirmation shows it: JSON, cut to a line."""
+    import json
+
+    text = json.dumps(payload, default=str, sort_keys=True)
+    return text if len(text) <= 300 else f"{text[:300]}…"
+
+
 def orchestrations_tools() -> list[BaseTool]:
     @tool
     def list_orchestrations(query: str = "", type: str = "") -> Any:
@@ -400,7 +409,15 @@ def orchestrations_tools() -> list[BaseTool]:
 
         return _call(op)
 
+    # Starting, cancelling and pausing change what runs (#908, C3): a turn that read
+    # untrusted content waits for the user.
     @tool
+    @needs_confirmation(
+        lambda orchestration, payload: (
+            f"Start the orchestration {orchestration} now"
+            + (f" with the input {_input_line(payload)}" if payload else "")
+        )
+    )
     def run_orchestration(
         orchestration: str, payload: dict[str, Any] | None = None
     ) -> Any:
@@ -431,6 +448,7 @@ def orchestrations_tools() -> list[BaseTool]:
         return _call(op)
 
     @tool
+    @needs_confirmation(lambda run, module_id: f"Cancel the orchestration run {run}")
     def cancel_orchestration_run(run: str, module_id: str = "") -> Any:
         """Cancel a queued or running run, by key (<module>/<run id>). Needs the start
         action of its orchestration, and the run must be yours or one you read whole
@@ -451,6 +469,11 @@ def orchestrations_tools() -> list[BaseTool]:
         return _call(op)
 
     @tool
+    @needs_confirmation(
+        lambda orchestration, paused: (
+            f"{'Pause' if paused else 'Resume'} the schedules of {orchestration}"
+        )
+    )
     def pause_orchestration(orchestration: str, paused: bool = True) -> Any:
         """Pause (paused=True) or resume (paused=False) an orchestration's schedules.
         A schedule runs for the whole platform: platform admins alone may (can_pause)."""

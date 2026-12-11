@@ -61,7 +61,7 @@ def test_the_api_alone_loads_an_engine_of_role_api(monkeypatch):
     monkeypatch.setattr(api_module, "_nats_mode", True)
     monkeypatch.setattr(api_module, "_load_runtime_routes", routes)
     monkeypatch.setattr(
-        "naas_abi_core.apps.api.abi_api_key_auth.refuse_retired_abi_api_key",
+        "naas_abi_core.apps.api.abi_api_key_auth.refuse_weak_abi_api_key",
         lambda: None,
     )
 
@@ -95,7 +95,7 @@ def test_one_process_keeps_its_engine_role(monkeypatch):
     monkeypatch.setattr(api_module, "_nats_mode", True)
     monkeypatch.setattr(api_module, "_load_runtime_routes", routes)
     monkeypatch.setattr(
-        "naas_abi_core.apps.api.abi_api_key_auth.refuse_retired_abi_api_key",
+        "naas_abi_core.apps.api.abi_api_key_auth.refuse_weak_abi_api_key",
         lambda: None,
     )
 

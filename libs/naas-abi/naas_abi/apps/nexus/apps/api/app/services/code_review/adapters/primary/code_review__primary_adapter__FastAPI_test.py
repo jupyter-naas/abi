@@ -26,6 +26,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import
     code_iam,
     kernel_services,
     place_repo,
+    principal_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
@@ -42,6 +43,7 @@ class Client:
     """A TestClient of the router; ``as_user`` picks who signs in."""
 
     def __init__(self, nexus: NexusIam) -> None:
+        self.nexus = nexus
         self.iam = nexus.iam
         _, self.service = kernel_services(nexus)
         place_repo(nexus, self.service, REPO, WS)
@@ -111,10 +113,13 @@ def test_branch_proposal_review_merge(client: Client) -> None:
     resp = client.get("/proposals", params=_params())
     assert any(p["number"] == number for p in resp.json())
 
-    resp = client.post("/proposal/review", json=_body(number=number, event="approved"))
+    # Another member reviews: an author never approves their own proposal.
+    resp = client.as_user("owner").post(
+        "/proposal/review", json=_body(number=number, event="approved")
+    )
     assert resp.json()["state"] == "approved"
 
-    resp = client.post("/proposal/merge", json=_body(number=number))
+    resp = client.as_user("member").post("/proposal/merge", json=_body(number=number))
     assert resp.status_code == 200, resp.text
     assert resp.json()["merged"] is True
 
@@ -125,7 +130,9 @@ def test_branch_proposal_review_merge(client: Client) -> None:
 def test_proposal_reviews_and_commits_endpoints(client: Client) -> None:
     number = _open_proposal(client, "feat3")
     assert client.get("/proposal/reviews", params=_params(number=number)).json() == []
-    client.post("/proposal/review", json=_body(number=number, event="approved", body="lgtm"))
+    client.as_user("owner").post(
+        "/proposal/review", json=_body(number=number, event="approved", body="lgtm")
+    )
     reviews = client.get("/proposal/reviews", params=_params(number=number)).json()
     assert len(reviews) == 1
     assert reviews[0]["state"] == "approved"
@@ -160,8 +167,8 @@ def test_merge_blocked_until_approved(client: Client) -> None:
     blocked = client.post("/proposal/merge", json=_body(number=number))
     assert blocked.status_code == 422, blocked.text
 
-    client.post("/proposal/review", json=_body(number=number, event="approved"))
-    merged = client.post("/proposal/merge", json=_body(number=number))
+    client.as_user("owner").post("/proposal/review", json=_body(number=number, event="approved"))
+    merged = client.as_user("member").post("/proposal/merge", json=_body(number=number))
     assert merged.status_code == 200, merged.text
     assert merged.json()["merged"] is True
 
@@ -323,7 +330,8 @@ def test_a_user_iam_denies_the_action_is_refused_whatever_the_route_says(
     """The kernel decides on the repository too: an explicit deny of ``Merge`` is
     a 403, not a 500, even though the workspace and role allow the route."""
     number = _open_proposal(client)
-    client.post("/proposal/review", json=_body(number=number, event="approved"))
+    client.as_user("owner").post("/proposal/review", json=_body(number=number, event="approved"))
+    client.as_user("member")
     h = IAMHarness(client.iam)
     record = h.admin("ensure_user", LEGACY_NEXUS_ISSUER, "member")
     h.grant(
@@ -336,3 +344,288 @@ def test_a_user_iam_denies_the_action_is_refused_whatever_the_route_says(
     )
     resp = client.post("/proposal/merge", json=_body(number=number))
     assert resp.status_code == 403, resp.text
+
+
+# --- C5: the forge records the real author and reviewer ------------------------------
+
+
+def test_an_author_cannot_approve_their_own_proposal(client: Client) -> None:
+    number = _open_proposal(client, "self")
+    resp = client.post("/proposal/review", json=_body(number=number, event="approved"))
+    assert resp.status_code == 403, resp.text
+    assert client.get("/proposal/reviews", params=_params(number=number)).json() == []
+
+
+def test_a_proposal_and_its_review_are_recorded_under_their_forge_users(
+    client: Client,
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+        account_username,
+    )
+
+    number = _open_proposal(client, "recorded")
+    proposal = client.get("/proposal", params=_params(number=number)).json()
+    assert proposal["author"] == account_username("member")
+    resp = client.as_user("owner").post(
+        "/proposal/review", json=_body(number=number, event="approved")
+    )
+    assert resp.status_code == 200, resp.text
+    (review,) = client.get("/proposal/reviews", params=_params(number=number)).json()
+    assert review["author"] == account_username("owner")
+
+
+def test_an_author_cannot_merge_on_their_own_approval_alone(client: Client) -> None:
+    client.service.set_branch_protection(
+        repo_id=REPO, branch="main", required_approvals=1, required_checks=[]
+    )
+    number = _open_proposal(client, "alone")
+    # An approval the forge holds in the author's name (one made before as the
+    # forge's administrator would have counted).
+    client.service.adapter.submit_review(
+        repo_id=REPO,
+        number=number,
+        event="approved",
+        actor=client.service.adapter.find_user(external_id=principal_of(client.nexus, "member")),
+    )
+    resp = client.post("/proposal/merge", json=_body(number=number))
+    assert resp.status_code == 422, resp.text
+
+
+# --- review round 1 ------------------------------------------------------------------
+
+
+def test_a_member_who_is_no_forge_collaborator_reviews_as_themself(client: Client) -> None:
+    """As the person, the forge sees only what it shares with them: the route
+    grants the write IAM allows before it acts."""
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+        account_username,
+    )
+
+    assert client.service.adapter.collaborators(REPO) == {}
+    _open_proposal(client, "first-time")
+    assert account_username("member") in client.service.adapter.collaborators(REPO)
+
+
+@pytest.fixture
+def shared(client: Client, monkeypatch: pytest.MonkeyPatch) -> Client:
+    """``REPO`` as the deployment's shared repository, with office branches of
+    two workspaces."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "coding_repo_id", REPO)
+    with as_service_account("engine"):
+        for branch in ("documents/ws-2/secret", "documents/ws-1/ours"):
+            client.service.create_branch(repo_id=REPO, name=branch, from_ref="main")
+        client.service.create_proposal(
+            repo_id=REPO,
+            title="Theirs",
+            body="",
+            source_branch="documents/ws-2/secret",
+            target_branch="main",
+        )
+    return client
+
+
+def test_code_review_keeps_to_the_office_branches_of_its_workspace(shared: Client) -> None:
+    client = shared
+    names = [b["name"] for b in client.get("/branches", params=_params()).json()]
+    assert "documents/ws-2/secret" not in names and "documents/ws-1/ours" in names
+    proposals = client.get("/proposals", params=_params()).json()
+    assert all(p["source_branch"] != "documents/ws-2/secret" for p in proposals)
+    number = 1
+    assert client.get("/proposal", params=_params(number=number)).status_code == 404
+    assert client.get("/proposal/diff", params=_params(number=number)).status_code == 404
+    for from_ref in ("documents/ws-2/secret", "refs/heads/documents/ws-2/secret"):
+        resp = client.post("/branches", json=_body(name="copy", from_ref=from_ref))
+        assert resp.status_code == 404, resp.text
+    resp = client.post(
+        "/proposals",
+        json=_body(title="t", source_branch="documents/ws-2/secret", target_branch="main"),
+    )
+    assert resp.status_code == 404, resp.text
+
+
+# --- review round 2 ------------------------------------------------------------------
+
+
+def test_code_review_makes_no_one_a_collaborator_of_the_shared_repository(
+    shared: Client,
+) -> None:
+    """A collaborator of the shared repository reads every workspace's office
+    branches through the forge: a comment or a review never makes one."""
+    client = shared
+    with as_service_account("engine"):
+        number = client.service.create_proposal(
+            repo_id=REPO,
+            title="Ours",
+            body="",
+            source_branch="documents/ws-1/ours",
+            target_branch="main",
+        ).number
+    resp = client.post("/proposal/comments", json=_body(number=number, body="c"))
+    assert resp.status_code == 403, resp.text
+    assert "open a code environment" in resp.json()["detail"]
+    assert client.service.adapter.collaborators(REPO) == {}
+
+
+def test_workflow_runs_of_another_workspaces_office_branch_are_not_listed(
+    shared: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from naas_abi_core.services.source_control.SourceControlPorts import WorkflowRun
+
+    def run(branch: str) -> WorkflowRun:
+        return WorkflowRun(
+            id=1,
+            name="CI",
+            workflow_id="ci.yml",
+            display_title=f"on {branch}",
+            run_number=1,
+            event="push",
+            status="success",
+            head_branch=branch,
+            head_sha="sha",
+            url="https://forge/runs/1",
+        )
+
+    monkeypatch.setattr(
+        shared.service.adapter,
+        "list_workflow_runs",
+        lambda **_: [run("documents/ws-2/secret"), run("documents/ws-1/ours"), run("main")],
+    )
+    runs = shared.get("/actions/runs", params=_params()).json()
+    assert [r["head_branch"] for r in runs] == ["documents/ws-1/ours", "main"]
+
+
+# --- review round 3 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("error", ["ProposalNotFoundError", "BranchNotFoundError"])
+def test_forgejo_not_sharing_the_shared_repository_is_said_plainly(
+    shared: Client, monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    """As the person, Forgejo answers 404 on ``/pulls``: a missing proposal (or
+    branch) for a repository it does not share with them."""
+    from naas_abi_core.services.source_control import SourceControlPorts
+
+    def refuse(**_):
+        raise getattr(SourceControlPorts, error)("not found", status=404)
+
+    monkeypatch.setattr(shared.service.adapter, "create_proposal", refuse)
+    resp = shared.post(
+        "/proposals",
+        json=_body(title="t", source_branch="documents/ws-1/ours", target_branch="main"),
+    )
+    assert resp.status_code == 403, resp.text
+    assert "open a code environment" in resp.json()["detail"]
+
+
+def test_workflow_runs_of_pull_requests_are_not_listed_on_the_shared_repository(
+    shared: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pull request run names its pull ref, not the office branch it came
+    from: on the shared repository, such a run is never listed."""
+    from naas_abi_core.services.source_control.SourceControlPorts import WorkflowRun
+
+    def run(branch: str) -> WorkflowRun:
+        return WorkflowRun(
+            id=1,
+            name="CI",
+            workflow_id="ci.yml",
+            display_title=f"on {branch}",
+            run_number=1,
+            event="pull_request",
+            status="success",
+            head_branch=branch,
+            head_sha="sha",
+            url="https://forge/runs/1",
+        )
+
+    monkeypatch.setattr(
+        shared.service.adapter,
+        "list_workflow_runs",
+        lambda **_: [run("refs/pull/3/head"), run("#3"), run("pull/3/head"), run("main")],
+    )
+    runs = shared.get("/actions/runs", params=_params()).json()
+    assert [r["head_branch"] for r in runs] == ["main"]
+
+
+# --- security review: pull refs on the shared repository --------------------------
+
+
+@pytest.mark.parametrize("ref", ["refs/pull/1/head", "pull/1/head", "pull/1", "refs/pull/1/merge"])
+def test_code_review_copies_no_pull_request_ref_of_the_shared_repository(
+    shared: Client, monkeypatch: pytest.MonkeyPatch, ref: str
+) -> None:
+    created: list[dict] = []
+    real = shared.service.adapter.create_branch
+
+    def create_branch(**kwargs):
+        created.append(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(shared.service.adapter, "create_branch", create_branch)
+    resp = shared.post("/branches", json=_body(name="copy", from_ref=ref))
+    assert resp.status_code == 404, resp.text
+    assert created == []
+
+
+# --- review round 8: a proposal from a pull ref --------------------------------------
+
+
+def test_a_proposal_whose_source_is_its_pull_ref_is_judged_by_its_target(
+    shared: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Forgejo gives ``refs/pull/<n>/head`` as the source of an AGit proposal,
+    or of one whose fork is gone: it is served by its target branch."""
+    from dataclasses import replace
+
+    with as_service_account("engine"):
+        number = shared.service.create_proposal(
+            repo_id=REPO,
+            title="AGit",
+            body="",
+            source_branch="documents/ws-1/ours",
+            target_branch="main",
+        ).number
+    real = shared.service.adapter.get_proposal
+    real_list = shared.service.adapter.list_proposals
+
+    def pull_ref(proposal):
+        if proposal.number == number:
+            return replace(proposal, source_branch=f"refs/pull/{number}/head")
+        return proposal
+
+    monkeypatch.setattr(shared.service.adapter, "get_proposal", lambda **kw: pull_ref(real(**kw)))
+    monkeypatch.setattr(
+        shared.service.adapter,
+        "list_proposals",
+        lambda **kw: [pull_ref(p) for p in real_list(**kw)],
+    )
+    assert shared.get("/proposal", params=_params(number=number)).status_code == 200
+    listed = [p["number"] for p in shared.get("/proposals", params=_params()).json()]
+    assert number in listed
+
+
+def test_code_review_lists_a_branch_named_under_a_git_namespace(shared: Client) -> None:
+    with as_service_account("engine"):
+        shared.service.create_branch(repo_id=REPO, name="changes/new-api", from_ref="main")
+    names = [b["name"] for b in shared.get("/branches", params=_params()).json()]
+    assert "changes/new-api" in names
+
+
+# --- review round 9: a proposal's ends are branches -------------------------------
+
+
+def test_a_proposal_from_or_into_a_commit_id_is_refused(shared: Client) -> None:
+    full_id = "0123456789abcdef0123456789abcdef01234567"
+    for source, target in ((full_id, "main"), ("main", full_id)):
+        resp = shared.post(
+            "/proposals",
+            json=_body(title="t", body="", source_branch=source, target_branch=target),
+        )
+        assert resp.status_code == 404, resp.text
+
+
+def test_code_review_creates_no_branch_named_like_a_pull_ref(shared: Client) -> None:
+    resp = shared.post("/branches", json=_body(name="pull/1/head", from_ref="main"))
+    assert 400 <= resp.status_code < 500, resp.text

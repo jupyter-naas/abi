@@ -18,7 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     ContainerDefaults,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.levels import MEMBER
+from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS, MEMBER, top_of
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS, Memberships
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     ORGANIZATION,
@@ -153,10 +153,16 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
 
             if await self._run(join):
                 snapshot.joined.append((group, principal))
-            if await self.memberships.level_of(user_id) is None:
-                # In a workspace, someone with no level is a Member.
-                await self.memberships.set_level(user_id, MEMBER, by=None)
-                snapshot.levels.append(user_id)
+            top = top_of(after)
+            if top is not None and await self.memberships.level_of(user_id, after) is None:
+                # In a workspace, someone with no level is a Member: of the
+                # organization it moved into (#905).
+                if top not in snapshot.made_levels and not await self._run(
+                    lambda iam, top=top: LEVELS.peek_of(iam, top) is not None
+                ):
+                    snapshot.made_levels.append(top)
+                await self.memberships.set_level(user_id, MEMBER, top=top, by=None)
+                snapshot.levels.append((user_id, top))
 
     async def grants_at(self, grant_ids: tuple[str, ...], container: str) -> tuple[str, ...]:
         def work(iam: Any) -> tuple[str, ...]:
@@ -221,8 +227,19 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
         await self._run(work)
 
     async def restore(self, snapshot: AccessSnapshot) -> None:
-        for user_id in snapshot.levels:
-            await self.memberships.clear_level(user_id)
+        for user_id, top in snapshot.levels:
+            await self.memberships.clear_level(user_id, top)
+
+        def unmake(iam: Any) -> None:
+            for top in snapshot.made_levels:
+                found = LEVELS.peek_of(iam, top)
+                if found is not None:
+                    for group in found.level_groups:
+                        iam.delete_group(group)
+                LEVELS.forget_top(top)
+
+        if snapshot.made_levels:
+            await self._run(unmake)
         for user_id, container in snapshot.roles:
             await self.memberships.revoke(user_id, container)
 

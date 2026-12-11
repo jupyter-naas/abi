@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { fetchPublic } from '@/lib/public-fetch';
+import { LINK_PREVIEWS, tooManyRequests } from '@/lib/user-rate-limit';
 import { requireSignedIn } from '@/lib/web-pass-server';
 
 /**
  * Open Graph tags of a public page, for a signed-in user: fetched from the
- * public internet only (`lib/public-fetch.ts`), at most 512 KB of HTML.
+ * public internet only (`lib/public-fetch.ts`), at most 512 KB of HTML, a
+ * bounded number a minute per user (`lib/user-rate-limit.ts`).
  */
 
 const FETCH_TIMEOUT_MS = 4000;
@@ -33,6 +35,8 @@ export async function GET(request: NextRequest) {
   if (!url || !/^https:\/\//i.test(url)) {
     return NextResponse.json({ error: 'Invalid url' }, { status: 400 });
   }
+  const taken = LINK_PREVIEWS.take(gate.user.userId);
+  if (!taken.ok) return tooManyRequests(LINK_PREVIEWS, taken.retryAfter);
   try {
     const res = await fetchPublic(url, {
       maxBytes: MAX_PAGE_BYTES,

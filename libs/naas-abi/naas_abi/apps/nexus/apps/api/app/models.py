@@ -247,8 +247,9 @@ class OidcLoginRequestModel(Base):
 
     state_hash = Column(String(64), primary_key=True)
     provider = Column(String(64), nullable=False)
-    nonce = Column(String(128), nullable=False)
-    code_verifier = Column(String(128), nullable=False)
+    # Both encrypted under the secrets key (#904 An2; migration 0076).
+    nonce = Column(String(512), nullable=False)
+    code_verifier = Column(String(512), nullable=False)
     binding_hash = Column(String(64), nullable=False)
     next_path = Column(String(2048), nullable=True)
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
@@ -1062,6 +1063,40 @@ class ProvisionedIdentityModel(Base):
     subject = Column(String(255), primary_key=True)
     email = Column(String(255), nullable=False)
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+# ============================================
+# An existing account invited to an organization it does not belong to (#905)
+# ============================================
+
+
+class MembershipInvitationModel(Base):
+    """An existing account invited to an organization (or a workspace in none) it
+    does not belong to yet: the grant waits here until the person accepts it in
+    Nexus (``services/people``); IAM holds nothing for it until then
+    (``migrations/0075_membership_invitations.sql``)."""
+
+    __tablename__ = "membership_invitations"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    # The IAM container whose people they would join: the organization, or a
+    # workspace in no organization.
+    top = Column(String(512), nullable=False)
+    organization_id = Column(
+        String, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True
+    )
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    # JSON: the grant (``people.port.Grant``) and the member profile set at invitation.
+    grant_json = Column(Text, nullable=False)
+    profile = Column(Text, nullable=True)
+    invited_by = Column(String, nullable=True)
+    status = Column(
+        String(16), nullable=False, default="pending"
+    )  # pending, accepted, declined, replaced
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+    decided_at = Column(DateTime(timezone=False), nullable=True)
 
 
 # ============================================

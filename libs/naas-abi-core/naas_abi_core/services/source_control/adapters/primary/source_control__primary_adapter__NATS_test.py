@@ -279,6 +279,12 @@ class _StubAdapter(ISourceControlAdapter):
             raise BranchNotFoundError(f"branch '{name}' not found")
         del repo["branches"][name]
 
+    def get_branch(self, *, repo_id: str, name: str) -> Branch:
+        repo = self._repo(repo_id)
+        if name not in repo["branches"]:
+            raise BranchNotFoundError(f"branch '{name}' not found")
+        return Branch(name=name, commit_sha=repo["branches"][name])
+
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
         self._repo(repo_id)
         return Diff(
@@ -294,6 +300,7 @@ class _StubAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
         repo = self._repo(repo_id)
         number = repo["next_pr_number"]
@@ -348,6 +355,7 @@ class _StubAdapter(ISourceControlAdapter):
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
         record = self._proposal(repo_id, number)
         comment = Comment(
@@ -357,7 +365,13 @@ class _StubAdapter(ISourceControlAdapter):
         return comment
 
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
         record = self._proposal(repo_id, number)
         state = REVIEW_APPROVED if event.upper() == "APPROVED" else "changes_requested"
@@ -383,7 +397,18 @@ class _StubAdapter(ISourceControlAdapter):
             "required_checks": list(required_checks),
         }
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        protection = self._repo(repo_id)["protection"].get(branch)
+        return protection["required_approvals"] if protection else 0
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
         protection = repo["protection"].get(record["target_branch"])
@@ -414,8 +439,22 @@ class _StubAdapter(ISourceControlAdapter):
             )
         ][:limit]
 
-    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
+    def mint_git_token(
+        self, *, user_id: str, external_id: str | None = None, label: str = ""
+    ) -> str:
         return self._next("git-token")
+
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        return 0
+
+    def sweep_git_tokens(self) -> int:
+        return 0
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        self._repo(repo_id)
+
+    def list_user_repos(self, *, username: str) -> list[str]:
+        return []
 
 
 def _valid_token() -> str:
@@ -977,7 +1016,12 @@ def test_branch_name_conflict_maps_to_call_error_with_status():
 def test_merge_conflict_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def merge(
-            self, *, repo_id: str, number: int, method: str = "merge"
+            self,
+            *,
+            repo_id: str,
+            number: int,
+            method: str = "merge",
+            actor: str | None = None,
         ) -> MergeResult:
             raise MergeConflictError("conflicting changes", status=409)
 
@@ -996,7 +1040,12 @@ def test_merge_conflict_maps_to_call_error_with_status():
 def test_merge_blocked_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def merge(
-            self, *, repo_id: str, number: int, method: str = "merge"
+            self,
+            *,
+            repo_id: str,
+            number: int,
+            method: str = "merge",
+            actor: str | None = None,
         ) -> MergeResult:
             raise MergeBlockedError("not enough approvals", status=423)
 
@@ -1015,7 +1064,7 @@ def test_merge_blocked_maps_to_call_error_with_status():
 def test_access_denied_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def mint_git_token(
-            self, *, user_id: str, external_id: str | None = None
+            self, *, user_id: str, external_id: str | None = None, label: str = ""
         ) -> str:
             raise AccessDeniedError("forbidden", status=403)
 
@@ -1158,3 +1207,25 @@ def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():
 def test_stop_without_start_is_a_noop():
     adapter = SourceControlPrimaryAdapterNATS(_StubAdapter(), SECRET)
     asyncio.run(adapter.stop())  # must not raise
+
+
+def test_get_branch_round_trip_and_not_found():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    stub.create_branch(repo_id="alice/proj", name="feature", from_ref="main")
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "get_branch",
+        source_control_pb2.GetBranchRequest(repo_id="alice/proj", name="feature"),
+        source_control_pb2.GetBranchResponse,
+    )
+    assert not response.HasField("error")
+    assert response.branch.name == "feature" and response.branch.commit_sha
+    missing = _call(
+        adapter,
+        "get_branch",
+        source_control_pb2.GetBranchRequest(repo_id="alice/proj", name="nope"),
+        source_control_pb2.GetBranchResponse,
+    )
+    assert missing.error.code == "BRANCH_NOT_FOUND"

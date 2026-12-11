@@ -188,6 +188,7 @@ def test_mint_git_token_resets_password_then_basic_auths() -> None:
     session = FakeSession(
         [
             ("PATCH", "/admin/users/alice", FakeResponse(200, {})),
+            ("GET", "/users/alice/tokens", FakeResponse(200, [])),
             ("POST", "/users/alice/tokens", FakeResponse(201, {"sha1": "tok-xyz"})),
         ]
     )
@@ -836,3 +837,608 @@ def test_delete_repo_of_a_missing_repo_raises_repo_not_found() -> None:
 
     with pytest.raises(RepoNotFoundError):
         _adapter(session).delete_repo(repo_id="alice/gone")
+
+
+# -- forge access follows IAM (C4) and acts as the user (C5) ----------------------------
+
+
+def test_proposal_operations_are_made_as_the_actor_with_sudo() -> None:
+    session = FakeSession(
+        [
+            (
+                "POST",
+                "/pulls/7/reviews",
+                FakeResponse(
+                    200, {"id": 1, "state": "APPROVED", "user": {"login": "bob"}}
+                ),
+            ),
+            ("POST", "/pulls/7/merge", FakeResponse(200, {})),
+            (
+                "POST",
+                "/issues/7/comments",
+                FakeResponse(201, {"id": 2, "body": "b", "user": {"login": "bob"}}),
+            ),
+            ("POST", "/repos/abi/proj/pulls", FakeResponse(201, _PULL)),
+        ]
+    )
+    adapter = _adapter(session)
+    adapter.create_proposal(
+        repo_id="abi/proj",
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
+        actor="bob",
+    )
+    adapter.add_comment(repo_id="abi/proj", number=7, body="b", actor="bob")
+    adapter.submit_review(repo_id="abi/proj", number=7, event="approve", actor="bob")
+    adapter.merge(repo_id="abi/proj", number=7, actor="bob")
+    writes = [c for c in session.calls if c["method"] == "POST"]
+    assert len(writes) == 4
+    for call in writes:
+        # The admin token authenticates; the forge acts as (and records) bob.
+        assert call["headers"]["Authorization"] == "token admin-token"
+        assert call["headers"]["Sudo"] == "bob"
+
+
+def test_without_an_actor_no_sudo_header_is_sent() -> None:
+    session = FakeSession([("POST", "/pulls/7/merge", FakeResponse(200, {}))])
+    _adapter(session).merge(repo_id="abi/proj", number=7)
+    (call,) = session.calls
+    assert "Sudo" not in call["headers"]
+
+
+def _token_names(session: FakeSession) -> list[str]:
+    return [
+        c["url"].rsplit("/", 1)[-1] for c in session.calls if c["method"] == "DELETE"
+    ]
+
+
+def test_a_minted_token_names_its_expiry_and_expired_ones_are_deleted(
+    monkeypatch,
+) -> None:
+    import naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter as forgejo
+
+    monkeypatch.setattr(forgejo.time, "time", lambda: 1_000_000)
+    session = FakeSession(
+        [
+            ("PATCH", "/admin/users/alice", FakeResponse(200, {})),
+            (
+                "GET",
+                "/users/alice/tokens",
+                FakeResponse(
+                    200,
+                    [
+                        # Minted before tokens named their expiry: no end.
+                        {"id": 1, "name": "abi-alice-1a2b3c4d"},
+                        {"id": 2, "name": "abi-env-1-999999-0a0b0c0d"},
+                        {"id": 3, "name": "abi-env-1-1000500-0e0f0a0b"},
+                        {"id": 4, "name": "a-token-the-user-made"},
+                    ],
+                ),
+            ),
+            ("DELETE", "/users/alice/tokens/", FakeResponse(204)),
+            ("POST", "/users/alice/tokens", FakeResponse(201, {"sha1": "tok"})),
+        ]
+    )
+    adapter = ForgejoAdapter(
+        base_url="https://forge.example.com",
+        admin_token="admin-token",
+        session=session,
+        git_token_ttl_seconds=600,
+    )
+    assert adapter.mint_git_token(user_id="alice", label="laptop") == "tok"
+    assert _token_names(session) == ["1", "2"]
+    mint = session.find("POST", "/users/alice/tokens")
+    assert mint is not None
+    name = mint["json"]["name"]
+    assert name.startswith("abi-laptop-1000600-")
+    assert mint["json"]["scopes"] == ["write:repository"]
+    deletes = [c for c in session.calls if c["method"] == "DELETE"]
+    assert all(c["headers"]["Authorization"].startswith("Basic ") for c in deletes)
+
+
+def test_revoking_the_tokens_of_a_label_leaves_the_others() -> None:
+    session = FakeSession(
+        [
+            ("PATCH", "/admin/users/alice", FakeResponse(200, {})),
+            (
+                "GET",
+                "/users/alice/tokens",
+                FakeResponse(
+                    200,
+                    [
+                        {"id": 1, "name": "abi-env-1-9999999999-0a0b0c0d"},
+                        {"id": 2, "name": "abi-env-12-9999999999-0a0b0c0d"},
+                        {"id": 3, "name": "abi-laptop-9999999999-0a0b0c0d"},
+                        {"id": 4, "name": "a-token-the-user-made"},
+                    ],
+                ),
+            ),
+            ("DELETE", "/users/alice/tokens/", FakeResponse(204)),
+            # The user's binding, kept when the password is reset.
+            (
+                "GET",
+                "/api/v1/users/alice",
+                FakeResponse(200, {"login": "alice", "login_name": "p-1"}),
+            ),
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.revoke_git_tokens(user_id="alice", label="env-1") == 1
+    reset = session.find("PATCH", "/admin/users/alice")
+    assert reset is not None and reset["json"]["login_name"] == "p-1"
+    assert _token_names(session) == ["1"]
+    session.calls.clear()
+    assert adapter.revoke_git_tokens(user_id="alice") == 3
+    assert _token_names(session) == ["1", "2", "3"]
+
+
+def test_remove_collaborator_deletes_and_tolerates_one_who_is_not() -> None:
+    session = FakeSession(
+        [("DELETE", "/repos/abi/proj/collaborators/alice", FakeResponse(204))]
+    )
+    adapter = _adapter(session)
+    adapter.remove_collaborator(repo_id="abi/proj", username="alice")
+    assert session.find("DELETE", "/collaborators/alice") is not None
+    # Not a collaborator (or already removed): nothing to do.
+    adapter.remove_collaborator(repo_id="abi/proj", username="bob")
+
+
+def test_list_user_repos_reads_them_as_the_user_and_skips_their_own() -> None:
+    page_one = [
+        {"full_name": f"abi/r{i}", "owner": {"login": "abi"}} for i in range(50)
+    ]
+    session = SequencingSession(
+        [
+            (
+                "GET",
+                "/user/repos",
+                [
+                    FakeResponse(200, page_one),
+                    FakeResponse(
+                        200,
+                        [
+                            {"full_name": "alice/own", "owner": {"login": "alice"}},
+                            {"full_name": "abi/last", "owner": {"login": "abi"}},
+                        ],
+                    ),
+                    FakeResponse(200, []),  # a short page is not the last one
+                ],
+            ),
+            ("GET", "/collaborators/alice", [FakeResponse(204)] * 60),
+        ]
+    )
+    repos = _adapter(session).list_user_repos(username="alice")
+    assert repos[-1] == "abi/last" and len(repos) == 51
+    assert "alice/own" not in repos
+    listed = [c for c in session.calls if "/user/repos" in c["url"]]
+    assert all(c["headers"]["Sudo"] == "alice" for c in listed)
+
+
+def test_required_approvals_reads_the_rules_that_match_the_branch() -> None:
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/abi/proj/branch_protections",
+                FakeResponse(
+                    200,
+                    [
+                        {"rule_name": "main", "required_approvals": 1},
+                        {"rule_name": "release/*", "required_approvals": 2},
+                    ],
+                ),
+            )
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.required_approvals(repo_id="abi/proj", branch="main") == 1
+    assert adapter.required_approvals(repo_id="abi/proj", branch="release/1") == 2
+    assert adapter.required_approvals(repo_id="abi/proj", branch="dev") == 0
+
+
+class PasswordForge:
+    """A forge that keeps one password per user, as Forgejo does: the PATCH of
+    an admin sets it, and a basic-auth call with another one gets 401. Calls
+    can be slowed down to interleave threads."""
+
+    def __init__(
+        self,
+        *,
+        delay: float = 0.0,
+        users: list[dict] | None = None,
+        page_size: int | None = None,
+    ):
+        import threading
+
+        self.passwords: dict[str, str] = {}
+        self.tokens: dict[str, list[dict]] = {}
+        self.deleted: list[tuple[str, str]] = []
+        self.users = users or []
+        self.delay = delay
+        self.lock = threading.Lock()
+        self.calls: list[dict] = []
+        self._next = 0
+        # Forgejo's [api] MAX_RESPONSE_ITEMS: None gives everything on page 1.
+        self.page_size = page_size
+
+    def _page(self, items: list, path: str) -> list:
+        import re
+
+        found = re.search(r"page=(\d+)", path)
+        assert found is not None
+        page = int(found.group(1))
+        if self.page_size is None:
+            return list(items) if page == 1 else []
+        start = (page - 1) * self.page_size
+        return list(items[start : start + self.page_size])
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        import base64
+        import re
+        import time as _time
+
+        self.calls.append(
+            {"method": method, "url": url, "headers": headers, "json": json}
+        )
+        path = url.split("/api/v1", 1)[1]
+        if method == "GET" and path.startswith("/admin/users?"):
+            return FakeResponse(200, self._page(self.users, path))
+        m = re.fullmatch(r"/admin/users/([^/?]+)", path)
+        if method == "PATCH" and m:
+            if json and "password" in json:
+                with self.lock:
+                    self.passwords[m.group(1)] = json["password"]
+            return FakeResponse(200, {})
+        m = re.match(r"/users/([^/?]+)/tokens", path)
+        if m:
+            user = m.group(1)
+            _time.sleep(self.delay)
+            auth = (headers or {}).get("Authorization", "")
+            given = (
+                base64.b64decode(auth.removeprefix("Basic ")).decode().split(":", 1)[1]
+            )
+            if given != self.passwords.get(user):
+                return FakeResponse(
+                    401, {"message": "user does not exist [uid: 0]"}, "unauthorized"
+                )
+            if method == "GET":
+                return FakeResponse(200, self._page(self.tokens.get(user, []), path))
+            if method == "POST":
+                with self.lock:
+                    self._next += 1
+                    self.tokens.setdefault(user, []).append(
+                        {"id": self._next, "name": json["name"]}
+                    )
+                return FakeResponse(201, {"sha1": f"tok-{self._next}"})
+            if method == "DELETE":
+                token_id = path.rsplit("/", 1)[1]
+                self.deleted.append((user, token_id))
+                self.tokens[user] = [
+                    t for t in self.tokens.get(user, []) if str(t["id"]) != token_id
+                ]
+                return FakeResponse(204)
+        m = re.fullmatch(r"/users/([^/?]+)", path)
+        if method == "GET" and m:
+            return FakeResponse(
+                200, {"login": m.group(1), "login_name": f"p-{m.group(1)}"}
+            )
+        return FakeResponse(404, {"message": "not found"}, "not found")
+
+
+def test_concurrent_mints_of_one_user_never_overwrite_each_others_password() -> None:
+    """The credential helper mints at each fetch and push: two at once (two
+    environments, an IDE's auto-fetch) must both get a token."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    forge = PasswordForge(delay=0.02)
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        tokens = list(
+            pool.map(
+                lambda i: adapter.mint_git_token(user_id="alice", external_id="p-1"),
+                range(4),
+            )
+        )
+    assert len(set(tokens)) == 4 and all(t.startswith("tok-") for t in tokens)
+
+
+def test_a_mint_refused_once_by_another_process_reset_is_tried_again() -> None:
+    """Another engine process may reset the password between our reset and
+    our call: one 401 is tried again with a new password."""
+    forge = PasswordForge()
+    real = forge.request
+    state = {"stolen": False}
+
+    def request(method, url, headers=None, json=None, timeout=None):
+        if (
+            method == "POST"
+            and url.endswith("/users/alice/tokens")
+            and not state["stolen"]
+        ):
+            state["stolen"] = True
+            forge.passwords["alice"] = "someone-elses"
+        return real(method, url, headers=headers, json=json, timeout=timeout)
+
+    forge.request = request  # type: ignore[method-assign]
+    assert _adapter(forge).mint_git_token(user_id="alice").startswith("tok-")  # type: ignore[arg-type]
+
+
+def test_the_sweep_deletes_expired_tokens_of_every_user_and_skips_admins(
+    monkeypatch,
+) -> None:
+    """Short-lived without a new mint: a token of a user who never mints again
+    (suspended, deleted, gone) ends all the same."""
+    import naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter as forgejo
+
+    monkeypatch.setattr(forgejo.time, "time", lambda: 1_000_000)
+    forge = PasswordForge(
+        users=[
+            {"id": 1, "login": "alice", "login_name": "p-alice", "is_admin": False},
+            {"id": 2, "login": "bob", "login_name": "p-bob", "is_admin": False},
+            {"id": 3, "login": "root", "login_name": "root", "is_admin": True},
+        ]
+    )
+    forge.tokens = {
+        "alice": [
+            {"id": 11, "name": "abi-personal-999999-0a0b0c0d"},
+            {"id": 12, "name": "abi-personal-1000500-0a0b0c0d"},
+        ],
+        "bob": [{"id": 21, "name": "abi-bob-1a2b3c4d"}, {"id": 22, "name": "mine"}],
+        "root": [{"id": 31, "name": "abi-root-1a2b3c4d"}],
+    }
+    assert _adapter(forge).sweep_git_tokens() == 2  # type: ignore[arg-type]
+    assert sorted(forge.deleted) == [("alice", "11"), ("bob", "21")]
+    resets = [c for c in forge.calls if c["method"] == "PATCH"]
+    assert all(c["json"]["login_name"] in ("p-alice", "p-bob") for c in resets)
+    assert not any("/admin/users/root" in c["url"] for c in resets)
+
+
+def test_the_sweep_leaves_users_of_an_external_auth_source_alone() -> None:
+    """An LDAP or OAuth user (``source_id`` not 0) keeps its source: no
+    password reset, no move to the local login."""
+    forge = PasswordForge(
+        users=[
+            {"id": 1, "login": "jdoe", "login_name": "uid=jdoe", "source_id": 2, "is_admin": False},
+            {"id": 2, "login": "alice", "login_name": "p-alice", "source_id": 0, "is_admin": False},
+        ]
+    )
+    forge.tokens = {"alice": [{"id": 11, "name": "abi-x-1-0a0b0c0d"}]}
+    assert _adapter(forge).sweep_git_tokens() == 1  # type: ignore[arg-type]
+    resets = [c["url"] for c in forge.calls if c["method"] == "PATCH"]
+    assert resets and all("/admin/users/alice" in url for url in resets)
+
+
+def test_one_user_the_sweep_cannot_act_as_does_not_stop_it() -> None:
+    """2FA (401 twice) or a prohibited login (403): logged, and the next user
+    is swept all the same."""
+    forge = PasswordForge(
+        users=[
+            {"id": 1, "login": "locked", "login_name": "p-locked", "source_id": 0},
+            {"id": 2, "login": "alice", "login_name": "p-alice", "source_id": 0},
+        ]
+    )
+    forge.tokens = {"alice": [{"id": 11, "name": "abi-x-1-0a0b0c0d"}]}
+    real = forge.request
+
+    def request(method, url, headers=None, json=None, timeout=None):
+        if "/users/locked/tokens" in url:
+            return FakeResponse(403, {"message": "user is prohibited"}, "prohibited")
+        return real(method, url, headers=headers, json=json, timeout=timeout)
+
+    forge.request = request  # type: ignore[method-assign]
+    assert _adapter(forge).sweep_git_tokens() == 1  # type: ignore[arg-type]
+    assert ("alice", "11") in forge.deleted
+
+
+
+def test_list_user_repos_keeps_collaborations_only() -> None:
+    """A repository the user reaches through a team is no collaboration:
+    remove_collaborator cannot take it away, so it is never counted dropped."""
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/user/repos",
+                FakeResponse(
+                    200,
+                    [
+                        {"full_name": "abi/shared-with-alice", "owner": {"login": "abi"}},
+                        {"full_name": "abi/through-a-team", "owner": {"login": "abi"}},
+                    ],
+                ),
+            ),
+            ("GET", "/repos/abi/shared-with-alice/collaborators/alice", FakeResponse(204)),
+        ]
+    )
+    assert _adapter(session).list_user_repos(username="alice") == ["abi/shared-with-alice"]
+
+
+@pytest.mark.parametrize(
+    "branch, required",
+    [
+        ("release/1", 2),
+        ("release/1/hotfix", 3),
+        ("release/1/x", 0),
+        ("main", 1),
+        ("mainline", 0),
+    ],
+)
+def test_protection_rules_match_branches_as_forgejo_globs_do(
+    branch: str, required: int
+) -> None:
+    """``*`` stops at ``/``, ``**`` does not (Forgejo's glob)."""
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/abi/proj/branch_protections",
+                FakeResponse(
+                    200,
+                    [
+                        {"rule_name": "main", "required_approvals": 1},
+                        {"rule_name": "release/*", "required_approvals": 2},
+                        {"rule_name": "release/**/hotfix", "required_approvals": 3},
+                    ],
+                ),
+            )
+        ]
+    )
+    assert _adapter(session).required_approvals(repo_id="abi/proj", branch=branch) == required
+
+
+
+def test_a_collaborator_check_that_fails_counts_as_a_collaboration() -> None:
+    """One check the forge does not answer must not stop the mint: the
+    repository is kept, so IAM is asked and the removal still runs."""
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/user/repos",
+                FakeResponse(200, [{"full_name": "abi/flaky", "owner": {"login": "abi"}}]),
+            ),
+            (
+                "GET",
+                "/repos/abi/flaky/collaborators/alice",
+                FakeResponse(500, {"message": "boom"}, "boom"),
+            ),
+        ]
+    )
+    assert _adapter(session).list_user_repos(username="alice") == ["abi/flaky"]
+
+
+def test_list_branches_reads_every_page() -> None:
+    """Forgejo gives a page at a time (30 by default, 50 at most)."""
+    pages = {
+        1: [{"name": f"b{i}", "commit": {"id": f"{i:040x}"}} for i in range(50)],
+        2: [{"name": "documents/ws-1/last", "commit": {"id": "f" * 40}}],
+    }
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url, "json": json})
+            page = int(url.rsplit("page=", 1)[1])
+            return FakeResponse(200, pages.get(page, []))
+
+    names = [b.name for b in _adapter(Paged([])).list_branches(repo_id="abi/mono")]
+    assert len(names) == 51 and names[-1] == "documents/ws-1/last"
+
+
+def test_get_branch_reads_one_branch_by_name() -> None:
+    from naas_abi_core.services.source_control.SourceControlPorts import (
+        BranchNotFoundError,
+    )
+
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/abi/mono/branches/documents/ws-1/x",
+                FakeResponse(
+                    200, {"name": "documents/ws-1/x", "commit": {"id": "a" * 40}}
+                ),
+            )
+        ]
+    )
+    branch = _adapter(session).get_branch(repo_id="abi/mono", name="documents/ws-1/x")
+    assert branch.name == "documents/ws-1/x" and branch.commit_sha == "a" * 40
+    with pytest.raises(BranchNotFoundError):
+        _adapter(FakeSession([])).get_branch(repo_id="abi/mono", name="nope")
+
+
+
+@pytest.mark.parametrize("page_size", [20, 50])
+def test_list_branches_reads_until_an_empty_page(page_size: int) -> None:
+    """A server whose MAX_RESPONSE_ITEMS is under 50 gives shorter pages."""
+    branches = [{"name": f"b{i}", "commit": {"id": "a" * 40}} for i in range(45)]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            page = int(url.rsplit("page=", 1)[1])
+            start = (page - 1) * page_size
+            return FakeResponse(200, branches[start : start + page_size])
+
+    names = [b.name for b in _adapter(Paged([])).list_branches(repo_id="abi/mono")]
+    assert len(names) == 45
+
+
+def test_list_branches_stops_when_the_server_ignores_the_page() -> None:
+    class Same(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url})
+            return FakeResponse(200, [{"name": "main", "commit": {"id": "a" * 40}}])
+
+    session = Same([])
+    _adapter(session).list_branches(repo_id="abi/mono")
+    assert len(session.calls) <= 1000
+
+
+# A Forgejo whose [api] MAX_RESPONSE_ITEMS is under 50 gives shorter pages: a
+# short page is not the last one (#904 review, C4).
+
+
+def test_the_sweep_reads_every_page_of_users_and_of_tokens(monkeypatch) -> None:
+    import naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter as forgejo
+
+    monkeypatch.setattr(forgejo.time, "time", lambda: 1_000_000)
+    users = [
+        {"id": i, "login": f"u{i}", "login_name": f"p-u{i}", "is_admin": False}
+        for i in range(45)
+    ]
+    forge = PasswordForge(users=users, page_size=20)
+    forge.tokens = {
+        f"u{i}": [{"id": 1000 + i, "name": "abi-x-1-0a0b0c0d"}] for i in range(45)
+    }
+    forge.tokens["u0"] = [
+        {"id": 100 + n, "name": "abi-x-1-0a0b0c0d"} for n in range(45)
+    ]
+    assert _adapter(forge).sweep_git_tokens() == 45 + 44  # type: ignore[arg-type]
+    assert not any(forge.tokens.values())
+
+
+def test_the_sweep_stops_when_the_server_ignores_the_page() -> None:
+    class Same(PasswordForge):
+        def _page(self, items: list, path: str) -> list:
+            return list(items)
+
+    forge = Same(
+        users=[{"id": 1, "login": "alice", "login_name": "p-alice", "is_admin": False}]
+    )
+    forge.tokens = {"alice": [{"id": 11, "name": "mine"}]}
+    assert _adapter(forge).sweep_git_tokens() == 0  # type: ignore[arg-type]
+    listed = [c for c in forge.calls if c["method"] == "GET"]
+    assert len(listed) <= 4
+
+
+@pytest.mark.parametrize("page_size", [20, 50])
+def test_list_user_repos_reads_until_an_empty_page(page_size: int) -> None:
+    repos = [{"full_name": f"abi/r{i}", "owner": {"login": "abi"}} for i in range(45)]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            if "/user/repos" in url:
+                page = int(url.rsplit("page=", 1)[1])
+                start = (page - 1) * page_size
+                return FakeResponse(200, repos[start : start + page_size])
+            return FakeResponse(204)  # a collaborator of each
+
+    listed = _adapter(Paged([])).list_user_repos(username="alice")
+    assert listed == [f"abi/r{i}" for i in range(45)]
+
+
+@pytest.mark.parametrize("page_size", [20, 50])
+def test_list_repos_reads_until_an_empty_page(page_size: int) -> None:
+    repos = [
+        {"name": f"r{i}", "full_name": f"abi/r{i}", "owner": {"login": "abi"}}
+        for i in range(45)
+    ]
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            page = int(url.rsplit("page=", 1)[1])
+            start = (page - 1) * page_size
+            return FakeResponse(200, {"data": repos[start : start + page_size]})
+
+    assert len(_adapter(Paged([])).list_repos()) == 45

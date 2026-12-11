@@ -3,6 +3,7 @@
 /** Binary values: images shown, anything else as a hex dump on demand. */
 import { useEffect, useState } from 'react';
 import { Binary, FileQuestion } from 'lucide-react';
+import { imageUrlFor, releaseImageUrl } from '@/lib/image-object-url';
 import { formatBytes, isImage } from '../data-model';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -27,22 +28,25 @@ function ImagePreview({ name, load }: { name: string; load: () => Promise<Blob |
   useEffect(() => {
     let revoked: string | null = null;
     let cancelled = false;
-    void load().then((blob) => {
+    void load().then(async (blob) => {
       if (cancelled) return;
       if (!blob) return setFailed(true);
-      revoked = URL.createObjectURL(blob);
-      setUrl(revoked);
+      // An SVG of the store is shown from a data: URI, never an object URL of this origin.
+      const shown = await imageUrlFor(blob);
+      if (cancelled) return releaseImageUrl(shown);
+      revoked = shown;
+      setUrl(shown);
     });
     return () => {
       cancelled = true;
-      if (revoked) URL.revokeObjectURL(revoked);
+      releaseImageUrl(revoked);
     };
   }, [load]);
   if (failed) return <EmptyState icon={<FileQuestion size={22} strokeWidth={1.5} />} title="Preview unavailable" />;
   if (!url) return <div className="binary-image-loading" aria-busy="true" />;
   return (
     <figure className="binary-image">
-      {/* eslint-disable-next-line @next/next/no-img-element -- a blob URL, not an optimizable asset */}
+      {/* eslint-disable-next-line @next/next/no-img-element -- a blob or data URL, not an optimizable asset */}
       <img src={url} alt={name} />
     </figure>
   );

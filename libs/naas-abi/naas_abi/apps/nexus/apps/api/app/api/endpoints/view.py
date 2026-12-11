@@ -9,13 +9,17 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 )
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.graph import GraphData, GraphEdge, GraphNode
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
-from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphAccessError
+from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
+    GraphAccessError,
+    GraphQuerySpecError,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view.service import (
     ViewNotFoundError,
     ViewService,
     ViewServiceUnavailableError,
+    view_id_of,
 )
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -192,6 +196,8 @@ async def list_graph_filter_options(
             predicate_uri=predicate_uri,
             object_uri=object_uri,
         )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ViewServiceUnavailableError as exc:
@@ -217,6 +223,8 @@ async def preview_graph_filters(
             filters=[item.model_dump() for item in payload.filters],
             limit=payload.limit,
         )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ViewServiceUnavailableError as exc:
@@ -385,13 +393,17 @@ async def delete_view(
     effective_workspace_id = workspace_id or (payload.workspace_id if payload else None)
     if not effective_workspace_id:
         raise HTTPException(status_code=400, detail="workspace_id is required")
+    # The view deleted is the one authorized: a body may repeat it, never name
+    # another (#904, B6).
+    for named in (payload.uri, payload.id) if payload else ():
+        if named and view_id_of(named) != view_id:
+            raise HTTPException(status_code=400, detail="The body names another view")
     await authz.require(
         "DeleteView", user=current_user, workspace=effective_workspace_id, id=view_id
     )
     service = _get_view_service(request, db)
-    resolved = payload.uri if payload and payload.uri else view_id
     try:
-        return await service.delete_view(resolved, workspace_id=effective_workspace_id)
+        return await service.delete_view(view_id, workspace_id=effective_workspace_id)
     except ViewNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ViewServiceUnavailableError as exc:
