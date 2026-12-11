@@ -138,6 +138,19 @@ const IAM_CONTAINER = ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListGroups',
 // The first group has no heading: the test names it after its level (Platform).
 const PLATFORM_GROUPS = ['Platform', 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data'];
 const PLATFORM_ACCESS = ['Policies', 'Features', 'Core Services', 'Modules', 'Service accounts', 'Module approvals', 'Simulator', 'Audit', 'Models'];
+// A level's Features group, the same at the organization and the platform: a feature's detail
+// (#1911, #1913), and Agents, Apps and Orchestrations, Access › Modules on their kinds (#1982).
+const FEATURE_PAGES_COLUMN = [
+  'Agents',
+  'Apps',
+  'Datasets',
+  'Files',
+  'Models',
+  'Ontologies',
+  'Orchestrations',
+  'Search',
+  'Vectors',
+];
 
 describe('who sees what in Settings', () => {
   it('a platform admin: the four tabs, Settings opening on the workspace, the Platform tab with every group', async () => {
@@ -163,7 +176,7 @@ describe('who sees what in Settings', () => {
     expect(platform.column.Resources).toContain('Drives');
     expect(platform.column.Access).toEqual(PLATFORM_ACCESS);
     // A feature's detail, as a workspace's Features group (#1911).
-    expect(platform.column.Features).toEqual(['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors']);
+    expect(platform.column.Features).toEqual(FEATURE_PAGES_COLUMN);
     expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Orchestrations', 'Layers', 'Diagrams']));
     // A policy's page and a person's keep the Platform column.
     expect((await seenBy(root, '/settings/access/policies/builtin.owner')).column.Access).toEqual(PLATFORM_ACCESS);
@@ -173,7 +186,7 @@ describe('who sees what in Settings', () => {
     expect(organization.column).toEqual({
       Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
-      Features: ['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors'],
+      Features: FEATURE_PAGES_COLUMN,
     });
   });
 
@@ -211,7 +224,7 @@ describe('who sees what in Settings', () => {
     expect(organization.column).toEqual({
       Organization: ['General', 'Branding', 'Workspaces', 'Users'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
-      Features: ['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors'],
+      Features: FEATURE_PAGES_COLUMN,
     });
   });
 
@@ -340,7 +353,7 @@ describe('who sees what in Settings', () => {
     expect(Object.keys(platform.column)).toEqual(PLATFORM_GROUPS);
     expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations']);
     expect(platform.column.Access).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
-    expect(platform.column.Features).toEqual(['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors']);
+    expect(platform.column.Features).toEqual(FEATURE_PAGES_COLUMN);
     expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Layers', 'Diagrams']));
     expect(platform.column.Resources).toContain('Models');
   });

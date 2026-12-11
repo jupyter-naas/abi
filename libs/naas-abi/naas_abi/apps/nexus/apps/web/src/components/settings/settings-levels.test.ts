@@ -75,10 +75,13 @@ describe('the levels of Settings', () => {
     const organization = settingsLevels(all).find((level) => level.id === 'organization');
     expect(organization?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features']);
     expect(organization?.groups[2].links.map((link) => [link.label, link.href])).toEqual([
+      ['Agents', '/organizations/acme/settings/agents'],
+      ['Apps', '/organizations/acme/settings/apps'],
       ['Datasets', '/organizations/acme/settings/datasets'],
       ['Files', '/organizations/acme/settings/files'],
       ['Models', '/organizations/acme/settings/models'],
       ['Ontologies', '/organizations/acme/settings/ontologies'],
+      ['Orchestrations', '/organizations/acme/settings/orchestrations'],
       ['Search', '/organizations/acme/settings/search'],
       ['Vectors', '/organizations/acme/settings/vectors'],
     ]);
@@ -97,7 +100,17 @@ describe('the levels of Settings', () => {
     const platform = settingsLevels(all).find((level) => level.id === 'platform');
     expect(platform?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data']);
     expect(platform?.groups[1].links.map((link) => link.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
-    expect(platform?.groups[2].links.map((link) => link.label)).toEqual(['Datasets', 'Files', 'Models', 'Ontologies', 'Search', 'Vectors']);
+    expect(platform?.groups[2].links.map((link) => link.label)).toEqual([
+      'Agents',
+      'Apps',
+      'Datasets',
+      'Files',
+      'Models',
+      'Ontologies',
+      'Orchestrations',
+      'Search',
+      'Vectors',
+    ]);
     expect(platform?.groups[3].links.map((link) => link.label)).toEqual(expect.arrayContaining(['Layers', 'Diagrams']));
     const usersOnly = settingsLevels({ ...member, platform: visiblePlatformSettingsGroups({ 'nexus:ListUsers': true }) });
     expect(usersOnly[0].groups).toMatchObject([{ label: null, links: [{ label: 'Users' }] }]);

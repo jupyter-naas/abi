@@ -20,6 +20,7 @@ import {
   IdCardLanyard,
   KeyRound,
   Layers,
+  LayoutGrid,
   LockKeyhole,
   Mail,
   MessagesSquare,
@@ -253,10 +254,14 @@ export const ORGANIZATION_OFFER_ITEMS: PlatformSettingsNavItem[] = [
 /** A feature's detail, A to Z as a workspace's Features group (#1911, #1913), with its icons: the
  *  same feature, the same icon at every level (some are also the stores' or Access › Models'). */
 export const FEATURE_DETAIL_ITEMS: PlatformSettingsNavItem[] = [
+  // Access › Modules on their kinds (#1982).
+  { id: 'features-agents', label: 'Agents', href: PLATFORM_FEATURE_PAGES.agents, icon: Bot, needs: READ_SYSTEM },
+  { id: 'features-apps', label: 'Apps', href: PLATFORM_FEATURE_PAGES.apps, icon: LayoutGrid, needs: READ_SYSTEM },
   { id: 'features-datasets', label: 'Datasets', href: PLATFORM_FEATURE_PAGES.datasets, icon: Database, needs: READ_SYSTEM },
   { id: 'features-files', label: 'Files', href: PLATFORM_FEATURE_PAGES.files, icon: Files, needs: READ_SYSTEM },
   { id: 'features-models', label: 'Models', href: PLATFORM_FEATURE_PAGES.chat, icon: Cpu, needs: READ_SYSTEM },
   { id: 'features-ontologies', label: 'Ontologies', href: PLATFORM_FEATURE_PAGES.ontology, icon: BrainCircuit, needs: READ_SYSTEM },
+  { id: 'features-orchestrations', label: 'Orchestrations', href: PLATFORM_FEATURE_PAGES.orchestrations, icon: Network, needs: READ_SYSTEM },
   { id: 'features-search', label: 'Search', href: PLATFORM_FEATURE_PAGES.search, icon: Search, needs: READ_SYSTEM },
   { id: 'features-vectors', label: 'Vectors', href: PLATFORM_FEATURE_PAGES.vectors, icon: VectorsIcon, needs: READ_SYSTEM },
 ];

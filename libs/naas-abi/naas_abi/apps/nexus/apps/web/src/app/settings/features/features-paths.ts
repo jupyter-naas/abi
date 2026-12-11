@@ -13,12 +13,16 @@ import { PLATFORM_TARGET, orgIdOf } from '@/lib/access-model/target';
 export const PLATFORM_FEATURES_PATH = '/settings/features';
 
 /** The page of each feature that has one, by feature key (`chat`'s is Models, `ontology`'s
- *  Ontologies, as a workspace's `FEATURE_PAGES`). */
+ *  Ontologies, as a workspace's `FEATURE_PAGES`). Agents, Apps and Orchestrations: Access ›
+ *  Modules on their kinds (#1982). */
 export const PLATFORM_FEATURE_PAGES: Readonly<Record<string, string>> = {
+  agents: `${PLATFORM_FEATURES_PATH}/agents`,
+  apps: `${PLATFORM_FEATURES_PATH}/apps`,
   datasets: `${PLATFORM_FEATURES_PATH}/datasets`,
   files: `${PLATFORM_FEATURES_PATH}/files`,
   chat: `${PLATFORM_FEATURES_PATH}/models`,
   ontology: `${PLATFORM_FEATURES_PATH}/ontologies`,
+  orchestrations: `${PLATFORM_FEATURES_PATH}/orchestrations`,
   search: `${PLATFORM_FEATURES_PATH}/search`,
   vectors: `${PLATFORM_FEATURES_PATH}/vectors`,
 };
