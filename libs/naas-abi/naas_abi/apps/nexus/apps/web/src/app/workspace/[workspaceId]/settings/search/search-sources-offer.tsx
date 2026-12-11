@@ -48,8 +48,8 @@ const BULK_ACTIONS = onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
 
 /**
  * Features › Search above a workspace (#1913): the search sources the workspaces of an
- * organization may offer ("<O> offer", Organization settings), the platform's limit on it ("<O>
- * access") or what a new organization starts offering (Platform settings, picked atop), laid out as
+ * organization may offer ("<O> access", Organization settings, and Platform settings with the
+ * organization picked atop) or what a new organization starts offering (Platform settings), laid out as
  * a workspace's Search (its topics are a workspace's own). A table of switches: each change is
  * saved at once, and said; the sources selected change together. One a policy above closes shows
  * closed.
@@ -59,7 +59,7 @@ export function SearchSourcesOffer({
   pickerPrefix,
   api = DEFAULT_API,
 }: {
-  /** `org:<id>`, `org-limit:<id>` or `new-organizations` (`lib/access-model/target`). */
+  /** `org:<id>` or `new-organizations` (`lib/access-model/target`). */
   target: string;
   /** Platform settings: the Organization picker (an organization, or New organizations). */
   pickerPrefix?: ReactNode;

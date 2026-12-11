@@ -60,8 +60,8 @@ function message(error: unknown, fallback: string): string {
 
 /**
  * Settings › Files: every kind of files the people of a workspace open, in one place, each within their
- * level. Above a workspace (#1913: an organization's offer, the platform's limit on it, what a new
- * organization starts with, `workspaceId` its target): Workspace Files says whether its workspaces may
+ * level. Above a workspace (#1913: an organization's access, or what a new organization starts with,
+ * `workspaceId` its target): Workspace Files says whether its workspaces may
  * offer their own; the files given outside a workspace are each workspace's to give, within what its
  * admins hold (IAM bounds them by no policy above it), shown only. Workspace Files is the workspace's `files` feature (Everyone or Nobody); Organization, Platform
  * and System Files are the given sections of its offer (Off, Read, Read and write; System Files Off or
@@ -116,7 +116,7 @@ export function WorkspaceFiles({
   }, [load]);
 
   const workspaceFiles: FeatureRow | null = features?.features.find((row) => row.key === FILES_FEATURE) ?? null;
-  // An organization's offer, the platform's limit on it, or what a new organization starts with.
+  // An organization's access, or what a new organization starts with.
   const above = isOrgOfferTarget(workspaceId);
 
   // What the workspace holds (`workspace`: Workspace Files, Everyone or Nobody; a mode per section

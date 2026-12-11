@@ -355,7 +355,7 @@ export function WorkspaceOfferEditor({
 
   const modelsSection = (part: ModelsPart) => {
     const choices = [...new Set([...part.available, ...(part.every ? [] : part.offered)])].sort();
-    // What a policy above closes (an organization's offer, the platform's limit, #1913): shown
+    // What a policy above closes (a workspace's organization's access, #1913): shown
     // closed, never picked; one used here is still taken back.
     const closedBy = (model: string) => part.closed?.[model] ?? null;
     const pickable = { ...part, available: part.available.filter((model) => !closedBy(model)) };

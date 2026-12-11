@@ -1,7 +1,7 @@
 /**
  * Features › Ontologies above a workspace (#1913), laid out as Settings › Users: one row per
- * ontology file of the deployment and whether the offer edited ("<O> offer", the platform's limit
- * on it, or what a new organization starts with) lets its workspaces offer it: every file (the
+ * ontology file of the deployment and whether the offer edited ("<O> access", or what a new
+ * organization starts with) lets its workspaces offer it: every file (the
  * ones added later too) or those named. A file a policy above closes stays closed: never offered
  * here, still taken back. Pure: the view is `ontologies-offer.tsx`.
  */

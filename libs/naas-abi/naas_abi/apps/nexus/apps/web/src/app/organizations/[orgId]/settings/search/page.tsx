@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * Organization › Features › Search: the search sources "<O> offer" lets every workspace of the
- * organization offer, within what the platform lets it use ("<O> access", whose closures show
- * closed above). A workspace's own Search adds its topics (#1913).
+ * Organization › Features › Search: the search sources "<O> access" lets every workspace of the
+ * organization offer; its owners and admins narrow it, the platform admin also widens it. A
+ * workspace's own Search adds its topics (#1913).
  */
 import { useParams } from 'next/navigation';
 import { orgTarget } from '@/lib/access-model/target';

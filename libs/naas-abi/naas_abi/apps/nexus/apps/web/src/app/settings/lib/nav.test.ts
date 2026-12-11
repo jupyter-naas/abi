@@ -253,10 +253,10 @@ describe('platformFeaturePage', () => {
     expect(platformFeaturePage('vectors', 'new-organizations')).toBe('/settings/features/vectors?org=new-organizations');
     expect(platformFeaturePage('datasets', 'platform')).toBeNull();
     // Chat's page is Models, the ontology's Ontologies, as a workspace's (#1913).
-    expect(platformFeaturePage('chat', 'org-limit:org-1')).toBe('/settings/features/models?org=org-1');
+    expect(platformFeaturePage('chat', 'org:org-1')).toBe('/settings/features/models?org=org-1');
     expect(platformFeaturePage('ontology', 'new-organizations')).toBe('/settings/features/ontologies?org=new-organizations');
-    expect(platformFeaturePage('search', 'org-limit:org-1')).toBe('/settings/features/search?org=org-1');
-    expect(platformFeaturePage('files', 'org-limit:org-1')).toBe('/settings/features/files?org=org-1');
+    expect(platformFeaturePage('search', 'org:org-1')).toBe('/settings/features/search?org=org-1');
+    expect(platformFeaturePage('files', 'org:org-1')).toBe('/settings/features/files?org=org-1');
     expect(platformFeaturePage('graph', 'org:org-1')).toBeNull();
   });
 });

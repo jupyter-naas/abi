@@ -2,7 +2,7 @@
 
 /**
  * Organization › Features › Files: whether the workspaces of the organization may offer their own
- * files ("<O> offer"'s Files feature), and the files given outside a workspace, each workspace's to
+ * files ("<O> access"'s Files feature), and the files given outside a workspace, each workspace's to
  * give. The workspace page's own component, on `org:<id>` (#1913).
  */
 import { useParams } from 'next/navigation';

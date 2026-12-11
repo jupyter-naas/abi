@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * Organization › Features › Ontologies: the ontology files "<O> offer" lets every workspace of the
- * organization offer, every one or those named, within what the platform lets it use ("<O>
- * access", whose closures show closed above) (#1913).
+ * Organization › Features › Ontologies: the ontology files "<O> access" lets every workspace of
+ * the organization offer, every one or those named; its owners and admins narrow it, the platform
+ * admin also widens it (#1913).
  */
 import { useParams } from 'next/navigation';
 import { orgTarget } from '@/lib/access-model/target';
