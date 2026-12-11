@@ -121,6 +121,37 @@
 
 <!-- version list -->
 
+## v7.26.0 (2026-12-10)
+
+### Features
+
+- **nexus**: Platform admins edit the platform's primary and accent colors in Settings › General
+  ([#1972](https://github.com/jupyter-naas/abi/pull/1972),
+  [`b863b15`](https://github.com/jupyter-naas/abi/commit/b863b153e9672768fb152af9dc3e20735e26fe26))
+
+
+## v7.25.0 (2026-12-10)
+
+### Bug Fixes
+
+- **nexus**: Organization logos stored in object storage and served under /api, as workspace logos
+  ([#1970](https://github.com/jupyter-naas/abi/pull/1970),
+  [`4b1d64e`](https://github.com/jupyter-naas/abi/commit/4b1d64e20506606c0b3b321ac5a4a20d77f10063))
+
+- **nexus**: Switching workspace closes the Abi pane and drops the previous workspace's agent
+  ([#1967](https://github.com/jupyter-naas/abi/pull/1967),
+  [`09aa0a8`](https://github.com/jupyter-naas/abi/commit/09aa0a8b4160a011d9dcdc627388347e92e51885))
+
+### Features
+
+- **nexus**: Collapse and expand each organization's workspaces in the sidebar
+  ([#1966](https://github.com/jupyter-naas/abi/pull/1966),
+  [`374ae03`](https://github.com/jupyter-naas/abi/commit/374ae03063e478cba3f0b0c22c31d6c157e948c6))
+
+
+## v7.24.0 (2026-12-09)
+
+
 ## v7.23.0 (2026-12-09)
 
 ### Features

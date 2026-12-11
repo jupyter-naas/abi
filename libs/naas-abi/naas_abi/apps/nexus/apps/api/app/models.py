@@ -974,6 +974,23 @@ class MapsSettingsModel(Base):
 
 
 # ============================================
+# Platform
+# ============================================
+
+
+class PlatformSettingModel(Base):
+    """A setting of the platform a platform admin changed, one JSON document per key
+    (``colors``: Platform Settings › General's primary and accent, over ``tenant:``)."""
+
+    __tablename__ = "platform_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, nullable=False)  # JSON
+    updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+# ============================================
 # Invitations
 # ============================================
 

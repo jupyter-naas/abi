@@ -8,6 +8,8 @@ import { useRememberSettingsPath } from '@/hooks/use-remember-settings-scope';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
 import { useSettingsTabs } from '@/hooks/use-settings-levels';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTenant, useTenantStatus } from '@/contexts/tenant-context';
+import { platformBrand } from '@/lib/platform-colors';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
 import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
 import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
@@ -66,6 +68,10 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
   const { status, actions, retry } = usePlatformSettingsAccess({ fresh: true });
   const isMobile = useIsMobile();
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
+  // The platform's own colors (Platform Settings › General), not the last workspace's.
+  const tenant = useTenant();
+  const { loaded: tenantLoaded } = useTenantStatus();
+  const brand = platformBrand(tenant, tenantLoaded);
   const groups = useMemo(() => visiblePlatformSettingsGroups(actions), [actions]);
   const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
 
@@ -126,7 +132,7 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
 
   return (
     <JobFailuresContext.Provider value={jobFailures}>
-      <SettingsLayoutRoot className="platform-settings-root">
+      <SettingsLayoutRoot brand={brand} className="platform-settings-root">
         <div className="org-settings-layout-left">
           <SettingsShellHeader
             detailTitle={showMobileDetail ? detailTitle : null}

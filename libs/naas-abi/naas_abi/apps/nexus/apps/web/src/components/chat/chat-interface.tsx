@@ -25,7 +25,13 @@ import {
   pickSlidesOfficeAgent,
   pickWorkspaceDefaultAgent,
 } from '@/lib/pick-workspace-default-agent';
-import { pickPaneAgentForSurface } from '@/lib/feature-agent-pane';
+import {
+  currentWorkspaceAgents,
+  paneSendRefusal,
+  pickPaneAgentForSurface,
+  rebindPaneToCurrentWorkspace,
+} from '@/lib/feature-agent-pane';
+import { toast } from '@/components/ui/toast';
 import {
   appAgentRefForPane,
   featureChatContext,
@@ -962,7 +968,7 @@ export function ChatInterface({
     if (!isPane) return;
     const surface = officeSurfaceFromPath(pathname);
     if (!surface.onDocuments && !surface.onSlides && !surface.onSheets) return;
-    const agents = useAgentsStore.getState().agents;
+    const agents = currentWorkspaceAgents();
     const picked = pickPaneOfficeAgent(agents, surface);
     if (picked && useWorkspaceStore.getState().paneAgent !== picked.id) {
       useWorkspaceStore.getState().setPaneAgent(picked.id);
@@ -1847,12 +1853,15 @@ export function ChatInterface({
     isSubmittingRef.current = true;
     let effectiveAgent = agentOverride ?? selectedAgent;
     const officeSurface = officeSurfaceFromPath(pathname);
+    // The pane picks only from the current workspace's roster: a list still held
+    // for the previous workspace must not supply its agent (#1967).
+    const rosterForSend = isPane ? currentWorkspaceAgents() : useAgentsStore.getState().agents;
     // Pane can hydrate with paneAgent="" before agents sync; resolve the
     // section's office agent (else the workspace default) so the stream has
     // a real agent id. Route wins over a leftover Documents/Slides bind from
     // the other office surface.
     if (!effectiveAgent) {
-      const agents = useAgentsStore.getState().agents;
+      const agents = rosterForSend;
       const resolved =
         officeSurface.onSlides || officeSurface.onDocuments || officeSurface.onSheets
           ? (pickPaneOfficeAgent(agents, officeSurface) ?? pickWorkspaceDefaultAgent(agents))
@@ -1872,7 +1881,7 @@ export function ChatInterface({
         }
       }
     } else if (officeSurface.onSheets) {
-      const agents = useAgentsStore.getState().agents;
+      const agents = rosterForSend;
       const sheets = pickFeaturePaneAgent(agents, 'sheets');
       if (sheets) {
         effectiveAgent = sheets.id;
@@ -1881,7 +1890,7 @@ export function ChatInterface({
         }
       }
     } else if (officeSurface.onSlides) {
-      const agents = useAgentsStore.getState().agents;
+      const agents = rosterForSend;
       const slides = pickSlidesOfficeAgent(agents);
       if (slides) {
         effectiveAgent = slides.id;
@@ -1890,7 +1899,7 @@ export function ChatInterface({
         }
       }
     } else if (officeSurface.onDocuments) {
-      const agents = useAgentsStore.getState().agents;
+      const agents = rosterForSend;
       const documents = pickFeaturePaneAgent(agents, 'documents');
       if (documents) {
         effectiveAgent = documents.id;
@@ -1902,6 +1911,24 @@ export function ChatInterface({
 
     const latestActiveConversationId = readSurfaceConversationId();
     let conversationId = conversationIdOverride ?? latestActiveConversationId ?? activeConversationId;
+    // The pane sends in the current workspace only. An agent or thread of another
+    // workspace (kept in memory across a switch) is refused before anything is
+    // sent or the composer clears, and the pane rebinds to this workspace (#1967).
+    if (isPane) {
+      const refusal = paneSendRefusal(effectiveAgent, conversationId);
+      if (refusal) {
+        console.warn(`Pane send refused: ${refusal}`);
+        rebindPaneToCurrentWorkspace(getPaneSurfaceForPath(pathname), {
+          appAgentRef: appAgentRefForPane(pathname, useFeaturePaneStore.getState().resource),
+        });
+        toast.error(
+          'Not sent: the chat pane was on another workspace',
+          'It is now on this workspace. Check the agent, then send again.',
+        );
+        isSubmittingRef.current = false;
+        return;
+      }
+    }
     const workspaceIdForSend = useWorkspaceStore.getState().currentWorkspaceId;
     // Only accept a thread that exists in the *current* workspace. Cross-workspace
     // pane ids (left behind after workspace switch) must be treated as orphaned.

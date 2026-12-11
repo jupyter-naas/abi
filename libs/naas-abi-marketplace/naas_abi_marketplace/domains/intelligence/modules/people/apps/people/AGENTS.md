@@ -203,6 +203,44 @@ Python package `people` · catalog id `people` · API prefix
 An instance picks its own prefix and namespace and keeps everything else, for
 example `/api/people-acme` and `people_acme`.
 
+Per-graph datasets (`backend: workspace_dataset`) are named by
+`scripts/graph_datasets.graph_namespace`, the one place writers and readers
+agree on: the name the instance recorded in its registry
+(`data.registry_namespace`, table `graph_namespaces`: graph, namespace, label,
+description, previous, pending), else `<namespace>__<graph>`. A writer that chooses a
+name passes `name=GraphNamespace(...)` to `materialize_graph`; never compute a
+namespace elsewhere. The label and description are what Nexus shows beside the
+namespace.
+
+What the guards refuse, and must keep refusing:
+
+- A chosen name that is not a lower-case SQL identifier, the registry,
+  `data.namespace` or any `<data.namespace>__*` name (the rule's space: an
+  unregistered graph's dataset). `check_chosen_name` is the one check; the
+  exporter's `--namespace` goes through it too.
+- A name the registry gives another graph, or one already holding tables the
+  registry does not give this graph (`NamespaceTakenError`). The default-rule
+  writer refuses a namespace the registry gives another graph.
+- `drop_namespace` drops only a graph's previous dataset (its default-rule
+  name, or an earlier chosen name kept in `previous`); a live default-named
+  dataset, `data.namespace` or anything without a registry needs `force=True`.
+
+- The registry is never dropped: `_ensure_registry` upgrades an older table
+  with its rows kept (never `ds.ensure_dataset`, which recreates a table whose
+  columns changed). A name is recorded `pending` for its graph before the
+  rows are written, so a failed switch can be run again.
+- Names compare case-folded (the adapter stores lower case);
+  `data.registry_namespace` must be lower case and outside `<namespace>__*`.
+- Check-then-write is not atomic across processes: one writer per graph.
+
+**Renames must not overlap syncs of the same graph.** `rename_graph_namespace`
+compares the source's snapshot version before the copy and before the switch
+and raises `NamespaceChangedError` if a sync wrote it meanwhile (nothing
+switched, the copy dropped: run it again). A sync that read the old entry and
+lands after the switch still writes the old namespace, and `drop_previous` can
+drop tables under a sync or reader still on them: pause the graph's syncs while
+renaming, and drop the old dataset on a later run.
+
 ## Tests
 
 ```bash

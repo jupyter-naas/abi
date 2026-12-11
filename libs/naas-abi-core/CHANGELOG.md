@@ -24,6 +24,21 @@
 
 <!-- version list -->
 
+## v6.13.0 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+### Performance Improvements
+
+- **core**: Read the activity log across actors by its time index
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`1d5712f`](https://github.com/jupyter-naas/abi/commit/1d5712f9245b135ef0128458c3aba25591cf8b03))
+
+
 ## v6.12.0 (2026-12-08)
 
 

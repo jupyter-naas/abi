@@ -285,6 +285,7 @@ def test_the_settings_domain_and_submission_records_realize_their_actions(graph:
             "DeleteAbiServer",
             "UpdateProviderModel",
             "SetDefaultRepo",
+            "UpdatePlatformColors",
         )
     }
     assert actions_of("organization/DomainChange") == {
