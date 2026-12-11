@@ -5,7 +5,9 @@
  * offered or not by the policy picked in the Settings column (`?policy=`, "<W> access" by
  * default), and the save that enables or disables them, as Access › Modules reads and writes them:
  * the offer (`createOfferApi`), the modules IAM lets the caller give (`publishers`) and each one's
- * items (`resources`). A table of switches: each change is one save, and said (`notice`).
+ * items (`resources`). A table of switches: each change is one save, and said (`notice`). An access
+ * policy in an older form (`allow_list` false) narrows nothing: every item reads as enabled, and
+ * none is switched.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ceilingFor, itemName } from '@/components/access/offer/offer-model';
@@ -13,6 +15,7 @@ import { reloadWorkspaceResources } from '@/hooks/use-workspace-resources';
 import {
   OFFER_KINDS,
   createOfferApi,
+  isAllowList,
   type OfferApi,
   type OfferChange,
   type OfferKind,
@@ -58,6 +61,8 @@ async function listItems(api: IamAdminApi, scope: string, kind: OfferKind, modul
 }
 
 export type ModuleItems = {
+  /** The page's target: a workspace, `org:<id>`, `platform` or `new-organizations`. */
+  target: string | null;
   /** Every item of the kinds asked, by module. */
   items: ModuleItem[];
   /** By `moduleItemKey`. */
@@ -66,8 +71,11 @@ export type ModuleItems = {
   offer: OfferState | null;
   /** The items are read (or could not be). */
   ready: boolean;
-  /** IAM lets the caller change the policy read. */
+  /** IAM lets the caller change the policy read, and it is an allow-list. */
   editable: boolean;
+  /** The policy read narrows by its sections; false for an access policy in an older form, whose
+   *  items all read as enabled (`isAllowList`). */
+  allowList: boolean;
   saving: boolean;
   error: string;
   /** What the last save did. */
@@ -150,18 +158,18 @@ export function useModuleItems({
     };
   }, [offerApi, iamApi, workspaceId, policyId, kindsKey, generation]);
 
-  const items = useMemo(
-    () =>
-      offer && listings
-        ? catalogItems(listings, offer.offered, ceilingFor(offer, Boolean(workspaceId && listsEveryItem(workspaceId))))
-        : [],
-    [offer, listings, workspaceId],
-  );
+  const allowList = isAllowList(offer);
+  const items = useMemo(() => {
+    if (!offer || !listings) return [];
+    const found = catalogItems(listings, offer.offered, ceilingFor(offer, Boolean(workspaceId && listsEveryItem(workspaceId))));
+    // Narrowing nothing, the policy allows every item.
+    return allowList ? found : found.map((item) => ({ ...item, offered: true }));
+  }, [offer, listings, workspaceId, allowList]);
   const byKey = useMemo(() => new Map(items.map((item) => [moduleItemKey(item), item])), [items]);
 
   const save = useCallback(
     async (changes: OfferChange[], done: string) => {
-      if (!workspaceId) return;
+      if (!workspaceId || !allowList) return;
       if (changes.length === 0) {
         setNotice(done);
         return;
@@ -182,7 +190,7 @@ export function useModuleItems({
         setSaving(false);
       }
     },
-    [offerApi, workspaceId, policyId, onSaved],
+    [offerApi, workspaceId, policyId, onSaved, allowList],
   );
 
   const setEnabled = useCallback(
@@ -197,11 +205,13 @@ export function useModuleItems({
   );
 
   return {
+    target: workspaceId ?? null,
     items,
     byKey,
     offer,
     ready: listings !== null,
-    editable: offer?.editable ?? false,
+    editable: (offer?.editable ?? false) && allowList,
+    allowList,
     saving,
     error,
     notice,

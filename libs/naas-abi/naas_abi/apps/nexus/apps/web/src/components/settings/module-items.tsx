@@ -11,6 +11,7 @@ import { AlertCircle } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Notice } from '@/components/ui/notice';
 import { BulkBar, onOffActions, type RowSelection } from '@/components/settings/bulk-access';
+import { UnnarrowedNotice, noAccessPolicyText } from '@/components/settings/unnarrowed-notice';
 import { moduleItemKey, type ModuleItem } from './module-items-model';
 import type { ModuleItems } from './use-module-items';
 
@@ -38,13 +39,13 @@ export function ModuleItemsStatus({ state }: { state: ModuleItems }) {
           {state.notice}
         </p>
       )}
-      {state.offer && !state.editable && (
+      {state.offer && !state.allowList ? (
+        <UnnarrowedNotice policy={edited?.name} />
+      ) : state.offer && !state.editable ? (
         <Notice tone="info">
-          {edited
-            ? `Read-only: IAM does not let you change ${edited.name}.`
-            : 'This workspace has no access policy yet.'}
+          {edited ? `Read-only: IAM does not let you change ${edited.name}.` : noAccessPolicyText(state.target)}
         </Notice>
-      )}
+      ) : null}
     </>
   );
 }
@@ -118,6 +119,8 @@ export function EnableBulkBar({
 }) {
   const targets = () =>
     [...selection.selected].map((key) => state.byKey.get(key)).filter((item): item is ModuleItem => !!item);
+  // A policy that narrows nothing switches no item: no batch either.
+  if (!state.allowList) return null;
   return (
     <BulkBar
       selection={selection}

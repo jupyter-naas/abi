@@ -11,7 +11,9 @@ import {
   isOffered,
   itemName,
   itemsWithOffered,
+  modulesOf,
   offerChanges,
+  offeredWhole,
 } from '@/components/access/offer/offer-model';
 import '@/components/access/offer/offer.css';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
@@ -29,6 +31,7 @@ import { UsersExportMenu } from '@/components/settings/users-table/users-table-a
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { reloadWorkspaceResources } from '@/hooks/use-workspace-resources';
 import { PolicyPicker } from '@/components/settings/policy-picker';
+import { UnnarrowedNotice, noAccessPolicyText } from '@/components/settings/unnarrowed-notice';
 import { BulkBar, SelectAllCell, SelectRowCell, useRowSelection, type BulkAction } from '@/components/settings/bulk-access';
 import { isNewOrganizationsTarget, isOrgOfferTarget, listsEveryItem } from '@/lib/access-model/target';
 import { ownerHref } from '@/components/access/policies/policy-owners';
@@ -37,6 +40,7 @@ import {
   OFFER_KINDS,
   WHOLE_MODULE,
   createOfferApi,
+  isAllowList,
   type OfferApi,
   type OfferKind,
   type OfferState,
@@ -96,7 +100,9 @@ const editsOffer = (state: OfferState | null) =>
  * is a module, switched whole (every kind of it, what it adds later too) or unfolded by its
  * contents: each kind (agents, apps, workflows, pipelines) switched whole, or unfolded again to
  * switch it item by item. Each switch is one write of "<W> access" as the caller;
- * IAM says what may change. The pages under Features then show what is offered.
+ * IAM says what may change. The pages under Features then show what is offered. An access policy
+ * in an older form (`allow_list` false) narrows nothing: every module reads as offered whole, and
+ * none is switched.
  */
 export function WorkspaceModules({
   workspaceId,
@@ -158,7 +164,13 @@ export function WorkspaceModules({
   // A workspace shows what its organization offers alone (#1690); an organization's admins, what
   // its access allows; the platform admin, every module (the API's ceiling).
   const ceiling = useMemo(() => ceilingFor(offer, listsEveryItem(workspaceId)), [offer, workspaceId]);
-  const rows = useMemo(() => (offer ? moduleGroups(publishers, offer.offered, ceiling) : []), [offer, publishers, ceiling]);
+  const allowList = isAllowList(offer);
+  // What the page shows offered: narrowing nothing, the policy offers every module whole.
+  const offered = useMemo(
+    () => (!offer ? null : allowList ? offer.offered : offeredWhole(modulesOf(publishers, offer.offered, ceiling))),
+    [offer, allowList, publishers, ceiling],
+  );
+  const rows = useMemo(() => (offered ? moduleGroups(publishers, offered, ceiling) : []), [offered, publishers, ceiling]);
   const table = useSettingsTable({
     rows,
     columns: MODULE_COLUMNS,
@@ -207,7 +219,7 @@ export function WorkspaceModules({
 
   /** One write of the policy for every switch a change makes (a whole module: each kind of it). */
   const saveDrafts = async (drafts: Record<string, boolean>, label: string, on: boolean) => {
-    if (!offer) return;
+    if (!offer || !allowList) return;
     const changes = offerChanges(offer.offered, drafts);
     if (changes.length === 0) return;
     setSaving(true);
@@ -250,7 +262,7 @@ export function WorkspaceModules({
     downloadTableExport(MODULE_EXPORT_HEADERS, kinds.map(moduleExportRow), format, `modules_${date}`, 'Modules');
   };
 
-  const editable = offer?.editable ?? false;
+  const editable = (offer?.editable ?? false) && allowList;
   const moduleCount = rows.length;
   const onOffer = editsOffer(offer);
   const access = offer?.access_policy ?? null;
@@ -309,13 +321,13 @@ export function WorkspaceModules({
           {notice}
         </p>
       )}
-      {offer && !editable && (
+      {offer && !allowList ? (
+        <UnnarrowedNotice policy={edited?.name} />
+      ) : offer && !editable ? (
         <Notice tone="info">
-          {edited
-            ? `Read-only: IAM does not let you change ${edited.name}.`
-            : 'This workspace has no access policy yet.'}
+          {edited ? `Read-only: IAM does not let you change ${edited.name}.` : noAccessPolicyText(workspaceId)}
         </Notice>
-      )}
+      ) : null}
 
       {!offer ? (
         !error && <Loading label="Loading modules…" />
@@ -329,14 +341,16 @@ export function WorkspaceModules({
             searchPlaceholder="Search module, agents, apps, workflows, offered…"
             meta={<SettingsTableClear table={table} />}
           />
-          <BulkBar
-            selection={selection}
-            noun="module"
-            actions={BULK_ACTIONS}
-            onApply={applyBulk}
-            skippedFor={(id) => selection.selected.size - bulkGroups(id).length}
-            disabled={!editable || saving}
-          />
+          {allowList ? (
+            <BulkBar
+              selection={selection}
+              noun="module"
+              actions={BULK_ACTIONS}
+              onApply={applyBulk}
+              skippedFor={(id) => selection.selected.size - bulkGroups(id).length}
+              disabled={!editable || saving}
+            />
+          ) : null}
           <div className="org-settings-users-table-wrap">
             <table className="org-settings-users-table">
               <SettingsTableHead
@@ -425,7 +439,7 @@ export function WorkspaceModules({
                                   {itemsWithOffered(shown.items, offer.offered[row.kind], row.module)
                                     .filter(
                                       (item) =>
-                                        isOffered(offer.offered, row.kind, row.module, item.name) ||
+                                        isOffered(offered ?? offer.offered, row.kind, row.module, item.name) ||
                                         ceilingAllows(ceiling, row.kind, row.module, item.name),
                                     )
                                     .map((item) => (
@@ -441,7 +455,7 @@ export function WorkspaceModules({
                                       <td data-field="offer">
                                         <OfferBox
                                           label={`Offer ${item.label}`}
-                                          on={isOffered(offer.offered, row.kind, row.module, item.name)}
+                                          on={isOffered(offered ?? offer.offered, row.kind, row.module, item.name)}
                                           disabled={!editable || saving || whole}
                                           onChange={(next) => void toggle(row.kind, row.module, item.name, item.label, next)}
                                         />

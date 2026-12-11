@@ -178,4 +178,48 @@ describe('Features › Agents, Apps and Orchestrations of an organization and th
     expect(enabledBox(m, 'agents|acme.docs|writer')?.disabled).toBe(true);
     expect(m.host.textContent).toContain('Read-only');
   });
+
+  it('says an organization, not a workspace, has no access policy yet', async () => {
+    moduleItemsFake.set({ ...CATALOG, editable: false, accessPolicy: null });
+    const m = (mounted = await mount(ModuleItemsPage, page()));
+    await m.flush();
+    expect(m.host.textContent).toContain('This organization has no access policy yet.');
+    expect(m.host.textContent).not.toContain('This workspace');
+  });
+});
+
+describe('an access policy in an older form, no allow-list yet (#1910)', () => {
+  const box = (m: Mounted, key: string) => enabledBox(m, key)!;
+
+  it('says it narrows nothing, shows every item enabled and switches none', async () => {
+    moduleItemsFake.set({ ...CATALOG, ceiling: null, allowList: false });
+    const m = (mounted = await mount(ModuleItemsPage, page()));
+    await m.flush();
+    expect(m.host.querySelector('[data-unnarrowed]')?.textContent).toBe(
+      'Alpha access does not narrow anything yet: everything is allowed. It is in an older form, so items cannot be switched here.',
+    );
+    expect(m.host.textContent).not.toContain('Read-only');
+    const keys = ['agents|acme.docs|reviewer', 'agents|acme.docs|writer', 'agents|acme.extra|scout'];
+    expect(rows(m)).toEqual(keys);
+    for (const key of keys) {
+      expect(box(m, key).checked).toBe(true);
+      expect(box(m, key).disabled).toBe(true);
+      expect((m.host.querySelector(`input[data-select-row="${key}"]`) as HTMLInputElement).disabled).toBe(true);
+    }
+    await m.click(box(m, 'agents|acme.extra|scout'));
+    await m.click(m.host.querySelector('input[data-select-row="agents|acme.docs|writer"]'));
+    await m.flush();
+    expect(m.host.querySelector('[data-bulk-bar]')).toBeNull();
+    expect(moduleItemsFake.saves).toEqual([]);
+  });
+
+  it('leaves an allow-list as it is: no notice, its items as offered', async () => {
+    moduleItemsFake.set({ ...CATALOG, ceiling: null, allowList: true });
+    const m = (mounted = await mount(ModuleItemsPage, page()));
+    await m.flush();
+    expect(m.host.querySelector('[data-unnarrowed]')).toBeNull();
+    expect(box(m, 'agents|acme.docs|writer').checked).toBe(true);
+    expect(box(m, 'agents|acme.extra|scout').checked).toBe(false);
+    expect(box(m, 'agents|acme.extra|scout').disabled).toBe(false);
+  });
 });

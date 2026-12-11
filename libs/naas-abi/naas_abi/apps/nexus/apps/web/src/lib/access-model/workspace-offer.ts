@@ -30,6 +30,11 @@ export const OFFER_KINDS: { kind: OfferKind; label: string; type: string }[] = [
 /** The item name that offers a module whole. */
 export const WHOLE_MODULE = '*';
 
+/** Whether the policy a page reads narrows by its sections (`allow_list`, the offer's or the
+ *  access levels'): false for an access policy in an older form, whose items all read as
+ *  allowed and are not switched. */
+export const isAllowList = (state: { allow_list?: boolean } | null | undefined) => state?.allow_list !== false;
+
 export type OfferItem = { module: string; name: string };
 
 export type OfferState = {
@@ -43,6 +48,10 @@ export type OfferState = {
   policies?: { id: string; name: string; owner_scope: string }[];
   /** IAM lets the caller update "<W> access". */
   editable: boolean;
+  /** False for an access policy in an older form (a wildcard ceiling the access migration
+   *  converts): it narrows nothing, everything is allowed, and a write of its items is refused
+   *  (409). Absent: an allow-list (`isAllowList`). */
+  allow_list?: boolean;
   whole_module: string;
   offered: Record<OfferKind, OfferItem[]> & {
     /** The sources of the search it offers: a feature (`chat`...) or `web.<engine>`. */
