@@ -808,6 +808,7 @@ def _discovery_subjects(action: str | None, project: str) -> list[str]:
         "CancelAgentRun": [f"abi.agent.{project}.*.*.*.v1.*"],
         "ChatModel": [f"abi.mod.{project}.*.*.model.*.chat"],
         "OpenApp": [f"abi.mod.{project}.*.*.app.*.http"],
+        "GetModuleMaps": [f"abi.mod.{project}.*.*.maps.manifests"],
     }
     if action is None:
         for extra in reach.values():
