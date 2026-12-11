@@ -23,7 +23,6 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.port import Featur
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
     OfferChange,
-    org_limit,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
@@ -139,12 +138,12 @@ async def acme(nexus, nexus_db):
         await MEMBERSHIPS.grant(user_id, "member", ALPHA)
     nexus.platform_admin("root")
     with use_call_context(NexusIam.context("root")):
-        # The platform lets Acme use them ("<O> access"), and Acme offers them ("<O> offer").
+        # Acme and its workspaces may use them ("<O> access").
         acme_offers = offer_document(Offer.of(modules=["acme.sales"], features=["chat", "files"]))
-        for layer in (org_record.access_policy_id, org_record.offer_policy_id):
-            nexus.iam.update_policy(
-                layer, expected_revision=nexus.iam.get_policy(layer).revision, document=acme_offers
-            )
+        layer = org_record.access_policy_id
+        nexus.iam.update_policy(
+            layer, expected_revision=nexus.iam.get_policy(layer).revision, document=acme_offers
+        )
         access = nexus.iam.get_policy(record.access_policy_id)
         nexus.iam.update_policy(
             record.access_policy_id,
@@ -230,10 +229,9 @@ async def test_a_feature_given_brings_its_naas_abi_agent_and_takes_it_back(nexus
     assert "files" in offer.features and files_agent not in offer.agents
 
     # Offered by the organization (naas_abi whole): it comes and goes with the feature. The
-    # platform admin widens both layers: the organization's admins hold "<O> offer", and grant
-    # only what they hold.
+    # platform admin widens "<O> access": the organization's admins hold it, and grant only
+    # what they hold.
     naas_abi = [OfferChange("agents", "naas_abi", "*", True)]
-    await service.save_offer("root", org_limit(org_container("acme")), naas_abi)
     with pytest.raises(GrantNotHeldError):
         await service.save_offer("olivia", org_container("acme"), naas_abi)
     await service.save_offer("root", org_container("acme"), naas_abi)
@@ -474,7 +472,7 @@ async def test_the_models_a_workspace_uses_are_its_offers(nexus, acme, service, 
         "default": "qwen-3.8",
         "every": False,
         "available": [],
-        # Its organization's offer and the platform's limit name every model (#1913).
+        # Its organization's access names every model (#1913).
         "ceiling": None,
         "every_closed_by": None,
         "closed": {},
@@ -726,8 +724,8 @@ class TestDatasets:
 
     @pytest.mark.asyncio
     async def test_what_the_organization_closes_no_workspace_reopens(self, nexus, acme, datasets):
-        # "<O> access" is the platform's: its admin closes a namespace for every workspace.
-        org = org_limit(org_container("acme"))
+        # The platform admin closes a namespace in "<O> access", for every workspace.
+        org = org_container("acme")
         state = await datasets.set_datasets("root", org, {"timesheets": False})
         assert not _dataset_rows(state)["timesheets"]["offered"]
 
@@ -777,7 +775,7 @@ class TestDatasets:
     async def test_a_dataset_the_organization_closes_no_workspace_reopens(
         self, nexus, acme, datasets
     ):
-        org = org_limit(org_container("acme"))
+        org = org_container("acme")
         await datasets.set_datasets("root", org, {"hr/pay": False})
         row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["hr"]
         assert row["offered"] and not row["closed_above"]
@@ -857,7 +855,7 @@ class TestVectors:
 
     @pytest.mark.asyncio
     async def test_what_the_organization_closes_no_workspace_reopens(self, nexus, acme, vectors):
-        org = org_limit(org_container("acme"))
+        org = org_container("acme")
         state = await vectors.set_vectors("root", org, {"docs": False})
         assert not _vector_rows(state)["docs"]["offered"]
 
@@ -1090,12 +1088,12 @@ async def test_the_organization_pages_edit_its_offer_and_reach_its_workspaces(ne
     rows = _rows(state)
     assert rows["chat"]["choice"] == "everyone" and rows["chat"]["offered"]
 
-    # The platform admin takes chat out of "<O> offer": Alpha may not offer it any more.
+    # The platform admin takes chat out of "<O> access": Alpha may not offer it any more.
     saved = await service.save("root", acme_org, [FeatureChange("chat", "nobody")])
     assert saved["errors"] == {} and _rows(saved)["chat"]["choice"] == "nobody"
     assert _rows(await service.read("olivia", "alpha"))["chat"]["offered"] is False
 
-    # A cap in "<O> offer" reaches the people of its workspaces (its Denies are their bound's).
+    # A cap in "<O> access" reaches the people of its workspaces (its Denies are their bound's).
     view = nexus_resource("view", container=ALPHA, id="v1")
     assert _may(nexus, "carol", "nexus:CreateView", view)
     capped = await service.save_levels("root", acme_org, "feature", {"feature:graph": "read"})

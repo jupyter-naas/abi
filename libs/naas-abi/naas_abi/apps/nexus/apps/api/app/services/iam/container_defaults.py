@@ -1,17 +1,15 @@
 """Each organization and each workspace has its own access policy and default
 groups (``AGENTS.md``, "Access policies and default groups"; levels as groups, #1585).
 
-- **"<O> access"**, owned by the platform: what organization O may use, the platform's
-  limit on it (a copy of "Default organization access" when made: ``default_org_offer``).
-  Only the platform admin writes it (Platform settings).
-- **"<O> offer"**, owned by O, a sub-policy of "<O> access" (ADR
-  ``20261208_organization_offer_layer``): what O offers its workspaces, an allow-list made
-  from the Allows of "<O> access", which O's owners and admins narrow or widen within it
-  (Organization settings). It is attached to "<O> admins" below the organization, so O's
-  admins use what it allows in each of O's workspaces and derive O's policies from it.
-  An organization recorded before it has none until ``organization_offer`` makes it
-  (``org_offer_id``: "<O> access" meanwhile).
-- **"<W> access"**, owned by workspace W and a sub-policy of its organization's offer
+- **"<O> access"**, owned by organization O, with no parent (ADR
+  ``20261211_single_organization_access``): what O and its workspaces may use, an
+  allow-list (a copy of "Default organization access" when made: ``default_org_offer``).
+  It is attached to "<O> admins" below the organization, so O's admins use what it allows
+  in each of O's workspaces and derive O's policies from it. O's owners and admins narrow
+  it (Organization settings); the platform admin widens and reopens it (Platform
+  settings, the same pages). One recorded while the platform owned it is given to O once
+  (``organization_access``).
+- **"<W> access"**, owned by workspace W and a sub-policy of its organization's access
   (with no parent for a workspace in no organization): what W offers, its allow-list
   (``workspace_offer``) and ceiling. It is held by "<W> workspace" at W: a **bound**
   (core IAM, "Bounds"), which grants nothing itself and bounds what each person's
@@ -21,7 +19,7 @@ groups (``AGENTS.md``, "Access policies and default groups"; levels as groups, #
 - **"<W> admins"**, owned by W, a membership group of W too: ``builtin.admin`` and
   "Workspace admin access" at ``${my workspaces}``, which reaches W alone (it is W's
   group) within W's bound.
-- **"<O> admins"**, owned by O: "<O> offer" below O, ``builtin.admin`` at O and below
+- **"<O> admins"**, owned by O: "<O> access" below O, ``builtin.admin`` at O and below
   it (every workspace of O). Holding it, they narrow it; widening it (what they do not
   hold) and lifting its Denies (which restrict them) are the platform admin's (core IAM).
 - **"<O> people"**, owned by O, a membership group of O: ``builtin.viewer`` and "Viewer
@@ -114,11 +112,6 @@ ORG_ACCESS = (
     'admins and owners hold it below the organization (through "{label} admins"). '
     "Its workspaces' access policies are sub-policies of it."
 )
-ORG_OFFER = (
-    "What organization {label} ({org_id}) offers its workspaces, within what the platform "
-    'lets it use ("{label} access"). Its owners and admins change it; its workspaces\' access '
-    "policies are sub-policies of it."
-)
 WORKSPACE_ACCESS = (
     "What workspace {label} makes available to its people, within its organization's. "
     'Its owners and admins narrow it (through "{label} admins" they hold it); policies '
@@ -160,49 +153,6 @@ def nothing_document() -> dict[str, Any]:
 
 def access_name(label: str) -> str:
     return f"{label} access"
-
-
-def offer_name(label: str) -> str:
-    """ "<O> offer": what an organization offers its workspaces."""
-    return f"{label} offer"
-
-
-def offer_template(container: str) -> str | None:
-    """The description of an organization's offer as made, ``{label}`` unfilled."""
-    org_id = org_of(container)
-    if is_org_container(container) and org_id:
-        return ORG_OFFER.replace("{org_id}", org_id)
-    return None
-
-
-def offer_description(container: str, label: str) -> str:
-    template = offer_template(container)
-    if template is None:
-        raise ValueError(f"{container} is not an organization")
-    return template.replace("{label}", label)
-
-
-def offer_from_limit(limit: Any) -> dict[str, Any]:
-    """ "<O> offer" as made from ``limit``, the document of "<O> access" (a dict or a
-    ``PolicyDocument``): its Allow statements (the platform's Denies stay in "<O>
-    access", which applies them through the chain), else nothing."""
-    document = limit.to_dict() if hasattr(limit, "to_dict") else dict(limit)
-    allows = [
-        dict(statement)
-        for statement in document.get("statements", [])
-        if statement.get("effect") == "Allow"
-    ]
-    if not allows:
-        return nothing_document()
-    return {"version": document.get("version", POLICY_VERSION), "statements": allows}
-
-
-def org_offer_id(record: Any) -> str | None:
-    """What an organization offers its workspaces, the parent of their access: its "<O>
-    offer"; its "<O> access" while it has none (recorded before, ``organization_offer``)."""
-    if record is None:
-        return None
-    return getattr(record, "offer_policy_id", None) or getattr(record, "access_policy_id", None)
 
 
 def members_name(label: str) -> str:
@@ -259,9 +209,6 @@ class DefaultsRecord:
     access_policy_id: str | None
     members_group_id: str | None
     admins_group_id: str | None
-    # "<O> offer" (an organization's: ``org_offer_id``); None for a workspace, or an
-    # organization recorded before it.
-    offer_policy_id: str | None = None
 
 
 class DefaultsStore(Protocol):
@@ -296,8 +243,8 @@ class SqlDefaultsStore:
         row = (
             await self.db.execute(
                 text(
-                    "SELECT container, access_policy_id, members_group_id, admins_group_id, "
-                    "offer_policy_id FROM container_defaults WHERE container = :c"
+                    "SELECT container, access_policy_id, members_group_id, admins_group_id "
+                    "FROM container_defaults WHERE container = :c"
                 ),
                 {"c": container},
             )
@@ -307,8 +254,8 @@ class SqlDefaultsStore:
     async def all(self) -> list[DefaultsRecord]:
         rows = await self.db.execute(
             text(
-                "SELECT container, access_policy_id, members_group_id, admins_group_id, "
-                "offer_policy_id FROM container_defaults"
+                "SELECT container, access_policy_id, members_group_id, admins_group_id "
+                "FROM container_defaults"
             )
         )
         return [DefaultsRecord(*row) for row in rows.all()]
@@ -320,16 +267,14 @@ class SqlDefaultsStore:
         await self.db.execute(
             text(
                 "INSERT INTO container_defaults "
-                "(container, access_policy_id, members_group_id, admins_group_id, "
-                "offer_policy_id, created_at) "
-                "VALUES (:c, :p, :m, :a, :o, CURRENT_TIMESTAMP)"
+                "(container, access_policy_id, members_group_id, admins_group_id, created_at) "
+                "VALUES (:c, :p, :m, :a, CURRENT_TIMESTAMP)"
             ),
             {
                 "c": record.container,
                 "p": record.access_policy_id,
                 "m": record.members_group_id,
                 "a": record.admins_group_id,
-                "o": record.offer_policy_id,
             },
         )
         await self.db.flush()
@@ -604,8 +549,7 @@ def group_attachments(
     if is_org_container(container):
         below = org_below(org_of(container) or "")
         if access:
-            # "<O> offer" (its "<O> access" for one recorded before it).
-            found.append((record.offer_policy_id or policy, admins, below))
+            found.append((policy, admins, below))
         found += [
             (roles.ADMIN, admins, container),
             (roles.ADMIN, admins, below),
@@ -634,7 +578,6 @@ def _ensure(
     make_access: Callable[[], str],
     find_access: Callable[[], str | None],
     adopted: bool,
-    offer_of_access: Callable[[str, list[tuple[str, Any]]], str] | None = None,
 ) -> DefaultsRecord:
     """The access policy (``access``, else one made before and unrecorded, else a new
     one), the membership and admins groups (found by name, else made; a workspace's
@@ -671,9 +614,7 @@ def _ensure(
             elif marked:
                 _membership_group(iam, container, group_id)
             ids.append(group_id)
-        # An organization's "<O> offer", under its access (``offer_of_access``).
-        offer = offer_of_access(access, made) if offer_of_access is not None else None
-        record = DefaultsRecord(container, access, ids[0], ids[1], offer)
+        record = DefaultsRecord(container, access, ids[0], ids[1])
         held: dict[str, set[tuple[str, str | None]]] = {}
         for policy_id, group_id, scope in group_attachments(
             container, record, levels, access=not adopted
@@ -704,6 +645,23 @@ def grouped(iam: Any, record: DefaultsRecord) -> bool:
     return group.status != "deleted" and group.membership_of == record.container
 
 
+def give_to_org(iam: Any, policy_id: str, container: str) -> str | None:
+    """Give an "<O> access" the platform owns (``policy_id``) to its organization
+    ``container``, in place (core ``move_policies``): its id, its attachments and its
+    sub-policies stay, and nothing it grants changes (no decision reads a policy's owner,
+    only who administers it). None once it is O's; else why IAM refused (a document not
+    written for O's scope, an attachment or a sub-policy beyond O), and it stays the
+    platform's. As ``api``."""
+    policy = iam.get_policy(policy_id)
+    if policy.owner_scope == container:
+        return None
+    try:
+        iam.move_policies({str(policy.id): container})
+    except (ValueError, IAMConflictError) as exc:
+        return str(exc)
+    return None
+
+
 def make_org(
     iam: Any,
     org_id: str,
@@ -712,72 +670,32 @@ def make_org(
     adopt: str | None = None,
     made_before: MadeBefore | None = None,
     document: dict[str, Any] | None = None,
-    with_offer: bool = True,
 ) -> DefaultsRecord:
-    """ "<O> access" (the platform's, allowing ``document``: nothing by default; a new
-    organization's is ``default_org_offer.document_for``), "<O> offer" under it (O's,
-    ``make_org_offer``) attached to "<O> admins" below the organization, and the two
-    groups; with ``adopt``, that policy instead, neither attached. Without
-    ``with_offer``, no "<O> offer": "<O> access" is attached in its place, as before it,
-    until ``organization_offer`` makes it. Idempotent, and a failure leaves nothing. As
-    ``api``."""
+    """ "<O> access" (owned by the organization, with no parent, allowing ``document``:
+    nothing by default; a new organization's is ``default_org_offer.document_for``)
+    attached to "<O> admins" below the organization, and the two groups; with ``adopt``,
+    that policy instead (the sets' move's, given to the organization: ``give_to_org``),
+    attached to nothing. Idempotent, and a failure leaves nothing. As ``api``."""
     container = org_container(org_id)
     name, description = access_name(label), access_description(container, label)
     made = document if document is not None else nothing_document()
+    if adopt is not None:
+        refused = give_to_org(iam, adopt, container)
+        if refused:
+            logger.warning(f"{adopt} ({name}) stays the platform's, not {container}'s: {refused}")
     return _ensure(
         iam,
         container=container,
         label=label,
         access=adopt,
-        make_access=lambda: str(iam.create_policy(name, made, description=description).id),
+        make_access=lambda: str(
+            iam.create_policy(name, made, description=description, scope=container).id
+        ),
         find_access=lambda: _access_made_before(
-            iam, PLATFORM, name, description, scope=None, made_before=made_before
+            iam, container, name, description, scope=container, made_before=made_before
         ),
         adopted=adopt is not None,
-        offer_of_access=(
-            (
-                lambda access, undo: make_org_offer(
-                    iam, container, label, access, made_before=made_before, undo=undo
-                )
-            )
-            if with_offer
-            else None
-        ),
     )
-
-
-def make_org_offer(
-    iam: Any,
-    container: str,
-    label: str,
-    access_id: str,
-    *,
-    made_before: MadeBefore | None = None,
-    undo: list[tuple[str, Any]] | None = None,
-) -> str:
-    """ "<O> offer" of organization ``container``: owned by it, a sub-policy of its "<O>
-    access" (``access_id``), the Allows of it (``offer_from_limit``). One an earlier
-    attempt made (by owner, name and description) is found again, never made twice;
-    ``undo`` is told what this made. Its id. As ``api``."""
-    name, description = offer_name(label), offer_description(container, label)
-    found = _access_made_before(
-        iam, container, name, description, scope=container, made_before=made_before
-    )
-    if found is not None:
-        return found
-    limit = iam.get_policy(access_id)
-    made = str(
-        iam.create_policy(
-            name,
-            offer_from_limit(limit.document),
-            description=description,
-            scope=container,
-            parent=access_id,
-        ).id
-    )
-    if undo is not None:
-        undo.append(("policy", made))
-    return made
 
 
 def make_workspace(
@@ -831,8 +749,6 @@ def forget_made(iam: Any, record: DefaultsRecord) -> None:
     made: list[tuple[str, Any]] = []
     if record.access_policy_id:
         made.append(("policy", record.access_policy_id))
-    if record.offer_policy_id:  # taken back first (``_undo``: last first): it is the child
-        made.append(("policy", record.offer_policy_id))
     for group in (record.members_group_id, record.admins_group_id):
         if group:
             made.append(("group", group))
@@ -899,26 +815,7 @@ def align_names(
         if updates:
             iam.update_policy(policy.id, expected_revision=policy.revision, **updates)
             changed += [f"{getattr(policy, k)!r} -> {v!r}" for k, v in updates.items()]
-    if record.offer_policy_id and is_org_container(record.container):
-        changed += _align_offer(iam, record, label, older)
     return changed
-
-
-def _align_offer(iam: Any, record: DefaultsRecord, label: str, older: set[str]) -> list[str]:
-    """ "<O> offer" named after ``label``, as ``align_names`` names "<O> access"."""
-    try:
-        offer = iam.get_policy(record.offer_policy_id)
-    except (IAMNotFoundError, ResourceNotFoundError):
-        return []
-    updates: dict[str, str] = {}
-    if offer.name in {offer_name(o) for o in older}:
-        updates["name"] = offer_name(label)
-    if offer.description in {offer_description(record.container, o) for o in older}:
-        updates["description"] = offer_description(record.container, label)
-    if not updates:
-        return []
-    iam.update_policy(offer.id, expected_revision=offer.revision, **updates)
-    return [f"{getattr(offer, k)!r} -> {v!r}" for k, v in updates.items()]
 
 
 def align_all(
@@ -1096,9 +993,9 @@ class ContainerDefaults:
                 org_record = await self._record(
                     store, lambda iam: make_org_late(iam, org_id, org_label)
                 )
-            parent = org_offer_id(org_record)
+            parent = org_record.access_policy_id
         # A workspace in an organization offers its seed and the enabled features,
-        # bounded by the organization's offer (its parent): the creator's picks never
+        # bounded by the organization's access (its parent): the creator's picks never
         # reach beyond it. One in none has no parent to bound it: it offers nothing
         # until the platform administrators widen it, as before; only the platform's
         # maps are given to it, as to any workspace (``platform_maps``).
@@ -1115,8 +1012,9 @@ class ContainerDefaults:
         )
 
     async def dropped(self, store: DefaultsStore | None, container: str) -> None:
-        """After IAM deleted the container (with what it owned): forget its records
-        and, for an organization, delete its access policy, the platform's."""
+        """After IAM deleted the container (with what it owned, its "<O> access"
+        included): forget its records and, for an organization whose access the platform
+        still owns (not given to it yet: ``organization_access``), delete that policy."""
         record = self._known.get(container)
         if record is None and store is not None:
             record = await store.get(container)
@@ -1412,12 +1310,8 @@ def apply_seeded_offers(
     for org_id, offer in sorted(by_org.items()):
         record = records.get(org_container(org_id))
         try:
-            # The configuration is the platform's choice: both layers, so that it reaches the
-            # workspaces ("<O> access", then "<O> offer" under it).
-            widened = record is not None and widen_offer(iam, record.access_policy_id, offer)
-            if record is not None and record.offer_policy_id:
-                widened = widen_offer(iam, record.offer_policy_id, offer) or widened
-            if widened:
+            # The configuration is the platform's choice: it reaches the workspaces.
+            if record is not None and widen_offer(iam, record.access_policy_id, offer):
                 report.offered.append(record.container)
         except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
             logger.exception(f"The seeds of {org_id}'s workspaces are not in its access policy")
@@ -1430,17 +1324,13 @@ def plan_and_apply(
     workspaces: Mapping[str, tuple[str | None, str]],
     known: Mapping[str, DefaultsRecord],
     offers: Mapping[str, Offer] | None = None,
-    org_offers: bool = True,
 ) -> tuple[list[DefaultsRecord], Report]:
     """For each organization (``{id: name}``) and workspace (``{id: (org, name)}``)
     with no record yet, adopt what the sets' move made or make new defaults (what an
     earlier attempt made and did not record is found again, never made twice), then
     put the groups in step with the roles. A configured workspace (``offers``) is
     made with its seed's allow-list, and its seed added to its organization's and
-    its own (``apply_seeded_offers``). An organization gets its "<O> offer" with
-    ``org_offers`` alone: until ``organization_offer`` ran, the moves before it still
-    write "<O> access", which it copies when it makes the offer. As ``api``; pure of the
-    database."""
+    its own (``apply_seeded_offers``). As ``api``; pure of the database."""
     offers = offers or {}
     report = Report(notes=list(NOTES))
     missing_orgs = [o for o in sorted(orgs) if org_container(o) not in known]
@@ -1467,7 +1357,6 @@ def plan_and_apply(
                 orgs[org_id],
                 adopt=str(adopted.id) if adopted else None,
                 made_before=made_before,
-                with_offer=org_offers,
             )
             (report.adopted if adopted else report.made).append(container)
             records[container] = record
@@ -1493,7 +1382,7 @@ def plan_and_apply(
                     org_id,
                     workspace_id,
                     label,
-                    parent=org_offer_id(org_record),
+                    parent=org_record.access_policy_id if org_record is not None else None,
                     made_before=made_before,
                     offer=offers.get(workspace_id),
                 )
@@ -1517,10 +1406,9 @@ def reparent_workspace_access(
     report: Report,
 ) -> None:
     """Put each recorded "<W> access" of a workspace in an organization that has no
-    parent under its organization's offer (``org_offer_id``), once that is recorded: one
-    made while the organization had no record (an earlier version made it so) is bounded
-    by the organization from then on; one under "<O> access" (adopted from the sets' move)
-    goes under "<O> offer" once the organization has one. As ``api``."""
+    parent under its organization's access, once that is recorded: one made while the
+    organization had no record (an earlier version made it so) is bounded by the
+    organization from then on. As ``api``."""
     for workspace_id, (org_id, _label) in sorted(workspaces.items()):
         if not org_id:
             continue
@@ -1528,14 +1416,12 @@ def reparent_workspace_access(
         org_record = records.get(org_container(org_id))
         if record is None or not record.access_policy_id:
             continue
-        parent = org_offer_id(org_record)
+        parent = org_record.access_policy_id if org_record is not None else None
         if not parent:
             continue
         try:
             policy = iam.get_policy(record.access_policy_id)
-            if policy.parent_id == parent:
-                continue
-            if policy.parent_id is not None and policy.parent_id != org_record.access_policy_id:
+            if policy.parent_id is not None:
                 continue
             iam.update_policy(policy.id, expected_revision=policy.revision, parent=parent)
             report.reparented.append(record.container)
@@ -1642,16 +1528,8 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
         offers = {w: o.merged(graphs[w]) if w in graphs else o for w, o in offers.items()}
         # And every map of the platform, as any new workspace (``new_workspace_offer``).
         offers = {w: o.merged(platform_maps()) if w in missing else o for w, o in offers.items()}
-    # "<O> offer" is made once ``organization_offer`` ran (before, by it: ``plan_and_apply``).
-    from naas_abi.apps.nexus.apps.api.app.services.iam.organization_offer import (
-        MIGRATION_NAME as ORGANIZATION_OFFER,
-    )
-
-    org_offers = await recorded(db, ORGANIZATION_OFFER)
     made, report = await run_in_threadpool(
-        lambda: _as_api(
-            lambda iam: plan_and_apply(iam, orgs, workspaces, known, offers, org_offers)
-        )
+        lambda: _as_api(lambda iam: plan_and_apply(iam, orgs, workspaces, known, offers))
     )
     for record in made:
         await store.put(record)
@@ -1705,13 +1583,9 @@ __all__ = [
     "align_all",
     "align_names",
     "defaults_store_of",
+    "give_to_org",
     "make_org",
-    "make_org_offer",
     "make_workspace",
-    "offer_description",
-    "offer_from_limit",
-    "offer_name",
-    "org_offer_id",
     "grouped",
     "group_attachments",
     "members_name",

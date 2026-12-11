@@ -698,6 +698,7 @@ __all__ = [
     "maps_only",
     "with_features",
     "with_offer",
+    "within_ceiling",
     "without_graphs_fields",
     "without_maps_fields",
 ]
@@ -809,6 +810,45 @@ def _meet(lower: Iterable[Item], upper: Iterable[Item]) -> set[Item]:
         elif name == WHOLE_MODULE:
             kept.update(item for item in allowed if item[0] == module)
     return kept
+
+
+def _meet_models(lower: frozenset[str], upper: frozenset[str]) -> frozenset[str]:
+    """The models ``lower`` names that ``upper`` allows too (``EVERY_MODEL`` on either side
+    keeps the other's)."""
+    if EVERY_MODEL in upper:
+        return lower
+    if EVERY_MODEL in lower:
+        return upper
+    return lower & upper
+
+
+def within_ceiling(offer: Offer, ceiling: Offer) -> Offer:
+    """What ``offer`` reaches as a sub-policy of ``ceiling``, as one offer: of its module
+    items, features, search sources, ontology files and models, those ``ceiling`` allows too
+    (``_meet``: by name or whole module); its default model while ``ceiling`` allows it; what
+    either closes (graphs, maps, datasets, vectors). Its given sections (files, graphs and
+    maps outside it) are its own, kept: no chain bounds them. Pure."""
+    default = offer.default_model
+    if default is not None and not (
+        EVERY_MODEL in ceiling.models
+        or default in ceiling.models
+        or default == ceiling.default_model
+    ):
+        default = None
+    return replace(
+        offer,
+        **{kind: frozenset(_meet(offer.items(kind), ceiling.items(kind))) for kind in SECTIONS},
+        features=offer.features & ceiling.features,
+        search_sources=offer.search_sources & ceiling.search_sources,
+        ontologies=offer.ontologies & ceiling.ontologies,
+        models=_meet_models(offer.models, ceiling.models),
+        default_model=default,
+        graphs_no_create=offer.graphs_no_create or ceiling.graphs_no_create,
+        graphs_closed=offer.graphs_closed | ceiling.graphs_closed,
+        maps_closed=offer.maps_closed | ceiling.maps_closed,
+        datasets_closed=offer.datasets_closed | ceiling.datasets_closed,
+        vectors_closed=offer.vectors_closed | ceiling.vectors_closed,
+    )
 
 
 def ceiling_of(documents: Sequence[Any]) -> Offer | None:

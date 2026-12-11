@@ -1,6 +1,6 @@
 """What the policies above the one a page edits leave open of its models, search sources and
-ontology files (#1913): an organization's offer ("<O> offer") within the platform's limit on it
-("<O> access"), a workspace's within both (ADR ``20261208_organization_offer_layer``).
+ontology files (#1913): a workspace's within its organization's "<O> access", another policy of
+the workspace within "<W> access" too.
 
 IAM refuses a sub-policy naming what its chain does not allow; these say it before: what is
 closed above shows closed, with the name of the nearest policy that closes it. Each policy above

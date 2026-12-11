@@ -151,8 +151,8 @@ class World:
         with as_service_account("api"):
             widen_org(iam, o1, Offer.of(modules=["acme", "shared"], features=["chat", "files"]))
             widen_org(iam, o2, Offer.of(modules=["acme"], features=["chat"]))
-        # What O2 offers its workspaces ("<O2> offer"): a moved workspace goes under it.
-        self.o2_access = o2.offer_policy_id
+        # "<O2> access": a moved workspace goes under it.
+        self.o2_access = o2.access_policy_id
         self.record = nexus.grouped_workspace(
             O1,
             WS,

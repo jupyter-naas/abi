@@ -1,13 +1,13 @@
 """Organization settings › Features › Models, Search, Files and Ontologies, and Platform
-settings' (#1913): what "<O> offer" lets every workspace of the organization use, at
-``/api/organizations/{id}/offer/models|search-sources|ontologies``; the platform's limit
-on the organization, "<O> access", at ``/api/platform/organizations/{id}/offer/...``; and the
-offer a new organization copies, at ``/api/platform/default-organization/offer/...`` (ADR
-``20261208_organization_offer_layer``). They read with the offer (``GET .../offer``).
+settings' (#1913): what "<O> access" lets every workspace of the organization use, at
+``/api/organizations/{id}/offer/models|search-sources|ontologies``, which Platform settings
+edit too (the organization picked atop); and the offer a new organization copies, at
+``/api/platform/default-organization/offer/...`` (ADR ``20261211_single_organization_access``).
+They read with the offer (``GET .../offer``).
 
-The organization only narrows: what the platform's limit leaves out shows closed above, and
-the organization's admins never reopen it; the limit and the default are the platform
-admin's alone; a member of one of its workspaces reads and changes none of them."""
+The organization's admins only narrow; the platform admin widens and reopens; what "<O>
+access" leaves out shows closed above in its workspaces; the default is the platform admin's
+alone; a member of one of its workspaces changes none of them."""
 
 from __future__ import annotations
 
@@ -51,7 +51,6 @@ from naas_abi_core.engine.call_context import as_service_account, use_call_conte
 
 OLIVIA, ROOT, BOB = {"x-user": "olivia"}, {"x-user": "root"}, {"x-user": "bob"}
 ORG = "/api/organizations/acme"
-LIMIT = "/api/platform/organizations/acme"
 DEFAULT = "/api/platform/default-organization"
 # Each page's write: its path under ``/offer``, and a body that narrows. (Files: the
 # ``files`` feature, Access › Features' route; the files given outside a workspace are each
@@ -71,8 +70,9 @@ def enabled_features() -> list[str]:
 
 @pytest.fixture
 async def service(nexus, acme, nexus_db, audit) -> FeatureAccessService:
-    """The service over the deployment's ontology files; Acme's limit and offer let its
-    workspaces use two search sources, two models and every ontology file (as ``ontologies_offer_v1`` writes it)."""
+    """The service over the deployment's ontology files; Acme's access lets its workspaces
+    use two search sources, two models and every ontology file (as ``ontologies_offer_v1``
+    writes it)."""
     widened = Offer.of(
         search_sources=["chat", "files"],
         models=["model-a", "model-b"],
@@ -81,15 +81,12 @@ async def service(nexus, acme, nexus_db, audit) -> FeatureAccessService:
     record = await CONTAINER_DEFAULTS.record_of(org_container("acme"))
     with use_call_context(NexusIam.context("root")):
         widen_org(nexus.iam, record, widened)
-        for policy_id in (record.access_policy_id, record.offer_policy_id):
-            policy = nexus.iam.get_policy(policy_id)
-            nexus.iam.update_policy(
-                policy.id,
-                expected_revision=policy.revision,
-                document=ontologies_offer.with_ontologies(
-                    policy.document, org_container("acme"), []
-                ),
-            )
+        policy = nexus.iam.get_policy(record.access_policy_id)
+        nexus.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=ontologies_offer.with_ontologies(policy.document, org_container("acme"), []),
+        )
     return FeatureAccessService(
         EngineIamGateway(),
         SqlFeaturePolicyStore(nexus_db),
@@ -121,64 +118,74 @@ def _ok(response) -> dict:
 
 @pytest.fixture
 async def acme_org(acme):
-    """Acme's record: its "<O> access" and "<O> offer"."""
+    """Acme's record: its "<O> access"."""
     return await CONTAINER_DEFAULTS.record_of(org_container("acme"))
 
 
-def _offer_document(nexus, record):
-    """The document of "Acme offer"."""
+def _access_document(nexus, record):
+    """The document of "Acme access"."""
     with as_service_account("api"):
-        return nexus.iam.get_policy(record.offer_policy_id).document
+        return nexus.iam.get_policy(record.access_policy_id).document
 
 
 @pytest.mark.parametrize(("section", "body"), WRITES)
-def test_an_organizations_owner_narrows_its_offer_not_the_platforms_limit(api, section, body):
+def test_an_organizations_owner_narrows_its_access_the_platform_reads_the_same(api, section, body):
     state = _ok(api.put(f"{ORG}/offer/{section}", json=body, headers=OLIVIA))
-    assert state["policy"]["name"] == "Acme offer"
+    assert state["policy"]["name"] == "Acme access"
     assert state["editable"] is True
-    limit = _ok(api.get(f"{LIMIT}/offer", headers=ROOT))
-    assert limit["policy"]["name"] == "Acme access"
-    assert limit["offered"]["search_sources"] == ["chat", "files"]
-    assert limit["models"]["offered"] == ["model-a", "model-b"]
+    # Platform settings, Acme picked atop: the same policy, as narrowed.
+    platform = _ok(api.get(f"{ORG}/offer", headers=ROOT))
+    assert platform["policy"] == state["policy"] and platform["editable"] is True
+    assert platform["offered"] == state["offered"]
 
 
 @pytest.mark.parametrize(("section", "body"), WRITES)
-def test_the_platforms_limit_and_the_default_are_the_platform_admins(api, section, body):
-    for base in (LIMIT, DEFAULT):
-        assert api.put(f"{base}/offer/{section}", json=body, headers=OLIVIA).status_code in (
-            403,
-            404,
-        )
-    assert _ok(api.put(f"{LIMIT}/offer/{section}", json=body, headers=ROOT))["policy"]["name"] == (
+def test_the_platform_admin_writes_it_too_and_the_default_alone(api, section, body):
+    assert api.put(f"{DEFAULT}/offer/{section}", json=body, headers=OLIVIA).status_code in (
+        403,
+        404,
+    )
+    assert _ok(api.put(f"{ORG}/offer/{section}", json=body, headers=ROOT))["policy"]["name"] == (
         "Acme access"
     )
 
 
 @pytest.mark.parametrize(("section", "body"), WRITES)
 def test_a_member_of_a_workspace_changes_none_of_them(api, section, body):
-    for base in (ORG, LIMIT, DEFAULT):
+    for base in (ORG, DEFAULT):
         path = f"{base}/offer/{section}"
         assert api.put(path, json=body, headers=BOB).status_code in (403, 404)
         assert api.put(path, json=body).status_code == 401
 
 
-def test_search_sources_the_platform_closes_show_closed_and_never_reopen(api):
-    _ok(api.put(f"{LIMIT}/offer/search-sources", json={"changes": {"files": False}}, headers=ROOT))
-    state = _ok(api.get(f"{ORG}/offer", headers=OLIVIA))
-    # Still in "<O> offer", but closed above it: no workspace uses it.
-    assert state["search_sources_closed"]["files"] == "Acme access"
-    assert "chat" not in state["search_sources_closed"]
-    refused = api.put(
-        f"{ORG}/offer/search-sources", json={"changes": {"web.wikipedia": True}}, headers=OLIVIA
+@pytest.mark.asyncio
+async def test_search_sources_the_platform_closes_show_closed_below_and_never_reopen(api, service):
+    _ok(api.put(f"{ORG}/offer/search-sources", json={"changes": {"files": False}}, headers=ROOT))
+    # "<O> access" has nothing above it; its workspaces find the source closed above them.
+    assert _ok(api.get(f"{ORG}/offer", headers=OLIVIA))["search_sources_closed"] == {}
+    alpha = await service.read_offer("olivia", "alpha")
+    assert alpha["search_sources_closed"]["files"] == "Acme access"
+    assert "chat" not in alpha["search_sources_closed"]
+    # Its admins never reopen it, nor widen: the platform admin's alone (IAM).
+    for source in ("files", "web.wikipedia"):
+        refused = api.put(
+            f"{ORG}/offer/search-sources", json={"changes": {source: True}}, headers=OLIVIA
+        )
+        assert refused.status_code in (403, 422), refused.text
+    reopened = _ok(
+        api.put(f"{ORG}/offer/search-sources", json={"changes": {"files": True}}, headers=ROOT)
     )
-    assert refused.status_code in (403, 422), refused.text
-    # The limit itself has nothing above it.
-    assert _ok(api.get(f"{LIMIT}/offer", headers=ROOT))["search_sources_closed"] == {}
+    assert reopened["offered"]["search_sources"] == ["chat", "files"]
 
 
-def test_models_beyond_the_limit_show_closed_and_are_refused(api):
+@pytest.mark.asyncio
+async def test_models_beyond_the_organizations_access_show_closed_and_are_refused(api, service):
     state = _ok(api.get(f"{ORG}/offer", headers=OLIVIA))
-    assert state["models"]["ceiling"] == ["model-a", "model-b"]
+    assert state["models"]["ceiling"] is None  # nothing above "<O> access"
+    alpha = await service.read_offer("olivia", "alpha")
+    assert alpha["models"]["ceiling"] == ["model-a", "model-b"]
+    # Every model is beyond an organization's access that names two.
+    assert alpha["models"]["every_closed_by"] == "Acme access"
     saved = _ok(
         api.put(
             f"{ORG}/offer/models",
@@ -191,15 +198,12 @@ def test_models_beyond_the_limit_show_closed_and_are_refused(api):
         f"{ORG}/offer/models", json={"models": ["model-c"], "default": "model-c"}, headers=OLIVIA
     )
     assert refused.status_code in (403, 422), refused.text
-    # Every model is beyond a limit that names two.
-    assert state["models"]["every_closed_by"] == "Acme access"
-    assert _ok(api.get(f"{LIMIT}/offer", headers=ROOT))["models"]["ceiling"] is None
 
 
 def test_files_given_outside_a_workspace_are_each_workspaces_to_give(api):
     """Organization, Platform and System Files are given by each workspace's "<W> access",
     within what the caller holds, bounded by no policy above it (IAM's given statements):
-    an organization's offer, attached to its admins, holds none. No route changes them at the
+    an organization's access, attached to its admins, holds none. No route changes them at the
     organization or the platform; the offer still reads them."""
     assert api.put(
         f"{ORG}/offer/files", json={"platform_files": "read"}, headers=OLIVIA
@@ -223,38 +227,28 @@ def test_an_organization_offers_every_ontology_file_or_some(api, nexus, acme_org
     )
     rows = {r["id"]: r for r in state["ontologies"]["rows"]}
     assert not rows["core:agent.ttl"]["offered"] and rows["core:bfo.ttl"]["offered"]
-    assert not ontologies_offer.has_every_file(_offer_document(nexus, acme_org))
-    assert offer_of(_offer_document(nexus, acme_org)).ontologies == {
+    assert not ontologies_offer.has_every_file(_access_document(nexus, acme_org))
+    assert offer_of(_access_document(nexus, acme_org)).ontologies == {
         "core:bfo.ttl",
         "acme.sales:sales.ttl",
     }
-    # Giving it back widens the offer: the platform admin's alone (IAM), as reopening a
+    # Giving it back widens "<O> access": the platform admin's alone (IAM), as reopening a
     # dataset. Given back, every file again (the ones added later too).
     back = {"changes": {"core:agent.ttl": True}}
     assert api.put(f"{ORG}/offer/ontologies", json=back, headers=OLIVIA).status_code == 403
     _ok(api.put(f"{ORG}/offer/ontologies", json=back, headers=ROOT))
-    assert ontologies_offer.has_every_file(_offer_document(nexus, acme_org))
-    assert offer_of(_offer_document(nexus, acme_org)).ontologies == frozenset()
+    assert ontologies_offer.has_every_file(_access_document(nexus, acme_org))
+    assert offer_of(_access_document(nexus, acme_org)).ontologies == frozenset()
 
 
-def test_an_ontology_file_the_platform_closes_shows_closed_above(api):
-    _ok(
-        api.put(
-            f"{LIMIT}/offer/ontologies", json={"changes": {"core:bfo.ttl": False}}, headers=ROOT
-        )
-    )
-    rows = {r["id"]: r for r in _ok(api.get(f"{ORG}/offer", headers=OLIVIA))["ontologies"]["rows"]}
+@pytest.mark.asyncio
+async def test_an_ontology_file_the_platform_closes_shows_closed_above_in_a_workspace(api, service):
+    _ok(api.put(f"{ORG}/offer/ontologies", json={"changes": {"core:bfo.ttl": False}}, headers=ROOT))
+    alpha = await service.read_offer("olivia", "alpha")
+    rows = {r["id"]: r for r in alpha["ontologies"]["rows"]}
     assert rows["core:bfo.ttl"]["closed_above"] is True
     assert "Acme access" in rows["core:bfo.ttl"]["reason"]
     assert rows["core:agent.ttl"]["closed_above"] is False
-    # Taking it back from the offer is still the organization's.
-    state = _ok(
-        api.put(
-            f"{ORG}/offer/ontologies", json={"changes": {"core:bfo.ttl": False}}, headers=OLIVIA
-        )
-    )
-    rows = {r["id"]: r for r in state["ontologies"]["rows"]}
-    assert not rows["core:bfo.ttl"]["offered"] and not rows["core:bfo.ttl"]["editable"]
 
 
 def test_the_default_offer_is_set_by_the_platform_admin(api):

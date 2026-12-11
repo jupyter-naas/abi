@@ -29,7 +29,6 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     DEFAULT_ORGANIZATION,
     FeatureAccessService,
     OfferChange,
-    org_limit,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import PLATFORM, org_container
@@ -585,12 +584,12 @@ async def save_default_org_ontologies(
     return await _call(service.save_ontologies(user, DEFAULT_ORGANIZATION, body.changes))
 
 
-# -- An organization's offer: "<O> offer" (Organization settings), "<O> access" (Platform) --
+# -- An organization's access: "<O> access" (Organization and Platform settings) ----------
 #
-# The same pages on two policies (ADR ``20261208_organization_offer_layer``): what an
-# organization offers its workspaces, "<O> offer", which its owners and admins edit at
-# ``/api/organizations/{id}/…``; and the platform's limit on it, "<O> access", which the
-# platform's admins edit at ``/api/platform/organizations/{id}/…``. IAM decides each write.
+# One policy per organization (ADR ``20261211_single_organization_access``), edited at
+# ``/api/organizations/{id}/…`` by its owners and admins (they narrow it) and by the
+# platform's admins, from Platform settings with the organization picked atop (they widen and
+# reopen it too). IAM decides each write.
 
 org_router = APIRouter()
 
@@ -605,16 +604,12 @@ def _org(org_id: str) -> str:
     return org_container(org_id)
 
 
-def _limit(org_id: str) -> str:
-    return org_limit(org_container(org_id))
-
-
 def _offer_routes(
     router: APIRouter, prefix: str, target: Callable[[str], str], read: Any, name: str
 ) -> None:
     """Access › Features, Modules, Core Services (levels), and Features › Datasets, Vectors,
     Models, Search and Ontologies, on the policy ``target`` names for the organization
-    ``{org_id}``."""
+    ``{org_id}``: its "<O> access"."""
     writes = [declares(action) for action in WRITES]
 
     @router.get(f"{prefix}/feature-access", dependencies=[read], name=f"read_{name}_features")
@@ -767,4 +762,3 @@ def _offer_routes(
 
 
 _offer_routes(org_router, "/{org_id}", _org, READ_ORG, "org")
-_offer_routes(platform_router, "/organizations/{org_id}", _limit, READ_PLATFORM, "org_limit")
