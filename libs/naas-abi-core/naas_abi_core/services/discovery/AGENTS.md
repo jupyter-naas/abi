@@ -42,6 +42,13 @@ platform-level: `module/<project>/<module_id>`, `agent|model|app|job/<project>/<
   bootstrap allows `GetModule`, not `ListModules`) sees them. Each instance shows
   only the agents, apps and jobs the caller may list (`ListAgents`, `ListApps`,
   `ListJobs`).
+- **Maps manifests**: a module's descriptor carries only `maps_digest` (a sha256
+  in hex, or empty; replicas declare the same). The manifests themselves are
+  served by the instance on `abi.mod.<project>.<sa>.<instance>.maps.manifests`
+  (SDK `naas_abi_sdk.maps`), which the broker opens to holders of
+  `GetModuleMaps` (the first-party accounts: Nexus asks, and registers them as
+  Maps deployment seeds). They stay out of the registry snapshot, which is
+  bounded at 512 KiB.
 - **Use**: `authorize_agent`, `authorize_model`, `authorize_app` and
   `authorize_job` are a lease check by the hosting module and the check of its
   **caller**. The host forwards the token it received (`caller_token`; the

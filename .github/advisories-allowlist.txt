@@ -27,6 +27,9 @@ GHSA-fvww-7h3r-vfhp ignore  # langgraph-sdk 0.2.15: held by langgraph 1.0; lifte
 GHSA-w39p-vh2g-g8g5 ignore  # langgraph-sdk 0.2.15: held by langgraph 1.0; lifted with the LangGraph upgrade
 PYSEC-2026-2575 ignore  # langgraph-sdk 0.2.15: held by langgraph 1.0; lifted with the LangGraph upgrade
 PYSEC-2026-4240 ignore  # langgraph-sdk 0.2.15: held by langgraph 1.0; lifted with the LangGraph upgrade
+PYSEC-2026-4403 until-fixed  # orjson 3.11.7: no fixed release (3.13.0, the latest, is affected); pulled by langsmith, langgraph-sdk and langgraph-checkpoint-postgres
+PYSEC-2026-4405 until-fixed  # orjson 3.11.7: no fixed release (3.13.0, the latest, is affected); pulled by langsmith, langgraph-sdk and langgraph-checkpoint-postgres
+PYSEC-2026-4406 until-fixed  # orjson 3.11.7: no fixed release (3.13.0, the latest, is affected); pulled by langsmith, langgraph-sdk and langgraph-checkpoint-postgres
 GHSA-r374-rxx8-8654 ignore  # paramiko 3.5.1: held by paramiko<4 (naas-abi-core)
 PYSEC-2026-2858 until-fixed  # paramiko 3.5.1: held by paramiko<4 (naas-abi-core)
 GHSA-6655-6qjp-jx7x ignore  # soupsieve 2.10: only below Python 3.11.5; soupsieve 4 needs 3.11.5

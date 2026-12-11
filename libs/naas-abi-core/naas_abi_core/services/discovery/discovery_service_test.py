@@ -375,6 +375,37 @@ def test_replicas_must_declare_identical_jobs():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("digest", ["abc", "A" * 64, "g" * 64, "a" * 65])
+def test_a_maps_digest_is_a_sha256_or_empty(digest):
+    async def scenario():
+        service = DiscoveryService(MemoryRegistry())
+        req = registration("provider", "instance")
+        req.descriptor.maps_digest = digest
+        with pytest.raises(DiscoveryError, match="Invalid maps digest"):
+            await service.register(req, "owner")
+        req = registration("provider", "instance")
+        req.descriptor.maps_digest = "0" * 64
+        await service.register(req, "owner")
+
+    asyncio.run(scenario())
+
+
+def test_replicas_must_serve_the_same_maps():
+    async def scenario():
+        service = DiscoveryService(
+            MemoryRegistry(), lease_seconds=20, clock=lambda: 0.0
+        )
+        first = registration("m", "i1")
+        first.descriptor.maps_digest = "a" * 64
+        await service.register(first, "owner")
+        other = registration("m", "i2")
+        other.descriptor.maps_digest = "b" * 64
+        with pytest.raises(DiscoveryError, match="DESCRIPTOR_CONFLICT"):
+            await service.register(other, "owner")
+
+    asyncio.run(scenario())
+
+
 def test_platform_admins_evict_and_the_owner_must_register_again():
     async def scenario():
         service = DiscoveryService(
