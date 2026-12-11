@@ -62,6 +62,67 @@ describe('pane send workspace scoping', () => {
     expect(useWorkspaceStore.getState().activeConversationId).toBeNull();
   });
 
+  // #1967: the open pane kept the previous workspace's agent and sent with it.
+  it('closes the pane and forgets its agent when switching workspace', () => {
+    useWorkspaceStore.setState({ contextPanelOpen: true });
+    useWorkspaceStore.getState().setPaneAgent('agent-of-a', true);
+    useWorkspaceStore.getState().createConversation(undefined, { surface: 'pane' });
+
+    useWorkspaceStore.getState().setCurrentWorkspace('ws-b');
+
+    const ws = useWorkspaceStore.getState();
+    expect(ws.contextPanelOpen).toBe(false);
+    expect(ws.paneAgent).toBe('');
+    expect(ws.paneAgentExplicitlySelected).toBe(false);
+    expect(ws.paneConversationId).toBeNull();
+    expect(ws.paneOpenTabIds).toEqual([]);
+  });
+
+  it('keeps the pane open on its agent when the workspace does not change', () => {
+    useWorkspaceStore.setState({ contextPanelOpen: true });
+    useWorkspaceStore.getState().setPaneAgent('agent-of-a', true);
+
+    useWorkspaceStore.getState().setCurrentWorkspace('ws-a');
+
+    const ws = useWorkspaceStore.getState();
+    expect(ws.contextPanelOpen).toBe(true);
+    expect(ws.paneAgent).toBe('agent-of-a');
+    expect(ws.paneAgentExplicitlySelected).toBe(true);
+  });
+
+  it('resets the pane on every other way the current workspace changes', () => {
+    const open = () => {
+      useWorkspaceStore.setState({
+        contextPanelOpen: true,
+        paneAgent: 'agent-of-a',
+        paneAgentExplicitlySelected: true,
+        paneConversationId: 'conv-a',
+        paneOpenTabIds: ['conv-a'],
+      });
+    };
+    const expectReset = () => {
+      const ws = useWorkspaceStore.getState();
+      expect(ws.contextPanelOpen).toBe(false);
+      expect(ws.paneAgent).toBe('');
+      expect(ws.paneConversationId).toBeNull();
+      expect(ws.paneOpenTabIds).toEqual([]);
+    };
+
+    open();
+    useWorkspaceStore.getState().selectWorkspace('ws-b');
+    expect(useWorkspaceStore.getState().currentWorkspaceId).toBe('ws-b');
+    expectReset();
+
+    open();
+    useWorkspaceStore.getState().createWorkspace('Fresh');
+    expectReset();
+
+    open();
+    const created = useWorkspaceStore.getState().currentWorkspaceId as string;
+    useWorkspaceStore.getState().deleteWorkspace(created);
+    expectReset();
+  });
+
   it('keeps pane conversation when setCurrentWorkspace is a no-op same id', () => {
     const paneId = useWorkspaceStore.getState().createConversation(undefined, { surface: 'pane' });
     useWorkspaceStore.getState().setCurrentWorkspace('ws-a');

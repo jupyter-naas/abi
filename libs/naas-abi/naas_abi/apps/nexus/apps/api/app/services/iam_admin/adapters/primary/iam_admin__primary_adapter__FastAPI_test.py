@@ -231,6 +231,18 @@ def test_access_says_who_lists_the_platforms_drives(world):
     assert scoped["nexus:ListDrives"] is False
 
 
+def test_access_says_who_changes_the_platforms_colors(world):
+    """Platform Settings > General's Colors are editable for ``nexus:UpdatePlatformColors``:
+    the platform admin holds it; an organization's owner or admin, a delegated IAM lister and
+    a stranger do not, and no scope answers it."""
+    assert get(world, "/access").json()["actions"]["nexus:UpdatePlatformColors"] is True
+    for user in ("admin", "owner", "lister", "stranger"):
+        actions = get(world, "/access", user).json()["actions"]
+        assert actions["nexus:UpdatePlatformColors"] is False, user
+    scoped = get(world, f"/access?scope={org_container('org-1')}").json()["actions"]
+    assert scoped["nexus:UpdatePlatformColors"] is False
+
+
 PLATFORM_ONLY = (
     "iam:ListPrincipals",
     "iam:CreateServiceAccount",

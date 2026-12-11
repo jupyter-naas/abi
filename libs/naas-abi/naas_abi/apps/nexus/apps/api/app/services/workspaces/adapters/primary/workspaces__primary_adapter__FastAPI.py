@@ -69,6 +69,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     role_options,
     roles_of_batch,
 )
+from naas_abi.apps.nexus.apps.api.app.services.organizations import (
+    logo_store as org_logo_store,
+)
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
 )
@@ -414,8 +417,10 @@ def _to_schema(
         updated_at=record.updated_at,
         organization_name=record.organization_name,
         organization_slug=record.organization_slug,
-        organization_logo_url=record.organization_logo_url,
-        organization_logo_rectangle_url=record.organization_logo_rectangle_url,
+        organization_logo_url=org_logo_store.public_logo_url(record.organization_logo_url),
+        organization_logo_rectangle_url=org_logo_store.public_logo_url(
+            record.organization_logo_rectangle_url
+        ),
         current_user_role=current_user_role,
         # No role brings a feature: without IAM's answer, none is shown.
         feature_flags=feature_flags

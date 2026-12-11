@@ -283,6 +283,15 @@ _ENTRIES: list[PlatformTableEntry] = [
         ("search_settings", "Search settings", "Search settings per workspace."),
         ("search_topics", "Search topics", "Search topics per workspace."),
     ),
+    *_section(
+        "Platform",
+        (
+            "platform_settings",
+            "Platform settings",
+            "Settings a platform admin changed over the configuration, one JSON document per "
+            "key (colors: Platform Settings › General's primary and accent).",
+        ),
+    ),
 ]
 
 # Registry order is section order: Platform Settings lists the tables this way.
