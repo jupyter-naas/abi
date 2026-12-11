@@ -81,6 +81,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
     OrgFiles,
     ceiling_of,
+    in_offer_form,
     offer_of,
     with_offer,
 )
@@ -148,6 +149,45 @@ def is_org_level(target: str) -> bool:
     rather than a workspace's: what its workspaces may offer. An ontology file is offered
     there whole (``EVERY_FILE``) or by name (#1913)."""
     return is_container(target) or target == DEFAULT_ORGANIZATION
+
+
+def is_allow_list(document: Any) -> bool:
+    """Whether ``document``, an access policy's, is an allow-list (``in_offer_form``) once the
+    statements its pages write beside the offer sections are set aside: the access levels
+    (``access_levels``, caps and grants) and an organization's every-file statement
+    (``ontologies_offer``). With nothing else it allows nothing: an allow-list too. A ceiling
+    of an older version (a wildcard and its Denies) is not: it narrows nothing, everything is
+    allowed until the access migration converts it, so its items are not switched here."""
+    rest = ontologies_offer.with_every_file(document, False)
+    kept = [s for s in rest["statements"] if not _is_level(s.get("sid"))]
+    return not kept or in_offer_form({"statements": kept})
+
+
+def _is_level(sid: Any) -> bool:
+    return isinstance(sid, str) and sid.rstrip("0123456789") in (
+        access_levels.CAP_SID,
+        access_levels.GRANT_SID,
+    )
+
+
+def older_form(name: str) -> str:
+    """Why an access policy that is no allow-list is not changed here."""
+    return (
+        f"{name} does not narrow anything yet: everything is allowed. It is in an older "
+        "form, so items cannot be switched here until the access migration converts it."
+    )
+
+
+class NotAnAllowListError(IAMConflictError):
+    """The access policy a page writes is no allow-list yet (``is_allow_list``): nothing in it
+    is changed (409)."""
+
+
+def _allow_list(target: Policy | None, access_id: str | None) -> bool:
+    """Whether the policy a page reads (``target``) narrows by its sections: always for
+    another policy of the container (what it grants its holders), for the container's own
+    access policy when it is an allow-list (``is_allow_list``)."""
+    return target is None or target.id != access_id or is_allow_list(target.document)
 
 
 def _owner(policy: Any, container: str) -> str:
@@ -1041,6 +1081,9 @@ class FeatureAccessService:
             ),
             "members_group": self._principal(members_id) if members_id else None,
             "can": can,
+            # False for an access policy in an older form (``is_allow_list``): its rows read
+            # as written on its page, a write is refused (409).
+            "allow_list": _allow_list(target, access_id),
             "features": rows,
         }
 
@@ -1138,6 +1181,7 @@ class FeatureAccessService:
                     lambda offer, key=change.feature, on=change.choice == "everyone": with_feature(
                         offer, key, on, agents=workspace_id != PLATFORM, allowed=agent_allowed
                     ),
+                    access_id=getattr(record, "access_policy_id", None),
                 )
             except (PermissionDeniedError, IAMNotFoundError, IAMConflictError, ValueError) as exc:
                 errors[change.feature] = str(exc)
@@ -1177,21 +1221,25 @@ class FeatureAccessService:
         self,
         user: Any,
         workspace_id: str,
-        access_id: str | None,
+        policy_id: str | None,
         operation: str,
         resource_id: str,
         change: Callable[[Offer], Offer],
         *,
+        access_id: str | None,
         detail: str = "",
     ) -> None:
-        """Rewrite the sections of "<W> access" as the caller, audited first: read
-        again here, so a change made meanwhile is kept (and the revision checked)."""
+        """Rewrite the sections of ``policy_id`` ("<W> access", or another policy of the
+        workspace) as the caller, audited first: read again here, so a change made meanwhile
+        is kept (and the revision checked). ``access_id``: the container's access policy,
+        refused when it is no allow-list (``_set_document``)."""
         await self._set_document(
             user,
-            access_id,
+            policy_id,
             operation,
             resource_id,
             lambda document: with_offer(document, change(offer_of(document))),
+            access_id=access_id,
             detail=detail,
         )
 
@@ -1203,16 +1251,21 @@ class FeatureAccessService:
         resource_id: str,
         change: Callable[[Any], Any],
         *,
+        access_id: str | None,
         detail: str = "",
     ) -> None:
         """Rewrite the document of ``policy_id`` (``change(document) -> document``) as the
         caller, audited first: read again here, so a change made meanwhile is kept (and
-        the revision checked)."""
+        the revision checked). The container's access policy (``access_id``) that is no
+        allow-list yet is not rewritten (``NotAnAllowListError``, 409): its sections would
+        say what it does not decide."""
         if not policy_id:
             raise IAMNotFoundError("This workspace has no access policy yet")
 
         def write(session: IIAMService) -> None:
             policy = session.get_policy(policy_id)
+            if policy.id == access_id and not is_allow_list(policy.document):
+                raise NotAnAllowListError(older_form(policy.name))
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
@@ -1247,6 +1300,7 @@ class FeatureAccessService:
             )
             above = self._above(access_id, target)
             bounding = self._bounding(session, workspace_id, access_id, target, above)
+            allow_list = _allow_list(target, access_id)
             # What the policies above leave open of the models, sources and ontology files
             # (#1913): what they close shows closed, by the nearest that closes it.
             bounds = above_bounds.bounds_of(above)
@@ -1264,14 +1318,19 @@ class FeatureAccessService:
                     else self._choices(session, container, access)
                 ),
                 "editable": widen,
+                # False for an access policy in an older form (a wildcard ceiling): it narrows
+                # nothing, so everything is allowed, and its items are not switched here
+                # (``is_allow_list``; a write is refused, 409).
+                "allow_list": allow_list,
                 "whole_module": WHOLE_MODULE,
                 "offered": _offer_json(offer),
                 # What the policies above allow of the modules (None: nothing bounds it):
                 # a workspace's settings show and offer that alone (issue #1690); an
                 # organization's owners and admins, what "<O> access" allows (``_bounding``).
                 "ceiling": _ceiling_json(
-                    # Its own allow-list as written (caps and every-file statements aside).
-                    offer
+                    # Its own allow-list as written (caps and every-file statements aside);
+                    # none when it is no allow-list (it bounds nothing).
+                    (offer if allow_list else None)
                     if bounding and bounding[0] is target
                     else ceiling_of([p.document for p in bounding])
                 ),
@@ -1339,6 +1398,7 @@ class FeatureAccessService:
             "workspace-offer.update",
             workspace_id,
             apply,
+            access_id=access_id,
         )
         state = await self.read_offer(user, workspace_id, policy_id)
         _log.info(f"Offer of {workspace_id} changed: {detail}")
@@ -1380,6 +1440,7 @@ class FeatureAccessService:
             "workspace-offer.search-sources",
             workspace_id,
             apply,
+            access_id=getattr(record, "access_policy_id", None),
         )
         detail = ",".join(f"{'+' if v else '-'}{k}" for k, v in sorted(changes.items()))
         _log.info(f"Search sources of {workspace_id} changed: {detail}")
@@ -1418,6 +1479,7 @@ class FeatureAccessService:
             "workspace-offer.files",
             workspace_id,
             apply,
+            access_id=getattr(record, "access_policy_id", None),
             detail=",".join(f"{k}={v}" for k, v in sorted(changes.items())),
         )
         _log.info(f"Files given by {workspace_id}: {dict(sorted(changes.items()))}")
@@ -1449,6 +1511,7 @@ class FeatureAccessService:
             "workspace-offer.models",
             workspace_id,
             lambda offer: replace(offer, models=wanted, default_model=wanted_default),
+            access_id=getattr(record, "access_policy_id", None),
             detail=f"models={','.join(sorted(wanted))},default={wanted_default or '-'}",
         )
         _log.info(f"Models of {workspace_id}: {sorted(wanted)}, default {wanted_default}")
@@ -1468,6 +1531,7 @@ class FeatureAccessService:
             "workspace-offer.ontologies",
             workspace_id,
             lambda offer: replace(offer, ontologies=wanted),
+            access_id=access_id,
         )
         _log.info(f"Ontologies of {workspace_id}: {len(wanted)} offered")
         policy = await run_in_threadpool(self._gateway.policy, access_id)
@@ -1562,6 +1626,9 @@ class FeatureAccessService:
                 "policy": _ref(edited) if edited is not None else None,
                 "ceiling": _ref(above) if above is not None else None,
                 "editable": editable,
+                # False for an access policy in an older form (``is_allow_list``): what it
+                # closes is not changed here (409).
+                "allow_list": _allow_list(edited, access_id),
                 "rows": dataset_rows(
                     tables,
                     offer.datasets_closed,
@@ -1651,6 +1718,7 @@ class FeatureAccessService:
             "workspace-offer.datasets",
             workspace_id,
             change,
+            access_id=access_id,
             detail=",".join(f"{'+' if on else '-'}{ns}" for ns, on in sorted(changes.items())),
         )
         _log.info(f"Datasets of {workspace_id}: {dict(changes)}")
@@ -1709,6 +1777,9 @@ class FeatureAccessService:
                 "policy": _ref(edited) if edited is not None else None,
                 "ceiling": _ref(above) if above is not None else None,
                 "editable": editable,
+                # False for an access policy in an older form (``is_allow_list``): what it
+                # closes is not changed here (409).
+                "allow_list": _allow_list(edited, access_id),
                 "rows": vector_rows(
                     collections,
                     offer.vectors_closed,
@@ -1775,6 +1846,7 @@ class FeatureAccessService:
             "workspace-offer.vectors",
             workspace_id,
             change,
+            access_id=access_id,
             detail=",".join(f"{'+' if on else '-'}{n}" for n, on in sorted(changes.items())),
         )
         _log.info(f"Vector collections of {workspace_id}: {dict(changes)}")
@@ -1943,6 +2015,7 @@ class FeatureAccessService:
                 "workspace-offer.ontologies",
                 workspace_id,
                 change,
+                access_id=access_id,
                 detail="every" if wanted_every else f"{len(wanted)} named",
             )
             _log.info(
@@ -1989,6 +2062,7 @@ class FeatureAccessService:
             "workspace-offer.graphs",
             workspace_id,
             apply,
+            access_id=access_id,
             detail=detail,
         )
         _log.info(f"Graphs of {workspace_id}: {detail}")
@@ -2017,6 +2091,7 @@ class FeatureAccessService:
             "workspace-offer.maps",
             workspace_id,
             change,
+            access_id=access_id,
             detail=detail,
         )
         _log.info(f"Maps of {workspace_id}: {detail}")
@@ -2060,8 +2135,10 @@ class FeatureAccessService:
             mode: access_levels.Mode = (
                 "cap" if target is None or target.id == access_id else "grant"
             )
+            allow_list = _allow_list(target, access_id)
             editable = (
                 target is not None
+                and allow_list
                 and session.authorize(
                     "iam:UpdatePolicy", policy_resource(target.id, _owner(target, container))
                 ).allowed
@@ -2071,6 +2148,8 @@ class FeatureAccessService:
                 if editable
                 else "This workspace has no access policy yet."
                 if target is None
+                else older_form(target.name)
+                if not allow_list
                 else f"IAM does not let you change {target.name}."
             )
             document = target.document if target is not None else {"statements": []}
@@ -2085,6 +2164,9 @@ class FeatureAccessService:
                 "policies": self._choices(session, container, access),
                 "editable": editable,
                 "reason": reason,
+                # False for an access policy in an older form: it narrows nothing, its levels
+                # are not set here (``is_allow_list``).
+                "allow_list": allow_list,
                 "rows": _with_ceilings(
                     access_levels.rows(document, mode, kind, keys),
                     access_levels.ceiling_levels(
@@ -2123,6 +2205,8 @@ class FeatureAccessService:
 
         def write(session: IIAMService) -> None:
             policy = session.get_policy(target.id)
+            if policy.id == access_id and not is_allow_list(policy.document):
+                raise NotAnAllowListError(older_form(policy.name))
             levels = {**access_levels.levels_of(policy.document, mode), **changes}
             session.update_policy(
                 policy.id,
@@ -2147,11 +2231,13 @@ class FeatureAccessService:
 __all__ = [
     "DEFAULT_ORGANIZATION",
     "FeatureAccessService",
+    "NotAnAllowListError",
     "OfferChange",
     "check_changes",
     "check_file_changes",
     "check_offer_changes",
     "file_rows",
+    "is_allow_list",
     "ontology_rows",
     "vector_rows",
 ]
