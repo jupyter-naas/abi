@@ -15,6 +15,7 @@ import {
   withPagesSsoToken,
   withRemoteAppWorkspace,
   remoteGrantRenewDelayMs,
+  portalPagesSsoEmbedUrl,
 } from './app-html';
 
 describe('app-html helpers', () => {
@@ -50,6 +51,15 @@ describe('app-html helpers', () => {
       'portal.example.com',
     );
     expect(pagesSsoAudience('/app-html/example/web/')).toBe(null);
+  });
+
+  it('opens login.html when framing a portal root for SSO', () => {
+    expect(portalPagesSsoEmbedUrl('http://127.0.0.1:8813/')).toBe(
+      'http://127.0.0.1:8813/login.html',
+    );
+    expect(portalPagesSsoEmbedUrl('https://portal.example.com/app')).toBe(
+      'https://portal.example.com/app',
+    );
   });
 
   it('appends sso without dropping existing query params', () => {
@@ -147,16 +157,13 @@ describe('local dev catalog URLs', () => {
     );
   });
 
-  it('drops the rewrite in a production bundle', () => {
-    const previous = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'production';
-    try {
-      expect(
-        applyDevAppUrl(appId, published, { env: 'local', overrides: { [appId]: 'http://localhost:9' } }),
-      ).toBe(published);
-    } finally {
-      process.env.NODE_ENV = previous;
-    }
+  it('drops the rewrite outside local nexus_env', () => {
+    expect(
+      applyDevAppUrl(appId, published, {
+        env: 'cloudflare',
+        overrides: { [appId]: 'http://localhost:9' },
+      }),
+    ).toBe(published);
   });
 });
 

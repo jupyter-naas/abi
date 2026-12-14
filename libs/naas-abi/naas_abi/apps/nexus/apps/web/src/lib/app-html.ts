@@ -231,14 +231,28 @@ export function resolveDevAppUrl(
   return url;
 }
 
-/** `resolveDevAppUrl`, except a production bundle always keeps the manifest URL. */
+/** `resolveDevAppUrl` for the catalog URL shown in the Apps embed view. */
 export function applyDevAppUrl(
   appId: string,
   url: string,
   options?: { env?: string; overrides?: Record<string, string> },
 ): string {
-  if (process.env.NODE_ENV === 'production') return url;
   return resolveDevAppUrl(appId, url, options);
+}
+
+/** Open the portal login page so the SSO handshake runs before protected HTML. */
+export function portalPagesSsoEmbedUrl(url: string): string {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname.replace(/\/+$/, '') || '/';
+    if (path === '/' || path === '') {
+      parsed.pathname = '/login.html';
+    }
+    return parsed.href;
+  } catch {
+    return url;
+  }
 }
 
 /** Attach ``?sso=`` for a Cloudflare Pages portal handshake. */

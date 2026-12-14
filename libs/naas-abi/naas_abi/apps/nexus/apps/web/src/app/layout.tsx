@@ -106,11 +106,12 @@ export default async function RootLayout({
   // per request, as a nonce must be new on each.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   // Inline, so the config is there before /runtime-config.js and any module.
+  const serverConfig = serverRuntimeConfig();
   const runtimeConfig = {
-    ...serverRuntimeConfig(),
-    // Catalog id → dev URL, for `next dev` only (`NEXUS_DEV_APP_URLS`).
+    ...serverConfig,
+    // Catalog id → dev URL (`NEXUS_DEV_APP_URLS`), with `NEXUS_ENV` local only.
     devAppUrls:
-      process.env.NODE_ENV === 'production' ? {} : parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS),
+      serverConfig.env === 'local' ? parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS) : {},
   };
 
   return (

@@ -18,6 +18,9 @@ export type FilesRow = {
   reason: string | null;
   /** Its place in the page's order: Workspace first, My Files last. */
   order: number;
+  /** Where a row shown only is set, in its Access cell: the deployment (My Files) by default; each
+   *  workspace, for the files given outside it, above a workspace (#1913). */
+  setBy?: string;
 };
 
 /** What each section of files is, under its name. */
