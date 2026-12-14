@@ -132,8 +132,8 @@ class FrameSource:
     queues the close, which ends the direction: it never waits for room.
     ``abort(code, message)`` drops what was not pulled yet and ends with an
     error at once. ``gone`` is set when the reader cancelled or stopped pulling
-    for ``idle_seconds``; ``done`` when it took the end. ``stop()`` releases
-    the inbox.
+    for ``idle_seconds``; ``done`` when it took the end. ``pulled`` is true
+    once a pull came. ``stop()`` releases the inbox.
 
     ``inbox``: a subject the caller names in place of a stream inbox of
     ``nc`` (the node of an enrolled machine holds its output on its own
@@ -159,6 +159,8 @@ class FrameSource:
         self.queue_bytes = queue_bytes
         self.gone = asyncio.Event()
         self.done = asyncio.Event()
+        # A pull came: a reader is there (or was).
+        self.pulled = False
         # A close or an error is queued: nothing more is sent.
         self.ended = False
         self._queue: deque[pb.WebSocketFrame] = deque()
@@ -361,6 +363,7 @@ class FrameSource:
     async def _on_pull(self, msg: Any) -> None:
         # One callback at a time per subscription: never wait here.
         self.touch()
+        self.pulled = True
         try:
             pull = pb.FramePull.FromString(msg.data)
         except Exception:  # noqa: BLE001 - a malformed pull gets an error

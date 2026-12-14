@@ -94,7 +94,17 @@ used (`images.json` in the state folder), when no other container uses them.
   tail for `status`. The end: a close frame `1000 exit <n>` (1011 when the
   stream was lost; `1001 The node stopped` when the node stops it, at
   `abi-node down` or a revoked key: the engine then takes the node as lost
-  and ends a running turn `interrupted`, not as an agent exit). The source releases itself `LINGER_SECONDS` after the
+  and ends a running turn `interrupted`, not as an agent exit). At a stop
+  (`NodeServer.shutdown`, its docstring has the order) the node kills the
+  processes, waits for their pumps, and then waits until the engine took
+  each close 1001 (`FrameSource.settled`, `STOP_GRACE_SECONDS`, 5 s at most,
+  usually milliseconds) before it releases the sources and closes the
+  connection: else the engine learns of the stop only from the stale
+  heartbeat, 30 s later. No wait for an output that no reader pulled, whose
+  reader left, or whose last pull is older than `PULL_TIMEOUT_SECONDS` (a
+  reader gone with no cancel), nor when the key is revoked or the connection
+  is closed. An `open` that ends once the stop began is refused
+  (`UNAVAILABLE`) and its process killed. The source releases itself `LINGER_SECONDS` after the
   close was taken (a reader whose last pull was lost pulls it again).
 - `kill` stops the process tree (the gateway's stop wrapper; in direct mode
   TERM to the group, KILL after 5 s). A process not pulled for 60 s
@@ -186,8 +196,9 @@ key revoked; 4 connection lost; 5 Python too old.
   resize, status, the 60 s rule with a fake clock, `close_session`, the
   heartbeat, a node restart, a sandbox in `Error` after the gateway stopped
   (stopped, started, its files kept) and `settle`, direct mode, two first
-  opens of one session, an ended process's output for a late pull, the
-  credential scan.
+  opens of one session, an ended process's output for a late pull, a stop
+  that hands each output's close 1001 to the engine (and adds no wait when
+  no pull can come), an open that ends during a stop, the credential scan.
 - Core `engine/nats_websocket_integration_test.py`: rotation (no process
   dropped, the old key refused), a rotation that fails part of the way (the
   old connection stays, the new key is revoked or kept to revoke), revocation

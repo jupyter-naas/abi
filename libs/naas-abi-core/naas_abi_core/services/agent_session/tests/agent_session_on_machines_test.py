@@ -351,13 +351,21 @@ def _interrupted_by_a_lost_node(rig: Rig, session_id: str, turn: str) -> None:
 def test_a_node_that_stops_interrupts_the_turn_at_once(rig):
     """``abi-node down`` during a turn: the node stops its processes and
     their outputs close with 1001. The turn ends ``interrupted`` (machine
-    offline) at once, while the node's last heartbeat is still fresh."""
+    offline) at once, while the node's last heartbeat is still fresh: within
+    5 s, and with the machine still online at the turn's end (not from the
+    stale heartbeat, 30 s later)."""
     session = rig.start(prompt="hold")
     turn = session_turn(rig, session.id)
     wait_state(rig.service, session.id, "running")
 
     assert rig.node is not None
+    stopped_at = time.monotonic()
     rig.node.lose()  # its last heartbeat stays fresh
+    assert rig.service.machines.online(rig.machine.id)
+    end = wait_turn_end(rig.service, session.id, turn, timeout=5)
+    assert time.monotonic() - stopped_at < 5
+    assert end.data["stop_reason"] == StopReason.INTERRUPTED.value
+    # The close 1001 ended it, not the stale heartbeat.
     assert rig.service.machines.online(rig.machine.id)
     _interrupted_by_a_lost_node(rig, session.id, turn)
 
