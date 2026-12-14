@@ -18,6 +18,15 @@ schedule owner's, not the caller's). A schedule's file bytes travel on the trans
 ``add_schedule_file`` and ``read_schedule_file``): ``UpdateSchedule`` names its subjects with the upload's ``write``,
 ``GetSchedule`` without it. The coordinators, landing and import subjects are named now; their operations come
 with the tasks that serve them.
+
+A coordinator is personal, as an agent session is: ``coordinator/<person>/<key>``, placed in its project, its
+workspace or its organisation; a person's Master is ``master/<person>``, placed in its organisation. The person of the
+call is its owner, never a request field. A person holds the actions on their own coordinators and Master (their role
+reaches ``${principal.id}``), and nobody else reads them. ``ConfigureCoordinator`` (write) is a person's switch of
+their own coordinator. ``ApproveRequest`` (admin) answers a request: on a person's own coordinator and Master through
+``builtin.self`` (``roles.PERSONAL_PLACED``), and on a project for the people who answer the requests a person may not
+(Workspace Admins by default). ``UpdateCoordinatorSettings`` (admin) is Settings > Coordinators of an organisation,
+on ``<organisation>/work:coordinator_settings/-``.
 """
 
 from __future__ import annotations
@@ -48,12 +57,14 @@ TASK = "task"
 WORKFLOW = "workflow"
 SCHEDULE = "schedule"
 COORDINATOR = "coordinator"
+MASTER = "master"
+COORDINATOR_SETTINGS = "coordinator_settings"
 
 
 def _action(
     name: str,
     level: str,
-    resource_type: str,
+    resource_type: str | tuple[str, ...],
     *operations: str,
     creates: bool = False,
     deletes: bool = False,
@@ -63,7 +74,9 @@ def _action(
     return ActionSpec(
         name=name,
         level=level,  # type: ignore[arg-type]
-        resource_types=(resource_type,),
+        resource_types=(
+            (resource_type,) if isinstance(resource_type, str) else resource_type
+        ),
         creates=creates,
         deletes=deletes,
         subjects=(
@@ -76,7 +89,9 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=1,
+    # 2: a coordinator is personal (``coordinator/<person>/<key>``), a person's Master (``master``), Settings >
+    # Coordinators (``coordinator_settings``, UpdateCoordinatorSettings); ConfigureCoordinator is a person's write.
+    version=2,
     resource_types=(
         ResourceType(
             PROJECT,
@@ -94,7 +109,22 @@ CATALOG = ActionCatalog(
         ResourceType(SCHEDULE, description="schedule/<id>: a schedule of a project."),
         ResourceType(
             COORDINATOR,
-            description="coordinator/<key>: the coordinator of a project, a workspace or an organisation.",
+            id="path",
+            personal=True,
+            description="coordinator/<person>/<key>: a person's coordinator of a project, a workspace or an "
+            "organisation, placed there.",
+        ),
+        ResourceType(
+            MASTER,
+            id="opaque",
+            personal=True,
+            description="master/<person>: a person's Master, placed in its organisation.",
+        ),
+        ResourceType(
+            COORDINATOR_SETTINGS,
+            id="singleton",
+            description="coordinator_settings/-: Settings > Coordinators of an organisation (recipes, limits, home "
+            "project).",
         ),
     ),
     actions=(
@@ -192,17 +222,45 @@ CATALOG = ActionCatalog(
             "remove its files.",
         ),
         _action("DeleteSchedule", "admin", SCHEDULE, "delete_schedule"),
-        # Coordinators.
-        _action("GetCoordinator", "read", COORDINATOR, "get_coordinator"),
-        _action("TalkToCoordinator", "write", COORDINATOR, "talk_to_coordinator"),
-        _action("ConfigureCoordinator", "admin", COORDINATOR, "configure_coordinator"),
+        # Coordinators and Masters: each person's own.
+        _action(
+            "GetCoordinator",
+            "read",
+            (COORDINATOR, MASTER),
+            "get_coordinator",
+            description="Read one's own coordinator or Master: its state, its conversation, its operations.",
+        ),
+        _action(
+            "TalkToCoordinator",
+            "write",
+            (COORDINATOR, MASTER),
+            "talk_to_coordinator",
+            description="Talk to one's own coordinator or Master.",
+        ),
+        _action(
+            "ConfigureCoordinator",
+            "write",
+            COORDINATOR,
+            "configure_coordinator",
+            description="Switch one's own coordinator on (the consent that its account acts for one) or off, and "
+            "set its profile.",
+        ),
         _action(
             "ApproveRequest",
             "admin",
-            COORDINATOR,
+            (COORDINATOR, MASTER, PROJECT),
             "approve_request",
             "deny_request",
-            description="Answer a coordinator's request: steps, a Master's write, a secret.",
+            description="Answer a coordinator's or a Master's request: steps, a Master's write, a secret. A person "
+            "on their own (builtin.self); on a project, for the requests its people may not do themselves.",
+        ),
+        _action(
+            "UpdateCoordinatorSettings",
+            "admin",
+            COORDINATOR_SETTINGS,
+            "get_coordinator_settings",
+            "update_coordinator_settings",
+            description="Settings > Coordinators of an organisation: recipes, limits and the home project.",
         ),
     ),
 )

@@ -46,7 +46,7 @@ Each domain is hexagonal:
 | `WorkScheduleJobs.py` | The kernel job `work_schedules`: the schedules' tick each minute (see "Schedules on jobs") |
 | `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
 | `adapters/` | `Work` over NATS: the contract and its error codes (`work_nats_contract.py`), the models on the wire (`work_codec.py`), the primary adapter (`primary/`) and the client (`secondary/WorkSecondaryAdapterNATSClient.py`) |
-| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`) |
+| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`), the agents' accounts, their consent and delegation (`agent_accounts.py`) |
 | `store/change_events.py` | The change event of each write of a project's or a workspace's documents |
 | `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
 | `store/documents.py` | `WorkStore`: the work service's documents on the document service |
@@ -207,12 +207,39 @@ it on `outbox_topic("naas_abi_core.services.work")` with the partition as the ro
   and the earlier writes of that partition have no event either. A reader that must not miss a change also reads
   the documents again from time to time.
 
-**The IAM catalog** (`iam_catalog.py`, service `work`, version 1, subjects `abi.svc.work.v1.<operation>`): `project`
+**The IAM catalog** (`iam_catalog.py`, service `work`, version 2, subjects `abi.svc.work.v1.<operation>`): `project`
 is a container in `nexus:workspace` that takes its workspace's roles (`parent_roles`): a Viewer of the workspace
 reads the board, a Member creates and moves tasks and starts runs, a Workspace Admin manages projects, edits
-workflows and approves stages. Tasks and schedules are placed in their project, workflows in their workspace,
-coordinators in a project, a workspace or an organisation. Kernel catalog (`kernel_catalogs.py`, the broker's
+workflows and approves stages. Tasks and schedules are placed in their project, workflows in their workspace.
+Kernel catalog (`kernel_catalogs.py`, the broker's
 `KERNEL_SERVICES`, `roles.py`), and a group of Nexus's Access › Services ("Work"): a workspace can cap it.
+
+- **A coordinator is personal**, as an agent session is: `coordinator/<person>/<key>` (path), placed in its project,
+  its workspace or its organisation; a person's Master is `master/<person>`, placed in its organisation. The person
+  of the call is its owner, never a request field; a person's role reaches their own only (`${principal.id}`), so
+  nobody else reads them. `GetCoordinator` (read) and `TalkToCoordinator` (write) on a coordinator or a Master;
+  `ConfigureCoordinator` (write) switches one's own coordinator on (the consent) or off and sets its profile.
+  `ApproveRequest` (admin) answers a request: a person holds it on their own coordinator and Master through
+  `builtin.self` (IAM's `roles.PERSONAL_PLACED`), whatever their role; on a project it is the approvers' (Workspace
+  Admins by default) for the steps a person may not do. `UpdateCoordinatorSettings` (admin, on
+  `<organisation>/work:coordinator_settings/-`) is Settings › Coordinators: an Org Admin's.
+- **The agents' accounts** (`host/agent_accounts.py`, `AgentAccounts`; the form and the policy are IAM's,
+  `services/iam/AGENTS.md`, "Principals"). Each coordinator, each thread's agent and each Master has its own service
+  account (`coordinator/<org>/<person>/<key>`, `thread/<org>/<person>/<key>`, `master/<org>/<person>`), owned by its
+  person and acting on their behalf. `switch_on(name, reach)` makes it at the first switch-on and makes it active
+  again at the next (only its person, in their own call: the consent is theirs); `switch_off` suspends it (the
+  consent is revoked); `follow` moves a thread's reach to the projects of its tasks; `delete(name, why)` deletes it
+  with its coordinator (its project deleted, its person no longer in the organisation). IAM does each as `work`, the
+  only account that may. Each change and each consent goes to the history: `work.agent_account_created`, `_resumed`,
+  `_suspended`, `_reach`, `_deleted` (with `why`), `work.coordinator_consent_given`, `_revoked`.
+- **Who a coordinator acts as.** For each background action and each tool call, `acting(name, consent)` mints in
+  process a delegation from the coordinator's stored consent (`abi:delegated:agent`: the account as the actor, the
+  person as the user), as a job run for a user does (engine `AGENTS.md`, "Who a run runs as"), and runs the block
+  under it. It is never stored; a call over NATS sends it as it is (`NatsRPCClient`), never the engine's own
+  delegation for the person, and an account's context without one calls nothing over NATS. IAM checks both the
+  account's policy and the person's rights. No consent, a consent of another person, an account switched off or
+  deleted, a person suspended or deleted: `NotActing` (a `PermissionDeniedError`), whose `reason` and message say
+  why, for the chat. A thread and a Master act from the consent of the coordinator they serve.
 
 **Runs on agent sessions** (`runs/adapters/secondary/agent_session_runs.py`). `WorkService._build_host` binds
 `runs.Runs` to the engine's `agent_session` service (`AgentSessionRuns`) when it has one, else `RefusingRuns` (each
@@ -861,6 +888,11 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   project), `schedules/domain/schedules_test.py` (each change refused once a move saved first),
   `host/schedules_change_events_test.py`, and the adapters' contracts (`document_schedule_jobs_test.py`,
   `iam_owner_access_test.py`).
+- The agents' accounts: `host/agent_accounts_test.py` (a switch-on by its person alone, the history of each change and
+  consent, a delegation from the consent in its scope only and never kept, no consent or another's, a switch-off that
+  stops a delegation made before, a person suspended or deleted, a delete, a thread that follows its task, the
+  delegation over NATS); IAM's side in `services/iam/agent_accounts_test.py`, `agent_session`'s in its
+  `tests/agent_session_agent_accounts_test.py`.
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves

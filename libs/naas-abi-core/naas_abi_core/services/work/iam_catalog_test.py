@@ -51,14 +51,15 @@ LEVELS = {
     "DeleteSchedule": "admin",
     "GetCoordinator": "read",
     "TalkToCoordinator": "write",
-    "ConfigureCoordinator": "admin",
+    "ConfigureCoordinator": "write",
     "ApproveRequest": "admin",
+    "UpdateCoordinatorSettings": "admin",
 }
 
 
 def test_every_action_of_the_design_at_its_level():
     assert {a.name: a.level for a in CATALOG.actions} == LEVELS
-    assert (CATALOG.service, CATALOG.version) == ("work", 1)
+    assert (CATALOG.service, CATALOG.version) == ("work", 2)
 
 
 def test_each_action_names_its_subjects_under_the_prefix():
@@ -119,6 +120,35 @@ def test_a_project_is_a_container_of_a_workspace_and_a_part_of_it():
     )
     assert CATALOG.container_action("project", "creates").name == "CreateProject"
     assert CATALOG.container_action("project", "deletes").name == "DeleteProject"
+
+
+def test_a_coordinator_and_a_master_are_personal_and_placed():
+    """`coordinator/<person>/<key>` in its project, workspace or organisation; `master/<person>` in its organisation:
+    the person of the call owns them, as an agent session's."""
+    coordinator = CATALOG.resource_type("coordinator")
+    master = CATALOG.resource_type("master")
+    settings = CATALOG.resource_type("coordinator_settings")
+    assert coordinator is not None and master is not None and settings is not None
+    assert (coordinator.id, coordinator.placement, coordinator.personal) == (
+        "path",
+        "placed",
+        True,
+    )
+    assert (master.id, master.placement, master.personal) == ("opaque", "placed", True)
+    assert (settings.id, settings.placement, settings.personal) == (
+        "singleton",
+        "placed",
+        False,
+    )
+    types = {a.name: set(a.resource_types) for a in CATALOG.actions}
+    assert (
+        types["GetCoordinator"]
+        == types["TalkToCoordinator"]
+        == {"coordinator", "master"}
+    )
+    assert types["ConfigureCoordinator"] == {"coordinator"}
+    assert types["ApproveRequest"] == {"coordinator", "master", "project"}
+    assert types["UpdateCoordinatorSettings"] == {"coordinator_settings"}
 
 
 def test_the_kernel_registers_it():
