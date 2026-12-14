@@ -568,3 +568,41 @@ async def test_a_record_from_before_repositories_does_not_stop_the_landing(repos
     assert landing.status is LandingStatus.LANDED
     [proposal] = w.forge.proposals(repository)
     assert proposal.state == "merged"
+
+
+async def test_on_a_forge_that_lists_each_commit_s_files_a_file_added_then_removed_or_renamed_lands(
+    repository,
+):
+    w = await world(repository)
+    w.forge.per_commit(
+        repository
+    )  # as Forgejo's compare: no patch, one entry per commit
+    task = await built_task(w, files={"draft.txt": "draft\n", "old.txt": "moved\n"})
+    w.forge.remove(repository, branch(task.id), "draft.txt")
+    w.forge.rename(repository, branch(task.id), "old.txt", "new.txt")
+
+    await move(w, task.id, "qa")
+    assert (await w.pulls.get(task.id)).number == 1
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert (landing.status, landing.pull_number) == (LandingStatus.LANDED, 1)
+    assert w.forge.file(repository, "main", "new.txt") == "moved\n"
+    assert w.forge.file(repository, "main", "draft.txt") is None
+
+
+async def test_on_a_forge_that_lists_each_commit_s_files_a_secret_at_the_head_is_still_found(
+    repository,
+):
+    w = await world(repository)
+    w.forge.per_commit(repository)
+    task = await built_task(w, files={"draft.txt": "draft\n"})
+    w.forge.remove(repository, branch(task.id), "draft.txt")
+    w.forge.push(
+        repository, branch(task.id), {"config.py": f"KEY = '{STRIPE_VALUE}'\n"}
+    )
+
+    await move(w, task.id, "qa")
+
+    assert w.forge.proposals(repository) == []
+    assert any("STRIPE_KEY in `config.py`" in note for note in await notes(w, task.id))

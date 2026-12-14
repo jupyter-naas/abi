@@ -23,12 +23,15 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Check,
     Commit,
     Diff,
+    DiffFile,
     FileContent,
+    FileWrite,
     MergeBlockedError,
     MergeConflictError,
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    RepoNotFoundError,
     ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
@@ -53,6 +56,8 @@ class ForgeDouble(InMemoryAdapter):
     has at its head, or none with `patches` False, as a forge gives none for a file too large), checks, conflicts and
     merge refusals by pull request.
 
+    - `per_commit`: a diff lists each commit's files, oldest first, with no patch and no merging of entries, as
+      Forgejo's compare does (a file added then removed is two entries; a rename is the new path, `renamed`).
     - `max_files`: a diff lists that many files at most, and says it is `truncated` (GitHub's compare stops at 300).
     - `binary`: paths whose patch is git's "Binary files … differ" line, with no hunk (as GitLab gives it).
     - `undecided`: source branches whose proposals the forge does not call mergeable, though they merge (a GitLab
@@ -68,6 +73,10 @@ class ForgeDouble(InMemoryAdapter):
         self.refusal: str | None = None
         self.pins: dict[tuple[str, int], str | None] = {}
         self.max_files: int | None = None
+        self.per_commit = False
+        self.renames: dict[
+            tuple[str, str], tuple[str, str]
+        ] = {}  # repo id, commit: old, new path
         self.binary: set[tuple[str, str]] = set()  # repo id, path
         self.undecided: set[tuple[str, str]] = set()  # repo id, source branch
         self.kept: dict[tuple[str, str], str] = {}  # repo id, branch: the reason
@@ -102,8 +111,57 @@ class ForgeDouble(InMemoryAdapter):
         self._trees[(repo_id, commit.sha)] = tree
         return commit
 
+    def upsert_files(
+        self,
+        *,
+        repo_id: str,
+        files: Sequence[FileWrite],
+        message: str,
+        branch: str,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> Commit:
+        tree = self._tree(repo_id, branch)
+        commit = super().upsert_files(
+            repo_id=repo_id,
+            files=files,
+            message=message,
+            branch=branch,
+            author_name=author_name,
+            author_email=author_email,
+        )
+        for item in files:
+            if item.delete:
+                tree.pop(item.path, None)
+            else:
+                content = item.content
+                tree[item.path] = (
+                    content if isinstance(content, str) else bytes(content).decode()
+                )
+        self._trees[(repo_id, commit.sha)] = tree
+        return commit
+
+    def _each_commit(self, repo_id: str, base: str, head: str) -> Diff:
+        repo = self._repo(repo_id)
+        files: list[DiffFile] = []
+        between = self._between(
+            repo, self._resolve(repo, base), self._resolve(repo, head)
+        )
+        for sha in between:
+            old, new = self.renames.get((repo_id, sha), (None, None))
+            for path, status in repo["graph"][sha]["changes"].items():
+                if path == old:
+                    continue
+                if path == new:
+                    files.append(DiffFile(path, "renamed", 0, 0, old_path=old))
+                else:
+                    files.append(DiffFile(path, status, 0, 0))
+        return Diff(files=tuple(files))
+
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
         diff = super().get_diff(repo_id=repo_id, base=base, head=head)
+        if self.per_commit:
+            return self._each_commit(repo_id, base, head)
         tree = self._tree(repo_id, head)
         files = []
         for file in diff.files:
@@ -135,10 +193,11 @@ class ForgeDouble(InMemoryAdapter):
         self, *, repo_id: str, path: str, ref: str | None = None
     ) -> FileContent:
         tree = self._tree(repo_id, ref)
-        if path in tree:
-            text = tree[path]
-            return FileContent(path=path, name=path, size=len(text), text=text)
-        return super().get_file(repo_id=repo_id, path=path, ref=ref)
+        if path not in tree:
+            # As the forges give it: a missing file is the repository's not-found error.
+            raise RepoNotFoundError(f"{repo_id}:{path}@{ref}")
+        text = tree[path]
+        return FileContent(path=path, name=path, size=len(text), text=text)
 
     def list_checks(self, *, repo_id: str, number: int) -> list[Check]:
         super().list_checks(repo_id=repo_id, number=number)
@@ -285,6 +344,37 @@ class SourceControlWorld:
             )
             for check in checks
         ]
+
+    def per_commit(self, repository: str) -> None:
+        """The forge lists each commit's files, with no patch, as Forgejo's compare does."""
+        double, _ = self.double(repository)
+        double.per_commit = True
+
+    def remove(self, repository: str, branch: str, path: str) -> str:
+        """The agent removes `path` on `branch` and pushes it: its new head."""
+        double, repo = self.double(repository)
+        return double.upsert_files(
+            repo_id=repo,
+            files=[FileWrite(path=path, content="", delete=True)],
+            message="remove",
+            branch=branch,
+        ).sha
+
+    def rename(self, repository: str, branch: str, old: str, new: str) -> str:
+        """The agent renames `old` to `new` on `branch` and pushes it: its new head."""
+        double, repo = self.double(repository)
+        text = double._tree(repo, branch)[old]
+        commit = double.upsert_files(
+            repo_id=repo,
+            files=[
+                FileWrite(path=old, content="", delete=True),
+                FileWrite(path=new, content=text),
+            ],
+            message="rename",
+            branch=branch,
+        )
+        double.renames[(repo, commit.sha)] = (old, new)
+        return commit.sha
 
     def cut(self, repository: str, max_files: int | None) -> None:
         """The forge lists `max_files` files of a diff at most, and says the list is cut."""

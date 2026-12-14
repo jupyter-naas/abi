@@ -33,7 +33,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    ContentEntry,
     Diff,
+    DiffFile,
     FileContent,
     MergeBlockedError,
     MergeConflictError,
@@ -85,6 +87,8 @@ from naas_abi_core.services.work.runs.ports import SecretScan
 
 log = logging.getLogger(__name__)
 
+REMOVED = ("removed", "deleted")
+
 T = TypeVar("T")
 
 NO_REPOSITORY = "The project names no repository: name one to land its tasks."
@@ -113,6 +117,10 @@ class SourceControl(Protocol):
     def delete_branch(self, *, repo_id: str, name: str) -> None: ...
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff: ...
+
+    def list_contents(
+        self, *, repo_id: str, path: str = "", ref: str | None = None
+    ) -> list[ContentEntry]: ...
 
     def get_file(
         self, *, repo_id: str, path: str, ref: str | None = None
@@ -661,6 +669,7 @@ class SourceControlLands:
                 repo_id=repo, number=proposal.number, method=self._method, head_sha=head
             )
         except MergeConflictError:
+            self._close(repo, proposal.number)
             raise GitRefused(
                 f"{branch} conflicts with {name} on the forge: merge origin/{name} into {branch}, resolve the conflict, "
                 "commit, and push the branch, then Retry."
@@ -674,6 +683,19 @@ class SourceControlLands:
                 f"The forge refused to merge {branch} into {name} (PR #{proposal.number}): {blocked}"
             ) from None
         return _branches(self._source_control, repo)[name]
+
+    def _close(self, repo: str, number: int) -> None:
+        """The proposal that brought a branch onto a new branch closed, best effort: the next push opens another."""
+        try:
+            self._source_control.update_proposal(
+                repo_id=repo, number=number, state=PROPOSAL_CLOSED
+            )
+        except Exception as exc:
+            if not (
+                _unreachable(exc) or isinstance(exc, (SourceControlError, IAMError))
+            ):
+                raise
+            log.info("proposal #%s of %s stays open: %s", number, repo, exc)
 
     def _delete(self, repo: str, name: str) -> None:
         try:
@@ -714,26 +736,42 @@ class SourceControlLands:
             raise LandingFailed(unscannable(unopened.names)) from None
 
     def _texts(self, repo: str, diff: Diff, head: str) -> list[tuple[str, str]]:
-        """What each file the branch changes brings: the lines its patch adds, or the whole file at `head` when the
-        forge gave no patch, or one with no hunk (a binary file). A removed file brings nothing."""
-        texts: list[tuple[str, str]] = []
+        """What each file the branch changes brings, each path once: the lines its patch adds, or the whole file at
+        `head` when the forge gave no patch, or one with no hunk (a binary file), or more than one entry (Forgejo lists
+        a file once for each commit that changes it, with no patch). A file every entry removes brings nothing, and so
+        does one that is not at `head` (added, then removed or renamed): it isn't in what lands."""
+        entries: dict[str, list[DiffFile]] = {}
         for file in diff.files:
-            if file.status in ("removed", "deleted"):
+            entries.setdefault(file.path, []).append(file)
+        texts: list[tuple[str, str]] = []
+        for path, files in entries.items():
+            if all(file.status in REMOVED for file in files):
                 continue
+            only = files[0] if len(files) == 1 else None
             if (
-                file.patch is not None
-                and (added := added_lines(file.patch)) is not None
+                only is not None
+                and only.patch is not None
+                and (added := added_lines(only.patch)) is not None
             ):
-                texts.append((file.path, added))
+                texts.append((path, added))
                 continue
-            content = self._source_control.get_file(
-                repo_id=repo, path=file.path, ref=head
-            )
-            text = content.text
-            if text is None and content.data is not None:
-                text = content.data.decode("utf-8", errors="replace")
-            texts.append((file.path, text or ""))
+            if (text := self._at(repo, path, head)) is not None:
+                texts.append((path, text))
         return texts
+
+    def _at(self, repo: str, path: str, head: str) -> str | None:
+        """`path`'s text at `head`, or None when `head` has no such file. The forges give a missing file as a missing
+        repository (`RepoNotFoundError`): the root of `head` answering says the repository and `head` are there, so only
+        the file is missing. Else the error stands, and the landing stops."""
+        try:
+            content = self._source_control.get_file(repo_id=repo, path=path, ref=head)
+        except RepoNotFoundError:
+            self._source_control.list_contents(repo_id=repo, path="", ref=head)
+            return None
+        text = content.text
+        if text is None and content.data is not None:
+            text = content.data.decode("utf-8", errors="replace")
+        return text or ""
 
     async def _landing(self, call: Callable[[], T]) -> T:
         """`call` as the caller, its failures as the landing's: GitRefused and LandingFailed as they are, the forge's

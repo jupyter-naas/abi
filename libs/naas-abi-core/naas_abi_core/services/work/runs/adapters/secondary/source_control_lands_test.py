@@ -1,8 +1,10 @@
+import dataclasses
 from typing import Any
 
 import pytest
 
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
+from naas_abi_core.services.source_control.SourceControlPorts import RepoNotFoundError
 from naas_abi_core.services.work.runs.adapters.contracts.lands_contract import (
     BRANCH,
     BROKEN,
@@ -19,7 +21,12 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing import (
     SourceControlLands,
 )
-from naas_abi_core.services.work.runs.domain.models import LandSpec, PushSpec
+from naas_abi_core.services.work.runs.domain.models import (
+    GitRefused,
+    LandingFailed,
+    LandSpec,
+    PushSpec,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -152,3 +159,132 @@ async def test_the_scan_gets_only_what_the_branch_adds():
     )
 
     assert scan.scanned == [(WEB, ("one\ntwo",))]
+
+
+# Forgejo's compare: each commit's files, oldest first, with no patch and no merging of entries.
+
+
+def _forgejo(repository: str = "acme/web") -> OneRepository:
+    world = OneRepository(SourceControlWorld(), repository)
+    world.world.per_commit(world.repository)
+    return world
+
+
+class Counted(Watched):
+    """`source_control`, counting each `get_file` by path."""
+
+    def __init__(self, inner: Any) -> None:
+        super().__init__(inner)
+        self.reads: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        step = super().__getattr__(name)
+        if name != "get_file":
+            return step
+
+        def call(**arguments: Any) -> Any:
+            self.reads.append(arguments["path"])
+            return step(**arguments)
+
+        return call
+
+
+@pytest.mark.parametrize("repository", ["acme/web", "github:acme/web"])
+async def test_on_forgejo_a_file_added_then_removed_or_renamed_lands_and_each_path_is_read_once(
+    repository,
+):
+    world = _forgejo(repository)
+    sc = world.world
+    world.push(BRANCH, files={"gone.txt": "draft\n", "old.txt": "moved\n"})
+    sc.remove(world.repository, BRANCH, "gone.txt")
+    sc.rename(world.repository, BRANCH, "old.txt", "new.txt")
+    world.push(BRANCH, files={"app.py": "one = 1\n"})
+    world.push(BRANCH, files={"app.py": "one = 2\n"})
+    diff = sc.source_control.get_diff(
+        repo_id=world.repository, base=world.head("main"), head=world.head(BRANCH)
+    )
+    assert [(f.path, f.status) for f in diff.files] == [
+        ("gone.txt", "added"),
+        ("old.txt", "added"),
+        ("gone.txt", "removed"),
+        ("new.txt", "renamed"),
+        ("app.py", "added"),
+        ("app.py", "modified"),
+    ]
+    counted = Counted(sc.source_control)
+    scan = _scan()
+    lands = SourceControlLands(counted, scan)
+
+    pushed = await lands.push(
+        PushSpec(12, WEB, BRANCH, "main", repository=world.repository)
+    )
+    landed = await lands.land(
+        LandSpec(12, WEB, BRANCH, "main", repository=world.repository)
+    )
+
+    assert not pushed.secrets_found and not landed.secrets_found
+    assert landed.commit == world.head("main")
+    assert world.file("main", "new.txt") == "moved\n"
+    assert world.file("main", "gone.txt") is None
+    assert sorted(counted.reads) == sorted(
+        ["gone.txt", "old.txt", "new.txt", "app.py"] * 2
+    )
+    assert scan.scanned[0] == (WEB, ("moved\n", "one = 2\n"))
+
+
+async def test_on_forgejo_a_value_of_a_secret_in_a_file_at_the_head_is_found():
+    world = _forgejo()
+    world.push(BRANCH, files={"draft.txt": "draft\n"})
+    world.world.remove(world.repository, BRANCH, "draft.txt")
+    world.push(BRANCH, files={"config.py": "KEY = 'none yet'\n"})
+    world.push(BRANCH, files={"config.py": f"KEY = '{STRIPE_VALUE}'\n"})
+
+    pushed = await SourceControlLands(world.world.source_control, _scan()).push(
+        PushSpec(12, WEB, BRANCH, "main", repository=world.repository)
+    )
+
+    assert [(f.name, f.path) for f in pushed.secrets_found] == [
+        ("STRIPE_KEY", "config.py")
+    ]
+    assert all(STRIPE_VALUE not in repr(found) for found in pushed.secrets_found)
+
+
+class RepositoryGone(Watched):
+    """`source_control` of a repository that went: a file and the root alike are not found."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("get_file", "list_contents"):
+
+            def gone(**arguments: Any) -> Any:
+                raise RepoNotFoundError(f"{arguments['repo_id']} not found")
+
+            return gone
+        return super().__getattr__(name)
+
+
+async def test_a_file_whose_repository_does_not_answer_stops_the_landing():
+    world = _forgejo()
+    world.push(BRANCH, files={"app.py": "one = 1\n"})
+    world.push(BRANCH, files={"app.py": "one = 2\n"})
+
+    with pytest.raises(LandingFailed, match="The forge refused it"):
+        await SourceControlLands(
+            RepositoryGone(world.world.source_control), _scan()
+        ).push(PushSpec(12, WEB, BRANCH, "main", repository=world.repository))
+
+
+async def test_a_new_branch_s_proposal_that_conflicts_is_closed():
+    world = OneRepository(SourceControlWorld(), "acme/web")
+    world.push(BRANCH)
+    lands = SourceControlLands(world.world.source_control, _scan())
+    spec = PushSpec(
+        12, WEB, BRANCH, "main", head="feat/new", repository=world.repository
+    )
+    pushed = await lands.push(spec)
+    world.push(BRANCH, files={"two.py": "two\n"})
+    world.conflict(BRANCH)
+
+    with pytest.raises(GitRefused, match="conflicts with feat/new"):
+        await lands.push(dataclasses.replace(spec, lease=pushed.commit))
+
+    assert world.pull_requests() == [(BRANCH, "feat/new", "closed")]
