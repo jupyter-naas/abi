@@ -334,9 +334,15 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   events given can skip. The serving engine applies these rules for every reader: in process (Nexus's
   `GET /api/work/tasks/{task_id}/runs/{run_id}/events` on the serving engine) and over NATS (`run_events`, see
   "NATS"), so a client engine's route gives the same events.
-- **Not used yet.** `AgentSessionRuns.start` starts the session in the agent's own working folder: it does not use
-  the task's sandbox (`SessionStart.branch`, `base`, `new_branch`, `setup`) and gives no base, so a build records no
-  base (`_record_base`). It comes with landing (see "Not composed yet").
+- **The task's clone.** With `repository_of` (`AgentSessionRuns(..., repository_of=...)`: the project's
+  `source_control` repository id; `WorkService.agent_sessions` binds it to `Project.repository`), a run on a branch starts its session with the repository cloned into its sandbox on
+  `SessionStart.branch`: checked out when the remote has it, else cut from the first branch of `cut_points(spec)` that
+  the remote has (the `family` branch, then `new_from` when `new_branch`, else `base`); none of them fails the start.
+  It reports the base it asked for (`SessionStarted.base`, or `family_base` for a subtask, and `made_from`), as
+  `InMemoryRuns` does, and a repeat of the start gives the same report. The agent commits and pushes the branch from
+  its sandbox, with the git credential of the repository's forge (`coding_environment/AGENTS.md`, "Git on each
+  forge"). A project with no repository, or a run with no branch, starts with no clone. `SessionStart.setup` is not
+  run yet.
 
 **Not composed yet**, each with what binds it later:
 
@@ -344,7 +350,6 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 |---|---|---|
 | `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
 | `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.Retargeting`, `runs.SecretScan`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing in the host: `SourceControlLands`, `SourceControlForges`, `SourceControlRetargeting` on the engine's `source_control` service, `SecretServiceScan` on its secret service (see "Landing on `source_control`") |
-| The sandbox of a run's agent session (`SessionStart.branch`, `base`, `new_branch`, `setup`; `SessionStarted.base`) | `AgentSessionRuns` starts the session without them: no task branch, no base recorded | Landing: the task's sandbox and branch on the `source_control` adapters |
 | `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |

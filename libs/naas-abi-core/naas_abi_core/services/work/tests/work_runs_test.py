@@ -1022,3 +1022,17 @@ def _session_of(session_id: str) -> Session:
         updated_at=at,
         last_activity_at=at,
     )
+
+
+def test_the_service_s_runs_clone_the_project_s_repository(world: World, project):
+    """`WorkService.agent_sessions` binds `repository_of` to `Project.repository`, read from a thread that is not
+    the host's (as `AgentSessionRuns.start` reads it)."""
+    runs = world.work.agent_sessions(world.agent)
+    assert runs._repository_of(WS, project.id) is None
+    world.work._in(
+        WS,
+        lambda work: work.projects.update_project(
+            project.id, repository="forge:acme/app"
+        ),
+    )
+    assert runs._repository_of(WS, project.id) == "forge:acme/app"
