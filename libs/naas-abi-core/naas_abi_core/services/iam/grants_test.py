@@ -617,6 +617,48 @@ def test_the_searches_of_one_check_share_a_budget(monkeypatch):
         grants._covered.cache_clear()
 
 
+def test_grantable_gives_each_action_a_budget_of_its_own(monkeypatch):
+    """A caller who holds many patterns spends the budget action by action: an
+    action too costly to prove is left out alone, and every action and catalog
+    after it is still listed (#1995)."""
+    holdings = Holdings([_side(_allow(["*"], ["*"]))], _registry())
+    listed = {c.service: {a.action for a in c.actions} for c in holdings.grantable(W)}
+    costly = next(iter(listed["triple_store"]))
+    held_at = Holdings._held_at
+
+    def spending(self, action, scope, parents=()):
+        # Each action costs more than half the budget; ``costly`` more than all of it.
+        for _ in range(150 if action == costly else 60):
+            grants._spend()
+        return held_at(self, action, scope, parents)
+
+    monkeypatch.setattr(Holdings, "_held_at", spending)
+    monkeypatch.setattr(grants, "CALL_BUDGET", 100)
+    found = {c.service: {a.action for a in c.actions} for c in holdings.grantable(W)}
+    listed["triple_store"].discard(costly)
+    assert found == listed
+
+
+def test_what_a_broader_held_pattern_embeds_costs_no_search(monkeypatch):
+    """A platform admin who also administers many containers: ``*`` is proven
+    first, and what it embeds is not searched, so a small budget lists every
+    action, once, on ``${scope}/*`` (#1995)."""
+    narrower = [
+        _allow(["*"], [f"{container_name('nexus', 'workspace', f'w{n}', parent=O)}/*"])
+        for n in range(300)
+    ]
+    holdings = Holdings([_side(_allow(["*"], ["*"]), *narrower)], _registry())
+    monkeypatch.setattr(grants, "CALL_BUDGET", 50)
+    grants._covered.cache_clear()
+    try:
+        found = holdings.grantable("abi:")
+    finally:
+        grants._covered.cache_clear()
+    every = {c.service: len(c.actions) for c in _registry().all()}
+    assert {c.service: len(c.actions) for c in found} == every
+    assert {a.resources for c in found for a in c.actions} == {("${scope}/*",)}
+
+
 def test_with_no_user_a_user_variable_is_held_by_no_one():
     statement = _grant(
         ["triple_store:Query"],
