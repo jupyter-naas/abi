@@ -257,6 +257,8 @@ def test_the_app_sees_the_verified_user_and_container(tmp_path):
                 "kind": "service_account",
                 "name": "api",
             },
+            # Nexus said nothing of the drives: off.
+            "files": {"platform_files": "off", "org_files": "off"},
         }
         module = _host(tmp_path / "module", app)
         module.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
@@ -282,7 +284,63 @@ def test_the_app_sees_the_verified_user_and_container(tmp_path):
                 "kind": "service_account",
                 "name": "module/acme/acme.billing",
             },
+            "files": {"platform_files": "off", "org_files": "off"},
         }
+
+    asyncio.run(scenario())
+
+
+def test_the_drives_are_nexus_s_word_alone(tmp_path):
+    """What the user may do with Platform Files and Organization Files in the
+    workspace is kept from Nexus's service account (``api``) acting for a verified
+    user: never from another caller, even one acting for the user."""
+    fastapi = pytest.importorskip("fastapi")
+    app = fastapi.FastAPI()
+
+    @app.get("/api/drives")
+    async def drives(request: fastapi.Request):
+        return request.scope["abi"]["files"]
+
+    def asked(**modes):
+        return _request(
+            "/api/drives",
+            user_id="u-7",
+            workspace_id="ws-1",
+            context=common_pb2.CallContext(container=WS),
+            **modes,
+        )
+
+    async def scenario():
+        host = _host(tmp_path / "nexus", app)
+        said = await _send(host, asked(platform_files="read", org_files="write"))
+        assert json.loads(said.body) == {"platform_files": "read", "org_files": "write"}
+        # A mode Nexus does not use reads off.
+        odd = await _send(host, asked(platform_files="admin", org_files="write"))
+        assert json.loads(odd.body) == {"platform_files": "off", "org_files": "write"}
+
+        # Another service acting for the same user says nothing of them.
+        other = _host(tmp_path / "other", app)
+        other.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
+            caller_identity="u-7",
+            caller_user_id="u-7",
+            caller_principal_id="sa_billing",
+            caller_principal_kind="service_account",
+            caller_principal_name="module/acme/acme.billing",
+        )
+        claimed = await _send(other, asked(platform_files="write", org_files="write"))
+        assert json.loads(claimed.body) == {"platform_files": "off", "org_files": "off"}
+
+        # Nor does a user calling with their own credential.
+        person = _host(tmp_path / "person", app)
+        person.session.client._call.return_value = discovery_pb.AuthorizeAppResponse(
+            caller_identity="u-7",
+            caller_user_id="u-7",
+            caller_principal_id="u-7",
+            caller_principal_kind="user",
+            caller_principal_name="api",
+        )
+        own = await _send(person, asked(platform_files="write", org_files="read"))
+        assert json.loads(own.body) == {"platform_files": "off", "org_files": "off"}
 
     asyncio.run(scenario())
 
