@@ -25,6 +25,7 @@ pytest.importorskip("openshell")
 grpc = pytest.importorskip("grpc")
 
 import nats
+from naas_abi_proto.app.v1 import app_pb2
 from naas_abi_proto.node import contract
 from naas_abi_proto.node.v1 import node_pb2 as pb
 from nats_broker import running_broker
@@ -619,6 +620,131 @@ async def _a_sandbox_in_error_after_the_gateway_stopped_starts_again(
     finally:
         await second.server.shutdown()
         second.client.close()
+
+
+class _HeldPulls:
+    """The engine's connection for one reader: once a pull brought frames,
+    the next pulls wait until ``release`` is set."""
+
+    def __init__(self, nc: Any) -> None:
+        self._nc = nc
+        self.holding = False
+        self.held = asyncio.Event()  # a pull waits
+        self.release = asyncio.Event()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._nc, name)
+
+    async def request(self, subject: str, payload: bytes, **options: Any) -> Any:
+        if self.holding:
+            self.held.set()
+            await self.release.wait()
+        msg = await self._nc.request(subject, payload, **options)
+        if pb_frames(msg.data):
+            self.holding = True
+        return msg
+
+
+def pb_frames(data: bytes) -> bool:
+    return bool(app_pb2.FrameBatch.FromString(data).frames)
+
+
+def test_a_node_that_stops_closes_the_output_with_1001_at_once(broker, gateway, paths):
+    with_engine(
+        broker,
+        _a_node_that_stops_closes_the_output_with_1001_at_once,
+        broker,
+        gateway,
+        paths,
+    )
+
+
+async def _a_node_that_stops_closes_the_output_with_1001_at_once(
+    engine, broker, gateway, paths
+):
+    """``abi-node down`` during a turn: the engine's reader gets the close
+    1001 ("The node stopped") within seconds, not a broken stream 20 s later.
+    The reader's next pull comes only once the node stops the output (its
+    ``settled`` wait, or the release of its source): the node must still
+    answer it then, whatever the order of the loop's steps."""
+    made = Node(broker, gateway, paths)
+    serving = asyncio.create_task(made.server.run())  # as abi-node up does
+    held = _HeldPulls(engine.nc)
+    try:
+        for _ in range(200):
+            if made.server._loops:
+                break
+            await asyncio.sleep(0.05)
+        opened = await engine.open("sh", "-c", "echo ready; exec sleep 600")
+        assert not opened.error.code, opened.error
+        source = made.server.processes[opened.process_id].source
+        settled = source.settled
+
+        async def settled_then_release() -> None:
+            held.release.set()
+            await settled()
+
+        source.settled = settled_then_release  # type: ignore[method-assign]
+        released = asyncio.ensure_future(source.gone.wait())
+        released.add_done_callback(lambda _: held.release.set())
+        reader = FrameReader(held, opened.output_inbox)
+        first = await asyncio.wait_for(reader.receive(), CALL)
+        assert first.data == b"ready\n"
+        await asyncio.wait_for(held.held.wait(), CALL)  # the next pull waits
+
+        stop_at = time.monotonic()
+        made.server.request_stop()
+        end = await asyncio.wait_for(reader.receive(), 5)
+        assert end.closed and not end.error, end
+        assert (end.code, end.reason) == (1001, "The node stopped")
+        assert await asyncio.wait_for(serving, 10) == 0
+        assert time.monotonic() - stop_at < 5
+        released.cancel()
+    finally:
+        held.release.set()
+        made.server.request_stop()
+        await asyncio.gather(serving, return_exceptions=True)
+        made.client.close()
+
+
+@pytest.mark.parametrize("case", ["nobody pulls", "revoked", "closed"])
+def test_a_stop_adds_no_wait_when_no_pull_can_come(broker, gateway, paths, case):
+    with_engine(
+        broker, _a_stop_adds_no_wait_when_no_pull_can_come, broker, gateway, paths, case
+    )
+
+
+async def _a_stop_adds_no_wait_when_no_pull_can_come(
+    engine, broker, gateway, paths, case
+):
+    """No reader pulled the process's output, the key is revoked, or the
+    connection is closed: the stop does not wait for a reader. The reader of
+    the last two cases pulled once, and its next pull is held: a wait would
+    last ``STOP_GRACE_SECONDS``."""
+    made = Node(broker, gateway, paths)
+    await made.server.start()
+    held = _HeldPulls(engine.nc)
+    reader = None
+    try:
+        opened = await engine.open("sh", "-c", "echo ready; exec sleep 600")
+        assert not opened.error.code
+        if case != "nobody pulls":
+            reader = FrameReader(held, opened.output_inbox)
+            assert (await asyncio.wait_for(reader.receive(), CALL)).data == b"ready\n"
+            await asyncio.wait_for(held.held.wait(), CALL)
+        if case == "revoked":
+            made.server.revoked.set()
+        elif case == "closed":
+            await made.server.transport.close()
+        started = time.monotonic()
+        await made.server.shutdown()
+        assert time.monotonic() - started < 2
+    finally:
+        held.release.set()
+        await made.server.shutdown()
+        if reader is not None:
+            await reader.stop()
+        made.client.close()
 
 
 def _phase(fake: FakeState, key: tuple[str, str]) -> str:
