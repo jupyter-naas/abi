@@ -107,7 +107,7 @@ def test_the_level_policies_are_generic_and_written_once(world):
     resources = [r for s in member["statements"] for r in s["resources"]]
     assert "${scope}/module:agent/*" in resources and "${scope}/module:app/*" in resources
     assert "${scope}/nexus:feature/chat" in resources
-    assert "${scope}/nexus:feature/tasks" in resources
+    assert "${scope}/nexus:feature/tasks" not in resources  # retired (Workspace Tasks)
     assert not any("workflow" in r for r in resources)
     viewer = [
         r for s in level_document(VIEWER_ACCESS).to_dict()["statements"] for r in s["resources"]

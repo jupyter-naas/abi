@@ -28,7 +28,7 @@ export const LEVEL_POLICIES: { level: Level; name: string; group: string; summar
     name: 'Member access',
     group: 'Members',
     summary:
-      'Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search, tasks and vectors. The workspace’s agents and apps, and the deployment’s member model set.',
+      'Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search and vectors. The workspace’s agents and apps, and the deployment’s member model set.',
   },
   {
     level: 'admin',

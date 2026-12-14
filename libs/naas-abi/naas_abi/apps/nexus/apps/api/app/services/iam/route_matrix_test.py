@@ -429,8 +429,12 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
         return (False, False, False, False, True, False)
     kind = TYPES_BY_NAME[TYPE_OF[guard.action]]
     if kind.placement == "platform":
-        viewer_reads = guard.action in PLATFORM_VIEWER_ACTIONS
-        return (viewer_reads,) * 4 + (True, False)
+        # Every workspace role reads them, within its level's features (#1926: a
+        # Viewer's are apps only, so no platform datasets or vector collections).
+        reads = guard.action in PLATFORM_VIEWER_ACTIONS
+        feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
+        viewer_reads = reads and (feature is None or feature in VIEWER_FEATURES)
+        return (viewer_reads, reads, reads, reads, True, False)
     level = LEVEL_OF[guard.action]
     reads = level in ("list", "read")
     writes = reads or level == "write"

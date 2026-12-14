@@ -60,7 +60,6 @@ MEMBER_FEATURES: tuple[str, ...] = (
     "maps",
     "ontology",
     "search",
-    "tasks",
     "vectors",
 )
 ADMIN_FEATURES: tuple[str, ...] = KNOWN_FEATURE_KEYS
