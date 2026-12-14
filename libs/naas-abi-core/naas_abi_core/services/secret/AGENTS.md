@@ -133,15 +133,22 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   `leaks_test.py`. The work service sends the added lines of a change before it
   lands, with the keys of the secrets given to the project's agents.
   * The caller needs `Scan` on each key (`api` holds it everywhere; the user it
-    acts for bounds it). Each key is checked before any value is read. A key
+    acts for bounds it). A first-party account (`api`, `engine`) scans only
+    for a user, as for `use`: with no user (`on_behalf_of`), each key is not
+    scannable. Each key is checked before any value is read. A key
     the caller may not scan, seen or not, raises the same
     `ResourceNotFoundError` ("No secret KEY to scan.") as a key that does not
     exist. `Get` is not needed and is not enough.
   * It gives keys only. No value, no position and no part of a value goes into
     the result, a log, an error or an event. The scan emits no event.
   * Limits: at most `MAX_SCAN_KEYS` (256) keys and `MAX_SCAN_CHARACTERS`
-    (16 MiB) characters in all texts together, else `ScanTooLarge`
-    (`ValueError`). A bad key raises `InvalidSecretKey`; one string in place of
+    (4 MiB) characters in all texts together, else `ScanTooLarge`
+    (`ValueError`); a caller with more text scans it in parts. The scan is
+    synchronous: one search of the texts for each masking string, the texts
+    joined by NUL (a masking string with a NUL in it is searched in each text,
+    so no match spans two texts). At the limits, with 2048-bit PEM keys (about
+    27 masking strings each, 6,912 in all), a scan takes about 5 s on one
+    core; a key of one line costs one search. A bad key raises `InvalidSecretKey`; one string in place of
     a list raises `TypeError`.
   * **Risk.** The answer says "this value is in this text", so a caller can
     test guesses of a value one scan at a time. The guards: no NATS subject (a

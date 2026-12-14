@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 
 import pytest
+from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
 from naas_abi_core.services.iam.tests.authorization_contract import (
     contract_iam,
@@ -164,6 +165,37 @@ def test_a_first_party_service_scans_for_the_user_it_acts_for():
     # The user bounds it: api holds Scan everywhere, bob has none.
     with h.as_(actor="api", on_behalf_of=bob), pytest.raises(ResourceNotFoundError):
         secrets.scan([TOKEN], [TOKEN_VALUE])
+
+
+@pytest.mark.parametrize("actor", ["api", "engine"])
+def test_a_first_party_service_for_no_user_scans_nothing(actor, caplog):
+    # api and engine hold Scan everywhere, for the user they act for: for no
+    # one, a scan would test guesses on every workspace's secrets.
+    secrets, _, _ = _service()
+    caplog.set_level(logging.DEBUG)
+    with as_service_account(actor), pytest.raises(ResourceNotFoundError) as caught:
+        secrets.scan([TOKEN], [TOKEN_VALUE])
+    assert str(caught.value) == f"No secret {TOKEN} to scan."
+    _no_value_in(caught.value, caplog.text)
+    with as_service_account(actor):
+        # Nothing to scan is no error.
+        assert secrets.scan([], [TOKEN_VALUE]) == ()
+
+
+def test_many_short_texts_and_no_match_across_two_texts():
+    secrets, h, adapter = _service()
+    alice = h.user("alice")
+    _may(h, alice.id, (TOKEN, "NUL_KEY"), "Scan")
+    half = len(TOKEN_VALUE) // 2
+    adapter.values["NUL_KEY"] = "abc\0defghijk"
+    lines = [f"+ line {n}" for n in range(10_000)]
+    with h.as_(alice):
+        assert secrets.scan([TOKEN], [*lines, f"+ {TOKEN_VALUE}"]) == (TOKEN,)
+        # A value split over two texts is in neither of them.
+        assert secrets.scan([TOKEN], [TOKEN_VALUE[:half], TOKEN_VALUE[half:]]) == ()
+        # Nor when the value holds the NUL that joins the texts.
+        assert secrets.scan(["NUL_KEY"], ["abc", "defghijk"]) == ()
+        assert secrets.scan(["NUL_KEY"], ["x abc\0defghijk"]) == ("NUL_KEY",)
 
 
 def test_the_scan_has_limits():

@@ -48,8 +48,11 @@ from naas_abi_core.services.secret.SecretPorts import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 
 # The scan's limits: keys per call, and characters in all its texts together.
+# The time grows with both: at the limits, with keys of ~27 masking strings
+# each (2048-bit PEM keys), a scan takes about 5 s. A caller with more text
+# scans it in parts.
 MAX_SCAN_KEYS = 256
-MAX_SCAN_CHARACTERS = 16 * 1024 * 1024
+MAX_SCAN_CHARACTERS = 4 * 1024 * 1024
 
 
 class ScanTooLarge(ValueError):
@@ -178,8 +181,10 @@ class Secret(ServiceBase, ISecretService):
         In process only (no NATS subject). The caller needs ``Scan`` on each
         key; a key it may not scan raises the same ``ResourceNotFoundError`` as
         a key that does not exist, and each key is checked before any value is
-        read. At most ``MAX_SCAN_KEYS`` keys and ``MAX_SCAN_CHARACTERS``
-        characters of text, else ``ScanTooLarge``.
+        read. A first-party account (``api``, ``engine``) scans only for a user,
+        who bounds it, as for ``use``: with no user, each key is not scannable.
+        At most ``MAX_SCAN_KEYS`` keys and ``MAX_SCAN_CHARACTERS`` characters of
+        text, else ``ScanTooLarge``.
         """
         if self.__use_in is not None:
             # In a NATS engine's container, the engine's own service reads its
@@ -195,6 +200,11 @@ class Secret(ServiceBase, ISecretService):
             )
         for key in wanted:
             checked_key(key)
+        context = current_call_context()
+        if wanted and vouched_by_first_party(context) and context.on_behalf_of is None:
+            # api and engine hold Scan everywhere for the user they act for:
+            # for no one, they would scan every workspace's secrets.
+            raise _not_scannable(wanted[0])
         for key in wanted:
             try:
                 self._guard.require(
@@ -202,15 +212,23 @@ class Secret(ServiceBase, ISecretService):
                 )
             except PermissionDeniedError:
                 raise _not_scannable(key) from None
+        # One string, so that many short texts (the lines of a diff) cost one
+        # search per masking string. NUL joins them: a masking string with a
+        # NUL in it is searched in each text, so no match spans two texts.
+        joined = "\0".join(written)
         found: list[str] = []
         for key in wanted:
             value = self.__value(key)
             if value is None:
                 raise _not_scannable(key)
             if any(
-                mask and mask in text
+                mask
+                and (
+                    mask in joined
+                    if "\0" not in mask
+                    else any(mask in text for text in written)
+                )
                 for mask in masking_strings(value)
-                for text in written
             ):
                 found.append(key)
         return tuple(found)
