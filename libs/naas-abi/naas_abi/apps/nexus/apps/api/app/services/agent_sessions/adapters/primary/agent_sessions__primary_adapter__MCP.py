@@ -14,9 +14,13 @@ comes from the key, never from the request. The core service checks that the
 session is live and that the key is its **current** key
 (``AgentSessionService.mcp_session``): after a close, an idle stop, a failure,
 an engine restart or a renewal the key is refused at once (401), also while a
-token it bought is still valid. Each tool then runs as ``api`` for the
-session's owner, in the session's workspace (its container), narrowed by the
-key's scope: at most the owner's rights.
+token it bought is still valid. The owner must use the feature
+``agent_session`` in the session's workspace (else 404): the key's scope
+always allows that one check (``McpKeyPorts.mcp_scope``). Each tool then runs
+as ``api`` for the session's owner, in the session's container (its
+workspace, or a project of it where a work run started it), narrowed by the
+key's scope (the session's workspace and below it): at most the owner's
+rights.
 
 **Tools.** Only the tools of the session's profile (its copy from the start):
 
