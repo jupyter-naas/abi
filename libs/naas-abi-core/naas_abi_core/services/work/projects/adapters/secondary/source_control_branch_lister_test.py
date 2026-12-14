@@ -27,7 +27,7 @@ class TestSourceControlBranchLister(BranchListerContract):
                 repository = world.repository(
                     request.param, [b.name for b in branches if b.name != "main"]
                 )
-            world.source_control.down = not answers
+            world.unreachable(not answers)
             return _Lister(SourceControlBranchLister(world.source_control), repository)
 
         return make

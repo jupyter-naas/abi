@@ -40,7 +40,7 @@ class OneRepository:
         self.world.set_checks(self.repository, number, checks)
 
     def unreachable(self) -> None:
-        self.world.source_control.down = True
+        self.world.unreachable()
 
     def change_by_hand(self, number: int, state: PullState) -> None:
         self.world.change_by_hand(self.repository, number, state)

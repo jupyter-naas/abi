@@ -1,8 +1,8 @@
 """The forges landing runs against in tests: `source_control`'s own service on its in-memory adapter, with what the
 landing tests set on a forge (file contents by commit, so a diff has patches; checks; a conflict; a merge the forge
 refuses; a cut file list; a binary file; a branch it won't delete; a pull request closed with its head branch, as GitHub
-and Forgejo close it) and one default forge plus named forges, routed by repository id as the `source_control` service routes
-them (`github:acme/web` is `acme/web` on the forge named `github`)."""
+and Forgejo close it) on a default forge and a forge named `github`, both behind one `source_control` service, which routes
+a repository id to its forge (`github:acme/web` is `acme/web` on the forge named `github`)."""
 
 from __future__ import annotations
 
@@ -63,7 +63,24 @@ class ForgeDouble(InMemoryAdapter):
     - `undecided`: source branches whose proposals the forge does not call mergeable, though they merge (a GitLab
       pipeline still running, a forge still checking).
     - `kept`: branches the forge refuses to delete (protected), with its reason.
-    - Deleting a branch closes the open proposals it is the head of, and its coming back reopens none."""
+    - Deleting a branch closes the open proposals it is the head of, and its coming back reopens none.
+    - `down`: each public step raises `ConnectionError`, as a forge that does not answer."""
+
+    down = False
+
+    def __getattribute__(self, name: str) -> Any:
+        attribute = object.__getattribute__(self, name)
+        if (
+            not name.startswith("_")
+            and callable(attribute)
+            and object.__getattribute__(self, "down")
+        ):
+
+            def unanswered(*args: Any, **kwargs: Any) -> Any:
+                raise ConnectionError("The forge did not answer.")
+
+            return unanswered
+        return attribute
 
     def __init__(self, patches: bool = True) -> None:
         super().__init__()
@@ -236,43 +253,20 @@ class ForgeDouble(InMemoryAdapter):
         return result
 
 
-class Routed:
-    """The `source_control` service of one default forge and named ones: a repository id `name:owner/repo` goes to the
-    forge `name`, as `owner/repo`; any other to the default forge. `down`: nothing answers."""
-
-    def __init__(
-        self, default: SourceControlService, named: Mapping[str, SourceControlService]
-    ) -> None:
-        self.default = default
-        self.named = dict(named)
-        self.down = False
-
-    def route(self, repo_id: str) -> tuple[SourceControlService, str]:
-        forge, separator, rest = repo_id.partition(":")
-        if separator:
-            return self.named[forge], rest
-        return self.default, repo_id
-
-    def __getattr__(self, name: str) -> Any:
-        def call(*, repo_id: str, **arguments: Any) -> Any:
-            if self.down:
-                raise ConnectionError("The forge did not answer.")
-            service, path = self.route(repo_id)
-            return getattr(service, name)(repo_id=path, **arguments)
-
-        return call
-
-
 class SourceControlWorld:
     """A default forge and a forge named `github`, each an in-memory `source_control`, and the steps tests take on a
     repository of one of them: what an agent pushes, what someone does by hand on the forge."""
 
     def __init__(self, patches: bool = True) -> None:
         self.doubles = {"": ForgeDouble(patches), "github": ForgeDouble(patches)}
-        self.source_control = Routed(
-            SourceControlService(self.doubles[""]),
-            {"github": SourceControlService(self.doubles["github"])},
+        self.source_control = SourceControlService(
+            self.doubles[""], forges={"github": self.doubles["github"]}
         )
+
+    def unreachable(self, on: bool = True) -> None:
+        """No forge answers (or each answers again)."""
+        for double in self.doubles.values():
+            double.down = on
 
     def double(self, repository: str) -> tuple[ForgeDouble, str]:
         forge, separator, rest = repository.partition(":")

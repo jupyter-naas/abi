@@ -79,7 +79,7 @@ async def test_no_repository_or_no_answer_is_refused(world, at):
 
     with pytest.raises(RetargetRefused, match="no repository"):
         await retarget.retarget(RetargetSpec(1, "main", "release"))
-    world.source_control.down = True
+    world.unreachable()
     with pytest.raises(RetargetRefused, match="did not answer"):
         await retarget.retarget(RetargetSpec(1, "main", "release", repository=at))
 

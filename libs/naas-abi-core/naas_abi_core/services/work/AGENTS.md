@@ -741,7 +741,7 @@ tokens' uses), `runs.ProjectSecrets` and `SecretMasks` (the values a scan looked
 `SourceControlLands`; both on `source_control`'s own service over its in-memory adapter, on the default forge and on a
 forge named `github` (`runs/adapters/secondary/in_memory_source_control.py`: file contents by commit so that a diff has
 patches, checks, conflicts, merge refusals, cut file lists, a diff with each commit's files as Forgejo gives it, file removes and renames, binary patches, proposals the forge does not call mergeable,
-protected branches, a proposal closed with its head branch, and the routing of `name:owner/repo` ids). The `SecretScan` contract runs
+protected branches, a proposal closed with its head branch), behind one `SourceControlService(default, forges={"github": ...})`, which routes `name:owner/repo` ids. The `SecretScan` contract runs
 on `InMemorySecretScan` and on `SecretServiceScan` over the secret service. `runs/domain/landing_scenario_test.py` runs
 the board, the landing and the pull requests on these adapters, on both forges.
 

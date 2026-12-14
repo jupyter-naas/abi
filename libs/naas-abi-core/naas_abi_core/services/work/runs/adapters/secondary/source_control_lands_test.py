@@ -63,7 +63,7 @@ class OneRepository:
         self.world.conflict(self.repository, branch)
 
     def unreachable(self) -> None:
-        self.world.source_control.down = True
+        self.world.unreachable()
 
     def pull_requests(self) -> list[tuple[str, str, str]]:
         return [
