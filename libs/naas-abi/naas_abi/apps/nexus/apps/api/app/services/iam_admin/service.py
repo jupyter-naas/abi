@@ -192,7 +192,7 @@ class IamAdminService:
         audit_types: Mapping[str, str] | None = None,
     ) -> None:
         self._gateway = gateway
-        # The event types Access › Audit lists, by IRI: their names (#1866). The IAM
+        # The event types Activity's Administration filter lists, by IRI: their names (#1866). The IAM
         # changes, the System app's and the other changes, as audit_logs held them all.
         self._audit_types = dict(audit_types or {})
         self._org_access_of = org_access_of

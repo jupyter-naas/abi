@@ -37,6 +37,7 @@ describe('the Activity location', () => {
   it('opens on the Overview of the last 24 h, every type', () => {
     expect(activityLocation(new URLSearchParams())).toEqual({
       view: 'overview',
+      scope: 'platform',
       facets: noFacets(),
       q: '',
       event: null,
@@ -51,6 +52,7 @@ describe('the Activity location', () => {
     );
     expect(at).toEqual({
       view: 'events',
+      scope: 'platform',
       facets: {
         ...noFacets(),
         type: { any: [KV], none: [] },
@@ -78,6 +80,13 @@ describe('the Activity location', () => {
     expect(activityLocation(new URLSearchParams('view=events'))).not.toHaveProperty('graph');
   });
 
+  it('reads and writes the Administration filter as scope=admin, anything else as the whole log', () => {
+    const at = activityLocation(new URLSearchParams('view=events&scope=admin&actor=usr_1'));
+    expect(at.scope).toBe('admin');
+    expect(activityQuery(at)).toBe('view=events&scope=admin&actor=usr_1');
+    expect(activityLocation(new URLSearchParams('scope=audit')).scope).toBe('platform');
+  });
+
   it("opens an old Event store link's item as the event", () => {
     expect(activityLocation(new URLSearchParams('view=types&item=e9')).event).toBe('e9');
   });
@@ -86,6 +95,7 @@ describe('the Activity location', () => {
     expect(activityQuery(activityLocation(new URLSearchParams()))).toBe('');
     const location = {
       view: 'events' as const,
+      scope: 'platform' as const,
       facets: { ...withFacet(noFacets(), 'type', [KV]), workspace: { any: [], none: ['w1', 'w2'] } },
       q: 'x',
       event: 'e1',
@@ -238,9 +248,9 @@ describe('the data client', () => {
     expect(fetcher).toHaveBeenLastCalledWith('/api/admin/events/types');
   });
 
-  it("reads Access › Audit's routes for the audit scope, which the server keeps to its types", async () => {
+  it("reads the administration changes' routes for the admin scope, which the server keeps to their types", async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
-    const api = createActivityApi('audit', fetcher);
+    const api = createActivityApi('admin', fetcher);
     await api.events({ facets: withFacet(noFacets(), 'type', ['x']) });
     expect(fetcher).toHaveBeenLastCalledWith('/api/admin/audit/events/recent?limit=100&type=x');
     await api.types();

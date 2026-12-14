@@ -173,7 +173,7 @@ describe('the authorization model', () => {
 
   it("reads the scope's own route", async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ trace_id: 't', realizes: [], records: [], available: true })));
-    await createActivityApi('audit', fetcher).authorization!({ trace_id: 't1', event_type: KV, span_id: null, at: null });
+    await createActivityApi('admin', fetcher).authorization!({ trace_id: 't1', event_type: KV, span_id: null, at: null });
     expect(fetcher).toHaveBeenCalledWith(`/api/admin/audit/events/authorization?trace_id=t1&event_type=${encodeURIComponent(KV)}`);
     await createActivityApi('platform', fetcher).authorization!({ trace_id: 't1' });
     expect(fetcher).toHaveBeenLastCalledWith('/api/admin/events/authorization?trace_id=t1');

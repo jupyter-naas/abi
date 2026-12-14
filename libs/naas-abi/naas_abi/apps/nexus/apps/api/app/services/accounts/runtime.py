@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _audit() -> AdminAuditLog:
-    # IAM's changes (``iam.``), in the event log: Access › Audit shows them.
+    # IAM's changes (``iam.``), in the event log: Activity's Administration filter shows them.
     return default_audit_log(AUDIT_PREFIX)
 
 

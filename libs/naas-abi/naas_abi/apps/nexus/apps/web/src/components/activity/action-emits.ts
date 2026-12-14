@@ -101,6 +101,7 @@ export function emitsIndex(answer: ActionEmits): EmitsIndex {
 export function activityTypeHref(eventType: string): string {
   const query = activityQuery({
     view: 'events',
+    scope: 'platform',
     facets: withFacet(noFacets(), 'type', [eventType]),
     q: '',
     event: null,

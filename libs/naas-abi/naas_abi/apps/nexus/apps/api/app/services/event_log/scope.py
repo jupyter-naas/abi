@@ -1,5 +1,5 @@
 """What a page of the event log reads (#1875): the platform's whole log (Settings ›
-Activity), or only some types of it (Access › Audit: the administration changes).
+Activity), or only some types of it (Activity's Administration filter: the administration changes).
 
 A scope's types are the server's: every read of the scope (its events, its live stream, its
 frame's figures, its types) is AND-ed with them, so no parameter a browser sends (a type

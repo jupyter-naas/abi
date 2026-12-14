@@ -1,6 +1,6 @@
 /**
  * The Activity page live: the events stored from now on, pushed by the API over server-sent
- * events (`GET /api/admin/events/stream`, Access › Audit's `/api/admin/audit/events/stream`). One store tail per API process feeds every open
+ * events (`GET /api/admin/events/stream`, the administration changes' `/api/admin/audit/events/stream`). One store tail per API process feeds every open
  * stream, while at least one is open; nothing polls. Without React: the stream's frames, its
  * query, and how the page folds what arrives into what it holds.
  */

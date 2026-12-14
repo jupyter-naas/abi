@@ -23,7 +23,7 @@ names any more) is an ``abi:AdminChange`` itself, its operation kept as data
 
 ``history`` reads the records of its prefix's types (and the other changes) back,
 newest first, or of the ``types`` asked among every administration change type
-(``audit_types``: what Access › Audit shows), the administrators named from Nexus's
+(``audit_types``: what Activity's Administration filter shows), the administrators named from Nexus's
 users (``names``). The ``audit_logs`` table is read
 only by the one-time copy (``audit_logs_migration``) and is dropped in a later release.
 """
@@ -250,7 +250,7 @@ def types_of(prefix: str) -> tuple[str, ...]:
 
 
 def audit_types() -> tuple[str, ...]:
-    """Every administration change type, as Access › Audit lists them: the IAM
+    """Every administration change type, as Activity's Administration filter lists them: the IAM
     changes, the System app's, the organizations', the settings', then the other
     changes (``OTHER_CHANGE``)."""
     return (
@@ -262,17 +262,17 @@ def audit_types() -> tuple[str, ...]:
     )
 
 
-# IAM's own records Access › Audit shows beside the changes (#1868): a principal
+# IAM's own records Activity's Administration filter shows beside the changes (#1868): a principal
 # signed out everywhere (IAMService.revoke_tokens) and a module's permission
 # manifest submitted (IAMService.submit_manifest). Core publishes them, not
 # through an audit log: no operation and no phase, so the change history
-# (EventAdminAuditLog.history) does not read them; Access › Audit's view of the
+# (EventAdminAuditLog.history) does not read them; the Administration filter's view of the
 # event log (audit_event_types) lists them.
 IAM_EVENT_TYPES: tuple[type, ...] = (TokenRevocation, ManifestSubmitted)
 
 
 def audit_event_types() -> tuple[str, ...]:
-    """What Access › Audit's view of the event log shows: the IAM changes and IAM's
+    """What the Administration filter's view of the event log shows: the IAM changes and IAM's
     own records, the System app's, the organizations', the settings', then the
     other changes."""
     changes = audit_types()
@@ -285,7 +285,7 @@ def audit_event_types() -> tuple[str, ...]:
 
 
 def audit_event_labels() -> dict[str, str]:
-    """The name Access › Audit gives each type of its view of the event log."""
+    """The name Activity's Administration filter gives each type of its view of the event log."""
     return {
         **{uri: uri.rstrip("/").rsplit("/", 1)[-1] for uri in audit_event_types()},
         OTHER_CHANGE: OTHER_CHANGE_LABEL,
@@ -293,7 +293,7 @@ def audit_event_labels() -> dict[str, str]:
 
 
 def audit_labels() -> dict[str, str]:
-    """The name Access › Audit gives each type: its own, "Other change" for the
+    """The name Activity's Administration filter gives each type: its own, "Other change" for the
     records of an operation no type names."""
     return {
         **{uri: uri.rstrip("/").rsplit("/", 1)[-1] for uri in audit_types()},

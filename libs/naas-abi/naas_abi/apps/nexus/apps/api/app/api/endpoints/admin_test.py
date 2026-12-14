@@ -818,7 +818,7 @@ def test_the_live_requests_are_superadmin_only() -> None:
     assert client.get("/api/admin/requests/stream").status_code == 403
 
 
-# --- Access › Audit (#1875): the event log's routes kept to the administration changes ---
+# --- Activity's Administration filter (#1875): the event log's routes kept to the administration changes ---
 
 ABI = "http://ontology.naas.ai/abi/"
 POLICY_CHANGE = f"{ABI}iam/PolicyChange"
@@ -919,7 +919,7 @@ MANIFEST_SUBMITTED = f"{ABI}iam/ManifestSubmitted"
 
 
 def test_the_audit_shows_iams_sign_outs_and_manifests_beside_the_changes(monkeypatch) -> None:
-    """#1868: core's iam/TokenRevocation and iam/ManifestSubmitted are Access › Audit's:
+    """#1868: core's iam/TokenRevocation and iam/ManifestSubmitted are the Administration filter's:
     listed in its types, read in its view of the log."""
     from types import SimpleNamespace
 

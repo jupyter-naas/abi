@@ -18,7 +18,6 @@ vi.mock('./groups/groups', async (original) => (loaded.add('groups'), original()
 vi.mock('./service-accounts/service-accounts', async (original) => (loaded.add('service-accounts'), original()));
 vi.mock('./approvals/approvals', async (original) => (loaded.add('approvals'), original()));
 vi.mock('./simulator/simulator', async (original) => (loaded.add('simulator'), original()));
-vi.mock('./audit/audit', async (original) => (loaded.add('audit'), original()));
 
 const everything: AccessView = {
   actions: Object.fromEntries(

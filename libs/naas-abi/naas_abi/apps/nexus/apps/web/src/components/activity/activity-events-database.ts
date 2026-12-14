@@ -4,9 +4,10 @@
  * saved per scope. Its filters are the server's (`activity-facets`); its sort and grouping
  * order the events loaded (a graph draws them as BFO processes, unsorted and ungrouped).
  *
- * Access › Audit (#1875) is the same database over the administration changes (scope `audit`):
- * its rows also say what was changed (operation, service, resource) and how it ended, and its
- * views, saved apart, start as an audit's table, newest first.
+ * The Administration filter (`?scope=admin`, Access › Audit until #1862) is the same database
+ * over the administration changes: its rows also say what was changed (operation, service,
+ * resource) and how it ended, and its views, saved apart, start as a table of the changes,
+ * newest first.
  */
 import { createSchema, type DatabaseSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
 import type { DatabaseViewsOptions } from '@/components/database-view/use-database-views';
@@ -37,9 +38,9 @@ export interface EventRecord {
   outcome: string | null;
 }
 
-export type EventKey = 'type' | 'time' | 'service' | 'actor' | 'workspace' | 'seq' | AuditKey;
-/** The administration changes' own properties (Access › Audit). */
-export type AuditKey = 'operation' | 'target' | 'resource' | 'outcome';
+export type EventKey = 'type' | 'time' | 'service' | 'actor' | 'workspace' | 'seq' | AdminKey;
+/** The administration changes' own properties (the Administration filter). */
+export type AdminKey = 'operation' | 'target' | 'resource' | 'outcome';
 export type EventViewType = 'table' | 'list' | 'graph';
 /** The views that list the events as rows (the database body's layouts). */
 export type EventRowsType = Exclude<EventViewType, 'graph'>;
@@ -52,7 +53,7 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 
 const PHASES = ['requested', 'succeeded', 'failed'];
 
-/** How an administration change ended, as Access › Audit words it: its phase, a failure with
+/** How an administration change ended, as the Administration filter words it: its phase, a failure with
  *  its error type; null for an event that has none. */
 export function changeOutcome(event: PlatformEvent): string | null {
   const phase = text(event.phase);
@@ -107,7 +108,7 @@ const PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
 
 export const EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(PROPERTIES);
 
-const AUDIT_PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
+const ADMIN_PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
   ...PROPERTIES,
   { key: 'operation', label: 'Operation', type: 'select', values: (r) => present(r.operation) },
   { key: 'target', label: 'Changed service', type: 'select', values: (r) => present(r.target) },
@@ -115,7 +116,7 @@ const AUDIT_PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
   { key: 'outcome', label: 'Outcome', type: 'select', values: (r) => present(r.outcome) },
 ];
 
-export const AUDIT_EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(AUDIT_PROPERTIES);
+export const ADMIN_EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(ADMIN_PROPERTIES);
 
 /** The properties the server filters on. */
 export const EVENT_FILTER_KEYS: EventKey[] = ['type', 'service', 'actor', 'workspace'];
@@ -163,34 +164,34 @@ export const EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
   ],
 };
 
-const AUDIT_VISIBLE: Record<EventViewType, EventKey[]> = {
+const ADMIN_VISIBLE: Record<EventViewType, EventKey[]> = {
   table: ['time', 'actor', 'service', 'target', 'operation', 'resource', 'outcome'],
   list: ['time', 'actor', 'outcome'],
   graph: [],
 };
 
-/** Access › Audit's views (#1875), saved apart from Activity's (`useDatabaseViews` keys them
- *  by scope): an audit's table first, newest first by time (a change copied from the former
- *  audit table came into the log after newer ones). */
-export const AUDIT_EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
+/** The Administration filter's views (#1875), saved apart from the whole log's
+ *  (`useDatabaseViews` keys them by scope): a table of the changes first, newest first by time
+ *  (a change copied from the former audit table came into the log after newer ones). */
+export const ADMIN_EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
   storagePrefix: EVENT_VIEWS.storagePrefix,
   version: 1,
   viewTypeLabels: VIEW_TYPE_LABELS,
-  propertyKeys: AUDIT_PROPERTIES.map((p) => p.key),
+  propertyKeys: ADMIN_PROPERTIES.map((p) => p.key),
   titleKey: 'type',
   createView: (type, name) => ({
     name,
     type,
-    visible: [...AUDIT_VISIBLE[type]],
+    visible: [...ADMIN_VISIBLE[type]],
     filters: [],
     sort: { property: 'time', direction: 'desc' },
     groupBy: null,
   }),
   defaultViews: () => [
-    AUDIT_EVENT_VIEWS.createView('table', 'Changes'),
-    { ...AUDIT_EVENT_VIEWS.createView('list', 'By service'), groupBy: 'service' },
-    { ...AUDIT_EVENT_VIEWS.createView('list', 'By actor'), groupBy: 'actor' },
-    AUDIT_EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph),
+    ADMIN_EVENT_VIEWS.createView('table', 'Changes'),
+    { ...ADMIN_EVENT_VIEWS.createView('list', 'By service'), groupBy: 'service' },
+    { ...ADMIN_EVENT_VIEWS.createView('list', 'By actor'), groupBy: 'actor' },
+    ADMIN_EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph),
   ],
 };
 
@@ -212,9 +213,9 @@ const DATABASES: Record<ActivityScope, EventsDatabase> = {
     plural: 'events',
     empty: { title: 'No event recorded yet', description: 'Events appear here as the platform records them.' },
   },
-  audit: {
-    schema: AUDIT_EVENTS_SCHEMA,
-    views: AUDIT_EVENT_VIEWS,
+  admin: {
+    schema: ADMIN_EVENTS_SCHEMA,
+    views: ADMIN_EVENT_VIEWS,
     noun: 'change',
     plural: 'changes',
     empty: { title: 'No change recorded yet', description: 'Changes to access and to the platform appear here as they are made.' },

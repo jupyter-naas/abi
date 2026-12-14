@@ -238,7 +238,7 @@ def test_the_history_reads_the_copied_rows_with_the_new_ones(engine, events):
     system = EventAdminAuditLog(lambda: events)
     (job,) = asyncio.run(system.history(service="jobs"))
     assert (job.actor, job.at) == ("ABI API key", "2026-10-02T10:00:00+00:00")
-    # What Access › Audit reads: both families and the other changes, any service.
+    # What Activity's Administration filter reads: both families and the other changes, any service.
     audit = asyncio.run(iam.history(types=audit_types()))
     assert [e.type.rsplit("/", 1)[-1] for e in audit] == [
         "AdminChange",

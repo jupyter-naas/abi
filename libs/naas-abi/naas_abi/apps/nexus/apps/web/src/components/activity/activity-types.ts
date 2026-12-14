@@ -36,17 +36,19 @@ export interface EventTypeRow {
   registered: boolean;
 }
 
-/** Where the page reads: the platform's whole log (Settings › Activity), or the administration
- *  changes only (Access › Audit, #1875). A workspace's (#1877, later) would narrow it. */
-export type ActivityScope = 'platform' | 'audit';
+/** Where the page reads: the platform's whole log, or the administration changes only (its
+ *  Administration filter, `?scope=admin`; Access › Audit until #1862). A workspace's (#1877,
+ *  later) would narrow it. */
+export type ActivityScope = 'platform' | 'admin';
 
 /** The event log's routes (Nexus `admin.py`). */
 export const EVENTS_API = '/api/admin/events';
-/** Access › Audit's: the same routes, which the server keeps to the administration change types
- *  (IAM's, the System app's, the other changes), whatever type or filter the page asks. */
+/** The administration changes': the same routes, which the server keeps to their types (IAM's,
+ *  the System app's, the organizations', the settings', the other changes), whatever type or
+ *  filter the page asks. */
 export const AUDIT_EVENTS_API = '/api/admin/audit/events';
 
 /** The routes a scope reads. */
 export function eventsApiOf(scope: ActivityScope): string {
-  return scope === 'audit' ? AUDIT_EVENTS_API : EVENTS_API;
+  return scope === 'admin' ? AUDIT_EVENTS_API : EVENTS_API;
 }

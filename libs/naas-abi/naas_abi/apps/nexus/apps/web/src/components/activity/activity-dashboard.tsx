@@ -8,18 +8,17 @@
  * `service`, `actor`, `workspace` and their `not_`, and `q`), the frame (`window`, `offset`)
  * and the open event (`event`) are in the URL too, so any state of the page is a link.
  *
- * `scope` and `api` are props from the start (#1877): the platform's whole log, Access › Audit's
- * administration changes (#1875), a workspace's later, through the same component. `eventsOnly`
- * shows the Events tab alone, in another page (Access › Audit): no tabs, no header of its own;
- * its Live goes to that page's header (`actionsSlot`), whose Refresh bumps `nonce`.
+ * Its scope is in the URL too: the platform's whole log, or, with the Administration filter of
+ * its header (`?scope=admin`), the administration changes alone (#1875), read from routes the
+ * server keeps to their types, with their own columns and views. Access › Audit was that view
+ * until #1862: its address opens it here.
  */
 import './activity.css';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { Activity, BarChart3, Layers, List, Lock, RefreshCw } from 'lucide-react';
+import { Activity, BarChart3, Layers, List, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
@@ -69,15 +68,11 @@ async function findEvent(api: ActivityApi, uri: string, held: PlatformEvent[]): 
 }
 
 export interface ActivityDashboardProps {
-  scope?: ActivityScope;
+  /** The API to read, whatever the scope (tests); else the scope's own (`createActivityApi`). */
   api?: ActivityApi;
   tracesApi?: TracesApi;
   /** Bumped by the page to read everything again. */
   nonce?: number;
-  /** The Events tab alone, inside another page: no tabs, no page header. */
-  eventsOnly?: boolean;
-  /** Where that page wants the Live switch (its header); above the events without one. */
-  actionsSlot?: HTMLElement | null;
 }
 
 /** What the page says when its log is not the caller's to read. */
@@ -86,8 +81,8 @@ const DENIED: Record<ActivityScope, { title: string; description: string }> = {
     title: 'The event log is not yours to read',
     description: "Reading the platform's activity takes a platform administrator.",
   },
-  audit: {
-    title: 'The audit is not yours to read',
+  admin: {
+    title: 'The administration changes are not yours to read',
     description: 'Reading the changes made to access and to the platform takes a platform administrator.',
   },
 };
@@ -103,21 +98,12 @@ export function ActivityDashboard(props: ActivityDashboardProps) {
   );
 }
 
-function ActivityDashboardBody({
-  scope = 'platform',
-  api: injected,
-  tracesApi: injectedTraces,
-  nonce: outerNonce = 0,
-  eventsOnly = false,
-  actionsSlot = null,
-}: ActivityDashboardProps) {
+function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce: outerNonce = 0 }: ActivityDashboardProps) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const location = useMemo<ActivityLocation>(() => {
-    const read = activityLocation(new URLSearchParams(params.toString()));
-    return eventsOnly ? { ...read, view: 'events' } : read;
-  }, [params, eventsOnly]);
+  const location = useMemo<ActivityLocation>(() => activityLocation(new URLSearchParams(params.toString())), [params]);
+  const scope: ActivityScope = location.scope;
   const api = useMemo(() => injected ?? createActivityApi(scope), [injected, scope]);
   const tracesApi = useMemo(() => injectedTraces ?? createTracesApi(), [injectedTraces]);
   const timeZone = useOrgTimeZone();
@@ -138,13 +124,21 @@ function ActivityDashboardBody({
 
   const go = useCallback(
     (patch: Partial<ActivityLocation>) => {
-      const next = new URLSearchParams(activityQuery({ ...location, ...patch }));
-      // Events alone: the page's address says no tab.
-      if (eventsOnly) next.delete('view');
-      const query = next.toString();
+      const query = activityQuery({ ...location, ...patch });
       router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
     },
-    [location, pathname, router, eventsOnly],
+    [location, pathname, router],
+  );
+  // The Administration filter: the whole log, or its administration changes alone. The types
+  // picked are the other part's, so they go; the event open too.
+  const toggleAdmin = useCallback(
+    () =>
+      go({
+        scope: scope === 'admin' ? 'platform' : 'admin',
+        facets: { ...location.facets, type: { any: [], none: [] } },
+        event: null,
+      }),
+    [go, scope, location.facets],
   );
 
   useEffect(() => {
@@ -226,45 +220,51 @@ function ActivityDashboardBody({
     );
 
   return (
-    <div className="activity-root" data-activity-view={location.view} data-scope={scope} data-events-only={eventsOnly ? '' : undefined}>
+    <div className="activity-root" data-activity-view={location.view} data-scope={scope}>
       <section className="activity-main">
-        {eventsOnly ? (
-          actionsSlot ? (
-            createPortal(liveToggle, actionsSlot)
-          ) : liveToggle ? (
-            <div className="activity-head-actions activity-head-actions-alone">{liveToggle}</div>
-          ) : null
-        ) : (
-          <>
-            <Tabs items={TABS} value={location.view} onChange={(view) => go({ view, event: null })} label="Activity views" />
-            <PageHeader
-              leading={
-                <span className="activity-head-icon" aria-hidden="true">
-                  <Activity size={18} />
-                </span>
-              }
-              title={ACTIVITY_TITLE}
-              badge={types && !typesFailure ? typesBadge(types.length) : undefined}
-              description={meta?.description}
-              actions={
-                <div className="activity-head-actions" data-page-actions="">
-                  {/* Refresh reads the frame and the list again (live adds to the Overview's figures,
-                      Refresh recounts them) and tries live again when it was unavailable. */}
-                  <Button
-                    variant="secondary"
-                    size="icon"
-                    aria-label="Refresh"
-                    title="Refresh: read the frame and the events again"
-                    onClick={refresh}
-                  >
-                    <RefreshCw size={14} aria-hidden="true" />
-                  </Button>
-                  {liveToggle}
-                </div>
-              }
-            />
-          </>
-        )}
+        <Tabs items={TABS} value={location.view} onChange={(view) => go({ view, event: null })} label="Activity views" />
+        <PageHeader
+          leading={
+            <span className="activity-head-icon" aria-hidden="true">
+              <Activity size={18} />
+            </span>
+          }
+          title={ACTIVITY_TITLE}
+          badge={types && !typesFailure ? typesBadge(types.length) : undefined}
+          description={meta?.description}
+          actions={
+            <div className="activity-head-actions" data-page-actions="">
+              <Button
+                variant={scope === 'admin' ? 'primary' : 'secondary'}
+                size="sm"
+                className="activity-scope-toggle"
+                data-admin-filter=""
+                aria-pressed={scope === 'admin'}
+                title={
+                  scope === 'admin'
+                    ? 'Administration: only the changes made to access and to the platform. Click for every event.'
+                    : 'Only the changes made to access and to the platform: who changed what, and how it ended'
+                }
+                onClick={toggleAdmin}
+              >
+                <ShieldCheck size={13} aria-hidden="true" />
+                Administration
+              </Button>
+              {/* Refresh reads the frame and the list again (live adds to the Overview's figures,
+                  Refresh recounts them) and tries live again when it was unavailable. */}
+              <Button
+                variant="secondary"
+                size="icon"
+                aria-label="Refresh"
+                title="Refresh: read the frame and the events again"
+                onClick={refresh}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+              </Button>
+              {liveToggle}
+            </div>
+          }
+        />
         {denied ? (
           <EmptyState
             framed
@@ -277,6 +277,7 @@ function ActivityDashboardBody({
             {typesFailure ? <Notice tone="warning">The event types cannot be read: {typesFailure.reason}</Notice> : null}
             {location.view === 'overview' ? (
               <ActivityOverview
+                key={scope}
                 api={api}
                 location={location}
                 types={types ?? []}
@@ -293,6 +294,7 @@ function ActivityDashboardBody({
               />
             ) : location.view === 'events' ? (
               <ActivityEvents
+                key={scope}
                 api={api}
                 scope={scope}
                 types={types ?? []}
@@ -315,6 +317,7 @@ function ActivityDashboardBody({
               />
             ) : (
               <ActivityTypesDatabase
+                key={scope}
                 scope={scope}
                 types={types ?? []}
                 timeZone={timeZone}

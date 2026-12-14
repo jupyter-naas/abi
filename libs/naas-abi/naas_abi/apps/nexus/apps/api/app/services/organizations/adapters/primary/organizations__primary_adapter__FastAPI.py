@@ -112,7 +112,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 # A domain added, verified, routed or removed is an administration change of the
-# organization, recorded first (``audited_change``, #1868); Access › Audit lists it.
+# organization, recorded first (``audited_change``, #1868); Activity's Administration filter lists it.
 DOMAIN_AUDIT = "organization."
 public_router = APIRouter()
 

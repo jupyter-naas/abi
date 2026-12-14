@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { readSavedViews } from '@/components/database-view/use-database-views';
 import {
-  AUDIT_EVENT_VIEWS,
-  AUDIT_EVENTS_SCHEMA,
+  ADMIN_EVENT_VIEWS,
+  ADMIN_EVENTS_SCHEMA,
   EVENT_VIEWS,
   changeOutcome,
   eventGroups,
@@ -96,7 +96,7 @@ describe('the Events database', () => {
   });
 });
 
-describe('the Access › Audit database (#1875)', () => {
+describe('the Administration database (#1875, #1862)', () => {
   const POLICY = 'http://ontology.naas.ai/abi/iam/PolicyChange';
   const change = (seq: number, fields: Partial<PlatformEvent> = {}) =>
     event(seq, {
@@ -123,8 +123,8 @@ describe('the Access › Audit database (#1875)', () => {
     expect(eventRecord(event(4))).toMatchObject({ operation: null, resource: null, outcome: null });
   });
 
-  it("starts on an audit's table, newest first by time, saved apart from Activity's", () => {
-    const [table, ...rest] = AUDIT_EVENT_VIEWS.defaultViews();
+  it("starts on a table of the changes, newest first by time, saved apart from the whole log's", () => {
+    const [table, ...rest] = ADMIN_EVENT_VIEWS.defaultViews();
     expect([table.name, table.type, table.visible, table.sort]).toEqual([
       'Changes',
       'table',
@@ -136,9 +136,9 @@ describe('the Access › Audit database (#1875)', () => {
       ['By actor', 'list', 'actor'],
       ['Graph', 'graph', null],
     ]);
-    expect(eventsDatabase('audit')).toMatchObject({ views: AUDIT_EVENT_VIEWS, schema: AUDIT_EVENTS_SCHEMA, plural: 'changes' });
+    expect(eventsDatabase('admin')).toMatchObject({ views: ADMIN_EVENT_VIEWS, schema: ADMIN_EVENTS_SCHEMA, plural: 'changes' });
     expect(eventsDatabase('platform').views).toBe(EVENT_VIEWS);
-    // Activity's views know none of the audit's properties.
+    // The whole log's views know none of the changes' properties.
     expect(EVENT_VIEWS.propertyKeys).not.toContain('outcome');
   });
 
@@ -148,9 +148,9 @@ describe('the Access › Audit database (#1875)', () => {
       change(2, { _class_uri: 'http://ontology.naas.ai/abi/sysadmin/JobChange', created_at: '2026-12-09T12:00:00+00:00' }),
       change(3, { created_at: '2026-12-09T11:00:00+00:00' }),
     ].map((e) => eventRecord(e));
-    const view = { id: 'v', ...AUDIT_EVENT_VIEWS.defaultViews()[0] };
-    expect(eventGroups(records, view, AUDIT_EVENTS_SCHEMA)[0].records.map((r) => r.seq)).toEqual([2, 3, 1]);
-    expect(eventGroups(records, { ...view, groupBy: 'service' }, AUDIT_EVENTS_SCHEMA).map((g) => [g.key, g.records.length])).toEqual([
+    const view = { id: 'v', ...ADMIN_EVENT_VIEWS.defaultViews()[0] };
+    expect(eventGroups(records, view, ADMIN_EVENTS_SCHEMA)[0].records.map((r) => r.seq)).toEqual([2, 3, 1]);
+    expect(eventGroups(records, { ...view, groupBy: 'service' }, ADMIN_EVENTS_SCHEMA).map((g) => [g.key, g.records.length])).toEqual([
       ['iam', 2],
       ['sysadmin', 1],
     ]);

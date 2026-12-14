@@ -9,7 +9,6 @@ import {
   Braces,
   Building2,
   Cable,
-  ClipboardList,
   Cpu,
   FlaskConical,
   Gauge,
@@ -226,7 +225,6 @@ const ACCESS_ICONS: Record<AccessSection, LucideIcon> = {
   'service-accounts': IdCardLanyard,
   approvals: PackageCheck,
   simulator: FlaskConical,
-  audit: ClipboardList,
 };
 
 /** Each page of Access, opened by the action that lists what it shows (`ACCESS_SECTIONS`). */

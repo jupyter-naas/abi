@@ -228,7 +228,7 @@ def test_the_system_operations_map_by_service_then_operation():
 
 
 def test_the_audits_view_of_the_log_adds_iams_own_records_to_the_changes():
-    """#1868: a sign-out everywhere and a manifest submitted are Access › Audit's, after
+    """#1868: a sign-out everywhere and a manifest submitted are the Administration filter's, after
     the IAM changes; the change history keeps to the changes."""
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
         audit_event_labels,

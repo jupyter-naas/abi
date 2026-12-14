@@ -5,7 +5,7 @@
  */
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { facetParams, facetsOfParams, type EventFacets } from './activity-facets';
-import type { EventSummary } from './activity-types';
+import type { ActivityScope, EventSummary } from './activity-types';
 
 export type ActivityView = 'overview' | 'events' | 'types';
 
@@ -34,6 +34,9 @@ const HOUR = 3_600_000;
 
 export interface ActivityLocation {
   view: ActivityView;
+  /** What part of the log the page reads: all of it, or the administration changes alone (its
+   *  Administration filter, `?scope=admin`). */
+  scope: ActivityScope;
   /** What the page is narrowed to: the Events tab's filters (type, service, actor, workspace);
    *  the Overview reads the first type. */
   facets: EventFacets;
@@ -55,6 +58,13 @@ function viewOf(value: string | null): ActivityView {
   return value === 'events' || value === 'types' ? value : 'overview';
 }
 
+/** The Administration filter's value in the URL (`?scope=admin`). */
+export const ADMIN_SCOPE_PARAM = 'admin';
+
+function scopeOf(value: string | null): ActivityScope {
+  return value === ADMIN_SCOPE_PARAM ? 'admin' : 'platform';
+}
+
 function windowOf(value: string | null): FrameWindow {
   return FRAME_WINDOWS.some((w) => w.id === value) ? (value as FrameWindow) : DEFAULT_WINDOW;
 }
@@ -66,6 +76,7 @@ export function activityLocation(params: URLSearchParams): ActivityLocation {
   return {
     ...(params.get('view') === 'graph' ? { graph: true } : {}),
     view: viewOf(params.get('view')),
+    scope: scopeOf(params.get('scope')),
     facets: facetsOfParams(params),
     q: params.get('q') ?? '',
     event: params.get('event') || params.get('item') || null,
@@ -78,6 +89,7 @@ export function activityLocation(params: URLSearchParams): ActivityLocation {
 export function activityQuery(location: ActivityLocation): string {
   const params = new URLSearchParams();
   if (location.view !== 'overview') params.set('view', location.view);
+  if (location.scope === 'admin') params.set('scope', ADMIN_SCOPE_PARAM);
   for (const [key, value] of facetParams(location.facets)) params.append(key, value);
   if (location.q) params.set('q', location.q);
   if (location.window !== DEFAULT_WINDOW) params.set('window', location.window);

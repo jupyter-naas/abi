@@ -8,8 +8,8 @@
  * sort and grouping order the events loaded; older pages on demand. A Graph view draws them as
  * BFO processes (`activity-graph`). Live, the events stored from then on that pass the filters
  * arrive on top (`activity-live`); Paused, they wait. A row, or a process, opens the inspector.
- * Its scope says which log and which database (`eventsDatabase`): Activity's, or Access › Audit's
- * (the administration changes, its own properties and views, #1875).
+ * Its scope says which log and which database (`eventsDatabase`): the whole log, or the
+ * administration changes (the page's Administration filter: their own properties and views).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, List, ScrollText, Share2, Table2 } from 'lucide-react';
@@ -292,7 +292,7 @@ export function ActivityEvents({
   // The page's one Live (its header) shows this stream's state.
   useEffect(() => onLiveState(liveState), [liveState, onLiveState]);
 
-  // A type as the API names it ("Other change" in Access › Audit).
+  // A type as the API names it ("Other change" among the administration changes).
   const labels = useMemo(() => new Map(types.map((type) => [type.uri, type.label])), [types]);
   const records = useMemo(() => (rows ?? []).map((row) => eventRecord(row, labels)), [rows, labels]);
   const groups = useMemo(() => eventGroups(records, shown, schema), [records, shown, schema]);

@@ -675,3 +675,88 @@ describe('Activity › Events › Graph', () => {
     ]);
   });
 });
+
+describe('its Administration filter (#1862, Access › Audit before)', () => {
+  const ABI = 'http://ontology.naas.ai/abi/';
+  const POLICY = `${ABI}iam/PolicyAttachmentChange`;
+  const REVEAL = `${ABI}sysadmin/ResourceReveal`;
+  const OTHER = `${ABI}AdminChange`;
+  const ADMIN_TYPES: EventTypeRow[] = [
+    { uri: OTHER, label: 'Other change', service: 'platform', count: 1, last_at: null, registered: true },
+    { uri: POLICY, label: 'PolicyAttachmentChange', service: 'iam', count: 1, last_at: null, registered: true },
+    { uri: REVEAL, label: 'ResourceReveal', service: 'sysadmin', count: 1, last_at: null, registered: true },
+  ];
+  const change = (seq: number, type: string, fields: Partial<PlatformEvent> = {}): PlatformEvent => ({
+    _uri: `${ABI}event/${seq}`,
+    _class_uri: type,
+    _seq: seq,
+    created_at: `2026-12-09T10:0${seq}:00+00:00`,
+    actor_id: 'usr_1',
+    operation: 'attach_policy',
+    target_service: 'iam',
+    resource_id: 'builtin.admin/usr_2',
+    phase: 'succeeded',
+    ...fields,
+  });
+  const adminApi = (overrides: Partial<ActivityApi> = {}) =>
+    fakeApi({
+      events: vi.fn(() =>
+        ok([
+          change(3, OTHER, { operation: 'put_set', target_service: 'keyvalue', resource_id: 'set-1' }),
+          change(2, REVEAL, { operation: 'reveal', target_service: 'secret', resource_id: 'API_TOKEN' }),
+          change(1, POLICY, { phase: 'failed', error_type: 'PermissionDeniedError' }),
+        ]),
+      ),
+      types: vi.fn(() => ok(ADMIN_TYPES)),
+      ...overrides,
+    });
+  const filter = () => document.querySelector('[data-page-actions] [data-admin-filter]') as HTMLButtonElement;
+  const headers = () => [...document.querySelectorAll('[data-events] table thead th')].map((th) => th.textContent?.trim() ?? '');
+  const rows = () => [...document.querySelectorAll('[data-events] table tbody tr')].map((tr) => tr.textContent ?? '');
+
+  it('is off on the whole log, in the header beside Refresh and Live', async () => {
+    search = 'view=events';
+    await open(fakeApi());
+    expect(filter().getAttribute('aria-pressed')).toBe('false');
+    expect(filter().textContent).toContain('Administration');
+    expect(document.querySelector('[data-scope]')?.getAttribute('data-scope')).toBe('platform');
+  });
+
+  it('turns on from the header: scope=admin in the URL, the types picked and the event open dropped', async () => {
+    search = `view=events&type=${encodeURIComponent(KV)}&actor=usr_a&event=e1`;
+    await open(fakeApi());
+    await mounted!.click(filter());
+    expect(lastUrl()).toBe('/settings/activity?view=events&scope=admin&actor=usr_a');
+  });
+
+  it("reads the changes in their own table, newest first: changed service, operation, resource, outcome", async () => {
+    search = 'view=events&scope=admin';
+    await open(adminApi());
+
+    expect(filter().getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[data-scope]')?.getAttribute('data-scope')).toBe('admin');
+    expect(headers().filter(Boolean)).toEqual(['Type', 'Time', 'Actor', 'Service', 'Changed service', 'Operation', 'Resource', 'Outcome']);
+    const shown = rows();
+    expect(shown[0]).toContain('Other change');
+    expect(shown[0]).toContain('put_set');
+    expect(shown[1]).toContain('API_TOKEN');
+    expect(shown[2]).toContain('failed (PermissionDeniedError)');
+    expect(document.querySelector('[data-events]')?.textContent).toContain('3 changes');
+    // Its views are saved apart from the whole log's.
+    expect(localStorage.getItem('nexus.activity.events.views.v1.admin')).not.toBeNull();
+    expect(localStorage.getItem('nexus.activity.events.views.v1.platform')).toBeNull();
+  });
+
+  it('turns off back to the whole log, its other filters kept', async () => {
+    search = 'view=events&scope=admin&actor=usr_a';
+    await open(adminApi());
+    await mounted!.click(filter());
+    expect(lastUrl()).toBe('/settings/activity?view=events&actor=usr_a');
+  });
+
+  it('says so, with the kit, when the administration changes are not theirs to read', async () => {
+    search = 'view=events&scope=admin';
+    await open(adminApi({ types: vi.fn(() => Promise.resolve({ ok: false as const, status: 403, reason: 'Forbidden' })) }));
+    expect(text()).toContain('The administration changes are not yours to read');
+  });
+});

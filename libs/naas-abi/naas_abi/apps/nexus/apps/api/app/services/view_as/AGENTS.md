@@ -249,7 +249,7 @@ links of `apps/links.py`). The link is the person's, within these limits:
 ## Audit
 
 Through the IAM admin's log (the event log, `abi:iam/ViewAsSession`, `run_audited`, #1866), so the records show in Platform
-settings › Access › Audit, beside IAM's:
+Settings › Activity's Administration filter, beside IAM's:
 
 - `iam.view_as_start`: the actor is the viewer, the resource the person (IAM id), the detail the workspace, the
   end time and the groups source. **Fail-closed**: a `requested` record first, no record, no view (503). A refused

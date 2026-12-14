@@ -102,7 +102,7 @@ at the provider).
 - **Audited first, fail-closed.** Every change goes through `run_audited` into the IAM admin's log (the event log,
   `abi:iam/AccountChange`, #1866; prefix `iam.`, service `iam`): `invite_user`, `rename_user`, `grant_platform_admin`, `revoke_platform_admin`,
   `suspend_user`, `resume_user`, `delete_user`, each `requested` then `succeeded` or `failed`, with the actor, the
-  account's id and its email. Platform Settings › Access › Audit shows them.
+  account's id and its email. Settings › Activity's Administration filter shows them.
 - **IAM first, then the provider.** Deactivating, reactivating and deleting an account change IAM first (its
   refusal stops everything); the provider follows, and what it could not do is the answer's `warning`, as is a
   lookup of the person's account at a provider that failed (it was not changed there). An invitee has no IAM

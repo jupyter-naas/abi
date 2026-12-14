@@ -258,8 +258,9 @@ def _event_service() -> Any | None:
 
 
 def audit_scope() -> EventScope:
-    """Access › Audit's part of the log (#1875): the administration changes (IAM's, the
-    System app's, the organizations', the settings') and the other changes, as
+    """Activity's Administration filter (``?scope=admin``, Access › Audit until #1862): the
+    administration changes (IAM's, the System app's, the organizations', the settings')
+    and the other changes, as
     ``GET /iam/audit`` reads them (#1866), with IAM's own records of a sign-out
     everywhere and of a manifest submitted (#1868)."""
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
@@ -289,7 +290,7 @@ async def admin_events_types(
 async def audit_events_types(
     _: User = Depends(require_superadmin),
 ) -> list[dict[str, Any]]:
-    """``/events/types`` of Access › Audit: the administration change types only."""
+    """``/events/types`` of Activity's Administration filter: the administration change types only."""
     return await _events_types(audit_scope())
 
 
@@ -331,7 +332,7 @@ async def audit_events_summary(
     event_class: str | None = Query(None, description="As /events/summary's."),
     _: User = Depends(require_superadmin),
 ) -> dict[str, Any]:
-    """``/events/summary`` of Access › Audit: the administration changes only."""
+    """``/events/summary`` of Activity's Administration filter: the administration changes only."""
     return await _events_summary(audit_scope(), since, until, event_class)
 
 
@@ -503,7 +504,7 @@ async def audit_events_authorization(
     query: _AuthorizationQuery = Depends(_authorization_query),
     _: User = Depends(require_superadmin),
 ) -> dict[str, Any]:
-    """``/events/authorization`` of Access › Audit: for an administration change only (an
+    """``/events/authorization`` of Activity's Administration filter: for an administration change only (an
     ``event_type`` outside the audit's reads nothing), under the audit's gate."""
     return await _events_authorization(audit_scope(), query)
 
@@ -646,7 +647,7 @@ async def audit_events_recent(
     _: User = Depends(require_superadmin),
     query: RecentQuery = Depends(_recent_query),
 ) -> list[dict[str, Any]]:
-    """``/events/recent`` of Access › Audit: the administration changes only, whatever
+    """``/events/recent`` of Activity's Administration filter: the administration changes only, whatever
     type or filter is asked (``EventScope.narrow``)."""
     return await _events_recent(audit_scope(), query)
 
@@ -854,7 +855,7 @@ async def audit_events_stream(
     facets: FacetValues = Depends(_facet_params),
     max_seconds: float = Query(900, gt=0, le=3600),
 ) -> StreamingResponse:
-    """``/events/stream`` of Access › Audit: the administration changes only."""
+    """``/events/stream`` of Activity's Administration filter: the administration changes only."""
     return await _events_stream(audit_scope(), request, after_seq, q, facets, max_seconds)
 
 
