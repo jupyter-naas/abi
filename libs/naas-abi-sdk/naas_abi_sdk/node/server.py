@@ -46,7 +46,13 @@ from naas_abi_proto.node import contract
 from naas_abi_proto.node.v1 import node_pb2 as pb
 from nats.errors import OutboundBufferLimitError
 
-from naas_abi_sdk.app_frames import GOING_AWAY, NORMAL, FrameSource, PeerGone
+from naas_abi_sdk.app_frames import (
+    GOING_AWAY,
+    NORMAL,
+    PULL_TIMEOUT_SECONDS,
+    FrameSource,
+    PeerGone,
+)
 from naas_abi_sdk.broker_flush import flush_to_broker
 from naas_abi_sdk.iam import IamClient
 from naas_abi_sdk.messages import reply
@@ -63,6 +69,11 @@ QUEUE = "abi-node"
 STDERR_TAIL_BYTES = 4096
 # The reason of an output's close (code 1001) when the node stops its process.
 NODE_STOPPED = "The node stopped"
+# At a stop, the node waits this long at most for the processes' outputs to
+# end, and then as long for the engine to take their closes: a reader with a
+# full queue pulls (a hold) every app_frames.KEEPALIVE_SECONDS. Both waits stay
+# well below the wait of abi-node down (DOWN_WAIT_SECONDS, 30 s).
+STOP_GRACE_SECONDS = 5.0
 # An ended process stays for ``status`` this long (or until close_session).
 KEEP_ENDED_SECONDS = 600.0
 ROTATE_BEFORE = timedelta(days=15)
@@ -365,7 +376,35 @@ class NodeServer:
         self.stopped.set()
 
     async def shutdown(self) -> None:
-        """Stop every process (the sandboxes stay) and close the connection."""
+        """Stop every process (the sandboxes stay) and close the connection.
+
+        The order, so that the engine learns at once that the node stopped
+        (each output closes with 1001, ``NODE_STOPPED``), not 30 s later from
+        a stale heartbeat:
+
+        1. ``stopped`` is set and the loops (heartbeat, watchdog, key check)
+           are cancelled.
+        2. Every process is killed.
+        3. The node waits for each process's pump to end
+           (``STOP_GRACE_SECONDS`` at most): its ``finally`` queues the close
+           1001.
+        4. A source whose pump did not end in time gets the close 1001 here
+           (nothing happens when its direction ended already).
+        5. The node waits until the engine took each close or left
+           (``FrameSource.settled``), for all the sources at the same time,
+           ``STOP_GRACE_SECONDS`` at most. It is usually a few milliseconds:
+           the reader's waiting pull is answered, or its next one comes.
+        6. The sources are released, the request tasks cancelled and the
+           connection closed (it sends what it holds first).
+
+        Steps 3 to 5 are skipped for a source that no reader pulled, whose
+        reader left, or whose last pull is older than PULL_TIMEOUT_SECONDS
+        (an ended process whose reader went away with no cancel), and all of
+        them when the key is revoked or the connection is closed: no pull can
+        come then. A stop with no running process thus adds no wait.
+
+        An ``open`` that ends once the stop began is refused (``UNAVAILABLE``)
+        and its process killed: the kills of step 2 are done."""
         self.stopped.set()
         for task in self._loops:
             task.cancel()
@@ -374,6 +413,7 @@ class NodeServer:
             *(self._kill(r) for r in list(self.processes.values())),
             return_exceptions=True,
         )
+        await self._hand_over_closes(list(self.processes.values()))
         for running in list(self.processes.values()):
             await running.source.stop()
         for task in list(self._tasks):
@@ -382,6 +422,47 @@ class NodeServer:
         if self.transport is not None:
             with contextlib.suppress(Exception):
                 await self.transport.close()
+
+    async def _hand_over_closes(self, processes: Sequence[Running]) -> None:
+        """Steps 3 to 5 of ``shutdown``: each output's close 1001, taken by
+        its reader before the sources are released."""
+        if self.revoked.is_set() or self.nc is None or self.nc.is_closed:
+            return  # no pull can come
+        now = self.clock()
+        pulled = [r for r in processes if self._reader_there(r.source, now)]
+        if not pulled:
+            return
+        pumps = [r.pump for r in pulled if r.pump is not None and not r.pump.done()]
+        if pumps:
+            await asyncio.wait(pumps, timeout=STOP_GRACE_SECONDS)
+        for running in pulled:
+            if running.pump is None or not running.pump.done():
+                running.source.send_close(GOING_AWAY, NODE_STOPPED)
+        waits = [asyncio.ensure_future(r.source.settled()) for r in pulled]
+        try:
+            _, pending = await asyncio.wait(waits, timeout=STOP_GRACE_SECONDS)
+        finally:
+            for wait in waits:
+                wait.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
+        if pending:
+            logger.warning(
+                "%d process output(s): the engine did not take the close in %.0f s",
+                len(pending),
+                STOP_GRACE_SECONDS,
+            )
+
+    @staticmethod
+    def _reader_there(source: _Source, now: float) -> bool:
+        """Whether a reader pulls this output now: it pulled, did not leave,
+        and its last pull is recent (a live reader pulls, or holds, at least
+        every KEEPALIVE_SECONDS). A reader that left with no cancel (an
+        engine that restarted) is not waited for."""
+        return (
+            source.pulled
+            and not source.gone.is_set()
+            and now - source.last_pull_at <= PULL_TIMEOUT_SECONDS
+        )
 
     # -- requests -----------------------------------------------------------------
 
@@ -502,6 +583,16 @@ class NodeServer:
             with contextlib.suppress(Exception):
                 await process.kill()
             raise
+        if self.stopped.is_set() or self.revoked.is_set():
+            # The node began to stop while this open waited (a sandbox, an
+            # image pull): its kills are done, so this process stops here.
+            await source.stop()
+            killing = asyncio.ensure_future(process.kill())
+            with contextlib.suppress(Exception):
+                await asyncio.shield(killing)
+            raise CallFailed("UNAVAILABLE", "The node is stopping")
+        # No await from the check above until the process is in
+        # self.processes: a stop that begins later kills it.
         running = Running(
             id=process_id,
             session=session,
