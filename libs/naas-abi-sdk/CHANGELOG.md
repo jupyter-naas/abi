@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.14.1 (2026-12-14)
+
+### Bug Fixes
+
+- **sdk**: The app host keeps Nexus's drive decision from its delegation for the user
+  ([#2000](https://github.com/jupyter-naas/abi/pull/2000),
+  [`65248fb`](https://github.com/jupyter-naas/abi/commit/65248fb4940a3c0eb90761bad63b86a9485e2f51))
+
+
 ## v0.14.0 (2026-12-14)
 
 ### Features
