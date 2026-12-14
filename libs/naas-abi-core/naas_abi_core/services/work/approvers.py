@@ -1,6 +1,7 @@
 """Who may settle a request a coordinator or a Master asks for: its person, whose coordinator or Master asked, and also
 the holders of the right to approve requests on the task's project (`work:ApproveRequest`) when a step needs a right
-the person doesn't hold. The domains that ask (`coordinators`, `master`) know no IAM: they ask `RequestApprovers`, per
+the person doesn't hold; the organisation's holders when the project has none. A request that nobody could approve is
+refused when it is asked (`Approvers.nobody`, `NOBODY`). The domains that ask (`coordinators`, `master`) know no IAM: they ask `RequestApprovers`, per
 step, and record who settled the request (`by`). Each step then runs as its approver, never as the coordinator.
 
 A step is named as its domain names it: `land`, `move:<column>`, `lift-hold`, `landing:on`, `landing:off` and `master`
@@ -13,6 +14,10 @@ from typing import Protocol, runtime_checkable
 
 NOT_YOURS = "Request {id} is {person}'s to settle: only they settle it."
 NEEDS = "Request {id} needs a right {person} doesn't hold ({steps}): one of the project's request approvers settles it."
+NOBODY = (
+    "It needs a right {person} doesn't hold ({steps}), and no one approves requests on this project or in the "
+    "organisation: an admin gives someone that right (`work:ApproveRequest`) first."
+)
 
 
 @runtime_checkable
@@ -24,7 +29,8 @@ class RequestApprovers(Protocol):
         ...
 
     async def holders(self, project_id: int | None) -> frozenset[str]:
-        """Who may approve requests on the project (`work:ApproveRequest`), by principal id."""
+        """Who may approve requests on the project (`work:ApproveRequest`), by principal id; None: in the organisation.
+        `approvers_of` asks for the organisation's when the project has none."""
         ...
 
 
@@ -36,6 +42,14 @@ class Approvers:
     person: str
     needs: tuple[str, ...] = ()
     others: frozenset[str] = field(default_factory=frozenset)
+
+    @property
+    def nobody(self) -> str | None:
+        """Why nobody could approve it, None when someone could: a step needs a right its person doesn't hold, and
+        there is no request approver to settle it."""
+        if self.needs and not self.others:
+            return NOBODY.format(person=self.person, steps=", ".join(self.needs))
+        return None
 
     def may_approve(self, by: str) -> bool:
         """Its person approves what they may do themselves; a step they may not do takes one of the others, as each
@@ -63,12 +77,16 @@ async def approvers_of(
     port: RequestApprovers, person: str, project_id: int | None, steps: Iterable[str]
 ) -> Approvers:
     """Who may settle a request of `person`'s with those steps: the port asked once per step, and for the project's
-    approvers only when a step needs them."""
+    approvers only when a step needs them; for the organisation's when the project has none."""
     needs: list[str] = []
     for step in steps:
         if not await port.may(person, project_id, step):
             needs.append(step)
-    others = await port.holders(project_id) if needs else frozenset()
+    others: frozenset[str] = frozenset()
+    if needs:
+        others = await port.holders(project_id)
+        if not others and project_id is not None:
+            others = await port.holders(None)
     return Approvers(person, tuple(needs), others)
 
 

@@ -344,10 +344,12 @@ class Threads:
         return await self._conversations.since(key, after, limit, thread_id)
 
     async def mark_read(
-        self, key: CoordinatorKey, thread_id: int, up_to: int
+        self, key: CoordinatorKey, thread_id: int, up_to: int, by: str
     ) -> ThreadView:
-        """I read the thread up to the entry `up_to`, never past its newest. Raises CoordinatorNotFound or
-        InvalidRequest."""
+        """Its person (`by`, always given) read the thread up to the entry `up_to`, never past its newest. Raises
+        OutOfScope for another person, CoordinatorNotFound or InvalidRequest."""
+        if by != key.person:
+            raise OutOfScope(NOT_YOUR_COORDINATOR)
         thread = await self.of(key, thread_id)
         await self._conversations.mark_read_in(key, up_to, thread_id)
         return await self.view(thread)
@@ -464,10 +466,11 @@ class Threads:
             raise InvalidRequest(
                 "A thread opens on a coordinator of a person: name its coordinator."
             )
+        # A person opens one on their own coordinator alone: an opener of no known person opens none. The coordinator
+        # itself opens one on its own key (`ops`), for its person.
         if (
             key is not None
             and not opener.coordinator
-            and opener.principal_id is not None
             and opener.principal_id != key.person
         ):
             raise OutOfScope(NOT_YOUR_COORDINATOR)

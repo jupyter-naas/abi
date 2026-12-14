@@ -251,6 +251,63 @@ async def test_a_master_reads_the_board_with_its_person_s_tasks_alone(parts):
     assert body["waits"] == [{"task_id": 44}, {"task_id": None, "person": "usr_ada"}]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/work/tasks/%34%36",
+        "/api/work/%74asks/46",
+        "/api/work/tasks/046",
+        "/api/work/tasks/46/",
+        "/api/work/tasks/46/notes",
+        "/api/tasks/46?full=1",
+    ],
+)
+async def test_a_task_path_encoded_or_written_another_way_is_still_another_person_s(
+    master, parts, path
+):
+    for args in (
+        {"method": "GET", "path": path},
+        {"method": "DELETE", "path": path, "why": "Gone."},
+    ):
+        with pytest.raises(NotMine, match="Task 46 is not your person's task"):
+            await ask(master, "api", args)
+    assert parts["api"].calls == [] and await master.pending() == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/work/%62oard", "/api/work/workspaces/w1/board"],
+)
+async def test_a_board_path_encoded_or_of_a_workspace_is_read_with_its_person_s_tasks_alone(
+    parts, path
+):
+    board = {
+        "tasks": [{"id": 44, "owner_id": "usr_ada"}, {"id": 12, "owner_id": "usr_bob"}]
+    }
+    parts["api"] = InMemoryApiDispatcher({f"GET {path}": lambda body: (200, board)})
+
+    body = (await ask(build(parts), "api", {"method": "GET", "path": path}))["reply"][
+        "body"
+    ]
+
+    assert [t["id"] for t in body["tasks"]] == [44]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/work/workspaces/w1/changes",
+        "/api/work/projects/2/tasks",
+        "/api/work/%74asks",
+        "/api/work/tasks?owner=usr_bob",
+    ],
+)
+async def test_a_read_of_everyone_s_tasks_is_refused(master, parts, path):
+    with pytest.raises(InvalidRequest, match="reads tasks of everyone"):
+        await ask(master, "api", {"method": "GET", "path": path})
+    assert parts["api"].calls == []
+
+
 async def test_a_write_needing_a_right_its_person_lacks_goes_to_the_project_s_approvers(
     parts,
 ):
@@ -274,6 +331,55 @@ async def test_a_write_needing_a_right_its_person_lacks_goes_to_the_project_s_ap
         await master.approve(asked["id"], by=Actor("usr_eve", "Eve"))
     done = await master.approve(asked["id"], by=BOB)
     assert done.decided_by == BOB and parts["api"].acting_as == [BOB]
+
+
+def hand_over(parts, task_id, to):
+    board = parts["board"]
+    board._tasks = [
+        {**t, "owner_id": to} if t["id"] == task_id else t for t in board._tasks
+    ]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"method": "DELETE", "path": "/api/work/tasks/44", "why": "Gone."},
+        {"method": "DELETE", "path": "/api/work/%74asks/44", "why": "Gone."},
+        {"git": True},
+    ],
+)
+async def test_a_write_on_a_task_handed_over_since_it_was_asked_never_runs(parts, args):
+    """Asked on usr_ada's task 44; it goes to usr_bob; usr_ada approves: the write is denied, it never runs."""
+    master = build(parts, wait=0.0)
+    if args.get("git"):
+        asked = await ask(
+            master, "git", {"argv": ["push"], "task": 44, "why": "Push it."}
+        )
+    else:
+        asked = await ask(master, "api", args)
+    hand_over(parts, 44, "usr_bob")
+
+    done = await master.approve(asked["request"]["id"], by=ADA)
+
+    assert done.state is RequestState.DENIED and done.outcome is None
+    assert done.comment == (
+        "Task 44 is no longer usr_ada's: the write didn't run. Ask again on a task of theirs."
+    )
+    assert parts["api"].calls == [] and parts["git"].runs == []
+
+
+async def test_a_write_nobody_could_approve_is_refused_when_it_is_asked(parts):
+    master = build(
+        parts, wait=0.0, approvers=InMemoryRequestApprovers(rights={"usr_ada": {"git"}})
+    )
+
+    with pytest.raises(InvalidRequest, match="no one approves requests"):
+        await ask(
+            master,
+            "api",
+            {"method": "DELETE", "path": "/api/work/tasks/44", "why": "Gone."},
+        )
+    assert await master.pending() == []
 
 
 async def test_a_write_its_person_may_do_is_theirs_alone_to_answer(parts):

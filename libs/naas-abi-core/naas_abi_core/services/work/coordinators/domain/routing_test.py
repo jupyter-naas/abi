@@ -364,7 +364,7 @@ async def test_a_stop_the_service_does_not_answer_leaves_the_waits_it_holds_with
     desk.parts.launcher.answers = False
 
     with pytest.raises(StartRefused, match="did not answer"):
-        await desk.coordinators.stop(WEB)
+        await desk.coordinators.stop(WEB, "ann")
     await desk.settled()
 
     assert desk.routing.route(blocked()) == Route(On.COORDINATOR, WEB_HOLDS)
@@ -1477,7 +1477,7 @@ class ThreadDesk:
         from naas_abi_core.services.work.coordinators.domain.models import Opener
 
         thread = await self.threads.open(
-            key, title, "Find why.", Opener("Ada"), tasks=list(tasks), **given
+            key, title, "Find why.", Opener("Ada", "ann"), tasks=list(tasks), **given
         )
         await self.settled()
         return thread

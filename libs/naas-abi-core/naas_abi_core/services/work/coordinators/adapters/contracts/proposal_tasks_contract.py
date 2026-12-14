@@ -1,5 +1,5 @@
 """Generic tests every ProposalTasks adapter must pass. Provide a `tasks` fixture and a `board` fixture: a harness with
-`add(project_id, archived=False, stage="in_progress") -> int` (a top-level task), `archive(task_id)` (the task and its
+`add(project_id, archived=False, stage="in_progress", owner_id=None) -> int` (a top-level task), `archive(task_id)` (the task and its
 subtasks leave the board), `notes(task_id) -> [(author, body)]` and `made(task_id) -> {title, description, stage, from_task_id, parent_id}`. Projects 1 and 2 exist; project 1's
 workflow for new tasks has an Incoming column labelled Incoming."""
 
@@ -44,6 +44,20 @@ class ProposalTasksContract:
         assert await tasks.project_of(two) == 2
         assert await tasks.project_of(archived) is None
         assert await tasks.project_of(999) is None
+
+    async def test_a_task_s_owner_or_none_when_it_has_none_is_gone_or_archived(
+        self, tasks, board
+    ):
+        ann, nobody, archived = (
+            await board.add(1, owner_id="ann"),
+            await board.add(1),
+            await board.add(1, archived=True, owner_id="ann"),
+        )
+
+        assert await tasks.owner_of(ann) == "ann"
+        assert await tasks.owner_of(nobody) is None
+        assert await tasks.owner_of(archived) is None
+        assert await tasks.owner_of(999) is None
 
     async def test_filing_makes_a_task_in_incoming_from_its_origin_with_the_note(
         self, tasks, board

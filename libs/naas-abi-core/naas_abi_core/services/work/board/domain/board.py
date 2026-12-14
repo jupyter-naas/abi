@@ -1147,6 +1147,7 @@ class TaskBoard:
                         title,
                         description,
                         agent.session_id,
+                        origin.owner_id,
                     )
                 )
             if proposal_id is not None:

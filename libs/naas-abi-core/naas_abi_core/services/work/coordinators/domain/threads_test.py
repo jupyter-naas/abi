@@ -202,8 +202,11 @@ async def test_a_thread_follows_its_coordinator_s_person_s_tasks_alone(setup):
         thread = await opened(threads, coordinators, tasks=[44])
         with pytest.raises(OutOfScope, match="#45 is not your person's task"):
             await threads.follow(thread, 45)
-        with pytest.raises(OutOfScope):
+        with pytest.raises(OutOfScope, match="their own coordinators alone"):
             await threads.open(WEB, "Mine", "Go.", Opener("Bob", "bob"), tasks=[44])
+        # An opener of no known person opens none on a coordinator.
+        with pytest.raises(OutOfScope, match="their own coordinators alone"):
+            await threads.open(WEB, "Mine", "Go.", Opener("Ada"), tasks=[44])
     finally:
         await coordinators.close()
 
@@ -817,7 +820,9 @@ async def test_threads_are_listed_open_first_then_wrapped_up_then_closed_with_un
         "session-7",
     )
     assert [str(p) for p in listed[0].projects] == ["acme/web"]
-    view = await threads.mark_read(WEB, three.id, 10_000)
+    with pytest.raises(OutOfScope, match="their own coordinators alone"):
+        await threads.mark_read(WEB, three.id, 10_000, "bob")
+    view = await threads.mark_read(WEB, three.id, 10_000, "ann")
     assert view.tally.unread == 0
     assert set(await threads.board()) == {WEB}
 
@@ -873,7 +878,7 @@ async def test_a_live_thread_agent_is_no_state_of_its_coordinator(setup):
     from naas_abi_core.services.work.coordinators.domain.coordinators_test import woken
 
     await woken(coordinators, key=WEB)
-    await coordinators.stop(WEB)
+    await coordinators.stop(WEB, "ann")
     thread = await opened(threads, coordinators)
 
     [state] = [s for s in await coordinators.states(person="ann") if s.key == WEB]

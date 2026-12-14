@@ -45,6 +45,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     InvalidRequest,
     NewThread,
     Opener,
+    OutOfScope,
     Place,
     Recipe,
     ScopeProject,
@@ -367,6 +368,39 @@ async def test_every_state_counts_what_waits_to_go_in_from_one_read(parts):
     assert read == ["counts"], "one read, not one per coordinator"
 
 
+async def test_every_state_reads_the_places_once_for_every_person(parts):
+    """Routing reads every state on each change: one read of the places for every person's coordinators, never one
+    per coordinator. A coordinator whose project is gone is left out."""
+    coordinators = parts.coordinators()
+    for person in ("ann", "bob", "cy"):
+        for key in (WEB, ACME, ORG):
+            await coordinators.configure(
+                CoordinatorConfig(key.of(person), enabled=True), by=person
+            )
+    gone = project_key(99, "ann")
+    parts.store._configs[gone] = CoordinatorConfig(gone, enabled=True, version=1)
+    read = []
+    places, place = parts.places.places, parts.places.place
+
+    async def places_read(person):
+        read.append("places")
+        return await places(person)
+
+    async def place_read(key):
+        read.append("place")
+        return await place(key)
+
+    parts.places.places, parts.places.place = places_read, place_read
+
+    states = await coordinators.every_state()
+
+    assert read == ["places"]
+    assert {s.key for s in states} == {
+        key.of(person) for person in ("ann", "bob", "cy") for key in (WEB, ACME, ORG)
+    }
+    assert all(s.enabled for s in states)
+
+
 async def test_reasons_wait_while_it_waits_at_a_request(parts):
     coordinators = parts.coordinators()
     await woken(coordinators)
@@ -517,7 +551,7 @@ async def test_the_owner_s_stop_stops_it_until_the_next_wake_which_resumes_it(pa
     coordinators = parts.coordinators()
     await woken(coordinators)
 
-    state = await coordinators.stop(WEB)
+    state = await coordinators.stop(WEB, "ann")
     await coordinators.tick()  # stopped on purpose: no look starts it again
 
     assert parts.launcher.stops == [FIRST]
@@ -532,7 +566,7 @@ async def test_the_owner_s_stop_keeps_what_has_not_gone_in_for_the_next_start(pa
     await woken(coordinators, "first")
     await woken(coordinators, "second")  # its brief hasn't gone in yet: both wait
 
-    await coordinators.stop(WEB)
+    await coordinators.stop(WEB, "ann")
 
     assert (await coordinators.state(WEB)).queued == 2
 
@@ -541,15 +575,28 @@ async def test_the_owner_s_stop_is_refused_while_it_starts_and_changes_nothing_w
     parts,
 ):
     coordinators = parts.coordinators()
-    assert not (await coordinators.stop(WEB)).live  # never started: nothing to stop
+    assert not (
+        await coordinators.stop(WEB, "ann")
+    ).live  # never started: nothing to stop
     await coordinators.wake(WEB, "first")
 
     with pytest.raises(StartRefused, match="is starting: stop it once it runs"):
-        await coordinators.stop(WEB)
+        await coordinators.stop(WEB, "ann")
     await coordinators.settled()
     with pytest.raises(CoordinatorNotFound):
-        await coordinators.stop(project_key(99, "ann"))
+        await coordinators.stop(project_key(99, "ann"), "ann")
     assert parts.launcher.stops == []
+
+
+async def test_another_person_s_stop_is_refused_and_changes_nothing(parts):
+    coordinators = parts.coordinators()
+    await coordinators.wake(WEB, "first")
+    await coordinators.settled()
+
+    with pytest.raises(OutOfScope, match="Only its person stops a coordinator"):
+        await coordinators.stop(WEB, "bob")
+    assert (await coordinators.state(WEB)).live and parts.launcher.stops == []
+    await coordinators.close()
 
 
 async def test_the_owner_s_stop_the_service_does_not_answer_says_so_in_its_state(parts):
@@ -558,7 +605,7 @@ async def test_the_owner_s_stop_the_service_does_not_answer_says_so_in_its_state
     parts.launcher.answers = False
 
     with pytest.raises(StartRefused, match="did not answer"):
-        await coordinators.stop(WEB)
+        await coordinators.stop(WEB, "ann")
 
     state = await coordinators.state(WEB)
     assert (state.live, state.error) == (
@@ -582,7 +629,7 @@ async def test_a_start_that_fails_after_an_unanswered_stop_is_a_failed_start(par
     await woken(coordinators)
     parts.launcher.answers = False
     with pytest.raises(StartRefused):
-        await coordinators.stop(WEB)
+        await coordinators.stop(WEB, "ann")
     parts.launcher.answers = True
     parts.launcher.failure = "no sandbox is free"
 

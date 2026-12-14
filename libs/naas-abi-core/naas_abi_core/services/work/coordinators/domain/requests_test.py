@@ -1037,7 +1037,7 @@ async def test_the_owner_s_own_settling_isn_t_unread_but_a_tick_s_is(desk):
         await desk.ask(desk.tasks.add(3, owner_id="ann"), ["land"]),
     )
     entries = (await desk.conversations.page(WEB))[0]
-    await desk.conversations.mark_read(WEB, entries[-1].id)
+    await desk.conversations.mark_read(WEB, entries[-1].id, "ann")
 
     await desk.requests.approve(approved.id, by=ANN)
     await desk.requests.decline(declined.id, "No.", by=ANN)
@@ -1104,6 +1104,19 @@ async def test_a_step_its_person_may_not_do_goes_to_the_project_s_request_approv
     approved = await shared.requests.approve(asked.id, by=ada)
     assert (approved.state, approved.settled_by) == (RequestState.APPROVED, ada)
     assert shared.tasks.by == [ada]  # the step ran as Ada's, never as the coordinator's
+
+
+async def test_a_request_nobody_could_approve_is_refused_when_it_is_asked():
+    """ann may not land, and no one approves requests on project 3 nor in the organisation: the request would stay
+    open until it goes stale. It is refused at once, and nothing is kept."""
+    desk = Desk(approvers=InMemoryRequestApprovers(rights={"ann": {"move", "landing"}}))
+    try:
+        with pytest.raises(RequestRefused, match="no one approves requests"):
+            await desk.ask(desk.done, ["land"])
+        assert await desk.store.open() == []
+        assert (await desk.ask()).state is RequestState.OPEN  # what ann may do
+    finally:
+        await desk.coordinators.close()
 
 
 async def test_an_approved_request_s_steps_are_the_approver_s():

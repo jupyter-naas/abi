@@ -97,8 +97,9 @@ NOT_IN_PERSON = frozenset(" /\\?#%:")
 
 
 def valid_person(person: object) -> bool:
-    """Whether `person` can name a coordinator's person: a principal id, printable ASCII without a space, `/`, `\\`, `?`,
-    `#`, `%` or `:`, up to MAX_PERSON characters."""
+    """Whether `person` can name a coordinator's person: a principal id as `call_subject()` gives it and a task's
+    `owner_id` holds it (IAM's `usr_<ulid>`, `sa_<…>`), printable ASCII without a space, `/`, `\\`, `?`, `#`, `%` or `:`,
+    up to MAX_PERSON characters. A key's text (`project:3:<person>`) and each document id that holds it split on `:`."""
     return (
         isinstance(person, str)
         and 0 < len(person) <= MAX_PERSON

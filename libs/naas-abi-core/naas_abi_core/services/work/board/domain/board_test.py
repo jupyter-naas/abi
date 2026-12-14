@@ -7716,6 +7716,7 @@ async def test_with_its_coordinator_on_an_agent_s_new_task_is_a_proposal_noted_o
             "Flaky upload test",
             "It fails 1 in 8 on main.",
             AGENT.session_id,  # its owner's coordinator of the project settles it
+            origin.owner_id,  # when that owner owns the task it came from too
         )
     ]
     assert proposals.handed == [1]

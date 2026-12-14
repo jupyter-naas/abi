@@ -66,7 +66,7 @@ from naas_abi_core.services.work.master.domain.models import (
     RequestNotFound,
     RequestState,
 )
-from naas_abi_core.services.work.master.domain.routes import check_route
+from naas_abi_core.services.work.master.domain.routes import check_route, route_of
 from naas_abi_core.services.work.master.domain.views import (
     git_json,
     place_json,
@@ -95,9 +95,19 @@ EXPIRE_EVERY = 30.0
 POLL = 2.0
 STOPPED = "The work service stopped while this request ran: check what it did before asking again."
 NOT_THEIRS = "Task {task} is not your person's task: it is not in its scope."
-# An API path that names a task: the Master reaches it only for its person's task.
-TASK_PATH = re.compile(r"^/api/(?:work/)?tasks/(\d+)(?:[/?]|$)")
-BOARD_PATH = re.compile(r"^/api/(?:work/)?board/?(?:\?|$)")
+HANDED_OVER = "Task {task} is no longer {person}'s: the write didn't run. Ask again on a task of theirs."
+# Each matches a route as `route_of` gives it, never the raw path: `/api/work/%74asks/44` is task 44's.
+# A route that names a task: the Master reaches it only for its person's task.
+TASK_PATH = re.compile(r"^/api/(?:work/)?tasks/(\d+)(?:/|$)")
+# A board: read, it holds its person's tasks alone.
+BOARD_PATH = re.compile(r"^/api/(?:work/)?(?:workspaces/[^/]+/)?board$")
+# Any other read that holds tasks of everyone (a list of tasks, a project's tasks, the board's changes): refused.
+# `tasks` (and `show`) read its person's.
+OTHER_TASKS = re.compile(r"(?:^|/)(?:tasks|changes)(?:/|$)")
+NOT_A_TASK_READ = (
+    "{route} reads tasks of everyone: read your person's with `master.tasks`, `master.show <id>`, "
+    "`GET /api/work/board` or `GET /api/work/tasks/<id>`."
+)
 
 
 def _cut(text: str, budget: int = OUTPUT) -> str:
@@ -309,11 +319,18 @@ class Master:
                 "api takes a method and a path, like `master.api GET /api/work/board`."
             )
         method, path = check_route(method, path)
-        if (named := TASK_PATH.match(path)) is not None:
-            await self._own_task(int(named.group(1)), asker)
+        route = route_of(path)
+        if (task_id := _task_named(path)) is not None:
+            await self._own_task(task_id, asker)
+        elif (
+            method == "GET"
+            and not BOARD_PATH.match(route)
+            and OTHER_TASKS.search(route)
+        ):
+            raise InvalidRequest(NOT_A_TASK_READ.format(route=route))
         if method == "GET":
             reply = await self._api.call(method, path)
-            if BOARD_PATH.match(path) and reply.status == 200:
+            if BOARD_PATH.match(route) and reply.status == 200:
                 reply = replace(reply, body=_their_board(reply.body, asker.key.person))
             fitted = _fitted("body", reply.body)
             return {
@@ -392,17 +409,18 @@ class Master:
     async def _ask(
         self, action: Action, why: str, asker: MasterSession
     ) -> dict[str, Any]:
-        request = await self._requests.add(
-            MasterRequest(
-                0,
-                action,
-                why,
-                self._clock(),
-                master=asker.key,
-                master_label=asker.label,
-                master_run=asker.run_id,
-            )
+        draft = MasterRequest(
+            0,
+            action,
+            why,
+            self._clock(),
+            master=asker.key,
+            master_label=asker.label,
+            master_run=asker.run_id,
         )
+        if (nobody := (await self.approvers(draft)).nobody) is not None:
+            raise InvalidRequest(nobody)
+        request = await self._requests.add(draft)
         log.info(
             "the Master (%s) asks for request %s (%s)",
             asker.key,
@@ -457,15 +475,35 @@ class Master:
         match request.action:
             case GitAction(place, _):
                 return place.project_id
-            case ApiAction(_, path, _) if (named := TASK_PATH.match(path)) is not None:
+            case ApiAction(_, path, _) if (task_id := _task_named(path)) is not None:
                 try:
-                    whole = await self._board.show(int(named.group(1)))
+                    whole = await self._board.show(task_id)
                 except MasterError:
                     return None
                 task = _task_of(whole)
                 project = task.get("project_id")
                 return project if isinstance(project, int) else None
         return None
+
+    async def _handed_over(self, request: MasterRequest) -> str | None:
+        """Why the request's write may no longer run: the task it names is not its Master's person's now. None when it
+        names no task, or the task is still theirs."""
+        match request.action:
+            case GitAction(place, _):
+                task_id = place.task_id
+            case ApiAction(_, path, _):
+                task_id = _task_named(path)
+            case _:
+                task_id = None
+        if task_id is None:
+            return None
+        try:
+            owner = _task_of(await self._board.show(task_id)).get("owner_id")
+        except MasterError:
+            owner = None
+        if owner == request.master.person:
+            return None
+        return HANDED_OVER.format(task=task_id, person=request.master.person)
 
     async def _may(self, request: MasterRequest, by: Actor, approve: bool) -> None:
         why = (await self.approvers(request)).refusal(request.id, by.id, approve)
@@ -497,8 +535,15 @@ class Master:
         self, request_id: int, comment: str | None = None, *, by: Actor
     ) -> MasterRequest:
         """Runs the request, an `api` call as `by` who approves it, and records what it did and who approved it.
-        Raises InvalidRequest when `by` may not approve it (`approvers`), or once it was answered or expired."""
-        await self._may(await self._get(request_id), by, approve=True)
+        Raises InvalidRequest when `by` may not approve it (`approvers`), or once it was answered or expired. A write on
+        a task that is no longer its person's (handed over since it was asked) never runs: it is denied, and says why."""
+        asked = await self._get(request_id)
+        await self._may(asked, by, approve=True)
+        if (gone := await self._handed_over(asked)) is not None:
+            log.info("request %s: %s", request_id, gone)
+            request = await self._decide(request_id, RequestState.DENIED, gone, by)
+            self._settle(request.id)
+            return request
         request = await self._decide(request_id, RequestState.APPROVED, comment, by)
         request, outcome = await self._run_held(request, by)
         request = await self._save_outcome(request, outcome)
@@ -728,6 +773,12 @@ def _step(request: MasterRequest) -> str:
         case GitAction(_, argv):
             return f"git:{argv[0] if argv else ''}"
     return request.kind.value
+
+
+def _task_named(path: str) -> int | None:
+    """The task an API path names, read on the route it reaches."""
+    named = TASK_PATH.match(route_of(path))
+    return int(named.group(1)) if named is not None else None
 
 
 def _their_board(body: Any, person: str) -> Any:

@@ -222,17 +222,19 @@ class Conversations:
             requests,
         )
 
-    async def mark_read(self, key: CoordinatorKey, up_to: int) -> LogCounts:
-        """Its person read its chat up to the entry `up_to`, never past its newest: what comes later stays unread. Raises
-        CoordinatorNotFound or InvalidRequest."""
+    async def mark_read(self, key: CoordinatorKey, up_to: int, by: str) -> LogCounts:
+        """Its person (`by`, always given) read its chat up to the entry `up_to`, never past its newest: what comes later
+        stays unread. Raises OutOfScope for another person, CoordinatorNotFound or InvalidRequest."""
+        if by != key.person:
+            raise OutOfScope(NOT_YOUR_COORDINATOR)
         await self.mark_read_in(key, up_to)
         return await self.counts(key)
 
     async def mark_read_in(
         self, key: CoordinatorKey, up_to: int, thread: int | None = None
     ) -> None:
-        """Its person read its main chat, or one of its threads, up to the entry `up_to`, never past its newest.
-        Raises CoordinatorNotFound or InvalidRequest."""
+        """Its main chat, or one of its threads, read up to the entry `up_to`, never past its newest. It checks no person:
+        `mark_read` and `Threads.mark_read` checked it. Raises CoordinatorNotFound or InvalidRequest."""
         await self._place(key)
         if isinstance(up_to, bool) or not isinstance(up_to, int) or up_to < 0:
             raise InvalidRequest("`up_to` is an entry's id.")
@@ -306,7 +308,9 @@ class Conversations:
         task_id: int | None = None,
         message: bool = False,
     ) -> CoordinatorState:
-        """Its person's Wake (a `message`), or a wait (about `task_id`): what woke it goes in its log too.
+        """The work service's wake: a wait (about `task_id`), a quiet project, what routing hands it. What woke it goes
+        in its log too. It checks no person, as no person calls it: its callers wake the coordinator a wait or a project
+        of its person's chain goes to. A person wakes their coordinator by writing to it (`message`, which checks them).
         Raises as `Coordinators.wake`."""
         state = await self._coordinators.wake(key, reason, task_id, message)
         await self.add(

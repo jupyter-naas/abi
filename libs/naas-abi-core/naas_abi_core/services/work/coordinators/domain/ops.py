@@ -950,7 +950,11 @@ class CoordinatorOps:
                 failed = _pick(
                     task,
                     args,
-                    lambda s: s.status == "failed" and s.column == task.stage,
+                    lambda s: (
+                        s.status == "failed"
+                        and s.column == task.stage
+                        and s.owner == place.person
+                    ),
                     latest=True,
                 )
                 if not failed or any(s.live for s in task.sessions):

@@ -15,7 +15,9 @@ from naas_abi_core.services.work.coordinators.domain.proposals_test import (
 pytestmark = pytest.mark.anyio
 
 
-def drafted(desk: Desk, session_id: str = "session-ann") -> ProposedTask:
+def drafted(
+    desk: Desk, session_id: str = "session-ann", origin_owner: str | None = "ann"
+) -> ProposedTask:
     return ProposedTask(
         3,
         desk.origin,
@@ -23,6 +25,7 @@ def drafted(desk: Desk, session_id: str = "session-ann") -> ProposedTask:
         "Flaky upload test",
         "Why",
         session_id,
+        origin_owner,
     )
 
 
@@ -102,4 +105,35 @@ async def test_a_proposal_whose_session_owner_s_coordinator_is_off_or_unknown_is
     assert await proposals.propose(drafted(desk, "session-gone")) is None
     assert await BoardTaskProposals(desk.proposals).propose(drafted(desk)) is None
     assert await desk.store.open() == []
+    await desk.coordinators.close()
+
+
+async def test_a_proposal_of_an_agent_of_another_person_than_the_task_s_owner_is_filed_as_before():
+    """bob's agent works on ann's task: bob's coordinator, on, would file a task ann owns, out of its scope, and ann's
+    never sees it. So no proposal: the board files it in Incoming."""
+    desk = Desk()
+    await desk.coordinators.configure(
+        CoordinatorConfig(WEB.of("bob"), enabled=True), by="bob"
+    )
+    proposals = BoardTaskProposals(desk.proposals, owners)
+
+    assert await proposals.propose(drafted(desk, "session-bob")) is None
+    assert await proposals.propose(drafted(desk, origin_owner=None)) is None
+    assert await desk.store.open() == []
+    await desk.coordinators.close()
+
+
+async def test_a_session_owner_that_can_t_be_read_never_fails_the_agent_s_command(
+    caplog,
+):
+    desk = Desk()
+
+    async def broken(session_id: str) -> str | None:
+        raise ConnectionError("the agent session service doesn't answer")
+
+    assert (
+        await BoardTaskProposals(desk.proposals, broken).propose(drafted(desk)) is None
+    )
+    assert await desk.store.open() == []
+    assert "the owner of agent session session-ann can't be read" in caplog.text
     await desk.coordinators.close()

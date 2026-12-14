@@ -81,6 +81,7 @@ log = logging.getLogger(__name__)
 
 OFF = "Its coordinator is off: switch it on first."
 NOT_YOURS = "Only its person switches a coordinator on or off, or sets its profile."
+NOT_YOURS_TO_STOP = "Only its person stops a coordinator."
 ANYONE = "anyone"  # a person in a key that only names a place, which is the same for everyone
 CUT = "Its start was cut by a restart of the work service, and could not be asked again: it starts again when next woken."
 NO_THREAD = "There is no thread {thread}."
@@ -399,16 +400,17 @@ class Coordinators:
 
     async def every_state(self) -> list[CoordinatorState]:
         """Every person's coordinators that were ever set or started, by key: what routing reads. One never set is off,
-        and holds nothing."""
+        and holds nothing. The places are read once, for everyone: a place is the same for each person (as `states`
+        reads them, the organisation's without its instructions, which only a start reads)."""
         known = {c.key for c in await self._store.configs()} | {
             s.key for s in await self._sessions.all()
         }
-        places = []
-        for key in sorted(known):
-            try:
-                places.append(await self._places.place(key))
-            except LookupError:
-                continue  # its project or workspace is gone
+        by_scope = {p.key.scope: p for p in await self._places.places(ANYONE)}
+        places = [
+            replace(by_scope[key.scope], key=key)
+            for key in sorted(known)
+            if key.scope in by_scope  # else its project or workspace is gone
+        ]
         return await self._states(places)
 
     async def _states(self, places: list[Place]) -> list[CoordinatorState]:
@@ -564,12 +566,15 @@ class Coordinators:
         session may still be open."""
         await self._retire(ChatKey(key, thread_id))
 
-    async def stop(self, key: CoordinatorKey) -> CoordinatorState:
-        """Its person's Stop: a live coordinator stops now, whatever it was doing, and sleeps until something wakes it
+    async def stop(self, key: CoordinatorKey, by: str) -> CoordinatorState:
+        """Its person's Stop (`by`, always given: the caller's principal id; another person's is refused with
+        OutOfScope): a live coordinator stops now, whatever it was doing, and sleeps until something wakes it
         again, when it resumes its conversation. What woke it and hasn't gone in yet waits for that start. One still
         starting is refused (StartRefused): stop it once it runs. Stopping one that doesn't run changes nothing. When the
         service doesn't answer, it is saved as stopped, its state's `error` says its session may still be open (marked
         `stop_unanswered`: no failed start), and StartRefused says it too."""
+        if by != key.person:
+            raise OutOfScope(NOT_YOURS_TO_STOP)
         await self._place(key)
         chat = ChatKey(key)
         runtime = self._runtime(chat)

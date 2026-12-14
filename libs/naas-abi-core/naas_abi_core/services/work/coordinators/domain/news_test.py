@@ -64,7 +64,7 @@ class Newsroom:
 
     async def opened(self, tasks=(44,)):
         thread = await self.threads.open(
-            WEB, "Fix the CI", "Find why.", Opener("Ada"), tasks=list(tasks)
+            WEB, "Fix the CI", "Find why.", Opener("Ada", "ann"), tasks=list(tasks)
         )
         await self.coordinators.settled()
         await self.news.check()

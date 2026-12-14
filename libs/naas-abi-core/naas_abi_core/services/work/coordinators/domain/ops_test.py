@@ -955,6 +955,25 @@ async def test_restart_and_resume_of_a_held_task_are_refused_since_only_the_owne
     assert agents.tasks.done == [] and await agents.actions() == []
 
 
+async def test_restart_never_starts_another_person_s_failed_session_again(agents):
+    """Bob's Reviewer failed to start on ann's task 44: ann's coordinator doesn't start it again."""
+    bobs = SessionView(
+        "s9",
+        "review",
+        "Reviewer",
+        "in_progress",
+        "failed",
+        None,
+        error="no session",
+        owner="bob",
+    )
+    agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(bobs,))
+
+    with pytest.raises(InvalidRequest, match="restart is for a failed start"):
+        await agents.run("restart", {"task": 44})
+    assert agents.tasks.done == [] and await agents.actions() == []
+
+
 async def test_restart_is_for_a_failed_start_only(agents):
     with pytest.raises(InvalidRequest, match="restart is for a failed start"):
         await agents.run("restart", {"task": 44})
@@ -2182,7 +2201,11 @@ class ThreadDesk:
         from naas_abi_core.services.work.coordinators.domain.models import Opener
 
         thread = await self.threads.open(
-            key, given.pop("title", "Fix the CI"), "Find why.", Opener("Ada"), **given
+            key,
+            given.pop("title", "Fix the CI"),
+            "Find why.",
+            Opener("Ada", "ann"),
+            **given,
         )
         await self.coordinators.settled()
         session = await self.setup.sessions.get(key, thread.id)

@@ -824,7 +824,7 @@ async def test_the_owner_s_master_and_two_coordinators_masters_run_at_once(parts
         (ACME.key, True, 12),
     ]
     # Stopping one leaves the others running.
-    await agent.stop_for(ACME.key)
+    await agent.stop_for(ACME.key, by=ACME.key.person)
     assert set(agent.sessions()) == {"session-5", "session-7"}
     assert (await agent.state("usr_ada")).live
 
@@ -968,7 +968,7 @@ async def test_finish_takes_an_outcome_within_its_limit(parts, outcome):
 async def test_finish_once_it_no_longer_runs_is_refused(parts):
     agent = parts.agent()
     await started_for(agent)
-    await agent.stop_for(ACME.key)
+    await agent.stop_for(ACME.key, by=ACME.key.person)
 
     with pytest.raises(NotMaster):
         await agent.finish(ACME.key, "Done.")
@@ -978,14 +978,16 @@ async def test_the_owner_stops_a_coordinator_s_master(parts):
     agent = parts.agent()
     await started_for(agent)
 
-    state = await agent.stop_for(ACME.key)
+    state = await agent.stop_for(ACME.key, by=ACME.key.person)
 
     assert (state.live, state.ended) == (False, MasterEnd.STOPPED)
     assert parts.launcher.stops == ["session-5"]
     await agent.settled()
     assert heard(parts)[-1] == (MasterLife.STOPPED, None)
     # Nothing to stop once it ended.
-    assert (await agent.stop_for(ACME.key)).ended is MasterEnd.STOPPED
+    assert (
+        await agent.stop_for(ACME.key, by=ACME.key.person)
+    ).ended is MasterEnd.STOPPED
     assert len(parts.launcher.stops) == 1
 
 
@@ -997,11 +999,11 @@ async def test_stop_for_is_refused_for_a_person_s_master_another_person_and_whil
     await launched(agent, parts, ACME)
 
     with pytest.raises(InvalidRequest, match="a person's own Master"):
-        await agent.stop_for(OWNER)
+        await agent.stop_for(OWNER, by=OWNER.person)
     with pytest.raises(InvalidRequest, match="Only its person"):
         await agent.stop_for(ACME.key, by="usr_bea")
     with pytest.raises(StartRefused, match="starting"):
-        await agent.stop_for(ACME.key)
+        await agent.stop_for(ACME.key, by=ACME.key.person)
     parts.launcher.answer.set()
     await agent.settled()
 
@@ -1014,7 +1016,7 @@ async def test_a_coordinator_s_master_stopped_where_the_service_doesn_t_answer_i
     parts.launcher.answers = False
 
     with pytest.raises(StartRefused, match="did not answer"):
-        await agent.stop_for(ACME.key)
+        await agent.stop_for(ACME.key, by=ACME.key.person)
 
     assert not (await parts.sessions.get(ACME.key)).live and agent.sessions() == {}
 

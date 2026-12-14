@@ -721,15 +721,25 @@ organisation, and each document holds an indexed `organisation`. Numbered ids co
 
 **One chain per person.** Each person has a coordinator of each project, of each workspace and of the organisation
 (`CoordinatorKey(kind, id, person)`, as text `project:3:<person>`), each off until that person switches it on. Its key,
-and each document id that holds its key, holds the person: a principal id, short ASCII with no space, `/`, `\`, `?`,
-`#`, `%` or `:` (`valid_person`). A thread keeps its coordinator's key.
+and each document id that holds its key, holds the person: a principal id as `call_subject()` gives it and a task's
+`owner_id` holds it (IAM's `usr_<ulid>`, `sa_<…>`), short ASCII with no space, `/`, `\`, `?`, `#`, `%` or `:`
+(`valid_person`). A thread keeps its coordinator's key.
 
 - **Scope.** A coordinator follows its person's tasks alone (`owner_id`): a project coordinator, its person's tasks of
   its project; a workspace's, its person's tasks in the workspace's projects; the organisation's, its person's tasks in
   the organisation. `status`, `show` and every operation of `coordinators/domain/ops.py` refuse a task outside that
   scope, saying "not in its scope" (`NOT_THEIRS`), and act only on its person's own agent sessions
-  (`SessionView.owner`, `TaskView.linked_owners`). A thread follows only tasks of its coordinator's scope. A task with
-  no owner is no coordinator's.
+  (`SessionView.owner`, `TaskView.linked_owners`): `remind`, `restart`, `resume` and the agent ops never reach another
+  person's session, even on their person's task. Settling a proposal into a task (`fold`, `subtask`) takes a task of the
+  proposal's project that is its person's (`ProposalTasks.owner_of`). A thread follows only tasks of its coordinator's
+  scope. A task with no owner is no coordinator's.
+- **The person of the call.** Each domain call that a person makes takes that person, and refuses another
+  (`OutOfScope`): `Coordinators.configure(config, by)` and `stop(key, by)`, `Conversations.message(..., by)` and
+  `mark_read(key, up_to, by)`, `Threads.open` (an opener of no known person opens none on a coordinator) and
+  `mark_read(key, thread, up_to, by)`, `MasterAgent.stop_for(key, by)`. The service layer gives the caller's
+  `call_subject()`, never a request field. `Conversations.wake` and `Coordinators.wake` take no person: no person calls
+  them; the work service wakes the coordinator that a wait, a quiet project or a request of its person's chain goes to
+  (routing, quiet, requests). A person wakes their coordinator by writing to it.
 - **Hand-over.** `TaskBoard.hand_over` tells its `on_owner_change` listeners; `BoardHandOvers` binds them to the
   coordinators: routing drops what the old owner's coordinators and threads held of the task's waits
   (`WaitRouting.handed_over`), each thread of theirs that followed the task stops following it with a line in its log
@@ -744,11 +754,14 @@ and each document id that holds its key, holds the person: a principal id, short
 - **Quiet** is per person: a project is quiet for a person when no agent of that person's tasks there works
   (`Waits.working_people`, `last_worked_people`), and the candidates are that person's tasks.
 - **Proposals.** A run agent's `task.new` goes to the project coordinator of its session's owner (`ProposedTask.session_id`,
-  resolved by `BoardTaskProposals`' `session_owner`); when that coordinator is off, or the session has no owner, the
-  task is filed in Incoming.
+  resolved by `BoardTaskProposals`' `session_owner`), when that owner owns the task it came from too
+  (`ProposedTask.origin_owner`): what its coordinator files is then its person's task. Else (another person's agent on
+  the task, a session with no owner, an owner that can't be read, which is logged), and when that coordinator is off,
+  the task is filed in Incoming as before.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
-  approve it). The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
+  approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
+  when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
   as the coordinator. A request whose task was handed over goes stale. A coordinator's Master request is the step
   `master`.
 
@@ -822,8 +835,13 @@ coordinator, and its waits stay with "you". The holder of a routed wait names it
 
 - **One Master per person per organisation** (`person_key`), and one per coordinator, keyed as the coordinator is
   (its person too). A Master acts for its person alone: `master.tasks` lists their tasks, `show`, `git` on a task and an
-  `api` path that names a task refuse another person's task (`NotMine`), an `api` read of the board keeps their tasks,
-  and its `coordinator-*` reach their coordinators alone. Its write requests are answered by the same approvers rule as
+  `api` path that names a task refuse another person's task (`NotMine`), an `api` read of a board keeps their tasks,
+  and its `coordinator-*` reach their coordinators alone. The `api` rules read the route a path reaches (`route_of`:
+  decoded, normalised, in small letters), never the raw path: `/api/work/%74asks/44` is task 44's. A read of
+  everyone's tasks (a path with a `tasks` or `changes` segment that names no task, and is no board) is refused.
+  Its other reads (projects, workflows, schedules, a project's settings) hold no task, and the domain filters none of
+  them: IAM covers them, as the Master's account reads what its person reads. A write on a task that went to another
+  person after it was asked never runs: Approve denies it and says why (`HANDED_OVER`). Its write requests are answered by the same approvers rule as
   a coordinator's request (`Master.approvers`): its person, and the project's request approvers when the write needs a
   right the person doesn't hold. `master_settings` stays per organisation, an Org Admin's: its project is the home
   project.

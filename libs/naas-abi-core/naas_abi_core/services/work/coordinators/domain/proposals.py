@@ -26,6 +26,7 @@ from naas_abi_core.services.work.coordinators.domain.conversations import Conver
 from naas_abi_core.services.work.coordinators.domain.coordinators import Coordinators
 from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_REASON,
+    NOT_THEIRS,
     CoordinatorError,
     CoordinatorKey,
     CoordinatorNotFound,
@@ -133,7 +134,15 @@ class Proposals:
             state = await self._coordinators.state(
                 project_key(draft.project_id, draft.person)
             )
-        except (CoordinatorNotFound, ValueError):
+        except CoordinatorNotFound:
+            return None
+        except ValueError:
+            # Not a principal id a key may hold (`valid_person`): logged, and the board files the task as before.
+            log.warning(
+                "an agent session's owner %r names no coordinator: the proposal from #%s is filed as before",
+                draft.person,
+                draft.origin_id,
+            )
             return None
         if not state.enabled:
             return None
@@ -286,7 +295,8 @@ class Proposals:
     async def _in_project(
         self, proposal: Proposal, task_id: int, archived_ok: bool = False
     ) -> None:
-        """`archived_ok`: a task gone or archived is left to the port to refuse."""
+        """In the proposal's project, and its person's task: a coordinator settles into its person's tasks alone.
+        `archived_ok`: a task gone or archived is left to the port to refuse."""
         project = await self._tasks.project_of(task_id)
         if project is None:
             if archived_ok:
@@ -298,6 +308,8 @@ class Proposals:
             raise OutOfScope(
                 f"#{task_id} is in another project: settle a proposal within its own project."
             )
+        if await self._tasks.owner_of(task_id) != proposal.person:
+            raise OutOfScope(NOT_THEIRS.format(task=task_id))
 
     # Settling, by the work service
 

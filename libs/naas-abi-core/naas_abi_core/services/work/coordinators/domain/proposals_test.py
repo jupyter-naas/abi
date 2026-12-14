@@ -71,11 +71,12 @@ class Desk:
         )
         self.tasks = InMemoryProposalTasks()
         self.origin, self.other, self.elsewhere, self.archived = (
-            self.tasks.add(3),
-            self.tasks.add(3),
-            self.tasks.add(4),
-            self.tasks.add(3, archived=True),
+            self.tasks.add(3, owner_id="ann"),
+            self.tasks.add(3, owner_id="ann"),
+            self.tasks.add(4, owner_id="ann"),
+            self.tasks.add(3, archived=True, owner_id="ann"),
         )
+        self.bobs = self.tasks.add(3, owner_id="bob")
         self.proposals = Proposals(
             self.store,
             self.coordinators,
@@ -179,6 +180,14 @@ async def test_a_proposal_goes_to_the_coordinator_of_its_run_s_person_alone(desk
     )
     assert await desk.store.open(WEB.of("bob")) == []
     assert len(await desk.store.open()) == 1
+
+
+async def test_a_proposal_of_an_owner_no_key_may_hold_is_logged_and_filed_as_before(
+    desk, caplog
+):
+    assert await desk.propose(person="user:5") is None
+    assert await desk.store.open() == []
+    assert "an agent session's owner 'user:5' names no coordinator" in caplog.text
 
 
 async def test_a_project_coordinators_don_t_know_of_has_no_proposal(desk):
@@ -547,6 +556,22 @@ async def test_fold_or_subtask_into_another_project_s_task_is_out_of_scope_and_c
     assert (await desk.store.get(proposal.id)).state is Settled.OPEN
 
 
+async def test_fold_or_subtask_into_another_person_s_task_is_out_of_scope_and_changes_nothing(
+    desk,
+):
+    """Bob's task of the same project is not in the scope of Ann's coordinator: no note, no subtask under it."""
+    proposal = await desk.propose()
+    made = len(desk.tasks.tasks)
+
+    with pytest.raises(OutOfScope, match="not your person's task"):
+        await desk.proposals.fold(WEB_PLACE, proposal.id, desk.bobs, "Same bug.")
+    with pytest.raises(OutOfScope, match="not your person's task"):
+        await desk.proposals.subtask(WEB_PLACE, proposal.id, desk.bobs, "Part of it.")
+
+    assert desk.notes(desk.bobs) == [] and len(desk.tasks.tasks) == made
+    assert (await desk.store.get(proposal.id)).state is Settled.OPEN
+
+
 @pytest.mark.parametrize("task", ["archived", 999])
 async def test_fold_into_a_task_gone_or_archived_is_refused(desk, task):
     proposal = await desk.propose()
@@ -691,7 +716,7 @@ async def test_a_proposal_whose_coordinator_s_stop_went_unanswered_stays_with_it
     await desk.coordinators.settled()
     desk.parts.launcher.answers = False
     with pytest.raises(StartRefused, match="did not answer"):
-        await desk.coordinators.stop(WEB)
+        await desk.coordinators.stop(WEB, "ann")
 
     await desk.proposals.tick()
 

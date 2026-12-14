@@ -57,9 +57,9 @@ class Harness:
     def __init__(self, board: TaskBoard) -> None:
         self._board = board
 
-    async def add(self, project_id, archived=False, stage="in_progress"):
+    async def add(self, project_id, archived=False, stage="in_progress", owner_id=None):
         task = await self._board.create(
-            project_id, f"Task in {project_id}", stage=stage
+            project_id, f"Task in {project_id}", stage=stage, owner_id=owner_id
         )
         if archived:
             await self._board._tasks.save_many(

@@ -278,16 +278,24 @@ async def test_unread_counts_what_the_coordinator_says_until_the_owner_reads_it(
     assert await chat.conversations.counts(WEB) == LogCounts(
         unread=2, escalations=1, open_items=0
     )
-    assert await chat.conversations.mark_read(WEB, first.id) == LogCounts(
+    assert await chat.conversations.mark_read(WEB, first.id, "ann") == LogCounts(
         unread=1, escalations=1, open_items=0
     )
     assert chat.heard[-1] is None  # only its counts changed
 
 
+async def test_another_person_marks_nothing_read(chat):
+    newest = await chat.conversations.reply(WEB, "One")
+
+    with pytest.raises(OutOfScope, match="their own coordinators alone"):
+        await chat.conversations.mark_read(WEB, newest.id, "bob")
+    assert (await chat.conversations.counts(WEB)).unread == 1
+
+
 async def test_a_read_mark_never_runs_ahead_of_the_newest_entry(chat):
     newest = await chat.conversations.reply(WEB, "One")
 
-    await chat.conversations.mark_read(WEB, newest.id + 100)
+    await chat.conversations.mark_read(WEB, newest.id + 100, "ann")
     await chat.conversations.reply(WEB, "Two")
 
     assert (await chat.conversations.counts(WEB)).unread == 1

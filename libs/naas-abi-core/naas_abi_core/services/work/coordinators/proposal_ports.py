@@ -59,6 +59,11 @@ class ProposalTasks(Protocol):
         """The project of a task that may still change (not archived); None when there is none, or it is archived."""
         ...
 
+    async def owner_of(self, task_id: int) -> str | None:
+        """The owner of a task that may still change (`owner_id`); None when it has none, there is none, or it is
+        archived."""
+        ...
+
     async def file(self, proposal: Proposal, author: str, note: str) -> tuple[int, str]:
         """A task of its own in the project's Incoming, from its origin as an agent's `task.new` makes it, with
         `note` on it signed `author`: its id and the column's label. It carries the proposal's idempotency key

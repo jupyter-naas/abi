@@ -55,6 +55,13 @@ def check_route(method: str, path: str) -> tuple[str, str]:
     return method, path
 
 
+def route_of(path: str) -> str:
+    """The route a path reaches, as the rules on its tasks read it: without its query, decoded, normalised, in small
+    letters and with no `/` at its end. `/api/work/%74asks/0044/` reaches `/api/work/tasks/0044`."""
+    route, _, _ = path.partition("?")
+    return posixpath.normpath(unquote(route)).lower().rstrip("/")
+
+
 def _never(lowered: str) -> bool:
     return any(lowered == never or lowered.startswith(never + "/") for never in NEVER)
 

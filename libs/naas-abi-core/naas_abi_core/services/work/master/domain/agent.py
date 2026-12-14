@@ -342,15 +342,13 @@ class MasterAgent:
             raise StartRefused(f"{coordinator.label}'s Master didn't start.")
         return state
 
-    async def stop_for(
-        self, key: MasterKey, by: str | None = None
-    ) -> CoordinatorMasterState | None:
-        """Its person (`by`) stops a coordinator's Master; nothing to do when it doesn't run. Raises InvalidRequest for a
-        person's own Master or another person's coordinator's, StartRefused while it starts, or when the service
-        doesn't answer: it no longer answers as a Master all the same."""
+    async def stop_for(self, key: MasterKey, by: str) -> CoordinatorMasterState | None:
+        """Its person (`by`, always given: the caller's principal id) stops a coordinator's Master; nothing to do when
+        it doesn't run. Raises InvalidRequest for a person's own Master or another person's coordinator's, StartRefused
+        while it starts, or when the service doesn't answer: it no longer answers as a Master all the same."""
         if key.personal:
             raise InvalidRequest(NOT_A_COORDINATOR)
-        if by is not None and by != key.person:
+        if by != key.person:
             raise InvalidRequest(NOT_YOURS)
         runtime = self._runtime(key)
         async with runtime.lock:

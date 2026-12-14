@@ -49,8 +49,23 @@ async def test_a_step_that_needs_a_right_its_person_lacks_goes_to_the_project_s_
     assert asked.asked == [("ann", 3, "move:done"), ("ann", 3, "land")]
 
 
-async def test_a_project_with_no_approvers_leaves_a_step_its_person_lacks_to_no_one():
+async def test_a_project_with_no_approvers_falls_back_to_the_organisation_s():
+    asked = InMemoryRequestApprovers(
+        rights={"ann": {"move"}}, approvers={3: {"bob"}, None: {"olga"}}
+    )
+
+    assert (await approvers_of(asked, "ann", 4, ["land"])).others == {"olga"}
+    assert (await approvers_of(asked, "ann", 3, ["land"])).others == {"bob"}
+    assert (await approvers_of(asked, "ann", 4, ["move:done"])).others == frozenset()
+
+
+async def test_a_step_nobody_could_approve_says_why():
     who = await approvers_of(port(), "ann", 4, ["land"])
 
     assert who.others == frozenset() and not who.may_approve("ann")
-    assert not who.may_approve("bob")
+    assert who.nobody == (
+        "It needs a right ann doesn't hold (land), and no one approves requests on this project or in the "
+        "organisation: an admin gives someone that right (`work:ApproveRequest`) first."
+    )
+    assert (await approvers_of(port(), "ann", 3, ["land"])).nobody is None
+    assert (await approvers_of(port(), "ann", 4, ["move:done"])).nobody is None

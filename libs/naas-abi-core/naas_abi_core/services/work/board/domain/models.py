@@ -482,7 +482,8 @@ class AddedTask:
 class ProposedTask:
     """What an agent's `work task new` hands its project's coordinator: the project, the task it came from, the
     agent that made it as notes name it ("#N's Builder agent"), its title and description, checked already, and the
-    agent's session (`session_id`): its owner's coordinator of the project settles it."""
+    agent's session (`session_id`): its owner's coordinator of the project settles it, when that owner owns the task
+    it came from too (`origin_owner`)."""
 
     project_id: int
     origin_id: int
@@ -490,6 +491,7 @@ class ProposedTask:
     title: str
     description: str
     session_id: str | None = None
+    origin_owner: str | None = None
 
 
 @dataclass(frozen=True)

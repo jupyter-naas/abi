@@ -271,6 +271,9 @@ class Requests:
                 task.changed_at,
                 thread_id=thread,
             )
+            await self._settleable(
+                place.person, task.project_id, tuple(str(s) for s in resolved)
+            )
             request, replaced = await self._keep(draft, replaced)
         if replaced is not None:
             await self._log(
@@ -326,6 +329,15 @@ class Requests:
                     None,
                     RequestKind.MASTER,
                 )
+                await self._settleable(
+                    place.person,
+                    task.project_id
+                    if task is not None
+                    else (
+                        place.key.project_id if place.key.kind is Kind.PROJECT else None
+                    ),
+                    ("master",),
+                )
                 request, replaced = await self._keep(draft, replaced)
         if replaced is not None:
             await self._log(
@@ -374,6 +386,16 @@ class Requests:
         return await approvers_of(
             self._approvers, request.person, project_id, request.step_names
         )
+
+    async def _settleable(
+        self, person: str, project_id: int | None, steps: tuple[str, ...]
+    ) -> None:
+        """Raises RequestRefused when nobody could approve a request of `person`'s with those steps on the project."""
+        if self._approvers is None:
+            return
+        why = (await approvers_of(self._approvers, person, project_id, steps)).nobody
+        if why is not None:
+            raise RequestRefused(why)
 
     async def _may(self, request: CoordinatorRequest, by: Actor, approve: bool) -> None:
         """Raises RequestRefused, saying why, when `by` may not settle it that way."""
