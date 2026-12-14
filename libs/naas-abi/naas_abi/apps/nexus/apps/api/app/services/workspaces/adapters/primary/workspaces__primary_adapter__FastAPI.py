@@ -1713,7 +1713,9 @@ async def get_current_background_image(
     if record is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
     if record.background_image_url:
-        return BackgroundImageCurrent(background_image_url=record.background_image_url)
+        return BackgroundImageCurrent(
+            background_image_url=_workspace_public_asset_url(record.background_image_url)
+        )
     name = WorkspaceBackgroundImage(files_service, workspace_id).current_name()
     if not name:
         return BackgroundImageCurrent(background_image_url=None)

@@ -138,6 +138,20 @@ def test_stage_requires_exactly_one_source_and_a_real_image(client_for) -> None:
     assert private.status_code == 400
 
 
+def test_current_rewrites_config_seed_paths_to_public_module_urls(client_for, monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.utils import public_urls
+
+    monkeypatch.setattr(public_urls, "public_api_host", lambda: "https://api.example.com")
+    client, workspaces = client_for("admin")
+    workspaces.url = "src/external/domusvi/assets/public/wallpaper.jpg"
+
+    current = client.get("/api/workspaces/ws-1/background-image/current")
+    assert current.status_code == 200
+    assert current.json() == {
+        "background_image_url": "https://api.example.com/modules/external/domusvi/assets/public/wallpaper.jpg"
+    }
+
+
 def test_current_restores_the_pointer_when_the_file_is_still_in_home(client_for) -> None:
     client, workspaces = client_for("admin")
     # No wallpaper is a normal state, not an error: 200 with a null URL.
