@@ -579,9 +579,20 @@ class SourceControlService(ServiceBase):
     def _all_repos(self) -> list[Repo]:
         """Every forge's repositories, for IAM's listers. A named forge that
         fails is left out with a warning, so the policy builder stays usable;
-        the default forge's error is raised."""
+        the default forge's error is raised. Through a NATS facade, the remote
+        engine raises when one of its forges fails: the list is then the
+        default forge's only."""
         if self._forwarding:
-            return cast(Any, self._adapter).list_repos(forge=ALL_FORGES)
+            remote = cast(Any, self._adapter)
+            try:
+                return remote.list_repos(forge=ALL_FORGES)
+            except Exception as exc:  # noqa: BLE001 - one forge must not break the list
+                logger.warning(
+                    "source_control: the remote engine could not list all its "
+                    f"forges ({type(exc).__name__}: {exc}); listing its default "
+                    "forge only"
+                )
+                return remote.list_repos(forge=None)
         repos = [self._on_forge(r, "") for r in self._adapter.list_repos()]
         for forge, adapter in self._forges.items():
             try:

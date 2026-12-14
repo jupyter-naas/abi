@@ -4,6 +4,8 @@ calls that forge's adapter; IAM names the repository by its full id."""
 
 from __future__ import annotations
 
+import importlib
+
 import pytest
 from naas_abi_core.engine.call_context import (
     CallContext,
@@ -330,6 +332,43 @@ def test_iam_listers_list_every_forge_and_skip_one_that_fails():
     with pytest.raises(ConnectionError):
         sc.list_repos(forge=ALL_FORGES)
     assert [full_repo_id(r) for r in sc.list_repos()] == ["acme/a"]
+
+
+def test_iam_listers_on_a_facade_keep_the_default_forge_when_a_forge_fails(
+    monkeypatch,
+):
+    """The remote engine raises when one of its forges fails ("*"): the facade's
+    listers then list the remote default forge only, with a warning."""
+    module = importlib.import_module(
+        "naas_abi_core.services.source_control.SourceControlService"
+    )
+
+    class _Down(InMemoryAdapter):
+        def list_repos(self):
+            raise ConnectionError("down")
+
+    class _Facade(InMemoryAdapter):
+        """Stands in for the NATS client: forwards ids and forges unchanged."""
+
+        forwards_forges = True
+
+        def __init__(self, remote: SourceControlService) -> None:
+            super().__init__()
+            self.remote = remote
+
+        def list_repos(self, *, forge=None):  # type: ignore[override]
+            return self.remote.list_repos(forge=forge)
+
+    remote = SourceControlService(InMemoryAdapter(), forges={"down": _Down()})
+    remote.ensure_repo(owner="acme", name="a")
+    warnings: list[str] = []
+    monkeypatch.setattr(module.logger, "warning", warnings.append)
+
+    facade = SourceControlService(_Facade(remote))
+    assert [full_repo_id(r) for r in facade._all_repos()] == ["acme/a"]
+    assert len(warnings) == 1 and "default forge only" in warnings[0]
+    with pytest.raises(ConnectionError):
+        facade.list_repos(forge=ALL_FORGES)
 
 
 # -- authorization ---------------------------------------------------------------
