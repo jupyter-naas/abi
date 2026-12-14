@@ -56,6 +56,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -1246,6 +1247,42 @@ class GitHubAdapter(ISourceControlAdapter):
             pull = self._pull(repo_id, number)
             reads += 1
         return self._to_proposal(pull, self._count_approvals(repo_id, number))
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        if self._is_merged(self._pull(repo_id, number)):
+            raise ProposalMergedError(f"{repo_id}#{int(number)} is merged")
+        payload: dict[str, Any] = {}
+        if state is not None:
+            payload["state"] = state
+        if target_branch is not None:
+            payload["base"] = target_branch
+        if title is not None:
+            payload["title"] = title
+        if body is not None:
+            payload["body"] = body
+        pull = self._on(
+            "PATCH",
+            repo_id,
+            f"/pulls/{int(number)}",
+            json=payload,
+            not_found=ProposalNotFoundError,
+        )
+        return self._to_proposal(pull, self._count_approvals(repo_id, number))
+
+    @staticmethod
+    def _is_merged(pull: Any) -> bool:
+        return isinstance(pull, dict) and bool(
+            pull.get("merged") or pull.get("merged_at")
+        )
 
     def _count_approvals(self, repo_id: str, number: int) -> int:
         """Users whose latest review that approves, asks for changes or was

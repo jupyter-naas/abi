@@ -51,6 +51,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -867,6 +868,46 @@ class GitLabAdapter(ISourceControlAdapter):
             reads += 1
         approvals = len(self._approved_by(repo_id, number))
         return self._to_proposal(mr, approvals)
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
+        if mr.get("state") == "merged":
+            raise ProposalMergedError(f"Merge request !{int(number)} is merged")
+        payload: dict[str, Any] = {}
+        opened = mr.get("state") == "opened"
+        if state == PROPOSAL_CLOSED and opened:
+            payload["state_event"] = "close"
+        elif state == PROPOSAL_OPEN and not opened:
+            payload["state_event"] = "reopen"
+        if target_branch is not None:
+            payload["target_branch"] = target_branch
+        if title is not None:
+            payload["title"] = title
+        if body is not None:
+            payload["description"] = body
+        if payload:
+            try:
+                mr = self._request(
+                    "PUT", self._mr(repo_id, number), json=payload, kind="proposal"
+                )
+            except AccessDeniedError:
+                raise
+            except SourceControlError as exc:
+                # 409: another open merge request from this source branch.
+                if exc.status == 409:
+                    raise ValidationError(str(exc), status=409) from None
+                raise
+        # Else the state asked is the state it has: GitLab takes no empty update.
+        return self._to_proposal(mr, len(self._approved_by(repo_id, number)))
 
     def _approved_by(self, repo_id: str, number: int) -> list[dict]:
         result = self._request(

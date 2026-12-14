@@ -52,6 +52,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -242,6 +243,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
         raise MergeConflictError(error.message, status=status)
     if error.code == "PROPOSAL_HEAD_CHANGED":
         raise ProposalHeadChangedError(error.message, status=status)
+    if error.code == "PROPOSAL_MERGED":
+        raise ProposalMergedError(error.message, status=status)
     if error.code == "MERGE_BLOCKED":
         raise MergeBlockedError(error.message, status=status)
     if error.code == "ACCESS_DENIED":
@@ -602,6 +605,37 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             f"{SUBJECT_PREFIX}.get_proposal",
             request,
             source_control_pb2.GetProposalResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return _pb_to_proposal(response.proposal)
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        request = source_control_pb2.UpdateProposalRequest(
+            context=self._context(), repo_id=repo_id, number=number
+        )
+        # Unset is "does not change": an empty body or title still crosses.
+        if state is not None:
+            request.state = state
+        if target_branch is not None:
+            request.target_branch = target_branch
+        if title is not None:
+            request.title = title
+        if body is not None:
+            request.body = body
+        response = self._call(
+            f"{SUBJECT_PREFIX}.update_proposal",
+            request,
+            source_control_pb2.UpdateProposalResponse,
         )
         if response.HasField("error"):
             _raise_for_error(response.error)

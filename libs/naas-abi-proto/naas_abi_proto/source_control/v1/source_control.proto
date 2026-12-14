@@ -30,6 +30,7 @@
 //   abi.svc.source_control.v1.create_proposal
 //   abi.svc.source_control.v1.list_proposals
 //   abi.svc.source_control.v1.get_proposal
+//   abi.svc.source_control.v1.update_proposal
 //   abi.svc.source_control.v1.get_proposal_diff
 //   abi.svc.source_control.v1.list_proposal_commits
 //   abi.svc.source_control.v1.list_comments
@@ -530,6 +531,28 @@ message GetProposalRequest {
   int32 number = 3;
 }
 message GetProposalResponse {
+  oneof result {
+    Proposal proposal = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// update_proposal: close, reopen or retarget a proposal, or change its text.
+// A merged proposal does not change (error PROPOSAL_MERGED).
+// ---------------------------------------------------------------------------
+
+message UpdateProposalRequest {
+  abi.common.v1.CallContext context = 1;
+  string repo_id = 2;
+  int32 number = 3;
+  // A field left unset does not change; at least one is set.
+  optional string state = 4;  // open | closed
+  optional string target_branch = 5;
+  optional string title = 6;
+  optional string body = 7;
+}
+message UpdateProposalResponse {
   oneof result {
     Proposal proposal = 1;
     abi.common.v1.CallError error = 2;

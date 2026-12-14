@@ -27,6 +27,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     MergeConflictError,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
@@ -1935,6 +1936,102 @@ def test_merge_of_a_proposal_that_is_not_open_is_blocked() -> None:
 def test_merge_with_an_unknown_method_is_invalid() -> None:
     with pytest.raises(ValidationError):
         _adapter(FakeSession([])).merge(repo_id="grp/proj", number=7, method="octopus")
+
+
+# -- update_proposal: PUT /projects/:id/merge_requests/:iid ---------------------------------
+
+
+def _update_session(put: Any, current: dict | None = None) -> FakeSession:
+    return FakeSession(
+        [
+            # Before "/merge_requests/7": the approvals path holds it too.
+            (
+                "GET",
+                "/merge_requests/7/approvals",
+                FakeResponse(200, {"approved_by": [{"user": {"username": "a"}}]}),
+            ),
+            ("GET", "/merge_requests/7", FakeResponse(200, current or _mr())),
+            ("PUT", "/merge_requests/7", put),
+        ]
+    )
+
+
+def test_update_proposal_closes_retargets_and_renames_in_one_put() -> None:
+    session = _update_session(
+        FakeResponse(200, _mr(state="closed", target_branch="next", title="T"))
+    )
+    proposal = _adapter(session).update_proposal(
+        repo_id="grp/proj",
+        number=7,
+        state="closed",
+        target_branch="next",
+        title="T",
+        body="",
+    )
+    assert (proposal.state, proposal.target_branch, proposal.approvals) == (
+        PROPOSAL_CLOSED,
+        "next",
+        1,
+    )
+    put = session.one("PUT", "/merge_requests/7")
+    assert put["url"] == f"{API}{PROJECT}/merge_requests/7"
+    assert put["json"] == {
+        "state_event": "close",
+        "target_branch": "next",
+        "title": "T",
+        "description": "",
+    }
+
+
+def test_update_proposal_reopens_a_closed_merge_request() -> None:
+    session = _update_session(FakeResponse(200, _mr()), current=_mr(state="closed"))
+    proposal = _adapter(session).update_proposal(
+        repo_id="grp/proj", number=7, state="open"
+    )
+    assert proposal.state == PROPOSAL_OPEN
+    assert session.one("PUT", "/merge_requests/7")["json"] == {"state_event": "reopen"}
+
+
+@pytest.mark.parametrize(
+    ("state", "current"),
+    [("open", "opened"), ("closed", "closed"), ("closed", "locked")],
+)
+def test_update_to_the_state_it_has_sends_no_put(state: str, current: str) -> None:
+    session = _update_session(FakeResponse(500, {}), current=_mr(state=current))
+    proposal = _adapter(session).update_proposal(
+        repo_id="grp/proj", number=7, state=state
+    )
+    assert proposal.number == 7
+    assert session.find("PUT", "/merge_requests/7") is None
+
+
+def test_update_of_a_merged_merge_request_is_refused_before_the_put() -> None:
+    session = _update_session(FakeResponse(200, _mr()), current=_mr(state="merged"))
+    with pytest.raises(ProposalMergedError):
+        _adapter(session).update_proposal(repo_id="grp/proj", number=7, title="x")
+    assert session.find("PUT", "/merge_requests/7") is None
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        FakeResponse(409, {"message": ["Another open merge request already exists"]}),
+        FakeResponse(400, {"message": {"target_branch": ["does not exist"]}}),
+        FakeResponse(422, {"message": "Target branch gone does not exist"}),
+    ],
+)
+def test_update_proposal_refusals_are_validation_errors(refusal: FakeResponse) -> None:
+    session = _update_session(refusal)
+    with pytest.raises(ValidationError):
+        _adapter(session).update_proposal(
+            repo_id="grp/proj", number=7, target_branch="gone"
+        )
+
+
+def test_update_of_a_missing_merge_request_is_not_found() -> None:
+    session = FakeSession([])
+    with pytest.raises(ProposalNotFoundError):
+        _adapter(session).update_proposal(repo_id="grp/proj", number=7, state="closed")
 
 
 # -- accounts and tokens ---------------------------------------------------------------------

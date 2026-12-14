@@ -119,6 +119,15 @@ def test_raise_for_error_maps_proposal_head_changed():
     assert caught.value.status == 409
 
 
+def test_raise_for_error_maps_proposal_merged():
+    from naas_abi_core.services.source_control.SourceControlPorts import (
+        ProposalMergedError,
+    )
+
+    with pytest.raises(ProposalMergedError):
+        _raise_for_error(common_pb2.CallError(code="PROPOSAL_MERGED", message="x"))
+
+
 def test_raise_for_error_maps_access_denied():
     with pytest.raises(AccessDeniedError):
         _raise_for_error(common_pb2.CallError(code="ACCESS_DENIED", message="x"))

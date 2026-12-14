@@ -40,6 +40,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
@@ -781,6 +782,41 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
+        return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        # EditPullRequestOption: state, base, title, body.
+        path = self._repo(repo_id, f"/pulls/{int(number)}")
+        if self._normalize_state(self._request("GET", path)) == PROPOSAL_MERGED:
+            raise ProposalMergedError(f"{repo_id}#{int(number)} is merged")
+        payload: dict[str, Any] = {}
+        if state is not None:
+            payload["state"] = state
+        if target_branch is not None:
+            payload["base"] = target_branch
+        if title is not None:
+            payload["title"] = title
+        if body is not None:
+            payload["body"] = body
+        try:
+            pull = self._request("PATCH", path, json=payload)
+        except ProposalNotFoundError as exc:
+            # Forgejo answers 404 for a new base the repository does not have.
+            if target_branch is not None and "base" in str(exc).lower():
+                raise ValidationError(str(exc), status=exc.status) from None
+            raise
+        except BranchNameConflictError as exc:
+            # 409: an open pull request from this source into that target exists.
+            raise ValidationError(str(exc), status=exc.status) from None
         return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
 
     def _count_approvals(self, repo_id: str, number: int) -> int:

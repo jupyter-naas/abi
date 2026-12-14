@@ -89,6 +89,13 @@ CATALOG = ActionCatalog(
         ),
         _action("AddComment", "write", ("proposal",), "add_comment"),
         _action("SubmitReview", "write", ("proposal",), "submit_review"),
+        _action(
+            "UpdateProposal",
+            "write",
+            ("proposal",),
+            "update_proposal",
+            description="Close, reopen or retarget a proposal, or change its text.",
+        ),
         _action("Merge", "write", ("proposal",), "merge"),
         _action(
             "MintRepoToken",

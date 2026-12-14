@@ -256,6 +256,10 @@ class ProposalHeadChangedError(SourceControlError):
     (``merge(head_sha=...)``): nothing was merged."""
 
 
+class ProposalMergedError(SourceControlError):
+    """The proposal is merged: ``update_proposal`` changes nothing on it."""
+
+
 class AccessDeniedError(SourceControlError):
     """RBAC / scope denial (401/403)."""
 
@@ -440,6 +444,28 @@ class ISourceControlAdapter(ABC):
         reviewers: list[str] | None = None,
     ) -> Proposal:
         """Open a change proposal (pull/merge request)."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        """Change an open or closed proposal; return it as it is then.
+
+        ``state`` is ``open`` (reopen) or ``closed`` (close); ``target_branch``
+        moves it to another target; ``title`` and ``body`` replace its text.
+        A field left None does not change, and at least one is set. A merged
+        proposal raises ProposalMergedError and changes nothing. A target the
+        repository does not have, or a second open proposal for the same
+        source and target, raises ValidationError.
+        """
         raise NotImplementedError()
 
     @abstractmethod

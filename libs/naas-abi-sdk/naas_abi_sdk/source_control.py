@@ -124,6 +124,15 @@ class SourceControlClient:
             "abi.svc.source_control.v1.get_proposal", request, pb.GetProposalResponse
         )
 
+    async def update_proposal(
+        self, request: pb.UpdateProposalRequest
+    ) -> pb.UpdateProposalResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.update_proposal",
+            request,
+            pb.UpdateProposalResponse,
+        )
+
     async def get_proposal_diff(
         self, request: pb.GetProposalDiffRequest
     ) -> pb.GetProposalDiffResponse:

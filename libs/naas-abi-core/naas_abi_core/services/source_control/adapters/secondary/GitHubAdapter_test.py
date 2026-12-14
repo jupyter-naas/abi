@@ -30,6 +30,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     MergeConflictError,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
@@ -1662,6 +1663,74 @@ def test_merge_of_a_proposal_that_is_not_open_is_blocked(merged_at) -> None:
 def test_merge_refuses_an_unknown_method() -> None:
     with pytest.raises(ValidationError):
         _adapter(FakeSession()).merge(repo_id="o/r", number=7, method="fast-forward")
+
+
+# -- update_proposal: PATCH /repos/{owner}/{repo}/pulls/{number} --------------
+
+
+def _update_session(*patched: FakeResponse, pull: dict | None = None) -> FakeSession:
+    session = FakeSession()
+    session.on("GET", "/repos/o/r/pulls/7", FakeResponse(200, pull or _PULL))
+    session.on("GET", "/repos/o/r/pulls/7/reviews", FakeResponse(200, []))
+    session.on("PATCH", "/repos/o/r/pulls/7", *patched)
+    return session
+
+
+def test_update_proposal_patches_state_base_title_and_body() -> None:
+    session = _update_session(
+        FakeResponse(200, {**_PULL, "state": "closed", "base": {"ref": "next"}})
+    )
+    proposal = _adapter(session).update_proposal(
+        repo_id="o/r",
+        number=7,
+        state="closed",
+        target_branch="next",
+        title="T",
+        body="",
+    )
+    assert (proposal.state, proposal.target_branch) == (PROPOSAL_CLOSED, "next")
+    assert session.find("PATCH", "/repos/o/r/pulls/7")["json"] == {
+        "state": "closed",
+        "base": "next",
+        "title": "T",
+        "body": "",
+    }
+
+
+def test_update_proposal_reopens_with_the_state_only() -> None:
+    session = _update_session(
+        FakeResponse(200, _PULL), pull={**_PULL, "state": "closed"}
+    )
+    proposal = _adapter(session).update_proposal(repo_id="o/r", number=7, state="open")
+    assert proposal.state == PROPOSAL_OPEN
+    assert session.find("PATCH", "/repos/o/r/pulls/7")["json"] == {"state": "open"}
+
+
+@pytest.mark.parametrize(
+    "merged", [{"merged": True}, {"merged_at": "2026-01-01T00:00:00Z"}]
+)
+def test_update_of_a_merged_pull_request_is_refused_before_the_patch(merged) -> None:
+    session = _update_session(
+        FakeResponse(200, _PULL), pull={**_PULL, "state": "closed", **merged}
+    )
+    with pytest.raises(ProposalMergedError):
+        _adapter(session).update_proposal(repo_id="o/r", number=7, state="open")
+    assert session.count("PATCH", "/repos/o/r/pulls/7") == 0
+
+
+def test_update_proposal_422_is_a_validation_error() -> None:
+    session = _update_session(
+        FakeResponse(
+            422, {"message": "Validation Failed", "errors": [{"field": "base"}]}
+        )
+    )
+    with pytest.raises(ValidationError):
+        _adapter(session).update_proposal(repo_id="o/r", number=7, target_branch="gone")
+
+
+def test_update_of_a_missing_pull_request_is_not_found() -> None:
+    with pytest.raises(ProposalNotFoundError):
+        _adapter(FakeSession()).update_proposal(repo_id="o/r", number=7, state="closed")
 
 
 # -- repository tokens -------------------------------------------------------

@@ -182,6 +182,31 @@ def test_source_control_repo_token_and_merge_pinned_to_a_head():
     assert not client.merge.call_args.args[0].HasField("head_sha")
 
 
+def test_source_control_update_proposal_sends_only_the_fields_set():
+    client = AsyncMock()
+    client.update_proposal.return_value = source.UpdateProposalResponse(
+        proposal=source.Proposal(number=1, state="closed", target_branch="next")
+    )
+    service = SourceControlService(client)
+
+    proposal = asyncio.run(
+        service.update_proposal(
+            repo_id="acme/a", number=1, state="closed", target_branch="next", body=""
+        )
+    )
+    assert (proposal.state, proposal.target_branch) == ("closed", "next")
+    request = client.update_proposal.call_args.args[0]
+    assert (request.repo_id, request.number, request.state, request.target_branch) == (
+        "acme/a",
+        1,
+        "closed",
+        "next",
+    )
+    # An empty body is set (it clears the body); the title is not.
+    assert request.HasField("body") and request.body == ""
+    assert not request.HasField("title")
+
+
 def test_document_paging_materializes_predicates_and_preserves_cas():
     client = AsyncMock()
     now = datetime.now(timezone.utc).isoformat()

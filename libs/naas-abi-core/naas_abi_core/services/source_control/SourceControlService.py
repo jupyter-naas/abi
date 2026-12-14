@@ -30,6 +30,8 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
     ReviewSubmitted,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_CLOSED,
+    PROPOSAL_OPEN,
     REPO_TOKEN_READ,
     REPO_TOKEN_WRITE,
     Branch,
@@ -565,6 +567,42 @@ class SourceControlService(ServiceBase):
             )
         )
         return proposal
+
+    def update_proposal(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        state: str | None = None,
+        target_branch: str | None = None,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> Proposal:
+        """Close (``state="closed"``) or reopen (``"open"``) a proposal, move it
+        to another target branch, or change its title or body: ``UpdateProposal``
+        (write) on the proposal. A field left None does not change; at least
+        one is set. A merged proposal raises ``ProposalMergedError``."""
+        if state is None and target_branch is None and title is None and body is None:
+            raise ValidationError(
+                "update_proposal needs state, target_branch, title or body"
+            )
+        if state is not None and state not in (PROPOSAL_OPEN, PROPOSAL_CLOSED):
+            raise _invalid("state (open or closed)", state)
+        if target_branch is not None:
+            _check_ref(target_branch, "target branch")
+        if title is not None and (not isinstance(title, str) or not title.strip()):
+            raise _invalid("title", title)
+        if body is not None and not isinstance(body, str):
+            raise _invalid("body", body)
+        self._on_proposal("UpdateProposal", repo_id, number)
+        return self._adapter.update_proposal(
+            repo_id=repo_id,
+            number=number,
+            state=state,
+            target_branch=target_branch,
+            title=title,
+            body=body,
+        )
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
         self._visible_repo(repo_id)

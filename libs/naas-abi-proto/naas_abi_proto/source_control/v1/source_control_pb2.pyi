@@ -649,6 +649,32 @@ class GetProposalResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, proposal: _Optional[_Union[Proposal, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class UpdateProposalRequest(_message.Message):
+    __slots__ = ("context", "repo_id", "number", "state", "target_branch", "title", "body")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REPO_ID_FIELD_NUMBER: _ClassVar[int]
+    NUMBER_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    TARGET_BRANCH_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    repo_id: str
+    number: int
+    state: str
+    target_branch: str
+    title: str
+    body: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., number: _Optional[int] = ..., state: _Optional[str] = ..., target_branch: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ...) -> None: ...
+
+class UpdateProposalResponse(_message.Message):
+    __slots__ = ("proposal", "error")
+    PROPOSAL_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    proposal: Proposal
+    error: _common_pb2.CallError
+    def __init__(self, proposal: _Optional[_Union[Proposal, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
 class GetProposalDiffRequest(_message.Message):
     __slots__ = ("context", "repo_id", "number")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

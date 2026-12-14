@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 
 import pytest
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
     REVIEW_COMMENT,
@@ -34,6 +35,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Commit,
     FileWrite,
     ProposalHeadChangedError,
+    ProposalMergedError,
     ProposalNotFoundError,
     RepoNotFoundError,
     ValidationError,
@@ -62,6 +64,7 @@ REQUIRED_METHODS = (
     "create_proposal",
     "list_proposals",
     "get_proposal",
+    "update_proposal",
     "get_proposal_diff",
     "list_proposal_commits",
     "list_comments",
@@ -119,14 +122,16 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
     # -- landing scenario ----------------------------------------------------
 
     def test_landing_scenario(self, adapter, scratch_repo):
-        """Steps 1 to 14: a branch, a commit, a proposal, a review and a merge
-        pinned to the head. An adapter without proposals (NotImplementedError
+        """Steps 1 to 14: a branch, a commit, a proposal, a review, a close, a
+        reopen, a new target and a merge pinned to the head. An adapter without proposals (NotImplementedError
         at a proposal step) runs the branch and file steps, then the test is
         skipped with the reason."""
         service = SourceControlService(adapter)
         repo_id = scratch_repo
         run = uuid.uuid4().hex[:12]
         branch = f"landing/{run}"
+        # The proposal's other target in step 9b.
+        other_target = f"landing/{run}-target"
         folder = f"landing-{run}"
         note_path, data_path = f"{folder}/note.md", f"{folder}/data.txt"
         default = _default_branch(service, repo_id)
@@ -182,6 +187,7 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
                     repo_id,
                     run,
                     branch,
+                    other_target,
                     default,
                     base_sha,
                     commit,
@@ -207,8 +213,10 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
                     service.get_proposal(repo_id=repo_id, number=999_999)
         finally:
             with contextlib.suppress(Exception):
-                if branch in {b.name for b in service.list_branches(repo_id=repo_id)}:
-                    service.delete_branch(repo_id=repo_id, name=branch)
+                names = {b.name for b in service.list_branches(repo_id=repo_id)}
+                for name in (branch, other_target):
+                    if name in names:
+                        service.delete_branch(repo_id=repo_id, name=name)
         if proposals_skipped is not None:
             pytest.skip(
                 "branch and file steps (1 to 4, 13, 14) passed; proposal steps "
@@ -241,6 +249,7 @@ def _proposal_steps(
     repo_id: str,
     run: str,
     branch: str,
+    other_target: str,
     default: str,
     base_sha: str,
     commit: Commit,
@@ -299,6 +308,40 @@ def _proposal_steps(
     # 9. Checks: a list, empty when the repository runs none.
     assert isinstance(service.list_checks(repo_id=repo_id, number=number), list)
 
+    # 9b. Close, then reopen; a new target, then the default branch again with
+    # a new title and body. Each answer is the proposal as it is then.
+    closed = service.update_proposal(repo_id=repo_id, number=number, state="closed")
+    assert closed.state == PROPOSAL_CLOSED
+    assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_CLOSED
+    reopened = service.update_proposal(repo_id=repo_id, number=number, state="open")
+    assert reopened.state == PROPOSAL_OPEN
+    service.create_branch(repo_id=repo_id, name=other_target, from_ref=default)
+    moved = service.update_proposal(
+        repo_id=repo_id, number=number, target_branch=other_target
+    )
+    assert (moved.state, moved.target_branch) == (PROPOSAL_OPEN, other_target)
+    assert (
+        service.get_proposal(repo_id=repo_id, number=number).target_branch
+        == other_target
+    )
+    back = service.update_proposal(
+        repo_id=repo_id,
+        number=number,
+        target_branch=default,
+        title=f"Landing scenario {run}, again",
+        body="Moved back by the landing scenario.",
+    )
+    assert (back.target_branch, back.title, back.body) == (
+        default,
+        f"Landing scenario {run}, again",
+        "Moved back by the landing scenario.",
+    )
+    with pytest.raises(ValidationError):
+        service.update_proposal(
+            repo_id=repo_id, number=number, target_branch=f"landing/{run}-missing"
+        )
+    service.delete_branch(repo_id=repo_id, name=other_target)
+
     # 10. Wait while the forge computes ``mergeable``.
     deadline = time.monotonic() + MERGEABLE_WAIT_SECONDS
     current = service.get_proposal(repo_id=repo_id, number=number)
@@ -315,6 +358,13 @@ def _proposal_steps(
     # 12. A merge pinned to the head merges.
     result = service.merge(repo_id=repo_id, number=number, head_sha=commit.sha)
     assert result.merged is True
+    assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_MERGED
+
+    # 12b. A merged proposal does not change.
+    with pytest.raises(ProposalMergedError):
+        service.update_proposal(repo_id=repo_id, number=number, state="closed")
+    with pytest.raises(ProposalMergedError):
+        service.update_proposal(repo_id=repo_id, number=number, title="changed")
     assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_MERGED
 
 
