@@ -28,6 +28,14 @@
 
 <!-- version list -->
 
+## v0.14.0 (2026-12-14)
+
+### Features
+
+- **sdk**: Read the workspace drives decision Nexus sends with an app request
+  ([`95be30d`](https://github.com/jupyter-naas/abi/commit/95be30d0657a850546eaa05d5bdaa3a3082286a7))
+
+
 ## v0.13.0 (2026-12-11)
 
 ### Features

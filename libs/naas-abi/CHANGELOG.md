@@ -160,6 +160,24 @@
 
 <!-- version list -->
 
+## v7.30.0 (2026-12-14)
+
+### Bug Fixes
+
+- **nexus**: Platform and Organization Files in a workspace need its offer too
+  ([`7696a55`](https://github.com/jupyter-naas/abi/commit/7696a555094b5f6c8cf8a00c5f7ec4e3ab01475e))
+
+### Features
+
+- **nexus**: Tell a remote app what its user may do with the drives
+  ([`b5e02c8`](https://github.com/jupyter-naas/abi/commit/b5e02c8361f2285365243783846373f9496be910))
+
+### Refactoring
+
+- **nexus**: Export drive_access.narrower, which the app proxy uses
+  ([`eac0e27`](https://github.com/jupyter-naas/abi/commit/eac0e275d49a43ee70ac334466885ef471053240))
+
+
 ## v7.29.0 (2026-12-11)
 
 ### Bug Fixes

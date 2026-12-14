@@ -406,6 +406,25 @@ def test_the_workspace_reaches_the_module():
     assert (calls[0][1].user_id, calls[0][1].workspace_id) == ("u-1", "ws-1")
 
 
+def test_the_drives_nexus_decided_reach_the_module():
+    """#1988: what the user may do with Platform Files and Organization Files in the
+    workspace travels with the request; nothing said reads as empty."""
+    calls: list = []
+    directory = _directory(FakeDiscovery([_instance("acme.research", "i-1", CONSOLE)]), calls, [])
+    drives = {"platform_files": "read", "org_files": "write"}
+
+    async def forward(**fields) -> None:
+        await directory.forward(
+            "acme.research", "console", AppRequest("GET", "/", user_id="u-1", **fields)
+        )
+
+    asyncio.run(forward(workspace_id="ws-1", drives=drives))
+    asyncio.run(forward())
+
+    assert (calls[0][1].platform_files, calls[0][1].org_files) == ("read", "write")
+    assert (calls[1][1].platform_files, calls[1][1].org_files) == ("", "")
+
+
 @pytest.mark.parametrize("code", ["APP_ERROR", "DEADLINE_EXCEEDED"])
 def test_a_response_that_fails_mid_stream_is_not_ended_cleanly(monkeypatch, code):
     """The status line is out: only an error makes the server abort the

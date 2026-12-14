@@ -64,6 +64,15 @@
 
 <!-- version list -->
 
+## v6.14.1 (2026-12-14)
+
+### Bug Fixes
+
+- **iam**: Grantable gives each action its own budget and skips what a broader held pattern embeds
+  ([#1995](https://github.com/jupyter-naas/abi/pull/1995),
+  [`6539aa7`](https://github.com/jupyter-naas/abi/commit/6539aa70b92e9ccbf6bedc2ddb3878ea7066e8a1))
+
+
 ## v6.14.0 (2026-12-11)
 
 ### Bug Fixes
