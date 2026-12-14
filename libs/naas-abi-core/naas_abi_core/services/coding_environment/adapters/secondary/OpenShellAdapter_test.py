@@ -177,6 +177,7 @@ def test_a_sandbox_is_made_in_the_workspace_of_its_abi_workspace(gateway):
     assert (workspace, "abi-test-client") in state.members
     assert {p for (w, p) in state.profiles if w == workspace} == {
         "abi-claude-code",
+        "abi-claude-code-subscription",
         "abi-codex",
         "abi-opencode",
         "abi-opencode-anthropic",
@@ -289,8 +290,9 @@ def test_the_clone_takes_the_branch_after_the_repository(gateway):
         "/sandbox/proj",
         "feat/one",
     ]
-    # The script checks the branch out, or makes it, after "--".
-    assert 'checkout --quiet -b "$5" --' in clone[2]
+    # The script checks the branch out, or makes it, after "--": its runs are
+    # in OpenShellAdapter_forges_test.py (test_the_clone_script_*).
+    assert 'checkout --quiet -b "$branch" --' in clone[2]
 
 
 @pytest.mark.parametrize(

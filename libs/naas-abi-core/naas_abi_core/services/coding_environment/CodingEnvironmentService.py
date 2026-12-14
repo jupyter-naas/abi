@@ -2,20 +2,28 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Protocol
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
+    CallContext,
     as_service_account,
     call_subject,
     current_call_context,
+    use_call_context,
     vouched_by_first_party,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    GIT_BOT_TOKEN,
+    GIT_REPO_TOKEN,
+    GIT_USER_TOKEN,
+    MAX_CUT_FROM,
     PHASE_ERROR,
     PHASE_RUNNING,
     PHASE_STOPPED,
@@ -39,6 +47,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     environment_name_ok,
     purpose_ok,
     repository_ok,
+    split_repository,
 )
 from naas_abi_core.services.coding_environment.iam_catalog import CATALOG
 from naas_abi_core.services.coding_environment.ontologies.modules.CodingEnvironmentEventOntology import (
@@ -69,6 +78,34 @@ if TYPE_CHECKING:
 UNKNOWN_OWNER = "-"
 # Key-like strings that an error of a login grant never repeats.
 _KEY_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
+# The life asked for a repository token (the forge may give another: GitHub
+# gives one hour), and how long before its end it is renewed.
+REPO_TOKEN_SECONDS = 3600
+REPO_TOKEN_RENEW_BEFORE = timedelta(minutes=15)
+
+
+@dataclass
+class _RepoToken:
+    """The ``repo`` token of one sandbox, in this process: to renew it before
+    its end and to revoke it with the sandbox. ``context`` is the call that
+    minted it (the sandbox's owner): a renewal runs as that call, so
+    ``source_control`` checks ``MintRepoToken`` again each time."""
+
+    repository: str
+    token: str = field(repr=False)
+    expires_at: datetime | None
+    context: CallContext = field(repr=False)
+
+
+def _end_of(expires_at: str | None) -> datetime | None:
+    """An ISO 8601 end, in UTC; None when there is none or it does not read."""
+    if not expires_at:
+        return None
+    try:
+        end = datetime.fromisoformat(expires_at)
+    except ValueError:
+        return None
+    return end if end.tzinfo is not None else end.replace(tzinfo=UTC)
 
 
 class LoginTokenValue(Protocol):
@@ -146,6 +183,9 @@ class CodingEnvironmentService(ServiceBase):
         # per-user operation); until then it answers as not found. Persisting
         # the bindings is not done yet.
         self._owners: dict[str, str] = {}  # environment id -> owner principal
+        # The repository token of each sandbox of this process (environment id).
+        self._repo_tokens: dict[str, _RepoToken] = {}
+        self._repo_tokens_lock = threading.Lock()
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -279,15 +319,18 @@ class CodingEnvironmentService(ServiceBase):
         repository: str | None = None,
         branch: str | None = None,
         purpose: str | None = None,
+        cut_from: Sequence[str] = (),
     ) -> WorkspaceStatus:
         """Provision an environment for the call's principal, placed in the
         container of the call. ``user_id`` is ignored once the service checks.
 
-        A sandbox adapter clones ``repository`` (``<owner>/<name>`` of the
-        platform's forge) into ``/sandbox/<name>`` with a git token minted for
-        the principal (``source_control``), revoked when the environment is
-        deleted; on ``branch`` when given (checked out, or made). An existing
-        environment of the same name keeps its clone and its branch.
+        A sandbox adapter clones ``repository`` (a ``source_control`` id) into
+        ``/sandbox/<name>``, with a git credential of its forge
+        (``_mint_git_credential``), revoked when the environment is deleted;
+        on ``branch`` when given: checked out, or made from the first branch
+        of ``cut_from`` that the remote has (none of them: the provision
+        fails; empty: the default branch). An existing environment of the same
+        name keeps its clone and its branch.
 
         ``purpose`` (in process only: no NATS field sets it) marks a sandbox
         that the engine makes for its own use, such as an agent session's
@@ -300,10 +343,22 @@ class CodingEnvironmentService(ServiceBase):
                 "starting with a letter or a digit"
             )
         if repository is not None and not repository_ok(repository):
-            raise InvalidRequestError("A repository is <owner>/<name>")
+            raise InvalidRequestError(
+                "A repository is <owner>/<name>, or <forge>:<owner>/<name>"
+            )
         if branch is not None and (repository is None or not branch_name_ok(branch)):
             raise InvalidRequestError(
                 "A branch is letters, digits, '.', '_', '-' and '/', with a repository"
+            )
+        cut_from = tuple(cut_from)
+        if cut_from and (
+            branch is None
+            or len(cut_from) > MAX_CUT_FROM
+            or not all(branch_name_ok(b) for b in cut_from)
+        ):
+            raise InvalidRequestError(
+                f"A branch is cut from 1 to {MAX_CUT_FROM} valid branch names, "
+                "with a branch"
             )
         if repository is not None and not isinstance(self._adapter, ISandboxAdapter):
             raise InvalidRequestError("This adapter does not clone a repository")
@@ -334,6 +389,7 @@ class CodingEnvironmentService(ServiceBase):
                     repository=repository,
                     branch=branch,
                     purpose=purpose,
+                    cut_from=cut_from,
                 )
             else:
                 status = self._adapter.provision(
@@ -383,6 +439,7 @@ class CodingEnvironmentService(ServiceBase):
         repository: str | None,
         branch: str | None = None,
         purpose: str | None = None,
+        cut_from: tuple[str, ...] = (),
     ) -> WorkspaceStatus:
         organization, workspace, project = _placement()
         request = SandboxRequest(
@@ -395,6 +452,7 @@ class CodingEnvironmentService(ServiceBase):
             repository=repository,
             branch=branch,
             purpose=purpose,
+            cut_from=cut_from,
         )
         existing = adapter.find_sandbox(request)
         if existing is not None:
@@ -403,13 +461,17 @@ class CodingEnvironmentService(ServiceBase):
             # of this name in this ABI workspace. It keeps its clone: a
             # repository asked now is not cloned into it.
             return self._adopt_sandbox(existing)
-        git = self._mint_git_credential() if repository is not None else None
+        git = (
+            self._mint_git_credential(adapter, repository)
+            if repository is not None
+            else None
+        )
         try:
-            return adapter.provision_sandbox(replace(request, git=git))
+            status = adapter.provision_sandbox(replace(request, git=git))
         except WorkspaceNameConflictError:
             # Made meanwhile by another call: adopt it; this token goes.
             if git is not None:
-                self._revoke_git_tokens([git.name], strict=False)
+                self._discard_git_credential(repository or "", git)
             existing = adapter.find_sandbox(request)
             if existing is None:
                 raise
@@ -418,14 +480,19 @@ class CodingEnvironmentService(ServiceBase):
         except BaseException:
             # The adapter left no sandbox and no provider: the token goes too.
             if git is not None:
-                self._revoke_git_tokens([git.name], strict=False)
+                self._discard_git_credential(repository or "", git)
             raise
+        if git is not None and git.kind == GIT_REPO_TOKEN and repository:
+            self._keep_repo_token(status.id, repository, git)
+        return status
 
     def _adopt_sandbox(self, existing: WorkspaceStatus) -> WorkspaceStatus:
         if existing.phase in (PHASE_STOPPED, "stopping"):
-            return self.start(workspace_id=existing.id)
-        status = self.get_status(workspace_id=existing.id)
-        self._sandbox_started(existing.id)
+            status = self.start(workspace_id=existing.id)
+        else:
+            status = self.get_status(workspace_id=existing.id)
+            self._sandbox_started(existing.id)
+        self._renew_on_adopt(existing.id)
         return status
 
     def _sandbox_started(self, workspace_id: str) -> None:
@@ -441,13 +508,55 @@ class CodingEnvironmentService(ServiceBase):
                 f"written at its start ({type(exc).__name__})"
             )
 
-    def _mint_git_credential(self) -> GitCredential:
-        """A revocable git token of the call's principal (``source_control``
-        checks ``MintGitToken`` on the principal's own forge user)."""
+    def _source_control(self):
         if not self.services_wired or not self.services.source_control_available():
             raise InvalidRequestError("Cloning a repository needs source_control")
+        return self.services.source_control
+
+    def _mint_git_credential(
+        self, adapter: ISandboxAdapter, repository: str
+    ) -> GitCredential:
+        """The git credential of a clone of ``repository``, for the call's
+        principal:
+
+        - the default forge (``<owner>/<name>``): a revocable token of the
+          principal's forge user (``source_control`` checks ``MintGitToken``
+          on it);
+        - a named forge (``<forge>:<owner>/<name>``): a token for that one
+          repository (``mint_repo_token``: ``MintRepoToken``, write, on the
+          repository), renewed before its end;
+        - a named forge that mints no repository token
+          (``NotImplementedError``): the forge's bot token, from the secret
+          service by the key the backend names (``forge_token_secret``),
+          read with ``secret:Use`` for the principal (a secret grant).
+        """
+        forge, _local = split_repository(repository) or ("", repository)
+        if not forge:
+            return self._mint_user_token()
+        if forge not in adapter.git_forges():
+            raise InvalidRequestError(
+                f"This sandbox backend reaches no forge {forge}: name its git_url "
+                "in the adapter's forges"
+            )
         try:
-            minted = self.services.source_control.mint_revocable_git_token()
+            minted = self._source_control().mint_repo_token(
+                repo_id=repository, permission="write", ttl_seconds=REPO_TOKEN_SECONDS
+            )
+        except NotImplementedError:
+            return self._bot_token(adapter, forge)
+        return GitCredential(
+            name="",
+            username=minted.username,
+            token=minted.token,
+            kind=GIT_REPO_TOKEN,
+            expires_at=minted.expires_at,
+        )
+
+    def _mint_user_token(self) -> GitCredential:
+        """A revocable git token of the call's principal (``source_control``
+        checks ``MintGitToken`` on the principal's own forge user)."""
+        try:
+            minted = self._source_control().mint_revocable_git_token()
         except SourceControlValidationError as exc:
             # The forge user is made with the user's email and name, which this
             # service does not have: Nexus ensures it first.
@@ -458,6 +567,155 @@ class CodingEnvironmentService(ServiceBase):
         # Git sends the token as the password; the forge checks the token, not
         # the user name.
         return GitCredential(name=minted.name, username="abi", token=minted.token)
+
+    def _bot_token(self, adapter: ISandboxAdapter, forge: str) -> GitCredential:
+        """The bot token of a forge that mints no repository token, read from
+        the secret service with ``secret:Use`` for the call's principal. It
+        reaches each repository of the bot: see ``AGENTS.md``."""
+        key = adapter.forge_token_secret(forge)
+        if not key:
+            raise InvalidRequestError(
+                f"Forge {forge} mints no repository token, and the sandbox backend "
+                "names no token secret for it"
+            )
+        if not self.services_wired or not self.services.secret_available():
+            raise InvalidRequestError("A forge's bot token needs the secret service")
+        value = self.services.secret.use(key)
+        if not isinstance(value, str) or not value:
+            raise AccessDeniedError(f"Secret {key} is not available to grant")
+        return GitCredential(
+            name=key, username="abi", token=value.strip(), kind=GIT_BOT_TOKEN
+        )
+
+    def _discard_git_credential(self, repository: str, git: GitCredential) -> None:
+        """A credential that no sandbox holds: revoked (never raises). A bot
+        token is the forge's own: it stays."""
+        if git.kind == GIT_USER_TOKEN:
+            self._revoke_git_tokens([git.name], strict=False)
+        elif git.kind == GIT_REPO_TOKEN:
+            self._revoke_repo_token(repository, git.token)
+
+    def _revoke_repo_token(self, repository: str, token: str) -> None:
+        """Revoke a repository token in the current call (never raises)."""
+        try:
+            self._source_control().revoke_repo_token(repo_id=repository, token=token)
+        except Exception as exc:  # noqa: BLE001 - it ends at its expiry
+            logger.warning(
+                f"coding_environment: a token of {repository} was not revoked "
+                f"({type(exc).__name__}): it ends at its expiry"
+            )
+
+    # -- repository tokens: kept, renewed, revoked --------------------------------
+
+    def _keep_repo_token(
+        self, workspace_id: str, repository: str, git: GitCredential
+    ) -> None:
+        with self._repo_tokens_lock:
+            self._repo_tokens[workspace_id] = _RepoToken(
+                repository=repository,
+                token=git.token,
+                expires_at=_end_of(git.expires_at),
+                context=current_call_context(),
+            )
+
+    def _renew_on_adopt(self, workspace_id: str) -> None:
+        """A sandbox taken again: its repository token is renewed when it is
+        due, or when this process does not hold it (a restart: the old one ends
+        at its expiry). Never raises: the clone works until the token ends."""
+        if not isinstance(self._adapter, ISandboxAdapter):
+            return
+        try:
+            grant = self._adapter.git_grant(workspace_id=workspace_id)
+            if grant is None or grant.kind != GIT_REPO_TOKEN:
+                return
+            with self._repo_tokens_lock:
+                held = self._repo_tokens.get(workspace_id)
+            if held is not None and not self._due(held, datetime.now(UTC)):
+                return
+            self._renew(workspace_id, grant.repository, held)
+        except Exception as exc:  # noqa: BLE001 - the sandbox is still taken
+            logger.warning(
+                f"coding_environment: the git token of {workspace_id} was not "
+                f"renewed ({type(exc).__name__})"
+            )
+
+    @staticmethod
+    def _due(held: _RepoToken, now: datetime) -> bool:
+        return held.expires_at is not None and (
+            held.expires_at - now <= REPO_TOKEN_RENEW_BEFORE
+        )
+
+    def _renew(
+        self, workspace_id: str, repository: str, held: _RepoToken | None
+    ) -> None:
+        """A new repository token for the sandbox, in the current call: the
+        provider gets it under the same placeholder, then the old one is
+        revoked. ``GrantSecret`` on the environment and ``MintRepoToken`` on
+        the repository are checked again."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        minted = self._source_control().mint_repo_token(
+            repo_id=repository, permission="write", ttl_seconds=REPO_TOKEN_SECONDS
+        )
+        try:
+            adapter.update_git_credential(workspace_id=workspace_id, token=minted.token)
+        except BaseException:
+            self._revoke_repo_token(repository, minted.token)
+            raise
+        self._keep_repo_token(
+            workspace_id,
+            repository,
+            GitCredential(
+                name="",
+                username=minted.username,
+                token=minted.token,
+                kind=GIT_REPO_TOKEN,
+                expires_at=minted.expires_at,
+            ),
+        )
+        if held is not None:
+            self._revoke_repo_token(repository, held.token)
+
+    def renew_git_credentials(self) -> list[str]:
+        """Renew each repository token of this process's sandboxes that ends
+        in less than ``REPO_TOKEN_RENEW_BEFORE``, as the call that minted it
+        (the sandbox's owner): a refusal (the owner lost the right) leaves the
+        token to its end. The ids of the sandboxes renewed. In process only:
+        the engine's ``agent_session`` calls it from its checks."""
+        now = datetime.now(UTC)
+        with self._repo_tokens_lock:
+            due = [
+                (workspace_id, held)
+                for workspace_id, held in self._repo_tokens.items()
+                if self._due(held, now)
+            ]
+        renewed: list[str] = []
+        for workspace_id, held in due:
+            try:
+                with use_call_context(held.context):
+                    self._renew(workspace_id, held.repository, held)
+                renewed.append(workspace_id)
+            except WorkspaceNotFoundError:
+                with self._repo_tokens_lock:
+                    self._repo_tokens.pop(workspace_id, None)
+            except Exception as exc:  # noqa: BLE001 - tried again at the next check
+                logger.warning(
+                    f"coding_environment: the git token of {workspace_id} was not "
+                    f"renewed ({type(exc).__name__})"
+                )
+        return renewed
+
+    def _forget_repo_token(self, workspace_id: str) -> None:
+        """The sandbox goes: its repository token is revoked as the call that
+        minted it (a revocation only takes a right away), whoever deletes the
+        sandbox. A token this process does not hold (a restart) ends at its
+        expiry."""
+        with self._repo_tokens_lock:
+            held = self._repo_tokens.pop(workspace_id, None)
+        if held is None:
+            return
+        with use_call_context(held.context):
+            self._revoke_repo_token(held.repository, held.token)
 
     def _revoke_git_tokens(self, names: list[str], *, strict: bool) -> None:
         if not names:
@@ -513,7 +771,8 @@ class CodingEnvironmentService(ServiceBase):
     def delete(self, *, workspace_id: str) -> None:
         """Delete an environment. A sandbox's git tokens are revoked first, for
         the call's principal: the owner's own tokens. Another caller (an
-        administrator) cannot revoke them; they are named in a warning."""
+        administrator) cannot revoke them; they are named in a warning. Its
+        repository token is revoked as the call that minted it."""
         self._check("Delete", workspace_id)
         owner = self._owners.get(workspace_id)
         if isinstance(self._adapter, ISandboxAdapter):
@@ -529,6 +788,7 @@ class CodingEnvironmentService(ServiceBase):
                 )
             else:
                 self._revoke_git_tokens(tokens, strict=True)
+            self._forget_repo_token(workspace_id)
         self._adapter.delete(workspace_id=workspace_id)
         if owner is not None and owner != UNKNOWN_OWNER:
             self._guard.forget("environment", [owner, workspace_id])
