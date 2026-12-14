@@ -18,6 +18,7 @@ import contextlib
 import hashlib
 import logging
 import mimetypes
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -137,9 +138,27 @@ def _text(status: int, message: str) -> _Answer:
     return _Answer(status, [("content-type", "text/plain")], message.encode())
 
 
-def _is_nexus(caller: Caller) -> bool:
-    """Whether the verified actor is Nexus's own service account."""
-    return (caller.principal_kind, caller.principal_name) == NEXUS_PRINCIPAL
+# A host's account as discovery records it (its subject token): the account's own
+# ULID, whose principal id is ``sa_<ULID>`` (``call_context.delegation_context``).
+_OWN_ACCOUNT = re.compile(r"[0-9A-Za-z]{26}")
+
+
+def _is_nexus(caller: Caller, own: str) -> bool:
+    """Whether the verified actor speaks for Nexus: its service account ``api``, or a
+    delegation for a user naming this host's own account (``own``: its subject token)
+    as the actor. Nexus calls a module's app for a signed-in user with the latter: IAM's
+    token exchange names the module whose host the delegation is addressed to, and only
+    a first-party identity (``api``, the engine) exchanges one for another account;
+    discovery checks it is addressed to this host. Another module's delegation, or this
+    account acting for no one, does not."""
+    if (caller.principal_kind, caller.principal_name) == NEXUS_PRINCIPAL:
+        return True
+    return bool(
+        caller.user_id
+        and caller.principal_kind == "service_account"
+        and _OWN_ACCOUNT.fullmatch(own or "")
+        and caller.principal_id == f"sa_{own}"
+    )
 
 
 def _header(request: pb.HttpRequest, name: str) -> str:
@@ -437,7 +456,9 @@ class AppHost:
                 # app from: with no verified user there is none.
                 request.workspace_id = ""
                 request.context.container = ""
-            if not caller.user_id or not _is_nexus(caller):
+            if not caller.user_id or not _is_nexus(
+                caller, self.session.service_account
+            ):
                 # What the user may do with the drives outside the workspace is
                 # Nexus's decision: no other caller says it.
                 request.platform_files = ""

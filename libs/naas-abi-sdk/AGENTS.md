@@ -505,9 +505,12 @@ the user answers the same in every workspace; a module must not use it for this.
 
 - Nexus decides it for each request it forwards (`HttpRequest.platform_files`,
   `org_files`: `off`, `read`, `write`).
-- `app_host.py` keeps them only when discovery verified a user and the actor is Nexus's
-  service account (`drives.NEXUS_PRINCIPAL`: kind `service_account`, name `api`);
-  otherwise it clears them. It hands them to the app as `request.scope["abi"]["files"]`,
+- `app_host.py` keeps them only when discovery verified a user and the actor speaks for
+  Nexus: its service account (`drives.NEXUS_PRINCIPAL`: kind `service_account`, name
+  `api`), or the host's own account (`sa_<its subject token>`). Nexus calls an app for a
+  signed-in user with a delegation addressed to the host, and IAM's token exchange names
+  the module whose host it is as the actor, never `api`; only a first-party identity
+  exchanges one for another account. Otherwise it clears them. It hands them to the app as `request.scope["abi"]["files"]`,
   an unknown or empty mode read as `off`.
 - `drives.may_use_platform_files(request, write=False)`, `may_use_org_files` and
   `drive_mode(request, drive)` read them. They need no IAM call and no manifest
