@@ -21,7 +21,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-07T10:21:42.572063448Z"
+exclude-newer = "2026-12-07T11:02:25.389780817Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -3682,7 +3682,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "7.29.0"
+version = "7.30.0"
 source = { editable = "libs/naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -3768,7 +3768,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-cli"
-version = "5.2.2"
+version = "5.3.0"
 source = { editable = "libs/naas-abi-cli" }
 dependencies = [
     { name = "naas-abi" },
@@ -3794,7 +3794,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "6.14.0"
+version = "6.14.1"
 source = { editable = "libs/naas-abi-core" }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -4066,7 +4066,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.11.0"
+version = "0.12.0"
 source = { editable = "libs/naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },
@@ -4083,7 +4083,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.13.0"
+version = "0.14.0"
 source = { editable = "libs/naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },
