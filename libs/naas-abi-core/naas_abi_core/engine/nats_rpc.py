@@ -38,6 +38,7 @@ from naas_abi_core.engine.nats_naming import connection_name, rpc_client_role
 from naas_abi_core.engine.nats_transfer import TransferError
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.iam.agent_accounts import is_agent_account
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_sdk import no_responders, overflow
 from naas_abi_sdk.messages import message_size
@@ -299,6 +300,25 @@ class _CurrentUser:
 CURRENT_USER = _CurrentUser()
 
 
+class _Acting:
+    """Who acts in a call, read with its user (a stream reads it once, when it
+    opens, as its frames may be read in another thread or after the caller's
+    context): the delegation that the actor holds for that user, if it is not
+    first party, and whether the actor is a work agent's account, which calls
+    with that delegation only. A credential: never printed."""
+
+    __slots__ = ("agent", "token", "user_id")
+
+    def __init__(self, context: CallContext) -> None:
+        user = context.user
+        self.token = context.delegated_token if user is not None else None
+        self.user_id = user.id if user is not None else None
+        self.agent = is_agent_account(context.principal.name)
+
+    def __repr__(self) -> str:
+        return f"_Acting(agent={self.agent}, user_id={self.user_id!r})"
+
+
 class NatsRPCClient:
     """Owns one lazy connection and loop; domain subclasses own wire mappings."""
 
@@ -443,33 +463,36 @@ class NatsRPCClient:
         self,
         user: Principal | None = None,
         scope: Sequence[Mapping[str, Any]] | None | _CurrentUser = CURRENT_USER,
+        acting: _Acting | _CurrentUser = CURRENT_USER,
     ) -> str:
         """The token of a call: the source's own, or, for a source that carries
         users (``api``, ``engine``) and a call made for one, a delegation that
         names the user and this process as the actor. ``scope``: what limits
         the call (a key's), as the current call's by default; a stream passes
-        the one it captured with its user."""
-        current = current_call_context()
-        if (
-            user is not None
-            and current.delegated_token
-            and current.user is not None
-            and current.user.id == user.id
-        ):
-            # A delegation made in process for an actor that is not first party (a
-            # work agent's account, for its person): it travels as it is, so the
-            # actor's side still decides over NATS. Never widened to the engine's.
-            return current.delegated_token
-        if is_agent_account(current.principal.name):
+        the one it captured with its user. So is ``acting``: when the actor is
+        not first party and holds a delegation for that user (a work agent's
+        account for its person, made in process; a module's, as it came in),
+        that delegation goes, renewed by the source at half its life, so the
+        actor's side still decides over NATS: never widened to the engine's."""
+        if isinstance(acting, _CurrentUser):
+            acting = self._served_acting()
+        if user is not None and acting.token and acting.user_id == user.id:
+            return self._renewed(acting.token)
+        if acting.agent:
             # Not as the engine, alone or for the person: that would widen it.
-            raise PermissionError(
-                "A work agent's account calls over NATS with its delegation only"
+            raise PermissionDeniedError(
+                message="A work agent's account calls over NATS with its "
+                "delegation for its person only"
             )
         if user is None:
             return self._credentials.token_for(None, None, None)
         if isinstance(scope, _CurrentUser):
-            scope = current.scope
+            scope = current_call_context().scope
         return self._credentials.token_for(user, None, scope)
+
+    def _renewed(self, token: str) -> str:
+        renew = getattr(self._credentials, "renew_delegation", None)
+        return token if renew is None else str(renew(token))
 
     # ------------------------------------------------------------------
     # RPC plumbing.
@@ -499,6 +522,10 @@ class NatsRPCClient:
         """The limit of the current call (a scoped key's), read with the user."""
         return current_call_context().scope
 
+    def _served_acting(self) -> _Acting:
+        """Who acts in the current call (``_Acting``), read with the user."""
+        return _Acting(current_call_context())
+
     def _deadline(self, timeout_seconds: float | None) -> float:
         return self._timeout_seconds if timeout_seconds is None else timeout_seconds
 
@@ -512,19 +539,21 @@ class NatsRPCClient:
         timeout_seconds: float | None = None,
         user: Principal | None | _CurrentUser = CURRENT_USER,
         scope: Sequence[Mapping[str, Any]] | None | _CurrentUser = CURRENT_USER,
+        acting: _Acting | _CurrentUser = CURRENT_USER,
         retry_no_responders: bool = True,
     ) -> _ResponseT:
         """One request/reply. ``timeout_seconds`` replaces the client's default
         deadline for this call only (a long operation); overflow chunks keep
         the default, each being small. ``user``: the user the call acts for,
         captured once for a whole stream; by default the current call's. So is
-        ``scope``, the limit that travels with it. ``retry_no_responders``
+        ``scope``, the limit that travels with it, and ``acting``, who acts
+        (``_current_token``). ``retry_no_responders``
         False raises ``NoRespondersError`` at once instead of waiting out an
         engine handover: for a probe whose subject an older engine lacks."""
         payload = request.SerializeToString()
         if isinstance(user, _CurrentUser):
             user = self._served_user()
-        token = self._current_token(user, scope)
+        token = self._current_token(user, scope, acting)
         call_headers = {self._auth_header: token}
         headers = dict(call_headers)
         # The span starts in the calling thread, whose context holds the parent
@@ -750,11 +779,14 @@ class NatsRPCClient:
         # One span for the whole stream (totals as attributes), not one per frame.
         with transfer_span(prefix, operation) as trace:
             nc = self._run_coro(self._ensure_connection_async())
-            # One trace and one user for the whole stream, captured here: frames
-            # may be read from another thread, or after the caller's context.
+            # One trace, one user and one actor for the whole stream, captured
+            # here: frames may be read from another thread, or after the
+            # caller's context (which would drop a work agent's delegation and
+            # send the engine's for the person, wider).
             envelope = self._context()
             served = self._served_user()
             limit = self._served_scope()
+            acting = self._served_acting()
 
             def exchange(request: Any, response_cls: Any) -> Any:
                 name = type(request).__name__.removesuffix("Request").lower()
@@ -766,6 +798,7 @@ class NatsRPCClient:
                     transfer=trace,
                     user=served,
                     scope=limit,
+                    acting=acting,
                 )
                 if response.HasField("error"):
                     raise_error(response.error)

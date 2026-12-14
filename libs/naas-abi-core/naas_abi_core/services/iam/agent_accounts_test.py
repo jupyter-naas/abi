@@ -257,6 +257,42 @@ def test_the_generic_paths_never_make_or_change_one(world):
         world.h.admin("add_group_member", group.id, account.id)
 
 
+@pytest.mark.parametrize("held", ["another_owner", "an_attachment", "a_group"])
+def test_an_older_account_that_holds_the_name_is_never_taken_over(world, held):
+    """Before, ``create_service_account`` took such names: an account that this path did not make (another owner, an
+    attachment, a group) is renamed with all it holds, for an admin to manage again, and the agent's account is made
+    new."""
+    from naas_abi_core.services.iam.IAMPorts import Attachment
+
+    name = world.name(world.alice)
+    owner = world.bob if held == "another_owner" else world.alice
+    old = world.iam.store.create_principal(
+        PrincipalRecord(
+            id="sa_old0000000000000000000000",
+            kind="service_account",
+            name=name,
+            owner_id=owner.id,
+        )
+    )
+    if held == "an_attachment":
+        world.iam.store.attach(
+            Attachment("att_old", roles.MEMBER, old.id, world.workspace)
+        )
+    if held == "a_group":
+        group = world.h.group("helpers")
+        world.iam.store.add_group_member(group.id, old.id)
+    account = world.make(world.alice)
+    assert account.id != old.id and account.owner_id == world.alice.id
+    renamed = world.iam.store.get_principal(old.id)
+    assert renamed.name == f"previous-{old.id}/{name}"
+    assert not agent_accounts.looks_like_agent_account(renamed.name)
+    # What it held stays with it, and an admin manages it again.
+    if held == "an_attachment":
+        assert world.iam.store.list_attachments(principal_id=old.id)
+    world.h.admin("suspend_principal", old.id)
+    assert world.iam.store.get_principal(old.id).status == "suspended"
+
+
 def test_its_reach_lies_in_its_organisation(world):
     other_ws = world.h.register("ws-9", "org-9")
     name = world.name(world.alice)

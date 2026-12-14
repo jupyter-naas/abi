@@ -2335,7 +2335,13 @@ class IAMService(IIAMService, PolicySource):
         service's account alone, for no user. Refused (``IAMConflictError``) for a
         deleted account (a name is never made again) and for a person who is
         suspended or deleted; a reach outside the organisation, or a container IAM
-        does not know, is a ``ValueError``."""
+        does not know, is a ``ValueError``. A service account that holds the name and
+        that this method did not make (``create_service_account`` took such names
+        before): another owner than the person, a key not revoked, a group, or an
+        attachment but its own policy, is renamed ``previous-<id>/<name>`` with all
+        it holds (as a built-in account's name is taken back at boot; no longer of
+        an agent's form, so an admin manages it again), and the account is made
+        new: never taken over with its keys and rights."""
         account = agent_accounts.parse_account(name)
         if account is None:
             raise ValueError(f"{name!r} is not the name of an agent's account")
@@ -2355,6 +2361,9 @@ class IAMService(IIAMService, PolicySource):
                 f"{account.person} is {person.status}: no account acts for them"
             )
         record = self.store.find_service_account(name)
+        if record is not None and not self._agent_made(record, account):
+            self._rename_agent_name_holder(record)
+            record = None
         if record is None:
             record = self.store.create_principal(
                 PrincipalRecord(
@@ -2440,6 +2449,41 @@ class IAMService(IIAMService, PolicySource):
             if name not in known:
                 raise ValueError(f"reach: {name} is not a registered container")
         return names
+
+    def _agent_made(
+        self, record: PrincipalRecord, account: agent_accounts.AgentAccount
+    ) -> bool:
+        """Whether ``record`` is as ``create_agent_account`` keeps an account: owned
+        by its person, with no usable key, in no group, attached to nothing but its
+        own policy. Read in process, from the store."""
+        if record.owner_id != account.person:
+            return False
+        if any(key.revoked_at is None for key in self.store.list_keys(record.id)):
+            return False
+        if self.store.groups_of(record.id):
+            return False
+        own = agent_accounts.policy_id(record.id)
+        return all(
+            attachment.policy_id == own and attachment.scope is None
+            for attachment in self.store.list_attachments(principal_id=record.id)
+        )
+
+    def _rename_agent_name_holder(self, record: PrincipalRecord) -> None:
+        """``record`` holds an agent's name that ``create_agent_account`` did not
+        give it: renamed ``previous-<id>/<name>`` (not an agent's form), with its id,
+        rights and keys, for an admin to delete or keep."""
+        base = f"previous-{record.id}/{record.name}"
+        renamed, n = base, 1
+        while self.store.find_service_account(renamed) is not None:
+            n += 1
+            renamed = f"{base}-{n}"
+        self.store.update_principal(replace(record, name=renamed))
+        logger.warning(
+            f"IAM: the service account {record.name!r} ({record.id}) holds the name "
+            f"of a work agent's account that the work service did not make: it is "
+            f"renamed {renamed!r}, with its rights and keys, and the agent's account "
+            "is made new."
+        )
 
     def _write_agent_policy(
         self,

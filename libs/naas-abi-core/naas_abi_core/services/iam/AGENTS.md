@@ -286,7 +286,11 @@ coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
   user never opens it. In process only (no subject). The generic paths refuse them
   (`IAMConflictError`): `create_service_account` of such a name, `suspend_principal`,
   `resume_principal`, `delete_principal`, a key (it holds none, and never connects), an
-  attachment to it or of its policy to anyone, a group.
+  attachment to it or of its policy to anyone, a group. A service account that holds such a name
+  from before (`create_service_account` took them) and that `create_agent_account` did not make
+  (another owner than the person, a key not revoked, a group, an attachment but its own policy)
+  is never taken over: it is renamed `previous-<id>/<name>` with all it holds (no longer of an
+  agent's form, so an admin manages it again), and the agent's account is made new.
 - **Its one managed policy** (`agent.<account id>`), which IAM writes from its form and its
   **reach** (one to 64 registered containers of its organisation: a Master's is its organisation
   alone, a thread's are projects; a thread's follows its tasks to another project with
@@ -310,7 +314,9 @@ coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
   or deletion denies every check at once, a delegation already made included.
 - **The consent and the delegation** are the work service's (`services/work/AGENTS.md`): for each
   of its actions the engine mints in process an `abi:delegated:agent` token, the account as
-  `act`, the person as `sub` ("Token exchange"), never stored.
+  `act`, the person as `sub` ("Token exchange"), never stored. The engine's token source renews
+  it at half its life (a JWT exchange as `engine`: same actor, user and start, eight hours at
+  most), and a host that serves it keeps it for its next hop (engine `AGENTS.md`).
 
 **Status.** Every principal is `active`, `suspended` or `deleted`. Suspending
 takes effect at once: every check for that principal, as actor or as OBO user,

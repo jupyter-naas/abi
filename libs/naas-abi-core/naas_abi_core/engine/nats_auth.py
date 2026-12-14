@@ -643,6 +643,14 @@ class TokenSource(ABC):
         keeps: a call never reaches further over NATS than it does in process."""
         return self.token()
 
+    def renew_delegation(self, token: str) -> str:
+        """``token``, a delegation this process holds for an actor that is not
+        its own (a work agent's account for its person, a module's for its
+        user), or its renewal once half its life is gone: IAM renews it for the
+        same actor and user, up to eight hours after it began. A source that
+        cannot renew gives it as it is."""
+        return token
+
 
 class RenewingTokenSource(TokenSource):
     """Fetches an :class:`IssuedToken` and fetches a new one at half its life.
@@ -659,18 +667,21 @@ class RenewingTokenSource(TokenSource):
         *,
         delegate: Callable[[Any, str | None, Any], IssuedToken] | None = None,
         revoked: Callable[[Any, IssuedToken], bool] | None = None,
+        renew: Callable[[str], IssuedToken] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         """``delegate(user, recipient, scope)``: a token carrying ``user`` (token
         exchange). Without one, ``token_for`` is the source's own token.
         ``revoked(user, issued)``: whether a delegation held in the cache has
-        been revoked since (the user's tokens were), so it is made again."""
+        been revoked since (the user's tokens were), so it is made again.
+        ``renew(token)``: a delegation's renewal (``renew_delegation``)."""
         if not identity:
             raise ValueError("A token source names its identity")
         self.identity = identity
         self._fetch = fetch
         self._delegate = delegate
         self._delegation_revoked = revoked
+        self._renew = renew
         self._clock = clock
         self._lock = threading.Lock()
         self._current: IssuedToken | None = None
@@ -681,6 +692,8 @@ class RenewingTokenSource(TokenSource):
             tuple[str, tuple[str, ...], str | None, str | None],
             tuple[IssuedToken, float],
         ] = OrderedDict()
+        # A delegation held for another actor -> (its renewal, renew at).
+        self._renewals: OrderedDict[str, tuple[IssuedToken, float]] = OrderedDict()
 
     def token(self) -> str:
         with self._lock:
@@ -739,11 +752,47 @@ class RenewingTokenSource(TokenSource):
                 self._delegations.popitem(last=False)
         return issued.token
 
+    def renew_delegation(self, token: str) -> str:
+        if self._renew is None:
+            return token
+        now = self._clock()
+        times = _token_times(token)
+        if times is None or now < (times[0] + times[1]) / 2:
+            # Unreadable: as it is, for the receiver to refuse.
+            return token
+        with self._lock:
+            held = self._renewals.get(token)
+        if held is not None and now < held[1]:
+            return held[0].token
+        # A renewal that fails is an error, never the old token sent past its
+        # life, and never the source's own (which would drop the actor).
+        issued = self._renew(token)
+        with self._lock:
+            self._renewals[token] = (
+                issued,
+                now + max(1.0, (issued.expires_at - now) / 2),
+            )
+            self._renewals.move_to_end(token)
+            while len(self._renewals) > MAX_DELEGATIONS:
+                self._renewals.popitem(last=False)
+        return issued.token
+
     def invalidate(self) -> None:
         """Fetch a new token on next use (after the server refused this one)."""
         with self._lock:
             self._renew_at = float("-inf")
             self._delegations.clear()
+            self._renewals.clear()
+
+
+def _token_times(token: str) -> tuple[float, float] | None:
+    """``(issued, expires)`` of ``token`` in epoch seconds, read without
+    verifying it (the receiver verifies every token); None if unreadable."""
+    try:
+        claims = jwt.decode(token, options={"verify_signature": False})
+        return float(claims["iat"]), float(claims["exp"])
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        return None
 
 
 class StaticTokenSource(TokenSource):

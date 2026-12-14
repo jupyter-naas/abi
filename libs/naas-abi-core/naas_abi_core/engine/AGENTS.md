@@ -277,9 +277,21 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
 - **Who a work agent acts as.** A coordinator, a thread's agent or a Master runs as its own service account on behalf
   of its person: the work service mints, for each action, an `abi:delegated:agent` token in process from the stored
   consent (the account as `act`, the person as `sub`) and runs the action under it, never storing it
-  (`services/work/AGENTS.md`, "Who a coordinator acts as"). Core's `NatsRPCClient` sends that delegation as it is for
-  the call's user, never the engine's own for the person, and refuses a call over NATS from such an account's
-  context that has none.
+  (`services/work/AGENTS.md`, "Who a coordinator acts as"). Core's `NatsRPCClient` sends that delegation for the
+  call's user, never the engine's own for the person, and refuses a call over NATS from such an account's context
+  that has none (`PermissionDeniedError`, `PERMISSION_DENIED` on the wire).
+  - **A stream** records who acts when it opens (`_Acting`: the delegation, its user, whether the actor is such an
+    account), with its user and its limit: frames read in another thread, or after the caller's context, still
+    send that delegation.
+  - **Renewal.** A delegation lives ten minutes; a block can last longer. The client asks its token source
+    (`TokenSource.renew_delegation`) at each call: past half its life, the engine's source (`issuer_source` and a
+    client-role engine's, `nats_credentials.renewal`) exchanges it at IAM as a JWT, as `engine` (the same actor,
+    user, scope and start; no renewal goes past eight hours after it began), and keeps the renewal until half of
+    its own life. A renewal that fails is an error, never the old token sent past its life.
+  - **The next hop.** A host that serves a delegation whose actor is not first party (a module's, a work agent's
+    account's) keeps the verified token on the context (`nats_identity.token_context`, `delegated_token`): a call
+    its handler makes over NATS for that user sends it on, renewed as above, so the actor's side decides at each
+    hop. A first party's delegation (`api`, `engine`) is not kept: the host's own carries the user.
 - **Sealed triggers.** Every trigger, schedule and cancel the engine writes carries a seal
   (`Abi-Job-Seal`, an HMAC over where it is delivered, its kind, its body, its claim-check headers
   and its delegation,
