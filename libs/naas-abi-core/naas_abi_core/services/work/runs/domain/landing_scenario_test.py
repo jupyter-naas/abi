@@ -606,3 +606,18 @@ async def test_on_a_forge_that_lists_each_commit_s_files_a_secret_at_the_head_is
 
     assert w.forge.proposals(repository) == []
     assert any("STRIPE_KEY in `config.py`" in note for note in await notes(w, task.id))
+
+
+async def test_a_file_the_forge_gives_with_no_content_gets_no_pull_request(repository):
+    w = await world(repository)
+    w.forge.per_commit(repository)  # no patch: each file is read at the head
+    task = await built_task(w, files={"big.bin": f"{STRIPE_VALUE}\n"})
+    w.forge.blank(repository, "big.bin")
+
+    await move(w, task.id, "qa")
+
+    assert w.forge.proposals(repository) == []
+    record = await w.pulls.get(task.id)
+    assert record.number is None and record.failed
+    assert "`big.bin` with no content" in (record.reason or "")
+    assert STRIPE_VALUE not in repr(record)

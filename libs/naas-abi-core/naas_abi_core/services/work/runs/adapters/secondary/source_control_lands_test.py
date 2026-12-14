@@ -288,3 +288,34 @@ async def test_a_new_branch_s_proposal_that_conflicts_is_closed():
         await lands.push(dataclasses.replace(spec, lease=pushed.commit))
 
     assert world.pull_requests() == [(BRANCH, "feat/new", "closed")]
+
+
+@pytest.mark.parametrize("repository", ["acme/web", "github:acme/web"])
+async def test_a_file_the_forge_gives_with_no_content_stops_the_push_and_the_landing(
+    repository,
+):
+    world = OneRepository(SourceControlWorld(patches=False), repository)
+    world.world.blank(world.repository, "big.bin")
+    world.push(BRANCH, files={"big.bin": f"{STRIPE_VALUE}\n", "app.py": "ok = 1\n"})
+    start = world.head("main")
+    lands = SourceControlLands(world.world.source_control, _scan())
+
+    with pytest.raises(LandingFailed, match="`big.bin` with no content") as stopped:
+        await lands.push(PushSpec(12, WEB, BRANCH, "main", repository=world.repository))
+    with pytest.raises(LandingFailed, match="`big.bin` with no content"):
+        await lands.land(LandSpec(12, WEB, BRANCH, "main", repository=world.repository))
+
+    assert world.pull_requests() == [] and world.head("main") == start
+    assert STRIPE_VALUE not in str(stopped.value)
+
+
+async def test_an_empty_file_with_no_content_is_nothing_to_scan_and_lands():
+    world = OneRepository(SourceControlWorld(patches=False), "acme/web")
+    world.world.blank(world.repository, "empty.txt")
+    world.push(BRANCH, files={"empty.txt": ""})
+
+    landed = await SourceControlLands(world.world.source_control, _scan()).land(
+        LandSpec(12, WEB, BRANCH, "main", repository=world.repository)
+    )
+
+    assert landed.commit == world.head("main")

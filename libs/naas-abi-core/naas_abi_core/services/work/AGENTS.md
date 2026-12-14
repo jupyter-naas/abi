@@ -716,7 +716,8 @@ such as git's "Binary files … differ") go to `SecretScan`. Each path is read o
 for each commit that changes it, with no patch, so a path with more than one entry is read whole at the head. A file
 that is not at the head (added, then removed or renamed) lands nothing and is skipped. The forges give a missing file as
 a missing repository (`RepoNotFoundError`), so the adapter skips it only once the root of the head answers: a missing
-repository or head still stops the landing. A file list the forge cut (`Diff.truncated`: GitHub at 300
+repository or head still stops the landing. A file the forge gives with a size but no text and no bytes (GitHub's blob API can) can't be
+scanned: it stops the landing, by its path. A file list the forge cut (`Diff.truncated`: GitHub at 300
 files, GitLab's overflow) stops it: nothing opens and nothing lands, as a file left out could hold a value. A
 found key stops it: the result names the secret and the file, never the value, and the task goes back to its builder.
 No secret value enters the work service: the secret service compares. A key it cannot scan (gone, or not the caller's

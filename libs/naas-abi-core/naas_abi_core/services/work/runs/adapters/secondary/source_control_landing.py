@@ -81,6 +81,7 @@ from naas_abi_core.services.work.runs.domain.scan import (
     added_lines,
     secrets_in_files,
     too_many_files,
+    unreadable_file,
     unscannable,
 )
 from naas_abi_core.services.work.runs.ports import SecretScan
@@ -762,7 +763,8 @@ class SourceControlLands:
     def _at(self, repo: str, path: str, head: str) -> str | None:
         """`path`'s text at `head`, or None when `head` has no such file. The forges give a missing file as a missing
         repository (`RepoNotFoundError`): the root of `head` answering says the repository and `head` are there, so only
-        the file is missing. Else the error stands, and the landing stops."""
+        the file is missing. Else the error stands, and the landing stops. A file with a size but no text and no bytes
+        (GitHub's blob API can give no content) can't be scanned: it stops the landing (`LandingFailed`)."""
         try:
             content = self._source_control.get_file(repo_id=repo, path=path, ref=head)
         except RepoNotFoundError:
@@ -771,6 +773,8 @@ class SourceControlLands:
         text = content.text
         if text is None and content.data is not None:
             text = content.data.decode("utf-8", errors="replace")
+        if text is None and content.size != 0:
+            raise LandingFailed(unreadable_file(path))
         return text or ""
 
     async def _landing(self, call: Callable[[], T]) -> T:

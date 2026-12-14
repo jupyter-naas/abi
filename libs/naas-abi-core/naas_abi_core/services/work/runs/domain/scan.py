@@ -37,6 +37,14 @@ def too_many_files(branch: str) -> str:
     )
 
 
+def unreadable_file(path: str) -> str:
+    """Why a file the forge gives with no content stops the scan, nor opens, nor lands."""
+    return (
+        f"The forge gave `{path}` with no content the secret scan can read (no text and no bytes), so nothing opens "
+        "and nothing lands unchecked. Retry; if it stays so, ask an admin to check the file on the forge."
+    )
+
+
 async def secrets_in_files(
     scan: SecretScan,
     project_id: int,

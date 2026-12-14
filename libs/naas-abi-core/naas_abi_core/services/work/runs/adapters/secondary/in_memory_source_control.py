@@ -62,6 +62,7 @@ class ForgeDouble(InMemoryAdapter):
     - `binary`: paths whose patch is git's "Binary files … differ" line, with no hunk (as GitLab gives it).
     - `undecided`: source branches whose proposals the forge does not call mergeable, though they merge (a GitLab
       pipeline still running, a forge still checking).
+    - `blank`: paths the forge gives with their size but no text and no bytes (GitHub's blob API can).
     - `kept`: branches the forge refuses to delete (protected), with its reason.
     - Deleting a branch closes the open proposals it is the head of, and its coming back reopens none.
     - `down`: each public step raises `ConnectionError`, as a forge that does not answer."""
@@ -97,6 +98,7 @@ class ForgeDouble(InMemoryAdapter):
         self.binary: set[tuple[str, str]] = set()  # repo id, path
         self.undecided: set[tuple[str, str]] = set()  # repo id, source branch
         self.kept: dict[tuple[str, str], str] = {}  # repo id, branch: the reason
+        self.blank: set[tuple[str, str]] = set()  # repo id, path
         self._trees: dict[tuple[str, str], dict[str, str]] = {}
 
     def _tree(self, repo_id: str, ref: str | None) -> dict[str, str]:
@@ -214,6 +216,8 @@ class ForgeDouble(InMemoryAdapter):
             # As the forges give it: a missing file is the repository's not-found error.
             raise RepoNotFoundError(f"{repo_id}:{path}@{ref}")
         text = tree[path]
+        if (repo_id, path) in self.blank:
+            return FileContent(path=path, name=path, size=len(text), text=None)
         return FileContent(path=path, name=path, size=len(text), text=text)
 
     def list_checks(self, *, repo_id: str, number: int) -> list[Check]:
@@ -384,6 +388,11 @@ class SourceControlWorld:
         """The forge does not call `branch`'s pull requests mergeable, though they merge."""
         double, repo = self.double(repository)
         double.undecided.add((repo, branch))
+
+    def blank(self, repository: str, path: str) -> None:
+        """The forge gives `path` with its size but no text and no bytes."""
+        double, repo = self.double(repository)
+        double.blank.add((repo, path))
 
     def keep(self, repository: str, branch: str, reason: str) -> None:
         """The forge refuses to delete `branch`, with `reason`."""
