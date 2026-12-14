@@ -15,6 +15,9 @@ secret/
 ├── SecretPorts.py     # ISecretService, ISecretAdapter, SecretAuthenticationError
 ├── Secret.py          # public service
 ├── Secret_test.py
+├── Secret_use_test.py   # Use: hand a value on, unread
+├── Secret_scan_test.py  # Scan: which keys have their value in these texts
+├── masking.py         # masking_strings: the strings that count as a value (the scan)
 ├── iam_catalog.py     # IAM action catalog and seals (idp/, iam/, agent_session_logins/ keys)
 ├── Secret_authorization_test.py  # authorization contract
 ├── adaptors/secondary/
@@ -48,6 +51,8 @@ get(key, default=None) -> str                       # first adapter that returns
 set(key, value)                                     # writes to all adapters; → SecretSet
 remove(key)                                         # removes from all adapters; → SecretRemoved
 list() -> Dict[str, str | None]                     # merged view (earlier overrides later)
+use(key) -> str | None                              # in process only: hand a value on, unread
+scan(keys, texts) -> tuple[str, ...]                # in process only: the keys whose value is in texts
 ```
 
 ## Available Adapters
@@ -69,10 +74,12 @@ from naas_abi_core.services.secret.adaptors.secondary.DotenvSecretSecondaryAdapt
 )
 from naas_abi_core.services.secret.adaptors.secondary.NaasSecret import NaasSecret
 
-secret = Secret(adapters=[
-    DotenvSecretSecondaryAdaptor(".env"),       # local override wins
-    NaasSecret(naas_api_key=os.environ["NAAS_API_KEY"]),
-])
+secret = Secret(
+    adapters=[
+        DotenvSecretSecondaryAdaptor(".env"),  # local override wins
+        NaasSecret(naas_api_key=os.environ["NAAS_API_KEY"]),
+    ]
+)
 ```
 
 ## Authorization
@@ -97,6 +104,7 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
 | `Set` | write | `secret/<key>` | `set` |
 | `Remove` | write | `secret/<key>` | `remove` |
 | `Use` | write | `secret/<key>` | none: in process only |
+| `Scan` | write | `secret/<key>` | none: in process only |
 
 * **`Use` hands a secret on without showing it.** `Secret.use(key)` returns the
   value only when the call's actor is a first-party account (`api`, `engine`)
@@ -114,6 +122,34 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
   checked in process, and the person never needs `Get`. Tests:
   `Secret_use_test.py`, `agent_session/tests/agent_session_nats_wiring_test.py`.
 
+* **`Scan` finds a value in texts and gives keys only.**
+  `Secret.scan(keys, texts)` returns the keys of `keys` whose value, or one of
+  its masking strings, is in one of `texts`: each once, in the order given.
+  The masking strings (`masking.py`, `masking_strings`) are the value itself and
+  each of its lines of 8 characters or more without surrounding spaces (the
+  lines of a PEM key), but for PEM armor. It is a copy of the work service's
+  rule (`work/board/domain/leaks.py`): the secret service imports no other
+  service. Change both together; `masking_test.py` holds the same cases as
+  `leaks_test.py`. The work service sends the added lines of a change before it
+  lands, with the keys of the secrets given to the project's agents.
+  * The caller needs `Scan` on each key (`api` holds it everywhere; the user it
+    acts for bounds it). Each key is checked before any value is read. A key
+    the caller may not scan, seen or not, raises the same
+    `ResourceNotFoundError` ("No secret KEY to scan.") as a key that does not
+    exist. `Get` is not needed and is not enough.
+  * It gives keys only. No value, no position and no part of a value goes into
+    the result, a log, an error or an event. The scan emits no event.
+  * Limits: at most `MAX_SCAN_KEYS` (256) keys and `MAX_SCAN_CHARACTERS`
+    (16 MiB) characters in all texts together, else `ScanTooLarge`
+    (`ValueError`). A bad key raises `InvalidSecretKey`; one string in place of
+    a list raises `TypeError`.
+  * **Risk.** The answer says "this value is in this text", so a caller can
+    test guesses of a value one scan at a time. The guards: no NATS subject (a
+    remote caller cannot ask; in a NATS engine's container the scan asks the
+    engine's own service, as `use` does), and the `write` level (a member has
+    it, a viewer has not). Do not give `Scan` to a caller that may not hold the
+    value's power.
+  Tests: `Secret_scan_test.py`, `masking_test.py`.
 * **Keys are validated before the check.** IAM percent-encodes an id, so any
   string matches a prefix pattern whatever follows the prefix; a store that
   interpolated the raw string would run something else (a newline is `%0A` for
@@ -143,6 +179,7 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
 
 ```bash
 uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/Secret_test.py
+uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/Secret_scan_test.py libs/naas-abi-core/naas_abi_core/services/secret/masking_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/Base64Secret_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/NaasSecret_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/dotenv_secret_secondaryadaptor_test.py

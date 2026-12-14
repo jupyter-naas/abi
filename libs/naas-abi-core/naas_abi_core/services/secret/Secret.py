@@ -18,6 +18,8 @@ Example:
     >>> api_key = secret_service.get("API_KEY", "default_key")
 """
 
+from collections.abc import Iterable
+from functools import partial
 from typing import Any
 
 from naas_abi_core import logger
@@ -26,7 +28,12 @@ from naas_abi_core.engine.call_context import (
     vouched_by_first_party,
 )
 from naas_abi_core.services.iam.enforcement import ResourceGuard
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
 from naas_abi_core.services.secret.iam_catalog import CATALOG, SECRET
+from naas_abi_core.services.secret.masking import masking_strings
 from naas_abi_core.services.secret.ontologies.modules.SecretEventOntology import (
     SecretError,
     SecretRemoved,
@@ -39,6 +46,14 @@ from naas_abi_core.services.secret.SecretPorts import (
     checked_key,
 )
 from naas_abi_core.services.ServiceBase import ServiceBase
+
+# The scan's limits: keys per call, and characters in all its texts together.
+MAX_SCAN_KEYS = 256
+MAX_SCAN_CHARACTERS = 16 * 1024 * 1024
+
+
+class ScanTooLarge(ValueError):
+    """A scan of more keys, or of more text, than its limits."""
 
 
 class Secret(ServiceBase, ISecretService):
@@ -154,6 +169,59 @@ class Secret(ServiceBase, ISecretService):
                 return value
         return None
 
+    def scan(self, keys: Iterable[str], texts: Iterable[str]) -> tuple[str, ...]:
+        """The keys of ``keys`` whose value, or one of its masking strings (a
+        line of a PEM key, ``masking.py``), is in one of ``texts``: each once, in
+        the order given. Keys only: no value, no position and no part of a value
+        goes into the result, a log, an error or an event.
+
+        In process only (no NATS subject). The caller needs ``Scan`` on each
+        key; a key it may not scan raises the same ``ResourceNotFoundError`` as
+        a key that does not exist, and each key is checked before any value is
+        read. At most ``MAX_SCAN_KEYS`` keys and ``MAX_SCAN_CHARACTERS``
+        characters of text, else ``ScanTooLarge``.
+        """
+        if self.__use_in is not None:
+            # In a NATS engine's container, the engine's own service reads its
+            # adapters: over NATS, the values would cross the bus.
+            return self.__use_in.scan(keys, texts)
+        wanted = tuple(dict.fromkeys(_strings(keys, "keys")))
+        written = _strings(texts, "texts")
+        if len(wanted) > MAX_SCAN_KEYS:
+            raise ScanTooLarge(f"A scan takes at most {MAX_SCAN_KEYS} keys.")
+        if sum(len(text) for text in written) > MAX_SCAN_CHARACTERS:
+            raise ScanTooLarge(
+                f"A scan takes at most {MAX_SCAN_CHARACTERS} characters of text."
+            )
+        for key in wanted:
+            checked_key(key)
+        for key in wanted:
+            try:
+                self._guard.require(
+                    "Scan", SECRET, key, not_found=partial(_not_scannable, key)
+                )
+            except PermissionDeniedError:
+                raise _not_scannable(key) from None
+        found: list[str] = []
+        for key in wanted:
+            value = self.__value(key)
+            if value is None:
+                raise _not_scannable(key)
+            if any(
+                mask and mask in text
+                for mask in masking_strings(value)
+                for text in written
+            ):
+                found.append(key)
+        return tuple(found)
+
+    def __value(self, key: str) -> str | None:
+        for adapter in self.__adapters:
+            value = adapter.get(key, None)
+            if value is not None:
+                return value
+        return None
+
     def set(self, key: str, value: str):
         """Set a secret value across all configured adapters.
 
@@ -244,6 +312,22 @@ class Secret(ServiceBase, ISecretService):
         listed = self._guard.filter("List", SECRET, secrets, lambda key: key)
         readable = set(self._guard.filter("Get", SECRET, listed, lambda key: key))
         return {key: secrets[key] if key in readable else None for key in listed}
+
+
+def _strings(items: Iterable[str], name: str) -> tuple[str, ...]:
+    """``items`` as a tuple of strings; one string is refused, not read as its
+    characters."""
+    if isinstance(items, (str, bytes)):
+        raise TypeError(f"{name} must be a collection of strings, not one string.")
+    kept = tuple(items)
+    if not all(isinstance(item, str) for item in kept):
+        raise TypeError(f"{name} must hold strings only.")
+    return kept
+
+
+def _not_scannable(key: str) -> ResourceNotFoundError:
+    """A key the caller may not scan, or that does not exist: one error for both."""
+    return ResourceNotFoundError(f"secret/{key}", message=f"No secret {key} to scan.")
 
 
 class _Invisible(Exception):
