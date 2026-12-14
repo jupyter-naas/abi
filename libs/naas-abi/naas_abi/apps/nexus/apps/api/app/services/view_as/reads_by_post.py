@@ -211,6 +211,19 @@ READS_BY_POST: tuple[ReadByPost, ...] = (
         "a sign-in to a portal as the person: no portal sign-in in a view",
     ),
     ReadByPost(
+        "/api/files/stats",
+        "the sizes of up to 20 folders of one view, each authorized as a read of the folder",
+        "allowed",
+        "a read of the workspace's files, as the person: the Files page sizes its folders",
+        BODY,
+    ),
+    ReadByPost(
+        "/api/files/archives",
+        "prepares a folder's archive for the caller, authorized as a folder download (read)",
+        "refused",
+        "the archive would be the person's own, kept for them and listed in their downloads",
+    ),
+    ReadByPost(
         "/api/chat/conversations/{conversation_id}/export",
         "downloads a conversation the caller owns",
         "refused",

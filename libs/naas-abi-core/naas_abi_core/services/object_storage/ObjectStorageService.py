@@ -21,6 +21,7 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
     IObjectStorageAdapter,
     IObjectStorageDomain,
     ObjectMetaData,
+    ObjectSummaries,
 )
 from naas_abi_core.services.object_storage.ontologies.modules.ObjectStorageEventOntology import (
     ObjectDeleted,
@@ -255,6 +256,34 @@ class ObjectStorageService(ServiceBase, IObjectStorageDomain):
 
         return self.__listed(
             "ListObjectsRecursive", prefix, queue, self.adapter.list_objects_recursive
+        )
+
+    def list_objects_recursive_summaries(
+        self,
+        prefix: str = "",
+        max_objects: int | None = None,
+        max_bytes: int | None = None,
+    ) -> ObjectSummaries:
+        """``list_objects_recursive`` with sizes, authorized as it is
+        (``ListObjectsRecursive``): only the objects the caller may list. The
+        limits apply to the backend's listing, before that filter, so a
+        listing past them stays ``truncated`` whatever the filter keeps."""
+        prefix = self.__remove_storage_prefix(prefix)
+        if prefix == "/":
+            prefix = ""
+
+        def listing(p: str, _queue: Queue | None) -> list[str]:
+            listed["value"] = self.adapter.list_objects_recursive_summaries(
+                p, max_objects, max_bytes
+            )
+            return [obj.path for obj in listed["value"].objects]
+
+        listed: dict[str, ObjectSummaries] = {}
+        kept = set(self.__listed("ListObjectsRecursive", prefix, None, listing))
+        summaries = listed["value"]
+        return ObjectSummaries(
+            objects=[obj for obj in summaries.objects if obj.path in kept],
+            truncated=summaries.truncated,
         )
 
     def get_object_metadata(self, prefix: str, key: str) -> ObjectMetaData:

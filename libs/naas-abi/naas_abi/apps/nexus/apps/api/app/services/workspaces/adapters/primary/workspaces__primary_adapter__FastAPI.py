@@ -68,6 +68,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     role_options,
     roles_of_batch,
 )
+from naas_abi.apps.nexus.apps.api.app.services.organizations import (
+    logo_store as org_logo_store,
+)
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
 )
@@ -214,6 +217,9 @@ class WorkspaceCreate(BaseModel):
 
 class WorkspaceUpdate(BaseModel):
     owner_id: str | None = None
+    # Never changed here: a workspace moves with ``POST /{id}/move`` (``workspace_move``).
+    # Named so that a request sending it is refused, not silently ignored.
+    organization_id: str | None = None
     name: str | None = None
     logo_url: str | None = None
     logo_emoji: str | None = None
@@ -407,8 +413,10 @@ def _to_schema(
         updated_at=record.updated_at,
         organization_name=record.organization_name,
         organization_slug=record.organization_slug,
-        organization_logo_url=record.organization_logo_url,
-        organization_logo_rectangle_url=record.organization_logo_rectangle_url,
+        organization_logo_url=org_logo_store.public_logo_url(record.organization_logo_url),
+        organization_logo_rectangle_url=org_logo_store.public_logo_url(
+            record.organization_logo_rectangle_url
+        ),
         current_user_role=current_user_role,
         # No role brings a feature: without IAM's answer, none is shown.
         feature_flags=feature_flags
@@ -628,6 +636,12 @@ async def update_workspace(
     # The drive flags of earlier versions are gone: Platform Files and System Files are
     # IAM's (``GET /api/files/views``). An older client sending them is ignored.
     changes = updates.model_dump(exclude_unset=True)
+    if "organization_id" in changes:
+        raise HTTPException(
+            status_code=400,
+            detail="A workspace moves to another organization with "
+            f"POST /api/workspaces/{workspace_id}/move",
+        )
     role = await service.get_workspace_role(current_user.id, workspace_id)
 
     if "owner_id" in changes:

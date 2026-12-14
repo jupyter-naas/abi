@@ -5,6 +5,8 @@ import {
   groupByOrganization,
   groupWorkspaces,
   listWorkspaces,
+  organizationKey,
+  organizationView,
   OTHERS_GROUP,
   PERSONAL_ORGANIZATION,
   pushRecentWorkspaceId,
@@ -139,5 +141,48 @@ describe('organizations', () => {
   it('finds workspaces by their organization\'s name', () => {
     const list = [acme('One'), globex('Two')];
     expect(filterWorkspaces(list, 'glob').map((w) => w.name)).toEqual(['Two']);
+  });
+});
+
+describe('folding an organization', () => {
+  const ws = (name: string, organizationId: string | null, group?: string) =>
+    ({ id: name, name, group, organizationId, organizationName: organizationId ? 'Acme' : null });
+  const [acme] = groupByOrganization([ws('Lyon', 'org-a', 'Audit'), ws('Paris', 'org-a', 'Audit'), ws('Nice', 'org-a')]);
+  const [personal] = groupByOrganization([ws('Mine', null)]);
+  const names = (groups: { group: string; workspaces: { name: string }[] }[]) =>
+    groups.map((g) => [g.group, g.workspaces.map((w) => w.name)]);
+
+  it('remembers an organization by its id, the workspaces in none by "personal"', () => {
+    expect(organizationKey(acme)).toBe('org-a');
+    expect(organizationKey(personal)).toBe('personal');
+  });
+
+  it('shows every organization open until it is folded', () => {
+    const view = organizationView(acme, [], { searching: false, currentWorkspaceId: null });
+    expect(view.open).toBe(true);
+    expect(names(view.groups)).toEqual([['Audit', ['Lyon', 'Paris']], [OTHERS_GROUP, ['Nice']]]);
+  });
+
+  it('hides the workspaces of a folded organization', () => {
+    const view = organizationView(acme, ['org-a'], { searching: false, currentWorkspaceId: null });
+    expect(view.open).toBe(false);
+    expect(view.groups).toEqual([]);
+  });
+
+  it('folds only the organizations folded', () => {
+    expect(organizationView(acme, ['org-b', 'personal'], { searching: false, currentWorkspaceId: null }).open).toBe(true);
+    expect(organizationView(personal, ['personal'], { searching: false, currentWorkspaceId: null }).open).toBe(false);
+  });
+
+  it('keeps the current workspace visible in its folded organization, alone, without its group', () => {
+    const view = organizationView(acme, ['org-a'], { searching: false, currentWorkspaceId: 'Paris' });
+    expect(view.open).toBe(false);
+    expect(names(view.groups)).toEqual([[OTHERS_GROUP, ['Paris']]]);
+  });
+
+  it('opens every organization a search finds workspaces in', () => {
+    const view = organizationView(acme, ['org-a'], { searching: true, currentWorkspaceId: null });
+    expect(view.open).toBe(true);
+    expect(names(view.groups)).toEqual([['Audit', ['Lyon', 'Paris']], [OTHERS_GROUP, ['Nice']]]);
   });
 });

@@ -161,7 +161,7 @@ def test_the_modules_own_policy_does_not_replace_the_sandbox(monkeypatch):
 
 
 def test_the_grant_opens_its_own_app_only(forwarded):
-    from jose import jwt
+    import jwt
 
     client = _client()
     session = jwt.encode(
@@ -181,7 +181,7 @@ def test_the_grant_opens_its_own_app_only(forwarded):
 def test_a_grant_is_never_a_session_token(monkeypatch):
     import asyncio
 
-    from jose import jwt
+    import jwt
 
     assert asyncio.run(credentials.bearer_credential(GRANT)) is None
     old = jwt.encode(

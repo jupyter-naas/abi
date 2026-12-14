@@ -72,14 +72,16 @@ class CreateCollectionResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class SetCollectionEmbeddingModelRequest(_message.Message):
-    __slots__ = ("context", "collection_name", "embedding_model")
+    __slots__ = ("context", "collection_name", "embedding_model", "correct")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     COLLECTION_NAME_FIELD_NUMBER: _ClassVar[int]
     EMBEDDING_MODEL_FIELD_NUMBER: _ClassVar[int]
+    CORRECT_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     collection_name: str
     embedding_model: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ..., embedding_model: _Optional[str] = ...) -> None: ...
+    correct: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ..., embedding_model: _Optional[str] = ..., correct: bool = ...) -> None: ...
 
 class SetCollectionEmbeddingModelResponse(_message.Message):
     __slots__ = ("error",)

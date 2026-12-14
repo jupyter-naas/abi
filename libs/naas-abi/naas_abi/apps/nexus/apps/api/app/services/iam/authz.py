@@ -44,6 +44,7 @@ from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
 from fastapi import HTTPException
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     FEATURE_OF,
@@ -96,15 +97,19 @@ def feature_exists(key: str) -> bool:
 NEXUS_IDENTITY = "api"
 _T = TypeVar("_T")
 # How long a workspace's container is remembered by this process: a change made
-# here forgets it at once (``forget_workspace``); one made elsewhere is seen in this
-# time.
+# by Nexus, in this process or another, forgets it at once (``forget_workspace``,
+# broadcast on ``CHANNEL_WORKSPACES``); one made outside Nexus, or whose message was
+# lost, is seen in this time.
 _CONTAINER_CACHE_SECONDS = 30.0
-# How long a workspace's offer is remembered, the same way: a change made here forgets
-# every one (``forget_offers``).
+# How long a workspace's offer is remembered, the same way: a change made by Nexus
+# forgets every one (``forget_offers``, broadcast on ``CHANNEL_OFFERS``).
 _OFFER_CACHE_SECONDS = 30.0
 # The most policies read above a workspace's "<W> access" (its organization's, the
 # platform's): as the Features page reads them.
 _MAX_CEILING = 8
+# The channels on which the API processes drop these together (``coordination``).
+CHANNEL_WORKSPACES = "iam.workspaces"
+CHANNEL_OFFERS = "iam.offers"
 
 
 class AuthzDenied(HTTPException):
@@ -186,15 +191,30 @@ class Authz:
         return container
 
     def forget_workspace(self, workspace: str) -> None:
-        self._containers.pop(workspace, None)
+        """Read ``workspace``'s container again, here and in every API process."""
+        self._drop_workspace(workspace)
+        INVALIDATION.tell_others(CHANNEL_WORKSPACES, workspace)
 
     def forget_workspaces(self) -> None:
-        self._containers.clear()
-        self._offers.clear()
-        self._ceilings.clear()
+        """Read every container, offer and ceiling again, here and in every API process."""
+        self._drop_workspace(None)
+        INVALIDATION.tell_others(CHANNEL_WORKSPACES)
 
     def forget_offers(self) -> None:
-        """Read each workspace's offer again (one was changed)."""
+        """Read each workspace's offer again (one was changed), here and in every
+        API process."""
+        self._drop_offers(None)
+        INVALIDATION.tell_others(CHANNEL_OFFERS)
+
+    def _drop_workspace(self, workspace: str | None) -> None:
+        if workspace is None:
+            self._containers.clear()
+            self._offers.clear()
+            self._ceilings.clear()
+        else:
+            self._containers.pop(workspace, None)
+
+    def _drop_offers(self, _key: str | None) -> None:
         self._offers.clear()
         self._ceilings.clear()
 
@@ -653,6 +673,9 @@ def _offered(offer: Any, scope: ModuleScope) -> bool:
 
 
 AUTHZ = Authz()
+# Another API process changed a workspace's container or an offer (#1795).
+INVALIDATION.on(CHANNEL_WORKSPACES, AUTHZ._drop_workspace)
+INVALIDATION.on(CHANNEL_OFFERS, AUTHZ._drop_offers)
 require = AUTHZ.require
 allowed = AUTHZ.allowed
 allowed_ids = AUTHZ.allowed_ids

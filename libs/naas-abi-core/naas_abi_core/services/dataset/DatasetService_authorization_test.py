@@ -412,3 +412,28 @@ def test_a_new_dataset_namespace_keeps_the_workspace_that_placed_it_first(tmp_pa
     # The table the refused create made is gone: nothing of ws-2 sits in ws-1's namespace.
     with pytest.raises(DatasetNotFoundError):
         adapter.describe("mine", namespace="reports")
+
+
+def test_every_list_is_filtered_for_its_caller_from_one_cached_read(tmp_path):
+    """The adapter caches what the store holds (#1832), never what a caller
+    may see: one catalog read serves every caller, each filtered by IAM."""
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.iam.tests.data_service_contract import (
+        PRINCIPALS,
+        caller,
+    )
+
+    contract = TestDatasetAuthorization()
+    owner, _ = contract._owner(tmp_path)
+    (case,) = [case for case in contract.cases() if case.name == "list datasets"]
+    adapter = owner.adapter
+    listed = []
+    list_at = adapter._list_at
+    adapter._list_at = lambda *args: listed.append(args) or list_at(*args)
+
+    for _ in range(2):
+        for principal in PRINCIPALS:
+            with use_call_context(caller(principal)):
+                assert case.view(owner.list()) == case.expected(principal).value
+
+    assert len(listed) == 1

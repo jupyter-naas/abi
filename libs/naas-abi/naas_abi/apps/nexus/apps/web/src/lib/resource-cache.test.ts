@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   RESOURCE_DENIED_TTL_MS,
+  RESOURCE_MAX_ENTRIES,
   ResourceSessionChanged,
   apiPath,
   createResourceCache,
@@ -8,6 +9,8 @@ import {
   hasFreshResource,
   invalidateResource,
   invalidateResourcesAfter,
+  onResourceSessionChange,
+  peekResource,
   primeResource,
   readResource,
   resourceEpoch,
@@ -177,10 +180,10 @@ describe('readResource', () => {
     expect(loads).toEqual(['big', 'big']);
 
     loads.length = 0;
-    for (let i = 0; i < 64; i += 1) await read(`org-${i}`);
+    for (let i = 0; i < RESOURCE_MAX_ENTRIES; i += 1) await read(`org-${i}`);
     await read('org-0'); // used again: kept over org-1
-    await read('org-64');
-    expect(cache.getState().entries.size).toBe(64);
+    await read(`org-${RESOURCE_MAX_ENTRIES}`);
+    expect(cache.getState().entries.size).toBe(RESOURCE_MAX_ENTRIES);
     loads.length = 0;
     await read('org-0');
     await read('org-1');
@@ -199,6 +202,60 @@ describe('readResource', () => {
     cache.getState().bind('user-b');
     primeResource(ORG, { orgId: 'b' }, '{}', epoch, cache);
     expect(hasFreshResource(ORG, { orgId: 'b' }, cache)).toBe(false);
+  });
+});
+
+describe('peekResource', () => {
+  it('offers the answer held, fresh then stale, without a request', async () => {
+    const { cache, read, loads, advance } = setup();
+    expect(peekResource(ORG, { orgId: 'a' }, cache)).toBeNull();
+    await read('a', { name: 'Acme' });
+    expect(peekResource(ORG, { orgId: 'a' }, cache)).toEqual({ body: '{"name":"Acme"}', fresh: true });
+    advance(60_000);
+    expect(peekResource(ORG, { orgId: 'a' }, cache)).toEqual({ body: '{"name":"Acme"}', fresh: false });
+    expect(loads).toEqual(['a']);
+  });
+
+  it('keeps offering the old answer while it is read again, then the new one', async () => {
+    const { cache, advance } = setup();
+    await readResource(ORG, { orgId: 'a' }, async () => json({ v: 1 }), { cache });
+    advance(60_000);
+    const reply = deferred<Response>();
+    const again = readResource(ORG, { orgId: 'a' }, () => reply.promise, { cache });
+    expect(peekResource(ORG, { orgId: 'a' }, cache)).toEqual({ body: '{"v":1}', fresh: false });
+    reply.resolve(json({ v: 2 }));
+    await again;
+    expect(peekResource(ORG, { orgId: 'a' }, cache)).toEqual({ body: '{"v":2}', fresh: true });
+  });
+
+  it('offers nothing after an invalidation, for a refusal, or in another session', async () => {
+    const { cache, read } = setup();
+    await read('a');
+    invalidateResourcesAfter('/api/organizations/a', cache);
+    expect(peekResource(ORG, { orgId: 'a' }, cache)).toBeNull();
+
+    await readResource(ORG, { orgId: 'b' }, async () => json({ detail: 'no' }, 403), { cache });
+    expect(peekResource(ORG, { orgId: 'b' }, cache)).toBeNull();
+
+    await read('c');
+    cache.getState().bind('user-b');
+    expect(peekResource(ORG, { orgId: 'c' }, cache)).toBeNull();
+  });
+});
+
+describe('onResourceSessionChange', () => {
+  it('tells a change of identity or a sign-out, not the first confirmation', () => {
+    const cache = createResourceCache();
+    let changes = 0;
+    const stop = onResourceSessionChange(() => (changes += 1), cache);
+    cache.getState().bind('user-a');
+    expect(changes).toBe(0);
+    cache.getState().clear();
+    expect(changes).toBe(0);
+    cache.getState().bind('user-a view ws-1');
+    cache.getState().bind(null);
+    expect(changes).toBe(2);
+    stop();
   });
 });
 

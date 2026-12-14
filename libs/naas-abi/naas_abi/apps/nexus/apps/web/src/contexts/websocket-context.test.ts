@@ -40,6 +40,15 @@ describe('the WebSocket', () => {
     expect(io).toHaveBeenCalledOnce();
   });
 
+  it('opens on the WebSocket transport only, with no polling fallback', async () => {
+    useAuthStore.setState({ user: USER, isAuthenticated: true, view: null });
+    mounted = await open();
+    const [url, options] = io.mock.calls[0] as unknown as [string, { path: string; transports: string[] }];
+    expect(url).toBe('https://api.example.test');
+    expect(options.path).toBe('/ws/socket.io');
+    expect(options.transports).toEqual(['websocket']);
+  });
+
   it('is not opened during a view', async () => {
     useAuthStore.setState({ user: USER, isAuthenticated: true, view: VIEW });
     mounted = await open();

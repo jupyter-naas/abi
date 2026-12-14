@@ -7,6 +7,8 @@ services:
       adapter: sqlite              # sqlite | postgres | memory
       path: storage/iam/iam.sqlite
       # dsn: "{{ secret.IAM_POSTGRES_DSN }}"
+      # pool_size: 5               # postgres; ABI_IAM_POOL_SIZE wins (#1797)
+      # max_overflow: 10           # postgres; ABI_IAM_MAX_OVERFLOW wins (#1797)
     authorizer: policy             # policy (default) | allow_all (explicit opt-out; warns at boot)
     modules:
       auto_approve: false          # true only in the abi dev overlay
@@ -24,11 +26,37 @@ engine warns at every boot that runs with it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal, Self
 
 from naas_abi_core.services.iam.IAMPorts import IAMSecrets, IAMStore
 from naas_abi_core.services.iam.IAMService import IAMService
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# The IAM store's pool from the environment, winning over ``pool_size`` /
+# ``max_overflow`` (#1797): what a Compose override sets per service, without a
+# configuration file of its own. Empty: not set.
+POOL_SIZE_ENV = "ABI_IAM_POOL_SIZE"
+MAX_OVERFLOW_ENV = "ABI_IAM_MAX_OVERFLOW"
+
+
+def _pool_setting(
+    environ: Mapping[str, str], name: str, low: int, high: int
+) -> int | None:
+    """``name`` from ``environ`` as an int in [low, high]; None when unset or empty.
+    Anything else is refused: a pool must not silently fall back to a default."""
+    value = environ.get(name, "").strip()
+    if not value:
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        number = low - 1
+    if not low <= number <= high:
+        raise ValueError(
+            f"{name} must be an integer from {low} to {high}, got {value!r}"
+        )
+    return number
 
 
 class IAMStoreConfiguration(BaseModel):
@@ -44,12 +72,42 @@ class IAMStoreConfiguration(BaseModel):
     connect_timeout: int = Field(default=5, ge=1)
     statement_timeout: int = Field(default=30000, ge=1)
     pool_size: int = Field(default=5, ge=1, le=50)
+    # Connections opened past ``pool_size`` under a burst. Unset: SQLAlchemy's 10
+    # in one API process; with several API workers (``ABI_API_WORKERS``) each
+    # takes ``PER_WORKER_MAX_OVERFLOW`` (#1797, ``pool_limits``).
+    max_overflow: int | None = Field(default=None, ge=0, le=100)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if self.adapter == "postgres" and not self.dsn:
             raise ValueError("services.iam.store: the postgres adapter needs a dsn")
         return self
+
+    def pool_limits(
+        self, workers: int, environ: Mapping[str, str] | None = None
+    ) -> tuple[int, int]:
+        """The PostgreSQL pool's size and overflow in one process of ``workers``
+        API workers: what is set explicitly, else per worker (#1797).
+
+        With ``environ`` (the process's own), ``ABI_IAM_POOL_SIZE`` and
+        ``ABI_IAM_MAX_OVERFLOW`` win over the configuration and count as set."""
+        from naas_abi_core.engine.api_workers import per_process_pool
+        from naas_abi_core.engine.pool_budget import SQLALCHEMY_DEFAULT_OVERFLOW
+
+        size: int | None = None
+        overflow = self.max_overflow
+        if environ is not None:
+            size = _pool_setting(environ, POOL_SIZE_ENV, 1, 50)
+            from_env = _pool_setting(environ, MAX_OVERFLOW_ENV, 0, 100)
+            if from_env is not None:
+                overflow = from_env
+        return per_process_pool(
+            self.pool_size if size is None else size,
+            SQLALCHEMY_DEFAULT_OVERFLOW if overflow is None else overflow,
+            size_set=size is not None or "pool_size" in self.model_fields_set,
+            overflow_set=overflow is not None,
+            workers=workers,
+        )
 
     def load(self) -> IAMStore:
         if self.adapter == "sqlite":
@@ -59,17 +117,24 @@ class IAMStoreConfiguration(BaseModel):
 
             return IAMStoreSQLite(self.path, timeout=self.timeout)
         if self.adapter == "postgres":
+            import os
+
+            from naas_abi_core.engine.api_workers import current_api_workers
             from naas_abi_core.services.iam.adapters.secondary.IAMStorePostgreSQL import (
                 IAMStorePostgreSQL,
             )
 
             assert self.dsn is not None
+            pool_size, max_overflow = self.pool_limits(
+                current_api_workers(os.environ), os.environ
+            )
             return IAMStorePostgreSQL(
                 self.dsn,
                 self.schema_name,
                 connect_timeout=self.connect_timeout,
                 statement_timeout_ms=self.statement_timeout,
-                pool_size=self.pool_size,
+                pool_size=pool_size,
+                max_overflow=max_overflow,
             )
         from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
             IAMStoreMemory,

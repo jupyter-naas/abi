@@ -6,12 +6,14 @@ import pytest
 from naas_abi_core.services.document.DocumentPort import (
     MAX_BATCH_BYTES,
     MAX_BATCH_ENTRIES,
+    MAX_BATCH_WRITES,
     MAX_DOCUMENT_BYTES,
     MAX_INDEXED_STRING_UNITS,
     CollectionNotFound,
     CollectionSpec,
     Delete,
     DocumentNotFound,
+    DocumentWrite,
     Event,
     FieldSpec,
     IDocumentAdapter,
@@ -82,6 +84,23 @@ class PartitionContract:
         assert tasks.count("module", "tasks", ()) == 0
         written = tasks.put("module", "tasks", "t1", {"project": "p" * 1024}, 0)
         assert written.data == {"project": "p" * 1024}
+
+    def test_put_batch_writes_each_document_in_its_partition(self, tasks):
+        """``put_batch`` crosses partitions; each document lands in the
+        partition of its value, as a ``put`` does, and keeps its checks."""
+        assert tasks.put_batch(
+            "module",
+            [
+                DocumentWrite("tasks", "a1", {"project": "a"}, 0),
+                DocumentWrite("tasks", "b1", {"project": "b"}, 0),
+                DocumentWrite("notes", "a2", {"project": "a"}, 0),
+            ],
+        ) == [1, 1, 1]
+        page = tasks.find("module", "tasks", [("project", "eq", "a")], None, 10, None)
+        assert [d.id for d in page.items] == ["a1"]
+        with pytest.raises(ValueError):
+            tasks.put_batch("module", [DocumentWrite("tasks", "x", {"title": "none"})])
+        assert tasks.count("module", "tasks", ()) == 2
 
     def test_the_partition_value_cannot_change(self, tasks):
         tasks.put("module", "tasks", "t1", {"project": "a", "title": "one"}, None)
@@ -778,6 +797,19 @@ class SQLPartitionIdentity:
         assert held.get("module", "tasks", "t1").version == 1
         assert held.count("module", "tasks", ()) == 1
         assert outbox.outbox_events("module", "b", 10) == []
+
+    @pytest.mark.parametrize("if_version", [None, 1])
+    def test_a_put_batch_into_another_partition_is_refused(self, held, if_version):
+        with pytest.raises(PartitionMismatch):
+            held.put_batch(
+                "module",
+                [
+                    DocumentWrite("tasks", "new", {"project": "b"}, 0),
+                    DocumentWrite("tasks", "t1", {"project": "b"}, if_version),
+                ],
+            )
+        assert held.get("module", "tasks", "t1").data["project"] == "a"
+        assert held.count("module", "tasks", ()) == 1
 
     def test_a_single_delete_by_id_reaches_any_partition(self, held):
         held.delete("module", "tasks", "t1", None)
@@ -1511,6 +1543,139 @@ class DocumentSecondaryAdapterContract(
         docs.delete("module", "records", "id", None)
         with pytest.raises(VersionConflict):
             docs.delete("module", "records", "id", 2)
+
+    # --- put_batch: every write in one transaction (#1847) ----------------------
+
+    def test_a_batch_applies_its_writes_in_order_and_returns_their_versions(self, docs):
+        docs.ensure_collection("module", CollectionSpec(name="other"))
+        docs.put("module", "records", "existing", {"n": 0}, None)
+
+        versions = docs.put_batch(
+            "module",
+            [
+                DocumentWrite("records", "new", {"n": 1}, 0),
+                DocumentWrite("records", "existing", {"n": 2}, 1),
+                DocumentWrite("other", "loose", {"n": 3}),
+                DocumentWrite("records", "new", {"n": 4}, 1),  # the write above
+                DocumentWrite("other", "loose", {"n": 5}, None),
+            ],
+        )
+
+        assert versions == [1, 2, 1, 2, 2]
+        assert docs.get("module", "records", "new").data == {"n": 4}
+        assert docs.get("module", "records", "existing").data == {"n": 2}
+        loose = docs.get("module", "other", "loose")
+        assert (loose.data, loose.version) == ({"n": 5}, 2)
+        assert docs.put_batch("module", []) == []
+
+    @pytest.mark.parametrize(
+        "failing, error",
+        [
+            (DocumentWrite("records", "existing", {}, 0), VersionConflict),
+            (DocumentWrite("records", "existing", {}, 7), VersionConflict),
+            (DocumentWrite("records", "absent", {}, 1), VersionConflict),
+            (DocumentWrite("missing", "x", {}), CollectionNotFound),
+            (DocumentWrite("typed", "x", {"n": "text"}), ValueError),
+            (DocumentWrite("typed", "x", {"email": "a@b"}), UniqueViolation),
+            (DocumentWrite("records", "x", {"bad": "a\x00b"}), ValueError),
+        ],
+    )
+    def test_a_batch_with_a_failing_write_writes_nothing(self, docs, failing, error):
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="typed",
+                fields=(
+                    FieldSpec(name="n", type="int"),
+                    FieldSpec(name="email", type="string", unique=True),
+                ),
+            ),
+        )
+        docs.put("module", "records", "existing", {"n": 0}, None)
+        docs.put("module", "typed", "taken", {"email": "a@b"}, None)
+
+        with pytest.raises(error):
+            docs.put_batch(
+                "module",
+                [
+                    DocumentWrite("records", "first", {"n": 1}, 0),
+                    DocumentWrite("records", "existing", {"n": 1}, 1),
+                    failing,
+                    DocumentWrite("typed", "last", {"n": 1}),
+                ],
+            )
+
+        assert docs.count("module", "records", []) == 1
+        existing = docs.get("module", "records", "existing")
+        assert (existing.data, existing.version) == ({"n": 0}, 1)
+        assert [
+            d.id for d in docs.find("module", "typed", (), None, 10, None).items
+        ] == ["taken"]
+
+    def test_a_batch_creating_one_id_twice_conflicts_and_writes_nothing(self, docs):
+        with pytest.raises(VersionConflict):
+            docs.put_batch(
+                "module",
+                [
+                    DocumentWrite("records", "a", {"n": 1}, 0),
+                    DocumentWrite("records", "b", {"n": 1}, 0),
+                    DocumentWrite("records", "a", {"n": 2}, 0),
+                ],
+            )
+        assert docs.count("module", "records", []) == 0
+
+    def test_a_full_batch_of_creations_across_collections(self, docs):
+        docs.ensure_collection("module", CollectionSpec(name="other"))
+        writes = [
+            DocumentWrite(
+                "records" if n % 300 < 200 else "other", f"d{n:04}", {"n": n}, 0
+            )
+            for n in range(MAX_BATCH_WRITES)
+        ]
+
+        assert docs.put_batch("module", writes) == [1] * MAX_BATCH_WRITES
+
+        records = docs.count("module", "records", [])
+        assert records + docs.count("module", "other", []) == MAX_BATCH_WRITES
+        assert docs.get("module", "other", "d0250").data == {"n": 250}
+        assert records == sum(1 for n in range(MAX_BATCH_WRITES) if n % 300 < 200)
+
+    def test_a_batch_holds_at_most_the_limit(self, docs):
+        with pytest.raises(ValueError, match="at most"):
+            docs.put_batch(
+                "module",
+                [
+                    DocumentWrite("records", f"d{n}", {})
+                    for n in range(MAX_BATCH_WRITES + 1)
+                ],
+            )
+        assert docs.count("module", "records", []) == 0
+
+    def test_concurrent_batches_on_the_same_ids_have_one_winner(self, docs, peer):
+        def write(adapter_and_tag):
+            adapter, tag = adapter_and_tag
+            try:
+                adapter.put_batch(
+                    "module",
+                    [
+                        DocumentWrite("records", f"d{n}", {"tag": tag}, 0)
+                        for n in range(20)
+                    ],
+                )
+                return True
+            except VersionConflict:
+                return False
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            outcomes = list(
+                executor.map(write, [(docs, 0), (peer, 1), (docs, 2), (peer, 3)])
+            )
+
+        assert sum(outcomes) == 1
+        winner = outcomes.index(True)
+        stored = docs.find("module", "records", (), None, 100, None).items
+        assert len(stored) == 20
+        assert {d.data["tag"] for d in stored} == {winner}
 
     def test_concurrent_cas_has_one_winner(self, docs):
         docs.put("module", "records", "id", {}, 0)

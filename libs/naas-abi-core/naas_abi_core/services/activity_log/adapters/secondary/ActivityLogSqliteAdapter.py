@@ -30,7 +30,9 @@ class ActivityLogSqliteAdapter(IActivityLogAdapter):
         self,
         data_dir: str,
         synchronous: Literal["FULL", "NORMAL", "OFF"] = "NORMAL",
-        journal_mode: Literal["WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY", "OFF"] = "WAL",
+        journal_mode: Literal[
+            "WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY", "OFF"
+        ] = "WAL",
         max_open_connections: int = 200,
         busy_timeout_ms: int = 5000,
     ) -> None:
@@ -145,6 +147,44 @@ class ActivityLogSqliteAdapter(IActivityLogAdapter):
                     json.dumps(event.attributes),
                 ),
             )
+
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        """Each actor's events of the batch in one transaction, in order. An
+        event whose attributes are not JSON is skipped and its error raised
+        once the others are stored."""
+        by_actor: dict[str, list[tuple[str, str, str | None, str]]] = {}
+        error: Exception | None = None
+        for event in events:
+            try:
+                attributes = json.dumps(event.attributes)
+            except (TypeError, ValueError) as exc:
+                error = error or exc
+                continue
+            by_actor.setdefault(event.actor_id, []).append(
+                (
+                    self._format_ts(event.timestamp),
+                    event.event_type,
+                    event.correlation_id,
+                    attributes,
+                )
+            )
+        for actor_id, rows in by_actor.items():
+            conn = self._get_connection(actor_id)
+            with self._lock_for(actor_id):
+                try:
+                    conn.execute("BEGIN")
+                    conn.executemany(
+                        "INSERT INTO events(timestamp, event_type, correlation_id, "
+                        "attributes) VALUES(?, ?, ?, ?)",
+                        rows,
+                    )
+                    conn.execute("COMMIT")
+                except sqlite3.Error as exc:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    error = error or exc
+        if error is not None:
+            raise error
 
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None

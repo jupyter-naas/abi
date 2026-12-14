@@ -706,7 +706,9 @@ class EventService(ServiceBase, IEventService):
                 if filter:
                     # Fast path: evaluate filter against the raw JSON dict
                     # before the (more expensive) Pydantic reconstruction.
-                    if not EventFilter.matches(json.loads(payload), filter):
+                    if not EventFilter.matches(
+                        json.loads(payload), filter, event_type=class_iri
+                    ):
                         return
                 row = StoredEvent(
                     id="",

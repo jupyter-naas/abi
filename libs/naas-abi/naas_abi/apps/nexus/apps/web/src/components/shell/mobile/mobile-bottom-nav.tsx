@@ -4,8 +4,10 @@ import { Code, Files, LayoutGrid, MessageSquare, MoreHorizontal } from 'lucide-r
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useFeature } from '@/hooks/use-feature';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { getWorkspacePath } from '../sidebar/utils';
+import { mobileNavTarget } from './mobile-nav-target';
 
 type MobileTab = 'apps' | 'code' | 'files' | 'chat' | 'more';
 
@@ -37,6 +39,7 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
   const setActiveConversation = useWorkspaceStore((s) => s.setActiveConversation);
   const setMobilePendingChatSlug = useWorkspaceStore((s) => s.setMobilePendingChatSlug);
+  const featureEntryPath = useFeatureEntryPath();
 
   const canApps = useFeature('apps');
   const canCode = useFeature('code');
@@ -62,33 +65,21 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
   };
 
   const handleTab = (tab: TabDef) => {
-    if (tab.id === 'more') {
+    const { id: section, href } = tab;
+    if (section === 'more' || !href) {
       onMoreToggle();
       return;
     }
     if (moreOpen) onMoreToggle();
 
-    if (tab.id === 'apps') {
-      setActivePanelSection('apps');
-      router.push(getWorkspacePath(currentWorkspaceId, '/apps'));
-      return;
-    }
-    if (tab.id === 'code') {
-      setActivePanelSection('code');
-      router.push(getWorkspacePath(currentWorkspaceId, '/code'));
-      return;
-    }
-    if (tab.id === 'files') {
-      setActivePanelSection('files');
-      router.push(getWorkspacePath(currentWorkspaceId, '/files'));
-      return;
-    }
-    if (tab.id === 'chat') {
+    if (section === 'chat') {
+      // The list, unless the page Chat was left on is a thread.
       setActiveConversation(null);
       setMobilePendingChatSlug(null);
-      setActivePanelSection('chat');
-      router.push(getWorkspacePath(currentWorkspaceId, '/chat'));
     }
+    setActivePanelSection(section);
+    // The feature's last page in this tab, else its top; its top when it is already shown.
+    router.push(mobileNavTarget(getWorkspacePath(currentWorkspaceId, href), pathname, featureEntryPath));
   };
 
   return (

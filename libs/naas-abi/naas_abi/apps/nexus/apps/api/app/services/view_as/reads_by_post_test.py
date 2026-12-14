@@ -57,6 +57,7 @@ ALLOWED = {
     "/api/maps/layouts/preview",
     "/api/maps/feeds/preview",
     "/api/agents/sync",
+    "/api/files/stats",  # folder sizes of a Files page
 }
 REFUSED = {
     "/api/v1/chat/completions",
@@ -67,6 +68,7 @@ REFUSED = {
     "/api/apps/sso-token",
     "/api/chat/conversations/{conversation_id}/export",
     "/api/graph/analyze",  # a multipart upload of the import flow
+    "/api/files/archives",  # the person's own prepared archive
 }
 
 

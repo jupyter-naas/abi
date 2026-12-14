@@ -4,28 +4,38 @@ import { accountSettingsNavFor, accountSettingsNavVisible } from './nav';
 
 const labels = (items: { label: string }[]) => items.map((item) => item.label);
 
+describe('Account menu', () => {
+  it('lists the profile, the appearance and the API keys, and hides the unfinished sections', () => {
+    expect(accountSettingsNavVisible.map((item) => item.href)).toEqual([
+      '/account/profile',
+      '/account/appearance',
+      '/account/api-keys',
+    ]);
+  });
+});
+
 describe('accountSettingsNavFor', () => {
+  const base = ['Profile', 'Appearance', 'API Keys'];
+
   it('lists Notifications only when the platform offers it', () => {
-    expect(labels(accountSettingsNavFor())).toEqual(['Profile', 'Appearance']);
-    expect(labels(accountSettingsNavFor({ notifications: false }))).toEqual(['Profile', 'Appearance']);
-    expect(labels(accountSettingsNavFor({ notifications: true }))).toEqual(['Profile', 'Appearance', 'Notifications']);
+    expect(labels(accountSettingsNavFor())).toEqual(base);
+    expect(labels(accountSettingsNavFor({ notifications: false }))).toEqual(base);
+    expect(labels(accountSettingsNavFor({ notifications: true }))).toEqual([...base, 'Notifications']);
   });
 
   it('lists Machines only when the platform offers it', () => {
-    expect(labels(accountSettingsNavFor({ machines: true }))).toEqual(['Profile', 'Appearance', 'Machines']);
+    expect(labels(accountSettingsNavFor({ machines: true }))).toEqual([...base, 'Machines']);
     expect(labels(accountSettingsNavFor({ notifications: true, machines: true }))).toEqual([
-      'Profile',
-      'Appearance',
+      ...base,
       'Notifications',
       'Machines',
     ]);
   });
 
   it('lists Logins only when the platform offers it', () => {
-    expect(labels(accountSettingsNavFor({ logins: true }))).toEqual(['Profile', 'Appearance', 'Logins']);
+    expect(labels(accountSettingsNavFor({ logins: true }))).toEqual([...base, 'Logins']);
     expect(labels(accountSettingsNavFor({ machines: true, logins: true }))).toEqual([
-      'Profile',
-      'Appearance',
+      ...base,
       'Machines',
       'Logins',
     ]);

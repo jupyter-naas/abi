@@ -186,6 +186,8 @@ def _valid_agent_presentation(agent: pb.AgentDescriptor) -> bool:
 # and small, so they stay a minor part of the bounded registry snapshot.
 MAX_APPS = 16
 MAX_APP_BYTES = 4096
+# ModuleDescriptor.maps_digest: a sha256 in hex, or empty (no maps manifests).
+_MAPS_DIGEST = re.compile(r"(?:[0-9a-f]{64})?")
 
 
 def _app_name(value: str) -> bool:
@@ -616,6 +618,11 @@ class DiscoveryService:
             "INVALID_ARGUMENT",
             "Invalid app descriptor",
         )
+        _require(
+            _MAPS_DIGEST.fullmatch(d.maps_digest) is not None,
+            "INVALID_ARGUMENT",
+            "Invalid maps digest",
+        )
         for record in state.records:
             other = record.instance.descriptor
             if req.rollout_id and record.rollout_id == req.rollout_id:
@@ -636,9 +643,10 @@ class DiscoveryService:
                     and other.agents == d.agents
                     and other.jobs == d.jobs
                     and other.models == d.models
-                    and other.apps == d.apps,
+                    and other.apps == d.apps
+                    and other.maps_digest == d.maps_digest,
                     "DESCRIPTOR_CONFLICT",
-                    "Replicas of a contract in one rollout must declare identical dependencies, agents, jobs, models and apps",
+                    "Replicas of a contract in one rollout must declare identical dependencies, agents, jobs, models, apps and maps",
                 )
         self._refuse_cycles(req, state)
 

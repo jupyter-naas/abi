@@ -8,6 +8,7 @@ import { filesBrowsePath, filesNavigationQuery } from '@/app/workspace/[workspac
 import { Header } from '@/components/shell/header';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { useFeature } from '@/hooks/use-feature';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useDeskImageUrl } from '@/hooks/use-desk-image-url';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useAppsStore } from '@/stores/apps';
@@ -18,6 +19,7 @@ import { BackgroundImageDialog } from './components/background-image-dialog';
 import { DeskWallpaper } from './components/desk-wallpaper';
 import { HomeMenuBar } from './components/home-menu-bar';
 import { buildHomeFileMenuRows } from './home-desk-nav';
+import { appsForHomeDesk } from './home-desk-apps';
 import { deskSurfaceIcons, resolveDeskImageUrl, type DeskSurfaceId } from './home-desk';
 import type { StarredItem } from '@/stores/files';
 
@@ -67,24 +69,24 @@ export default function HomePage() {
   const apps = useAppsStore((s) => s.apps);
   const starredItems = useFilesStore((s) => s.starredItems);
   const setStarredNavigation = useFilesStore((s) => s.setStarredNavigation);
-  const openFilesEntry = useFilesStore((s) => s.openFilesEntry);
+  const featureEntryPath = useFeatureEntryPath();
 
   useEffect(() => {
     if (currentWorkspaceId) void fetchApps(currentWorkspaceId);
   }, [currentWorkspaceId, fetchApps]);
 
   const surfaceIcons = deskSurfaceIcons({ chat: canChat, files: canFiles });
-  const desktopApps = apps.filter((a) => a.installed && a.url);
+  const desktopApps = appsForHomeDesk(apps);
   const desktopFiles = starredItems.filter((item) => item.workspaceId === currentWorkspaceId);
 
   const openSurface = useCallback(
     (section: DeskSurfaceId) => {
       if (!currentWorkspaceId) return;
       setActivePanelSection(section);
-      if (section === 'files') openFilesEntry(); // All Views / Workspace Files
-      router.push(getWorkspacePath(currentWorkspaceId, `/${section}`));
+      // Where it was left in this tab, else its top (Files: All Views / Workspace Files).
+      router.push(featureEntryPath(getWorkspacePath(currentWorkspaceId, `/${section}`)));
     },
-    [currentWorkspaceId, router, setActivePanelSection, openFilesEntry],
+    [currentWorkspaceId, router, setActivePanelSection, featureEntryPath],
   );
 
   const openApp = useCallback(

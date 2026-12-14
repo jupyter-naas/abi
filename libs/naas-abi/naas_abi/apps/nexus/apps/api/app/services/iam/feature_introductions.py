@@ -8,7 +8,7 @@ knows it, once (``iam_migrations``): an admin who turns it off later keeps it of
 
 Who uses it stays the levels' (``levels.level_features``): a workspace admin uses every
 feature, a Member and a Viewer those of their level (``orchestrations`` is in neither,
-``vectors`` in both) unless the deployment's ``level_features`` says otherwise.
+``vectors`` a Member's) unless the deployment's ``level_features`` says otherwise.
 """
 
 from __future__ import annotations

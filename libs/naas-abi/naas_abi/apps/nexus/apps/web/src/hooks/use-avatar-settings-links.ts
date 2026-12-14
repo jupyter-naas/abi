@@ -10,13 +10,20 @@ import { isWorkspaceSettingsPath, settingsReturnPath } from '@/lib/settings-scop
 /**
  * Where the dock's Settings opens: the last settings page, at any level, else this
  * workspace's settings when the caller opens them, else their account. A page of another
- * workspace's settings is not reopened from this one.
+ * workspace's settings is not reopened from this one. On a phone (`mobile`), with nothing
+ * remembered, the list of Settings of this workspace instead (its level tabs, every level
+ * the caller may open).
  */
-export function useSettingsHref(): string {
+export function useSettingsHref({ mobile = false }: { mobile?: boolean } = {}): string {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { access, iam } = useWorkspaceSettingsAccessView();
   const opensWorkspace = !!workspaceId && (access === 'all' || access === 'iam');
-  const fallback = opensWorkspace ? `/workspace/${workspaceId}${settingsLandingPath(access, iam)}` : '/account/profile';
+  const fallback =
+    mobile && workspaceId
+      ? `/workspace/${workspaceId}/settings`
+      : opensWorkspace
+        ? `/workspace/${workspaceId}${settingsLandingPath(access, iam)}`
+        : '/account/profile';
   const remembered = settingsReturnPath(fallback);
   const elsewhere = isWorkspaceSettingsPath(remembered) && !remembered.startsWith(`/workspace/${workspaceId}/`);
   return elsewhere ? fallback : remembered;

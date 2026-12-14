@@ -114,9 +114,7 @@ class SqliteVecAdapter(IVectorStorePort):
             if self._conn is not None:
                 return
 
-            os.makedirs(
-                os.path.dirname(self.persistence_path) or ".", exist_ok=True
-            )
+            os.makedirs(os.path.dirname(self.persistence_path) or ".", exist_ok=True)
 
             # Local import: sqlite_vec is a native dep, only pulled in when
             # the adapter is actually instantiated.
@@ -240,7 +238,10 @@ class SqliteVecAdapter(IVectorStorePort):
         return row[0] if row is not None else None
 
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         with self._lock:
             conn = self._require()
@@ -252,6 +253,7 @@ class SqliteVecAdapter(IVectorStorePort):
                     self._recorded_model(collection_name),
                     embedding_model,
                     self.count_vectors(collection_name),
+                    correct,
                 ):
                     self._record_model(conn, collection_name, embedding_model)
                 conn.execute("COMMIT")
@@ -380,12 +382,8 @@ class SqliteVecAdapter(IVectorStorePort):
 
             results: list[SearchResult] = []
             for row in rows:
-                metadata = (
-                    (_metadata(row) or None) if include_metadata else None
-                )
-                vec = (
-                    _unpack_vector(row["vector"], dim) if include_vectors else None
-                )
+                metadata = (_metadata(row) or None) if include_metadata else None
+                vec = _unpack_vector(row["vector"], dim) if include_vectors else None
                 results.append(
                     SearchResult(
                         id=row["id"],

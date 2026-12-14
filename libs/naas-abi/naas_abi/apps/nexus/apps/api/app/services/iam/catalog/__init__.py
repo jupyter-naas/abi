@@ -16,6 +16,7 @@ from __future__ import annotations
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     agents,
     apps,
+    branding,
     chat,
     code,
     datasets,
@@ -87,7 +88,10 @@ SERVICE = "nexus"
 #     ``ManageTasks`` (the ``tasks`` feature). Before it registers, the start removes them
 #     from the policies that name them (``retired_actions``): IAM refuses a catalog that
 #     drops an action a policy still names.
-VERSION = 25
+# 26: the platform's colors (``platform_branding``, platform-level: ``UpdatePlatformColors``,
+#     Platform Settings > General), no role's. Version 25 on ``main`` before it met
+#     the work platform's 25 above: 26 holds both.
+VERSION = 26
 
 _MODULES = (
     organizations,
@@ -108,6 +112,7 @@ _MODULES = (
     platform,
     users,
     drives,
+    branding,
     realtime,
 )
 

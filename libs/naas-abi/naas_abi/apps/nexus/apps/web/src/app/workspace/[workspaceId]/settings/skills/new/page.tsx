@@ -26,7 +26,7 @@ const NEW_SKILL: { name: string; slug: string; description: string; prompt: stri
 };
 
 export default function NewSkillPage() {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();

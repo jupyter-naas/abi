@@ -26,7 +26,7 @@ import {
 } from '@/lib/create-sheets-project';
 import { partitionSheetsProjects, patchSheetsProject } from '@/lib/sheets-project-actions';
 import type { SheetsSeedTemplate } from '@/lib/sheets-templates';
-import { authFetch } from '@/stores/auth';
+import { peekOfficeProjects, peekOfficeTemplates, readOfficeProjects, readOfficeTemplates } from '@/lib/office-lists';
 import {
   SHEETS_DECK_UPDATED_EVENT,
   useSheetsStore,
@@ -34,14 +34,24 @@ import {
 } from '@/stores/sheets';
 import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 
+/** Templates as the gallery reads them: every list present. */
+function withTemplateParts(rows: SheetsSeedTemplate[]): SheetsSeedTemplate[] {
+  return rows.map((row) => ({ ...row, sheets: row.sheets ?? [], assets: row.assets ?? [] }));
+}
+
 export default function SheetsIndexPage() {
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const base = `/workspace/${workspaceId}/sheets`;
-  const [projects, setProjects] = useState<SheetsProject[]>([]);
-  const [templates, setTemplates] = useState<SheetsSeedTemplate[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The lists held for the workspace show at once (no spinner); `load` refreshes them when old.
+  const [projects, setProjects] = useState<SheetsProject[]>(
+    () => peekOfficeProjects<SheetsProject>('sheets', workspaceId)?.data ?? [],
+  );
+  const [templates, setTemplates] = useState<SheetsSeedTemplate[]>(() =>
+    withTemplateParts(peekOfficeTemplates<SheetsSeedTemplate>('sheets', workspaceId)?.data ?? []),
+  );
+  const [loading, setLoading] = useState(() => !peekOfficeProjects('sheets', workspaceId));
   // "+ New …": where to start from, in a dialog.
   const [chooserOpen, setChooserOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -87,17 +97,27 @@ export default function SheetsIndexPage() {
   );
 
   const load = useCallback(
-    async (opts?: { quiet?: boolean }) => {
+    async (opts?: { quiet?: boolean; force?: boolean }) => {
       if (!workspaceId) return;
-      const quiet = Boolean(opts?.quiet);
+      const held = peekOfficeProjects<SheetsProject>('sheets', workspaceId);
+      const heldTemplates = peekOfficeTemplates<SheetsSeedTemplate>('sheets', workspaceId);
+      if (held) {
+        setProjects(held.data);
+        setLoading(false);
+        setError(null);
+      }
+      if (heldTemplates) setTemplates(withTemplateParts(heldTemplates.data));
+      if (held?.fresh && heldTemplates?.fresh && !opts?.force) return;
+      // With a list shown, the read runs in the background: no spinner, no error banner over it.
+      const quiet = Boolean(opts?.quiet) || !!held;
       if (!quiet) {
         setLoading(true);
         setError(null);
       }
       try {
         const [projRes, tmplRes] = await Promise.all([
-          authFetch(`/api/sheets/projects?workspace_id=${encodeURIComponent(workspaceId)}`),
-          authFetch(`/api/sheets/templates?workspace_id=${encodeURIComponent(workspaceId)}`),
+          readOfficeProjects('sheets', workspaceId, { force: opts?.force }),
+          readOfficeTemplates('sheets', workspaceId, { force: opts?.force }),
         ]);
         if (!projRes.ok) {
           const body = (await projRes.json().catch(() => ({}))) as { detail?: unknown };
@@ -106,13 +126,7 @@ export default function SheetsIndexPage() {
         setProjects((await projRes.json()) as SheetsProject[]);
         if (tmplRes.ok) {
           const body = (await tmplRes.json()) as SheetsSeedTemplate[];
-          setTemplates(
-            body.map((row) => ({
-              ...row,
-              sheets: row.sheets ?? [],
-              assets: row.assets ?? [],
-            })),
-          );
+          setTemplates(withTemplateParts(body));
         }
       } catch (e) {
         if (!quiet) setError((e as Error).message);

@@ -24,6 +24,8 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(URL_SEARCH.current),
   useParams: () => ({ workspaceId: 'ws-1' }),
   usePathname: () => '/workspace/ws-1/settings/orchestrations',
+  // The Policy picker atop the page opens it on another policy.
+  useRouter: () => ({ push: () => undefined }),
 }));
 vi.mock('./workflows-model', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./workflows-model')>()),

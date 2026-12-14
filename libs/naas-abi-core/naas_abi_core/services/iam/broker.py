@@ -844,6 +844,7 @@ def _discovery_subjects(action: str | None, project: str) -> list[str]:
             f"abi.mod.{project}.*.*.app.*.http",
             f"abi.mod.{project}.*.*.app.*.ws",
         ],
+        "GetModuleMaps": [f"abi.mod.{project}.*.*.maps.manifests"],
     }
     if action is None:
         for extra in reach.values():

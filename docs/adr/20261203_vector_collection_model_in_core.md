@@ -113,3 +113,22 @@ Another module reading the store saw neither, and nothing stopped a collection f
 - Collections the backfill skips stay without a model and are logged at every boot (one line each) until
   someone declares theirs.
 - No audit event is emitted for a model change (the vector store's event ontology has none for it yet).
+
+## Amendment (2026-12-07): correcting a wrong record
+
+A first model declared on a filled collection was locked as soon as it was written. A wrong declaration
+therefore could not be undone, short of re-embedding into a new collection, even though the store never embeds
+and the vectors themselves were fine. `set_collection_embedding_model` now takes `correct` (default `False`).
+
+With `correct`, the store replaces or clears a recorded model even while the collection holds vectors. The
+vectors are left as they are, and the record is rewritten:
+- `must_write_embedding_model` skips the lock;
+- every adapter (Qdrant, Qdrant in memory, sqlite-vec) passes it through;
+- the NATS contract carries it as `SetCollectionEmbeddingModelRequest.correct`. An engine older than the field
+  ignores it and refuses with `EMBEDDING_MODEL_LOCKED`, as before: a safe failure.
+
+In Nexus, only Platform Settings offers it: `PUT /api/vectors/admin/collections/{name}/model` with
+`correct: true`, for the platform admin, behind a warning in the Info tab. A workspace's route has no
+correction, and its lock message points to a platform admin. The registry's dimension check still applies.
+
+The lock itself is unchanged. Without `correct`, a recorded model of a filled collection still does not change.

@@ -6,7 +6,7 @@ SQL injection, CORS, and rate limiting.
 Maps to: docs/TEST-PROTOCOL.md Section 5.
 """
 
-from jose import jwt
+import jwt
 
 # What an older Nexus signed its tokens with: it signs nothing now, and no token
 # carrying that signature (or any HS256 one) opens the API.

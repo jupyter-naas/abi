@@ -26,6 +26,13 @@ export interface DatabaseViewsOptions<K extends string, T extends string> {
   createView: (type: T, name: string) => Omit<ViewConfig<K, T>, 'id'>;
   /** Views a workspace starts with. */
   defaultViews: () => Omit<ViewConfig<K, T>, 'id'>[];
+  /** The version of this surface's views, saved with them. A set saved under an older one
+   *  (none: 1) goes through `upgrade` once when it is read; saved again, it carries this one,
+   *  so what `upgrade` added and the person removed since is not added again. */
+  version?: number;
+  /** What a set saved under version `from` becomes: its views, kept, and any added (a view
+   *  without an id gets one). */
+  upgrade?: (views: ViewConfig<K, T>[], from: number) => (ViewConfig<K, T> | Omit<ViewConfig<K, T>, 'id'>)[];
 }
 
 export interface DatabaseViewsApi<K extends string = string, T extends string = string> {
@@ -86,9 +93,34 @@ export function sanitizeViews<K extends string, T extends string>(
 }
 
 function withIds<K extends string, T extends string>(
-  views: Omit<ViewConfig<K, T>, 'id'>[],
+  views: (ViewConfig<K, T> | Omit<ViewConfig<K, T>, 'id'>)[],
 ): ViewConfig<K, T>[] {
-  return views.map((v) => ({ ...v, id: newId() }));
+  return views.map((v) => ('id' in v && typeof v.id === 'string' ? v : { ...v, id: newId() }));
+}
+
+/** The views a surface opens with, from what localStorage holds (`raw`): the saved set,
+ *  upgraded once when saved under an older version, else the defaults; and the active one. */
+export function readSavedViews<K extends string, T extends string>(
+  raw: string | null,
+  opts: DatabaseViewsOptions<K, T>,
+): { views: ViewConfig<K, T>[]; activeViewId: string } {
+  let views = withIds(opts.defaultViews());
+  let active = '';
+  try {
+    if (raw) {
+      const parsed = JSON.parse(raw) as { views?: unknown; activeViewId?: unknown; version?: unknown };
+      const clean = sanitizeViews(parsed.views, opts);
+      if (clean) {
+        const from = typeof parsed.version === 'number' ? parsed.version : 1;
+        views = opts.upgrade && from < (opts.version ?? 1) ? withIds(opts.upgrade(clean, from)) : clean;
+        if (views.length === 0) views = withIds(opts.defaultViews());
+        if (typeof parsed.activeViewId === 'string') active = parsed.activeViewId;
+      }
+    }
+  } catch {
+    // Corrupt storage: the default views.
+  }
+  return { views, activeViewId: views.some((v) => v.id === active) ? active : views[0].id };
 }
 
 /** `opts` must be stable across renders: pass a module-level constant. */
@@ -107,23 +139,15 @@ export function useDatabaseViews<K extends string, T extends string>(
   useEffect(() => {
     if (!storageKey) return;
     setHydrated(false);
-    let loaded = withIds(opts.defaultViews());
-    let active = '';
+    let raw: string | null = null;
     try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { views?: unknown; activeViewId?: unknown };
-        const clean = sanitizeViews(parsed.views, opts);
-        if (clean) {
-          loaded = clean;
-          if (typeof parsed.activeViewId === 'string') active = parsed.activeViewId;
-        }
-      }
+      raw = localStorage.getItem(storageKey);
     } catch {
-      // Corrupt or unavailable storage — fall back to the default views.
+      // Unavailable storage — fall back to the default views.
     }
-    setViews(loaded);
-    setActiveViewId(loaded.some((v) => v.id === active) ? active : loaded[0].id);
+    const loaded = readSavedViews(raw, opts);
+    setViews(loaded.views);
+    setActiveViewId(loaded.activeViewId);
     setHydrated(true);
   }, [storageKey, opts]);
 
@@ -131,11 +155,11 @@ export function useDatabaseViews<K extends string, T extends string>(
   useEffect(() => {
     if (!storageKey || !hydrated) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ views, activeViewId }));
+      localStorage.setItem(storageKey, JSON.stringify({ views, activeViewId, version: opts.version }));
     } catch {
       // Quota or private mode — views simply stay in memory for this session.
     }
-  }, [storageKey, views, activeViewId, hydrated]);
+  }, [storageKey, views, activeViewId, hydrated, opts.version]);
 
   const activeView = useMemo(
     () => views.find((v) => v.id === activeViewId) ?? views[0],

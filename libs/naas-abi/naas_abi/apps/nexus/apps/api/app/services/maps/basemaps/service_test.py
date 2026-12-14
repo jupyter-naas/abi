@@ -219,3 +219,68 @@ def test_a_higher_seed_revision_replaces_the_system_copy_only() -> None:
     assert by_id["group"].renderer["regions"][0]["id"] == "europe" and by_id["group"].system
     # A custom basemap that took a seed id is never overwritten.
     assert by_id["mine"].title == "EMEA" and not by_id["mine"].system
+
+
+def test_the_workspace_default_is_the_deployment_one_until_set(service) -> None:
+    listed = asyncio.run(service.list("ws-1", seeds=_seeds()))
+
+    assert listed.default_id == "openstreetmap"
+    assert listed.workspace_default is None
+
+
+def test_set_and_reset_the_workspace_default(service) -> None:
+    asyncio.run(service.list("ws-1", seeds=_seeds()))
+    asyncio.run(service.save("ws-1", _custom(), user_id="u"))
+
+    assert asyncio.run(service.set_default("ws-1", "emea", user_id="u")) == "emea"
+    listed = asyncio.run(service.list("ws-1", seeds=_seeds()))
+    assert (listed.default_id, listed.workspace_default) == ("emea", "emea")
+    # Another workspace keeps the deployment default.
+    assert asyncio.run(service.list("ws-2", seeds=_seeds())).default_id == "openstreetmap"
+
+    assert asyncio.run(service.set_default("ws-1", None, user_id="u")) is None
+    listed = asyncio.run(service.list("ws-1", seeds=_seeds()))
+    assert (listed.default_id, listed.workspace_default) == ("openstreetmap", None)
+
+
+def test_the_default_must_be_a_shown_basemap_of_the_workspace(service) -> None:
+    asyncio.run(service.list("ws-1", seeds=_seeds()))
+
+    with pytest.raises(MapsBasemapValidationError):
+        asyncio.run(service.set_default("ws-1", "Not An Id", user_id="u"))
+    with pytest.raises(MapsBasemapNotFoundError):
+        asyncio.run(service.set_default("ws-1", "nowhere", user_id="u"))
+    asyncio.run(service.set_hidden("ws-1", "esri-imagery", True, user_id="u"))
+    with pytest.raises(MapsBasemapPolicyError):
+        asyncio.run(service.set_default("ws-1", "esri-imagery", user_id="u"))
+    assert asyncio.run(service.list("ws-1", seeds=_seeds())).workspace_default is None
+
+
+def test_hiding_or_deleting_the_default_falls_back_to_the_deployment_default(service) -> None:
+    asyncio.run(service.list("ws-1", seeds=_seeds()))
+    asyncio.run(service.set_default("ws-1", "esri-imagery", user_id="u"))
+
+    asyncio.run(service.set_hidden("ws-1", "esri-imagery", True, user_id="u"))
+    listed = asyncio.run(service.list("ws-1", seeds=_seeds()))
+    # Decided at read time: the stored value stays, it no longer applies.
+    assert (listed.default_id, listed.workspace_default) == ("openstreetmap", "esri-imagery")
+    asyncio.run(service.set_hidden("ws-1", "esri-imagery", False, user_id="u"))
+    assert asyncio.run(service.list("ws-1", seeds=_seeds())).default_id == "esri-imagery"
+
+    asyncio.run(service.save("ws-1", _custom(), user_id="u"))
+    asyncio.run(service.set_default("ws-1", "emea", user_id="u"))
+    asyncio.run(service.delete("ws-1", "emea"))
+    assert asyncio.run(service.list("ws-1", seeds=_seeds())).default_id == "openstreetmap"
+
+
+def test_a_list_without_seeding_reads_the_default_and_writes_nothing() -> None:
+    settings = InMemoryMapsSettingsStore()
+    service = MapsBasemapService(InMemoryMapsBasemapStore(), settings)
+    asyncio.run(service.list("ws-1", seeds=_seeds()))
+    asyncio.run(service.set_default("ws-1", "natural-earth", user_id="u"))
+    before = asyncio.run(settings.get("ws-1"))
+
+    listed = asyncio.run(service.list("ws-1", seeds=_seeds(), seed=False))
+
+    assert listed.default_id == "natural-earth"
+    assert asyncio.run(settings.get("ws-1")) == before

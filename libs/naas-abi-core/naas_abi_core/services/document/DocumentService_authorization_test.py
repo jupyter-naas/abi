@@ -27,6 +27,7 @@ from naas_abi_core.services.document.DocumentPort import (
     CollectionNotFound,
     CollectionSpec,
     DocumentNotFound,
+    DocumentWrite,
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.document.iam_catalog import CATALOG
@@ -186,6 +187,32 @@ class TestDocumentAuthorization(DataServiceContract):
                 nobody=HIDDEN,
                 granted=ANY_OK,
                 denied=ANY_OK,
+            ),
+            # A batch is authorized as its puts: Put on each document.
+            Case(
+                "put a batch of granted documents",
+                lambda d: _ns(d, "shared").put_batch(
+                    [DocumentWrite("c", "3", {"n": 3}), DocumentWrite("c", "4", {})]
+                ),
+                nobody=HIDDEN,
+                granted=ok([1, 1]),
+                denied=ok([1, 1]),
+            ),
+            Case(
+                "put a batch into a read-only collection",
+                lambda d: _ns(d, "frozen").put_batch([DocumentWrite("c", "2", {})]),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=DENY,
+            ),
+            Case(
+                "put a batch into a sealed namespace",
+                lambda d: _ns(d, "idp").put_batch(
+                    [DocumentWrite("users", "eve", {"email": "eve@example.com"})]
+                ),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=HIDDEN,
             ),
         ]
 
@@ -400,3 +427,44 @@ def test_a_batch_allows_only_what_its_single_puts_and_deletes_allow(tmp_path):
         assert written[0] is not None and written[0].version == 1
         assert shared.count("tasks") == 2
     assert owner.adapter.outbox_events("shared", "a", 10) == []
+
+
+def test_a_batch_with_one_refused_document_writes_none(tmp_path):
+    """Put on each document, as that many ``put``: the first document refused
+    fails the batch with its outcome, and none of the others is written."""
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+
+    contract = TestDocumentAuthorization()
+    root, iam = contract._owner(tmp_path)
+    h = IAMHarness(iam)
+    alice = h.user("alice")
+    h.grant(
+        alice.id,
+        statement(
+            "Allow",
+            ["document:*"],
+            [
+                "abi:document:namespace/shared",
+                "abi:document:collection/shared/*",
+                "abi:document:document/shared/c/open-*",
+            ],
+        ),
+    )
+    h.grant(
+        alice.id,
+        statement("Allow", ["document:Get"], ["abi:document:document/shared/c/*"]),
+    )
+    shared = root.for_namespace("shared")
+    with h.as_(alice):
+        assert shared.put_batch([DocumentWrite("c", "open-1", {})]) == [1]
+        with pytest.raises(PermissionDeniedError):
+            shared.put_batch(
+                [
+                    DocumentWrite("c", "open-2", {}),
+                    DocumentWrite("c", "closed", {}),
+                    DocumentWrite("c", "open-3", {}),
+                ]
+            )
+    with internal_call():
+        assert sorted(d.id for d in shared.iterate("c")) == ["1", "open-1"]

@@ -342,6 +342,8 @@ class EngineNATSDependencies:
         secret_routes: Sequence[ISecretAdapter | None] = (None,),
         agent_session: bool = False,
         work: bool = False,
+        iam: Any = None,
+        identity: Any = None,
     ) -> IEngine.Services:
         """A client engine's services: the serving engine's, through NATS.
 
@@ -354,6 +356,9 @@ class EngineNATSDependencies:
         ``agent_session``: ``services.agent_session`` is configured; the client
         then reaches the serving engine's sessions. ``work``: ``services.work`` is
         configured; the client then reaches the serving engine's work service.
+        ``iam``, ``identity``: owners this process holds itself (an engine of
+        role ``api``, on the store the serving engine shares), used instead of
+        their NATS clients, as ``build`` hands a serving engine's modules its own.
         """
         from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
             ModelRegistryNATSClient,
@@ -367,8 +372,12 @@ class EngineNATSDependencies:
         )
         self.clients.append(models)
         values: dict[str, Any] = {
-            "iam": self._client(IAMSecondaryAdapterNATSClient),
-            "identity": self._client(IdentitySecondaryAdapterNATSClient),
+            "iam": iam
+            if iam is not None
+            else self._client(IAMSecondaryAdapterNATSClient),
+            "identity": identity
+            if identity is not None
+            else self._client(IdentitySecondaryAdapterNATSClient),
             "bus": bus,
             "object_storage": ObjectStorageService(
                 self._client(ObjectStorageSecondaryAdapterNATSClient)

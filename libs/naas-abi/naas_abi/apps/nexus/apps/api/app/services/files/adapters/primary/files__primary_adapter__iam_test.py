@@ -25,6 +25,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary import (
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import ArchiveLimits
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi_core.engine.call_context import as_service_account
@@ -55,15 +56,22 @@ def storage(tmp_path) -> ObjectStorageService:
     return storage
 
 
-def _client_factory(storage: ObjectStorageService):
+def _client_factory(storage: ObjectStorageService, limits: ArchiveLimits | None = None):
     app = FastAPI()
     register_service_exception_handlers(app)
     app.include_router(files_api.router, prefix="/api/files")
     user = {"id": "member"}
-    app.dependency_overrides[files_api.get_current_user_required] = lambda: SimpleNamespace(
-        id=user["id"]
+
+    def current_user():
+        return SimpleNamespace(id=user["id"])
+
+    app.dependency_overrides[files_api.get_current_user_required] = current_user
+    # The archive route reads the user on a session of its own (it holds none
+    # while the zip streams).
+    app.dependency_overrides[files_api.get_current_user_released] = current_user
+    app.dependency_overrides[get_files_service] = lambda: FilesService(
+        storage=storage, archive_limits=limits
     )
-    app.dependency_overrides[get_files_service] = lambda: FilesService(storage=storage)
 
     def as_(user_id: str) -> AsyncClient:
         user["id"] = user_id

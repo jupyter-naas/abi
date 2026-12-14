@@ -4,7 +4,7 @@ Shared by the NATS primary and client; no new protobuf messages. A ``query``
 stream starts with a header (``QueryResult`` without rows or triples), then
 carries batches: ``SelectResult`` with rows only (SELECT), or N-Triples lines
 (CONSTRUCT/DESCRIBE and every ``export`` frame). Row values use rdflib's N3
-term syntax, as the unary ``query`` reply does.
+term syntax, as the unary ``query`` reply does, read back by ``term_from_n3``.
 """
 
 from __future__ import annotations
@@ -13,12 +13,14 @@ from collections.abc import Iterable, Iterator
 from typing import cast
 
 from naas_abi_core.proto.triple_store.v1 import triple_store_pb2
+from naas_abi_core.services.triple_store.adapters.triple_store_n3_terms import (
+    term_from_n3,
+)
 from naas_abi_core.services.triple_store.TripleStorePorts import QueryStream, Triple
 from rdflib import BNode
 from rdflib.plugins.parsers.ntriples import DummySink, W3CNTriplesParser
 from rdflib.plugins.serializers.nt import _nt_row
 from rdflib.term import Node
-from rdflib.util import from_n3
 
 FRAME_BYTES = 256 * 1024
 
@@ -56,10 +58,18 @@ def row_frames(
 
 def decode_rows(frame: bytes) -> list[dict[str, Node]]:
     batch = triple_store_pb2.SelectResult.FromString(frame)
-    return [
-        {name: cast(Node, from_n3(value)) for name, value in row.bindings.items()}
-        for row in batch.rows
-    ]
+    # A value repeated in the frame is decoded once: terms are immutable.
+    terms: dict[str, Node] = {}
+    rows = []
+    for row in batch.rows:
+        decoded: dict[str, Node] = {}
+        for name, value in row.bindings.items():
+            term = terms.get(value)
+            if term is None:
+                term = terms[value] = cast(Node, term_from_n3(value))
+            decoded[name] = term
+        rows.append(decoded)
+    return rows
 
 
 def nt_line(triple: Triple) -> str:

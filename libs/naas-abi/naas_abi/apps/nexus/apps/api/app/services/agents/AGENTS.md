@@ -35,8 +35,13 @@ the workspace built is `nexus:UseAgent` and the roles. The rows hold each agent'
 - **A `model_id` is a name.** `POST /` and `PATCH /{id}` refuse one that is not letters, digits and `. _ : @ + / -`
   with no empty, `.` or `..` part (`model_id_refusal`, 422): it names a model or an agent on a workspace's ABI
   server, and chat places it in that server's URL as one encoded path segment, with the server's token in a header.
-- **A remote agent is listed while its module is READY** (`_served`, from discovery; all rows when discovery cannot
-  be read). Its row is kept while the module is away, never deleted.
+- **A remote agent is listed while its module is READY** (`served_agents`, from discovery; all rows when discovery
+  cannot be read). Its row is kept while the module is away, never deleted.
+- **A listing reads discovery from its snapshot and locks only to reconcile.** `served_agents` and the presentation
+  of remote rows share one snapshot per API process (`_remote_presentation`), read again when older than
+  `REMOTE_PRESENTATION_SECONDS` (one read in flight per event loop) and by every reconcile. A plain `GET /` takes no
+  lock; a reconcile (`POST /sync` by a writer, or the seeding of an empty roster) takes the workspace's lock and reads
+  the roster again under it before writing.
 - **A remote agent runs in its own workspace.** The run is placed in its agent row's workspace, the one
   `authorize_agent_use` cleared it in (`ResolvedProvider.run_workspace_id`), never the workspace a request names: a
   turn with only a conversation id, or naming another workspace, changes nothing.
@@ -53,3 +58,6 @@ uv run --frozen pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/a
 `adapters/primary/agents__primary_adapter__FastAPI_iam_test.py`: who lists, changes and reads agents, the roster
 exactly what IAM allows (a Deny removes an agent), no role listing a module agent without a policy, remote agents
 listed while served; chat's refusal is in `chat/.../chat__primary_adapter__FastAPI_test.py`.
+`adapters/primary/agents__primary_adapter__FastAPI_list_cache_test.py`: the discovery snapshot (one read within the
+TTL, read again when stale, every row when unreadable) and the workspace lock (plain reads concurrent, reconciles
+serialized, an empty roster seeded once).

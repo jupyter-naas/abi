@@ -64,6 +64,123 @@
 
 <!-- version list -->
 
+## v6.14.0 (2026-12-11)
+
+### Bug Fixes
+
+- **core**: Rename the agent tool loop variables that shadowed the tool import (ruff F402)
+  ([`0d155cc`](https://github.com/jupyter-naas/abi/commit/0d155cc9d387fd9d58ad03db42679a0e21b92140))
+
+### Features
+
+- **discovery**: GetModuleMaps action and maps digest checks
+  ([`59a78d3`](https://github.com/jupyter-naas/abi/commit/59a78d3c62a29bb8210adec9b56348bb88d555cb))
+
+
+## v6.13.0 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+### Performance Improvements
+
+- **core**: Read the activity log across actors by its time index
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`1d5712f`](https://github.com/jupyter-naas/abi/commit/1d5712f9245b135ef0128458c3aba25591cf8b03))
+
+
+## v6.12.0 (2026-12-08)
+
+
+## v6.11.1 (2026-12-08)
+
+### Bug Fixes
+
+- **nexus**: Coordination starts on the engine's bus and key-value store
+  ([#1888](https://github.com/jupyter-naas/abi/pull/1888),
+  [`35f207c`](https://github.com/jupyter-naas/abi/commit/35f207c88aff761a191bf2758465261db09c9a88))
+
+
+## v6.11.0 (2026-12-08)
+
+### Features
+
+- **core**: A wrong embedding model of a filled collection can be corrected
+  ([`931098a`](https://github.com/jupyter-naas/abi/commit/931098acf00e5f6ae42d2e0a5c2ae64820ab0e73))
+
+- **document**: Put_batch, a list of writes in one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`65b3b56`](https://github.com/jupyter-naas/abi/commit/65b3b5675c635c3998ca5e0bc000447db708e871))
+
+- **iam**: Group-membership reads cached in the service
+  ([#1850](https://github.com/jupyter-naas/abi/pull/1850),
+  [`b25bd5e`](https://github.com/jupyter-naas/abi/commit/b25bd5e43e0996da152164eb9b9228d588724a59))
+
+### Performance Improvements
+
+- **activity_log**: A batch stored in one put_batch, one call and one transaction
+  ([#1847](https://github.com/jupyter-naas/abi/pull/1847),
+  [`8bae665`](https://github.com/jupyter-naas/abi/commit/8bae6653114c731b3804da3e83ae5bc2372e93bd))
+
+- **core**: SELECT bindings read back without from_n3 for the forms the engine sends
+  ([#1849](https://github.com/jupyter-naas/abi/pull/1849),
+  [`6ea6213`](https://github.com/jupyter-naas/abi/commit/6ea6213efab4017120602de5c956984bb6e77f3b))
+
+### Testing
+
+- **core**: The bus adapter's third raw send, publish_many (#1827), goes through claim_check like
+  the other two
+  ([`be67960`](https://github.com/jupyter-naas/abi/commit/be679606e2005600d1c182c09a9c598bff8a85d3))
+
+
+## v6.10.1 (2026-12-07)
+
+### Bug Fixes
+
+- **bus**: JetStream publish_many flushes once per batch, not once per message
+  ([#1827](https://github.com/jupyter-naas/abi/pull/1827),
+  [`54d8e06`](https://github.com/jupyter-naas/abi/commit/54d8e06fde5f5aabe6acea74dbf80722926e7884))
+
+
+## v6.10.0 (2026-12-04)
+
+### Features
+
+- **iam**: Read principals, group members and memberships in batches
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`ec555a7`](https://github.com/jupyter-naas/abi/commit/ec555a773543987ca7919b299c3f817c4fc9f437))
+
+
+## v6.9.1 (2026-12-04)
+
+### Bug Fixes
+
+- **object-storage**: The FS adapter streams an upload outside its lock and leaves no temp file
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`d9ce192`](https://github.com/jupyter-naas/abi/commit/d9ce192bd4ca1a997ec8d5d4ef245859d4d7661b))
+
+
+## v6.9.0 (2026-12-04)
+
+### Documentation
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+### Features
+
+- **object-storage**: Recursive listing with sizes, bounded by the caller
+  ([`d5e1172`](https://github.com/jupyter-naas/abi/commit/d5e117266137a65a0dd8b98606a4e5f15aa8429f))
+
+### Testing
+
+- **object-storage**: Keep the summaries test helper untyped, as its neighbours
+  ([`7fd2e0f`](https://github.com/jupyter-naas/abi/commit/7fd2e0f762387eea05137bbac2d879687417a7b4))
+
+
 ## v6.8.0 (2026-12-03)
 
 ### Bug Fixes
