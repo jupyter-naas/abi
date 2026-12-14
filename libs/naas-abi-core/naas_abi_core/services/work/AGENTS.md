@@ -226,16 +226,22 @@ Kernel catalog (`kernel_catalogs.py`, the broker's
 - **The agents' accounts** (`host/agent_accounts.py`, `AgentAccounts`; the form and the policy are IAM's,
   `services/iam/AGENTS.md`, "Principals"). Each coordinator, each thread's agent and each Master has its own service
   account (`coordinator/<org>/<person>/<key>`, `thread/<org>/<person>/<key>`, `master/<org>/<person>`), owned by its
-  person and acting on their behalf. `switch_on(name, reach)` makes it at the first switch-on and makes it active
-  again at the next (only its person, in their own call: the consent is theirs); `switch_off` suspends it (the
-  consent is revoked); `follow` moves a thread's reach to the projects of its tasks; `delete(name, why)` deletes it
-  with its coordinator (its project deleted, its person no longer in the organisation). IAM does each as `work`, the
-  only account that may. Each change and each consent goes to the history: `work.agent_account_created`, `_resumed`,
+  person and acting on their behalf. `switch_on(name, reach)` makes a coordinator's at the first switch-on and makes
+  it active again at the next: only its person, in their own call (`in_person`: their own session, or Nexus for them
+  as they are signed in; never code that acts for them, a work agent's account, a module, the work service or the
+  engine), as the consent is theirs. `open_from(name, reach, consent)` makes a thread's agent's or a Master's from
+  the consent of the coordinator it serves, as stored: no consent of its own is given or recorded. `switch_off`
+  suspends it (the consent is revoked); `follow` moves a thread's reach to the projects of its tasks; `delete(name,
+  why)` deletes it with its coordinator (its project deleted, its person no longer in the organisation), and records
+  the consent revoked only if it was still given. These three check nothing: the caller checked
+  `work:ConfigureCoordinator` on that coordinator as its person, or the cause is the system's. IAM does each as
+  `work`, the only account that may. Each change and each consent goes to the history: `work.agent_account_created`, `_resumed`,
   `_suspended`, `_reach`, `_deleted` (with `why`), `work.coordinator_consent_given`, `_revoked`.
 - **Who a coordinator acts as.** For each background action and each tool call, `acting(name, consent)` mints in
   process a delegation from the coordinator's stored consent (`abi:delegated:agent`: the account as the actor, the
   person as the user), as a job run for a user does (engine `AGENTS.md`, "Who a run runs as"), and runs the block
-  under it. It is never stored; a call over NATS sends it as it is (`NatsRPCClient`), never the engine's own
+  under it. It is never stored; a call over NATS sends it (`NatsRPCClient`; a stream keeps it for its frames, the
+  engine's source renews it at half its life, the next host sends it on: engine `AGENTS.md`), never the engine's own
   delegation for the person, and an account's context without one calls nothing over NATS. IAM checks both the
   account's policy and the person's rights. No consent, a consent of another person, an account switched off or
   deleted, a person suspended or deleted: `NotActing` (a `PermissionDeniedError`), whose `reason` and message say
@@ -888,10 +894,12 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   project), `schedules/domain/schedules_test.py` (each change refused once a move saved first),
   `host/schedules_change_events_test.py`, and the adapters' contracts (`document_schedule_jobs_test.py`,
   `iam_owner_access_test.py`).
-- The agents' accounts: `host/agent_accounts_test.py` (a switch-on by its person alone, the history of each change and
+- The agents' accounts: `host/agent_accounts_test.py` (a switch-on by its person alone, in their own call, never by
+  code that acts for them; a thread and a Master from the coordinator's consent; the history of each change and
   consent, a delegation from the consent in its scope only and never kept, no consent or another's, a switch-off that
-  stops a delegation made before, a person suspended or deleted, a delete, a thread that follows its task, the
-  delegation over NATS); IAM's side in `services/iam/agent_accounts_test.py`, `agent_session`'s in its
+  stops a delegation made before, a person suspended or deleted, a delete, no second revocation after a switch-off, a
+  thread that follows its task; over NATS: the delegation as it is, a stream read in another thread, the next hop, a
+  renewal past half its life); IAM's side in `services/iam/agent_accounts_test.py`, `agent_session`'s in its
   `tests/agent_session_agent_accounts_test.py`.
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a

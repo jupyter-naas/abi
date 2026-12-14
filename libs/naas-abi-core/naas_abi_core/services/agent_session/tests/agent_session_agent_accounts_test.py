@@ -23,6 +23,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
     EventKind,
+    McpKeyRefusedError,
     SessionNotFoundError,
     SessionState,
 )
@@ -268,3 +269,31 @@ def test_alone_it_owns_no_session(world):
         pytest.raises(PermissionDeniedError, match="never owns a session"),
     ):
         world.service.start(workspace_id="ws-1", profile_id="fake")
+    # Each owning call names its own action, and the MCP route refuses with its own error.
+    with (
+        use_call_context(alone),
+        pytest.raises(PermissionDeniedError) as refused,
+    ):
+        world.service.list()
+    assert refused.value.action == "agent_session:ListSessions"
+    with use_call_context(alone), pytest.raises(McpKeyRefusedError):
+        world.service.mcp_session(f"abi:agent_session:session/{world.alice.id}/s1")
+
+
+def test_the_activity_log_names_the_account_that_acted(world):
+    from types import SimpleNamespace
+
+    entries = []
+    log = SimpleNamespace(record=entries.append)
+    wired = world.service._services
+    world.service._services = SimpleNamespace(
+        activity_log=log, activity_log_available=lambda: True
+    )
+    try:
+        with world.coordinator() as context:
+            world.service._record_activity("agent_session.test", {"a": 1})
+    finally:
+        world.service._services = wired
+    (entry,) = entries
+    assert entry.actor_id == world.alice.id
+    assert entry.attributes == {"a": 1, "acting_account": context.principal.id}

@@ -1702,9 +1702,12 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   its policy on the session). The sandbox calls act for the owner, as for any
   session; the MCP session key stays a personal key of the owner, narrowed;
   the agent's own permission requests and questions go to the owner as for
-  any session. Such an account **never owns a session**: alone (no user in
-  the call, named by its name or by its id only), its start and every other
-  owning call is `PermissionDeniedError`. Any other actor that is not first
+  any session. The activity log's entries of such a call are the person's,
+  with the account as `acting_account`. Such an account **never owns a
+  session**: alone (no user in the call, named by its name or by its id only),
+  its start and every other owning call is `PermissionDeniedError` on that
+  call's action (`agent_session:StartSession`, `ListSessions`, `Prompt`...),
+  and the MCP route's `McpKeyRefusedError`. Any other actor that is not first
   party and acts for a user (a module's delegation) is recorded the same way.
 - **Only the owner acts.** A write by anyone else, a platform admin included,
   is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
@@ -2852,7 +2855,8 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   person kept from the feature, after a switch-off (a delegation made before
   included); its person's run session answered and prompted; another
   person's run session, and its person's outside its scope, refused; alone
-  (by name or by id only), it owns no session.
+  (by name or by id only), it owns no session (the refused action named, the
+  MCP route's own error); the activity log names the acting account.
 - `agent_session_authorization_test.py`: the `AuthorizationContract` in
   process and over NATS (`TakeOver` too), ownership, placement, the admin
   view; over NATS, another user gets not found and a delegated token acts

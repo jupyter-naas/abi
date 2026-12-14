@@ -878,14 +878,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     # -- who ----------------------------------------------------------------------
 
-    def _principal(self) -> str:
+    def _principal(self, action: str) -> str:
         """Whose the call is: its user, else its actor. A work agent's account
         (``iam.agent_accounts``: a coordinator, a thread's agent, a Master) acts
-        for its person only: alone, it owns nothing (``PermissionDeniedError``)."""
+        for its person only: alone, it owns nothing (``PermissionDeniedError``
+        on ``action``, the operation refused)."""
         context = current_call_context()
         if context.on_behalf_of is None and self._is_agent_account(context.principal):
             raise PermissionDeniedError(
-                "StartSession",
+                CATALOG.qualified(action),
                 "agent_session",
                 message=(
                     "A work agent's account acts on behalf of its person: it never "
@@ -937,15 +938,20 @@ class AgentSessionService(ServiceBase, AgentSessions):
         return None
 
     def _record_activity(self, event_type: str, attributes: dict[str, Any]) -> None:
-        """One entry of the activity log, by the call's actor (fail-open)."""
+        """One entry of the activity log, by the call's user, else its actor
+        (fail-open); ``acting_account``: the service account that acted for that
+        user (a work agent's), as in the audit events' ``actor``."""
         if not (self.services_wired and self.services.activity_log_available()):
             return
         from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
 
         try:
+            acting = self._acting_account()
+            if acting is not None:
+                attributes = {**attributes, "acting_account": acting}
             self.services.activity_log.record(
                 ActivityEvent(
-                    actor_id=self._principal(),
+                    actor_id=call_subject() or ANONYMOUS_PRINCIPAL.id,
                     event_type=event_type,
                     attributes=attributes,
                 )
@@ -971,7 +977,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         ``Cancel`` by an account of ``CANCELS_FOR_OWNERS`` for no user is IAM's
         alone."""
         session = self._check(action, session_id)
-        principal = self._principal()
+        principal = self._principal(action)
         if (
             self._guard.enforcing
             and principal != session.owner
@@ -1017,7 +1023,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         order: the caller sees the machine and owns it (else 404), it is
         active (``MACHINE_REMOVED``), it is online (``MACHINE_OFFLINE``); then
         the mode."""
-        principal = self._principal()
+        principal = self._principal("StartSession")
         self._guard.create(
             "StartSession",
             "session",
@@ -1534,7 +1540,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
     ) -> SessionPage:
         """The caller's own sessions, newest first."""
         page = self.store.list_sessions(
-            owner=self._principal(),
+            owner=self._principal("ListSessions"),
             workspace_id=workspace_id,
             state=state,
             cursor=cursor,
@@ -1611,12 +1617,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
         except StoredSessionNotFound:
             raise McpKeyRefusedError() from None
         key = session.mcp_key
+        try:
+            principal = self._principal("GetSession")
+        except PermissionDeniedError:
+            raise McpKeyRefusedError() from None
         if (
             key is None
             or key.accepts(ref, self.clock.now()) is None
             or session.state not in LIVE_STATES
             or session.runner is None
-            or (self._guard.enforcing and self._principal() != session.owner)
+            or (self._guard.enforcing and principal != session.owner)
         ):
             raise McpKeyRefusedError()
         try:

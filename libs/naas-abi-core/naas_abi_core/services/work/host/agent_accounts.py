@@ -1,13 +1,15 @@
 """The service accounts of the work agents (a coordinator, a thread's agent, a Master), each acting on behalf of its
 person: their life, their person's consent, and the delegation each action runs under.
 
-- **Life.** `switch_on` makes the account at the first switch-on of its coordinator by its person, and makes it active
-  again at a next one; `switch_off` suspends it; `delete` deletes it with its coordinator (its project deleted, its
-  person no longer in the organisation). `follow` moves a thread's account to the projects of its tasks. IAM does each
-  as the work service's account (`work`), the only one that may (`agent_accounts.SEALS`). Each, and each consent given
-  or revoked, goes to the work service's history (`work.agent_account_*`, `work.coordinator_consent_*`).
-- **Consent.** Given at a switch-on, by the person of the account alone, and stored on the coordinator's config by
-  the domain (`Consent`: `by`, `at`). Revoked at a switch-off.
+- **Life.** `switch_on` makes a coordinator's account at the first switch-on of the coordinator by its person, and
+  makes it active again at a next one; `open_from` makes the account of a thread's agent or of a Master from the
+  consent of the coordinator it serves; `switch_off` suspends it; `delete` deletes it with its coordinator (its project
+  deleted, its person no longer in the organisation). `follow` moves a thread's account to the projects of its tasks.
+  IAM does each as the work service's account (`work`), the only one that may (`agent_accounts.SEALS`). Each, and each
+  consent given or revoked, goes to the work service's history (`work.agent_account_*`, `work.coordinator_consent_*`).
+- **Consent.** Given at a coordinator's switch-on, by its person alone, in their own call (`in_person`: never code
+  that acts for them, a work agent's account included), and stored on the coordinator's config by the domain
+  (`Consent`: `by`, `at`). Revoked at a switch-off.
 - **Delegation.** `acting(name, consent)` runs a block as the account on behalf of its person: for each background
   action and each tool call, the engine mints in process an `abi:delegated:agent` token (the account as the actor, the
   person as the user) from the consent, as a job run for a user does (engine `AGENTS.md`, "Who a run runs as"). It is
@@ -27,11 +29,11 @@ from naas_abi_core.engine.call_context import (
     CallContext,
     Principal,
     as_service_account,
-    call_subject,
     current_call_context,
     use_call_context,
 )
 from naas_abi_core.engine.nats_auth import AGENT_AUDIENCE
+from naas_abi_core.services.agent_session.SessionCredentials import in_person
 from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.IAMPorts import (
     TOKEN_TYPE_SESSION,
@@ -102,30 +104,64 @@ class AgentAccounts:
     # -- life -----------------------------------------------------------------------------------------------------
 
     def switch_on(self, name: str, reach: Sequence[str]) -> PrincipalRecord:
-        """Its person switches its coordinator on, and so consents that its account acts for them in `reach` (the
-        containers it acts in): the account is made, or made active again. Only the account's person, in their own
-        call, switches it on: anyone else gets `PermissionDeniedError`."""
+        """Its person switches their coordinator on, and so consents that its account acts for them in `reach` (the
+        containers it acts in): the account is made, or made active again. A coordinator's account only (a thread's
+        or a Master's: `open_from`). Only the account's person, in their own call (`in_person`: their own session,
+        or Nexus for them as they are signed in), switches it on: anyone else, and any code that acts for them (a
+        work agent's account, a module, the work service, the engine), gets `PermissionDeniedError`."""
         account = _parsed(name)
-        if call_subject() != account.person:
+        if account.form != "coordinator":
+            raise ValueError(
+                f"{name!r} is not a coordinator's account: a thread's or a Master's opens from a consent (open_from)"
+            )
+        if not in_person(current_call_context(), account.person):
             raise PermissionDeniedError(
                 "work:ConfigureCoordinator",
                 account.resource,
-                message="Only its person switches a coordinator on: the consent is theirs",
+                message="Only its person switches a coordinator on, in their own call: the consent is theirs",
             )
-        before = self._find(name)
+        record = self._open(account, reach)
+        self._record("coordinator_consent_given", _attributes(account, record, reach))
+        return record
+
+    def open_from(
+        self, name: str, reach: Sequence[str], consent: ConsentLike | None
+    ) -> PrincipalRecord:
+        """The account of a thread's agent or of a Master is made (or made active again) from the consent of the
+        coordinator it serves (`consent`, as stored): no consent of its own is given or recorded here, and the person
+        is not asked again. The caller is the work service, for that coordinator (its host, or the coordinator's own
+        delegation). `NotActing` when that consent is missing or not its person's."""
+        account = _parsed(name)
+        if account.form == "coordinator":
+            raise ValueError(
+                f"{name!r} is a coordinator's account: only its person switches it on (switch_on)"
+            )
+        if consent is None:
+            raise NotActing(name, "no_consent")
+        if consent.by != account.person:
+            raise NotActing(name, "consent_of_another")
+        return self._open(account, reach)
+
+    def _open(
+        self, account: agent_accounts.AgentAccount, reach: Sequence[str]
+    ) -> PrincipalRecord:
+        before = self._find(account.name)
         with as_service_account(WORK_ACCOUNT):
-            record = self._iam.create_agent_account(name, reach=list(reach))
+            record = self._iam.create_agent_account(account.name, reach=list(reach))
         attributes = _attributes(account, record, reach)
         if before is None:
             self._record("agent_account_created", attributes)
         elif before.status != "active":
             self._record("agent_account_resumed", attributes)
-        self._record("coordinator_consent_given", attributes)
         return record
 
     def switch_off(self, name: str) -> PrincipalRecord | None:
         """The consent is revoked: the account is suspended, at once (a delegation already made is denied at its next
-        check). None when there is no account. Done again, nothing more."""
+        check). None when there is no account. Done again, nothing more.
+
+        No check here: the caller already checked `work:ConfigureCoordinator` on that coordinator as its person (a
+        switch-off), or the cause is the system's (a person who left, a scope removed). The history records the
+        caller as who revoked it."""
         account = _parsed(name)
         record = self._find(name)
         if record is None or record.status != "active":
@@ -138,7 +174,8 @@ class AgentAccounts:
         return record
 
     def follow(self, name: str, reach: Sequence[str]) -> PrincipalRecord:
-        """The account now acts in `reach` (a thread that follows a task of another project)."""
+        """The account now acts in `reach` (a thread that follows a task of another project). No check here: the
+        caller is the work service, which moved the thread's task."""
         account = _parsed(name)
         record = self._find(name)
         if record is None:
@@ -150,14 +187,17 @@ class AgentAccounts:
 
     def delete(self, name: str, why: str) -> PrincipalRecord | None:
         """Delete the account with its coordinator, its thread or its Master (`why`: `deleted`, `project_deleted`,
-        `left_organisation`...). None when there is none; done again, nothing more."""
+        `left_organisation`...). None when there is none; done again, nothing more. No check here, as for
+        `switch_off`: the caller checked the person's right, or the cause is the system's. A coordinator's consent is
+        recorded as revoked only if it was still given (an active account): a switch-off revoked it already."""
         account = _parsed(name)
         record = self._find(name)
         if record is None or record.status == "deleted":
             return record
+        was_active = record.status == "active"
         with as_service_account(WORK_ACCOUNT):
             record = self._iam.delete_agent_account(record.id)
-        if account.form == "coordinator":
+        if account.form == "coordinator" and was_active:
             self._record("coordinator_consent_revoked", _attributes(account, record))
         self._record(
             "agent_account_deleted", {**_attributes(account, record), "why": why}
