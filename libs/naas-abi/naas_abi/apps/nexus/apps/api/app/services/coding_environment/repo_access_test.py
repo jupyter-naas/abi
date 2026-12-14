@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.placements import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam.names import encode_segment
+from naas_abi_core.services.source_control.SourceControlPorts import Repo
 from naas_abi_core.services.source_control.SourceControlService import repo_key
 
 
@@ -170,3 +171,20 @@ def test_nexus_refuses_a_repository_of_a_named_forge(nexus: NexusIam) -> None:
         for repo_id in ("github:abi/lib", "GitHub:abi/lib", "github:abi/sub/lib"):
             with pytest.raises(repo_access.RepoNotInWorkspace):
                 repo_access.authorize_repo(nexus.iam, repo_id, "ws-1", write=False)
+
+
+def test_nexus_keeps_only_the_repositories_it_can_open() -> None:
+    def repo(owner: str, name: str, forge: str = "") -> Repo:
+        return Repo(
+            id=f"{owner}/{name}",
+            name=name,
+            owner=owner,
+            default_branch="main",
+            clone_url="",
+            html_url="",
+            forge=forge,
+        )
+
+    kept = repo("abi", "lib")
+    listed = [kept, repo("grp/sub", "proj"), repo("abi", "lib", forge="github")]
+    assert repo_access.nexus_repos(listed) == [kept]

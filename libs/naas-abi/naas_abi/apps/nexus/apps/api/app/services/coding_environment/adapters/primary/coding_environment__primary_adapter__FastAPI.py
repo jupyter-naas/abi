@@ -54,6 +54,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access im
     RepoNameTaken,
     belongs_to_workspace,
     grant_write,
+    nexus_repos,
     place_created_repo,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
@@ -506,7 +507,7 @@ async def list_repos(
     if source_control is None or iam is None:
         return []
     try:
-        repos = await run_in_threadpool(source_control.list_repos)
+        repos = nexus_repos(await run_in_threadpool(source_control.list_repos))
     except SourceControlError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     items = [

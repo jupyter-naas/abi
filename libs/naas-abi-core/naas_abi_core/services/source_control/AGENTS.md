@@ -132,6 +132,8 @@ GitLab): `SourceControlService(adapter, forges={"github": github_adapter})`.
   an owner can have up to 20 segments (`gitlab:group/sub/app`,
   `names.repo_id_ok(repo_id, nested=True)`). On any other forge a nested owner
   is not found (an id) or `ValidationError` (`ensure_repo`, `create_repo`).
+  Nexus opens `<owner>/<name>` ids only: with a GitLab default forge, its
+  repository lists leave out projects in subgroups (`repo_access.nexus_repos`).
 - Tests: `tests/source_control_forges_test.py` (the landing scenario on a
   named forge, routing, lists, IAM, a NATS facade), the live GitHub and GitLab
   tests (a named-forge class each), and

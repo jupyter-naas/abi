@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import replace
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
@@ -85,6 +86,15 @@ def on_default_forge(repo_id: str) -> bool:
     (``<owner>/<name>``). Nexus works on that forge only: an id that names a
     forge (``<forge>:<owner>/<name>``) is never a workspace's repository."""
     return ":" not in repo_id
+
+
+def nexus_repos(repos: Iterable[Repo]) -> list[Repo]:
+    """The repositories of ``repos`` that Nexus can open: those of the default
+    forge whose id is ``<owner>/<name>``. A GitLab default forge also lists
+    projects in subgroups (``owner="group/sub"``); Nexus leaves them out."""
+    return [
+        repo for repo in repos if not repo.forge and _REPO_ID.match(f"{repo.owner}/{repo.name}")
+    ]
 
 
 def canonical_repo_id(repo_id: str) -> str:
