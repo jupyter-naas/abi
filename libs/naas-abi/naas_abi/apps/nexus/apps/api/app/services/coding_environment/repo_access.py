@@ -13,6 +13,9 @@ A repository id from a request is never trusted on its own (a repo id a client n
 * the grant itself (``AddCollaborator``, an admin action) is made as ``api``,
   only after that check passed.
 
+Nexus works on the engine's default forge only: an id that names another
+forge (``<forge>:<owner>/<name>``) is never a workspace's repository.
+
 An environment is the same: ``environment/<owner>/<id>``, placed in the
 workspace it was provisioned for, and personal to its owner.
 """
@@ -47,7 +50,7 @@ from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService
 from naas_abi_core.services.iam.names import NONE, PLATFORM, encode_id, encode_segment
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
-from naas_abi_core.services.source_control.SourceControlPorts import Repo
+from naas_abi_core.services.source_control.SourceControlPorts import Repo, SourceControlError
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
     repo_key,
@@ -77,6 +80,13 @@ class EnvironmentNotInWorkspace(LookupError):
     """The environment was provisioned for another workspace."""
 
 
+def on_default_forge(repo_id: str) -> bool:
+    """Whether ``repo_id`` is a repository of the engine's default forge
+    (``<owner>/<name>``). Nexus works on that forge only: an id that names a
+    forge (``<forge>:<owner>/<name>``) is never a workspace's repository."""
+    return ":" not in repo_id
+
+
 def canonical_repo_id(repo_id: str) -> str:
     """The id IAM places a repository under: lowercase, as the forge looks it up."""
     return encode_segment(repo_key(repo_id))
@@ -100,7 +110,9 @@ def authorize_repo(
     caller. Runs in the request's call context."""
     if iam is None:
         raise AuthorizationUnavailable("Authorization is unavailable")
-    if not repo_id or not belongs_to_workspace(iam, repo_id, workspace_id):
+    if not repo_id or not on_default_forge(repo_id):
+        raise RepoNotInWorkspace(repo_id)
+    if not belongs_to_workspace(iam, repo_id, workspace_id):
         raise RepoNotInWorkspace(repo_id)
     name = ServiceGuard(CATALOG, lambda: iam).name("repo", repo_key(repo_id))
     action = "source_control:UpsertFile" if write else "source_control:ListContents"
@@ -137,6 +149,28 @@ def grant_write(sc: SourceControlService, repo_id: str, username: str) -> None:
     once ``authorize_repo(..., write=True)`` passed."""
     with as_service_account("api"):
         sc.add_collaborator(repo_id=repo_id, username=username, permission="write")
+
+
+def ensure_author(sc: SourceControlService, *, external_id: str, email: str, username: str) -> None:
+    """Make the author's account on the forge, for authorship only: Nexus writes
+    with the service's own credentials. A forge without user accounts (a GitHub
+    App, a GitLab bot) has no account to make, and the commit names the author."""
+    try:
+        sc.ensure_user(external_id=external_id, email=email, username=username)
+    except NotImplementedError:
+        return
+
+
+def user_git_token(sc: SourceControlService, *, username: str) -> str:
+    """A git token of ``username`` for a runtime to clone with. A forge without
+    user accounts has none: that is a ``SourceControlError``, which the routes
+    give back as a runtime that is not ready, not as a server error."""
+    try:
+        return sc.mint_git_token(user_id=username)
+    except NotImplementedError as exc:
+        raise SourceControlError(
+            "The forge has no user accounts, so a runtime cannot clone as the user"
+        ) from exc
 
 
 def ensure_shared_repo(sc: SourceControlService, *, owner: str, name: str) -> Repo:

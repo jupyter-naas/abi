@@ -26,7 +26,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.placements import (
     place_many,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import as_service_account, use_call_context
+from naas_abi_core.services.iam.names import encode_segment
+from naas_abi_core.services.source_control.SourceControlService import repo_key
 
 
 class _Rows:
@@ -151,3 +153,20 @@ async def test_an_environment_placed_elsewhere_stays_there(nexus: NexusIam) -> N
         )
     db = _Db(environments=[("env-1", "ws-1", "member", None)])
     assert await repo_access.workspace_environments(db) == []
+
+
+def test_nexus_refuses_a_repository_of_a_named_forge(nexus: NexusIam) -> None:
+    """Nexus works on the default forge only: an id with a forge is not this
+    workspace's, even when a platform admin placed that repository in it."""
+    _, repos = kernel_services(nexus)
+    place_repo(nexus, repos, "abi/lib", "ws-1")
+    outside = encode_segment(repo_key("github:abi/lib"))
+    container = workspace_container("org-1", "ws-1")
+    with as_service_account("engine"):
+        nexus.iam.put_placement("source_control", outside, container)
+        nexus.iam.put_placement("source_control", f"{outside}/*", container)
+    with use_call_context(nexus.context("member")):
+        repo_access.authorize_repo(nexus.iam, "abi/lib", "ws-1", write=False)
+        for repo_id in ("github:abi/lib", "GitHub:abi/lib", "github:abi/sub/lib"):
+            with pytest.raises(repo_access.RepoNotInWorkspace):
+                repo_access.authorize_repo(nexus.iam, repo_id, "ws-1", write=False)

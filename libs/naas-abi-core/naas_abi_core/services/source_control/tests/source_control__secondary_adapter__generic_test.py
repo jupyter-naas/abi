@@ -7,11 +7,15 @@ The landing scenario runs when the class also gives two fixtures:
 
 - ``adapter``: an instance of the adapter;
 - ``scratch_repo``: the id (``owner/name``) of a repository with a default
-  branch and at least one commit, that the scenario may write to.
+  branch and at least one commit, that the scenario may write to. It is a full
+  id (``<forge>:<owner>/<name>``) when ``landing_service`` puts the adapter on
+  a named forge.
 
 A class that cannot give them (an adapter tested with a fake HTTP session)
 skips the scenario, and the skip says why. The scenario goes through
-``SourceControlService`` (no IAM wired), so the service's own checks run too.
+``SourceControlService`` (no IAM wired), so the service's own checks run too:
+``landing_service`` makes it, with the adapter as the default forge unless a
+class says otherwise.
 It writes on a new branch with a unique name, so two live runs never collide,
 and it deletes that branch at the end, whatever happens.
 """
@@ -25,6 +29,7 @@ from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 
 import pytest
+from naas_abi_core.services.source_control.names import full_repo_id
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
@@ -39,6 +44,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
+    ALL_FORGES,
     SourceControlService,
 )
 
@@ -110,6 +116,11 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
             "scenario needs a repository it may write to"
         )
 
+    def landing_service(self, adapter) -> SourceControlService:
+        """The service the landing scenario goes through. Override it to put
+        ``adapter`` on a named forge (and give ``scratch_repo`` a full id)."""
+        return SourceControlService(adapter)
+
     def test_adapter_has_required_methods(self, adapter_class):
         for method in REQUIRED_METHODS:
             assert callable(getattr(adapter_class, method, None)), (
@@ -123,7 +134,7 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
         pinned to the head. An adapter without proposals (NotImplementedError
         at a proposal step) runs the branch and file steps, then the test is
         skipped with the reason."""
-        service = SourceControlService(adapter)
+        service = self.landing_service(adapter)
         repo_id = scratch_repo
         run = uuid.uuid4().hex[:12]
         branch = f"landing/{run}"
@@ -197,7 +208,7 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
                 service.delete_branch(repo_id=repo_id, name=branch)
 
             # 14. Typed errors.
-            owner = repo_id.split("/", 1)[0]
+            owner = repo_id.rpartition("/")[0]
             with pytest.raises(RepoNotFoundError):
                 service.list_branches(repo_id=f"{owner}/landing-missing-{run}")
             with pytest.raises(ValidationError):
@@ -218,7 +229,7 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
     def test_landing_repo_token(self, adapter, scratch_repo):
         """Step 15: mint a repository token, then revoke it (twice: a revoked
         token is no error). Skipped when the adapter has no repository tokens."""
-        service = SourceControlService(adapter)
+        service = self.landing_service(adapter)
         try:
             token = service.mint_repo_token(
                 repo_id=scratch_repo, permission="write", ttl_seconds=3600
@@ -319,8 +330,8 @@ def _proposal_steps(
 
 
 def _default_branch(service: SourceControlService, repo_id: str) -> str:
-    for repo in service.list_repos():
-        if f"{repo.owner}/{repo.name}".lower() == repo_id.lower():
+    for repo in service.list_repos(forge=ALL_FORGES):
+        if full_repo_id(repo).lower() == repo_id.lower():
             assert repo.default_branch, f"{repo_id} has no default branch"
             return repo.default_branch
     raise AssertionError(f"list_repos does not list the scratch repository {repo_id}")

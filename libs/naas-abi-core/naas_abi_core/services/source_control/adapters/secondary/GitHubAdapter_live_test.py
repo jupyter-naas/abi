@@ -14,6 +14,9 @@ read and write, Pull requests read and write, Checks read, Commit statuses
 read, Actions read. The scenario merges into the default branch of the
 scratch repository: never point it at a repository that matters.
 
+The scenario runs twice: with GitHub as the default forge, and as the named
+forge ``github`` beside an in-memory default forge (``github:<owner>/<name>``).
+
 The token step gives the token to git through the environment
 (``GIT_CONFIG_*``), never in a URL or an argument, and runs git with no
 configuration of the machine (no credential helper can answer for it).
@@ -30,6 +33,9 @@ from pathlib import Path
 import pytest
 from naas_abi_core.services.source_control.adapters.secondary.GitHubAdapter import (
     GitHubAdapter,
+)
+from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
+    InMemoryAdapter,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -98,6 +104,32 @@ class TestGitHubAdapterLive(GenericSourceControlSecondaryAdapterTest):
             time.sleep(2)
             refused = _ls_remote(clone_url, minted.username, minted.token, tmp_path)
         assert refused.returncode != 0, "git ls-remote still works after the revoke"
+
+
+class TestGitHubAsANamedForgeLive(TestGitHubAdapterLive):
+    """The scenario on the forge ``github`` of a service whose default forge
+    is in memory. The token step runs with GitHub as the default forge only."""
+
+    def landing_service(self, adapter) -> SourceControlService:
+        return SourceControlService(InMemoryAdapter(), forges={"github": adapter})
+
+    @pytest.fixture
+    def scratch_repo(self) -> str:
+        return f"github:{_live()[REPO]}"
+
+    @pytest.fixture
+    def adapter(self) -> GitHubAdapter:
+        live = _live()
+        return GitHubAdapter(
+            api_url=os.environ.get(API_URL) or "https://api.github.com",
+            auth="app",
+            app_id=live[APP_ID],
+            private_key=live[APP_KEY],
+            organization=live[REPO].split("/", 1)[0],
+        )
+
+    def test_repo_token_reaches_git_until_it_is_revoked(self) -> None:  # type: ignore[override]
+        pytest.skip("the git step runs in TestGitHubAdapterLive")
 
 
 def _ls_remote(

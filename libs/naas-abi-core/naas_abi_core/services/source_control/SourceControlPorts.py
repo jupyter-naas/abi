@@ -44,6 +44,10 @@ class Repo:
     private: bool = True
     empty: bool = False
     updated_at: str | None = None
+    # The named forge the repository is on (``forges:`` in the engine
+    # config), empty on the default forge. Adapters leave it empty: the service
+    # sets it. ``names.full_repo_id(repo)`` is the id operations take.
+    forge: str = ""
 
 
 @dataclass(frozen=True)
@@ -267,8 +271,20 @@ class ValidationError(SourceControlError):
 class ISourceControlAdapter(ABC):
     """Secondary (driven) port for a git forge with in-app code review.
 
-    ``repo_id`` is always the ``"owner/name"`` string.
+    ``repo_id`` is always the ``"owner/name"`` string, without a forge: the
+    service removes the forge of a full id (``github:owner/name``) before it
+    calls the adapter of that forge. An adapter does not know its forge's name.
     """
+
+    # True when an owner can have more than one segment (``group/sub``, up to
+    # ``names.MAX_OWNER_SEGMENTS``), as GitLab's subgroups. Else an id with a
+    # nested owner is not found, and a create with one is ``ValidationError``.
+    nested_owners: bool = False
+    # True for an adapter that calls another engine's service (the NATS
+    # client): it takes full repository ids and the ``forge`` argument of
+    # ``ensure_repo``, ``create_repo`` and ``list_repos``, and that service
+    # checks and routes them. A service on such an adapter has no named forge.
+    forwards_forges: bool = False
 
     @abstractmethod
     def ensure_user(

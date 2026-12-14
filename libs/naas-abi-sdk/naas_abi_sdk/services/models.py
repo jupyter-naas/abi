@@ -79,6 +79,7 @@ class Repo:
     private: bool = False
     empty: bool = False
     updated_at: str | None = None
+    forge: str = ""
 
 
 @dataclass
