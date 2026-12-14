@@ -113,9 +113,9 @@ function getServerRuntimeConfig() {
       process.env.NEXT_PUBLIC_FRONTEND_URL ||
       '',
     devAppUrls:
-      process.env.NODE_ENV === 'production'
-        ? {}
-        : parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS),
+      (process.env.NEXUS_ENV || process.env.NEXT_PUBLIC_NEXUS_ENV || 'local') === 'local'
+        ? parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS)
+        : {},
   };
 }
 
