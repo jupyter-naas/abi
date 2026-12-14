@@ -544,16 +544,31 @@ for the agent binaries (`/usr/local/bin/claude`, `codex`, `opencode`), with
 the `abi-mcp` profile's endpoint. Set `mcp_url` to the route as a sandbox
 reaches it.
 
-**A repository and a branch** (`start(..., repository, branch)`, the NATS
-contract, the SDK client, the Nexus route): `repository` is `<owner>/<name>`
-of the platform's forge and goes to `provision`, which clones it with a git
-token minted for the owner (`source_control`; the owner's forge user must
-exist). `branch` is checked out, or made from the default branch when the
-repository has none of that name. Both names are checked
-(`repository_ok`, `branch_name_ok`) and given after `--` in the clone script.
-A start refuses them (`INVALID_REQUEST`) where no sandbox runs, with a
-`machine_id`, or a branch with no repository. An existing sandbox keeps its
-clone.
+**A repository and a branch** (`start(..., repository, branch, cut_from)`,
+the NATS contract (`StartRequest.cut_from`, field 11), the SDK client, the
+Nexus route): `repository` is a `source_control` id (`<owner>/<name>` on the
+default forge, `<forge>:<owner>/<name>` on a named forge) and goes to
+`provision`, which clones it with the git credential of its forge, for the
+owner (`coding_environment`'s `AGENTS.md`, "Git on each forge": a token of
+the owner's forge user, a token for the one repository, or the forge's bot
+token by a secret grant). `branch` is checked out, or made from the first
+branch of `cut_from` that the remote has (none of them: the agent's start
+fails; empty: the default branch). The names are checked (`repository_ok`,
+`branch_name_ok`, at most 4 in `cut_from`) and given after `--` in the clone
+script. A start refuses them (`INVALID_REQUEST`) where no sandbox runs, with a
+`machine_id`, a branch with no repository, or `cut_from` with no branch. The
+session keeps the three (`Session.repository`, `branch`, `cut_from`). An
+existing sandbox keeps its clone. The working folder is `/sandbox/<name>`, the
+last segment of the id.
+
+**Git credentials that end.** A repository token of a named forge ends (a
+GitHub App's after one hour): the runner calls
+`SessionSandboxes.renew_credentials` at each check (`idle_check_seconds`;
+`AgentSessionRunner.renew_git_credentials` runs it now), which calls
+`coding_environment.renew_git_credentials`: each token that ends soon is
+renewed as the owner who minted it, under the same placeholder, so the
+running agent's next push uses it. The token is revoked when the sandbox is
+deleted (the session's close, or the sweep).
 
 **Launch settings** (the example programs, the env written out): Claude
 Code: mode `default` (its adapter starts in `auto`), `ANTHROPIC_MODEL`,

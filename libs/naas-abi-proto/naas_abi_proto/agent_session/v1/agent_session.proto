@@ -130,7 +130,8 @@ message AgentSession {
   bool direct = 20;
   // Its sandbox (an environment of coding_environment), set at its first start.
   optional string environment_id = 21;
-  // The repository (<owner>/<name>) cloned into its sandbox, and its branch.
+  // The repository (a source_control id) cloned into its sandbox, and its
+  // branch.
   optional string repository = 22;
   optional string branch = 23;
   // While taken over (state taken_over): who holds the TUI.
@@ -194,14 +195,18 @@ message StartRequest {
   // Ask to run directly as the user on that machine. The agent runs jailed
   // unless the organisation allows it and the machine's node allows it too.
   bool direct = 7;
-  // Clone this repository (<owner>/<name> of the platform's forge) into the
-  // session's sandbox; none: no clone.
+  // Clone this repository (a source_control id: <owner>/<name>, or
+  // <forge>:<owner>/<name> on a named forge) into the session's sandbox;
+  // none: no clone.
   optional string repository = 8;
   // On this branch of it: checked out, or made when it does not exist.
   optional string branch = 9;
   // What its agent runs on: "organisation" or the id of one of the caller's
   // own logins. None: the first entry of the caller's order that has room.
   optional string credential = 10;
+  // Where a new branch is cut from: the first of these branches that the
+  // remote has (none of them: the start fails); empty: the default branch.
+  repeated string cut_from = 11;
 }
 
 message StartResponse {
