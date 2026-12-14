@@ -17,6 +17,8 @@ import { saveLayerGeoJsonDebug } from '../lib/maps-layer-geojson-debug';
 import { pinsToFeatureCollection } from '../lib/maps-pin-geojson';
 import { useMapsStore } from '@/stores/maps';
 import { resolveMapsFeedBasemapId } from '../lib/maps-effective-basemap';
+import { chosenBasemapOf } from '../lib/maps-basemap-choice';
+import { normalizeBasemapId } from '../lib/maps-basemaps';
 import { useWorkspaceBasemaps } from '../lib/use-workspace-basemaps';
 import { MapsFeedCanvas } from './maps-feed-canvas';
 
@@ -32,7 +34,7 @@ export function MapsAllLayers({ layerIds }: { layerIds: string[] }) {
   const setLayerCounts = useMapsStore((s) => s.setLayerCounts);
   const allEntriesRef = useRef(entries);
   allEntriesRef.current = entries;
-  const globalBasemapId = useMapsStore((s) => s.basemapId);
+  const chosenBasemapId = useMapsStore((s) => chosenBasemapOf(s.basemapByWorkspace, workspaceId));
   const {
     defs: basemapPickerDefs,
     allDefs: basemapDefs,
@@ -42,12 +44,12 @@ export function MapsAllLayers({ layerIds }: { layerIds: string[] }) {
     ? resolveMapsFeedBasemapId({
         layerIds,
         workspaceId,
-        globalBasemapId,
+        chosenBasemapId,
         basemapDefs,
         defaultBasemapId,
         entries,
       })
-    : globalBasemapId;
+    : normalizeBasemapId(chosenBasemapId, basemapDefs, defaultBasemapId);
   const activeIds = useMemo(() => new Set(layerIds), [layerIds]);
   const onEntries = useMemo(
     () => entries.filter((e) => activeIds.has(e.id)),

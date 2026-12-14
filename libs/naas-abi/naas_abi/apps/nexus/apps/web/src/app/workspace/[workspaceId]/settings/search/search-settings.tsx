@@ -45,6 +45,7 @@ import { isFeatureEnabled } from '@/lib/feature-access';
 import { SEARCH_SOURCE_IDS } from '@/lib/search-scopes';
 import { createOfferApi } from '@/lib/access-model/workspace-offer';
 import { policyOfSearch } from '@/components/settings/settings-policy';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import { useSearchTopicsStore } from '@/stores/search-topics';
 import { useWorkspaceStore } from '@/stores/workspace';
 import {
@@ -71,7 +72,7 @@ export function searchTopicPath(workspaceId: string, topicId: string): string {
 }
 
 function SearchSettings({ selectedId }: { selectedId: string | null }) {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();
@@ -81,7 +82,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
   useEffect(() => {
     if (legacyTopic) router.replace(policyHref(searchTopicPath(workspaceId, legacyTopic)));
   }, [legacyTopic, router, workspaceId, policyHref]);
-  // The policy picked in the Settings column (`?policy=`): the sources it grants are set here.
+  // The policy picked atop the page (`?policy=`): the sources it grants are set here.
   const policy = policyOfSearch(search);
   const [policyDisabled, setPolicyDisabled] = useState<string[] | null>(null);
   const { topics: savedTopics, disabledScopes, setDisabledScopes, canEdit, loading, error, load, replace, remove } = useSearchTopicsStore();
@@ -249,6 +250,8 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
           </>
         }
       />
+      {/* The policy the page sets, under its words, as on every page of Features and Access. */}
+      {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
       {error && <Notice tone="error"><span role="alert">{error}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}

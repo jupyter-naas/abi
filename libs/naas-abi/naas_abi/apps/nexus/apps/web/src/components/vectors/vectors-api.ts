@@ -50,7 +50,7 @@ export interface VectorsApi {
    * the collection. 409: a model of another dimension, or the store keeps the model of a collection
    * holding vectors (its reason in the error).
    */
-  setModel(name: string, model: string | null): Promise<VectorCollection>;
+  setModel(name: string, model: string | null, options?: { correct?: boolean }): Promise<VectorCollection>;
 }
 
 export class VectorsApiError extends Error {
@@ -146,9 +146,14 @@ function createVectorsApi(
     },
     embeddingModels: async (signal) =>
       ((await (await call('', { signal }, {}, modelsUrl)).json()) as { models?: EmbeddingModelOption[] }).models ?? [],
-    setModel: async (name, model) =>
+    // `correct` (Platform Settings only): a recorded model is corrected even while the
+    // collection holds vectors; a workspace's route has no correction.
+    setModel: async (name, model, options) =>
       (await (
-        await call(`/${seg(name)}/model`, { method: 'PUT', ...json({ embedding_model: model }) })
+        await call(`/${seg(name)}/model`, {
+          method: 'PUT',
+          ...json(options?.correct ? { embedding_model: model, correct: true } : { embedding_model: model }),
+        })
       ).json()) as VectorCollection,
   };
 }

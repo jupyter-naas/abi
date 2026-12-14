@@ -82,10 +82,30 @@ describe('TrafficView trace links', () => {
     });
     const link = mounted.host.querySelector('a[data-trace]');
 
-    expect(link?.getAttribute('href')).toBe('/settings/activity/traces?trace=4bf92f3577b34da6a3ce929d0e0e4736');
+    expect(link?.getAttribute('href')).toBe('/settings/system/traces?trace=4bf92f3577b34da6a3ce929d0e0e4736');
     expect(link?.getAttribute('target')).toBeNull();
     await mounted.click(link);
     expect(onOpenTrace).toHaveBeenCalledWith('4bf92f3577b34da6a3ce929d0e0e4736');
+  });
+
+  it('opens the trace of a row clicked anywhere, once', async () => {
+    const onOpenTrace = vi.fn();
+    mounted = await mount(TrafficView, {
+      events: [base, { ...base, at: base.at + 1, trace_id: '' }],
+      filters: { kind: 'all', text: '', errorsOnly: false },
+      onFilters: () => {},
+      tracing: true,
+      onOpenTrace,
+    });
+    // Rows show in the order given (the stream keeps newest first).
+    const [withTrace, withoutTrace] = [...mounted.host.querySelectorAll('[data-traffic-row]')];
+
+    await mounted.click(withTrace);
+    expect(onOpenTrace).toHaveBeenCalledWith('4bf92f3577b34da6a3ce929d0e0e4736');
+    await mounted.click(withTrace.querySelector('a[data-trace]'));
+    expect(onOpenTrace).toHaveBeenCalledTimes(2);
+    await mounted.click(withoutTrace);
+    expect(onOpenTrace).toHaveBeenCalledTimes(2);
   });
 
   it('shows the short id without a link when tracing is off', async () => {

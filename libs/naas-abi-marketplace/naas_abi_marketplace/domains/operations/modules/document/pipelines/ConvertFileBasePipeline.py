@@ -7,7 +7,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from naas_abi_core.pipeline import Pipeline, PipelineConfiguration, PipelineParameters
 from naas_abi_core.utils.Expose import APIRouter
 from naas_abi_marketplace.domains.operations.modules.document import ABIModule
-from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_demo.abi.document.File import (
+from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_naas_ai.abi.document.File import (
     File,
 )
 from naas_abi_marketplace.domains.operations.modules.document.pipelines.common import (
@@ -31,7 +31,9 @@ class ConvertFileBasePipelineConfiguration(PipelineConfiguration):
     ]
     output_extension: Annotated[
         str,
-        Field(description="The file extension (including dot) appended to converted files."),
+        Field(
+            description="The file extension (including dot) appended to converted files."
+        ),
     ]
 
 

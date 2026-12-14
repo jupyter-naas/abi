@@ -58,6 +58,15 @@ ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
         "/api/invitations/providers",
     ): "the identity providers an invitation can go through: no tenant data",
     ("GET", "/api/platform/cli"): "the abi-platform CLI script, the same text for everyone",
+    ("GET", "/api/files/archives"): "the caller's own prepared folder archives",
+    (
+        "GET",
+        "/api/files/archives/{job_id}",
+    ): "one of the caller's own prepared archives (another person's is 404)",
+    (
+        "DELETE",
+        "/api/files/archives/{job_id}",
+    ): "cancels or removes one of the caller's own prepared archives",
     ("POST", "/api/analytics/events"): (
         "the caller's own usage events: identity from the token, a workspace kept only "
         "for one of its members"
@@ -225,6 +234,21 @@ def test_the_capability_routes_declare_what_they_authorize(table) -> None:
     assert found == CAPABILITY_ROUTES
 
 
+# Platform Settings › General › Colors (#1972): the platform's own action, on the
+# platform-level ``platform_branding``; the read stays public (``GET /api/tenant``).
+PLATFORM_COLOR_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("PUT", "/api/tenant/colors"): ("UpdatePlatformColors",),
+    ("DELETE", "/api/tenant/colors"): ("UpdatePlatformColors",),
+}
+
+
+def test_the_platform_color_routes_declare_what_they_authorize(table) -> None:
+    found = {key: tuple(d.action for d in _declared(table[key])) for key in PLATFORM_COLOR_ROUTES}
+    assert found == PLATFORM_COLOR_ROUTES
+    assert TYPES_BY_NAME[TYPE_OF["UpdatePlatformColors"]].placement == "platform"
+    assert _declared(table[("GET", "/api/tenant")]) == []
+
+
 def test_a_write_method_never_authorizes_only_a_read(table) -> None:
     offenders = []
     for key, calls in table.items():
@@ -361,8 +385,8 @@ GROUPED = ("viewer", "member", "wadmin", "oadmin", "root", "stranger")
 def grouped_world():
     import asyncio
 
-    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import widen_offer
     from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import widen_org
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
     from naas_abi_core.engine.call_context import as_service_account
 
@@ -372,7 +396,7 @@ def grouped_world():
         org = nexus.grouped_org("org-1", "Org")
         offer = Offer.of(features=everything)
         with as_service_account("api"):
-            widen_offer(nexus.iam, org.access_policy_id, offer)
+            widen_org(nexus.iam, org, offer)
         workspace = nexus.grouped_workspace("org-1", "ws-1", "WS", offer=offer).container
         organization = org_container("org-1")
         for person in GROUPED:
@@ -405,8 +429,12 @@ def _grouped_expected(guard: Guard) -> tuple[bool, ...]:
         return (False, False, False, False, True, False)
     kind = TYPES_BY_NAME[TYPE_OF[guard.action]]
     if kind.placement == "platform":
-        viewer_reads = guard.action in PLATFORM_VIEWER_ACTIONS
-        return (viewer_reads,) * 4 + (True, False)
+        # Every workspace role reads them, within its level's features (#1926: a
+        # Viewer's are apps only, so no platform datasets or vector collections).
+        reads = guard.action in PLATFORM_VIEWER_ACTIONS
+        feature = FEATURE_OF.get(guard.action) if guard.feature is None else guard.feature
+        viewer_reads = reads and (feature is None or feature in VIEWER_FEATURES)
+        return (viewer_reads, reads, reads, reads, True, False)
     level = LEVEL_OF[guard.action]
     reads = level in ("list", "read")
     writes = reads or level == "write"

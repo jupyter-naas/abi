@@ -91,6 +91,12 @@ message ModuleDescriptor {
   // abi.mod.<project>.<sa>.<instance>.iam.list (core services/iam/AGENTS.md,
   // "Publishers and listing").
   repeated string listers = 9;
+  // The sha256 (hex) of the maps manifests it serves on
+  // abi.mod.<project>.<sa>.<instance>.maps.manifests (MapsManifests); empty:
+  // none. The manifests stay out of the descriptor: the registry snapshot is
+  // bounded, and a module's feeds can be many. Nexus asks again only when the
+  // digest changes.
+  string maps_digest = 10;
 }
 message Instance {
   ModuleDescriptor descriptor = 1;
@@ -270,4 +276,27 @@ message ListerPage {
   abi.common.v1.CallError error = 1;
   repeated ListedResource items = 2;
   bool more = 3;
+}
+
+// A remote module's maps manifests, as it ships them under artifacts/maps/
+// (layers/**/manifest.json: a feed and its layers; basemaps/<slug>/manifest.json:
+// a basemap), asked on abi.mod.<project>.<sa>.<instance>.maps.manifests
+// (discovery:GetModuleMaps). Nexus registers them as deployment seeds, as it does
+// an in-engine module's. Metadata only: a layer's data is in object storage.
+message MapsManifest {
+  // "feed" or "basemap".
+  string kind = 1;
+  // Relative to artifacts/maps/, e.g. "layers/facilities/acme/manifest.json".
+  string path = 2;
+  // The manifest.json text, as the module ships it.
+  string manifest_json = 3;
+}
+message MapsManifestsRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message MapsManifestsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated MapsManifest manifests = 2;
+  // The digest of these manifests (ModuleDescriptor.maps_digest).
+  string digest = 3;
 }

@@ -61,6 +61,7 @@ from naas_abi_sdk.app_streams import (
 from naas_abi_sdk.apps import AppDescriptor
 from naas_abi_sdk.broker_flush import flush_to_broker
 from naas_abi_sdk.concurrency import DEFAULT_LIMIT, ConcurrentCalls
+from naas_abi_sdk.drives import NEXUS_PRINCIPAL, drive_facts
 from naas_abi_sdk.messages import is_stream_inbox, reply, reply_allowed
 from naas_abi_sdk.transport import RPCError
 
@@ -183,6 +184,11 @@ class _Answer:
 
 def _text(status: int, message: str) -> _Answer:
     return _Answer(status, [("content-type", "text/plain")], message.encode())
+
+
+def _is_nexus(caller: Caller) -> bool:
+    """Whether the verified actor is Nexus's own service account."""
+    return (caller.principal_kind, caller.principal_name) == NEXUS_PRINCIPAL
 
 
 def _header(request: pb.HttpRequest | pb.WebSocketOpen, name: str) -> str:
@@ -571,6 +577,11 @@ class AppHost:
                 # app from: with no verified user there is none.
                 request.workspace_id = ""
                 request.context.container = ""
+            if not caller.user_id or not _is_nexus(caller):
+                # What the user may do with the drives outside the workspace is
+                # Nexus's decision: no other caller says it.
+                request.platform_files = ""
+                request.org_files = ""
             answer = await self._answer(name, request)
             response.status = answer.status
             for key, value in answer.headers:
@@ -899,7 +910,15 @@ class _AsgiCall:
             "server": None,
             # A shallow copy of what the app's lifespan stored, as servers pass it.
             "state": dict(self.host._states.get(self.descriptor.name, {})),
-            "abi": _abi_block(request),
+            # Who asked (``_abi_block``) and, for a request, what the user may do
+            # in workspace_id with Platform Files and Organization Files ("off",
+            # "read", "write"), as Nexus decided it (IAM and the workspace's
+            # offer): naas_abi_sdk.drives. A WebSocket does not carry it yet: an
+            # app reads "off" (``drive_mode``).
+            "abi": {
+                **_abi_block(request),
+                "files": drive_facts(request.platform_files, request.org_files),
+            },
         }
 
     async def receive(self) -> dict:

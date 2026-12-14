@@ -434,6 +434,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         self._adapter.set_collection_embedding_model(
             req.collection_name,
             req.embedding_model if req.HasField("embedding_model") else None,
+            req.correct,
         )
         return vector_store_pb2.SetCollectionEmbeddingModelResponse()
 

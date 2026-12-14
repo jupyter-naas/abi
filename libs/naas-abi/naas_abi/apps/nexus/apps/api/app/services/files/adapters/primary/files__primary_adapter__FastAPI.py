@@ -8,15 +8,25 @@ from collections.abc import Awaitable
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, status
 from fastapi import File as FastAPIFile
 from fastapi import UploadFile as FastAPIUploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.core.bounded_work import BoundedWork
-from naas_abi.apps.nexus.apps.api.app.core.content_disposition import content_disposition
 from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
 from naas_abi.apps.nexus.apps.api.app.core.user_content import user_content_headers
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+    get_current_user_released,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__archive import (  # noqa: E501
+    ArchiveResponse,
+    archive_busy,
+    archive_slots,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__archive_jobs import (  # noqa: E501
+    archive_jobs_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
 )
@@ -29,6 +39,13 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
     FileView,
     FileViewsResponse,
     RenameRequest,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__stats import (  # noqa: E501
+    folder_stats_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.drive_access import (
+    offered,
+    require_offered,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.scripts.legacy_storage_migration import (
     LegacyStorageMigrator,
@@ -58,6 +75,11 @@ from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
+    OFF,
+    ORG_FILES,
+    PLATFORM_FILES,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
@@ -66,7 +88,15 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
 )
 from naas_abi_core.engine.call_context import as_service_account
 
-router = APIRouter(dependencies=[Depends(get_current_user_required)])
+# Every route reads its user on the request's session (``get_current_user_required``),
+# except the folder archive: its response streams for as long as the zip takes,
+# and a request-scoped session is closed only after the response, so it reads
+# its user on a session of its own (``get_current_user_released``). So do the
+# prepared archives (``/archives``, S2), which plan, stream or remove in storage, and
+# the folder sizes (``/stats``, S3), which list a folder in a worker thread.
+# ``router``, joining them, is built at the end of this module.
+_user_router = APIRouter(dependencies=[Depends(get_current_user_required)])
+_archive_router = APIRouter()
 
 
 class FilesFastAPIPrimaryAdapter:
@@ -364,7 +394,9 @@ async def _authorize_organization_drive_path(
     one in no organization has none. The workspace's ``files`` feature is checked
     there; who may list, read or change them is decided at the organization's container
     (``ListOrgFiles``, ``GetOrgFile``, ``PutOrgFile``, ``DeleteOrgFile``): its roles
-    by level, then the policies attached there.
+    by level, then the policies attached there. And the workspace's offer must give
+    them (``GivenOrgFiles``; ``write`` for a write, ``drive_access``, #1988), for an
+    organization's admin and the platform admin too.
     """
     if not workspace_id:
         raise HTTPException(
@@ -392,21 +424,28 @@ async def _authorize_organization_drive_path(
         org=organization_id,
         id=("organization", *_below(scoped, organization_drive_root(organization_id))),
     )
+    await require_offered(normalized_workspace, ORG_FILES, op)
     if not viewing():  # placing a drive is a write
         await ensure_organization_drive_placed(organization_id)
     return scoped
 
 
-async def _authorize_platform_drive_path(current_user: User, path: str, op: str) -> str:
+async def _authorize_platform_drive_path(
+    current_user: User, path: str, op: str, workspace_id: str | None = None
+) -> str:
     """Platform Files, decided at the platform (``platform_file/platform/<path>``):
-    no role holds it, a policy at the platform grants it, whatever workspace the
-    request comes from."""
+    no role holds it, a policy at the platform grants it (a workspace's offer gives it
+    to its people). From a workspace, its offer must give them too (``GivenPlatformFiles``;
+    ``write`` for a write, ``drive_access``, #1988), for the platform admin as well.
+    Without a workspace, IAM's decision alone."""
     scoped = _resolve_platform_drive_scoped_path(path)
     await authz.require(
         _ACTIONS[op][SCOPE_PLATFORM_DRIVE],
         user=current_user,
         id=(_PLATFORM_FILES_ROOT_ID, *_below(scoped, PLATFORM_DRIVE_ROOT)),
     )
+    if workspace_id:
+        await require_offered(_normalize_workspace_id(workspace_id), PLATFORM_FILES, op)
     return scoped
 
 
@@ -451,7 +490,9 @@ async def _authorize_path(
             op=op,
         )
     if scope == SCOPE_PLATFORM_DRIVE:
-        return await _authorize_platform_drive_path(current_user=current_user, path=path, op=op)
+        return await _authorize_platform_drive_path(
+            current_user=current_user, path=path, op=op, workspace_id=workspace_id
+        )
     if scope == SCOPE_SYSTEM_DRIVE:
         return await _authorize_system_drive_path(current_user=current_user, path=path, op=op)
     return await _authorize_workspace_path(
@@ -469,8 +510,10 @@ _FILE_SYSTEM = "file_system"
 
 async def _organization_files_view(current_user: User, workspace_id: str) -> FileView | None:
     """Organization Files, as ``_authorize_organization_drive_path`` decides it: the
-    organization IAM registered the workspace in, the workspace's ``files`` feature,
-    then ``ListOrgFiles`` at the organization."""
+    workspace's offer gives them, the organization IAM registered the workspace in, the
+    workspace's ``files`` feature, then ``ListOrgFiles`` at the organization."""
+    if await offered(workspace_id, ORG_FILES) == OFF:
+        return None
     container = await authz.AUTHZ.container_of(workspace_id)
     organization_id = org_of(container) if container is not None else None
     if organization_id is None:
@@ -490,11 +533,29 @@ async def _organization_files_view(current_user: User, workspace_id: str) -> Fil
     )
 
 
+async def _platform_files_view(current_user: User, workspace_id: str | None) -> FileView | None:
+    """Platform Files, as ``_authorize_platform_drive_path`` decides it: from a
+    workspace, its offer gives them; then ``ListPlatformFiles`` at the platform."""
+    if workspace_id and await offered(workspace_id, PLATFORM_FILES) == OFF:
+        return None
+    if not await authz.allowed(
+        _ACTIONS["list"][SCOPE_PLATFORM_DRIVE], user=current_user, id=(_PLATFORM_FILES_ROOT_ID,)
+    ):
+        return None
+    return FileView(
+        id="platform_files",
+        label="Platform Files",
+        drive=_FILE_SYSTEM,
+        scope=SCOPE_PLATFORM_DRIVE,
+        root=PLATFORM_DRIVE_ROOT,
+    )
+
+
 async def _view_if(allowed: Awaitable[bool], view: FileView) -> FileView | None:
     return view if await allowed else None
 
 
-@router.get(
+@_user_router.get(
     "/views",
     response_model=FileViewsResponse,
     dependencies=[
@@ -515,10 +576,13 @@ async def list_file_views(
     """The views of the file system the caller may open, from ``workspace_id``: IAM's
     ``List*`` on each view's root, decided as the files routes decide them. Without a
     workspace, the views that belong to none (My Files, Platform Files, System Files).
+    From a workspace, Platform Files and Organization Files also need its offer to give
+    them (``drive_access``, #1988): a platform admin sees them only where it does.
     In a view of someone's workspace (``view_as``), My Files and System Files are not
     listed, as the files routes refuse them there."""
     user_id = current_user.id
     in_view = viewing()
+    workspace = _normalize_workspace_id(workspace_id) if workspace_id else None
     checks: list[Awaitable[FileView | None]] = []
     if not in_view:
         checks.append(
@@ -533,8 +597,7 @@ async def list_file_views(
                 ),
             )
         )
-    if workspace_id:
-        workspace = _normalize_workspace_id(workspace_id)
+    if workspace:
         checks.append(
             _view_if(
                 authz.allowed(
@@ -553,22 +616,7 @@ async def list_file_views(
             )
         )
         checks.append(_organization_files_view(current_user, workspace))
-    checks.append(
-        _view_if(
-            authz.allowed(
-                _ACTIONS["list"][SCOPE_PLATFORM_DRIVE],
-                user=current_user,
-                id=(_PLATFORM_FILES_ROOT_ID,),
-            ),
-            FileView(
-                id="platform_files",
-                label="Platform Files",
-                drive=_FILE_SYSTEM,
-                scope=SCOPE_PLATFORM_DRIVE,
-                root=PLATFORM_DRIVE_ROOT,
-            ),
-        )
-    )
+    checks.append(_platform_files_view(current_user, workspace))
     if not in_view:
         checks.append(
             _view_if(
@@ -590,7 +638,7 @@ async def list_file_views(
     return FileViewsResponse(views=[view for view in found if view is not None])
 
 
-@router.get("/", response_model=FileListResponse, dependencies=_declares("list"))
+@_user_router.get("/", response_model=FileListResponse, dependencies=_declares("list"))
 async def list_files(
     path: str = Query("", description="Directory path to list"),
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -644,7 +692,7 @@ async def list_files(
     )
 
 
-@router.post("/", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/", response_model=FileInfo, dependencies=_declares("write"))
 async def create_file(
     payload: CreateFileRequest,
     current_user: User = Depends(get_current_user_required),
@@ -668,7 +716,7 @@ async def create_file(
     return _to_file_info_schema(info)
 
 
-@router.post("/folder", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/folder", response_model=FileInfo, dependencies=_declares("write"))
 async def create_folder(
     payload: CreateFolderRequest,
     current_user: User = Depends(get_current_user_required),
@@ -688,7 +736,7 @@ async def create_folder(
     return _to_file_info_schema(info)
 
 
-@router.post("/rename", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/rename", response_model=FileInfo, dependencies=_declares("write"))
 async def rename_file(
     payload: RenameRequest,
     current_user: User = Depends(get_current_user_required),
@@ -734,7 +782,7 @@ async def rename_file(
     return _to_file_info_schema(info)
 
 
-@router.post("/upload", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/upload", response_model=FileInfo, dependencies=_declares("write"))
 async def upload_file(
     file: FastAPIUploadFile = FastAPIFile(...),
     path: str = Form("", max_length=500),
@@ -758,7 +806,7 @@ async def upload_file(
     return _to_file_info_schema(info)
 
 
-@router.get("/preview/pdf/{path:path}", dependencies=_declares("read"))
+@_user_router.get("/preview/pdf/{path:path}", dependencies=_declares("read"))
 async def preview_file_as_pdf(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -780,26 +828,43 @@ async def preview_file_as_pdf(
     )
 
 
-@router.get("/archive/{path:path}", dependencies=_declares("read"))
+@_archive_router.get("/archive/{path:path}", dependencies=_declares("read"))
 async def download_folder_archive(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
     scope: str = Query(default="workspace", pattern=SCOPE_PATTERN),
-    current_user: User = Depends(get_current_user_required),
+    current_user: User = Depends(get_current_user_released),
     files_service: FilesService = Depends(get_files_service),
 ):
+    """The folder as a zip, streamed as it is built.
+
+    Authorized first; then one recursive listing, in a worker thread, checks
+    the limits: past them, 413 (``archive_too_large``) before any byte. The
+    zip is read from storage and written in worker threads as the client
+    downloads it. A person builds one archive at a time and the deployment a few
+    (429 ``archive_busy``). No database session is held while it streams.
+    """
     scoped_path = await _authorize_path(
         current_user, path, workspace_id, scope, "read", files_service=files_service
     )
-    filename, archive_iterator = files_service.stream_folder_archive(path=scoped_path)
-    return StreamingResponse(
-        archive_iterator,
-        media_type="application/zip",
-        headers={"Content-Disposition": content_disposition("attachment", filename)},
+    slots = archive_slots()
+    # The slots may be the shared key-value store's: off the event loop.
+    slot = await run_in_threadpool(slots.claim, current_user.id)
+    if slot is None:
+        return await run_in_threadpool(archive_busy, slots, current_user.id)
+    try:
+        plan = await run_in_threadpool(files_service.plan_folder_archive, scoped_path)
+    except BaseException:
+        slot.release()
+        raise
+    return ArchiveResponse(
+        slot.kept(files_service.iter_folder_archive(plan)),
+        filename=plan.filename,
+        on_close=slot.release,
     )
 
 
-@router.post("/extract/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.post("/extract/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
 async def extract_archive(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -818,7 +883,7 @@ async def extract_archive(
     return _to_file_info_schema(extracted)
 
 
-@router.get("/raw/{path:path}", dependencies=_declares("read"))
+@_user_router.get("/raw/{path:path}", dependencies=_declares("read"))
 async def read_file_raw(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -838,7 +903,7 @@ async def read_file_raw(
     )
 
 
-@router.get("/{path:path}", response_model=FileContent, dependencies=_declares("read"))
+@_user_router.get("/{path:path}", response_model=FileContent, dependencies=_declares("read"))
 async def read_file(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -852,7 +917,7 @@ async def read_file(
     return _to_file_content_schema(files_service.read_file(path=scoped_path))
 
 
-@router.put("/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
+@_user_router.put("/{path:path}", response_model=FileInfo, dependencies=_declares("write"))
 async def update_file(
     path: str,
     payload: CreateFileRequest,
@@ -875,7 +940,7 @@ async def update_file(
     return _to_file_info_schema(info)
 
 
-@router.delete("/{path:path}", dependencies=_declares("delete"))
+@_user_router.delete("/{path:path}", dependencies=_declares("delete"))
 async def delete_file(
     path: str,
     workspace_id: str | None = Query(default=None, max_length=100),
@@ -890,3 +955,12 @@ async def delete_file(
     deleted = files_service.delete_path(path=scoped_path)
     await _record_file(scope, scoped_path, "deleted")
     return deleted
+
+
+router = APIRouter()
+router.include_router(_archive_router)
+# Before ``_user_router``, whose ``/{path:path}`` would take ``/archives``.
+router.include_router(archive_jobs_router(_authorize_path, _declares("read")))
+# Before ``_user_router`` too: its ``/{path:path}`` would take ``/stats/...``.
+router.include_router(folder_stats_router(_authorize_path, _declares("read")))
+router.include_router(_user_router)

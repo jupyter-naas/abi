@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { BadgeCheck, Check, Clock, Copy, Mail, MapPin, Save } from 'lucide-react';
+import { BadgeCheck, Clock, Mail, MapPin, Save } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { getApiUrl } from '@/lib/config';
 import { selectSession, useAuthStore } from '@/stores/auth';
@@ -105,7 +105,6 @@ export default function OrganizationGeneralPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!authReady) return;
@@ -199,16 +198,6 @@ export default function OrganizationGeneralPage() {
       setSaveError('The changes could not be saved.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const copyId = async () => {
-    try {
-      await navigator.clipboard.writeText(orgId);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard refused: the id stays selectable in its field.
     }
   };
 
@@ -317,30 +306,24 @@ export default function OrganizationGeneralPage() {
 
       <OrgSettingsSectionCard padded>
         <div className="org-settings-section-card-stack">
-          {renderField(ORGANIZATION_FIELDS[0])}
-          <div className="org-settings-field">
-            <label className="org-settings-field-label" htmlFor="org-id">
-              Organization ID
-            </label>
-            <div className="org-settings-slug-row">
+          {/* Name and slug side by side, as Workspace › General shows them; the slug is read-only. */}
+          <div className="org-settings-general-grid">
+            {renderField(ORGANIZATION_FIELDS[0])}
+            <div className="org-settings-field">
+              <label className="org-settings-field-label" htmlFor="org-slug">
+                Slug
+              </label>
               <input
-                id="org-id"
+                id="org-slug"
                 type="text"
-                value={orgId}
+                value={summary?.slug ?? ''}
                 readOnly
-                className="org-settings-input org-settings-input-readonly org-settings-general-mono"
+                disabled
+                data-org-slug=""
+                className="org-settings-input org-settings-input-readonly"
               />
-              <button
-                type="button"
-                onClick={() => void copyId()}
-                className="org-settings-general-copy"
-                aria-label="Copy the organization ID"
-                title="Copy"
-              >
-                {copied ? <Check size={16} /> : <Copy size={16} />}
-              </button>
+              <p className="org-settings-field-hint">Names the organization in its sign-in address</p>
             </div>
-            <p className="org-settings-field-hint">Names the organization in the API and in access policies</p>
           </div>
           <div className="org-settings-general-grid">
             {ORGANIZATION_FIELDS.slice(1).map(renderField)}

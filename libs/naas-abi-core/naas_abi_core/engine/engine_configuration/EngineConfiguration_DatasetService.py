@@ -59,6 +59,10 @@ class DatasetAdapterDuckLakeConfiguration(BaseModel):
     snapshot_retention_days: float | None = Field(default=None, ge=0)
     retry_base_delay_seconds: float = Field(default=0.05, ge=0)
     retry_max_delay_seconds: float = Field(default=1.0, ge=0)
+    # How old the dataset list may be: the engine reads the lake's current
+    # snapshot again at most this often (0: on every list), and at once after
+    # a write through it. Another process's commit shows within this bound.
+    list_cache_seconds: float = Field(default=1.0, ge=0)
     s3_endpoint: str = ""
     s3_access_key_id: str = ""
     s3_secret_access_key: str = ""

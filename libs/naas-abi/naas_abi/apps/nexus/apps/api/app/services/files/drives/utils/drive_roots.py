@@ -34,6 +34,11 @@ PLATFORM_DRIVE_ROOT = f"{MODULE_ROOT}/platform-drive"
 # An empty root means "no prefix": paths are resolved directly against the
 # underlying object storage.
 SYSTEM_DRIVE_ROOT = ""
+# Folder archives prepared in the background (#1786 S2): ``<root>/<user_id>/<job_id>.zip``.
+# A system path (its segment starts with "."): in no view but System Files (the platform
+# admin's), hidden there unless system files are shown, read-only over HTTP, and never
+# archived again. Each one is downloaded by its owner through ``/api/files/archives``.
+EXPORTS_ROOT = f"{MODULE_ROOT}/.exports"
 
 SCOPE_WORKSPACE = "workspace"
 SCOPE_MY_DRIVE = "my_drive"

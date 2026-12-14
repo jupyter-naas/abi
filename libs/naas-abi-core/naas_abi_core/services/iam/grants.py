@@ -103,10 +103,12 @@ _LEFT: ContextVar[list[int] | None] = ContextVar("grants_budget", default=None)
 
 
 @contextmanager
-def budget() -> Iterator[None]:
+def budget(*, own: bool = False) -> Iterator[None]:
     """Bound the searches of one check, together, to ``CALL_BUDGET`` states; a
-    search past it raises ``Exhausted``. Within a check, it is that check's."""
-    if _LEFT.get() is not None:
+    search past it raises ``Exhausted``. Within a check, it is that check's;
+    ``own``: a budget of its own even there (a listing gives each of its questions
+    one, so that one costly question leaves out nothing but itself)."""
+    if _LEFT.get() is not None and not own:
         yield
         return
     token = _LEFT.set([CALL_BUDGET])
@@ -503,6 +505,12 @@ def _search(
                 seen.add(nxt)
                 queue.append(nxt)
     return False
+
+
+def _breadth(pattern: str) -> tuple[int, int]:
+    """Sorts the broadest patterns first: fewer literal characters, then shorter."""
+    tokens = _glob(pattern)
+    return (sum(1 for kind, _ in tokens if kind == _LIT), len(tokens))
 
 
 @lru_cache(maxsize=16384)
@@ -1022,27 +1030,27 @@ class Holdings:
         ``${scope}``, the container itself), minus what a Deny takes back (whole
         patterns dropped, partial ones in ``excluded``). Below a container, at it.
         With ``parents`` (a sub-policy's chain, each policy's statements, nearest
-        first), only what an Allow of each also names (``_within_parents``)."""
+        first), only what an Allow of each also names (``_within_parents``). Each
+        action is proven within a budget of its own (``CALL_BUDGET``): one past it
+        is left out, alone."""
         scope = container_of_scope(validate_scope(scope))
         found: list[GrantableCatalog] = []
-        with budget():
-            for catalog in self.catalogs.all():
-                actions: list[GrantableAction] = []
-                exhausted = False
-                for spec in catalog.actions:
+        for catalog in self.catalogs.all():
+            actions: list[GrantableAction] = []
+            for spec in catalog.actions:
+                # Each action its own budget: one too costly to prove is left out
+                # alone (it may say less, never more), not every action after it.
+                with budget(own=True):
                     try:
                         held = self._held_at(
                             catalog.qualified(spec.name), scope, parents
                         )
                     except Exhausted:
-                        exhausted = True
-                        break
-                    if held:
-                        actions.append(held)
-                if actions:
-                    found.append(GrantableCatalog(catalog.service, tuple(actions)))
-                if exhausted:
-                    break
+                        continue
+                if held:
+                    actions.append(held)
+            if actions:
+                found.append(GrantableCatalog(catalog.service, tuple(actions)))
         return found
 
     def _held_at(
@@ -1082,15 +1090,21 @@ class Holdings:
                 denies and all(covered(restricted, denies, u) for u in universes)
             )
 
-        kept: list[str] = []
+        candidates = list(
+            dict.fromkeys(
+                r
+                for pattern in self._allowed(0, action, on_containers=containers_only)
+                for r in _restrict(pattern, scope)
+            )
+        )
+        # The broadest first: what a pattern already kept embeds adds nothing and
+        # costs no search (an admin of many containers who also holds ``*``, #1995).
+        proven: list[str] = []
+        for restricted in sorted(candidates, key=_breadth):
+            if not any(_embeds(restricted, k) for k in proven) and keeps(restricted):
+                proven.append(restricted)
+        kept = [r for r in candidates if r in proven]
         excluded: set[str] = set()
-        for restricted in (
-            r
-            for pattern in self._allowed(0, action, on_containers=containers_only)
-            for r in _restrict(pattern, scope)
-        ):
-            if restricted not in kept and keeps(restricted):
-                kept.append(restricted)
         if parents:
             # What the chain brings back (a narrower pattern of a parent) is
             # checked as the caller's own are: a Deny that covers it drops it.

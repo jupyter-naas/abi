@@ -28,6 +28,8 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(URL_SEARCH.current),
   useParams: () => ({ workspaceId: 'ws-1' }),
   usePathname: () => '/workspace/ws-1/settings/apps',
+  // The Policy picker atop the page opens it on another policy.
+  useRouter: () => ({ push: () => undefined }),
 }));
 vi.mock('@/stores/apps', () => ({
   useAppsStore: () => ({ apps: APPS, loading: false, fetchApps: async () => undefined }),

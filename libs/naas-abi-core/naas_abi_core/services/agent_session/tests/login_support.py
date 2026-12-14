@@ -70,6 +70,9 @@ class MemoryActivity(IActivityLogAdapter):
     def record(self, event: ActivityEvent) -> None:
         self.events.append(event)
 
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        self.events.extend(events)
+
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None
     ) -> list[ActivityEvent]:

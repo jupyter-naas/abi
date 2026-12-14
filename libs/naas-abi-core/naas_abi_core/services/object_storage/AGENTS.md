@@ -32,6 +32,10 @@ class IObjectStorageAdapter:
     def put_object(prefix: str, key: str, content: bytes) -> None
     def delete_object(prefix: str, key: str) -> None
     def list_objects(prefix: str, queue: Queue | None = None) -> list[str]
+    def list_objects_recursive(prefix: str, queue: Queue | None = None) -> list[str]
+    def list_objects_recursive_summaries(
+        prefix: str, max_objects: int | None = None, max_bytes: int | None = None
+    ) -> ObjectSummaries
     def get_object_metadata(prefix: str, key: str) -> ObjectMetaData
 
 class IObjectStorageDomain:  # identical signature surface
@@ -47,7 +51,26 @@ class ObjectMetaData(BaseModel):
     permissions: ...
     mime_type: str
     encoding: ...
+
+class ObjectSummary(BaseModel):     # one object of a recursive listing
+    path: str                       # as list_objects_recursive names it
+    size_bytes: int
+    modified_time: datetime | None
+
+class ObjectSummaries(BaseModel):
+    objects: list[ObjectSummary]
+    truncated: bool                 # stopped at max_objects / max_bytes
 ```
+
+`list_objects_recursive_summaries` is `list_objects_recursive` with each
+object's size, in one listing: S3 returns `Size` and `LastModified` with every
+`list_objects_v2` page, the filesystem stats as it walks. It is how a caller
+plans a read of a whole subtree (a folder archive) without one metadata call per
+object. It stops as soon as more than `max_objects` objects are listed or their
+sizes pass `max_bytes`: the object that crossed is included and `truncated` is
+set, so a caller with a limit never pays for a huge prefix. `collect_summaries`
+(in the port module) applies the limits to a lazy iterable, so an adapter only
+lists as far as needed. ADR `docs/adr/20261204_object_storage_listing_with_sizes.md`.
 
 ## Service API (`ObjectStorageService.py`)
 
@@ -56,6 +79,8 @@ get_object(prefix, key) -> bytes                   # normalises 'storage/' prefi
 put_object(prefix, key, content)                   # → publishes ObjectPut
 delete_object(prefix, key)                         # → publishes ObjectDeleted
 list_objects(prefix="", queue=None) -> list[str]   # depth-1 listing
+list_objects_recursive(prefix="", queue=None) -> list[str]
+list_objects_recursive_summaries(prefix="", max_objects=None, max_bytes=None) -> ObjectSummaries
 get_object_metadata(prefix, key) -> ObjectMetaData
 ```
 
@@ -104,7 +129,7 @@ leading and trailing `/`, joined to the key with one `/`. Nexus places its
 | Action | Level | Resource | Subject (`abi.svc.object_storage.v1.`) |
 |---|---|---|---|
 | `ListObjects` | list | each listed `object/<prefix>/<key>` | `list_objects` |
-| `ListObjectsRecursive` | list | each listed object | `list_objects_recursive` |
+| `ListObjectsRecursive` | list | each listed object | `list_objects_recursive` (also with sizes) |
 | `GetObject` | read | `object/<prefix>/<key>` | `get_object` |
 | `GetObjectMetadata` | read | `object/<prefix>/<key>` | `get_object_metadata` |
 | `GetObjectStream` | read | `object/<prefix>/<key>` | transfer subjects, operation `get` |
@@ -121,6 +146,9 @@ leading and trailing `/`, joined to the key with one `/`. Nexus places its
   `Exceptions.InvalidObjectPath`, `INVALID_ARGUMENT` over NATS. It strips only a
   leading `storage/` from a prefix, before the check in every operation
   (metadata included): the name IAM checks is the path the adapter opens.
+* `list_objects_recursive_summaries` is authorized as `list_objects_recursive`
+  (`ListObjectsRecursive`). Its limits apply to the backend's listing, before
+  IAM's filter, so a listing past them stays `truncated`.
 * `list_objects` and `list_objects_recursive` keep the objects the caller may
   list; the caller's `queue` is filled after filtering. `list_objects` also
   shows a folder holding something the caller may list (one `filter` over
@@ -176,6 +204,12 @@ instead of becoming an empty success. Overflowed values are held whole in
 memory; results that should not be require streaming or a storage reference. No RPC is automatically replayed after transport failure:
 a timeout can hide a completed operation. Reconcile its outcome before retrying.
 `close()` releases only the client's transport, including for vector storage.
+
+`list_objects_recursive_summaries` travels on the `list_objects_recursive`
+subject: the request sets `with_sizes` (and `max_objects`, `max_bytes`), the
+reply is `summaries`. A serving engine older than the field answers `keys`; the
+client then raises `NotImplementedError`, and a caller falls back to
+`list_objects_recursive` plus `get_object_metadata`.
 
 Run the colocated NATS tests with `--import-mode=importlib`; shared regressions
 are in `engine/nats_rpc_test.py` and `engine/nats_rpc_integration_test.py`.

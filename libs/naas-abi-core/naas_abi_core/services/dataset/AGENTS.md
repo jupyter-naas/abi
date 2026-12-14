@@ -106,6 +106,7 @@ services:
         max_retries: 10
         retry_base_delay_seconds: 0.05
         retry_max_delay_seconds: 1.0
+        list_cache_seconds: 1.0
 ```
 
 Default is that block.
@@ -169,6 +170,35 @@ Eviction drops cache ownership without closing active readers' connections.
 Flush clears the snapshot cache; a failed pinned query retires its connection
 without replaying SQL. These are bounded process-local connection defaults,
 not a result cache or a change to snapshot retention.
+
+`list` is the one read cached by result (#1832): the Datasets page and the
+search list continuously, and the list only changes when the lake's snapshot
+moves. Per process, the adapter keeps:
+
+- the current snapshot id, read again at most every `list_cache_seconds`
+  (default 1 s; 0 reads it on every call), and at once after any write
+  through this adapter: `create`, `write`, `write_stream`, `drop`, `flush`,
+  `compact`, `clean_up` (all in `_write_transaction`), and a `query` or
+  `query_stream` whose SQL is not only `SELECT`/`EXPLAIN` statements (DDL
+  such as `ALTER TABLE ... RENAME`, `COMMENT ON`, DML, `CALL`);
+- the list per `(namespace or all, snapshot_id)`, at most
+  `LIST_CACHE_ENTRIES` (256), all of the newest snapshot listed: a new
+  snapshot retires the older lists. The catalog query bounds every row by
+  the snapshot (`begin_snapshot <= id < end_snapshot`), so a list is exactly
+  that snapshot's even when a commit lands during the read;
+- each spec parsed once per distinct comment text, at most
+  `SPEC_CACHE_ENTRIES` (4096): an unchanged dataset in a new snapshot keeps
+  its parsed spec (`describe` uses it too).
+
+Staleness bound: a list shows every commit made through this adapter before
+the call, and a commit by another writer (another process or adapter, or a
+DuckLake maintenance function called inside a `SELECT`) at most
+`list_cache_seconds` plus one snapshot read after it. Concurrent callers of
+one key share one read (single flight); the cache lock is never held during
+a catalog read, and a snapshot read that a write overlapped is not kept.
+Each call returns a new list of frozen `DatasetInfo`, so a caller cannot
+change what the next one gets. The IAM filter stays in `DatasetService.list`
+(`ResourceGuard.filter`), on every call: only the store read is cached.
 
 Ambiguous object-store transport failures are not replayed automatically: a timeout
 may arrive after metadata committed, and replaying an append could duplicate rows.

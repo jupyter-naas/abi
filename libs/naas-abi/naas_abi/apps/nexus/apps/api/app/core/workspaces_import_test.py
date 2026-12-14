@@ -188,3 +188,27 @@ def test_load_entries_reads_the_workspaces_list(tmp_path) -> None:
     path.write_text("workspaces:\n  - slug: axa\n    name: AXA\n")
 
     assert load_entries(path) == [{"slug": "axa", "name": "AXA"}]
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_moved_to_another_organization_stays_there(db) -> None:
+    """#1859: a workspace moved in the app (``workspace_move``) is not put back in the
+    organization the snapshot names."""
+    db.add(
+        OrganizationModel(
+            id="org-2",
+            name="Other",
+            slug="other",
+            owner_id="founder",
+            created_at=NOW,
+            updated_at=NOW,
+        )
+    )
+    moved = await _ws(db, "edf")
+    moved.organization_id = "org-2"
+    await db.commit()
+
+    await import_workspaces(db, ENTRIES)
+    await db.commit()
+
+    assert (await _ws(db, "edf")).organization_id == "org-2"

@@ -91,13 +91,18 @@ def creation_metadata(
 
 
 def set_model(
-    client: QdrantClient, collection_name: str, embedding_model: str | None
+    client: QdrantClient,
+    collection_name: str,
+    embedding_model: str | None,
+    correct: bool = False,
 ) -> None:
     """``set_collection_embedding_model`` on a Qdrant collection: its metadata's key,
     merged by ``update_collection`` (the other keys stay); None is stored as null."""
     current = recorded_model(client.get_collection(collection_name=collection_name))
     size = client.count(collection_name=collection_name, exact=True).count
-    if must_write_embedding_model(collection_name, current, embedding_model, size):
+    if must_write_embedding_model(
+        collection_name, current, embedding_model, size, correct
+    ):
         client.update_collection(
             collection_name=collection_name,
             metadata={EMBEDDING_MODEL_KEY: embedding_model},
@@ -179,12 +184,15 @@ class QdrantAdapter(IVectorStorePort):
         logger.info(f"Created collection: {collection_name}")
 
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         check_collection_name(collection_name)  # also a URL path segment
         if not self.client:
             raise RuntimeError("Adapter not initialized")
-        set_model(self.client, collection_name, embedding_model)
+        set_model(self.client, collection_name, embedding_model, correct)
 
     def delete_collection(self, collection_name: str) -> None:
         check_collection_name(collection_name)  # also a URL path segment

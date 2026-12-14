@@ -7,7 +7,8 @@ type FilesMobileRowProps = {
   file: FileInfo;
   isDropTarget: boolean;
   icon: React.ReactNode;
-  sizeLabel: string;
+  /** A file's size, or a folder's (#1786 S3: loaded when the row is in view). */
+  sizeLabel: React.ReactNode;
   dateLabel: string;
   onOpen: () => void;
   onDragStart?: (e: React.DragEvent) => void;
@@ -43,10 +44,12 @@ export function FilesMobileRow({
         <span className="files-mobile-row-icon">{icon}</span>
         <span className="files-mobile-row-text">
           <span className="files-mobile-row-name">{file.name}</span>
-          {file.type === 'file' && (
+          {file.type === 'file' ? (
             <span className="files-mobile-row-meta">
               {sizeLabel} · {dateLabel}
             </span>
+          ) : (
+            <span className="files-mobile-row-meta">{sizeLabel}</span>
           )}
         </span>
       </button>

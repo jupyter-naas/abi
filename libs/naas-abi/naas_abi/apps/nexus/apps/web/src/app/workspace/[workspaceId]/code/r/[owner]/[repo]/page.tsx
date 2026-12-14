@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
+import { readCodeRepos } from '@/lib/code-repos';
 import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
 
 function timeAgo(iso: string | null | undefined): string {
@@ -95,7 +96,8 @@ export default function RepoCodePage() {
       try {
         const [bRes, rRes] = await Promise.all([
           authFetch(`/api/coding-environments/branches?${q}`),
-          authFetch(`/api/coding-environments/repos?workspace_id=${encodeURIComponent(workspaceId)}`),
+          // Live (a push changes `empty` and the default branch), shared with the layout's read.
+          readCodeRepos(workspaceId, { force: true }),
         ]);
         const bs = bRes.ok ? ((await bRes.json()) as Branch[]) : [];
         setBranches(bs);

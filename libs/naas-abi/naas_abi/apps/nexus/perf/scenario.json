@@ -1,0 +1,256 @@
+{
+  "description": "What a signed-in user's browser asks the API for, per feature (stores/*.ts and the pages under app/workspace/[workspaceId]/). Read-only: GETs, and the POSTs that only read (marked read_only). Calls a page makes that write (analytics events, web pass, agents sync, tasks iteration, office and code runtimes, maps catalog seeding) are left out of the load; the page-load run makes them, as a browser does.",
+  "auth": true,
+  "boot": [
+    { "name": "tenant", "path": "/api/tenant" },
+    { "name": "auth.session", "path": "/api/auth/oidc/session" },
+    { "name": "workspaces.list", "path": "/api/workspaces" }
+  ],
+  "every_page": [],
+  "features": {
+    "home": {
+      "weight": 10,
+      "page": "/workspace/{ws}/home",
+      "list": [{ "name": "apps.list", "path": "/api/apps/?workspace_id={ws}" }]
+    },
+    "search": {
+      "weight": 8,
+      "page": "/workspace/{ws}/search",
+      "list": [{ "name": "search.topics", "path": "/api/search/topics?workspace_id={ws}", "ids": "topics.*.id" }],
+      "search": [
+        {
+          "name": "search.topic_results",
+          "path": "/api/search/topics/{id}/results?workspace_id={ws}&q={q}&offset=0&limit=20",
+          "note": "SPARQL over the workspace's graphs, cached a day server-side"
+        },
+        { "name": "search.files", "path": "/api/files/?path=&workspace_id={ws}&scope=workspace&limit=50&search={q}" },
+        { "name": "search.datasets", "path": "/api/datasets/?workspace_id={ws}" },
+        { "name": "search.agents", "path": "/api/agents/?workspace_id={ws}" },
+        { "name": "search.conversations", "path": "/api/chat/conversations?workspace_id={ws}&limit=200" },
+        { "name": "search.documents", "path": "/api/documents/projects?workspace_id={ws}" },
+        { "name": "search.slides", "path": "/api/slides/projects?workspace_id={ws}" },
+        { "name": "search.sheets", "path": "/api/sheets/projects?workspace_id={ws}" }
+      ]
+    },
+    "apps": {
+      "weight": 5,
+      "page": "/workspace/{ws}/apps",
+      "list": [
+        { "name": "apps.list", "path": "/api/apps/?workspace_id={ws}", "note": "the page and its panel both ask (no dedupe); remote modules' catalog behind it" },
+        { "name": "apps.list", "path": "/api/apps/?workspace_id={ws}" }
+      ]
+    },
+    "files": {
+      "weight": 8,
+      "page": "/workspace/{ws}/files",
+      "list": [
+        { "name": "files.views", "path": "/api/files/views?workspace_id={ws}" },
+        { "name": "files.list", "path": "/api/files/?path=&workspace_id={ws}&scope=workspace&limit=50&offset=0&sort_by=name&sort_dir=asc&include_hidden=false" }
+      ],
+      "search": [
+        { "name": "files.search", "path": "/api/files/?path=&workspace_id={ws}&scope=workspace&limit=50&offset=0&sort_by=name&sort_dir=asc&include_hidden=false&search={q}" }
+      ]
+    },
+    "chat": {
+      "weight": 12,
+      "page": "/workspace/{ws}/chat",
+      "detail_page": "/workspace/{ws}/chat/{id}",
+      "list": [
+        { "name": "agents.list", "path": "/api/agents/?workspace_id={ws}" },
+        { "name": "skills.list", "path": "/api/skills/?workspace_id={ws}" },
+        { "name": "chat.conversations", "path": "/api/chat/conversations?workspace_id={ws}", "ids": "*.id" },
+        { "name": "providers.models", "path": "/api/providers/models" }
+      ],
+      "detail": [{ "name": "chat.conversation", "path": "/api/chat/conversations/{id}" }]
+    },
+    "maps": {
+      "weight": 4,
+      "page": "/workspace/{ws}/maps",
+      "detail_page": "/workspace/{ws}/maps?layer={id}",
+      "list": [{ "name": "maps.layers", "path": "/api/maps/layers?workspace_id={ws}", "ids": "layers.*.id" }],
+      "detail": [{ "name": "maps.layer", "path": "/api/maps/layers/{id}?workspace_id={ws}", "note": "SPARQL on the triple store" }]
+    },
+    "ontology": {
+      "weight": 5,
+      "page": "/workspace/{ws}/ontology",
+      "detail_page": "/workspace/{ws}/ontology?ontology={id}",
+      "list": [
+        { "name": "ontology.icons", "path": "/api/ontology/icons?workspace_id={ws}" },
+        { "name": "ontology.dictionary", "path": "/api/ontology/dictionary?workspace_id={ws}", "note": "parses the ontology catalog" },
+        { "name": "ontology.overview", "path": "/api/ontology/overview/graph?workspace_id={ws}" },
+        { "name": "ontology.classes", "path": "/api/ontology/classes?workspace_id={ws}" },
+        { "name": "ontology.relationships", "path": "/api/ontology/relationships?workspace_id={ws}" },
+        { "name": "ontology.ontologies", "path": "/api/ontology/ontologies?workspace_id={ws}", "ids": "items.*.path" }
+      ],
+      "detail": [{ "name": "ontology.overview_one", "path": "/api/ontology/overview/graph?ontology_path={id}&workspace_id={ws}" }]
+    },
+    "graph": {
+      "weight": 6,
+      "page": "/workspace/{ws}/graph/explorer",
+      "detail_page": "/workspace/{ws}/graph/explorer?class={id}",
+      "list": [
+        { "name": "graph.list", "path": "/api/graph/list?workspace_id={ws}" },
+        {
+          "name": "graph.explorer_catalog",
+          "method": "POST",
+          "read_only": true,
+          "path": "/api/graph/explorer/catalog",
+          "json": { "workspace_id": "{ws}", "graph_uris": [] },
+          "ids": "classes.*.uri",
+          "note": "SPARQL"
+        },
+        {
+          "name": "graph.explorer_overview",
+          "method": "POST",
+          "read_only": true,
+          "path": "/api/graph/explorer/overview",
+          "json": { "workspace_id": "{ws}", "graph_uris": [] },
+          "note": "SPARQL"
+        }
+      ],
+      "detail": [
+        {
+          "name": "graph.explorer_instances",
+          "method": "POST",
+          "read_only": true,
+          "path": "/api/graph/explorer/instances",
+          "json": { "workspace_id": "{ws}", "graph_uris": [], "class_uris": ["{id}"], "search": "", "offset": 0, "limit": 50 },
+          "note": "SPARQL"
+        }
+      ],
+      "search": [{ "name": "graph.search", "path": "/api/graph/search?workspace_id={ws}&q={q}&limit=30" }]
+    },
+    "datasets": {
+      "weight": 8,
+      "page": "/workspace/{ws}/datasets",
+      "detail_page": "/workspace/{ws}/datasets/{id}",
+      "list": [
+        { "name": "datasets.list", "path": "/api/datasets/?workspace_id={ws}", "ids": "datasets.*.{namespace}/{name}" },
+        { "name": "orchestrations.overview", "path": "/api/workspaces/{ws}/orchestrations" }
+      ],
+      "then": [
+        { "name": "datasets.rows", "path": "/api/datasets/rows?workspace_id={ws}&namespace={id.0}", "note": "counts the rows of every table of the namespace (the page asks per namespace, 2 at a time)" }
+      ],
+      "detail": [
+        { "name": "datasets.detail", "path": "/api/datasets/{id}?workspace_id={ws}" },
+        { "name": "datasets.history", "path": "/api/datasets/{id}/history?workspace_id={ws}" },
+        { "name": "orchestrations.overview", "path": "/api/workspaces/{ws}/orchestrations" },
+        { "name": "datasets.preview", "path": "/api/datasets/{id}/preview?workspace_id={ws}&limit=100" }
+      ]
+    },
+    "vectors": {
+      "weight": 5,
+      "page": "/workspace/{ws}/vectors",
+      "detail_page": "/workspace/{ws}/vectors?collection={id}",
+      "list": [
+        { "name": "vectors.collections", "path": "/api/vectors/?workspace_id={ws}", "ids": "collections.*.name" },
+        { "name": "vectors.models", "path": "/api/vectors/registry/embedding-models?workspace_id={ws}" }
+      ],
+      "detail": [
+        { "name": "vectors.collection", "path": "/api/vectors/{id}?workspace_id={ws}" },
+        { "name": "vectors.vectors", "path": "/api/vectors/{id}/vectors?workspace_id={ws}&limit=50" }
+      ],
+      "search": [
+        {
+          "name": "vectors.search_keyword",
+          "method": "POST",
+          "read_only": true,
+          "path": "/api/vectors/{id}/search?workspace_id={ws}",
+          "json": { "keyword": "{q}", "k": 10 },
+          "note": "keyword search: no embedding call. A text search embeds the query with the collection's model (a model call per search)"
+        }
+      ]
+    },
+    "slides": {
+      "weight": 3,
+      "page": "/workspace/{ws}/slides",
+      "detail_page": "/workspace/{ws}/slides/{id}",
+      "list": [
+        { "name": "slides.projects", "path": "/api/slides/projects?workspace_id={ws}", "ids": "*.slug", "note": "lists branches then reads each project's meta in Git" },
+        { "name": "slides.templates", "path": "/api/slides/templates?workspace_id={ws}" },
+        { "name": "slides.projects", "path": "/api/slides/projects?workspace_id={ws}" }
+      ],
+      "detail": [
+        { "name": "slides.project", "path": "/api/slides/projects/{id}?workspace_id={ws}" },
+        { "name": "slides.deck", "path": "/api/slides/projects/{id}/deck?workspace_id={ws}" }
+      ]
+    },
+    "documents": {
+      "weight": 3,
+      "page": "/workspace/{ws}/documents",
+      "detail_page": "/workspace/{ws}/documents/{id}",
+      "list": [
+        { "name": "documents.projects", "path": "/api/documents/projects?workspace_id={ws}", "ids": "*.slug" },
+        { "name": "documents.templates", "path": "/api/documents/templates?workspace_id={ws}" },
+        { "name": "documents.projects", "path": "/api/documents/projects?workspace_id={ws}" }
+      ],
+      "detail": [
+        { "name": "documents.project", "path": "/api/documents/projects/{id}?workspace_id={ws}" },
+        { "name": "documents.document", "path": "/api/documents/projects/{id}/document?workspace_id={ws}" }
+      ]
+    },
+    "sheets": {
+      "weight": 3,
+      "page": "/workspace/{ws}/sheets",
+      "detail_page": "/workspace/{ws}/sheets/{id}",
+      "list": [
+        { "name": "sheets.projects", "path": "/api/sheets/projects?workspace_id={ws}", "ids": "*.slug" },
+        { "name": "sheets.templates", "path": "/api/sheets/templates?workspace_id={ws}" },
+        { "name": "sheets.projects", "path": "/api/sheets/projects?workspace_id={ws}" }
+      ],
+      "detail": [
+        { "name": "sheets.project", "path": "/api/sheets/projects/{id}?workspace_id={ws}" },
+        { "name": "sheets.workbook", "path": "/api/sheets/projects/{id}/workbook?workspace_id={ws}" }
+      ]
+    },
+    "tasks": {
+      "weight": 6,
+      "page": "/workspace/{ws}/tasks",
+      "detail_page": "/workspace/{ws}/tasks?task={id}",
+      "list": [
+        { "name": "tasks.settings", "path": "/api/tasks/settings?workspace_id={ws}" },
+        { "name": "tasks.iterations", "path": "/api/tasks/iterations?workspace_id={ws}" },
+        { "name": "workspaces.members", "path": "/api/workspaces/{ws}/members" },
+        { "name": "tasks.list", "path": "/api/tasks?workspace_id={ws}&include_archived=true", "ids": "*.id" },
+        { "name": "tasks.feed", "path": "/api/tasks/feed?workspace_id={ws}" }
+      ],
+      "detail": [
+        { "name": "tasks.comments", "path": "/api/tasks/{id}/comments?workspace_id={ws}" },
+        { "name": "tasks.activity", "path": "/api/tasks/{id}/activity?workspace_id={ws}" }
+      ]
+    },
+    "orchestrations": {
+      "weight": 3,
+      "page": "/workspace/{ws}/orchestrations",
+      "list": [
+        { "name": "orchestrations.overview", "path": "/api/workspaces/{ws}/orchestrations", "note": "polled every 5 s while the page is open" },
+        { "name": "orchestrations.runs", "path": "/api/workspaces/{ws}/orchestrations/runs?limit=200&include_skipped=true" }
+      ]
+    },
+    "code": {
+      "weight": 1,
+      "page": "/workspace/{ws}/code/repos",
+      "detail_page": "/workspace/{ws}/code/r/{id}",
+      "list": [
+        { "name": "code.repos", "path": "/api/coding-environments/repos?workspace_id={ws}", "ids": "*.repo_id", "note": "the code feature is opt-in: 403 where it is off" },
+        { "name": "code.repos", "path": "/api/coding-environments/repos?workspace_id={ws}" }
+      ],
+      "detail": [
+        { "name": "code.branches", "path": "/api/coding-environments/branches?workspace_id={ws}&repo_id={id}" },
+        { "name": "code.contents", "path": "/api/coding-environments/repo-contents?workspace_id={ws}&repo_id={id}&path=" },
+        { "name": "code.commits", "path": "/api/coding-environments/repo-commits?workspace_id={ws}&repo_id={id}" }
+      ]
+    },
+    "marketplace": {
+      "weight": 2,
+      "page": "/workspace/{ws}/marketplace",
+      "list": [
+        { "name": "modules.list", "path": "/api/modules/?workspace_id={ws}" },
+        { "name": "modules.config", "path": "/api/modules/config?workspace_id={ws}" }
+      ]
+    }
+  },
+  "search_terms": ["report", "plan", "data", "acme", "project", "customer", "review"],
+  "detail_ratio": 0.5,
+  "search_ratio": 0.3
+}

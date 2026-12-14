@@ -35,3 +35,9 @@ def test_nexus_release_image_keeps_its_server_off_root() -> None:
     assert text.index("USER node") < text.index("ENTRYPOINT")
     # The entrypoint writes the runtime config: the one file `node` owns there.
     assert "chown node:node public/runtime-config.js .next/cache" in text
+
+
+def test_nexus_entrypoint_merges_runtime_config() -> None:
+    text = (HERE / "docker-entrypoint.sh").read_text()
+    assert "...(window.__NEXUS_RUNTIME_CONFIG__ || {})" in text
+    assert "NEXUS_DEV_APP_URLS" in text and "devAppUrls" in text

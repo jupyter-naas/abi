@@ -15,6 +15,11 @@ seed (``register_maps_seeds``): copied once per workspace, then Settings → Map
 edits win. Raising a ``version`` re-applies the manifest to every workspace's copy.
 
 A broken manifest is logged and skipped; it never stops the API.
+
+A module that runs apart from the engine (a remote module, registered in NATS
+discovery) ships the same files; the instance serves them (SDK
+``naas_abi_sdk.maps``) and ``register_remote_manifests`` registers them, with
+the same rules, when Nexus sees the module live (``remote/sync.py``, #1979).
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ import json
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.basemaps__schema import (
@@ -42,8 +47,10 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.layouts.layouts__schema impo
     MapsLayout,
 )
 from naas_abi.apps.nexus.apps.api.app.services.maps.layouts.service import validate_layout
+from naas_abi.apps.nexus.apps.api.app.services.maps.remote.port import RemoteManifest
 from naas_abi.apps.nexus.apps.api.app.services.maps.seeds import (
     MapsBasemapSeed,
+    maps_seed_registry,
     register_maps_seeds,
 )
 from naas_abi.apps.nexus.apps.api.app.services.maps.storage_keys import (
@@ -130,15 +137,23 @@ class ManifestScan:
     issues: list[str] = field(default_factory=list)
 
 
-def _read(path: Path) -> dict[str, Any]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+def _parse(text: str) -> dict[str, Any]:
+    data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("a manifest is a JSON object")
     return data
 
 
+def _read(path: Path) -> dict[str, Any]:
+    return _parse(path.read_text(encoding="utf-8"))
+
+
 def _feed_seed(path: Path) -> FeedSeed:
-    manifest = FeedManifest.model_validate(_read(path))
+    return _feed_seed_from(_read(path), path)
+
+
+def _feed_seed_from(data: dict[str, Any], source: Path) -> FeedSeed:
+    manifest = FeedManifest.model_validate(data)
     layout = MapsLayout(
         id=manifest.slug,
         title=manifest.name,
@@ -172,13 +187,19 @@ def _feed_seed(path: Path) -> FeedSeed:
         errors += [f"layer {layer.id!r}: {e}" for e in validate_feed_layer(layer)]
     if errors:
         raise ValueError("; ".join(errors))
-    return FeedSeed(layout, layers, manifest.version, path)
+    return FeedSeed(layout, layers, manifest.version, source)
 
 
 def _basemap_seed(path: Path) -> MapsBasemapSeed:
-    manifest = BasemapManifest.model_validate(_read(path))
-    if manifest.slug != path.parent.name:
-        raise ValueError(f"slug {manifest.slug!r} must match its folder {path.parent.name!r}")
+    return _basemap_seed_from(_read(path), path.parent.name, path.parent)
+
+
+def _basemap_seed_from(data: dict[str, Any], folder: str, files: Path | None) -> MapsBasemapSeed:
+    """``files``: the manifest's folder, where its preview is read; None (a remote
+    module's manifest) leaves the preview out: a seed carries no file it cannot read."""
+    manifest = BasemapManifest.model_validate(data)
+    if manifest.slug != folder:
+        raise ValueError(f"slug {manifest.slug!r} must match its folder {folder!r}")
     basemap = MapsBasemap(
         id=manifest.slug,
         title=manifest.name,
@@ -188,10 +209,10 @@ def _basemap_seed(path: Path) -> MapsBasemapSeed:
     )
     errors = validate_basemap(basemap)
     preview = None
-    if manifest.preview:
-        preview_path = path.parent / manifest.preview
+    if manifest.preview and files is not None:
+        preview_path = files / manifest.preview
         content_type = image_content_type(manifest.preview)
-        if preview_path.parent != path.parent or not preview_path.is_file() or not content_type:
+        if preview_path.parent != files or not preview_path.is_file() or not content_type:
             errors.append(
                 f"preview {manifest.preview!r} must be an image file next to the manifest"
             )
@@ -204,7 +225,7 @@ def _basemap_seed(path: Path) -> MapsBasemapSeed:
     return MapsBasemapSeed(basemap, preview, manifest.version)
 
 
-def _issue(path: Path, exc: Exception) -> str:
+def _issue(path: Path | str, exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         detail = "; ".join(
             f"{'.'.join(str(p) for p in e['loc']) or 'manifest'}: {e['msg']}" for e in exc.errors()
@@ -259,7 +280,7 @@ def register_module_manifests(app: Any, modules: Iterable[Any]) -> ManifestScan:
         return done
     total = ManifestScan()
     app.state.maps_manifests = total
-    seen: dict[str, Path] = {}
+    seen = _seed_sources(app)
     for module in modules:
         root = getattr(module, "module_root_path", None)
         if not root:
@@ -281,7 +302,7 @@ def register_module_manifests(app: Any, modules: Iterable[Any]) -> ManifestScan:
             except ValueError as exc:
                 total.issues.append(f"{feed.source}: {exc}")
                 continue
-            seen.update(dict.fromkeys(ids, feed.source))
+            seen.update(dict.fromkeys(ids, str(feed.source)))
             total.feeds.append(feed)
         for basemap in scan.basemaps:
             try:  # the registry refuses a basemap id declared twice
@@ -293,3 +314,126 @@ def register_module_manifests(app: Any, modules: Iterable[Any]) -> ManifestScan:
     for issue in total.issues:
         logger.error("Maps manifest skipped: %s", issue)
     return total
+
+
+# --- remote modules (#1979) ---------------------------------------------------------------
+
+
+@dataclass
+class _RemoteRecord:
+    """What one remote module registered, to replace it when its digest changes."""
+
+    digest: str
+    layouts: set[str] = field(default_factory=set)
+    layers: set[str] = field(default_factory=set)
+    basemaps: set[str] = field(default_factory=set)
+
+
+def _seed_sources(app: Any) -> dict[str, str]:
+    """Who declared each feed and layer id the registry holds: a slug is one module's."""
+    found = getattr(app.state, "maps_seed_sources", None)
+    if found is None:
+        found = {}
+        app.state.maps_seed_sources = found
+    return found
+
+
+def _remote_records(app: Any) -> dict[str, _RemoteRecord]:
+    found = getattr(app.state, "maps_remote_modules", None)
+    if found is None:
+        found = {}
+        app.state.maps_remote_modules = found
+    return found
+
+
+def remote_digests(app: Any) -> dict[str, str]:
+    """The digest of each remote module's manifests this process registered."""
+    return {module: record.digest for module, record in _remote_records(app).items()}
+
+
+def _forget(app: Any, record: _RemoteRecord) -> None:
+    """Take a remote module's earlier seeds out of the registry. The workspaces'
+    copies stay, as when an in-engine module drops a manifest."""
+    registry = maps_seed_registry(app)
+    sources = _seed_sources(app)
+    for layout_id in record.layouts:
+        registry.layouts.pop(layout_id, None)
+        registry.revisions.pop(f"layout:{layout_id}", None)
+        sources.pop(layout_id, None)
+    for layer_id in record.layers:
+        registry.feed_layers.pop(layer_id, None)
+        registry.revisions.pop(f"layer:{layer_id}", None)
+        sources.pop(layer_id, None)
+    for basemap_id in record.basemaps:
+        registry.basemaps.pop(basemap_id, None)
+        registry.revisions.pop(f"basemap:{basemap_id}", None)
+
+
+def register_remote_manifests(
+    app: Any, module_id: str, digest: str, manifests: Iterable[RemoteManifest]
+) -> ManifestScan:
+    """Register a remote module's maps manifests as deployment seeds, with the rules
+    of ``register_module_manifests``: a broken manifest or a slug another module
+    declared is reported and skipped, never fatal. The same ``digest`` again is a
+    no-op; a new one replaces what the module registered before. A basemap's
+    preview is left out (a remote module ships no file Nexus reads)."""
+    records = _remote_records(app)
+    current = records.get(module_id)
+    if current is not None and current.digest == digest:
+        return ManifestScan()
+    if current is not None:
+        _forget(app, current)
+    sources = _seed_sources(app)
+    scan = ManifestScan()
+    record = _RemoteRecord(digest)
+    for item in manifests:
+        label = f"remote module {module_id}: {item.path}"
+        try:
+            data = _parse(item.manifest_json)
+            if item.kind == "feed":
+                feed = _feed_seed_from(data, Path(module_id) / item.path)
+            elif item.kind == "basemap":
+                basemap = _basemap_seed_from(data, PurePosixPath(item.path).parent.name, None)
+            else:
+                raise ValueError(f"unknown manifest kind {item.kind!r}")
+        except Exception as exc:  # noqa: BLE001 - reported, never fatal
+            scan.issues.append(_issue(label, exc))
+            continue
+        if item.kind == "feed":
+            ids = [feed.layout.id, *(layer.id for layer in feed.layers)]
+            taken = [i for i in ids if i in sources]
+            if taken:
+                scan.issues.append(
+                    f"{label}: {', '.join(taken)} already declared by {sources[taken[0]]}"
+                )
+                continue
+            try:
+                register_maps_seeds(
+                    app, layouts=[feed.layout], feed_layers=feed.layers, revision=feed.version
+                )
+            except ValueError as exc:
+                scan.issues.append(f"{label}: {exc}")
+                continue
+            sources.update(dict.fromkeys(ids, label))
+            record.layouts.add(feed.layout.id)
+            record.layers.update(layer.id for layer in feed.layers)
+            scan.feeds.append(feed)
+        else:
+            try:  # the registry refuses a basemap id declared twice
+                register_maps_seeds(app, basemaps=[basemap], revision=basemap.version)
+            except ValueError as exc:
+                scan.issues.append(f"{label}: {exc}")
+                continue
+            record.basemaps.add(basemap.basemap.id)
+            scan.basemaps.append(basemap)
+    records[module_id] = record
+    for issue in scan.issues:
+        logger.error("Maps manifest skipped: %s", issue)
+    if scan.feeds or scan.basemaps:
+        logger.info(
+            "Maps: remote module %s registered %d feeds and %d basemaps",
+            module_id,
+            len(scan.feeds),
+            len(scan.basemaps),
+        )
+    return scan

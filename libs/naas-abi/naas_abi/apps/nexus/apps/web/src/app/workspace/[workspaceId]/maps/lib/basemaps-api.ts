@@ -75,8 +75,16 @@ export interface MapsCatalogResponse {
   layer_colors: Record<string, string>;
   basemaps: WorkspaceBasemap[];
   hidden_basemaps: string[];
+  /** The basemap the map opens on: the workspace's default while shown, else the deployment's. */
   default_basemap_id: string;
+  /** The workspace's own default (Settings → Maps), applied or not; null when unset. */
+  workspace_default_basemap_id?: string | null;
   can_edit: boolean;
+}
+
+export interface BasemapDefaultResponse {
+  default_basemap_id: string;
+  workspace_default_basemap_id: string | null;
 }
 
 const api = () => `${getApiUrl()}/api/maps`;
@@ -117,6 +125,9 @@ export const basemapsApi = {
     request<{ message: string }>(basemapUrl(workspaceId, id), { method: 'DELETE' }),
   setHidden: (workspaceId: string, id: string, hidden: boolean) =>
     request<{ hidden: string[] }>(basemapUrl(workspaceId, id, '/visibility'), json('PUT', { hidden })),
+  /** The workspace's default basemap; `null` resets it to the deployment default. */
+  setDefault: (workspaceId: string, id: string | null) =>
+    request<BasemapDefaultResponse>(`${api()}/basemaps/default?${ws(workspaceId)}`, json('POST', { basemap_id: id })),
   uploadPreview: (workspaceId: string, id: string, file: Blob) =>
     request<WorkspaceBasemap>(basemapUrl(workspaceId, id, '/preview'), {
       method: 'PUT',

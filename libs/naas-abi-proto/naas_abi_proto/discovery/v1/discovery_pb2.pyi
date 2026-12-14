@@ -114,7 +114,7 @@ class AppDescriptor(_message.Message):
     def __init__(self, name: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., category: _Optional[str] = ..., icon_emoji: _Optional[str] = ..., entry: _Optional[str] = ..., contract_major: _Optional[int] = ..., max_upload_bytes: _Optional[int] = ..., avatar_url: _Optional[str] = ...) -> None: ...
 
 class ModuleDescriptor(_message.Message):
-    __slots__ = ("module_id", "package_version", "contract_major", "dependencies", "agents", "jobs", "models", "apps", "listers")
+    __slots__ = ("module_id", "package_version", "contract_major", "dependencies", "agents", "jobs", "models", "apps", "listers", "maps_digest")
     MODULE_ID_FIELD_NUMBER: _ClassVar[int]
     PACKAGE_VERSION_FIELD_NUMBER: _ClassVar[int]
     CONTRACT_MAJOR_FIELD_NUMBER: _ClassVar[int]
@@ -124,6 +124,7 @@ class ModuleDescriptor(_message.Message):
     MODELS_FIELD_NUMBER: _ClassVar[int]
     APPS_FIELD_NUMBER: _ClassVar[int]
     LISTERS_FIELD_NUMBER: _ClassVar[int]
+    MAPS_DIGEST_FIELD_NUMBER: _ClassVar[int]
     module_id: str
     package_version: str
     contract_major: int
@@ -133,7 +134,8 @@ class ModuleDescriptor(_message.Message):
     models: _containers.RepeatedCompositeFieldContainer[ModelDescriptor]
     apps: _containers.RepeatedCompositeFieldContainer[AppDescriptor]
     listers: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, module_id: _Optional[str] = ..., package_version: _Optional[str] = ..., contract_major: _Optional[int] = ..., dependencies: _Optional[_Iterable[_Union[Dependency, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[AgentDescriptor, _Mapping]]] = ..., jobs: _Optional[_Iterable[_Union[JobDescriptor, _Mapping]]] = ..., models: _Optional[_Iterable[_Union[ModelDescriptor, _Mapping]]] = ..., apps: _Optional[_Iterable[_Union[AppDescriptor, _Mapping]]] = ..., listers: _Optional[_Iterable[str]] = ...) -> None: ...
+    maps_digest: str
+    def __init__(self, module_id: _Optional[str] = ..., package_version: _Optional[str] = ..., contract_major: _Optional[int] = ..., dependencies: _Optional[_Iterable[_Union[Dependency, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[AgentDescriptor, _Mapping]]] = ..., jobs: _Optional[_Iterable[_Union[JobDescriptor, _Mapping]]] = ..., models: _Optional[_Iterable[_Union[ModelDescriptor, _Mapping]]] = ..., apps: _Optional[_Iterable[_Union[AppDescriptor, _Mapping]]] = ..., listers: _Optional[_Iterable[str]] = ..., maps_digest: _Optional[str] = ...) -> None: ...
 
 class Instance(_message.Message):
     __slots__ = ("descriptor", "instance_id", "status", "expires_at", "rollout_id", "service_account")
@@ -454,3 +456,29 @@ class ListerPage(_message.Message):
     items: _containers.RepeatedCompositeFieldContainer[ListedResource]
     more: bool
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[ListedResource, _Mapping]]] = ..., more: bool = ...) -> None: ...
+
+class MapsManifest(_message.Message):
+    __slots__ = ("kind", "path", "manifest_json")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    MANIFEST_JSON_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    path: str
+    manifest_json: str
+    def __init__(self, kind: _Optional[str] = ..., path: _Optional[str] = ..., manifest_json: _Optional[str] = ...) -> None: ...
+
+class MapsManifestsRequest(_message.Message):
+    __slots__ = ("context",)
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+
+class MapsManifestsResponse(_message.Message):
+    __slots__ = ("error", "manifests", "digest")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MANIFESTS_FIELD_NUMBER: _ClassVar[int]
+    DIGEST_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    manifests: _containers.RepeatedCompositeFieldContainer[MapsManifest]
+    digest: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., manifests: _Optional[_Iterable[_Union[MapsManifest, _Mapping]]] = ..., digest: _Optional[str] = ...) -> None: ...

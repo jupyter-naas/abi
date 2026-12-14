@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useConfirm } from '@/components/ui/dialogs';
 import { authFetch } from '@/stores/auth';
+import { readCodeRepos } from '@/lib/code-repos';
 import { useEnsureSelectedRepo } from '@/stores/code';
 
 interface Branch {
@@ -77,14 +78,14 @@ export default function BranchesPage() {
 
   const fetchCloneUrl = useCallback(async () => {
     try {
-      const res = await authFetch(`/api/coding-environments/repos?${wsQuery}`);
+      const res = await readCodeRepos(workspaceId);
       if (!res.ok) return;
       const repos = (await res.json()) as Array<{ repo_id: string; clone_url: string }>;
       setCloneUrl(repos.find((r) => r.repo_id === selectedRepoId)?.clone_url ?? '');
     } catch {
       // ignore
     }
-  }, [wsQuery, selectedRepoId]);
+  }, [workspaceId, selectedRepoId]);
 
   useEffect(() => {
     if (!workspaceId) return;

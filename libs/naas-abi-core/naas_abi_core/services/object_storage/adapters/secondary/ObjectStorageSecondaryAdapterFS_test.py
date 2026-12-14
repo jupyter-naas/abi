@@ -13,7 +13,10 @@ from naas_abi_core.services.object_storage.tests.object_storage__secondary_adapt
 def test_put_object_creates_nested_key_directories(tmp_path):
     adapter = ObjectStorageSecondaryAdapterFS(base_path=str(tmp_path / "storage"))
     adapter.put_object("signals/github/data", "jupyter-naas/repos/stamp.json", b"{}")
-    assert adapter.get_object("signals/github/data", "jupyter-naas/repos/stamp.json") == b"{}"
+    assert (
+        adapter.get_object("signals/github/data", "jupyter-naas/repos/stamp.json")
+        == b"{}"
+    )
 
 
 def test_put_object_stream_writes_from_a_stream(tmp_path):
@@ -21,6 +24,60 @@ def test_put_object_stream_writes_from_a_stream(tmp_path):
     payload = b"x" * (3 * 1024 * 1024)
     adapter.put_object_stream("objects", "big.bin", io.BytesIO(payload))
     assert adapter.get_object("objects", "big.bin") == payload
+
+
+def test_put_object_stream_does_not_hold_the_storage_while_it_reads(tmp_path):
+    """A long stream (a zip built as it is written) leaves the storage to the others."""
+    adapter = ObjectStorageSecondaryAdapterFS(base_path=str(tmp_path / "storage"))
+    adapter.put_object("objects", "other.txt", b"other")
+    seen: list[bytes] = []
+
+    class Slow(io.RawIOBase):
+        def __init__(self) -> None:
+            self.sent = False
+
+        def readable(self) -> bool:
+            return True
+
+        def readinto(self, buffer) -> int:
+            if self.sent:
+                return 0
+            # Another thread reads the storage while this stream is being written.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                seen.append(
+                    executor.submit(adapter.get_object, "objects", "other.txt").result(
+                        timeout=5
+                    )
+                )
+            buffer[:4] = b"data"
+            self.sent = True
+            return 4
+
+    adapter.put_object_stream("objects", "slow.bin", io.BufferedReader(Slow()))
+    assert seen == [b"other"]
+    assert adapter.get_object("objects", "slow.bin") == b"data"
+
+
+def test_put_object_stream_that_fails_leaves_nothing_behind(tmp_path):
+    adapter = ObjectStorageSecondaryAdapterFS(base_path=str(tmp_path / "storage"))
+
+    class Broken(io.RawIOBase):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def readable(self) -> bool:
+            return True
+
+        def readinto(self, buffer) -> int:
+            self.calls += 1
+            if self.calls > 1:
+                raise OSError("the source went away")
+            buffer[:4] = b"part"
+            return 4
+
+    with pytest.raises(OSError):
+        adapter.put_object_stream("objects", "broken.bin", Broken())
+    assert list((tmp_path / "storage" / "objects").iterdir()) == []
 
 
 def test_persistence_across_restart(tmp_path):

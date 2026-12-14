@@ -1,5 +1,12 @@
-import { SystemPage } from '../../system/system';
+import { redirect } from 'next/navigation';
+import { movedTracesPath, searchParamsQuery } from '../../system/system-tabs';
 
-export default function ActivityTracesPage() {
-  return <SystemPage view="traces" />;
+/** Traces moved to System (#1872): an old link opens it there, its query kept. The
+ *  middleware redirects first (`platformSettingsRedirect`); this page is the fallback. */
+export default async function ActivityTracesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  redirect(movedTracesPath('traces', searchParamsQuery(await searchParams)));
 }
