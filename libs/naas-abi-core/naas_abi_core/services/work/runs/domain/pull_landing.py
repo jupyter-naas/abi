@@ -124,7 +124,7 @@ class PullLanding:
         if task.parent_id is not None or lands_on_new_branch(task, build.base):
             return False
         record = await self._pulls.pull_request(task.id)
-        if record is not None and record.number is not None:
+        if _followed(record):
             return True
         return pull_expected(task, project, build)
 
@@ -134,12 +134,8 @@ class PullLanding:
         """None when the task lands through `Lands.land` after all: the project names no repository, or its target has
         no branch to open a pull request into."""
         record = await self._pulls.pull_request(task.id)
-        has = record is not None and record.number is not None
-        forge = (
-            record.forge
-            if has and record is not None and record.forge is not None
-            else project.forge
-        )
+        has = _followed(record)
+        forge = record.forge if has and record is not None else project.forge
         if forge is None:
             return None
         return await self._land(task, project, build, record if has else None, wait)
@@ -449,6 +445,12 @@ class PullLanding:
             (record.number, record.url) if record is not None else (None, None)
         )
         return PullOutcome(Ending.NOTHING, number=number, url=url, merged=merged)
+
+
+def _followed(record: PullRequestRecord | None) -> bool:
+    """The record has a pull request the work service follows: a number, in a repository. A number with no repository
+    (a record from before repositories) is none: nothing reads, merges or closes it."""
+    return record is not None and record.number is not None and record.forge is not None
 
 
 def _failed(error: str, record: PullRequestRecord | None) -> PullOutcome:

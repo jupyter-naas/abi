@@ -61,6 +61,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     ForgeInfo,
     LandingStatus,
     ProjectInfo,
+    PullRequestRecord,
     PullState,
     Role,
     Run,
@@ -388,3 +389,182 @@ async def test_a_project_without_a_repository_lands_nothing_and_says_so():
     landing = await w.landings.get(task.id)
     assert landing.status is LandingStatus.FAILED
     assert "no repository" in (landing.error or "")
+
+
+async def test_a_branch_whose_file_list_the_forge_cut_gets_no_pull_request_and_does_not_land(
+    repository,
+):
+    w = await world(repository)
+    w.forge.cut(repository, 2)
+    task = await built_task(
+        w,
+        files={
+            "a.py": "a = 1\n",
+            "b.py": "b = 1\n",
+            "z.py": f"KEY = '{STRIPE_VALUE}'\n",
+        },
+    )
+    start = w.forge.head(repository, "main")
+
+    await move(w, task.id, "qa")
+
+    assert w.forge.proposals(repository) == []
+    record = await w.pulls.get(task.id)
+    assert record.number is None and record.failed
+    assert "listed only part of the files" in (record.reason or "")
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert landing.status is not LandingStatus.LANDED
+    assert w.forge.proposals(repository) == []
+    assert w.forge.head(repository, "main") == start
+
+
+async def test_with_pull_requests_off_a_cut_file_list_lands_nothing(repository):
+    w = await world(repository, pull_requests=False)
+    w.forge.cut(repository, 1)
+    task = await built_task(w, stage="qa", files={"a.py": "a\n", "b.py": "b\n"})
+    start = w.forge.head(repository, "main")
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert landing.status is LandingStatus.FAILED
+    assert "listed only part of the files" in (landing.error or "")
+    assert (w.forge.proposals(repository), w.forge.head(repository, "main")) == (
+        [],
+        start,
+    )
+
+
+async def test_a_binary_file_with_a_value_of_a_secret_is_read_whole_and_stops_the_pull_request(
+    repository,
+):
+    w = await world(repository)
+    w.forge.binary(repository, "key.bin")
+    task = await built_task(w, files={"key.bin": f"\x00{STRIPE_VALUE}\x00"})
+
+    await move(w, task.id, "qa")
+
+    assert w.forge.proposals(repository) == []
+    assert any("STRIPE_KEY in `key.bin`" in note for note in await notes(w, task.id))
+
+
+async def test_a_pull_request_the_forge_does_not_call_mergeable_is_not_a_conflict(
+    repository,
+):
+    w = await world(repository)
+    task = await built_task(w)
+    await move(w, task.id, "qa")
+    # GitLab while a pipeline runs, Forgejo while it checks: not mergeable, and no conflict.
+    w.forge.undecided(repository, branch(task.id))
+
+    await w.pull_requests.refresh()
+    await w.pull_requests.refresh()
+
+    assert (await w.board.task(task.id)).stage == "qa"
+    assert (await w.pulls.get(task.id)).mergeable is None
+    assert not any("conflicts" in note for note in await notes(w, task.id))
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert (landing.status, landing.pull_number) == (LandingStatus.LANDED, 1)
+
+
+async def test_a_task_branch_the_forge_keeps_after_the_merge_is_a_note_and_the_task_landed(
+    repository,
+):
+    w = await world(repository)
+    task = await built_task(w)
+    await move(w, task.id, "qa")
+    w.forge.keep(repository, branch(task.id), "The branch is protected.")
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert landing.status is LandingStatus.LANDED
+    assert "stays on the forge" in (landing.branch_note or "")
+    assert "The branch is protected." in (landing.branch_note or "")
+    assert (await w.board.task(task.id)).landed
+
+
+async def test_with_pull_requests_off_a_task_branch_the_forge_keeps_is_a_note(
+    repository,
+):
+    w = await world(repository, pull_requests=False)
+    task = await built_task(w, stage="qa")
+    w.forge.keep(repository, branch(task.id), "The branch is protected.")
+
+    await move(w, task.id, "done")
+    landing = await w.landings.get(task.id)
+    assert landing.status is LandingStatus.LANDED
+    assert "stays on the forge" in (landing.branch_note or "")
+
+
+async def test_a_new_branch_task_keeps_one_open_pull_request_over_each_push(
+    repository,
+):
+    w = await world(repository)
+    task = await w.board.create(
+        1,
+        "Fix login",
+        stage="security",
+        target="feat/login",
+        new_branch=True,
+        new_from="main",
+    )
+    await w.runs.save(build(task.id, base="feat/login"))
+    w.forge.push(repository, branch(task.id), {"login.py": "one = 1\n"})
+
+    await move(w, task.id, "qa")
+    [opened] = w.forge.proposals(repository)
+    assert (opened.source_branch, opened.target_branch) == ("feat/login", "main")
+
+    # Sent back: the builder adds work and pushes it again.
+    await move(w, task.id, "in_progress")
+    head = w.forge.push(repository, branch(task.id), {"more.py": "two = 2\n"})
+    await move(w, task.id, "qa")
+
+    assert w.forge.proposal(repository, opened.number).state == "open"
+    assert [
+        p.number
+        for p in w.forge.proposals(repository, "open")
+        if p.source_branch == "feat/login"
+    ] == [opened.number]
+    assert w.forge.file(repository, "feat/login", "more.py") == "two = 2\n"
+    record = await w.pulls.get(task.id)
+    assert record.number == opened.number and not record.failed
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert landing.status is LandingStatus.LANDED
+    assert w.forge.proposal(repository, opened.number).state == "open"
+    assert w.forge.file(repository, "feat/login", "more.py") == "two = 2\n"
+    assert head  # the work it pushed is on its new branch
+
+
+async def test_a_record_from_before_repositories_does_not_stop_the_landing(repository):
+    w = await world(repository)
+    task = await built_task(w)
+    # A record of an older shape kept its number but names no repository.
+    await w.pulls.save(
+        PullRequestRecord(
+            task.id,
+            1,
+            number=7,
+            url="https://git.example.com/acme/web/pulls/7",
+            state=PullState.OPEN,
+            head=branch(task.id),
+            base="main",
+        )
+    )
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert landing.status is LandingStatus.LANDED
+    [proposal] = w.forge.proposals(repository)
+    assert proposal.state == "merged"

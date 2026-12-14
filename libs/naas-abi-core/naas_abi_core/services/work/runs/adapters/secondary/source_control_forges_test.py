@@ -1,5 +1,8 @@
 import pytest
 
+from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
+    GitLabAdapter,
+)
 from naas_abi_core.services.work.runs.adapters.contracts.forges_contract import (
     BRANCH,
     ForgesContract,
@@ -9,6 +12,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 )
 from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing import (
     SourceControlForges,
+    _status,
 )
 from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
@@ -103,3 +107,65 @@ async def test_each_forge_keeps_its_own_pull_requests():
     assert on_default.number == 1
     assert world.proposals("github:acme/web") == []
     assert (await forges.pull_request(ForgeInfo("acme/web"), 1)).checks == ()
+
+
+# What `mergeable` says: `source_control` gives False for a conflict and for much else, so it is never read as one.
+
+
+def _merge_request(**fields):
+    return {
+        "iid": 3,
+        "state": "opened",
+        "source_branch": BRANCH,
+        "target_branch": "main",
+        "sha": "a" * 40,
+        "web_url": "https://gitlab.test/acme/web/-/merge_requests/3",
+        **fields,
+    }
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "ci_still_running",
+        "ci_must_pass",
+        "not_approved",
+        "draft_status",
+        "checking",
+        "unchecked",
+        "discussions_not_resolved",
+        "conflict",
+    ],
+)
+def test_a_merge_request_gitlab_does_not_call_mergeable_is_not_read_as_a_conflict(
+    status,
+):
+    proposal = GitLabAdapter._to_proposal(_merge_request(detailed_merge_status=status))
+
+    assert proposal.mergeable is False
+    assert _status(proposal, []).mergeable is None
+
+
+def test_a_merge_request_gitlab_calls_mergeable_is_read_as_mergeable():
+    proposal = GitLabAdapter._to_proposal(
+        _merge_request(detailed_merge_status="mergeable")
+    )
+
+    assert _status(proposal, []).mergeable is True
+
+
+async def test_a_pull_request_the_forge_does_not_call_mergeable_still_merges():
+    world = SourceControlWorld()
+    world.repository("acme/web")
+    head = world.push("acme/web", BRANCH)
+    forges = SourceControlForges(world.source_control)
+    opened = await forges.open_or_update(
+        ForgeInfo("acme/web"), BRANCH, "main", "Fix login", "one"
+    )
+    world.undecided("acme/web", BRANCH)
+
+    read = await forges.pull_request(ForgeInfo("acme/web"), opened.number)
+    await forges.merge(ForgeInfo("acme/web"), opened.number, head)
+
+    assert read.mergeable is None
+    assert world.pinned("acme/web", opened.number) == head

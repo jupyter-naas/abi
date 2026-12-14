@@ -4,6 +4,7 @@ world, with a `SecretScan` that gives project `WEB`'s agents secret `STRIPE_KEY`
 `BROKEN`'s agents secret `GONE`, which it can't scan. Nothing runs git: the agent pushed its branch, and the forge
 merges it."""
 
+import dataclasses
 from typing import Protocol
 
 import pytest
@@ -49,6 +50,20 @@ class LandsWorld(Protocol):
 
     def pull_requests(self) -> list[tuple[str, str, str]]:
         """Each pull request's head, base and state (`open`, `merged` or `closed`)."""
+
+    def open_pull(self, head: str, base: str) -> int:
+        """Someone opens a pull request from `head` into `base`: its number."""
+
+    def pull_state(self, number: int) -> str: ...
+
+    def cut(self, max_files: int) -> None:
+        """The forge lists `max_files` files of a diff at most, and says the list is cut."""
+
+    def binary(self, path: str) -> None:
+        """The forge gives `path`'s patch as git's binary line, with no hunk."""
+
+    def keep(self, branch: str, reason: str) -> None:
+        """The forge refuses to delete `branch`, with `reason`."""
 
 
 def _no_value_in(*outputs: object) -> bool:
@@ -142,6 +157,65 @@ class LandsContract:
                 )
             )
 
+    async def test_a_file_list_the_forge_cut_stops_the_push(self, lands, world):
+        world.cut(1)
+        world.push(BRANCH, files={"a.py": "a\n", "b.py": "b\n"})
+
+        with pytest.raises(LandingFailed, match="listed only part of the files"):
+            await lands.push(
+                PushSpec(12, WEB, BRANCH, "main", repository=world.repository)
+            )
+
+    async def test_a_binary_file_is_read_whole_for_the_scan(self, lands, world):
+        world.binary("key.bin")
+        world.push(BRANCH, files={"key.bin": f"\x00{STRIPE_VALUE}\x00"})
+
+        pushed = await lands.push(
+            PushSpec(12, WEB, BRANCH, "main", repository=world.repository)
+        )
+
+        assert [(f.name, f.path) for f in pushed.secrets_found] == [
+            ("STRIPE_KEY", "key.bin")
+        ]
+
+    async def test_a_new_branch_takes_new_work_without_closing_its_pull_request(
+        self, lands, world
+    ):
+        first = world.push(BRANCH, files={"one.py": "one\n"})
+        spec = PushSpec(
+            12, WEB, BRANCH, "main", head="feat/new", repository=world.repository
+        )
+        pushed = await lands.push(spec)
+        number = world.open_pull("feat/new", "main")
+        world.push(BRANCH, files={"two.py": "two\n"})
+
+        again = await lands.push(dataclasses.replace(spec, lease=pushed.commit))
+
+        assert pushed.commit == first
+        assert again.head == "feat/new" and again.commit == world.head("feat/new")
+        assert world.pull_state(number) == "open"
+        assert world.file("feat/new", "two.py") == "two\n"
+        assert world.file("feat/new", "one.py") == "one\n"
+        # Once there, the same push moves nothing.
+        same = await lands.push(dataclasses.replace(spec, lease=again.commit))
+        assert same.commit == again.commit
+
+    async def test_a_new_branch_that_conflicts_with_new_work_is_git_s_refusal(
+        self, lands, world
+    ):
+        world.push(BRANCH)
+        spec = PushSpec(
+            12, WEB, BRANCH, "main", head="feat/new", repository=world.repository
+        )
+        pushed = await lands.push(spec)
+        world.push(BRANCH, files={"two.py": "two\n"})
+        world.conflict(BRANCH)
+
+        with pytest.raises(GitRefused, match="merge origin/feat/new into"):
+            await lands.push(dataclasses.replace(spec, lease=pushed.commit))
+
+        assert world.head("feat/new") == pushed.commit
+
     # land: Done with pull requests off, a subtask onto its family branch
 
     async def test_a_landing_opens_a_pull_request_and_merges_it_at_once_then_deletes_the_branch(
@@ -168,6 +242,35 @@ class LandsContract:
         assert world.pull_requests() == [(BRANCH, "main", "merged")]
         assert world.file("main", "login.py") == "fixed = True\n"
         assert BRANCH not in world.branches()
+
+    async def test_a_cut_file_list_lands_nothing(self, lands, world):
+        start = world.head("main")
+        world.cut(1)
+        world.push(BRANCH, files={"a.py": "a\n", "b.py": "b\n"})
+
+        with pytest.raises(LandingFailed, match="listed only part of the files"):
+            await lands.land(
+                LandSpec(12, WEB, BRANCH, "main", repository=world.repository)
+            )
+
+        assert world.pull_requests() == [] and world.head("main") == start
+
+    async def test_a_task_branch_the_forge_keeps_after_the_merge_is_a_note_and_a_retry_lands_too(
+        self, lands, world
+    ):
+        world.push(BRANCH, files={"login.py": "fixed = True\n"})
+        world.keep(BRANCH, "The branch is protected.")
+        spec = LandSpec(12, WEB, BRANCH, "main", repository=world.repository)
+
+        landed = await lands.land(spec)
+        again = await lands.land(spec)
+
+        assert landed.commit == world.head("main") and landed.pull_number is not None
+        assert "stays on the forge" in (landed.note or "")
+        assert "The branch is protected." in (landed.note or "")
+        assert again.commit == world.head("main") and not again.conflict
+        assert "stays on the forge" in (again.note or "")
+        assert BRANCH in world.branches()
 
     async def test_a_family_branch_the_forge_lacks_is_made_from_the_family_s_base(
         self, lands, world
@@ -380,6 +483,25 @@ class LandsContract:
         assert BRANCH not in world.branches()
         assert first.commit == again.commit == world.head("main")
         assert not (first.unmerged or again.unmerged)
+
+    async def test_once_merged_a_branch_the_forge_keeps_is_a_note(self, lands, world):
+        head = world.push(BRANCH)
+        world.keep(BRANCH, "The branch is protected.")
+
+        result = await lands.merged(
+            MergedSpec(
+                12,
+                WEB,
+                BRANCH,
+                "main",
+                head=BRANCH,
+                merged=head,
+                repository=world.repository,
+            )
+        )
+
+        assert result.commit == world.head("main")
+        assert "stays on the forge" in (result.note or "")
 
     async def test_a_branch_with_work_past_what_merged_stays(self, lands, world):
         merged = world.push(BRANCH)

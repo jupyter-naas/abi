@@ -64,6 +64,24 @@ class OneRepository:
             for p in self.world.proposals(self.repository)
         ]
 
+    def open_pull(self, head: str, base: str) -> int:
+        double, path = self.world.double(self.repository)
+        return double.create_proposal(
+            repo_id=path, title=head, body="", source_branch=head, target_branch=base
+        ).number
+
+    def pull_state(self, number: int) -> str:
+        return self.world.proposal(self.repository, number).state
+
+    def cut(self, max_files: int) -> None:
+        self.world.cut(self.repository, max_files)
+
+    def binary(self, path: str) -> None:
+        self.world.binary(self.repository, path)
+
+    def keep(self, branch: str, reason: str) -> None:
+        self.world.keep(self.repository, branch, reason)
+
 
 def _scan() -> InMemorySecretScan:
     return InMemorySecretScan(

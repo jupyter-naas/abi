@@ -78,6 +78,7 @@ from naas_abi_core.services.work.runs.domain.models import (
 from naas_abi_core.services.work.runs.domain.scan import (
     added_lines,
     secrets_in_files,
+    too_many_files,
     unscannable,
 )
 from naas_abi_core.services.work.runs.ports import SecretScan
@@ -220,6 +221,10 @@ STATES = {
 
 
 def _status(proposal: Proposal, checks: Sequence[Check]) -> PullStatus:
+    """`mergeable` is True when the forge says the proposal merges, else None, never False: `source_control`'s
+    `mergeable` is False for a conflict and for much else (a pipeline still running, approvals missing, a draft, a forge
+    still checking), so it can't say there is a conflict. A conflict shows when the merge is asked
+    (`MergeConflictError`)."""
     state = STATES.get(proposal.state, PullState.CLOSED)
     return PullStatus(
         proposal.number,
@@ -228,7 +233,7 @@ def _status(proposal: Proposal, checks: Sequence[Check]) -> PullStatus:
         proposal.source_branch,
         proposal.target_branch,
         proposal.head_sha or "",
-        proposal.mergeable if state is PullState.OPEN else None,
+        True if state is PullState.OPEN and proposal.mergeable else None,
         tuple(_check(check) for check in checks),
     )
 
@@ -458,14 +463,17 @@ class SourceControlLands:
             return PushResult(
                 unpushed=f"{repo} has no branch {spec.base} to open a pull request into."
             )
-        if not diff.files:
+        if not diff.files and not diff.truncated:
             return PushResult(base=spec.base, nothing=base)
-        if found := await self._found(spec.project_id, repo, diff, head):
+        if found := await self._found(spec.project_id, repo, spec.branch, diff, head):
             return PushResult(secrets_found=found)
         target = spec.head or spec.branch
+        commit = head
         if target != spec.branch:
-            await self._landing(lambda: self._put(repo, target, head, spec.lease))
-        return PushResult(head=target, base=spec.base, commit=head)
+            commit = await self._landing(
+                lambda: self._put(repo, target, spec.branch, head, spec.lease)
+            )
+        return PushResult(head=target, base=spec.base, commit=commit)
 
     async def land(self, spec: LandSpec) -> LandResult:
         repo = _repository(spec.repository)
@@ -483,16 +491,19 @@ class SourceControlLands:
             return head, onto, self._diff(repo, onto, head), origin
 
         head, onto, diff, origin = await self._landing(read)
-        if not diff.files:
-            await self._landing(lambda: self._delete(repo, spec.branch))
+        if not diff.files and not diff.truncated:
+            note = await _as_caller(lambda: self._let_go(repo, spec.branch))
             if spec.new_branch and spec.lease is not None and onto == spec.lease:
                 # QA put the new branch at the task's work: it is landed there already.
                 return LandResult(
-                    base, commit=onto, onto=origin if origin != onto else None
+                    base,
+                    commit=onto,
+                    onto=origin if origin != onto else None,
+                    note=note,
                 )
             # Nothing to bring: nothing merges, and the branch goes.
-            return LandResult(base, commit=onto, onto=onto)
-        if found := await self._found(spec.project_id, repo, diff, head):
+            return LandResult(base, commit=onto, onto=onto, note=note)
+        if found := await self._found(spec.project_id, repo, spec.branch, diff, head):
             return LandResult(base, secrets_found=found)
 
         def merge() -> LandResult:
@@ -524,13 +535,14 @@ class SourceControlLands:
                     f"The forge refused to merge PR #{proposal.number}: {blocked}"
                 ) from None
             landed = _branches(self._source_control, repo).get(base)
-            self._delete(repo, spec.branch)
             return LandResult(
                 base,
                 commit=landed,
                 onto=onto,
                 pull_request=proposal.html_url,
                 pull_number=proposal.number,
+                # It merged: a branch the forge keeps is a note, never a failure, or each Retry would fail the same way.
+                note=self._let_go(repo, spec.branch),
             )
 
         return await self._landing(merge)
@@ -562,8 +574,7 @@ class SourceControlLands:
                     unmerged=f"{name} is at {current[:SHORT]} on the forge, past the {spec.merged[:SHORT]} that "
                     "merged",
                 )
-            self._delete(repo, name)
-            return MergedResult(commit=target)
+            return MergedResult(commit=target, note=self._let_go(repo, name))
 
         return await self._landing(call)
 
@@ -615,19 +626,54 @@ class SourceControlLands:
         except BranchNameConflictError:  # made meanwhile
             return _branches(self._source_control, repo)[base]
 
-    def _put(self, repo: str, name: str, head: str, lease: str | None) -> None:
-        """Branch `name` at `head`: made when the repository lacks it, moved while it is still at `lease`."""
+    def _put(
+        self, repo: str, name: str, branch: str, head: str, lease: str | None
+    ) -> str:
+        """Branch `name` holds `branch`'s work at `head`: made there when the repository lacks it, else, while it is
+        still at `lease` (where the work service last put it), `branch` merges into it through a proposal pinned to
+        `head`. It is never deleted: it is the head of the task's pull request, which GitHub and Forgejo close when its
+        head branch goes, and don't open again when it comes back. Its commit after."""
         current = _branches(self._source_control, repo).get(name)
+        if current is None:
+            return self._source_control.create_branch(
+                repo_id=repo, name=name, from_ref=head
+            ).commit_sha
         if current == head:
-            return
-        if current is not None:
-            if current != lease:
-                raise GitRefused(
-                    f"{name} on the forge is at {current[:SHORT]}, which the work service did not put there: it "
-                    "holds someone's work, so it isn't moved."
-                )
-            self._delete(repo, name)
-        self._source_control.create_branch(repo_id=repo, name=name, from_ref=head)
+            return head
+        if current != lease:
+            raise GitRefused(
+                f"{name} on the forge is at {current[:SHORT]}, which the work service did not put there: it holds "
+                "someone's work, so it isn't moved."
+            )
+        if not self._diff(repo, current, head).files:
+            return current  # it holds the work already
+        proposal = _open_one(self._source_control, repo, branch, name)
+        if proposal is None:
+            proposal = self._source_control.create_proposal(
+                repo_id=repo,
+                title=f"{branch} onto {name}",
+                body=f"The work of {branch}, onto {name}.",
+                source_branch=branch,
+                target_branch=name,
+            )
+        try:
+            self._source_control.merge(
+                repo_id=repo, number=proposal.number, method=self._method, head_sha=head
+            )
+        except MergeConflictError:
+            raise GitRefused(
+                f"{branch} conflicts with {name} on the forge: merge origin/{name} into {branch}, resolve the conflict, "
+                "commit, and push the branch, then Retry."
+            ) from None
+        except ProposalHeadChangedError:
+            raise LandingFailed(
+                f"{branch} moved after it was read at {head[:SHORT]}, so {name} did not take it: Retry."
+            ) from None
+        except MergeBlockedError as blocked:
+            raise LandingFailed(
+                f"The forge refused to merge {branch} into {name} (PR #{proposal.number}): {blocked}"
+            ) from None
+        return _branches(self._source_control, repo)[name]
 
     def _delete(self, repo: str, name: str) -> None:
         try:
@@ -635,11 +681,32 @@ class SourceControlLands:
         except BranchNotFoundError:
             pass  # gone already
 
+    def _let_go(self, repo: str, name: str) -> str | None:
+        """The task's branch deleted once its work landed: None, or why it stays (a protected branch, a delete the
+        caller may not make, a forge that did not answer) as a note."""
+        try:
+            self._delete(repo, name)
+        except Exception as exc:
+            if not (
+                _unreachable(exc) or isinstance(exc, (SourceControlError, IAMError))
+            ):
+                raise
+            why = "the forge did not answer" if _unreachable(exc) else str(exc)
+            return (
+                f"{name} stays on the forge: it could not be deleted ({why or type(exc).__name__}). Delete it there "
+                "once it isn't needed."
+            )
+        return None
+
     async def _found(
-        self, project_id: int, repo: str, diff: Diff, head: str
+        self, project_id: int, repo: str, branch: str, diff: Diff, head: str
     ) -> tuple[SecretFound, ...]:
+        """The secrets whose value is in what the branch brings. A file list the forge cut stops it: a file it left
+        out could hold one."""
         if self._scan is None:
             return ()
+        if diff.truncated:
+            raise LandingFailed(too_many_files(branch))
         files = await self._landing(lambda: self._texts(repo, diff, head))
         try:
             return await secrets_in_files(self._scan, project_id, files, head)
@@ -648,13 +715,16 @@ class SourceControlLands:
 
     def _texts(self, repo: str, diff: Diff, head: str) -> list[tuple[str, str]]:
         """What each file the branch changes brings: the lines its patch adds, or the whole file at `head` when the
-        forge gave no patch. A removed file brings nothing."""
+        forge gave no patch, or one with no hunk (a binary file). A removed file brings nothing."""
         texts: list[tuple[str, str]] = []
         for file in diff.files:
             if file.status in ("removed", "deleted"):
                 continue
-            if file.patch is not None:
-                texts.append((file.path, added_lines(file.patch)))
+            if (
+                file.patch is not None
+                and (added := added_lines(file.patch)) is not None
+            ):
+                texts.append((file.path, added))
                 continue
             content = self._source_control.get_file(
                 repo_id=repo, path=file.path, ref=head
@@ -705,6 +775,7 @@ class SourceControlRetargeting:
             raise RetargetRefused(NO_REPOSITORY)
         repo = spec.repository
         new = spec.new.removeprefix("origin/")
+        old = spec.old.removeprefix("origin/")
 
         def call() -> RetargetResult:
             branches = _branches(self._source_control, repo)
@@ -718,11 +789,9 @@ class SourceControlRetargeting:
                 raise RetargetRefused(
                     f"{repo} has no branch {new}: pick a branch it has, or a new branch."
                 )
-            start = branches.get(spec.old)
+            start = branches.get(old)
             if start is None:
-                raise RetargetRefused(
-                    f"{repo} has no branch {spec.old} to make {new} from."
-                )
+                raise RetargetRefused(f"{repo} has no branch {old} to make {new} from.")
             made = self._source_control.create_branch(
                 repo_id=repo, name=new, from_ref=start
             )

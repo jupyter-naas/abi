@@ -54,4 +54,25 @@ async def test_a_record_stored_with_a_host_based_forge_reads_as_one_with_no_repo
 
     read = await repository.get(OPEN.task_id)
 
-    assert read == dataclasses.replace(OPEN, forge=None)
+    # Its pull request is none the work service follows: no number, so nothing reads, merges or closes it.
+    assert read == dataclasses.replace(
+        OPEN,
+        forge=None,
+        number=None,
+        url=None,
+        state=None,
+        head_commit=None,
+        mergeable=None,
+        checks=(),
+        pushed=None,
+        pushed_head=None,
+        failed=False,
+        reason=f"PR #41 ({OPEN.url}) was opened before the project named its repository in source control: the "
+        "work service doesn't follow it. The next push opens one in the project's repository.",
+        version=read.version,
+    )
+    # Its stored `open` index may still say open: what the refresh reads of it has no number to read on a forge.
+    assert all(
+        record.number is None and record.forge is None
+        for record in await repository.open_of_project(1)
+    )

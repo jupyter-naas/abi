@@ -11,19 +11,30 @@ from naas_abi_core.services.work.runs.ports import SecretScan
 SHORT = 12  # the commit ids a found secret names
 
 
-def added_lines(patch: str) -> str:
+def added_lines(patch: str) -> str | None:
     """The lines a unified diff adds, without their `+`: what the branch brings to the file. Header lines (`+++ b/x`)
-    before the first hunk (`@@`) are not lines of the file."""
+    before the first hunk (`@@`) are not lines of the file. None for a patch with no hunk (git's "Binary files …
+    differ", or a forge's note in place of a diff): it says nothing of what the file holds, so the file is read
+    whole."""
     lines = patch.splitlines()
-    hunks = any(line.startswith("@@") for line in lines)
+    if not any(line.startswith("@@") for line in lines):
+        return None
     added: list[str] = []
-    in_hunk = not hunks
+    in_hunk = False
     for line in lines:
         if line.startswith("@@"):
             in_hunk = True
         elif in_hunk and line.startswith("+"):
             added.append(line[1:])
     return "\n".join(added)
+
+
+def too_many_files(branch: str) -> str:
+    """Why a branch whose file list the forge cut is not scanned, nor opened, nor landed."""
+    return (
+        f"The forge listed only part of the files {branch} changes, so the secret scan can't see each of them: "
+        "nothing opens and nothing lands unchecked. Split the work into smaller branches, then Retry."
+    )
 
 
 async def secrets_in_files(

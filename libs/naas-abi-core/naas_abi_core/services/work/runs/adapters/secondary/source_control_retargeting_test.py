@@ -82,3 +82,13 @@ async def test_no_repository_or_no_answer_is_refused(world, at):
     world.source_control.down = True
     with pytest.raises(RetargetRefused, match="did not answer"):
         await retarget.retarget(RetargetSpec(1, "main", "release", repository=at))
+
+
+async def test_a_new_branch_is_made_from_an_old_base_named_with_its_remote(world, at):
+    retarget = SourceControlRetargeting(world.source_control)
+
+    made = await retarget.retarget(
+        RetargetSpec(1, "origin/main", "origin/feat/x", create=True, repository=at)
+    )
+
+    assert (made.base, made.made) == ("feat/x", world.head(at, "main"))

@@ -684,17 +684,19 @@ sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox ha
 The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. A project
 document of shape 1 (a forge detected from its git remote, its reason, its time, the host confirmed for its token)
 reads as one with no repository (`_schema` 2, `upcasts`). `ForgeInfo` and `PullRequestRecord.forge` hold the repository
-id (`ForgeInfo.forge_name`: the named forge, None for the default one); a pull request record of shape 1 reads with no
-repository, and the refresh leaves it.
+id (`ForgeInfo.forge_name`: the named forge, None for the default one). A pull request record of shape 1 reads with no
+repository and no number (`_no_repository`): its pull request is none the work service follows, so nothing reads,
+merges or closes it, and its reason keeps its link. `PullLanding` also lands a record with a number and no repository
+as one with no pull request.
 
 **The bound ports** (`runs/adapters/secondary/source_control_landing.py`, `projects/adapters/secondary/
 source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.py`):
 
 | Port | Adapter | What it does |
 |---|---|---|
-| `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`, `mergeable`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
-| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
-| `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
+| `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `mergeable` is True when the forge says it merges, else None, never False: `source_control`'s False is a conflict or much else (a pipeline running, approvals missing, a draft, a forge still checking), so the refresh never sends a task back for a conflict it can't tell; Done's merge does (`MergeConflictError`). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
+| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again). `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. An `origin/` before either name is dropped: the forge has branches, not remotes. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
 | `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
 | `projects.BranchLister` | `SourceControlBranchLister` | The repository's branches (`list_branches`); `fetch` reads nothing more |
 
@@ -704,7 +706,9 @@ token passes: `source_control` holds each forge's login, and IAM decides each st
 Done needs `source_control:Merge` on the repository, and `secret:Scan` on the project's secrets).
 
 **The scan.** Before a pull request opens and before anything lands, the lines each changed file adds since the target
-(the patch's `+` lines, or the whole file at the branch's head when the forge gives no patch) go to `SecretScan`. A
+(the patch's `+` lines, or the whole file at the branch's head when the forge gives no patch, or a patch with no hunk,
+such as git's "Binary files … differ") go to `SecretScan`. A file list the forge cut (`Diff.truncated`: GitHub at 300
+files, GitLab's overflow) stops it: nothing opens and nothing lands, as a file left out could hold a value. A
 found key stops it: the result names the secret and the file, never the value, and the task goes back to its builder.
 No secret value enters the work service: the secret service compares. A key it cannot scan (gone, or not the caller's
 to scan) stops the landing too, by name (`SecretsUnopened`). The scan takes at most `MAX_SCAN_KEYS` keys and
@@ -727,7 +731,8 @@ tokens' uses), `runs.ProjectSecrets` and `SecretMasks` (the values a scan looked
 **Tests.** The `Forges` contract runs on `InMemoryForges` and on `SourceControlForges`; the `Lands` contract on
 `SourceControlLands`; both on `source_control`'s own service over its in-memory adapter, on the default forge and on a
 forge named `github` (`runs/adapters/secondary/in_memory_source_control.py`: file contents by commit so that a diff has
-patches, checks, conflicts, merge refusals, and the routing of `name:owner/repo` ids). The `SecretScan` contract runs
+patches, checks, conflicts, merge refusals, cut file lists, binary patches, proposals the forge does not call mergeable,
+protected branches, a proposal closed with its head branch, and the routing of `name:owner/repo` ids). The `SecretScan` contract runs
 on `InMemorySecretScan` and on `SecretServiceScan` over the secret service. `runs/domain/landing_scenario_test.py` runs
 the board, the landing and the pull requests on these adapters, on both forges.
 

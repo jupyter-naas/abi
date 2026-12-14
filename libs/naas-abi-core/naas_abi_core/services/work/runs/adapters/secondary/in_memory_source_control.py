@@ -1,6 +1,7 @@
 """The forges landing runs against in tests: `source_control`'s own service on its in-memory adapter, with what the
 landing tests set on a forge (file contents by commit, so a diff has patches; checks; a conflict; a merge the forge
-refuses) and one default forge plus named forges, routed by repository id as the `source_control` service routes
+refuses; a cut file list; a binary file; a branch it won't delete; a pull request closed with its head branch, as GitHub
+and Forgejo close it) and one default forge plus named forges, routed by repository id as the `source_control` service routes
 them (`github:acme/web` is `acme/web` on the forge named `github`)."""
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -49,7 +51,14 @@ CHECKS = {
 class ForgeDouble(InMemoryAdapter):
     """`source_control`'s in-memory adapter, with each commit's files (so a diff carries the patch of what each file
     has at its head, or none with `patches` False, as a forge gives none for a file too large), checks, conflicts and
-    merge refusals by pull request."""
+    merge refusals by pull request.
+
+    - `max_files`: a diff lists that many files at most, and says it is `truncated` (GitHub's compare stops at 300).
+    - `binary`: paths whose patch is git's "Binary files … differ" line, with no hunk (as GitLab gives it).
+    - `undecided`: source branches whose proposals the forge does not call mergeable, though they merge (a GitLab
+      pipeline still running, a forge still checking).
+    - `kept`: branches the forge refuses to delete (protected), with its reason.
+    - Deleting a branch closes the open proposals it is the head of, and its coming back reopens none."""
 
     def __init__(self, patches: bool = True) -> None:
         super().__init__()
@@ -58,6 +67,10 @@ class ForgeDouble(InMemoryAdapter):
         self.conflicting: set[tuple[str, str]] = set()  # repo id, source branch
         self.refusal: str | None = None
         self.pins: dict[tuple[str, int], str | None] = {}
+        self.max_files: int | None = None
+        self.binary: set[tuple[str, str]] = set()  # repo id, path
+        self.undecided: set[tuple[str, str]] = set()  # repo id, source branch
+        self.kept: dict[tuple[str, str], str] = {}  # repo id, branch: the reason
         self._trees: dict[tuple[str, str], dict[str, str]] = {}
 
     def _tree(self, repo_id: str, ref: str | None) -> dict[str, str]:
@@ -96,13 +109,27 @@ class ForgeDouble(InMemoryAdapter):
         for file in diff.files:
             text = tree.get(file.path)
             patch = None
-            if self.patches and text is not None and file.status != "removed":
+            if (repo_id, file.path) in self.binary:
+                patch = f"Binary files a/{file.path} and b/{file.path} differ\n"
+            elif self.patches and text is not None and file.status != "removed":
                 lines = text.splitlines()
                 patch = f"@@ -0,0 +1,{len(lines)} @@\n" + "\n".join(
                     f"+{line}" for line in lines
                 )
             files.append(dataclasses.replace(file, patch=patch))
+        if self.max_files is not None and len(files) > self.max_files:
+            return Diff(files=tuple(files[: self.max_files]), truncated=True)
         return Diff(files=tuple(files))
+
+    def delete_branch(self, *, repo_id: str, name: str) -> None:
+        if (reason := self.kept.get((repo_id, name))) is not None:
+            raise ValidationError(reason)
+        super().delete_branch(repo_id=repo_id, name=name)
+        for proposal in self.list_proposals(repo_id=repo_id):
+            if proposal.source_branch == name:
+                self.update_proposal(
+                    repo_id=repo_id, number=proposal.number, state=PROPOSAL_CLOSED
+                )
 
     def get_file(
         self, *, repo_id: str, path: str, ref: str | None = None
@@ -119,7 +146,7 @@ class ForgeDouble(InMemoryAdapter):
 
     def _to_proposal(self, repo_id: str, record: dict) -> Proposal:
         proposal = super()._to_proposal(repo_id, record)
-        if (repo_id, proposal.source_branch) in self.conflicting:
+        if (repo_id, proposal.source_branch) in self.conflicting | self.undecided:
             proposal = dataclasses.replace(proposal, mergeable=False)
         return proposal
 
@@ -258,6 +285,26 @@ class SourceControlWorld:
             )
             for check in checks
         ]
+
+    def cut(self, repository: str, max_files: int | None) -> None:
+        """The forge lists `max_files` files of a diff at most, and says the list is cut."""
+        double, _ = self.double(repository)
+        double.max_files = max_files
+
+    def binary(self, repository: str, path: str) -> None:
+        """The forge gives `path`'s patch as git's binary line, with no hunk."""
+        double, repo = self.double(repository)
+        double.binary.add((repo, path))
+
+    def undecided(self, repository: str, branch: str) -> None:
+        """The forge does not call `branch`'s pull requests mergeable, though they merge."""
+        double, repo = self.double(repository)
+        double.undecided.add((repo, branch))
+
+    def keep(self, repository: str, branch: str, reason: str) -> None:
+        """The forge refuses to delete `branch`, with `reason`."""
+        double, repo = self.double(repository)
+        double.kept[(repo, branch)] = reason
 
     def conflict(self, repository: str, branch: str, on: bool = True) -> None:
         double, path = self.double(repository)

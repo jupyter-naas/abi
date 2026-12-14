@@ -3,7 +3,8 @@
 `pull_requests/<task>`, in its task's project partition: one document per task, saved by CAS on the version it was
 read at (0: create-only). `open` is indexed: the refresh reads the open ones of a project. The checks are nested values;
 `repository` is the `source_control` id of the repository its pull request is in. Read by task or by project: never
-every record of the platform. Shape 2: `repository`; a shape 1 record's host-based forge reads as no repository.
+every record of the platform. Shape 2: `repository`; a shape 1 record's host-based forge reads as no repository, and its
+pull request as none the work service follows (`_no_repository`).
 """
 
 from __future__ import annotations
@@ -39,13 +40,34 @@ PULL_REQUESTS = Collection(
         FieldSpec(name="open", type="bool", indexed=True),
     ),
     schema=2,
-    upcasts={
-        1: lambda data: {
-            **{key: value for key, value in data.items() if key != "forge"},
-            "repository": None,
-        }
-    },
+    upcasts={1: lambda data: _no_repository(data)},
 )
+
+
+def _no_repository(data: dict[str, Any]) -> dict[str, Any]:
+    """A shape 1 record: its forge was a host, so it names no repository of `source_control`, and its pull request is
+    none the work service follows any more. Its number goes too, so no step reads, merges or closes it (a number with no
+    repository says nothing of where it is); its reason keeps its link."""
+    shaped = {key: value for key, value in data.items() if key != "forge"}
+    shaped["repository"] = None
+    if shaped.get("number") is None:
+        return shaped
+    link = f" ({shaped['url']})" if shaped.get("url") else ""
+    return {
+        **shaped,
+        "number": None,
+        "url": None,
+        "state": None,
+        "open": False,
+        "head_commit": None,
+        "mergeable": None,
+        "checks": [],
+        "pushed": None,
+        "pushed_head": None,
+        "failed": False,
+        "reason": f"PR #{shaped['number']}{link} was opened before the project named its repository in source "
+        "control: the work service doesn't follow it. The next push opens one in the project's repository.",
+    }
 
 
 def record_data(record: PullRequestRecord) -> dict[str, Value]:
