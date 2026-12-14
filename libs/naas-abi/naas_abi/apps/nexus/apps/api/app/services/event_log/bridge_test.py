@@ -60,6 +60,7 @@ def test_the_actions_of_a_service_name_the_events_their_catalog_gives_them() -> 
         "level": "read",
         "resource_types": ["key"],
         "events": [],
+        "heartbeat": False,
     }
     assert actions[2]["events"] == [KV_SET, KV_ERROR]
     # No service named: every catalog's.

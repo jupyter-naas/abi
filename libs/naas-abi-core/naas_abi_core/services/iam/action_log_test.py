@@ -248,6 +248,24 @@ def test_the_logs_own_writes_and_the_engines_bookkeeping_are_not_actions(iam, h,
     assert log.stats()["skipped_principal"] == 1
 
 
+def test_a_heartbeats_runs_are_not_recorded_its_refusals_are(sink):
+    from naas_abi_core.services.discovery.iam_catalog import CATALOG as DISCOVERY
+
+    assert next(a for a in DISCOVERY.actions if a.name == "Renew").heartbeat
+    log = _log(sink)
+    lease = "abi:discovery:module/p/m"
+    with as_service_account("module-runner"):
+        action_log.allowed("discovery:Renew", lease)
+        action_log.allowed("discovery:Register", lease)
+        action_log.denied("discovery:Renew", lease, visible=True)
+    log.flush()
+    assert [(type(e), e.action_name) for e in sink.events] == [
+        (ActionPerformed, "discovery:Register"),
+        (ActionDenied, "discovery:Renew"),
+    ]
+    assert log.stats()["heartbeat"] == 1
+
+
 def test_denials_can_be_turned_off(iam, h, sink):
     h.register()
     stranger = h.user("stranger")

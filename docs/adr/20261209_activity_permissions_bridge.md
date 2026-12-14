@@ -215,6 +215,11 @@ type to be the action Permissions grants, checked in CI so the taxonomy and the 
   `denials` (default true), `read_sample_rate` (0 to 1, default 0), `skip_service_accounts`
   (default `[engine]`), `max_batch`, `interval_seconds`, `max_queue`. A full queue drops the
   oldest records with a warning, never blocks the call.
+- **Heartbeats are not recorded** (`ActionSpec.heartbeat`, set on `discovery:Renew`): a lease
+  renewal every few seconds per module instance made 99.7 % of `ActionPerformed`, about 22 a
+  second on an idle stack (~1.9 M a day, ~13 M rows over the log's 7-day retention). IAM still
+  checks each one and records its refusals (`ActionDenied`); `ModuleRegistered` and
+  `ModuleUnregistered` record the membership.
 - **Cost** (in process, `python -m naas_abi_core.services.iam.action_log_benchmark`): a few
   microseconds added on the call for a recorded write or a refusal (a `require` costs some 13 to
   35 µs), and about 40 µs of the flusher's CPU per record, off the call, in batches. The

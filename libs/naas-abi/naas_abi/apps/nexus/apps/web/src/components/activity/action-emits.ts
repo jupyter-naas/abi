@@ -24,6 +24,8 @@ export interface EmittingAction {
   resource_types: string[];
   /** The event types' IRIs; empty for an action that records none of its own (a read). */
   events: string[];
+  /** A keep-alive repeated every few seconds (a lease renewal): only its refusals are recorded. */
+  heartbeat?: boolean;
 }
 
 /** An event type an action emits (a type can be emitted by several, as `KeyValueSet` by `Set`
@@ -66,8 +68,10 @@ export interface EmitsIndex {
   without(action: string): string;
 }
 
-/** IAM records an allowed write or admin action (`ActionPerformed`), never an allowed read. */
-export function withoutEvents(level: string | undefined): string {
+/** IAM records an allowed write or admin action (`ActionPerformed`), never an allowed read nor a
+ *  heartbeat's runs. */
+export function withoutEvents(level: string | undefined, heartbeat = false): string {
+  if (heartbeat) return 'No event: a heartbeat, only its refusals are recorded (ActionDenied)';
   return level === 'write' || level === 'admin'
     ? 'No event of its own: IAM records it as ActionPerformed'
     : 'No event: an allowed read is not recorded';
@@ -77,6 +81,7 @@ export function emitsIndex(answer: ActionEmits): EmitsIndex {
   const types = new Map(answer.types.map((t) => [t.event_type, t]));
   const byAction = new Map<string, EmittedType[]>();
   const levels = new Map(answer.actions.map((a) => [a.action, a.level]));
+  const heartbeats = new Set(answer.actions.filter((a) => a.heartbeat).map((a) => a.action));
   for (const action of answer.actions) {
     const emitted = action.events.map(
       (iri) => types.get(iri) ?? { event_type: iri, label: iri.split(/[/#]/).pop() || iri, service: '' },
@@ -87,7 +92,7 @@ export function emitsIndex(answer: ActionEmits): EmitsIndex {
   return {
     knows: (action) => byAction.has(action),
     of: (action) => byAction.get(action) ?? [],
-    without: (action) => withoutEvents(levels.get(action)),
+    without: (action) => withoutEvents(levels.get(action), heartbeats.has(action)),
   };
 }
 

@@ -18,6 +18,7 @@ const ANSWER: ActionEmits = {
     { action: 'keyvalue:Get', service: 'keyvalue', name: 'Get', level: 'read', resource_types: ['key'], events: [] },
     { action: 'keyvalue:Set', service: 'keyvalue', name: 'Set', level: 'write', resource_types: ['key'], events: [SET, ERROR] },
     { action: 'keyvalue:Lost', service: 'keyvalue', name: 'Lost', level: 'write', resource_types: ['key'], events: [`${ABI}keyvalue/KeyValueGone`] },
+    { action: 'keyvalue:Renew', service: 'keyvalue', name: 'Renew', level: 'write', resource_types: ['key'], events: [], heartbeat: true },
   ],
   types: [
     { event_type: SET, label: 'KeyValueSet', service: 'keyvalue' },
@@ -43,6 +44,7 @@ describe('what each action emits', () => {
     expect(index.knows('nexus:Other')).toBe(false);
     expect(index.without('keyvalue:Get')).toBe(withoutEvents('read'));
     expect(withoutEvents('admin')).toContain('ActionPerformed');
+    expect(index.without('keyvalue:Renew')).toBe('No event: a heartbeat, only its refusals are recorded (ActionDenied)');
   });
 
   it('links a type to Activity narrowed to it, without a count', () => {

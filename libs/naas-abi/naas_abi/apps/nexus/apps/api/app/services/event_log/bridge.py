@@ -64,7 +64,8 @@ def actions_of(
     catalogs: Iterable[ActionCatalog], services: Iterable[str] | None = None
 ) -> list[dict[str, Any]]:
     """The actions of ``services`` (every one when None), by service then name, each with
-    its level, resource types and the event types it names."""
+    its level, resource types, the event types it names, and whether it is a heartbeat
+    (``ActionSpec.heartbeat``: only its refusals are recorded)."""
     wanted = {s.strip() for s in services or () if s and s.strip()} or None
     out: list[dict[str, Any]] = []
     for catalog in sorted(catalogs, key=lambda c: c.service):
@@ -79,6 +80,7 @@ def actions_of(
                     "level": spec.level,
                     "resource_types": list(spec.resource_types),
                     "events": list(spec.events),
+                    "heartbeat": spec.heartbeat,
                 }
             )
     return out

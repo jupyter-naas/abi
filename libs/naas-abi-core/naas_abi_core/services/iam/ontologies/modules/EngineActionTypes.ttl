@@ -297,7 +297,7 @@
     abi:iamAction "dataset:WriteStream" ;
     abi:actionLevel "write" .
 
-# discovery: 19 actions.
+# discovery: 20 actions.
 
 <http://ontology.naas.ai/abi/action/discovery/CancelAgentRun> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -346,6 +346,14 @@
     rdfs:label "discovery:GetModule"@en ;
     skos:definition "A run of the IAM action discovery:GetModule, a read action on module."@en ;
     abi:iamAction "discovery:GetModule" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/discovery/GetModuleMaps> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "discovery:GetModuleMaps"@en ;
+    skos:definition "A run of the IAM action discovery:GetModuleMaps, a read action on module."@en ;
+    rdfs:comment "Read the maps manifests a module serves (Nexus registers them as Maps deployment seeds)."@en ;
+    abi:iamAction "discovery:GetModuleMaps" ;
     abi:actionLevel "read" .
 
 <http://ontology.naas.ai/abi/action/discovery/InvokeAgent> a owl:Class ;

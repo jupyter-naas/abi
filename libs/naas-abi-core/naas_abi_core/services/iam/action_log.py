@@ -14,9 +14,11 @@ What is recorded, as ``LogProcess`` events of ``ActionEventOntology``:
 Not recorded: permission probes (``authorize``, ``allowed``, ``decide``,
 ``explain``), the items a listing filters out, allowed reads and lists (they
 stay in the activity log's requests; ``read_sample_rate`` samples them), the
-log's own writes (``event:Append``, ``activity_log:Record``), and the actions
-of the service accounts in ``skip_service_accounts`` (the engine's own
-bookkeeping under an action already recorded, its boot).
+log's own writes (``event:Append``, ``activity_log:Record``), the runs of a
+heartbeat (``ActionSpec.heartbeat``: a lease renewal every few seconds per module
+instance, ~2 M a day; its refusals are recorded), and the actions of the service
+accounts in ``skip_service_accounts`` (the engine's own bookkeeping under an
+action already recorded, its boot).
 
 Where:
 
@@ -133,6 +135,8 @@ _scope: ContextVar[ActionScope | None] = ContextVar("abi_action_scope", default=
 
 # Action → level, from every catalog this process knows.
 _levels: dict[str, str] = {}
+# The heartbeats among them (``ActionSpec.heartbeat``): their runs are not recorded.
+_heartbeats: set[str] = set()
 _levels_lock = threading.Lock()
 _seeded = False
 
@@ -146,7 +150,12 @@ def know(catalogs: ActionCatalog | Iterable[ActionCatalog]) -> None:
     with _levels_lock:
         for catalog in found:
             for spec in catalog.actions:
-                _levels[catalog.qualified(spec.name)] = spec.level
+                action = catalog.qualified(spec.name)
+                _levels[action] = spec.level
+                if spec.heartbeat:
+                    _heartbeats.add(action)
+                else:
+                    _heartbeats.discard(action)
 
 
 def _seed() -> None:
@@ -196,6 +205,7 @@ class ActionLog:
             "denied": 0,
             "discarded": 0,
             "skipped_principal": 0,
+            "heartbeat": 0,
             "unknown_level": 0,
             "sent": 0,
         }
@@ -230,6 +240,9 @@ class ActionLog:
             ):
                 return
         if action in NEVER_LOGGED:
+            return
+        if action in _heartbeats:
+            self._count("heartbeat")
             return
         context = current_call_context()
         principal = context.principal

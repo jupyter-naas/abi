@@ -93,6 +93,9 @@ class ActionSpec:
     # annotated ``abi:realizesAction`` with this action's class (``action_types.py``,
     # docs/adr/20261209_activity_permissions_bridge.md).
     events: tuple[str, ...] = ()
+    # A keep-alive a caller repeats every few seconds (a lease renewal): IAM checks it, its
+    # action log records its refusals only (``action_log.allowed``), never each run.
+    heartbeat: bool = False
 
 
 @dataclass(frozen=True)
@@ -199,6 +202,7 @@ class ActionCatalog:
                     **({"owner_only": True} if a.owner_only else {}),
                     **({"deletes": True} if a.deletes else {}),
                     **({"events": list(a.events)} if a.events else {}),
+                    **({"heartbeat": True} if a.heartbeat else {}),
                 }
                 for a in self.actions
             ],
@@ -268,6 +272,7 @@ class ActionCatalog:
                         owner_only=bool(a.get("owner_only", False)),
                         deletes=bool(a.get("deletes", False)),
                         events=tuple(a.get("events", ()) or ()),
+                        heartbeat=bool(a.get("heartbeat", False)),
                     )
                     for a in data.get("actions", ())
                 ),

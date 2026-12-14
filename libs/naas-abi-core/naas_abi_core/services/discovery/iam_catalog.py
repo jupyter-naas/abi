@@ -52,6 +52,7 @@ def _action(
     creates: bool = False,
     description: str = "",
     events: tuple[str, ...] = (),
+    heartbeat: bool = False,
 ) -> ActionSpec:
     return ActionSpec(
         name=name,
@@ -63,6 +64,7 @@ def _action(
         ),
         description=description,
         events=events,
+        heartbeat=heartbeat,
     )
 
 
@@ -108,7 +110,8 @@ CATALOG = ActionCatalog(
             "them as Maps deployment seeds).",
         ),
         _action("Register", "write", ("module",), "register", events=MODULE_REGISTERED),
-        _action("Renew", "write", ("module",), "renew"),
+        # Every few seconds per module instance: its refusals only are recorded.
+        _action("Renew", "write", ("module",), "renew", heartbeat=True),
         _action(
             "Unregister",
             "write",
