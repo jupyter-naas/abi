@@ -91,6 +91,11 @@ class MapsBasemapPreview:
 class MapsBasemapList:
     basemaps: list[MapsBasemap]
     hidden: set[str] = field(default_factory=set)
+    # The basemap the map opens on: the workspace's default while it is listed and
+    # not hidden, else the deployment's (``MapsBasemapService.list`` fills it).
+    default_id: str = ""
+    # The workspace's stored default (Settings → Maps), applied or not; None: unset.
+    workspace_default: str | None = None
 
 
 class MapsBasemapValidationError(ValueError):

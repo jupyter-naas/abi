@@ -18,6 +18,7 @@ from naas_abi_proto.discovery.v1 import discovery_pb2 as pb
 from nats.errors import Error as NATSError
 
 from naas_abi_sdk.listers import declared_listers
+from naas_abi_sdk.maps import maps_digest
 from naas_abi_sdk.transport import RPCError, Transport
 
 # Presentation bounds, the same the engine's discovery enforces: descriptors
@@ -160,6 +161,8 @@ class ModuleInstance:
     service_account: str = ""
     # The types of its catalog it lists (naas_abi_sdk.listers).
     listers: tuple[str, ...] = ()
+    # The digest of the maps manifests it serves (naas_abi_sdk.maps); "": none.
+    maps_digest: str = ""
 
 
 def _instance(value: pb.Instance) -> ModuleInstance:
@@ -178,6 +181,7 @@ def _instance(value: pb.Instance) -> ModuleInstance:
         _apps(d),
         value.service_account,
         tuple(d.listers),
+        d.maps_digest,
     )
 
 
@@ -634,6 +638,9 @@ def module_descriptor(
             )
         ],
         listers=sorted(declared_listers(module_type)),
+        maps_digest=maps_digest(
+            module_type.get_maps() if hasattr(module_type, "get_maps") else ()
+        ),
     )
 
 

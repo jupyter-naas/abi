@@ -30,8 +30,8 @@ const DEFAULT_API = createActionEmitsApi();
  * the page reads with the default client when the signed-in person is a platform administrator.
  */
 export function useActionEmits(services: string[], api?: ActionEmitsApi | null): EmitsIndex | null {
-  const superadmin = useAuthStore((s) => s.user?.is_superadmin === true);
-  const client = api === undefined ? (superadmin ? DEFAULT_API : null) : api;
+  const platformAdmin = useAuthStore((s) => s.user?.is_superadmin === true);
+  const client = api === undefined ? (platformAdmin ? DEFAULT_API : null) : api;
   const key = [...new Set(services)].sort().join(',');
   const [read, setRead] = useState<{ key: string; index: EmitsIndex } | null>(null);
 
