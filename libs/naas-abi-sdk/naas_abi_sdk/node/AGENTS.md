@@ -100,8 +100,11 @@ used (`images.json` in the state folder), when no other container uses them.
   each close 1001 (`FrameSource.settled`, `STOP_GRACE_SECONDS`, 5 s at most,
   usually milliseconds) before it releases the sources and closes the
   connection: else the engine learns of the stop only from the stale
-  heartbeat, 30 s later. No wait for an output that no reader pulled, nor
-  when the key is revoked or the connection is closed. The source releases itself `LINGER_SECONDS` after the
+  heartbeat, 30 s later. No wait for an output that no reader pulled, whose
+  reader left, or whose last pull is older than `PULL_TIMEOUT_SECONDS` (a
+  reader gone with no cancel), nor when the key is revoked or the connection
+  is closed. An `open` that ends once the stop began is refused
+  (`UNAVAILABLE`) and its process killed. The source releases itself `LINGER_SECONDS` after the
   close was taken (a reader whose last pull was lost pulls it again).
 - `kill` stops the process tree (the gateway's stop wrapper; in direct mode
   TERM to the group, KILL after 5 s). A process not pulled for 60 s
@@ -195,7 +198,7 @@ key revoked; 4 connection lost; 5 Python too old.
   (stopped, started, its files kept) and `settle`, direct mode, two first
   opens of one session, an ended process's output for a late pull, a stop
   that hands each output's close 1001 to the engine (and adds no wait when
-  no pull can come), the credential scan.
+  no pull can come), an open that ends during a stop, the credential scan.
 - Core `engine/nats_websocket_integration_test.py`: rotation (no process
   dropped, the old key refused), a rotation that fails part of the way (the
   old connection stays, the new key is revoked or kept to revoke), revocation

@@ -11,10 +11,12 @@ end with key rotation and revocation.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import secrets
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -670,11 +672,9 @@ async def _a_node_that_stops_closes_the_output_with_1001_at_once(
     made = Node(broker, gateway, paths)
     serving = asyncio.create_task(made.server.run())  # as abi-node up does
     held = _HeldPulls(engine.nc)
+    released: asyncio.Future | None = None
     try:
-        for _ in range(200):
-            if made.server._loops:
-                break
-            await asyncio.sleep(0.05)
+        await _serving(made)
         opened = await engine.open("sh", "-c", "echo ready; exec sleep 600")
         assert not opened.error.code, opened.error
         source = made.server.processes[opened.process_id].source
@@ -699,15 +699,107 @@ async def _a_node_that_stops_closes_the_output_with_1001_at_once(
         assert (end.code, end.reason) == (1001, "The node stopped")
         assert await asyncio.wait_for(serving, 10) == 0
         assert time.monotonic() - stop_at < 5
-        released.cancel()
     finally:
+        if released is not None:
+            released.cancel()
         held.release.set()
         made.server.request_stop()
         await asyncio.gather(serving, return_exceptions=True)
         made.client.close()
 
 
-@pytest.mark.parametrize("case", ["nobody pulls", "revoked", "closed"])
+async def _serving(made: Node) -> None:
+    """Until the node of ``run()`` serves."""
+    for _ in range(200):
+        if made.server._loops:
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail("the node did not start")
+
+
+def test_an_open_that_ends_during_the_stop_is_refused_and_killed(
+    broker, gateway, paths
+):
+    with_engine(
+        broker,
+        _an_open_that_ends_during_the_stop_is_refused_and_killed,
+        broker,
+        gateway,
+        paths,
+    )
+
+
+async def _an_open_that_ends_during_the_stop_is_refused_and_killed(
+    engine, broker, gateway, paths
+):
+    """An open waits for its sandbox when the node begins to stop, and ends
+    while the stop waits for a reader to take its close: the kills are done,
+    so the open is refused and its process killed (it does not outlive
+    ``abi-node down``)."""
+    made = Node(broker, gateway, paths)
+    jailed = made.jailed
+    entered, go_on = threading.Event(), threading.Event()
+    ensure_sandbox = jailed.ensure_sandbox
+
+    def held_sandbox(session: str, **options: Any) -> Any:
+        if session == "ses_2":
+            entered.set()
+            go_on.wait(CALL)
+        return ensure_sandbox(session, **options)
+
+    jailed.ensure_sandbox = held_sandbox  # type: ignore[method-assign]
+    started: list[Any] = []
+    open_process = jailed.open
+
+    async def recorded(*args: Any, **options: Any) -> Any:
+        process, folder = await open_process(*args, **options)
+        started.append(process)
+        return process, folder
+
+    jailed.open = recorded  # type: ignore[method-assign]
+    serving = asyncio.create_task(made.server.run())
+    held = _HeldPulls(engine.nc)
+    late = None
+    try:
+        await _serving(made)
+        # A turn's process, read: the stop waits until its reader takes the
+        # close, and the reader's next pull is held.
+        first = await engine.open("sh", "-c", "echo ready; exec sleep 600")
+        running = made.server.processes[first.process_id]
+        reader = FrameReader(held, first.output_inbox)
+        assert (await asyncio.wait_for(reader.receive(), CALL)).data == b"ready\n"
+        await asyncio.wait_for(held.held.wait(), CALL)
+
+        late = asyncio.ensure_future(engine.open("sleep", "600", session_id="ses_2"))
+        assert await asyncio.to_thread(entered.wait, CALL)
+        made.server.request_stop()
+        for _ in range(200):  # the kills are done: the stop waits
+            if running.ended_at is not None:
+                break
+            await asyncio.sleep(0.05)
+        assert running.ended_at is not None
+        go_on.set()
+        answer = await asyncio.wait_for(late, CALL)
+        assert answer.error.code == "UNAVAILABLE", answer
+        assert len(started) == 2 and started[1] is not running.process
+        assert started[1].done  # killed before the answer
+        assert answer.process_id not in made.server.processes
+        held.release.set()
+        assert await asyncio.wait_for(serving, 10) == 0
+    finally:
+        go_on.set()
+        held.release.set()
+        made.server.request_stop()
+        await asyncio.gather(serving, return_exceptions=True)
+        if late is not None:
+            await asyncio.gather(late, return_exceptions=True)
+        for process in started:
+            with contextlib.suppress(Exception):
+                await process.kill()
+        made.client.close()
+
+
+@pytest.mark.parametrize("case", ["nobody pulls", "revoked", "closed", "reader gone"])
 def test_a_stop_adds_no_wait_when_no_pull_can_come(broker, gateway, paths, case):
     with_engine(
         broker, _a_stop_adds_no_wait_when_no_pull_can_come, broker, gateway, paths, case
@@ -717,10 +809,12 @@ def test_a_stop_adds_no_wait_when_no_pull_can_come(broker, gateway, paths, case)
 async def _a_stop_adds_no_wait_when_no_pull_can_come(
     engine, broker, gateway, paths, case
 ):
-    """No reader pulled the process's output, the key is revoked, or the
-    connection is closed: the stop does not wait for a reader. The reader of
-    the last two cases pulled once, and its next pull is held: a wait would
-    last ``STOP_GRACE_SECONDS``."""
+    """No reader pulled the process's output, the key is revoked, the
+    connection is closed, or the reader went away with no cancel (an engine
+    that restarted; the process was killed after 60 s with no pull and
+    ended): the stop does not wait for a reader. The reader of the other
+    cases pulled once, and its next pull is held: a wait would last
+    ``STOP_GRACE_SECONDS``."""
     made = Node(broker, gateway, paths)
     await made.server.start()
     held = _HeldPulls(engine.nc)
@@ -736,6 +830,14 @@ async def _a_stop_adds_no_wait_when_no_pull_can_come(
             made.server.revoked.set()
         elif case == "closed":
             await made.server.transport.close()
+        elif case == "reader gone":
+            running = made.server.processes[opened.process_id]
+            made.clock.now += contract.UNPULLED_SECONDS + 1
+            for _ in range(200):
+                if running.ended_at is not None:
+                    break
+                await asyncio.sleep(0.05)
+            assert running.ended_at is not None  # aborted and killed
         started = time.monotonic()
         await made.server.shutdown()
         assert time.monotonic() - started < 2

@@ -46,7 +46,13 @@ from naas_abi_proto.node import contract
 from naas_abi_proto.node.v1 import node_pb2 as pb
 from nats.errors import OutboundBufferLimitError
 
-from naas_abi_sdk.app_frames import GOING_AWAY, NORMAL, FrameSource, PeerGone
+from naas_abi_sdk.app_frames import (
+    GOING_AWAY,
+    NORMAL,
+    PULL_TIMEOUT_SECONDS,
+    FrameSource,
+    PeerGone,
+)
 from naas_abi_sdk.broker_flush import flush_to_broker
 from naas_abi_sdk.iam import IamClient
 from naas_abi_sdk.messages import reply
@@ -391,10 +397,14 @@ class NodeServer:
         6. The sources are released, the request tasks cancelled and the
            connection closed (it sends what it holds first).
 
-        Steps 3 to 5 are skipped for a source that no reader pulled (or whose
-        reader left), and all of them when the key is revoked or the
-        connection is closed: no pull can come then. A stop with no running
-        process thus adds no wait."""
+        Steps 3 to 5 are skipped for a source that no reader pulled, whose
+        reader left, or whose last pull is older than PULL_TIMEOUT_SECONDS
+        (an ended process whose reader went away with no cancel), and all of
+        them when the key is revoked or the connection is closed: no pull can
+        come then. A stop with no running process thus adds no wait.
+
+        An ``open`` that ends once the stop began is refused (``UNAVAILABLE``)
+        and its process killed: the kills of step 2 are done."""
         self.stopped.set()
         for task in self._loops:
             task.cancel()
@@ -418,9 +428,8 @@ class NodeServer:
         its reader before the sources are released."""
         if self.revoked.is_set() or self.nc is None or self.nc.is_closed:
             return  # no pull can come
-        pulled = [
-            r for r in processes if r.source.pulled and not r.source.gone.is_set()
-        ]
+        now = self.clock()
+        pulled = [r for r in processes if self._reader_there(r.source, now)]
         if not pulled:
             return
         pumps = [r.pump for r in pulled if r.pump is not None and not r.pump.done()]
@@ -442,6 +451,18 @@ class NodeServer:
                 len(pending),
                 STOP_GRACE_SECONDS,
             )
+
+    @staticmethod
+    def _reader_there(source: _Source, now: float) -> bool:
+        """Whether a reader pulls this output now: it pulled, did not leave,
+        and its last pull is recent (a live reader pulls, or holds, at least
+        every KEEPALIVE_SECONDS). A reader that left with no cancel (an
+        engine that restarted) is not waited for."""
+        return (
+            source.pulled
+            and not source.gone.is_set()
+            and now - source.last_pull_at <= PULL_TIMEOUT_SECONDS
+        )
 
     # -- requests -----------------------------------------------------------------
 
@@ -562,6 +583,16 @@ class NodeServer:
             with contextlib.suppress(Exception):
                 await process.kill()
             raise
+        if self.stopped.is_set() or self.revoked.is_set():
+            # The node began to stop while this open waited (a sandbox, an
+            # image pull): its kills are done, so this process stops here.
+            await source.stop()
+            killing = asyncio.ensure_future(process.kill())
+            with contextlib.suppress(Exception):
+                await asyncio.shield(killing)
+            raise CallFailed("UNAVAILABLE", "The node is stopping")
+        # No await from the check above until the process is in
+        # self.processes: a stop that begins later kills it.
         running = Running(
             id=process_id,
             session=session,
