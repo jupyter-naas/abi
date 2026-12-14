@@ -110,10 +110,12 @@ class DiffFile(_message.Message):
     def __init__(self, path: _Optional[str] = ..., status: _Optional[str] = ..., additions: _Optional[int] = ..., deletions: _Optional[int] = ..., patch: _Optional[str] = ..., old_path: _Optional[str] = ...) -> None: ...
 
 class Diff(_message.Message):
-    __slots__ = ("files",)
+    __slots__ = ("files", "truncated")
     FILES_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
     files: _containers.RepeatedCompositeFieldContainer[DiffFile]
-    def __init__(self, files: _Optional[_Iterable[_Union[DiffFile, _Mapping]]] = ...) -> None: ...
+    truncated: bool
+    def __init__(self, files: _Optional[_Iterable[_Union[DiffFile, _Mapping]]] = ..., truncated: bool = ...) -> None: ...
 
 class Comment(_message.Message):
     __slots__ = ("id", "path", "line", "body", "author", "created_at")

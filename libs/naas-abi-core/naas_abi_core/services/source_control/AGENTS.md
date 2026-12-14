@@ -238,6 +238,11 @@ in its message.
 - `get_diff` with a commit the repository does not have raises
   `ValidationError` (InMemory, LocalGit, and Forgejo after it checks that the
   repository exists).
+- `Diff.truncated` says that the forge cut the file list, so files that
+  changed may be missing: GitHub at 300 files, GitLab when its diffs overflow.
+  Forgejo builds the list from each commit's files, InMemory and LocalGit list
+  every file: never cut. A caller that must see each changed file (a secret
+  scan) stops on a cut list.
 - Forgejo and LocalGit raise `NotImplementedError` for `mint_repo_token`
   and `revoke_repo_token`; GitLab mints one only with `repo_tokens: true`
   (see "GitLab adapter").
@@ -363,7 +368,7 @@ source_control:
 | `list_branches` | `GET /repos/{o}/{r}/branches`, with `protected` |
 | `create_branch` | `GET /repos/{o}/{r}/commits/{from_ref}`, then `POST /git/refs`. 422 "Reference already exists": `BranchNameConflictError`; an unknown `from_ref`: `BranchNotFoundError` |
 | `delete_branch` | `DELETE /repos/{o}/{r}/git/refs/heads/{name}`; 404 or 422: `BranchNotFoundError` |
-| `get_diff` | `GET /repos/{o}/{r}/compare/{base}...{head}`; a 404 or 422 with an existing repository: `ValidationError` |
+| `get_diff` | `GET /repos/{o}/{r}/compare/{base}...{head}`; a 404 or 422 with an existing repository: `ValidationError`. GitHub lists 300 files at most, with no flag and no paging: a list of 300 is `truncated` |
 | `create_proposal` | `POST /pulls`; reviewers with `POST /pulls/{n}/requested_reviewers` (when GitHub refuses them, the proposal is given and a warning is logged). 422 "A pull request already exists": the open one from that head into that base (`GET /pulls?head=<owner>:<branch>&base=<base>&state=open`) |
 | `list_proposals` | `GET /pulls?state=` (`merged` and `closed` read the closed ones: merged has `merged_at`). Limit: `merged` and `closed` filter the 1,000 newest closed pull requests; older ones are not given, and nothing shows it |
 | `get_proposal` | `GET /pulls/{n}`; while `mergeable` is null, read again 3 times at most, 1 second apart (still null: `False`). `approvals`: users whose latest review that approves, asks for changes or was dismissed is an approval (a comment changes nothing, as on GitHub). `head_sha`: `head.sha` |
@@ -442,7 +447,7 @@ source_control:
 | `list_branches` | `GET /projects/{id}/repository/branches`, all pages, with `protected` |
 | `create_branch` | `POST /projects/{id}/repository/branches?branch=&ref=`; "Branch already exists" is `BranchNameConflictError` |
 | `delete_branch` | `DELETE /projects/{id}/repository/branches/{name}`; 404 is `BranchNotFoundError` |
-| `get_diff` | `GET /projects/{id}/repository/compare?from=&to=`; a 404 for a ref, in a project that exists, is `ValidationError` |
+| `get_diff` | `GET /projects/{id}/repository/compare?from=&to=`; a 404 for a ref, in a project that exists, is `ValidationError`. `compare_timeout` (GitLab's name for a diff that went past its limits) is `truncated` |
 | `create_proposal` | `POST /projects/{id}/merge_requests` (`reviewer_ids` from the usernames). 409 (one is open for that source and target): the open one is returned |
 | `list_proposals` | `GET /projects/{id}/merge_requests?state=` (`open` is `opened`; `closed`, `merged`, `all`), all pages, at most 1,000. `number` is the `iid` |
 | `get_proposal` | `GET …/merge_requests/{iid}`. `mergeable`: false with `has_conflicts`, true when `detailed_merge_status` is `mergeable` (on a GitLab before 15.6, which has no `detailed_merge_status`: `merge_status` is `can_be_merged`); while GitLab still computes it (`unchecked`, `checking`, `preparing`, `approvals_syncing`, `cannot_be_merged_recheck`), read again, 3 times at most, 1 second apart. `approvals` from `…/approvals` (`approved_by`). `head_sha` is `sha` |

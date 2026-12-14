@@ -88,6 +88,8 @@ TOKEN_REFRESH_MARGIN_SECONDS = 300
 # now (GitHub refuses more than 10).
 JWT_BACKDATE_SECONDS = 60
 JWT_LIFE_SECONDS = 540
+# The most files GitHub's compare lists: a longer list is cut, with no flag.
+COMPARE_MAX_FILES = 300
 # How often get_proposal reads again while GitHub computes ``mergeable``.
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
@@ -1161,7 +1163,12 @@ class GitHubAdapter(ISourceControlAdapter):
                 f"Unknown commit in {repo_id}: {base}...{head}", status=404
             ) from None
         files = compare.get("files", []) if isinstance(compare, dict) else []
-        return Diff(files=tuple(self._to_diff_file(f) for f in files))
+        return Diff(
+            files=tuple(self._to_diff_file(f) for f in files),
+            # GitHub's compare lists 300 files at most, with no paging and no
+            # flag: a full page may be a cut one.
+            truncated=len(files) >= COMPARE_MAX_FILES,
+        )
 
     # -- proposals ----------------------------------------------------------
 

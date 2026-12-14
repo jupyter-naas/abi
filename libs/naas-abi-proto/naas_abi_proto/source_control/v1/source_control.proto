@@ -126,6 +126,7 @@ message DiffFile {
 
 message Diff {
   repeated DiffFile files = 1;
+  bool truncated = 2;
 }
 
 message Comment {

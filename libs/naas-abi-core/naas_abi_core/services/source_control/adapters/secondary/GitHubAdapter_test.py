@@ -1190,6 +1190,21 @@ def test_get_diff_names_the_files() -> None:
     ]
 
 
+@pytest.mark.parametrize(("count", "truncated"), [(299, False), (300, True)])
+def test_get_diff_says_a_full_compare_page_may_be_cut(count, truncated) -> None:
+    files = [
+        {"filename": f"f{i}", "status": "added", "additions": 1, "deletions": 0}
+        for i in range(count)
+    ]
+    session = FakeSession().on(
+        "GET",
+        f"/repos/o/r/compare/{BASE}...{HEAD}",
+        FakeResponse(200, {"files": files}),
+    )
+    diff = _adapter(session).get_diff(repo_id="o/r", base=BASE, head=HEAD)
+    assert (len(diff.files), diff.truncated) == (count, truncated)
+
+
 def test_get_diff_with_an_unknown_commit_is_invalid() -> None:
     session = FakeSession().on("GET", "/repos/o/r", FakeResponse(200, _REPO))
     with pytest.raises(ValidationError):

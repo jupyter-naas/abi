@@ -9,6 +9,7 @@ out for this adapter (see object_storage's identical pattern).
 import asyncio
 from collections.abc import Sequence
 
+import pytest
 from google.protobuf.message import Message
 from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.source_control.v1 import source_control_pb2
@@ -805,6 +806,32 @@ def test_get_diff_returns_files():
     )
     assert not response.HasField("error")
     assert len(response.diff.files) == 1
+
+
+@pytest.mark.parametrize("truncated", [True, False])
+def test_get_diff_says_whether_the_forge_cut_the_file_list(truncated):
+    from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+        _pb_to_diff,
+    )
+
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    cut = Diff(
+        files=(DiffFile(path="a.py", status="added", additions=1, deletions=0),),
+        truncated=truncated,
+    )
+    stub.get_diff = lambda **_: cut  # type: ignore[method-assign]
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "get_diff",
+        source_control_pb2.GetDiffRequest(
+            repo_id="alice/proj", base="main", head="feature"
+        ),
+        source_control_pb2.GetDiffResponse,
+    )
+    assert response.diff.truncated is truncated
+    assert _pb_to_diff(response.diff) == cut
 
 
 def test_proposal_lifecycle_round_trip():

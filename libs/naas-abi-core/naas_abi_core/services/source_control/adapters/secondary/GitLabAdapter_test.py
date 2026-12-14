@@ -897,6 +897,27 @@ def test_get_diff_maps_the_compared_files() -> None:
     ]
 
 
+@pytest.mark.parametrize("overflow", [True, False])
+def test_get_diff_says_when_gitlab_s_diffs_overflowed(overflow) -> None:
+    session = FakeSession(
+        [
+            (
+                "GET",
+                f"/repository/compare?from={BASE}&to={HEAD}",
+                FakeResponse(
+                    200,
+                    {
+                        "diffs": [{"old_path": "a", "new_path": "a", "diff": ""}],
+                        "compare_timeout": overflow,
+                    },
+                ),
+            )
+        ]
+    )
+    diff = _adapter(session).get_diff(repo_id="grp/proj", base=BASE, head=HEAD)
+    assert diff.truncated is overflow
+
+
 def test_get_diff_with_an_unknown_commit_is_invalid() -> None:
     session = FakeSession(
         [

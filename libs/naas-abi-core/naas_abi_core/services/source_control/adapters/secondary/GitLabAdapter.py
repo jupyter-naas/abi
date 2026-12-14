@@ -796,7 +796,12 @@ class GitLabAdapter(ISourceControlAdapter):
             ) from None
         diffs = compare.get("diffs", []) if isinstance(compare, dict) else []
         return Diff(
-            files=tuple(self._to_diff_file(d) for d in diffs if isinstance(d, dict))
+            files=tuple(self._to_diff_file(d) for d in diffs if isinstance(d, dict)),
+            # GitLab names its diff overflow `compare_timeout`: the comparison
+            # went past the diff limits or timed out, so files may be missing.
+            truncated=bool(
+                compare.get("compare_timeout") if isinstance(compare, dict) else False
+            ),
         )
 
     # -- Proposals (merge requests) ------------------------------------------

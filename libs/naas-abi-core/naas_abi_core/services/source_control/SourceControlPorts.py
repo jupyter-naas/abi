@@ -105,7 +105,12 @@ class DiffFile:
 
 @dataclass(frozen=True)
 class Diff:
+    """The files changed. ``truncated``: the forge cut the list (GitHub's
+    compare gives 300 files at most; GitLab says its diffs overflowed), so
+    files that changed may be missing from ``files``."""
+
     files: tuple[DiffFile, ...] = field(default_factory=tuple)
+    truncated: bool = False
 
 
 @dataclass(frozen=True)

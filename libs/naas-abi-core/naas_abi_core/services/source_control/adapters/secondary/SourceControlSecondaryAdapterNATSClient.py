@@ -136,7 +136,9 @@ def _pb_to_diff_file(pb: source_control_pb2.DiffFile) -> DiffFile:
 
 
 def _pb_to_diff(pb: source_control_pb2.Diff) -> Diff:
-    return Diff(files=tuple(_pb_to_diff_file(f) for f in pb.files))
+    return Diff(
+        files=tuple(_pb_to_diff_file(f) for f in pb.files), truncated=pb.truncated
+    )
 
 
 def _pb_to_comment(pb: source_control_pb2.Comment) -> Comment:

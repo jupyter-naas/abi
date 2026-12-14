@@ -180,7 +180,9 @@ def _diff_file_to_pb(diff_file: DiffFile) -> source_control_pb2.DiffFile:
 
 
 def _diff_to_pb(diff: Diff) -> source_control_pb2.Diff:
-    return source_control_pb2.Diff(files=[_diff_file_to_pb(f) for f in diff.files])
+    return source_control_pb2.Diff(
+        files=[_diff_file_to_pb(f) for f in diff.files], truncated=diff.truncated
+    )
 
 
 def _comment_to_pb(comment: Comment) -> source_control_pb2.Comment:
