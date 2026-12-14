@@ -5,17 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from naas_abi_core.services.work.runs.adapters.secondary.in_memory_forge_tokens import (
-    InMemoryForgeTokens,
-)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_forges import (
     InMemoryForges,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_landing_repository import (
     InMemoryLandingRepository,
-)
-from naas_abi_core.services.work.runs.adapters.secondary.in_memory_project_secrets import (
-    InMemoryProjectSecrets,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_pull_request_repository import (
     InMemoryPullRequestRepository,
@@ -28,9 +22,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_task_issues i
 )
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
 from naas_abi_core.services.work.runs.domain.models import (
-    Checkout,
     CheckState,
-    ForgeFound,
     ForgeInfo,
     GitRefused,
     LandingFailed,
@@ -65,12 +57,10 @@ pytestmark = pytest.mark.anyio
 
 T0 = datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
 STANDARD, SUBTASKS = seeded()
-GITHUB = ForgeInfo("github", "github.com", "acme", "web")
-GITEA = ForgeInfo("gitea", "git.example.com:3000", "globex", "web", "http")
+GITHUB = ForgeInfo("acme/web")
 WEB = ProjectInfo(10, "web", "acme", (), workspace_id="acme", forge=GITHUB)
 BRANCH = "work/12-fix-login"
 COMMIT = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
-TOKEN = "fake-forge-token"
 BUILD = Run(
     "b1", 12, 10, Role.BUILDS, AgentPreset("claude"), RunStatus.STOPPED, T0, "in_progress", "build",
     session_id="s1", branch=BRANCH, base="main",
@@ -171,7 +161,7 @@ class Sessions:
         return self.states.get(session_id)
 
 
-async def setup(*runs, tasks=None, project=WEB, lander=None, tokens=None, secrets=None, world=None, issues=None, landings=None, sessions=None, **fields):  # fmt: skip
+async def setup(*runs, tasks=None, project=WEB, lander=None, world=None, issues=None, landings=None, sessions=None, **fields):  # fmt: skip
     lander = lander or Lander()
     repository = InMemoryRunRepository()
     for run in runs or (BUILD,):
@@ -182,8 +172,7 @@ async def setup(*runs, tasks=None, project=WEB, lander=None, tokens=None, secret
     pulls = InMemoryPullRequestRepository()
     clock = SimpleNamespace(now=T0)
     service = PullRequestService(
-        tasks, Projects(project), lander, repository, pulls, world, tokens or InMemoryForgeTokens(), secrets=secrets,
-        clock=lambda: clock.now, issues=issues, landings=landings, sessions=sessions,
+        tasks, Projects(project), lander, repository, pulls, world, clock=lambda: clock.now, issues=issues, landings=landings, sessions=sessions,
     )  # fmt: skip
     changes = []
     service.on_change(lambda: changes.append(1))
@@ -193,10 +182,10 @@ async def setup(*runs, tasks=None, project=WEB, lander=None, tokens=None, secret
     )  # fmt: skip
 
 
-def restarted(w, tokens=None):
+def restarted(w):
     """A restarted API: another service on the same stores and forge."""
     return PullRequestService(
-        w.tasks, Projects(), Lander(), w.runs, w.pulls, w.world, tokens or InMemoryForgeTokens(), clock=lambda: T0
+        w.tasks, Projects(), Lander(), w.runs, w.pulls, w.world, clock=lambda: T0
     )  # fmt: skip
 
 
@@ -220,14 +209,14 @@ async def test_entering_qa_pushes_the_branch_and_opens_a_pull_request_into_the_t
 
     record = await entered_qa(w)
 
-    assert w.lander.pushes == [PushSpec(12, 10, BRANCH, "main")]
+    assert w.lander.pushes == [PushSpec(12, 10, BRANCH, "main", repository="acme/web")]
     [(_, forge, head, base, title, body)] = [
         call for call in w.world.calls if call[0] == "open_or_update"
     ]
     assert (forge, head, base, title) == (GITHUB, BRANCH, "main", "Fix login")
     assert body == "The login page forgets its user.\n\nTask #12"
     assert (record.number, record.state, record.head, record.base, record.head_commit) == (1, PullState.OPEN, BRANCH, "main", COMMIT)  # fmt: skip
-    assert record.url == "https://github.com/acme/web/pull/1"
+    assert record.url == "https://forge.test/acme/web/pull/1"
     assert (record.pushed, record.pushed_head, record.forge, record.reason, record.failed) == (COMMIT, BRANCH, GITHUB, None, False)  # fmt: skip
     assert record.project_id == 10
     assert record.read_at == T0 and w.changes
@@ -244,15 +233,11 @@ async def test_the_body_is_the_summary_else_the_description_then_a_line_naming_t
 
 
 async def test_a_task_made_from_an_issue_of_the_pull_request_s_repository_closes_it_and_only_such_a_task():
-    w = await setup(issues=InMemoryTaskIssues({12: ("github.com", "acme", "web", 7)}))
+    w = await setup(issues=InMemoryTaskIssues({12: ("acme/web", 7)}))
     await entered_qa(w)
-    other = await setup(
-        issues=InMemoryTaskIssues({12: ("github.com", "acme", "api", 7)})
-    )
+    other = await setup(issues=InMemoryTaskIssues({12: ("acme/api", 7)}))
     await entered_qa(other)
-    none = await setup(
-        issues=InMemoryTaskIssues({13: ("github.com", "acme", "web", 7)})
-    )
+    none = await setup(issues=InMemoryTaskIssues({13: ("acme/web", 7)}))
     await entered_qa(none)
 
     assert (
@@ -283,13 +268,13 @@ async def test_a_send_back_and_the_return_push_with_a_lease_and_update_the_same_
 
 async def test_a_value_of_a_secret_stops_the_pull_request_and_sends_the_task_back_to_its_builder():
     found = PushResult(secrets_found=(SecretFound("STRIPE_KEY", "c0ffee000001", "app.py"),))  # fmt: skip
-    secrets = InMemoryProjectSecrets()
-    secrets.set(10, "STRIPE_KEY", "fake-stripe-value")
-    w = await setup(lander=Lander(found), secrets=secrets)
+    w = await setup(lander=Lander(found))
 
     record = await entered_qa(w)
 
-    assert [spec.secrets[0].name for spec in w.lander.pushes] == ["STRIPE_KEY"]
+    assert [(spec.project_id, spec.repository) for spec in w.lander.pushes] == [
+        (10, "acme/web")
+    ]
     assert w.world.calls == []  # nothing reached the forge
     assert w.tasks.sent_back == ["in_progress"]
     [note] = w.tasks.notes
@@ -440,7 +425,9 @@ async def test_a_new_branch_task_pushes_its_work_as_the_new_branch_and_opens_it_
 
     record = await entered_qa(w)
 
-    assert lander.pushes == [PushSpec(12, 10, BRANCH, "develop", "125-fix-login")]
+    assert lander.pushes == [
+        PushSpec(12, 10, BRANCH, "develop", "125-fix-login", repository="acme/web")
+    ]
     assert (record.head, record.base, record.pushed_head) == ("125-fix-login", "develop", "125-fix-login")  # fmt: skip
 
 
@@ -462,13 +449,13 @@ async def test_a_parent_pushes_its_family_branch():
 
 async def test_a_forge_that_refuses_keeps_the_task_in_the_column_with_the_reason_and_a_retry_opens_it():
     w = await setup()
-    w.world.log_out()
+    w.world.refusal = "You may not open pull requests in acme/web."
 
     failed = await entered_qa(w)
-    assert (failed.number, failed.failed, failed.reason) == (None, True, "No login here, and no token was given.")  # fmt: skip
+    assert (failed.number, failed.failed, failed.reason) == (None, True, "You may not open pull requests in acme/web.")  # fmt: skip
     assert (failed.pushed, failed.pushed_head) == (COMMIT, BRANCH)  # the branch is on the forge: the next push leases against it  # fmt: skip
 
-    w.world.logged_in = True
+    w.world.refusal = None
     retried = await w.service.open(12)
 
     assert (retried.number, retried.failed, retried.reason) == (1, False, None)
@@ -508,83 +495,6 @@ async def test_a_forge_that_does_not_answer_the_request_is_a_failure_to_retry():
     assert record.failed and record.reason == "The forge did not answer. Retry once it does."  # fmt: skip
 
 
-async def test_secrets_that_cannot_be_opened_stop_the_push_with_the_reason():
-    secrets = InMemoryProjectSecrets()
-    secrets.set_unopened(10, "STRIPE_KEY")
-    w = await setup(secrets=secrets)
-
-    record = await entered_qa(w)
-
-    assert record.failed and "STRIPE_KEY" in record.reason and w.lander.pushes == []
-
-
-async def test_the_remote_the_target_tracks_decides_the_forge_when_it_is_not_origin():
-    w = await setup(lander=Lander(PushResult("upstream", BRANCH, "trunk", COMMIT)))
-    w.world.found[Checkout(10)] = ForgeFound(GITEA)
-    w.world.push(BRANCH, COMMIT, "globex/web")
-
-    record = await entered_qa(w)
-
-    assert w.world.detections == [(Checkout(10), "main")]
-    assert (record.forge, record.base, record.url) == (GITEA, "trunk", "http://git.example.com:3000/globex/web/pull/1")  # fmt: skip
-
-
-# The token
-
-
-async def test_the_projects_token_goes_with_the_request_and_is_recorded_as_a_use():
-    tokens = InMemoryForgeTokens({(10, "GH_TOKEN"): TOKEN})
-    w = await setup(tokens=tokens)
-
-    record = await entered_qa(w)
-
-    assert w.world.tokens == [TOKEN]
-    assert tokens.uses == [(10, "GH_TOKEN", 12, "qa")]
-    assert TOKEN not in repr(record) and TOKEN not in repr(w.lander.pushes)
-
-
-async def test_a_project_without_the_secret_uses_the_adapter_s_own_login():
-    w = await setup(tokens=InMemoryForgeTokens({(10, "GITLAB_TOKEN"): "fake-gitlab-token"}))  # fmt: skip
-
-    await entered_qa(w)
-
-    assert w.world.tokens == [None]
-
-
-async def test_a_token_goes_only_to_the_public_forge_or_the_host_the_owner_confirmed():
-    tokens = InMemoryForgeTokens({(10, "GITEA_TOKEN"): "fake-gitea-token"})
-    unconfirmed = await setup(
-        tokens=tokens, project=dataclasses.replace(WEB, forge=GITEA)
-    )
-    unconfirmed.world.push(BRANCH, COMMIT, "globex/web")
-    unconfirmed.world.log_out()
-    confirmed = await setup(
-        tokens=tokens, project=dataclasses.replace(WEB, forge=GITEA, forge_trusted="http://git.example.com:3000")
-    )  # fmt: skip
-    confirmed.world.push(BRANCH, COMMIT, "globex/web")
-
-    held_back = await entered_qa(unconfirmed)
-    sent = await entered_qa(confirmed)
-
-    assert unconfirmed.world.tokens == []
-    assert held_back.failed and "The project's GITEA_TOKEN wasn't given: http://git.example.com:3000 isn't a host you confirmed for it." in held_back.reason  # fmt: skip
-    assert (confirmed.world.tokens, sent.number) == (["fake-gitea-token"], 1)
-    assert tokens.uses == [(10, "GITEA_TOKEN", 12, "qa")]
-
-
-async def test_a_use_of_the_token_is_recorded_whenever_it_was_sent_whatever_came_of_the_call():
-    tokens = InMemoryForgeTokens({(10, "GH_TOKEN"): TOKEN})
-    w = await setup(tokens=tokens)
-    w.world.refusal = "HTTP 502 Bad Gateway"
-
-    record = await entered_qa(w)
-
-    assert record.failed and tokens.uses == [(10, "GH_TOKEN", 12, "qa")]
-    w.world.unreachable()  # the forge doesn't answer the call either
-    await w.service.open(12)
-    assert len(tokens.uses) == 2
-
-
 async def test_a_project_whose_forge_hangs_holds_up_only_its_own_pull_requests_in_a_refresh():
     class Slow(InMemoryForges):
         """The forge of project 11 hangs until let go."""
@@ -593,17 +503,17 @@ async def test_a_project_whose_forge_hangs_holds_up_only_its_own_pull_requests_i
             super().__init__()
             self.gate = asyncio.Event()
 
-        async def pull_request(self, forge, number, token):
-            if forge.owner == "globex":
+        async def pull_request(self, forge, number):
+            if forge.repository == "globex/web":
                 await self.gate.wait()
                 forge = GITHUB
-            return await super().pull_request(forge, number, token)
+            return await super().pull_request(forge, number)
 
     world = Slow()
     w = await setup(world=world)
     w.tasks.projects = [10, 11]
     first = await entered_qa(w)
-    elsewhere = ForgeInfo("github", "github.com", "globex", "web")
+    elsewhere = ForgeInfo("globex/web")
     await w.pulls.save(
         dataclasses.replace(
             first, task_id=13, project_id=11, forge=elsewhere, version=0
@@ -622,16 +532,6 @@ async def test_a_project_whose_forge_hangs_holds_up_only_its_own_pull_requests_i
     world.gate.set()
     await refreshing
     assert (await w.pulls.get(13)).summary == "1 failing"
-
-
-async def test_a_token_that_cannot_be_opened_is_a_failure_never_a_silent_fallback_to_the_login():
-    tokens = InMemoryForgeTokens({(10, "GH_TOKEN"): TOKEN}, unreadable=("GH_TOKEN",))
-    w = await setup(tokens=tokens)
-
-    record = await entered_qa(w)
-
-    assert record.failed and record.reason == "GH_TOKEN can't be opened by the secret service: set it again."  # fmt: skip
-    assert w.world.calls == []
 
 
 # Retrying, and the moves that open nothing
@@ -744,8 +644,8 @@ class Late(InMemoryForges):
         self.asked = asyncio.Event()
         self.late = False
 
-    async def pull_request(self, forge, number, token):
-        answer = await super().pull_request(forge, number, token)
+    async def pull_request(self, forge, number):
+        answer = await super().pull_request(forge, number)
         if self.late:
             self.asked.set()
             await self.gate.wait()
@@ -878,21 +778,6 @@ async def test_archived_tasks_are_not_read_and_a_restart_picks_the_open_ones_bac
     await again.refresh()
 
     assert (await w.pulls.get(12)).summary == "1 passing"
-
-
-async def test_a_refresh_sends_the_token_and_records_a_use_at_most_every_ten_minutes():
-    tokens = InMemoryForgeTokens({(10, "GH_TOKEN"): TOKEN})
-    w = await setup(tokens=tokens)
-    await entered_qa(w)
-    uses = len(tokens.uses)
-
-    await w.service.refresh()
-    await w.service.refresh()
-    assert (len(tokens.uses), w.world.tokens[-2:]) == (uses + 1, [TOKEN, TOKEN])
-    w.clock.now = T0 + timedelta(minutes=11)
-    await w.service.refresh()
-
-    assert len(tokens.uses) == uses + 2
 
 
 async def test_start_reads_now_and_then_every_interval_until_stopped():
@@ -1039,8 +924,8 @@ class Moving(InMemoryForges):
         self.move = move
         self.armed = False
 
-    async def pull_request(self, forge, number, token):
-        answer = await super().pull_request(forge, number, token)
+    async def pull_request(self, forge, number):
+        answer = await super().pull_request(forge, number)
         if self.armed:
             self.armed = False
             self.tasks_of().change(**self.move)
@@ -1343,9 +1228,8 @@ async def closed_by_hand(**fields):
     return w
 
 
-async def test_a_pull_request_closed_by_hand_is_reopened_the_same_one_with_the_project_s_token():
-    tokens = InMemoryForgeTokens({(10, "GH_TOKEN"): TOKEN})
-    w = await closed_by_hand(tokens=tokens)
+async def test_a_pull_request_closed_by_hand_is_reopened_the_same_one():
+    w = await closed_by_hand()
     w.tasks.change(stage="done")
 
     status = await w.service.reopen(12)
@@ -1355,7 +1239,6 @@ async def test_a_pull_request_closed_by_hand_is_reopened_the_same_one_with_the_p
     assert ("reopen", GITHUB, 1) in w.world.calls
     record = await w.pulls.get(12)
     assert (record.number, record.state) == (1, PullState.OPEN)
-    assert w.world.tokens[-2:] == [TOKEN] * 2 and tokens.uses[-1] == (10, "GH_TOKEN", 12, "done")  # fmt: skip
 
 
 async def test_the_refresh_reads_a_reopened_pull_request_again():
@@ -1474,7 +1357,7 @@ def test_a_read_that_says_open_clears_the_reason_the_work_service_left_when_it_c
 
     empty = CLOSED_EMPTY.format(branch=BRANCH, target="main")
     record = PullRequestRecord(12, 10, 1, state=PullState.CLOSED, reason=empty)
-    status = PullStatus(1, "https://github.com/acme/web/pull/1", PullState.OPEN, BRANCH, "main", COMMIT, True, ())  # fmt: skip
+    status = PullStatus(1, "https://forge.test/acme/web/pull/1", PullState.OPEN, BRANCH, "main", COMMIT, True, ())  # fmt: skip
 
     assert closed_empty(empty) and not closed_empty("Pushing failed.") and not closed_empty(None)  # fmt: skip
     assert (
@@ -1488,7 +1371,7 @@ def test_a_read_that_says_open_clears_the_reason_the_work_service_left_when_it_c
 # One pull request per task
 
 BASE_MOVED = "PR #1 now merges into release, not main. Set its base back on the forge, or change the task's branch, then Retry."  # fmt: skip
-HELD = "The forge refused the token."
+HELD = "The forge refused it: no access."
 
 
 def forge_calls(w, *names):
@@ -1655,10 +1538,10 @@ class FailingUpdates(InMemoryForges):
         super().__init__()
         self.refuse_updates = False
 
-    async def open_or_update(self, forge, head, base, title, body, token):
+    async def open_or_update(self, forge, head, base, title, body):
         if self.refuse_updates:
             raise PullFailed("Validation Failed: body is too long.")
-        return await super().open_or_update(forge, head, base, title, body, token)
+        return await super().open_or_update(forge, head, base, title, body)
 
 
 async def test_a_base_the_work_service_changed_is_kept_on_the_record_even_when_the_update_after_it_fails():
@@ -1714,10 +1597,10 @@ class Offline(InMemoryForges):
         super().__init__()
         self.failing = False
 
-    async def pull_request(self, forge, number, token):
+    async def pull_request(self, forge, number):
         if self.failing:
             raise PullFailed("connection reset by peer.")
-        return await super().pull_request(forge, number, token)
+        return await super().pull_request(forge, number)
 
 
 @pytest.mark.parametrize("still_moved_after_the_failed_read", [False, True])
@@ -1875,3 +1758,58 @@ async def test_closing_reads_the_record_under_the_lock_so_a_refresh_kept_meanwhi
         "nothing to land",
         "1 passing",
     )
+
+
+# A change of the task's branch
+
+
+async def test_a_change_of_branch_moves_the_open_pull_request_onto_the_new_branch():
+    w = await setup()
+    await entered_qa(w)
+
+    await w.service.rebase((12,), "release")
+    await w.service.rebase((12, 99), "release")  # once moved, nothing more to do
+
+    record = await w.pulls.get(12)
+    assert w.world.pull(1).base == "release"
+    assert (record.base, record.opened_base, record.moved_on_forge) == (
+        "release",
+        "release",
+        False,
+    )
+    assert forge_calls(w, "set_base") == ["set_base"]
+
+
+async def test_a_pull_request_the_forge_does_not_move_keeps_why_and_the_next_push_moves_it():
+    w = await setup()
+    await entered_qa(w)
+    w.world.refusal = "The base branch can't be changed."
+
+    await w.service.rebase((12,), "release")
+
+    record = await w.pulls.get(12)
+    assert (record.opened_base, w.world.pull(1).base) == ("main", "main")
+    assert record.reason == (
+        "PR #1 still merges into main: The base branch can't be changed. The next push moves it."
+    )
+    w.world.refusal = None
+    await rebased(w, "release")
+
+    again = await entered_qa(w)
+
+    assert (again.base, again.opened_base, w.world.pull(1).base) == (
+        "release",
+        "release",
+        "release",
+    )
+
+
+async def test_a_change_of_branch_moves_no_closed_pull_request_and_no_task_without_one():
+    w = await setup()
+    await entered_qa(w)
+    w.world.change_by_hand(1, PullState.CLOSED)
+    await w.service.refresh()
+
+    await w.service.rebase((12, 13), "release")
+
+    assert forge_calls(w, "set_base") == []

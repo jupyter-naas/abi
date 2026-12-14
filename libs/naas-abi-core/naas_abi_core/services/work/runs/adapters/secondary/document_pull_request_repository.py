@@ -1,8 +1,9 @@
 """The pull request records of tasks, in the work service's documents.
 
 `pull_requests/<task>`, in its task's project partition: one document per task, saved by CAS on the version it was
-read at (0: create-only). `open` is indexed: the refresh reads the open ones of a project. The forge and the checks are
-nested values. Read by task or by project: never every record of the platform.
+read at (0: create-only). `open` is indexed: the refresh reads the open ones of a project. The checks are nested values;
+`repository` is the `source_control` id of the repository its pull request is in. Read by task or by project: never
+every record of the platform. Shape 2: `repository`; a shape 1 record's host-based forge reads as no repository.
 """
 
 from __future__ import annotations
@@ -37,21 +38,17 @@ PULL_REQUESTS = Collection(
         FieldSpec(name="task", type="int", indexed=True),
         FieldSpec(name="open", type="bool", indexed=True),
     ),
+    schema=2,
+    upcasts={
+        1: lambda data: {
+            **{key: value for key, value in data.items() if key != "forge"},
+            "repository": None,
+        }
+    },
 )
 
 
 def record_data(record: PullRequestRecord) -> dict[str, Value]:
-    forge: Value = (
-        None
-        if record.forge is None
-        else {
-            "kind": record.forge.kind,
-            "host": record.forge.host,
-            "owner": record.forge.owner,
-            "repo": record.forge.repo,
-            "scheme": record.forge.scheme,
-        }
-    )
     checks: list[Value] = [
         {"name": check.name, "state": check.state.value, "link": check.link}
         for check in record.checks
@@ -71,7 +68,7 @@ def record_data(record: PullRequestRecord) -> dict[str, Value]:
         "failed": record.failed,
         "pushed": record.pushed,
         "pushed_head": record.pushed_head,
-        "forge": forge,
+        "repository": record.forge.repository if record.forge is not None else None,
         "read_at": record.read_at,
         "updated_at": record.updated_at,
         "conflict_head": record.conflict_head,
@@ -84,7 +81,7 @@ def record_data(record: PullRequestRecord) -> dict[str, Value]:
 
 def record_of(stored: Stored) -> PullRequestRecord:
     data: dict[str, Any] = stored.data
-    forge = data["forge"]
+    repository = data["repository"]
     return PullRequestRecord(
         data["task"],
         data["project"],
@@ -103,17 +100,7 @@ def record_of(stored: Stored) -> PullRequestRecord:
         failed=data["failed"],
         pushed=data["pushed"],
         pushed_head=data["pushed_head"],
-        forge=(
-            ForgeInfo(
-                forge["kind"],
-                forge["host"],
-                forge["owner"],
-                forge["repo"],
-                forge["scheme"],
-            )
-            if forge is not None
-            else None
-        ),
+        forge=ForgeInfo(repository) if repository is not None else None,
         read_at=data["read_at"],
         updated_at=data["updated_at"],
         conflict_head=data["conflict_head"],

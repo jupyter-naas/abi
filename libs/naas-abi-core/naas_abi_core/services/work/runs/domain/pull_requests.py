@@ -4,8 +4,8 @@ the forge's hands did to it."""
 import asyncio
 import dataclasses
 import logging
-from collections.abc import Callable, Coroutine
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Coroutine, Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from naas_abi_core.services.work.runs.domain.builds import (
@@ -14,11 +14,10 @@ from naas_abi_core.services.work.runs.domain.builds import (
     parent_family_branch,
 )
 from naas_abi_core.services.work.runs.domain.landing import (
-    _SECRETS_UNREAD,
     _builders,
     _found,
-    _unopened,
     family_work,
+    pull_body,
 )
 from naas_abi_core.services.work.runs.domain.models import (
     By,
@@ -40,19 +39,14 @@ from naas_abi_core.services.work.runs.domain.models import (
     RunRefused,
     SandboxUnreachable,
     SecretFound,
-    SecretMasks,
     SecretsInPush,
-    SecretsUnopened,
     SessionState,
     TaskInfo,
-    TokenUnreadable,
 )
 from naas_abi_core.services.work.runs.ports import (
     Forges,
-    ForgeTokens,
     LandingRepository,
     Lands,
-    ProjectSecrets,
     ProjectSource,
     PullRequestRepository,
     RunRepository,
@@ -64,9 +58,6 @@ from naas_abi_core.services.work.runs.ports import (
 log = logging.getLogger(__name__)
 
 REFRESH_EVERY = 30.0  # seconds between two reads of each open pull request
-USE_EVERY = timedelta(
-    minutes=10
-)  # a refresh records a use of the token this often per task, not at every read
 NOT_READ = "Couldn't read it from the forge: "
 STILL_CONFLICTS = "PR #{number} still conflicts with {base} at the commit its builder was sent back for: rebase it, or send it back by hand."
 # A pull request whose base was changed on the forge is refused, never followed or undone.
@@ -78,23 +69,6 @@ MERGED_ELSEWHERE = (
 UNANSWERED = "The task's sandbox did not answer. Retry once it does."
 RECORD_LOST = "The task's pull request record was saved elsewhere meanwhile: look again, then retry."
 
-# The project secret that holds each forge's token, and where a token may go without the owner's word: only the
-# public GitHub or GitLab, or the origin the owner confirmed for the project (`ProjectInfo.forge_trusted`), so a remote
-# changed to another host never receives it.
-TOKEN_SECRETS = {"github": "GH_TOKEN", "gitlab": "GITLAB_TOKEN", "gitea": "GITEA_TOKEN"}
-PUBLIC_ORIGINS = {"github": "https://github.com", "gitlab": "https://gitlab.com"}
-
-
-def token_secret(forge: ForgeInfo) -> str:
-    """The name of the project secret that holds the forge's token."""
-    return TOKEN_SECRETS[forge.kind]
-
-
-def token_goes_to(forge: ForgeInfo, trusted: str | None) -> bool:
-    """Whether the forge's token may be sent to it: the public GitHub or GitLab, or the origin the owner confirmed
-    (`trusted`)."""
-    return forge.origin in (PUBLIC_ORIGINS.get(forge.kind), trusted)
-
 
 class PullRequestService:
     """A task entering the column of its workflow flagged "Opens a pull request" (QA, on Standard) has its branch pushed
@@ -102,17 +76,17 @@ class PullRequestService:
     its branch (a parent's family branch) into its target; a new-branch task pushes its work as the new branch and opens
     it into the branch it was made from.
 
-    Only a top-level task built on a branch of its own, with landing on, on a project with a detected forge and pull
-    requests on, gets one; for the others the reason is kept ("Subtasks land on their family branch: no pull
-    request."). Nothing is pushed before the landing's secret scan has passed over `base..branch`: a value found sends
-    the task back to its builder, as landing does. The first push sets an upstream; after a send-back the branch is
-    pushed again with `--force-with-lease` against the commit pushed last, which updates the same pull request. Its
-    title is the task's, its body the task's summary (or else its description) and a line naming the task.
+    Only a top-level task built on a branch of its own, with landing on, on a project that names its repository and has
+    pull requests on, gets one; for the others the reason is kept ("Subtasks land on their family branch: no pull
+    request."). The agent pushed its branch from its sandbox: the push (`Lands.push`) reads its head on the forge, and
+    nothing is opened before the secret scan has passed over what the branch adds to its target: a value found sends
+    the task back to its builder, as landing does. A branch the agent pushed again after a send-back updates the same
+    pull request. Its title is the task's, its body the task's summary (or else its description) and a line naming the
+    task.
 
-    The forge's token is the project's `GH_TOKEN`, `GITLAB_TOKEN` or `GITEA_TOKEN` secret, given with each forge call
-    and recorded as a use; only to the public GitHub or GitLab or a host the owner confirmed for the project, else the
-    forge adapter's own login is used. A failure (no login, the forge's refusal) keeps the task in the column with the
-    reason on its record; `open` retries. Every 30 seconds the open pull requests are read, project by project, so their
+    Each forge call is the caller's (the `Forges` adapter takes its `CallContext`): no token passes here. A failure (no
+    access, the forge's refusal) keeps the task in the column with the reason on its record; `open` retries. Every 30
+    seconds the open pull requests are read, project by project, so their
     state and checks follow the forge, merged or closed by hand included. Nothing here moves a task on a check. A pull
     request a read finds merged by hand moves its task from the column that opens it to the one that lands, which
     finishes its landing; anywhere else, the task stays with a note and a hold (see `_merged`).
@@ -135,8 +109,6 @@ class PullRequestService:
         runs: RunRepository,
         pulls: PullRequestRepository,
         forges: Forges,
-        tokens: ForgeTokens,
-        secrets: ProjectSecrets | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         refresh_every: float = REFRESH_EVERY,
         issues: TaskIssues | None = None,
@@ -152,8 +124,6 @@ class PullRequestService:
         self._runs = runs
         self._pulls = pulls
         self._forges = forges
-        self._tokens = tokens
-        self._secrets = secrets
         self._clock = clock
         self._refresh_every = refresh_every
         self._issues = issues
@@ -162,9 +132,6 @@ class PullRequestService:
         self._listeners: list[Callable[[], None]] = []
         self._pending: set[asyncio.Task[Any]] = set()
         self._locks: dict[int, asyncio.Lock] = {}
-        self._used: dict[
-            int, datetime
-        ] = {}  # when each task's token was last recorded as used by a refresh
         self._opening: set[int] = (
             set()
         )  # tasks whose branch is being pushed or whose pull request is being opened now
@@ -301,6 +268,50 @@ class PullRequestService:
         async with self._lock(task.id):
             return await self._open(task, landing=True)
 
+    async def rebase(self, task_ids: Iterable[int], new: str) -> None:
+        """The tasks' work lands on `new` now (a change of the task's branch): an open pull request of theirs moves onto
+        `new` on the forge, and its record says so. A pull request the forge doesn't move keeps the reason on its
+        record, and the next push moves it (`_one_pull`). Logged, never raised: the change of branch stands."""
+        for task_id in task_ids:
+            async with self._lock(task_id):
+                record = await self._pulls.get(task_id)
+                if (
+                    record is None
+                    or record.number is None
+                    or record.forge is None
+                    or record.state is not PullState.OPEN
+                    or record.opened_base == new
+                ):
+                    continue
+                try:
+                    await self._forges.set_base(record.forge, record.number, new)
+                except PullGone:
+                    continue  # the refresh finds it gone
+                except PullFailed as failure:
+                    log.info(
+                        "PR #%s of #%s did not move onto %s: %s",
+                        record.number,
+                        task_id,
+                        new,
+                        failure,
+                    )
+                    reason = f"PR #{record.number} still merges into {record.opened_base}: {failure} The next push moves it."
+                    await self._store(
+                        dataclasses.replace(
+                            record, reason=reason, updated_at=self._clock()
+                        )
+                    )
+                    continue
+                await self._store(
+                    dataclasses.replace(
+                        record,
+                        base=new,
+                        opened_base=new,
+                        moved_on_forge=False,
+                        updated_at=self._clock(),
+                    )
+                )
+
     async def note(self, task_id: int, reason: str) -> PullRequestRecord | None:
         """Says something about the task's pull request on its record, as the reason it shows: None, and nothing
         written, for a task with no pull request. Raises RunRefused when the record was saved elsewhere meanwhile."""
@@ -315,14 +326,10 @@ class PullRequestService:
     async def read_for_landing(
         self, task: TaskInfo, project: ProjectInfo, record: PullRequestRecord
     ) -> PullStatus:
-        """The task's pull request as its forge says now, with the token's use recorded; the record keeps what it read.
-        Raises PullGone, PullUnreachable, PullFailed and TokenUnreadable."""
+        """The task's pull request as its forge says now; the record keeps what it read. Raises PullGone,
+        PullUnreachable and PullFailed."""
         assert record.number is not None and record.forge is not None
-        token, _ = await self._token(project, record.forge)
-        try:
-            status = await self._forges.pull_request(record.forge, record.number, token)
-        finally:
-            await self._used_by(project, record.forge, task, token)
+        status = await self._forges.pull_request(record.forge, record.number)
         async with self._lock(task.id):
             latest = await self._pulls.get(task.id)
             if (
@@ -356,19 +363,13 @@ class PullRequestService:
         record: PullRequestRecord,
         commit: str,
     ) -> PullStatus:
-        """Merges the task's pull request with rebase, pinned to `commit`, then reads what the forge made of it: the
-        record keeps the state. Raises PullConflict, PullChecksFailed, PullGone, PullUnreachable, PullFailed with the
-        forge's reason and TokenUnreadable."""
+        """Merges the task's pull request, pinned to `commit`, then reads what the forge made of it: the record keeps
+        the state. Raises PullHeadChanged, PullConflict, PullChecksFailed, PullGone, PullUnreachable and PullFailed with
+        the forge's reason."""
         assert record.number is not None and record.forge is not None
-        token, _ = await self._token(project, record.forge)
         async with self._lock(task.id):
-            try:
-                await self._forges.merge(record.forge, record.number, commit, token)
-                status = await self._forges.pull_request(
-                    record.forge, record.number, token
-                )
-            finally:
-                await self._used_by(project, record.forge, task, token)
+            await self._forges.merge(record.forge, record.number, commit)
+            status = await self._forges.pull_request(record.forge, record.number)
             if (
                 latest := await self._pulls.get(task.id)
             ) is not None and latest.number == record.number:
@@ -402,22 +403,14 @@ class PullRequestService:
             if record is None or record.number is None or record.forge is None:
                 return None
             try:
-                token, _ = await self._token(project, record.forge)
-                try:
-                    status = await self._forges.pull_request(
-                        record.forge, record.number, token
-                    )
-                    closed_now = status.state is PullState.OPEN
-                    if closed_now:
-                        await self._forges.close(
-                            record.forge, record.number, comment, token
-                        )
-                        status = dataclasses.replace(status, state=PullState.CLOSED)
-                finally:
-                    await self._used_by(project, record.forge, task, token)
+                status = await self._forges.pull_request(record.forge, record.number)
+                closed_now = status.state is PullState.OPEN
+                if closed_now:
+                    await self._forges.close(record.forge, record.number, comment)
+                    status = dataclasses.replace(status, state=PullState.CLOSED)
             except PullGone:
                 return None
-            except (PullFailed, TokenUnreadable) as failure:
+            except PullFailed as failure:
                 return f"PR #{record.number} stays open on the forge: {failure} Close it there."
             read = _read_as(record, status, self._clock())
             await self._store(
@@ -433,8 +426,7 @@ class PullRequestService:
 
     async def reopen(self, task_id: int, *, for_landing: bool = False) -> PullStatus:
         """Reopens the task's own pull request, closed on the forge without being merged (a coordinator's
-        `coordinator.reopen-pr`): the one its record names, the same number, with the project's token, as the other
-        forge calls. The record keeps what the forge says, so the refresh reads it again and a Retry merges it. Raises
+        `coordinator.reopen-pr`): the one its record names, the same number, as the caller, as the other forge calls. The record keeps what the forge says, so the refresh reads it again and a Retry merges it. Raises
         RunRefused saying why: no pull request recorded, one open or merged, the task's work discarded (discarding is
         the owner's, so undoing one is too), the forge's own refusal. LookupError for an unknown task.
 
@@ -445,7 +437,6 @@ class PullRequestService:
         (someone reopened it on the forge meanwhile) or merged isn't refused then, since the landing finds it so, and
         the forge's refusal says how to get a new one instead."""
         task = await self._tasks.task(task_id)
-        project = await self._projects.project(task.project_id)
         async with self._lock(task.id):
             record = await self._pulls.get(task.id)
             if record is None or record.number is None or record.forge is None:
@@ -466,19 +457,12 @@ class PullRequestService:
                     f"#{task.id}'s work was discarded: its pull request, PR #{number}, stays closed."
                 )
             try:
-                token, withheld = await self._token(project, forge)
-            except TokenUnreadable as unreadable:
-                raise RunRefused(str(unreadable)) from unreadable
-            try:
-                try:
-                    status = await self._forges.pull_request(forge, number, token)
-                    was = status.state
-                    if was is PullState.CLOSED:
-                        await self._forges.reopen(forge, number, token)
-                        # The forge said it reopened it: the refresh reads the rest of it again within 30 s.
-                        status = dataclasses.replace(status, state=PullState.OPEN)
-                finally:
-                    await self._used_by(project, forge, task, token)
+                status = await self._forges.pull_request(forge, number)
+                was = status.state
+                if was is PullState.CLOSED:
+                    await self._forges.reopen(forge, number)
+                    # The forge said it reopened it: the refresh reads the rest of it again within 30 s.
+                    status = dataclasses.replace(status, state=PullState.OPEN)
             except PullGone as gone:
                 instead = (
                     f" Move the task back to {_opening(task)} to open a new one."
@@ -499,7 +483,7 @@ class PullRequestService:
                     else ""
                 )
                 raise RunRefused(
-                    f"The forge didn't reopen PR #{number}: {failure}{withheld}{instead}"
+                    f"The forge didn't reopen PR #{number}: {failure}{instead}"
                 ) from failure
             if (
                 latest := await self._pulls.get(task.id)
@@ -522,18 +506,17 @@ class PullRequestService:
     ) -> PullRequestRecord | None:
         project = await self._projects.project(task.project_id)
         record = await self._pulls.get(task.id)
-        # A task that has a pull request keeps its forge until it lands, whatever became of the project's: Done merges
-        # the one on its record, as `PullLanding` reads it, and never opens a second one on another forge.
-        own_forge = (
+        # A task that has a pull request keeps its repository until it lands, whatever became of the project's: Done
+        # merges the one on its record, as `PullLanding` reads it, and never opens a second one in another repository.
+        forge = (
             record.forge
             if landing and record is not None and record.number is not None
             else None
         )
-        forge = own_forge or project.forge
         if forge is None:
-            return (
-                record  # no forge was detected: this behaves as without pull requests
-            )
+            forge = (await self._forges.detect(project)).forge
+        if forge is None:
+            return record  # the project names no repository: nothing opens, and nothing lands
         sessions = await self._runs.of_task(task.id)
         build = build_to_land(sessions) or (
             family_work(task, sessions)
@@ -568,23 +551,6 @@ class PullRequestService:
         if base is None:
             why = f"The work service doesn't know which branch {task.target} was made from: no pull request."
             return await self._none(task, record, why)
-        try:
-            secrets = await self._masks(project)
-        except SecretsUnopened as unopened:
-            log.warning(
-                "not pushing #%s: %s of %s can't be opened to check its branch",
-                task.id,
-                ", ".join(unopened.names),
-                project.name,
-            )
-            return await self._failed(task, record, _unopened(unopened, project.name))
-        except Exception:
-            log.exception(
-                "could not read the secrets of %s to push #%s", project.name, task.id
-            )
-            return await self._failed(
-                task, record, _SECRETS_UNREAD.format(project=project.name)
-            )
         head = task.target if new_branch else None
         branch = build.branch
         assert branch is not None
@@ -596,7 +562,14 @@ class PullRequestService:
             else None
         )
         spec = PushSpec(
-            task.id, project.id, branch, base, head, lease, secrets, clean=landing
+            task.id,
+            project.id,
+            branch,
+            base,
+            head,
+            lease,
+            clean=landing,
+            repository=forge.repository,
         )
         try:
             pushed = await self._lander.push(spec)
@@ -635,27 +608,6 @@ class PullRequestService:
                 )
             return await self._none(task, record, pushed.unpushed)
         assert pushed.head is not None and pushed.base is not None
-        if pushed.remote != "origin":
-            # The remote the target tracks isn't where the project's forge was detected: ask which forge it is.
-            try:
-                found = await self._forges.detect(spec.project, base)
-            except PullFailed as failure:
-                return await self._failed(
-                    task,
-                    record,
-                    str(failure),
-                    pushed=pushed.commit,
-                    pushed_head=pushed.head,
-                )
-            if found.forge is None:
-                return await self._failed(
-                    task,
-                    record,
-                    found.reason or "No forge was found.",
-                    pushed=pushed.commit,
-                    pushed_head=pushed.head,
-                )
-            forge = found.forge
         return await self._publish(
             task, project, record, forge, pushed.head, pushed.base, pushed.commit
         )
@@ -674,30 +626,21 @@ class PullRequestService:
             commit,
             head,
         )  # what a failure keeps: the branch is on the forge
-        try:
-            token, withheld = await self._token(project, forge)
-        except TokenUnreadable as unreadable:
-            return await self._failed(
-                task, record, str(unreadable), pushed=pushed, pushed_head=pushed_head
-            )
         closes = (
-            await self._issues.closes(task.id, forge.host, forge.owner, forge.repo)
+            await self._issues.closes(task.id, forge.repository)
             if self._issues
             else None
         )
         try:
-            try:
-                record, stopped = await self._one_pull(
-                    task, project, record, forge, base, token, pushed, pushed_head
-                )
-                if stopped:
-                    assert record is not None
-                    return record
-                status = await self._forges.open_or_update(
-                    forge, head, base, task.title, _body(task, closes), token
-                )
-            finally:
-                await self._used_by(project, forge, task, token)
+            record, stopped = await self._one_pull(
+                task, record, forge, base, pushed, pushed_head
+            )
+            if stopped:
+                assert record is not None
+                return record
+            status = await self._forges.open_or_update(
+                forge, head, base, task.title, pull_body(task, closes)
+            )
         except PullUnreachable:
             return await self._failed(
                 task,
@@ -710,7 +653,7 @@ class PullRequestService:
             return await self._failed(
                 task,
                 record,
-                f"{failure}{withheld}",
+                str(failure),
                 pushed=pushed,
                 pushed_head=pushed_head,
             )
@@ -737,11 +680,9 @@ class PullRequestService:
     async def _one_pull(
         self,
         task: TaskInfo,
-        project: ProjectInfo,
         record: PullRequestRecord | None,
         forge: ForgeInfo,
         base: str,
-        token: str | None,
         pushed: str | None,
         pushed_head: str,
     ) -> tuple[PullRequestRecord | None, bool]:
@@ -756,7 +697,7 @@ class PullRequestService:
         if record is None or record.number is None or record.forge != forge:
             return record, False
         try:
-            current = await self._forges.pull_request(forge, record.number, token)
+            current = await self._forges.pull_request(forge, record.number)
         except PullGone:
             return record, False
         if current.state is not PullState.OPEN or current.base == base:
@@ -782,7 +723,7 @@ class PullRequestService:
                 True,
             )
         try:
-            await self._forges.set_base(forge, record.number, base, token)
+            await self._forges.set_base(forge, record.number, base)
         except PullGone:
             return record, False  # gone meanwhile: a new one opens
         log.info(
@@ -798,33 +739,6 @@ class PullRequestService:
             )
         )
         return moved, False
-
-    async def _token(
-        self, project: ProjectInfo, forge: ForgeInfo
-    ) -> tuple[str | None, str]:
-        """The token for the forge's calls, and what to add to a failure when the project has one that wasn't given: it
-        goes only to the public GitHub or GitLab, or the origin the owner confirmed for the project."""
-        name = token_secret(forge)
-        if not token_goes_to(forge, project.forge_trusted):
-            withheld = ""
-            if await self._tokens.has(project.id, name):
-                withheld = f" The project's {name} wasn't given: {forge.origin} isn't a host you confirmed for it."
-            return None, withheld
-        return await self._tokens.value(project.id, name), ""
-
-    async def _used_by(
-        self, project: ProjectInfo, forge: ForgeInfo, task: TaskInfo, token: str | None
-    ) -> None:
-        """A use of the token is recorded whenever it was given to a forge call, whatever came of the call."""
-        if token is not None:
-            await self._tokens.record_use(
-                project.id, token_secret(forge), task.id, task.stage
-            )
-
-    async def _masks(self, project: ProjectInfo) -> tuple[SecretMasks, ...]:
-        return (
-            await self._secrets.masks(project.id) if self._secrets is not None else ()
-        )
 
     # What came of it
 
@@ -929,18 +843,8 @@ class PullRequestService:
             return  # deleted: forgetting its record follows
         if task.archived:
             return
-        project = await self._projects.project(task.project_id)
         try:
-            token, _ = await self._token(project, record.forge)
-        except TokenUnreadable as unreadable:
-            await self._read_failed(record, str(unreadable))
-            return
-        if token is not None and self._due(task_id):
-            await self._tokens.record_use(
-                project.id, token_secret(record.forge), task_id, task.stage
-            )
-        try:
-            status = await self._forges.pull_request(record.forge, record.number, token)
+            status = await self._forges.pull_request(record.forge, record.number)
         except PullUnreachable:
             return  # the forge is busy or gone for a moment: the next round reads it
         except PullGone:
@@ -1266,15 +1170,6 @@ class PullRequestService:
                     )
                 )
 
-    def _due(self, task_id: int) -> bool:
-        """Whether a refresh records a use of the token now: not at every read, which would tell the board every
-        30 s."""
-        now, last = self._clock(), self._used.get(task_id)
-        if last is not None and now - last < USE_EVERY:
-            return False
-        self._used[task_id] = now
-        return True
-
     async def _keep_refreshing(self) -> None:
         while True:
             try:
@@ -1288,7 +1183,6 @@ class PullRequestService:
     async def _forget(self, task_id: int) -> None:
         async with self._lock(task_id):
             await self._pulls.delete(task_id)
-            self._used.pop(task_id, None)
             self._conflicts.pop(task_id, None)
             self._told.pop(task_id, None)
             self._waiting.pop(task_id, None)
@@ -1515,15 +1409,6 @@ def opening_label(task: TaskInfo) -> str:
 def _opening(task: TaskInfo) -> str:
     column = next((c for c in task.workflow.columns if c.pull_request), None)
     return column.label if column else "the column that opens it"
-
-
-def _body(task: TaskInfo, closes: int | None = None) -> str:
-    """The task's summary, or else its description, then a line naming the task, and for a task made from an issue of
-    the pull request's repository a line `Closes #N`: the forge closes the issue when the pull request merges. Nothing
-    else."""
-    text = (task.summary.text if task.summary is not None else task.description).strip()
-    line = f"Task #{task.id}" + (f"\nCloses #{closes}" if closes is not None else "")
-    return f"{text}\n\n{line}" if text else line
 
 
 def _record(

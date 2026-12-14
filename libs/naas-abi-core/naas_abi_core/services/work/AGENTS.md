@@ -52,8 +52,8 @@ Each domain is hexagonal:
 | `store/documents.py` | `WorkStore`: the work service's documents on the document service |
 | `store/ops.py` | Op ids of the stage-change protocol |
 | `workflows/` | Workflows of a workspace, the seeded Standard workflows, validation |
-| `projects/` | Projects of a workspace, their instructions, branches and forge |
-| `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories. Landing: `landing.py` (the landing of each task in the column that lands), `lander.py` (git steps, over the `Landing` and `BaseUpdates` ports), `pull_requests.py` (the pull request opened at QA), `pull_landing.py` (Done merges it on the forge), `retarget.py` and `retargeter.py` (a started task's work moves onto another branch) |
+| `projects/` | Projects of a workspace, their instructions, branches and repository |
+| `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories. Landing: `landing.py` (the landing of each task in the column that lands), `pull_requests.py` (the pull request opened at QA), `pull_landing.py` (Done merges it on the forge), `retarget.py` (a started task's work moves onto another branch), `scan.py` (what a branch adds, for the secret scan), and the `source_control` adapters (`adapters/secondary/source_control_landing.py`; see "Landing on `source_control`"). `lander.py` and `retargeter.py` are git steps that no host binds |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
 | `coordinators/` | The coordinators of an organisation: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to you, proposals, quiet tasks, secrets by name, and the ops their briefs name |
@@ -343,12 +343,12 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 | Port | Now | Later |
 |---|---|---|
 | `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
-| `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
+| `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.Retargeting`, `runs.SecretScan`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing in the host: `SourceControlLands`, `SourceControlForges`, `SourceControlRetargeting` on the engine's `source_control` service, `SecretServiceScan` on its secret service (see "Landing on `source_control`") |
 | The sandbox of a run's agent session (`SessionStart.branch`, `base`, `new_branch`, `setup`; `SessionStarted.base`) | `AgentSessionRuns` starts the session without them: no task branch, no base recorded | Landing: the task's sandbox and branch on the `source_control` adapters |
 | `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
-| `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
+| `projects.BranchLister` | None | `SourceControlBranchLister` on the engine's `source_control` service |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
 | Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
 | The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
@@ -519,7 +519,7 @@ unstarted: the service's `AddFile` check, before a route reads an upload's body,
 - **CAS replaces locks.** Writes use `if_version` (0: create-only). A model read from a store carries the version it
   was read at (`version`, ignored by equality); a save of something changed since is refused. This holds for workflows,
   projects, workspace settings and organisation settings (`WorkflowChanged`, `ProjectChanged`, `SettingsChanged`). A
-  domain that writes for no one (a forge detection) reads again and writes again on a conflict.
+  domain that writes for no one reads again and writes again on a conflict.
 - **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
   workspace; project, task and file ids count on the platform; note ids count per project.
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
@@ -664,18 +664,72 @@ Runs are read by task or by project: no read takes every run of the platform.
   landing failed (`LAND_BROKE`) and a discard not landed (`DISCARD_BROKE`), never left running until a restart.
   "Where each task's work stands" (`RunsLandingStatus`) reads the runs, the landings and the pull requests of the
   tasks' projects, one read of each per project, and applies the rule for readers to the runs.
-- **Git and the forge stay behind ports.** `Landing`, `BaseUpdates` and `RetargetGit` are git in the task's checkout
-  and in the project's (`Checkout(project, task)`, `Checkout(project)`); `Forges` is the forge's pull requests. The
-  services call `Lander` and `Retargeter` through the `Lands` and `Retargeting` seams. A forge token is a secret of
-  the project (`GH_TOKEN`, `GITLAB_TOKEN`, `GITEA_TOKEN`), read through `ForgeTokens` and never stored by the work
-  service; `ProjectSecrets` gives the values the landing scan looks for. Opening a pull request, merging it and
-  reading its checks is `Forges`; the git steps around them are `Landing`. The git ports raise only
-  `SandboxUnreachable`, `GitRefused` and `LandingFailed` (with git's reason); `Forges` raises the `Pull*` errors. A
-  change of branch gives the board each git error as `RetargetRefused` (InvalidTask on the board). A task that has a
-  pull request lands through the one on its record, on its forge, whatever became of the project's forge.
+- **The forge stays behind ports.** Landing is forge only: `Lands`, `Forges` and `Retargeting` are the project's
+  repository on `source_control` (see "Landing on `source_control`"). The git ports (`Landing`, `BaseUpdates`,
+  `RetargetGit`) and the git steps over them (`Lander`, `Retargeter`) stay, but no host binds them. `Lands` raises
+  `GitRefused` (a branch the agent did not push) and `LandingFailed` (with the forge's reason); `Forges` raises the
+  `Pull*` errors. A change of branch gives the board each refusal as `RetargetRefused` (InvalidTask on the board). A
+  task that has a pull request lands through the repository on its record, whatever became of the project's.
 - **Briefs name operations, not commands.** Each operation an agent is told to run is a name of `runs/domain/
   operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
   names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
+
+## Landing on `source_control`
+
+Landing is forge only: no git runs in the work service. The agent commits and pushes its task's branch from its own
+sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done.
+
+**The repository.** `Project.repository` is the `source_control` id of the repository the project's tasks land in:
+`acme/app` on the default forge, `github:acme/app` on a named forge. None: it names none, and nothing of it lands.
+The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. A project
+document of shape 1 (a forge detected from its git remote, its reason, its time, the host confirmed for its token)
+reads as one with no repository (`_schema` 2, `upcasts`). `ForgeInfo` and `PullRequestRecord.forge` hold the repository
+id (`ForgeInfo.forge_name`: the named forge, None for the default one); a pull request record of shape 1 reads with no
+repository, and the refresh leaves it.
+
+**The bound ports** (`runs/adapters/secondary/source_control_landing.py`, `projects/adapters/secondary/
+source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.py`):
+
+| Port | Adapter | What it does |
+|---|---|---|
+| `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`, `mergeable`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
+| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
+| `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
+| `projects.BranchLister` | `SourceControlBranchLister` | The repository's branches (`list_branches`); `fetch` reads nothing more |
+
+**The caller.** Each `source_control` call and each scan runs with the `CallContext` of the work operation: the adapter
+calls the sync service in a worker thread (`asyncio.to_thread` copies the context). The domain holds no context. No
+token passes: `source_control` holds each forge's login, and IAM decides each step (the person who moves a task to
+Done needs `source_control:Merge` on the repository, and `secret:Scan` on the project's secrets).
+
+**The scan.** Before a pull request opens and before anything lands, the lines each changed file adds since the target
+(the patch's `+` lines, or the whole file at the branch's head when the forge gives no patch) go to `SecretScan`. A
+found key stops it: the result names the secret and the file, never the value, and the task goes back to its builder.
+No secret value enters the work service: the secret service compares. A key it cannot scan (gone, or not the caller's
+to scan) stops the landing too, by name (`SecretsUnopened`). The scan takes at most `MAX_SCAN_KEYS` keys and
+`MAX_SCAN_CHARACTERS` characters a call: the adapter sends the keys in batches, and the texts in pieces of half that
+size, a long text in pieces that overlap. The secret service scans for a user only: a landing with no person in its
+`CallContext` (the engine alone) scans nothing, and stops by name.
+
+**A conflict** on the forge merges nothing: the landing ends `CONFLICT` and the task goes back to its builder, with a
+note to rebase the branch onto the forge's target in its sandbox and push it again (`--force-with-lease`). It is not a
+git refusal: no landing agent starts.
+
+**Not bound** (forge-only landing does not use them): `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit`, and the
+git steps `Lander` and `Retargeter` over them.
+
+**Removed:** `runs.ForgeTokens` and the token argument of every `Forges` call (`token_secret`, `token_goes_to`, the
+tokens' uses), `runs.ProjectSecrets` and `SecretMasks` (the values a scan looked for), `projects.ForgeDetector`,
+`ProjectForge`, and a project's `forge_reason`, `forge_detected_at` and `forge_trusted`. The board's own
+`board.ProjectSecrets` (the upload scan) stays as it is.
+
+**Tests.** The `Forges` contract runs on `InMemoryForges` and on `SourceControlForges`; the `Lands` contract on
+`SourceControlLands`; both on `source_control`'s own service over its in-memory adapter, on the default forge and on a
+forge named `github` (`runs/adapters/secondary/in_memory_source_control.py`: file contents by commit so that a diff has
+patches, checks, conflicts, merge refusals, and the routing of `name:owner/repo` ids). The `SecretScan` contract runs
+on `InMemorySecretScan` and on `SecretServiceScan` over the secret service. `runs/domain/landing_scenario_test.py` runs
+the board, the landing and the pull requests on these adapters, on both forges.
 
 ## The coordinators' documents
 
@@ -877,12 +931,13 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board, composed by the host; its `still()` holds one process only: the work lease's |
 | `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: only the holder of the work lease changes them |
 | `workflows.SeedSource` | Workspace settings, with the API |
-| `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
+| `projects.BranchLister` | `SourceControlBranchLister` (`InMemoryBranchLister` for tests) |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; composed by the host |
-| `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | `source_control` git adapters (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for tests); `Lander` and `Retargeter` bind `runs.Lands` and `runs.Retargeting` over them |
-| `runs.Forges` | `source_control` GitHub and GitLab adapters (`InMemoryForges` for tests) |
-| `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
-| `runs.TaskIssues` | The issue sources |
+| `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | Not bound: landing is forge only (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for the tests of `Lander` and `Retargeter`) |
+| `runs.Lands`, `runs.Retargeting` | `SourceControlLands`, `SourceControlRetargeting` |
+| `runs.Forges` | `SourceControlForges` (`InMemoryForges` for tests) |
+| `runs.SecretScan` | `SecretServiceScan`, with the keys of the secrets given to a project's agents (`InMemorySecretScan` for tests) |
+| `runs.TaskIssues` | The issue sources, by repository id |
 | `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
 | `runs.OfferedModels` | `ProfileOfferedModels` exists (`RecipeBinding.offered_models()`); no consumer is composed with it yet |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |

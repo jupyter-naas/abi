@@ -1,4 +1,4 @@
-"""Lands a task through its pull request: the forge merges it, then the project's checkout comes up to date."""
+"""Lands a task through its pull request: the forge merges it, pinned to the head that was read, then its branch goes."""
 
 import asyncio
 import dataclasses
@@ -17,6 +17,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     PullConflict,
     PullFailed,
     PullGone,
+    PullHeadChanged,
     PullOutcome,
     PullRequestRecord,
     PullState,
@@ -27,7 +28,6 @@ from naas_abi_core.services.work.runs.domain.models import (
     SandboxUnreachable,
     SecretsInPush,
     TaskInfo,
-    TokenUnreadable,
 )
 from naas_abi_core.services.work.runs.domain.pull_requests import (
     CLOSED_EMPTY,
@@ -59,21 +59,22 @@ LEFT_OPEN = "Left open on the forge for others to merge."
 
 
 class PullLanding:
-    """Done on a project with pull requests: merges the task's pull request on its forge with rebase instead of
-    fast-forwarding and pushing with git, then brings the project's checkout up to date and cleans up.
+    """Done on a project with pull requests: merges the task's pull request on the forge, then deletes its branch
+    (`Lands.merged`). No git runs here: the agent pushed the branch from its sandbox.
 
-    The branch is pushed again when it moved since the last push (the Done agent rebased it), and the pull request is
-    opened first when the task has none (opening failed at QA, or it skipped the column). Checks still running make
-    the landing wait, reading the pull request every 30 seconds, until they pass or one fails; a failed check, a
-    required review, branch protection or any other refusal of the forge fails the landing with the forge's reason,
-    for a Retry. A conflict is a refusal like git's: the Done agent rebases the branch onto the remote's target, and
-    `task.land` pushes it again and retries. A pull request merged by hand on the forge only runs what is left after a
-    merge; one closed by hand fails with the reason. It never merges into a branch other than the task's: a base
-    changed on the forge fails the landing, and so does one merged by hand into another branch, without touching the
-    checkouts. The merge is pinned to the commit pushed and uses the project's forge token, recorded as a use.
+    The branch's head is read again first (`Lands.push`, with the secret scan), and the pull request is opened when the
+    task has none (opening failed at QA, or it skipped the column), or updated. Checks still running make the landing
+    wait, reading the pull request every 30 seconds, until they pass or one fails; a failed check, a required review,
+    branch protection or any other refusal of the forge fails the landing with the forge's reason, for a Retry. A
+    conflict sends the task back to its builder, who rebases the branch in its sandbox and pushes it again. A pull
+    request merged by hand on the forge only runs what is left after a merge; one closed by hand fails with the reason.
+    It never merges into a branch other than the task's: a base changed on the forge fails the landing, and so does one
+    merged by hand into another branch. The merge is pinned to the head commit that was read: a head that moved since
+    merges nothing and fails the landing, for a Retry. Each forge call is the caller's.
 
-    A task that has a pull request keeps the forge path until it lands, whatever the project's switch says now; a task
-    that lands on a new branch, a subtask, and a project without a forge land with git as before."""
+    A task that has a pull request keeps it until it lands, whatever the project's switch says now; a task that lands
+    on a new branch, a subtask, and a task whose project has pull requests off land through `Lands.land`, which opens a
+    pull request and merges it at once."""
 
     def __init__(
         self,
@@ -130,7 +131,8 @@ class PullLanding:
     async def land(
         self, task: TaskInfo, project: ProjectInfo, build: Run, wait: LandingWait
     ) -> PullOutcome | None:
-        """None when the task lands with git after all: its remote has no branch to open a pull request into."""
+        """None when the task lands through `Lands.land` after all: the project names no repository, or its target has
+        no branch to open a pull request into."""
         record = await self._pulls.pull_request(task.id)
         has = record is not None and record.number is not None
         forge = (
@@ -140,10 +142,7 @@ class PullLanding:
         )
         if forge is None:
             return None
-        try:
-            return await self._land(task, project, build, record if has else None, wait)
-        except TokenUnreadable as unreadable:
-            return _failed(str(unreadable), record)
+        return await self._land(task, project, build, record if has else None, wait)
 
     async def _land(
         self,
@@ -252,7 +251,7 @@ class PullLanding:
                 await asyncio.sleep(self._head_every)
                 continue
             if status.mergeable is False:
-                return _conflict(record, status)
+                return _conflict(record, status.base)
             if (
                 fresh
                 and not status.checks
@@ -282,7 +281,13 @@ class PullLanding:
                 task, project, record, status.head_commit
             )
         except PullConflict:
-            return _conflict(record, status)
+            return _conflict(record, status.base)
+        except PullHeadChanged:
+            return _failed(
+                f"PR #{number}'s head moved after it was read at {status.head_commit[:8]}, so nothing merged: the "
+                "work service merges only the head it read. Retry to land the new head.",
+                record,
+            )
         except PullChecksFailed as failure:
             return _failed(
                 f"{failure} Send the task back to fix them, or run them again on the forge, then Retry.",
@@ -342,6 +347,7 @@ class PullLanding:
             build.base or record.base or "",
             head=status.head or None,
             merged=status.head_commit or None,
+            repository=record.forge.repository if record.forge else None,
         )
         merged = f"PR #{record.number} is merged on the forge"
         try:
@@ -393,6 +399,7 @@ class PullLanding:
             if pushed and record is not None
             else (None, None)
         )
+        forge = (record.forge if record is not None else None) or project.forge
         spec = MergedSpec(
             task.id,
             project.id,
@@ -401,6 +408,7 @@ class PullLanding:
             head=head,
             merged=nothing.commit,
             lease=lease,
+            repository=forge.repository if forge else None,
         )
         try:
             result = await self._lander.merged(spec)
@@ -462,12 +470,10 @@ def _gone(task: TaskInfo, record: PullRequestRecord) -> PullOutcome:
     )
 
 
-def _conflict(record: PullRequestRecord, status: PullStatus) -> PullOutcome:
-    error = (
-        f"PR #{record.number} conflicts with {status.base}, so the forge can't merge it. Rebase the branch onto the "
-        f"remote's {status.base}: `task.land` pushes it again and retries the merge."
-    )
-    return PullOutcome(Ending.REFUSED, error, record.number, record.url)
+def _conflict(record: PullRequestRecord, base: str) -> PullOutcome:
+    """The forge can't merge it: the task goes back to its builder, who rebases the branch in its sandbox."""
+    error = f"PR #{record.number} conflicts with {base}, so the forge can't merge it."
+    return PullOutcome(Ending.CONFLICT, error, record.number, record.url)
 
 
 def _checks(number: int, failing: list[str]) -> str:

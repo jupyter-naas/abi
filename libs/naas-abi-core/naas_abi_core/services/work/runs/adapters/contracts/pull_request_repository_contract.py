@@ -15,7 +15,7 @@ from naas_abi_core.services.work.runs.domain.models import (
 )
 
 T0 = datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
-FORGE = ForgeInfo("gitea", "git.example.com:3000", "acme", "web", "http")
+FORGE = ForgeInfo("gitea:acme/web")
 
 OPEN = PullRequestRecord(
     task_id=233,
@@ -65,7 +65,7 @@ class PullRequestRepositoryContract:
         failed = dataclasses.replace(
             NONE,
             task_id=3,
-            reason="The forge refused the token.",
+            reason="The forge refused it: no access.",
             failed=True,
             pushed="abc",
         )
@@ -100,7 +100,7 @@ class PullRequestRepositoryContract:
             base="release",
             opened_base="main",
             moved_on_forge=True,
-            held_reason="The forge refused the token.",
+            held_reason="The forge refused it: no access.",
             held_failed=True,
         )
         unknown = dataclasses.replace(OPEN, task_id=2, opened_base=None)

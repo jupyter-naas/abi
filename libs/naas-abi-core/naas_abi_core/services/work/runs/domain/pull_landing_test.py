@@ -8,17 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from naas_abi_core.services.work.runs.adapters.secondary.in_memory_forge_tokens import (
-    InMemoryForgeTokens,
-)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_forges import (
     InMemoryForges,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_landing_repository import (
     InMemoryLandingRepository,
-)
-from naas_abi_core.services.work.runs.adapters.secondary.in_memory_project_secrets import (
-    InMemoryProjectSecrets,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_pull_request_repository import (
     InMemoryPullRequestRepository,
@@ -77,10 +71,9 @@ pytestmark = pytest.mark.anyio
 
 T0 = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
 STANDARD, _ = seeded()
-GITHUB = ForgeInfo("github", "github.com", "acme", "web")
+GITHUB = ForgeInfo("acme/web")
 WEB = ProjectInfo(10, "web", "acme", (), workspace_id="acme", forge=GITHUB)
 BRANCH = "work/12-fix-login"
-TOKEN = "fake-forge-token"
 COMMIT = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
 MERGED_COMMIT = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c"
 REBASED = "feedfacecafe0123456789abcdef0123456789ab"
@@ -89,7 +82,7 @@ RUNNING = [PullCheck("test", CheckState.PENDING), PullCheck("lint", CheckState.P
 GONE = "PR #1 isn't on the forge any more. Move the task back to QA to open a new one, then land it."
 CLOSED = CLOSED_BY_HAND.format(number=1)
 MOVED = BASE_MOVED.format(number=1, now="release", base="main")
-PR_1 = "https://github.com/acme/web/pull/1"
+PR_1 = "https://forge.test/acme/web/pull/1"
 BUILD = Run(
     "b1",
     12,
@@ -236,7 +229,7 @@ class Sandbox:
         self.lands.append(spec)
         return LandResult(
             spec.base or "main", "c0ffee", f"origin/{spec.base}", onto="0dd5",
-            pull_request="https://github.com/acme/web/pull/new/x",
+            pull_request="https://forge.test/acme/web/pull/new/x",
         )  # fmt: skip
 
     async def discard(self, spec):
@@ -249,8 +242,6 @@ async def setup(
     project=WEB,
     sandbox=None,
     opened=True,
-    tokens=None,
-    secrets=None,
     build=BUILD,
     **task,
 ):
@@ -268,9 +259,8 @@ async def setup(
         InMemoryPullRequestRepository(),
         InMemoryLandingRepository(),
     )
-    tokens = tokens or InMemoryForgeTokens({(10, "GH_TOKEN"): TOKEN})
     pulls = PullRequestService(
-        tasks, projects, sandbox, runs, pulls_repository, world, tokens, secrets=secrets, clock=lambda: T0,
+        tasks, projects, sandbox, runs, pulls_repository, world, clock=lambda: T0,
         landings=landings,
     )  # fmt: skip
     world.push(BRANCH, COMMIT)
@@ -290,7 +280,7 @@ async def setup(
 
     def service():  # a restarted service builds another one on the same stores
         return LandingService(
-            tasks, projects, sandbox, runs, landings, clock=lambda: T0, stop_wait=1.0, poll=0.001, secrets=secrets,
+            tasks, projects, sandbox, runs, landings, clock=lambda: T0, stop_wait=1.0, poll=0.001,
             pull_landing=landing,
         )  # fmt: skip
 
@@ -300,7 +290,7 @@ async def setup(
     landing_service.on_landed(heard.landed.append)
     return SimpleNamespace(
         service=landing_service, again=service, tasks=tasks, sandbox=sandbox, world=world, pulls=pulls,
-        records=pulls_repository, landings=landings, tokens=tokens, heard=heard, runs=runs, projects=projects,
+        records=pulls_repository, landings=landings, heard=heard, runs=runs, projects=projects,
     )  # fmt: skip
 
 
@@ -342,7 +332,9 @@ async def test_a_task_with_an_open_pull_request_waits_for_its_checks_then_merges
     ]
     assert w.world.pinned(1) == COMMIT
     assert w.sandbox.merges == [
-        MergedSpec(12, 10, BRANCH, "main", head=BRANCH, merged=COMMIT)
+        MergedSpec(
+            12, 10, BRANCH, "main", head=BRANCH, merged=COMMIT, repository="acme/web"
+        )
     ]
     assert w.sandbox.lands == []  # git landed nothing
     assert (landed.status, landed.commit, landed.onto, landed.pushed_to, landed.waiting) == (
@@ -356,20 +348,6 @@ async def test_a_task_with_an_open_pull_request_waits_for_its_checks_then_merges
     ) == (PR_1, 1, None, None)
     assert (await w.records.get(12)).state is PullState.MERGED
     assert w.heard.landed == [12] and w.tasks.landed == [12]
-
-
-async def test_the_merge_uses_the_projects_token_and_records_the_use():
-    w = await setup()
-
-    await entered_done(w)
-
-    assert TOKEN in w.world.tokens
-    assert {use[1:] for use in w.tokens.uses if use[3] == "done"} == {
-        ("GH_TOKEN", 12, "done")
-    }
-    assert all(
-        TOKEN not in repr(landing) for landing in await w.landings.of_project(10)
-    )
 
 
 async def test_a_landing_that_waits_is_ended_by_leaving_done():
@@ -417,7 +395,7 @@ async def test_a_project_whose_forge_changed_after_qa_merges_the_pull_request_on
     """Done reads the record's forge first: it never opens a second pull request on the new forge and leaves the first
     one open."""
     w = await setup()
-    gitlab = ForgeInfo("gitlab", "gitlab.com", "globex", "web")
+    gitlab = ForgeInfo("gitlab:globex/web")
     w.projects.project_info = dataclasses.replace(WEB, forge=gitlab)
 
     landed = await entered_done(w)
@@ -496,35 +474,48 @@ async def test_failing_checks_fail_the_landing_with_their_names_no_agent_and_a_r
     assert (await w.landings.get(12)).status is LandingStatus.LANDED
 
 
-async def test_a_conflict_is_a_refusal_like_gits_that_starts_the_done_agent_and_its_push_lets_the_retry_merge():
+async def test_a_conflict_sends_the_task_back_to_its_builder_and_its_new_push_lands_once_it_is_done_again():
     w = await setup()
     w.world.set_conflicting(1)
 
-    failed = await entered_done(w)
+    stopped = await entered_done(w)
 
-    assert (failed.status, failed.git_refused, w.tasks.refusals) == (
-        LandingStatus.FAILED,
-        True,
-        1,
+    assert (stopped.status, stopped.git_refused, w.tasks.refusals) == (
+        LandingStatus.CONFLICT,
+        False,
+        0,
     )
-    assert "PR #1 conflicts with main" in failed.error and "`task.land`" in failed.error
-    assert w.heard.failures == [failed] and w.sandbox.merges == []
-    # The Done agent rebases the branch onto the remote's main and runs `task.land`: the push replaces the branch.
+    assert (stopped.base, stopped.pull_number) == ("main", 1)
+    assert w.tasks.sent_back == 1 and w.sandbox.merges == []
+    [note] = w.tasks.written
+    assert "it conflicts with main on the forge, so nothing landed" in note
+    assert "`git rebase origin/main`" in note and "--force-with-lease" in note
+    # The builder rebases the branch onto the forge's main and pushes it: the forge sees no conflict any more.
     w.sandbox.commit = REBASED
-    w.world.pull(
-        1
-    ).mergeable = True  # the forge sees no conflict once the branch is pushed again
+    w.world.pull(1).mergeable = True
+    w.tasks.move("done")
 
-    await w.service.land(12, by="landing-session")
-    await w.service.settled()
+    await entered_done(w)
 
-    assert [(spec.lease, spec.clean) for spec in w.sandbox.pushes] == [
-        (None, False),
-        (COMMIT, True),
-        (COMMIT, True),
-    ]
     assert w.world.pinned(1) == REBASED
     assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_a_head_that_moved_between_the_read_and_the_merge_merges_nothing_and_says_to_retry():
+    w = await setup()
+    real = w.world.merge
+
+    async def moved(forge, number, head_commit):
+        w.world.push(BRANCH, REBASED)
+        await real(forge, number, head_commit)
+
+    w.world.merge = moved
+
+    failed = await entered_done(w)
+
+    assert failed.status is LandingStatus.FAILED and not failed.git_refused
+    assert "head moved after it was read" in failed.error and "Retry" in failed.error
+    assert w.world.pull(1).state is PullState.OPEN and w.sandbox.merges == []
 
 
 async def test_any_other_refusal_of_the_forge_fails_the_landing_with_its_reason_for_a_retry():
@@ -600,9 +591,9 @@ async def test_the_same_goes_for_a_pull_request_that_merges_between_the_read_and
     w.world.merge_refusal = "Pull request is already merged"
     real = w.world.merge
 
-    async def merged_by_hand(forge, number, head_commit, token):
+    async def merged_by_hand(forge, number, head_commit):
         w.world.change_by_hand(number, PullState.MERGED)
-        await real(forge, number, head_commit, token)
+        await real(forge, number, head_commit)
 
     w.world.merge = merged_by_hand
 
@@ -620,8 +611,8 @@ async def test_a_forge_that_has_not_worked_out_whether_it_merges_is_asked_again_
     answers = [None, None]
     real = w.world.pull_request
 
-    async def pull_request(forge, number, token):
-        status = await real(forge, number, token)
+    async def pull_request(forge, number):
+        status = await real(forge, number)
         if status.state is PullState.OPEN and status.head_commit == REBASED and answers:
             answers.pop()
             return dataclasses.replace(status, mergeable=None)
@@ -672,7 +663,7 @@ async def test_a_task_that_skipped_qa_has_its_pull_request_opened_before_it_is_m
         call[0] for call in w.world.calls if call[0] in ("open_or_update", "merge")
     ] == ["open_or_update", "merge"]
     assert w.sandbox.pushes == [
-        PushSpec(12, 10, BRANCH, "main", None, None, (), clean=True)
+        PushSpec(12, 10, BRANCH, "main", repository="acme/web", clean=True)
     ]
     assert w.sandbox.lands == []
 
@@ -766,16 +757,12 @@ async def test_a_checkout_with_changes_that_are_not_committed_is_a_git_refusal_t
 
 
 async def test_a_value_of_a_secret_in_the_branch_sends_the_task_back_as_landing_does():
-    secrets = InMemoryProjectSecrets()
-    secrets.set(10, "STRIPE_KEY", "fake-stripe-value")
-    w = await setup(secrets=secrets)
+    w = await setup()
     w.sandbox.found = (SecretFound("STRIPE_KEY", "c0ffee000001", "app.py"),)
 
     landing = await entered_done(w)
 
-    assert landing.status is LandingStatus.CONFLICT and "fake-stripe-value" not in repr(
-        landing
-    )
+    assert landing.status is LandingStatus.CONFLICT
     assert w.tasks.sent_back == 1
     assert (
         "commit c0ffee000001 holds the value of STRIPE_KEY in `app.py`"
@@ -947,7 +934,6 @@ async def test_discarding_the_work_of_a_task_whose_landing_is_off_closes_its_ope
     assert w.world.comments(1) == [
         "Task #12: its work was discarded without landing, so this pull request is closed."
     ]
-    assert "done" in {use[3] for use in w.tokens.uses}
 
 
 async def test_discarding_leaves_a_pull_request_it_cannot_close_open_and_says_so():
@@ -973,7 +959,7 @@ async def test_discarding_whose_pull_request_close_breaks_is_discarded_and_says_
     w.tasks.choose_landing(False)
     await entered_done(w)
 
-    async def broken(forge, number, comment, token):
+    async def broken(forge, number, comment):
         raise RuntimeError("the adapter broke")
 
     w.world.close = broken
@@ -995,14 +981,14 @@ async def broke(*args, **kwargs):
     raise RuntimeError("the adapter broke")
 
 
-@pytest.mark.parametrize("where", ["forge-merge", "forge-read", "token-use"])
+@pytest.mark.parametrize("where", ["forge-merge", "forge-read"])
 async def test_an_error_no_step_names_fails_the_landing_for_a_retry_instead_of_leaving_it_landing(
     where,
 ):
-    """The forge adapter, or the record of a token's use, failing in a way it doesn't say: the landing ends failed,
+    """The forge adapter failing in a way it doesn't say: the landing ends failed,
     heard, and a Retry lands it, not "It is landing already"."""
     w = await setup()
-    target = {"forge-merge": (w.world, "merge"), "forge-read": (w.world, "pull_request"), "token-use": (w.tokens, "record_use")}[where]  # fmt: skip
+    target = {"forge-merge": (w.world, "merge"), "forge-read": (w.world, "pull_request")}[where]  # fmt: skip
     kept = getattr(*target)
     setattr(*target, broke)
 
@@ -1084,7 +1070,16 @@ async def test_an_empty_branch_closes_its_open_pull_request_cleans_up_and_lands_
         "Task #12: its branch has no commits ahead of main, so there is nothing to merge."
     ]
     assert w.sandbox.merges == [
-        MergedSpec(12, 10, BRANCH, "main", head=BRANCH, merged=EMPTY_AT, lease=COMMIT)
+        MergedSpec(
+            12,
+            10,
+            BRANCH,
+            "main",
+            head=BRANCH,
+            merged=EMPTY_AT,
+            lease=COMMIT,
+            repository="acme/web",
+        )
     ]
     assert w.sandbox.lands == []
     assert w.tasks.written == [f"{NOTHING_NOTE} {landed.branch_note}"]
@@ -1113,7 +1108,16 @@ async def test_a_failed_landing_whose_pull_request_the_forge_refused_is_finished
         EMPTY_AT,
     )
     assert w.sandbox.merges == [
-        MergedSpec(12, 10, BRANCH, "main", head=BRANCH, merged=EMPTY_AT, lease=COMMIT)
+        MergedSpec(
+            12,
+            10,
+            BRANCH,
+            "main",
+            head=BRANCH,
+            merged=EMPTY_AT,
+            lease=COMMIT,
+            repository="acme/web",
+        )
     ]
     assert landed.branch_note == f"origin/{BRANCH} is gone from the remote."
     assert not any(call[0] == "close" for call in w.world.calls)
@@ -1131,7 +1135,9 @@ async def test_an_empty_branch_never_pushed_lands_with_nothing_on_the_remote_to_
         None,
         None,
     )
-    assert w.sandbox.merges == [MergedSpec(12, 10, BRANCH, "main", merged=EMPTY_AT)]
+    assert w.sandbox.merges == [
+        MergedSpec(12, 10, BRANCH, "main", merged=EMPTY_AT, repository="acme/web")
+    ]
     assert w.world.calls == [] and w.tasks.written == [NOTHING_NOTE]
 
 
@@ -1302,9 +1308,9 @@ async def test_a_branch_pushed_just_now_whose_checks_are_not_listed_yet_is_read_
     reads = []
     real = w.world.pull_request
 
-    async def pull_request(forge, number, token):
+    async def pull_request(forge, number):
         reads.append(1)
-        status = await real(forge, number, token)
+        status = await real(forge, number)
         if len(reads) == 2:  # CI picks up the new commit a moment after the push
             w.world.set_checks(1, PASSING)
         return status
@@ -1386,7 +1392,7 @@ async def test_a_pull_request_merged_by_hand_into_another_branch_fails_the_landi
 class ForgeRefusingReopens(InMemoryForges):
     """GitHub won't reopen a pull request whose branch was force-pushed after it was closed."""
 
-    async def reopen(self, forge, number, token):
+    async def reopen(self, forge, number):
         self.calls.append(("reopen", forge, number))
         raise PullFailed(
             "Could not reopen: the head branch was force-pushed or recreated."

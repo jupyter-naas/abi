@@ -1,8 +1,6 @@
-import asyncio
 import dataclasses
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
 
 from naas_abi_core.services.work.branches import (
     KNOWN_REMOTES,
@@ -13,19 +11,17 @@ from naas_abi_core.services.work.projects.domain.models import (
     Branch,
     BranchChoice,
     BranchesUnavailable,
-    ForgeDetected,
     InstructionLayer,
     InstructionLevel,
     InvalidProject,
     Project,
-    ProjectChanged,
     ProjectNotFound,
     RepositoryUnreachable,
     WorkspaceSettings,
+    repository_ok,
 )
 from naas_abi_core.services.work.projects.ports import (
     BranchLister,
-    ForgeDetector,
     ProjectRepository,
     WorkflowDefaults,
 )
@@ -35,7 +31,6 @@ log = logging.getLogger(__name__)
 MAX_NAME = 80
 MAX_INSTRUCTIONS = 20_000  # per level: the organisation, a workspace, a project
 MAX_SETUP = 4_000
-MAX_DETECTION_WRITES = 5  # a detection saves its forge again on a project edited in between, at most this often
 
 
 def _name(value: str) -> str:
@@ -69,6 +64,19 @@ def _default_branch(value: str | None) -> str | None:
     if refusal := target_refusal(branch := value.strip()):
         raise InvalidProject(refusal)
     return branch
+
+
+def _repository(value: str | None) -> str | None:
+    """A project's repository, by its `source_control` id; empty: none. Only its shape is checked here: the service
+    layer checks that the caller may read it."""
+    if value is None or not (repository := value.strip()):
+        return None
+    if not repository_ok(repository):
+        raise InvalidProject(
+            f"{repository!r} isn't a repository id: `owner/name` on the default forge, `forge:owner/name` on a named "
+            "forge."
+        )
+    return repository
 
 
 def _choosable(branch: Branch) -> bool:
@@ -120,35 +128,23 @@ class ProjectCatalog:
         repository: ProjectRepository,
         branches: BranchLister | None = None,
         workflows: WorkflowDefaults | None = None,
-        forges: ForgeDetector | None = None,
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         workspace_name: str = "",
     ) -> None:
-        """`branches` lists the branches a project's tasks can land on; without it, none. New projects follow the
-        default of `workflows`; without it, none until one is assigned. `forges` detects the forge a project's
-        repository is on; without it, none is ever detected. `workspace_name` names the workspace's level of
+        """`branches` lists the branches of a project's repository; without it, none. New projects follow the default
+        of `workflows`; without it, none until one is assigned. `workspace_name` names the workspace's level of
         instructions."""
         self._repository = repository
         self._branches = branches
         self._workflows = workflows
-        self._forges = forges
-        self._clock = clock
         self._workspace_name = workspace_name
         self._listeners: list[Callable[[], None]] = []
         self._update_listeners: list[Callable[[Project, Project], None]] = []
-        self._detecting: dict[
-            int, asyncio.Task
-        ] = {}  # the projects whose forge is being detected now
-        self._again: dict[
-            int, bool
-        ] = {}  # projects to detect once more when their detection under way ends
 
     def on_change(self, listener: Callable[[], None]) -> None:
         self._listeners.append(listener)
 
     def on_update(self, listener: Callable[[Project, Project], None]) -> None:
-        """`listener(project, before)` after a project changed: by you, or by a detection of its forge that found
-        something else (turning Issues become tasks on, or a forge found for a project with it on, checks it)."""
+        """`listener(project, before)` after a project changed (turning Issues become tasks on checks it)."""
         self._update_listeners.append(listener)
 
     def _updated(self, project: Project, before: Project) -> None:
@@ -223,14 +219,17 @@ class ProjectCatalog:
         use_organisation: bool = True,
         pull_requests: bool = True,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
-        """`default_branch`: where its tasks with no branch chosen land; none, the remote's default."""
+        """`default_branch`: where its tasks with no branch chosen land; none, the remote's default. `repository`: the
+        `source_control` id of the repository its tasks land in; none, nothing lands."""
         name, instructions, setup = (
             _name(name),
             _instructions(instructions),
             _setup(setup),
         )
         default_branch = _default_branch(default_branch)
+        repository = _repository(repository)
         await self._ensure_unique(name)
         workflow_id = (
             await self._workflows.default_workflow() if self._workflows else None
@@ -244,9 +243,9 @@ class ProjectCatalog:
             workflow_id=workflow_id,
             pull_requests=pull_requests,
             default_branch=default_branch,
+            repository=repository,
         )
         self._changed()
-        self._detect_later(project.id, trust=True)
         return project
 
     async def update_project(
@@ -260,13 +259,13 @@ class ProjectCatalog:
         use_organisation: bool | None = None,
         workflow_id: int | None = None,
         pull_requests: bool | None = None,
-        confirm_forge: bool | None = None,
         issues: bool | None = None,
         default_branch: str | None = None,
+        repository: str | None = None,
     ) -> Project:
-        """`workflow_id` is the workflows domain's to choose: it checks the workflow first. `confirm_forge` confirms the
-        host detected now, or, false, takes the confirmation back. `default_branch`: None keeps it, empty clears it (the
-        remote's default)."""
+        """`workflow_id` is the workflows domain's to choose: it checks the workflow first. `default_branch`: None keeps
+        it, empty clears it (the remote's default). `repository`: None keeps it, empty clears it; the service layer
+        checks first that the caller may read the repository in `source_control`."""
         current = await self.project(project_id)
         updated = dataclasses.replace(
             current,
@@ -289,15 +288,10 @@ class ProjectCatalog:
             default_branch=current.default_branch
             if default_branch is None
             else _default_branch(default_branch),
+            repository=current.repository
+            if repository is None
+            else _repository(repository),
         )
-        if confirm_forge is True:
-            if current.forge is None:
-                raise InvalidProject(
-                    "No forge was detected for this project: detect it, then confirm its host."
-                )
-            updated = dataclasses.replace(updated, forge_trusted=current.forge.origin)
-        elif confirm_forge is False:
-            updated = dataclasses.replace(updated, forge_trusted=None)
         if updated == current:
             return current
         if updated.name.lower() != current.name.lower():
@@ -314,95 +308,6 @@ class ProjectCatalog:
         await self._repository.delete_project(project)
         self._changed()
         return project
-
-    async def detect_forge(self, project_id: int) -> Project:
-        """Detects the forge the project's repository is on now, and keeps it, or why there is none. It never confirms
-        the host: a forge found on another host than the one confirmed gets no token until you confirm it."""
-        return await self._detect(project_id, trust=False)
-
-    async def settled(self) -> None:
-        """Waits for the detections under way (tests, shutdown)."""
-        while pending := [task for task in self._detecting.values() if not task.done()]:
-            await asyncio.gather(*pending, return_exceptions=True)
-
-    def _detect_later(self, project_id: int, trust: bool) -> None:
-        """Detects in the background: a host may take a while to answer, and nobody waits for it."""
-        if self._forges is None:
-            return
-        if project_id in self._detecting:
-            self._again[project_id] = trust or self._again.get(
-                project_id, False
-            )  # once the one under way is done
-            return
-        task = asyncio.get_running_loop().create_task(
-            self._detect_quietly(project_id, trust)
-        )
-        self._detecting[project_id] = task
-        task.add_done_callback(
-            lambda done: (
-                self._detecting.pop(project_id, None)
-                if self._detecting.get(project_id) is done
-                else None
-            )
-        )
-
-    async def _detect_quietly(self, project_id: int, trust: bool) -> None:
-        while True:
-            try:
-                await self._detect(project_id, trust)
-            except ProjectNotFound:
-                self._again.pop(project_id, None)
-            except Exception:
-                log.exception("could not detect the forge of project %s", project_id)
-            if project_id not in self._again:
-                # Done in the same step as the check: a request that comes after this finds no detection under way.
-                self._detecting.pop(project_id, None)
-                return
-            trust = self._again.pop(project_id)  # asked again meanwhile
-
-    async def _detect(self, project_id: int, trust: bool) -> Project:
-        project = await self.project(project_id)
-        found, answered = await self._found(project)
-        for _ in range(MAX_DETECTION_WRITES):
-            latest = await self.project(project_id)  # edited meanwhile: kept
-            updated = self._with_forge(latest, found, answered, trust)
-            if updated == latest:
-                return latest
-            try:
-                updated = await self._repository.update_project(updated)
-            except ProjectChanged:
-                continue  # edited between the read and the write: the forge fields go on the newer project
-            self._changed()
-            self._updated(updated, latest)
-            return updated
-        raise ProjectChanged(
-            f"Project {project_id} changed {MAX_DETECTION_WRITES} times while its forge was saved: detect it again."
-        )
-
-    def _with_forge(
-        self, latest: Project, found: ForgeDetected, answered: bool, trust: bool
-    ) -> Project:
-        """The project with what detecting found. Without an answer, what was known stays (the forge, when it was
-        detected, the host confirmed): only the reason says why nothing new was found."""
-        if not answered:
-            return dataclasses.replace(latest, forge_reason=found.reason)
-        return dataclasses.replace(
-            latest,
-            forge=found.forge,
-            forge_reason=found.reason,
-            forge_detected_at=self._clock(),
-            forge_trusted=found.forge.origin
-            if trust and found.forge is not None
-            else latest.forge_trusted,
-        )
-
-    async def _found(self, project: Project) -> tuple[ForgeDetected, bool]:
-        """What detecting found, and whether the detector answered: a project that got no answer is detected again
-        when it can."""
-        if self._forges is None:
-            return ForgeDetected(reason="Forges aren't detected here."), False
-        detected = await self._forges.detect(project)
-        return detected, not detected.unanswered
 
     async def _listed(self, project: Project) -> BranchChoice:
         assert self._branches is not None

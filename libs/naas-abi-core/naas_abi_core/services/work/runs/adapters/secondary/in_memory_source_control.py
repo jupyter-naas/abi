@@ -1,0 +1,286 @@
+"""The forges landing runs against in tests: `source_control`'s own service on its in-memory adapter, with what the
+landing tests set on a forge (file contents by commit, so a diff has patches; checks; a conflict; a merge the forge
+refuses) and one default forge plus named forges, routed by repository id as the `source_control` service routes
+them (`github:acme/web` is `acme/web` on the forge named `github`)."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
+    InMemoryAdapter,
+)
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    CHECK_FAILURE,
+    CHECK_PENDING,
+    CHECK_SUCCESS,
+    PROPOSAL_CLOSED,
+    PROPOSAL_MERGED,
+    PROPOSAL_OPEN,
+    Check,
+    Commit,
+    Diff,
+    FileContent,
+    MergeBlockedError,
+    MergeConflictError,
+    MergeResult,
+    Proposal,
+    ProposalHeadChangedError,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    CheckState,
+    PullCheck,
+    PullState,
+)
+
+CHECKS = {
+    CheckState.PASSING: (CHECK_SUCCESS, "success"),
+    CheckState.FAILING: (CHECK_FAILURE, "failure"),
+    CheckState.PENDING: (CHECK_PENDING, None),
+    CheckState.SKIPPED: (CHECK_SUCCESS, "skipped"),
+}
+
+
+class ForgeDouble(InMemoryAdapter):
+    """`source_control`'s in-memory adapter, with each commit's files (so a diff carries the patch of what each file
+    has at its head, or none with `patches` False, as a forge gives none for a file too large), checks, conflicts and
+    merge refusals by pull request."""
+
+    def __init__(self, patches: bool = True) -> None:
+        super().__init__()
+        self.patches = patches
+        self.checks: dict[tuple[str, int], list[Check]] = {}
+        self.conflicting: set[tuple[str, str]] = set()  # repo id, source branch
+        self.refusal: str | None = None
+        self.pins: dict[tuple[str, int], str | None] = {}
+        self._trees: dict[tuple[str, str], dict[str, str]] = {}
+
+    def _tree(self, repo_id: str, ref: str | None) -> dict[str, str]:
+        sha = self._resolve(self._repo(repo_id), ref)
+        return dict(self._trees.get((repo_id, sha or ""), {}))
+
+    def upsert_file(
+        self,
+        *,
+        repo_id: str,
+        path: str,
+        content: str | bytes,
+        message: str,
+        branch: str,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> Commit:
+        tree = self._tree(repo_id, branch)
+        commit = super().upsert_file(
+            repo_id=repo_id,
+            path=path,
+            content=content,
+            message=message,
+            branch=branch,
+            author_name=author_name,
+            author_email=author_email,
+        )
+        tree[path] = content if isinstance(content, str) else content.decode()
+        self._trees[(repo_id, commit.sha)] = tree
+        return commit
+
+    def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
+        diff = super().get_diff(repo_id=repo_id, base=base, head=head)
+        tree = self._tree(repo_id, head)
+        files = []
+        for file in diff.files:
+            text = tree.get(file.path)
+            patch = None
+            if self.patches and text is not None and file.status != "removed":
+                lines = text.splitlines()
+                patch = f"@@ -0,0 +1,{len(lines)} @@\n" + "\n".join(
+                    f"+{line}" for line in lines
+                )
+            files.append(dataclasses.replace(file, patch=patch))
+        return Diff(files=tuple(files))
+
+    def get_file(
+        self, *, repo_id: str, path: str, ref: str | None = None
+    ) -> FileContent:
+        tree = self._tree(repo_id, ref)
+        if path in tree:
+            text = tree[path]
+            return FileContent(path=path, name=path, size=len(text), text=text)
+        return super().get_file(repo_id=repo_id, path=path, ref=ref)
+
+    def list_checks(self, *, repo_id: str, number: int) -> list[Check]:
+        super().list_checks(repo_id=repo_id, number=number)
+        return list(self.checks.get((repo_id, number), []))
+
+    def _to_proposal(self, repo_id: str, record: dict) -> Proposal:
+        proposal = super()._to_proposal(repo_id, record)
+        if (repo_id, proposal.source_branch) in self.conflicting:
+            proposal = dataclasses.replace(proposal, mergeable=False)
+        return proposal
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
+        record = self._proposal(repo_id, number)
+        if record["state"] == PROPOSAL_OPEN:
+            head = self._heads(repo_id, record)[1]
+            if head_sha is not None and head_sha != head:
+                raise ProposalHeadChangedError(f"{repo_id}#{number}: head moved")
+            if (repo_id, record["source_branch"]) in self.conflicting:
+                raise MergeConflictError(f"{repo_id}#{number} conflicts")
+            if self.refusal:
+                raise MergeBlockedError(self.refusal)
+        base = self._tree(repo_id, record["target_branch"])
+        branch = self._tree(repo_id, record["source_branch"])
+        result = super().merge(
+            repo_id=repo_id, number=number, method=method, head_sha=head_sha
+        )
+        self._trees[(repo_id, result.sha or "")] = {**base, **branch}
+        self.pins[(repo_id, number)] = head_sha
+        return result
+
+
+class Routed:
+    """The `source_control` service of one default forge and named ones: a repository id `name:owner/repo` goes to the
+    forge `name`, as `owner/repo`; any other to the default forge. `down`: nothing answers."""
+
+    def __init__(
+        self, default: SourceControlService, named: Mapping[str, SourceControlService]
+    ) -> None:
+        self.default = default
+        self.named = dict(named)
+        self.down = False
+
+    def route(self, repo_id: str) -> tuple[SourceControlService, str]:
+        forge, separator, rest = repo_id.partition(":")
+        if separator:
+            return self.named[forge], rest
+        return self.default, repo_id
+
+    def __getattr__(self, name: str) -> Any:
+        def call(*, repo_id: str, **arguments: Any) -> Any:
+            if self.down:
+                raise ConnectionError("The forge did not answer.")
+            service, path = self.route(repo_id)
+            return getattr(service, name)(repo_id=path, **arguments)
+
+        return call
+
+
+class SourceControlWorld:
+    """A default forge and a forge named `github`, each an in-memory `source_control`, and the steps tests take on a
+    repository of one of them: what an agent pushes, what someone does by hand on the forge."""
+
+    def __init__(self, patches: bool = True) -> None:
+        self.doubles = {"": ForgeDouble(patches), "github": ForgeDouble(patches)}
+        self.source_control = Routed(
+            SourceControlService(self.doubles[""]),
+            {"github": SourceControlService(self.doubles["github"])},
+        )
+
+    def double(self, repository: str) -> tuple[ForgeDouble, str]:
+        forge, separator, rest = repository.partition(":")
+        return (
+            (self.doubles[forge], rest) if separator else (self.doubles[""], repository)
+        )
+
+    def repository(self, repository: str, branches: Sequence[str] = ()) -> str:
+        """`repository` on its forge, with `main` and `branches` made from it."""
+        double, path = self.double(repository)
+        owner, name = path.split("/", 1)
+        double.ensure_repo(owner=owner, name=name)
+        for branch in branches:
+            double.create_branch(repo_id=path, name=branch, from_ref="main")
+        return repository
+
+    def head(self, repository: str, branch: str) -> str | None:
+        double, path = self.double(repository)
+        return {b.name: b.commit_sha for b in double.list_branches(repo_id=path)}.get(
+            branch
+        )
+
+    def branches(self, repository: str) -> set[str]:
+        double, path = self.double(repository)
+        return {branch.name for branch in double.list_branches(repo_id=path)}
+
+    def push(
+        self,
+        repository: str,
+        branch: str,
+        files: Mapping[str, str] | None = None,
+        start: str = "main",
+    ) -> str:
+        """The agent commits `files` on `branch` (made from `start` the first time) and pushes it: its new head."""
+        double, path = self.double(repository)
+        if branch not in self.branches(repository):
+            double.create_branch(repo_id=path, name=branch, from_ref=start)
+        commit = None
+        for file, content in (
+            files or {f"{branch}.txt": f"work on {branch}\n"}
+        ).items():
+            commit = double.upsert_file(
+                repo_id=path, path=file, content=content, message="work", branch=branch
+            )
+        assert commit is not None
+        return commit.sha
+
+    def file(self, repository: str, branch: str, path: str) -> str | None:
+        double, repo = self.double(repository)
+        return double._tree(repo, branch).get(path)
+
+    def proposals(self, repository: str, state: str = "all") -> list[Proposal]:
+        double, path = self.double(repository)
+        return double.list_proposals(repo_id=path, state=state)
+
+    def proposal(self, repository: str, number: int) -> Proposal:
+        double, path = self.double(repository)
+        return double.get_proposal(repo_id=path, number=number)
+
+    def set_checks(
+        self, repository: str, number: int, checks: Sequence[PullCheck]
+    ) -> None:
+        double, path = self.double(repository)
+        double.checks[(path, number)] = [
+            Check(
+                name=check.name,
+                status=CHECKS[check.state][0],
+                conclusion=CHECKS[check.state][1],
+            )
+            for check in checks
+        ]
+
+    def conflict(self, repository: str, branch: str, on: bool = True) -> None:
+        double, path = self.double(repository)
+        (double.conflicting.add if on else double.conflicting.discard)((path, branch))
+
+    def change_by_hand(self, repository: str, number: int, state: PullState) -> None:
+        double, path = self.double(repository)
+        if state is PullState.MERGED:
+            double.merge(repo_id=path, number=number)
+        else:
+            wanted = PROPOSAL_OPEN if state is PullState.OPEN else PROPOSAL_CLOSED
+            double.update_proposal(repo_id=path, number=number, state=wanted)
+
+    def change_base_by_hand(self, repository: str, number: int, base: str) -> None:
+        double, path = self.double(repository)
+        double.update_proposal(repo_id=path, number=number, target_branch=base)
+
+    def pinned(self, repository: str, number: int) -> str | None:
+        double, path = self.double(repository)
+        if double.get_proposal(repo_id=path, number=number).state != PROPOSAL_MERGED:
+            return None
+        return double.pins.get((path, number))
+
+    def comments(self, repository: str, number: int) -> list[str]:
+        double, path = self.double(repository)
+        return [c.body for c in double.list_comments(repo_id=path, number=number)]

@@ -724,9 +724,7 @@ class RunService:
             assert qa is not None
             here = dataclasses.replace(stay, branch=qa.branch is not None)
             pull = pull_request_text(
-                await self._pulls.get(task.id) if self._pulls else None,
-                brief_of.secrets,
-                project.forge_trusted,
+                await self._pulls.get(task.id) if self._pulls else None
             )
             brief = qa_brief(
                 brief_of,
@@ -2328,9 +2326,7 @@ class RunService:
         secrets = await self._secrets_since(ended, ended.ended_at)
         here, flow = task.workflow.label(ended.column), columns_of(task.workflow)
         pull = pull_request_text(
-            await self._pulls.get(task.id) if self._pulls else None,
-            await self._secrets_of(task.project_id),
-            project.forge_trusted,
+            await self._pulls.get(task.id) if self._pulls else None
         )
         return qa_resume_note(
             task.id, here, place.where, notes, files, secrets, flow, pull

@@ -1,5 +1,5 @@
-"""How the board moves a started task's work onto another branch, through the runs domain: the project's checkout
-checks and remembers the branch, then its sessions and landing follow."""
+"""How the board moves a started task's work onto another branch, through the runs domain: `Retargeting` checks and
+remembers the branch, then its sessions, its landing and its open pull request follow."""
 
 from collections.abc import Callable
 
@@ -13,6 +13,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     RetargetRefused,
     RetargetResult,
 )
+from naas_abi_core.services.work.runs.domain.pull_requests import PullRequestService
 from naas_abi_core.services.work.runs.domain.retarget import (
     RetargetChange,
     RetargetService,
@@ -39,11 +40,14 @@ class RunsRetargets:
         retargets: Callable[[], RetargetService],
         sessions: Callable[[], RunService],
         landings: Callable[[], LandingService],
+        pulls: Callable[[], PullRequestService] | None = None,
     ) -> None:
-        """Each comes when first needed: the runs domain reads the board, so it is built after it."""
+        """Each comes when first needed: the runs domain reads the board, so it is built after it. `pulls`: an open
+        pull request of the task moves onto the new branch; without it, none is moved."""
         self._retargets = retargets
         self._sessions = sessions
         self._landings = landings
+        self._pulls = pulls
 
     async def check(self, change: Retarget) -> Retargeted:
         try:
@@ -70,3 +74,6 @@ class RunsRetargets:
         await self._landings().rebase(
             (change.task_id, *change.subtask_ids), change.old, done.base
         )
+        if self._pulls is not None:
+            # Only a top-level task has a pull request, into its target.
+            await self._pulls().rebase((change.task_id,), done.base)
