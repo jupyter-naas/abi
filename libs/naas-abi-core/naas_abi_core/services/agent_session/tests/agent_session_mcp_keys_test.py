@@ -48,10 +48,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     ASK,
+    ASK_AGENT,
     LIST_AGENTS,
     mcp_resource,
     mcp_scope,
     parse_mcp_resource,
+    workspace_of,
 )
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionMcpKeyMinted,
@@ -228,22 +230,80 @@ def test_an_engine_with_no_mcp_route_gives_no_server(tmp_path: Path):
         w.service.stop_runner()
 
 
+SESSION_STATEMENT_ACTIONS = [
+    "agent_session:GetSession",
+    "agent_session:ReadEvents",
+    "agent_session:AskUser",
+]
+PLATFORM_TOOLS = ["abi:model_registry:*", "abi:discovery:*"]
+
+
+def _feature(workspace: str) -> dict[str, Any]:
+    return {
+        "effect": "Allow",
+        "actions": ["nexus:UseFeature"],
+        "resources": [f"{workspace}/nexus:feature/agent_session"],
+    }
+
+
 def test_the_scope_of_a_key_is_the_session_and_its_workspace():
     session = SimpleNamespace(id="ses_1", owner="usr_alice", container=WS)
     only_ask = mcp_scope(session, (ASK,))  # type: ignore[arg-type]
-    assert len(only_ask) == 1
-    assert only_ask[0]["actions"] == [
-        "agent_session:GetSession",
-        "agent_session:ReadEvents",
-        "agent_session:AskUser",
-    ]
+    assert len(only_ask) == 2
+    assert only_ask[0]["actions"] == SESSION_STATEMENT_ACTIONS
+    assert only_ask[0]["resources"] == [f"{WS}/agent_session:session/usr_alice/ses_1"]
+    # The route's check of the workspace's feature, and nothing more.
+    assert only_ask[1] == _feature(WS)
     tools = mcp_scope(session, (LIST_AGENTS, ASK))  # type: ignore[arg-type]
-    assert tools[1]["resources"][:2] == [WS, f"{WS}/*"]
+    assert len(tools) == 3
+    assert tools[1]["actions"] == ["*"]
+    assert tools[1]["resources"] == [WS, f"{WS}/*", *PLATFORM_TOOLS]
+    assert tools[2] == _feature(WS)
     assert parse_mcp_resource(mcp_resource("ses_1", "key_1")) == ("ses_1", "key_1")
     for wrong in ("", "agent_session/ses_1", "agent_session/a/b/c", "x/ses_1/k"):
         assert parse_mcp_resource(wrong) is None
     with pytest.raises(ValueError):
         mcp_resource("ses/1", "k")
+
+
+def test_the_scope_of_a_key_of_a_session_in_a_project_is_its_workspace():
+    """A work run starts its session in a project of the workspace: the key
+    reaches the workspace, as a key of a session started there does; the
+    session statement still names the session in the project."""
+    project = f"{WS}/work:project/7"
+    session = SimpleNamespace(id="ses_1", owner="usr_alice", container=project)
+    tools = mcp_scope(session, (LIST_AGENTS, ASK_AGENT, ASK))  # type: ignore[arg-type]
+    assert len(tools) == 3
+    assert tools[0]["resources"] == [f"{project}/agent_session:session/usr_alice/ses_1"]
+    assert tools[1]["resources"] == [WS, f"{WS}/*", *PLATFORM_TOOLS]
+    assert tools[2] == _feature(WS)
+    only_ask = mcp_scope(session, (ASK,))  # type: ignore[arg-type]
+    assert [s["actions"] for s in only_ask] == [
+        SESSION_STATEMENT_ACTIONS,
+        ["nexus:UseFeature"],
+    ]
+    assert only_ask[1] == _feature(WS)
+
+
+def test_the_workspace_of_a_container():
+    top = "abi:nexus:workspace/ws-9"
+    assert workspace_of(WS) == WS
+    assert workspace_of(f"{WS}/work:project/7") == WS
+    assert workspace_of(top) == top
+    assert workspace_of(f"{top}/work:project/7") == top
+    for none in (None, "", "abi:", "abi:nexus:organization/org-1", "not a name"):
+        assert workspace_of(none) is None
+
+
+def test_a_session_in_no_workspace_keeps_its_container_and_gets_no_feature():
+    org = "abi:nexus:organization/org-1"
+    session = SimpleNamespace(id="ses_1", owner="usr_alice", container=org)
+    tools = mcp_scope(session, (LIST_AGENTS, ASK))  # type: ignore[arg-type]
+    assert len(tools) == 2
+    assert tools[1]["resources"] == [org, f"{org}/*", *PLATFORM_TOOLS]
+    platform = SimpleNamespace(id="ses_1", owner="usr_alice", container=None)
+    assert len(mcp_scope(platform, (ASK,))) == 1  # type: ignore[arg-type]
+    assert mcp_scope(platform, (LIST_AGENTS,))[1]["resources"] == PLATFORM_TOOLS  # type: ignore[arg-type]
 
 
 # -- the key ends with the agent ----------------------------------------------------

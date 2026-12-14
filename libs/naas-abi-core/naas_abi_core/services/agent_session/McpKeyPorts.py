@@ -3,11 +3,12 @@
 A running agent calls ABI's tools (``list_agents``, ``ask_agent``, ``ask``)
 on ABI's MCP route with a **session key**: a personal key of the session's
 owner (audience ``abi:delegated:agent-session``), bound to the session by its
-``resource`` and narrowed by its ``abi_scope`` to the session's workspace and
-to what the profile's tools need. The runner mints a key at each start of the
-agent, renews it at half its life, and revokes it when the agent stops. The
-session records the key's id and the reference its ``resource`` binds, never
-its value; the MCP route takes only the session's current key.
+``resource`` and narrowed by its ``abi_scope`` to the session's workspace (also
+for a session in a project of that workspace) and to what the profile's tools
+need. The runner mints a key at each start of the agent, renews it at half its
+life, and revokes it when the agent stops. The session records the key's id and
+the reference its ``resource`` binds, never its value; the MCP route takes only
+the session's current key.
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ from datetime import datetime
 from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import McpKeyRef, Session
-from naas_abi_core.services.iam.names import PLATFORM, below, resource_name
+from naas_abi_core.services.iam.names import (
+    PLATFORM,
+    ancestors,
+    below,
+    parse_container,
+    resource_name,
+)
 
 # The tools a profile may give its agent (``ProfilePorts.TOOLS``).
 LIST_AGENTS, ASK_AGENT, ASK = "list_agents", "ask_agent", "ask"
@@ -37,6 +44,10 @@ SESSION_ACTIONS = (
     "agent_session:ReadEvents",
     "agent_session:AskUser",
 )
+# The route's check of the workspace's feature switch (Nexus's names).
+USE_FEATURE = "nexus:UseFeature"
+FEATURE = "agent_session"
+_WORKSPACE_STEP = ("nexus", "workspace")
 
 
 def mcp_resource(session_id: str, ref: str) -> str:
@@ -66,11 +77,49 @@ def session_resource_name(session: Session) -> str:
     )
 
 
+def workspace_of(container: str | None) -> str | None:
+    """The workspace container that is ``container`` or holds it, the nearest
+    one (``.../nexus:workspace/W/work:project/P`` is in workspace ``W``). None
+    for a container in no workspace (the platform, an organization) and for a
+    name that does not parse."""
+    if not container or container == PLATFORM:
+        return None
+    try:
+        path = [container, *ancestors(container)]
+    except ValueError:
+        return None
+    for name in path:
+        if name == PLATFORM:
+            break
+        last = parse_container(name)[-1]
+        if (last.service, last.type) == _WORKSPACE_STEP:
+            return name
+    return None
+
+
+def feature_switch(workspace: str) -> str:
+    """The IAM name of a workspace's ``agent_session`` feature switch, as Nexus
+    writes it: ``<workspace>/nexus:feature/agent_session``."""
+    return resource_name("nexus", "feature", FEATURE, container=workspace)
+
+
 def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], ...]:
-    """The ``abi_scope`` of a session key: the session itself (read it, follow
-    its events, ask its user); and with ``list_agents`` or ``ask_agent``, what
-    an agent of the session's workspace may do there, and the platform's models
-    and agents. The user's own policy still decides: a scope only narrows."""
+    """The ``abi_scope`` of a session key:
+
+    * the session itself (read it, follow its events, ask its user), named in
+      its own container;
+    * with ``list_agents`` or ``ask_agent``, what an agent of the session's
+      workspace may do there, and the platform's models and agents;
+    * the check of the ``agent_session`` feature switch of the session's
+      workspace (``nexus:UseFeature`` on it only), which the MCP route makes
+      for every request, whatever the tools.
+
+    The session's workspace is its container, or the workspace that holds it:
+    a session that the work service starts in a project
+    (``.../nexus:workspace/W/work:project/P``) reaches what a session started
+    in ``W`` reaches. A session in no workspace keeps its own container (and
+    gets no feature statement). The user's own policy
+    still decides: a scope only narrows."""
     statements: list[dict[str, Any]] = [
         {
             "effect": "Allow",
@@ -78,12 +127,22 @@ def mcp_scope(session: Session, tools: Sequence[str]) -> tuple[dict[str, Any], .
             "resources": [session_resource_name(session)],
         }
     ]
+    container = session.container
+    workspace = workspace_of(container)
     if LIST_AGENTS in tools or ASK_AGENT in tools:
         resources = [f"{PLATFORM}model_registry:*", f"{PLATFORM}discovery:*"]
-        container = session.container
-        if container and container != PLATFORM:
-            resources[:0] = [container, below(container)]
+        reach = workspace or container
+        if reach and reach != PLATFORM:
+            resources[:0] = [reach, below(reach)]
         statements.append({"effect": "Allow", "actions": ["*"], "resources": resources})
+    if workspace is not None:
+        statements.append(
+            {
+                "effect": "Allow",
+                "actions": [USE_FEATURE],
+                "resources": [feature_switch(workspace)],
+            }
+        )
     return tuple(statements)
 
 
@@ -130,8 +189,10 @@ __all__ = [
     "MCP_SERVER_NAME",
     "McpKey",
     "McpSessionKey",
+    "feature_switch",
     "mcp_resource",
     "mcp_scope",
     "parse_mcp_resource",
     "session_resource_name",
+    "workspace_of",
 ]

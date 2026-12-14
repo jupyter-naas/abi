@@ -36,6 +36,7 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary i
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     FAKE_PROGRAM,
     FAKE_SPEC,
+    WITHOUT_FEATURE,
     Served,
     build_service,
     document_root,
@@ -167,17 +168,28 @@ class World:
         with as_service_account("api"):
             return iam.user_name(iam.get_principal(principal_of(self.nexus, name)))
 
-    def as_user(self, name: str = "alice") -> Any:
+    def as_user(self, name: str = "alice", container: str | None = None) -> Any:
         return use_call_context(
             CallContext(
                 principal=service_account("api"),
                 on_behalf_of=user(self.user_id(name)),
-                container=self.nexus.iam.container(SERVICE, WORKSPACE, "ws-1"),
+                container=container or self.nexus.iam.container(SERVICE, WORKSPACE, "ws-1"),
             )
         )
 
-    def start(self, profile_id: str = "tooled", name: str = "alice") -> Any:
-        with self.as_user(name):
+    def project(self, project_id: str = "7") -> str:
+        """A project container in ``ws-1``, registered as the work service does."""
+        with as_service_account("engine"):
+            return self.nexus.iam.register_container(
+                "work", "project", project_id, parent=workspace_container("org-1", "ws-1")
+            ).name
+
+    def start(
+        self, profile_id: str = "tooled", name: str = "alice", container: str | None = None
+    ) -> Any:
+        """A session of ``name`` in ``ws-1``, started in ``container`` (the
+        workspace's by default; a project's, as a work run starts one)."""
+        with self.as_user(name, container):
             session = self.service.start(workspace_id="ws-1", profile_id=profile_id)
         self.wait_state(session.id, "idle")
         return self.service.store.get_session(session.id)
@@ -354,9 +366,7 @@ def test_only_the_profiles_tools_are_listed(world: World):
 
 
 def test_ask_agent_runs_a_turn_as_the_user_in_the_sessions_workspace(world: World):
-    tools = replace(FAKE_SPEC, name="All", tools=(LIST_AGENTS, "ask_agent", ASK))
-    with world.as_user("ada"):
-        world.service.create_profile("all-tools", tools, workspace_id="ws-1")
+    _all_tools(world)
     session = world.start("all-tools")
     result = world.call(world.key(session.id), "ask_agent", {"agent": "aia", "message": "hello"})
     assert not result.is_error, _text(result)
@@ -374,6 +384,55 @@ def test_ask_agent_runs_a_turn_as_the_user_in_the_sessions_workspace(world: Worl
     for agent in ("nobody", "scout"):  # scout: alice may not use it
         unknown = world.call(world.key(session.id), "ask_agent", {"agent": agent, "message": "x"})
         assert unknown.is_error and "Unknown agent" in _text(unknown)
+
+
+def _all_tools(world: World) -> None:
+    tools = replace(FAKE_SPEC, name="All", tools=(LIST_AGENTS, "ask_agent", ASK))
+    with world.as_user("ada"):
+        world.service.create_profile("all-tools", tools, workspace_id="ws-1")
+
+
+def test_a_session_started_in_a_project_uses_the_tools_of_its_workspace(world: World):
+    """A work run starts its session in a project of the workspace: its key
+    reaches the workspace (the feature check, its agents), as a session started
+    in the workspace does."""
+    project = world.project()
+    _all_tools(world)
+    session = world.start("all-tools", container=project)
+    assert session.container == project
+    value = world.key(session.id)
+    assert world.post(value).status_code == 200
+    listed = world.call(value, LIST_AGENTS)
+    assert not listed.is_error, _text(listed)
+    assert listed.data == ["aia"]
+    result = world.call(value, "ask_agent", {"agent": "aia", "message": "hello"})
+    assert not result.is_error, _text(result)
+    assert json.loads(_text(result))["answer"] == "aia heard: hello"
+    scout = world.call(value, "ask_agent", {"agent": "scout", "message": "x"})
+    assert scout.is_error and "Unknown agent" in _text(scout)
+
+
+def test_a_profile_with_only_ask_reaches_the_route(world: World):
+    """The route checks the workspace's feature for each request: a key whose
+    tools need nothing else of the workspace may still make that check."""
+    only_ask = replace(FAKE_SPEC, name="Ask", tools=(ASK,))
+    with world.as_user("ada"):
+        world.service.create_profile("only-ask", only_ask, workspace_id="ws-1")
+    project = world.project()
+    for container in (None, project):
+        session = world.start("only-ask", container=container)
+        value = world.key(session.id)
+        assert world.post(value).status_code == 200, container
+        assert world.tools(value) == {ASK}
+
+
+def test_a_user_without_the_feature_gets_404(world: World):
+    """A key only narrows: the owner who may not use the feature gets 404, in
+    the workspace and in a project of it."""
+    project = world.project()
+    for container in (None, project):
+        session = world.start("tooled", name=WITHOUT_FEATURE, container=container)
+        assert world.post(world.key(session.id)).status_code == 404, container
 
 
 # -- the key stops working with its session --------------------------------------------
