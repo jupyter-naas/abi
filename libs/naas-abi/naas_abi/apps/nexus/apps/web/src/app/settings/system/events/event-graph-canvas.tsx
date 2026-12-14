@@ -8,6 +8,7 @@ import type { EventGraphModel, GraphFilters } from './event-graph-model';
 import type { GraphParams, GraphView } from './event-graph-params';
 import { runPhysics, settlePhysicsSync } from './event-graph-physics';
 import { EventGraphToolbar, TemporalSlicer } from './event-graph-toolbar';
+import { wheelZoomFactor } from './event-graph-wheel';
 import { EventGraphParamsPanel } from './event-graph-params-panel';
 import {
   depthAlpha,
@@ -70,6 +71,8 @@ export function EventGraphCanvas({
   onFiltersChange,
   onSearchChange,
   onPickProcess,
+  toolbar = true,
+  slicer = 'bottom',
 }: {
   model: EventGraphModel;
   params: GraphParams;
@@ -81,6 +84,11 @@ export function EventGraphCanvas({
   onFiltersChange: (next: GraphFilters) => void;
   onSearchChange: (value: string) => void;
   onPickProcess: (uri: string) => void;
+  /** Its own search and filters (processes, classes): off where a database bar filters the events. */
+  toolbar?: boolean;
+  /** Where the time range sits: over the canvas's bottom, or above the canvas, in the flow (the
+   *  canvas starts below it), where there is no toolbar of its own. */
+  slicer?: 'top' | 'bottom';
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -360,9 +368,12 @@ export function EventGraphCanvas({
     };
 
     const onWheel = (ev: WheelEvent) => {
+      // Ctrl + scroll zooms; a plain scroll scrolls the page (#1942).
+      const factor = wheelZoomFactor(ev);
+      if (factor === null) return;
       ev.preventDefault();
       const rect = canvas!.getBoundingClientRect();
-      zoomAt(ev.clientX - rect.left, ev.clientY - rect.top, ev.deltaY < 0 ? 1.1 : 0.9);
+      zoomAt(ev.clientX - rect.left, ev.clientY - rect.top, factor);
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -420,126 +431,141 @@ export function EventGraphCanvas({
   }, [layout]);
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden">
-      <canvas ref={canvasRef} className="block h-full w-full cursor-grab active:cursor-grabbing" />
-
-      <EventGraphToolbar
-        model={model}
-        filters={filters}
-        onFiltersChange={onFiltersChange}
-        searchValue={searchValue}
-        onSearchChange={onSearchChange}
-        onPickProcess={onPickProcess}
-        layout={String(params.toolbarLayout)}
-      />
-
-      {params.legend && (
-        <div className="pointer-events-none absolute right-3 bottom-24 flex flex-col gap-1 rounded-lg border bg-background/90 p-2 text-[10px]">
-          <strong className="text-[10px]">BFO buckets</strong>
-          {(['Process', ...EVENT_GRAPH_BUCKETS] as BfoBucketType[]).map((bucket) => {
-            const def = BFO_BUCKET_BY_TYPE[bucket];
-            const count = bucket === 'Process' ? layout.nodes.filter((n) => n.isProcess).length : (bucketCounts.get(bucket) ?? 0);
-            return (
-              <span key={bucket} className={cnLegend(count)}>
-                <i
-                  className="inline-block h-2 w-2 rounded-sm"
-                  style={{ background: count ? def?.color : 'transparent', border: `1px solid ${def?.border}` }}
-                />
-                {bucket}
-                <span className="tabular-nums opacity-70">{count || UNKNOWN}</span>
-              </span>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="absolute bottom-14 right-3 flex items-center gap-1">
-        <span className="mr-2 text-[10px] text-muted-foreground">
-          {params.view === '3d' ? 'drag to orbit' : 'drag to pan · drag a node to move it'} · double-click a
-          process to focus · scroll to zoom
-        </span>
-        <button
-          onClick={() => apiRef.current?.zoomBy(1.15)}
-          className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
-          aria-label="Zoom in"
-          title="Zoom in"
-        >
-          <Plus size={13} />
-        </button>
-        <button
-          onClick={() => apiRef.current?.zoomBy(0.87)}
-          className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
-          aria-label="Zoom out"
-          title="Zoom out"
-        >
-          <Minus size={13} />
-        </button>
-        <button
-          onClick={() => apiRef.current?.reset()}
-          className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
-          aria-label="Reset view"
-          title="Reset view"
-        >
-          <RotateCcw size={13} />
-        </button>
-        <EventGraphParamsPanel
-          params={params}
-          onChange={onParamChange}
-          onSwitchView={onSwitchView}
-          onReset={onResetParams}
+    <div className="flex h-full w-full flex-col gap-2">
+      {slicer === 'top' && (
+        <TemporalSlicer
+          range={model.temporalRange}
+          start={filters.dateStart}
+          end={filters.dateEnd}
+          onChange={(dateStart, dateEnd) => onFiltersChange({ ...filters, dateStart, dateEnd })}
+          placement="top"
         />
-      </div>
-
-      <TemporalSlicer
-        range={model.temporalRange}
-        start={filters.dateStart}
-        end={filters.dateEnd}
-        onChange={(dateStart, dateEnd) => onFiltersChange({ ...filters, dateStart, dateEnd })}
-      />
-
-      {selectedNode && (
-        <aside className="absolute right-3 top-3 max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm">
-          <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Inspect</p>
-          <p className="mt-1 flex items-center gap-1.5 font-medium">
-            <span
-              className="inline-block h-2 w-2 flex-shrink-0 rounded-full"
-              style={{ backgroundColor: bucketPalette(selectedNode).color }}
-            />
-            <span className="break-words">{selectedNode.label}</span>
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {selectedNode.bucket}
-            {!selectedNode.isProcess && selectedNode.processIds.length > 1 && (
-              <> · shared by {selectedNode.processIds.length} processes</>
-            )}
-          </p>
-          {selectedNode.fields.length === 0 ? (
-            <p className="mt-3 text-[11px] text-muted-foreground">
-              No payload field maps to this bucket. The event is stored as a flat
-              <code className="mx-1 rounded bg-muted px-1">LogProcess</code>
-              record, so this gap is an ontology gap, not a rendering one.
-            </p>
-          ) : (
-            <dl className="mt-3 space-y-2">
-              {selectedNode.fields.map((field) => (
-                <div key={field.label}>
-                  <dt className="font-mono text-[10px] text-muted-foreground">{field.label}</dt>
-                  <dd className="break-all font-mono text-[11px]">{field.value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {selectedNode.isProcess && !selectedNode.pinned && (
-            <button
-              type="button"
-              onClick={() => onPickProcess(selectedNode.id)}
-              className="mt-3 w-full rounded border px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
-            >
-              Focus this process
-            </button>
-          )}
-        </aside>
       )}
+      <div ref={containerRef} className="relative min-h-0 w-full flex-1 overflow-hidden">
+        <canvas ref={canvasRef} className="block h-full w-full cursor-grab active:cursor-grabbing" />
+
+        {toolbar && (
+          <EventGraphToolbar
+            model={model}
+            filters={filters}
+            onFiltersChange={onFiltersChange}
+            searchValue={searchValue}
+            onSearchChange={onSearchChange}
+            onPickProcess={onPickProcess}
+            layout={String(params.toolbarLayout)}
+          />
+        )}
+
+        {params.legend && (
+          <div className="pointer-events-none absolute right-3 bottom-24 flex flex-col gap-1 rounded-lg border bg-background/90 p-2 text-[10px]">
+            <strong className="text-[10px]">BFO buckets</strong>
+            {(['Process', ...EVENT_GRAPH_BUCKETS] as BfoBucketType[]).map((bucket) => {
+              const def = BFO_BUCKET_BY_TYPE[bucket];
+              const count = bucket === 'Process' ? layout.nodes.filter((n) => n.isProcess).length : (bucketCounts.get(bucket) ?? 0);
+              return (
+                <span key={bucket} className={cnLegend(count)}>
+                  <i
+                    className="inline-block h-2 w-2 rounded-sm"
+                    style={{ background: count ? def?.color : 'transparent', border: `1px solid ${def?.border}` }}
+                  />
+                  {bucket}
+                  <span className="tabular-nums opacity-70">{count || UNKNOWN}</span>
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="absolute bottom-14 right-3 flex items-center gap-1">
+          <span className="mr-2 text-[10px] text-muted-foreground">
+            {params.view === '3d' ? 'drag to orbit' : 'drag to pan · drag a node to move it'} · double-click a
+            process to focus · Ctrl + scroll to zoom
+          </span>
+          <button
+            onClick={() => apiRef.current?.zoomBy(1.15)}
+            className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
+            aria-label="Zoom in"
+            title="Zoom in"
+          >
+            <Plus size={13} />
+          </button>
+          <button
+            onClick={() => apiRef.current?.zoomBy(0.87)}
+            className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
+            aria-label="Zoom out"
+            title="Zoom out"
+          >
+            <Minus size={13} />
+          </button>
+          <button
+            onClick={() => apiRef.current?.reset()}
+            className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
+            aria-label="Reset view"
+            title="Reset view"
+          >
+            <RotateCcw size={13} />
+          </button>
+          <EventGraphParamsPanel
+            params={params}
+            onChange={onParamChange}
+            onSwitchView={onSwitchView}
+            onReset={onResetParams}
+          />
+        </div>
+
+        {slicer === 'bottom' && (
+          <TemporalSlicer
+            range={model.temporalRange}
+            start={filters.dateStart}
+            end={filters.dateEnd}
+            onChange={(dateStart, dateEnd) => onFiltersChange({ ...filters, dateStart, dateEnd })}
+          />
+        )}
+
+        {selectedNode && (
+          <aside className="absolute right-3 top-3 max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm">
+            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Inspect</p>
+            <p className="mt-1 flex items-center gap-1.5 font-medium">
+              <span
+                className="inline-block h-2 w-2 flex-shrink-0 rounded-full"
+                style={{ backgroundColor: bucketPalette(selectedNode).color }}
+              />
+              <span className="break-words">{selectedNode.label}</span>
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {selectedNode.bucket}
+              {!selectedNode.isProcess && selectedNode.processIds.length > 1 && (
+                <> · shared by {selectedNode.processIds.length} processes</>
+              )}
+            </p>
+            {selectedNode.fields.length === 0 ? (
+              <p className="mt-3 text-[11px] text-muted-foreground">
+                No payload field maps to this bucket. The event is stored as a flat
+                <code className="mx-1 rounded bg-muted px-1">LogProcess</code>
+                record, so this gap is an ontology gap, not a rendering one.
+              </p>
+            ) : (
+              <dl className="mt-3 space-y-2">
+                {selectedNode.fields.map((field) => (
+                  <div key={field.label}>
+                    <dt className="font-mono text-[10px] text-muted-foreground">{field.label}</dt>
+                    <dd className="break-all font-mono text-[11px]">{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {selectedNode.isProcess && !selectedNode.pinned && (
+              <button
+                type="button"
+                onClick={() => onPickProcess(selectedNode.id)}
+                className="mt-3 w-full rounded border px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
+              >
+                Focus this process
+              </button>
+            )}
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

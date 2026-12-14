@@ -36,6 +36,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_of,
     offer_section,
     with_offer,
+    within_ceiling,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam import module_scopes
@@ -652,3 +653,31 @@ def test_nothing_above_or_an_older_ceiling_bounds_nothing():
     org = Offer.of(agents=[("acme", "Helper")])
     found = ceiling_of([offer_document(org), older])
     assert found is not None and found.offers("agents", "acme", "Helper")
+
+
+def test_an_offer_within_a_ceiling_keeps_what_both_allow_and_what_either_closes():
+    offer = Offer.of(
+        features=["chat", "files"],
+        modules=["acme"],
+        models=["*"],
+        default_model="gpt-x",
+        search_sources=["chat", "web.wikipedia"],
+        datasets_closed=["hr"],
+    )
+    ceiling = Offer.of(
+        features=["chat"],
+        agents=[("acme", "Sales")],
+        models=["gpt-x", "gpt-y"],
+        search_sources=["chat"],
+        vectors_closed=["notes"],
+    )
+    met = within_ceiling(offer, ceiling)
+    assert met.features == {"chat"} and met.search_sources == {"chat"}
+    # A whole module below one agent of it: that agent.
+    assert met.agents == {("acme", "Sales")} and not met.apps
+    # Every model below two: those two; the default while the ceiling allows it.
+    assert met.models == {"gpt-x", "gpt-y"} and met.default_model == "gpt-x"
+    assert (met.datasets_closed, met.vectors_closed) == ({"hr"}, {"notes"})
+    assert (
+        within_ceiling(offer, replace(ceiling, models=frozenset({"gpt-y"}))).default_model is None
+    )

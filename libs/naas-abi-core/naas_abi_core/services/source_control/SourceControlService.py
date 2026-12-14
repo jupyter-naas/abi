@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from dataclasses import replace
+from types import MappingProxyType
+from typing import Any, cast
 
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     as_service_account,
@@ -15,10 +20,15 @@ from naas_abi_core.services.source_control.iam_catalog import CATALOG
 from naas_abi_core.services.source_control.names import (
     commit_ok,
     file_path_ok,
+    forge_ok,
     full_commit_ok,
+    full_repo_id,
+    join_repo_id,
+    owner_ok,
     ref_ok,
     repo_id_ok,
     segment_ok,
+    split_repo_id,
     username_ok,
 )
 from naas_abi_core.services.source_control.ontologies.modules.SourceControlEventOntology import (
@@ -137,9 +147,26 @@ def _proposal_missing(repo_id: str, number: int | str):
 
 
 def repo_key(repo_id: str) -> str:
-    """A repository's id as IAM names and places it: lowercase, because forges
-    look repositories up case-insensitively (``Acme/Repo`` is ``acme/repo``)."""
+    """A repository's full id as IAM names and places it: lowercase, because
+    forges look repositories up case-insensitively (``Acme/Repo`` is
+    ``acme/repo``). Forge names are lowercase already: ``github:acme/app``."""
     return repo_id.lower()
+
+
+# ``list_repos(forge=ALL_FORGES)`` lists the repositories of every forge.
+ALL_FORGES = "*"
+
+
+def _forwards_forges(adapter: object) -> bool:
+    """``ISourceControlAdapter.forwards_forges``, False for an adapter that
+    does not say (a test double)."""
+    return getattr(adapter, "forwards_forges", False) is True
+
+
+def _nested_owners(adapter: object) -> bool:
+    """``ISourceControlAdapter.nested_owners``, False for an adapter that does
+    not say."""
+    return getattr(adapter, "nested_owners", False) is True
 
 
 def _branch(repo_id: str, name: str) -> list[str]:
@@ -157,25 +184,68 @@ class SourceControlService(ServiceBase):
     port. The operation is always the source of truth — event publishing is
     fail-safe and must never break a (potentially expensive) forge call.
 
+    One service serves several forges: ``adapter`` is the default forge, and
+    ``forges`` names the others (``{"github": GitHubAdapter(...)}``). A full
+    repository id names its forge (``github:acme/app``); a bare
+    ``<owner>/<name>`` is on the default forge. The service removes the forge
+    and calls that forge's adapter with ``<owner>/<name>``. An id on a forge
+    this service does not have is not found, as an invalid id.
+
     Every operation is authorized (``source_control:*``) once the
     service is wired with IAM: a repository is a placed container
-    (``repo/<owner>%2F<name>``) holding its branches and proposals; a forge user
-    is personal (``forge_user/<principal id>``). The principal an operation
-    concerns is the call's user, or the actor when the call is on behalf of no
-    one, never a request field.
+    (``repo/<full id, encoded>``: ``repo/acme%2Fapp``,
+    ``repo/github%3Aacme%2Fapp``) holding its branches and proposals; a forge
+    user is personal (``forge_user/<principal id>``). The principal an
+    operation concerns is the call's user, or the actor when the call is on
+    behalf of no one, never a request field.
     """
 
-    def __init__(self, adapter: ISourceControlAdapter):
+    def __init__(
+        self,
+        adapter: ISourceControlAdapter,
+        *,
+        forges: Mapping[str, ISourceControlAdapter] | None = None,
+    ):
         super().__init__()
+        named = dict(forges or {})
+        for name, forge_adapter in named.items():
+            if not forge_ok(name):
+                raise ValueError(
+                    f"Invalid forge name {name!r}: 1 to 32 lowercase letters, "
+                    "digits and '-', starting with a letter"
+                )
+            if _forwards_forges(forge_adapter):
+                raise ValueError(
+                    f"The forge {name!r} cannot be an adapter that calls "
+                    "another engine (nats_rpc)"
+                )
+        if named and _forwards_forges(adapter):
+            raise ValueError(
+                "A service on an adapter that calls another engine (nats_rpc) "
+                "has no named forge: that engine checks and routes them"
+            )
         self._adapter = adapter
+        self._forges = named
         self._guard = ServiceGuard.of(CATALOG, self)
 
     @property
     def adapter(self) -> ISourceControlAdapter:
-        """The wrapped secondary adapter -- public so callers (e.g.
+        """The default forge's secondary adapter -- public so callers (e.g.
         ``EngineNATSLoader``) can check what kind of adapter this service is
         backed by, mirroring ``ObjectStorageService.adapter``."""
         return self._adapter
+
+    @property
+    def forges(self) -> Mapping[str, ISourceControlAdapter]:
+        """The named forges' adapters, by forge name (read only). The default
+        forge is ``adapter``: it has no name."""
+        return MappingProxyType(self._forges)
+
+    @property
+    def _forwarding(self) -> bool:
+        """A facade on another engine's service (the NATS client): that service
+        checks and routes the full ids and the ``forge`` arguments."""
+        return _forwards_forges(self._adapter)
 
     def __publish_event(self, event: object) -> None:
         if not self.services_wired:
@@ -193,47 +263,85 @@ class SourceControlService(ServiceBase):
 
     # -- checks -----------------------------------------------------------------
 
-    @staticmethod
-    def _known_repo_id(repo_id: str) -> None:
-        """No repository has an id that is not ``<owner>/<name>`` of plain
-        segments: it is not found, whatever the caller may do."""
-        if not repo_id_ok(repo_id):
+    def _route(self, repo_id: str) -> tuple[ISourceControlAdapter, str]:
+        """The adapter of a full repository id's forge, and the id that adapter
+        takes (``<owner>/<name>``). An id that names no repository of this
+        service (not ``[<forge>:]<owner>/<name>`` of plain segments, a forge it
+        does not have, a nested owner on a forge without them) is not found,
+        whatever the caller may do."""
+        parts = split_repo_id(repo_id)
+        if parts is None:
             raise _repo_missing(repo_id)()
+        forge, local = parts
+        if self._forwarding:
+            # The service it calls routes the full id: only its form is
+            # checked here, any owner depth a forge could accept.
+            if not repo_id_ok(local, nested=True):
+                raise _repo_missing(repo_id)()
+            return self._adapter, repo_id
+        adapter = self._forges.get(forge) if forge else self._adapter
+        if adapter is None or not repo_id_ok(local, nested=_nested_owners(adapter)):
+            raise _repo_missing(repo_id)()
+        return adapter, local
 
-    def _repo(self, action: str, repo_id: str) -> None:
-        self._known_repo_id(repo_id)
+    def _repo(self, action: str, repo_id: str) -> tuple[ISourceControlAdapter, str]:
+        routed = self._route(repo_id)
         self._guard.require(
             action, "repo", repo_key(repo_id), not_found=_repo_missing(repo_id)
         )
+        return routed
 
-    def _on_branch(self, action: str, repo_id: str, name: str) -> None:
-        self._known_repo_id(repo_id)
+    def _on_branch(
+        self, action: str, repo_id: str, name: str
+    ) -> tuple[ISourceControlAdapter, str]:
+        routed = self._route(repo_id)
         self._guard.require(
             action,
             "branch",
             _branch(repo_id, name),
             not_found=_branch_missing(repo_id, name),
         )
+        return routed
 
-    def _on_proposal(self, action: str, repo_id: str, number: int | str) -> None:
-        self._known_repo_id(repo_id)
+    def _on_proposal(
+        self, action: str, repo_id: str, number: int | str
+    ) -> tuple[ISourceControlAdapter, str]:
+        routed = self._route(repo_id)
         self._guard.require(
             action,
             "proposal",
             _proposal(repo_id, number),
             not_found=_proposal_missing(repo_id, number),
         )
+        return routed
 
-    def _visible_repo(self, repo_id: str) -> None:
+    def _visible_repo(self, repo_id: str) -> tuple[ISourceControlAdapter, str]:
         """A repository's items are listed only once the repository itself is
         visible: not found otherwise."""
-        self._known_repo_id(repo_id)
+        routed = self._route(repo_id)
         iam = self._guard.iam
         if iam is None:
-            return
+            return routed
         name = self._guard.name("repo", repo_key(repo_id))
         if not iam.authorize("source_control:ListContents", name).visible:
             raise _repo_missing(repo_id)()
+        return routed
+
+    def _forge_adapter(self, forge: str | None) -> ISourceControlAdapter:
+        """The adapter of the forge named in a create or a list (None or
+        ``""``: the default forge). A forge this service does not have is
+        ``ValidationError``."""
+        if forge is None or forge == "":
+            return self._adapter
+        adapter = self._forges.get(forge) if isinstance(forge, str) else None
+        if adapter is None:
+            raise _invalid("forge", forge)
+        return adapter
+
+    @staticmethod
+    def _on_forge(repo: Repo, forge: str) -> Repo:
+        """``repo`` as the service returns it: with its forge's name."""
+        return repo if repo.forge == forge else replace(repo, forge=forge)
 
     # -- forge users ---------------------------------------------------------------
 
@@ -326,17 +434,27 @@ class SourceControlService(ServiceBase):
     # -- repositories ----------------------------------------------------------------
 
     def ensure_repo(
-        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+        self,
+        *,
+        owner: str,
+        name: str,
+        private: bool = True,
+        auto_init: bool = True,
+        forge: str | None = None,
     ) -> Repo:
         """Create the repository, placed in the container of the call.
 
+        ``forge`` names the forge (None: the default forge); a forge this
+        service does not have is ``ValidationError``.
+
         Re-ensuring a repository that exists is not a create: it needs
         ``EnsureRepo`` on the repository as placed. One with no placement
-        predates IAM: it is recorded on the platform, so no container claims it.
+        predates IAM (every repository of an outside forge, the first time):
+        it is recorded on the platform, so no container claims it.
         """
-        repo_id = self._new_repo_id(owner, name)
+        adapter, forge, repo_id = self._new_repo(owner, name, forge)
         iam = self._guard.iam
-        if iam is not None and self._exists(repo_id):
+        if iam is not None and self._exists(adapter, self._adapter_id(repo_id)):
             # Not a create: an existing repository is ensured where it is
             # placed, whatever the container of the call.
             canonical = self._guard.canonical_id("repo", repo_key(repo_id))
@@ -346,78 +464,185 @@ class SourceControlService(ServiceBase):
                     iam.put_placement("source_control", canonical)
                     iam.put_placement("source_control", f"{canonical}/*")
             self._repo("EnsureRepo", repo_id)
-            return self._adapter.ensure_repo(
-                owner=owner, name=name, private=private, auto_init=auto_init
+            return self._make_repo(
+                adapter, "ensure_repo", owner, name, private, auto_init, forge
             )
         creation = self._guard.create(
             "EnsureRepo", "repo", repo_key(repo_id), not_found=_repo_missing(repo_id)
         )
-        repo = self._adapter.ensure_repo(
-            owner=owner, name=name, private=private, auto_init=auto_init
+        repo = self._make_repo(
+            adapter, "ensure_repo", owner, name, private, auto_init, forge
         )
         creation.record()
         return repo
 
     def create_repo(
-        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+        self,
+        *,
+        owner: str,
+        name: str,
+        private: bool = True,
+        auto_init: bool = True,
+        forge: str | None = None,
     ) -> Repo:
         """Create a new repository, placed in the container of the call.
+
+        ``forge`` names the forge (None: the default forge); a forge this
+        service does not have is ``ValidationError``.
 
         Unlike ``ensure_repo``, it never hands back a repository that exists:
         one with that id in any letter case raises ``RepoExistsError``, and
         nothing is placed. A caller may then place or grant access to what it
         gets back, knowing it created it.
         """
-        repo_id = self._new_repo_id(owner, name)
+        adapter, forge, repo_id = self._new_repo(owner, name, forge)
         creation = self._guard.create(
             "EnsureRepo", "repo", repo_key(repo_id), not_found=_repo_missing(repo_id)
         )
-        repo = self._adapter.create_repo(
-            owner=owner, name=name, private=private, auto_init=auto_init
+        repo = self._make_repo(
+            adapter, "create_repo", owner, name, private, auto_init, forge
         )
         creation.record()
         return repo
 
+    def _new_repo(
+        self, owner: str, name: str, forge: str | None
+    ) -> tuple[ISourceControlAdapter, str, str]:
+        """The adapter, the forge (``""``: the default one) and the full id of
+        a repository to ensure or create. A facade checks only the forms: the
+        service it calls has the forges."""
+        if self._forwarding:
+            if forge and not forge_ok(forge):
+                raise _invalid("forge", forge)
+            adapter, nested = self._adapter, True
+        else:
+            adapter = self._forge_adapter(forge)
+            nested = _nested_owners(adapter)
+        forge = forge or ""
+        return (
+            adapter,
+            forge,
+            join_repo_id(forge, self._new_repo_id(owner, name, nested=nested)),
+        )
+
+    def _adapter_id(self, repo_id: str) -> str:
+        """The id an adapter takes for a full id that ``_new_repo`` made: the
+        full id on a facade, ``<owner>/<name>`` on a forge's own adapter."""
+        return repo_id if self._forwarding else repo_id.partition(":")[2] or repo_id
+
+    def _make_repo(
+        self,
+        adapter: ISourceControlAdapter,
+        method: str,
+        owner: str,
+        name: str,
+        private: bool,
+        auto_init: bool,
+        forge: str,
+    ) -> Repo:
+        """``ensure_repo`` or ``create_repo`` on the forge's adapter; a facade
+        also passes the forge to the service it calls."""
+        call = getattr(cast(Any, adapter), method)
+        extra = {"forge": forge or None} if self._forwarding else {}
+        repo = call(
+            owner=owner, name=name, private=private, auto_init=auto_init, **extra
+        )
+        return self._on_forge(repo, forge)
+
     @staticmethod
-    def _new_repo_id(owner: str, name: str) -> str:
-        if not (segment_ok(owner) and segment_ok(name)):
+    def _new_repo_id(owner: str, name: str, *, nested: bool = False) -> str:
+        if not (owner_ok(owner, nested=nested) and segment_ok(name)):
             raise ValidationError(
                 "A repository's owner and name are letters, digits, '.', '_' "
                 "and '-', starting with a letter or a digit"
+                + (
+                    " (an owner of this forge may have up to 20 segments joined by '/')"
+                    if nested
+                    else ""
+                )
             )
         return f"{owner}/{name}"
 
-    def _exists(self, repo_id: str) -> bool:
+    @staticmethod
+    def _exists(adapter: ISourceControlAdapter, adapter_id: str) -> bool:
         try:
-            self._adapter.list_branches(repo_id=repo_id)
+            adapter.list_branches(repo_id=adapter_id)
         except RepoNotFoundError:
             return False
         return True
 
+    def _forges_of(self, forge: str | None) -> list[tuple[str, ISourceControlAdapter]]:
+        """The forges a list reads: the default one (None or ``""``), a named
+        one, or all of them (``ALL_FORGES``), the default forge first."""
+        if forge == ALL_FORGES:
+            return [("", self._adapter), *self._forges.items()]
+        return [(forge or "", self._forge_adapter(forge))]
+
+    def _all_repos(self) -> list[Repo]:
+        """Every forge's repositories, for IAM's listers. A named forge that
+        fails is left out with a warning, so the policy builder stays usable;
+        the default forge's error is raised. Through a NATS facade, the remote
+        engine raises when one of its forges fails: the list is then the
+        default forge's only."""
+        if self._forwarding:
+            remote = cast(Any, self._adapter)
+            try:
+                return remote.list_repos(forge=ALL_FORGES)
+            except Exception as exc:  # noqa: BLE001 - one forge must not break the list
+                logger.warning(
+                    "source_control: the remote engine could not list all its "
+                    f"forges ({type(exc).__name__}: {exc}); listing its default "
+                    "forge only"
+                )
+                return remote.list_repos(forge=None)
+        repos = [self._on_forge(r, "") for r in self._adapter.list_repos()]
+        for forge, adapter in self._forges.items():
+            try:
+                listed = adapter.list_repos()
+            except Exception as exc:  # noqa: BLE001 - one forge must not break the list
+                logger.warning(
+                    f"source_control: forge {forge!r} left out of the repository "
+                    f"list ({type(exc).__name__}: {exc})"
+                )
+                continue
+            repos.extend(self._on_forge(r, forge) for r in listed)
+        return repos
+
     def iam_listers(self) -> dict[tuple[str, str], ResourceLister]:
-        """What IAM lists of this service for the policy builder: its repositories.
-        Read unchecked: IAM filters it as the caller (``list_resources``)."""
+        """What IAM lists of this service for the policy builder: the
+        repositories of all its forges, by their full ids. Read unchecked: IAM
+        filters it as the caller (``list_resources``)."""
         return {
             (CATALOG.service, "repo"): named_lister(
-                lambda query: self._adapter.list_repos(),
-                lambda repo: self._guard.name(
-                    "repo", repo_key(f"{repo.owner}/{repo.name}")
-                ),
-                lambda repo: f"{repo.owner}/{repo.name}",
+                lambda query: self._all_repos(),
+                lambda repo: self._guard.name("repo", repo_key(full_repo_id(repo))),
+                full_repo_id,
             )
         }
 
-    def list_repos(self) -> list[Repo]:
+    def list_repos(self, *, forge: str | None = None) -> list[Repo]:
+        """The repositories the caller may list, each with its ``forge``.
+        ``forge``: None (the default forge only), a forge's name (that forge
+        only), or ``ALL_FORGES`` (``"*"``: every forge; an error of one forge
+        is raised). A forge this service does not have is ``ValidationError``.
+        """
+        if self._forwarding:
+            if forge not in (None, "", ALL_FORGES) and not forge_ok(forge):
+                raise _invalid("forge", forge)
+            repos = cast(Any, self._adapter).list_repos(forge=forge or None)
+        else:
+            repos = [
+                self._on_forge(repo, name)
+                for name, adapter in self._forges_of(forge)
+                for repo in adapter.list_repos()
+            ]
         return self._guard.filter(
-            "ListRepos",
-            "repo",
-            self._adapter.list_repos(),
-            lambda repo: repo_key(f"{repo.owner}/{repo.name}"),
+            "ListRepos", "repo", repos, lambda repo: repo_key(full_repo_id(repo))
         )
 
     def delete_repo(self, *, repo_id: str) -> None:
-        self._repo("DeleteRepo", repo_id)
-        self._adapter.delete_repo(repo_id=repo_id)
+        adapter, local = self._repo("DeleteRepo", repo_id)
+        adapter.delete_repo(repo_id=local)
         self._guard.forget("repo", repo_key(repo_id))
 
     def add_collaborator(
@@ -425,9 +650,9 @@ class SourceControlService(ServiceBase):
     ) -> None:
         """Grant a forge user access: ``AddCollaborator``, an admin action."""
         _check_username(username)
-        self._repo("AddCollaborator", repo_id)
-        self._adapter.add_collaborator(
-            repo_id=repo_id, username=username, permission=permission
+        adapter, local = self._repo("AddCollaborator", repo_id)
+        adapter.add_collaborator(
+            repo_id=local, username=username, permission=permission
         )
 
     def list_contents(
@@ -435,16 +660,16 @@ class SourceControlService(ServiceBase):
     ) -> list[ContentEntry]:
         _check_path(path, root_ok=True)
         _check_ref(ref)
-        self._repo("ListContents", repo_id)
-        return self._adapter.list_contents(repo_id=repo_id, path=path, ref=ref)
+        adapter, local = self._repo("ListContents", repo_id)
+        return adapter.list_contents(repo_id=local, path=path, ref=ref)
 
     def get_file(
         self, *, repo_id: str, path: str, ref: str | None = None
     ) -> FileContent:
         _check_path(path)
         _check_ref(ref)
-        self._repo("GetFile", repo_id)
-        return self._adapter.get_file(repo_id=repo_id, path=path, ref=ref)
+        adapter, local = self._repo("GetFile", repo_id)
+        return adapter.get_file(repo_id=local, path=path, ref=ref)
 
     def upsert_file(
         self,
@@ -459,9 +684,9 @@ class SourceControlService(ServiceBase):
     ) -> Commit:
         _check_path(path)
         _check_ref(branch, "branch")
-        self._on_branch("UpsertFile", repo_id, branch)
-        return self._adapter.upsert_file(
-            repo_id=repo_id,
+        adapter, local = self._on_branch("UpsertFile", repo_id, branch)
+        return adapter.upsert_file(
+            repo_id=local,
             path=path,
             content=content,
             message=message,
@@ -484,9 +709,9 @@ class SourceControlService(ServiceBase):
             if item.path:  # an empty path is no write: adapters skip it
                 _check_path(item.path)
         _check_ref(branch, "branch")
-        self._on_branch("UpsertFiles", repo_id, branch)
-        return self._adapter.upsert_files(
-            repo_id=repo_id,
+        adapter, local = self._on_branch("UpsertFiles", repo_id, branch)
+        return adapter.upsert_files(
+            repo_id=local,
             files=files,
             message=message,
             branch=branch,
@@ -498,37 +723,35 @@ class SourceControlService(ServiceBase):
         self, *, repo_id: str, ref: str | None = None, limit: int = 20
     ) -> list[Commit]:
         _check_ref(ref)
-        self._repo("ListCommits", repo_id)
-        return self._adapter.list_commits(repo_id=repo_id, ref=ref, limit=limit)
+        adapter, local = self._repo("ListCommits", repo_id)
+        return adapter.list_commits(repo_id=local, ref=ref, limit=limit)
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        self._visible_repo(repo_id)
+        adapter, local = self._visible_repo(repo_id)
         return self._guard.filter(
             "ListBranches",
             "branch",
-            self._adapter.list_branches(repo_id=repo_id),
+            adapter.list_branches(repo_id=local),
             lambda branch: _branch(repo_id, branch.name),
         )
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         _check_ref(name, "branch")
         _check_ref(from_ref)
-        self._on_branch("CreateBranch", repo_id, name)
-        return self._adapter.create_branch(
-            repo_id=repo_id, name=name, from_ref=from_ref
-        )
+        adapter, local = self._on_branch("CreateBranch", repo_id, name)
+        return adapter.create_branch(repo_id=local, name=name, from_ref=from_ref)
 
     def delete_branch(self, *, repo_id: str, name: str) -> None:
         _check_ref(name, "branch")
-        self._on_branch("DeleteBranch", repo_id, name)
-        self._adapter.delete_branch(repo_id=repo_id, name=name)
+        adapter, local = self._on_branch("DeleteBranch", repo_id, name)
+        adapter.delete_branch(repo_id=local, name=name)
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
         """Files changed between two commits, named by their ids."""
         _check_commit(base, "base")
         _check_commit(head, "head")
-        self._repo("GetDiff", repo_id)
-        return self._adapter.get_diff(repo_id=repo_id, base=base, head=head)
+        adapter, local = self._repo("GetDiff", repo_id)
+        return adapter.get_diff(repo_id=local, base=base, head=head)
 
     # -- proposals ----------------------------------------------------------------------
 
@@ -547,9 +770,9 @@ class SourceControlService(ServiceBase):
         for reviewer in reviewers or []:
             _check_username(reviewer)
         # Inside an existing repository: it takes the repository's placement.
-        self._on_proposal("CreateProposal", repo_id, "-")
-        proposal = self._adapter.create_proposal(
-            repo_id=repo_id,
+        adapter, local = self._on_proposal("CreateProposal", repo_id, "-")
+        proposal = adapter.create_proposal(
+            repo_id=local,
             title=title,
             body=body,
             source_branch=source_branch,
@@ -599,9 +822,9 @@ class SourceControlService(ServiceBase):
             raise _invalid("title", title)
         if body is not None and not isinstance(body, str):
             raise _invalid("body", body)
-        self._on_proposal("UpdateProposal", repo_id, number)
-        return self._adapter.update_proposal(
-            repo_id=repo_id,
+        adapter, local = self._on_proposal("UpdateProposal", repo_id, number)
+        return adapter.update_proposal(
+            repo_id=local,
             number=number,
             state=state,
             target_branch=target_branch,
@@ -610,37 +833,37 @@ class SourceControlService(ServiceBase):
         )
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
-        self._visible_repo(repo_id)
+        adapter, local = self._visible_repo(repo_id)
         return self._guard.filter(
             "ListProposals",
             "proposal",
-            self._adapter.list_proposals(repo_id=repo_id, state=state),
+            adapter.list_proposals(repo_id=local, state=state),
             lambda proposal: _proposal(repo_id, proposal.number),
         )
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
-        self._on_proposal("GetProposal", repo_id, number)
-        return self._adapter.get_proposal(repo_id=repo_id, number=number)
+        adapter, local = self._on_proposal("GetProposal", repo_id, number)
+        return adapter.get_proposal(repo_id=local, number=number)
 
     def get_proposal_diff(self, *, repo_id: str, number: int) -> Diff:
-        self._on_proposal("GetProposalDiff", repo_id, number)
-        return self._adapter.get_proposal_diff(repo_id=repo_id, number=number)
+        adapter, local = self._on_proposal("GetProposalDiff", repo_id, number)
+        return adapter.get_proposal_diff(repo_id=local, number=number)
 
     def list_proposal_commits(self, *, repo_id: str, number: int) -> list[Commit]:
-        self._on_proposal("ListProposalCommits", repo_id, number)
-        return self._adapter.list_proposal_commits(repo_id=repo_id, number=number)
+        adapter, local = self._on_proposal("ListProposalCommits", repo_id, number)
+        return adapter.list_proposal_commits(repo_id=local, number=number)
 
     def list_comments(self, *, repo_id: str, number: int) -> list[Comment]:
-        self._on_proposal("ListComments", repo_id, number)
-        return self._adapter.list_comments(repo_id=repo_id, number=number)
+        adapter, local = self._on_proposal("ListComments", repo_id, number)
+        return adapter.list_comments(repo_id=local, number=number)
 
     def list_reviews(self, *, repo_id: str, number: int) -> list[Review]:
-        self._on_proposal("ListReviews", repo_id, number)
-        return self._adapter.list_reviews(repo_id=repo_id, number=number)
+        adapter, local = self._on_proposal("ListReviews", repo_id, number)
+        return adapter.list_reviews(repo_id=local, number=number)
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
-        self._repo("ListWorkflowRuns", repo_id)
-        return self._adapter.list_workflow_runs(repo_id=repo_id, limit=limit)
+        adapter, local = self._repo("ListWorkflowRuns", repo_id)
+        return adapter.list_workflow_runs(repo_id=local, limit=limit)
 
     def add_comment(
         self,
@@ -653,17 +876,17 @@ class SourceControlService(ServiceBase):
     ) -> Comment:
         if path is not None:
             _check_path(path)
-        self._on_proposal("AddComment", repo_id, number)
-        return self._adapter.add_comment(
-            repo_id=repo_id, number=number, body=body, path=path, line=line
+        adapter, local = self._on_proposal("AddComment", repo_id, number)
+        return adapter.add_comment(
+            repo_id=local, number=number, body=body, path=path, line=line
         )
 
     def submit_review(
         self, *, repo_id: str, number: int, event: str, body: str = ""
     ) -> Review:
-        self._on_proposal("SubmitReview", repo_id, number)
-        review = self._adapter.submit_review(
-            repo_id=repo_id, number=number, event=event, body=body
+        adapter, local = self._on_proposal("SubmitReview", repo_id, number)
+        review = adapter.submit_review(
+            repo_id=local, number=number, event=event, body=body
         )
         self.__publish_event(
             ReviewSubmitted(
@@ -676,8 +899,8 @@ class SourceControlService(ServiceBase):
         return review
 
     def list_checks(self, *, repo_id: str, number: int) -> list[Check]:
-        self._on_proposal("ListChecks", repo_id, number)
-        return self._adapter.list_checks(repo_id=repo_id, number=number)
+        adapter, local = self._on_proposal("ListChecks", repo_id, number)
+        return adapter.list_checks(repo_id=local, number=number)
 
     def set_branch_protection(
         self,
@@ -688,9 +911,9 @@ class SourceControlService(ServiceBase):
         required_checks: list[str],
     ) -> None:
         _check_ref(branch, "branch")
-        self._on_branch("SetBranchProtection", repo_id, branch)
-        self._adapter.set_branch_protection(
-            repo_id=repo_id,
+        adapter, local = self._on_branch("SetBranchProtection", repo_id, branch)
+        adapter.set_branch_protection(
+            repo_id=local,
             branch=branch,
             required_approvals=required_approvals,
             required_checks=required_checks,
@@ -714,10 +937,10 @@ class SourceControlService(ServiceBase):
             if not full_commit_ok(head_sha):
                 raise _invalid("head_sha (a full commit id)", head_sha)
             head_sha = head_sha.lower()
-        self._on_proposal("Merge", repo_id, number)
+        adapter, local = self._on_proposal("Merge", repo_id, number)
         try:
-            result = self._adapter.merge(
-                repo_id=repo_id, number=number, method=method, head_sha=head_sha
+            result = adapter.merge(
+                repo_id=local, number=number, method=method, head_sha=head_sha
             )
         except (MergeBlockedError, ProposalHeadChangedError) as exc:
             self.__publish_event(
@@ -748,9 +971,9 @@ class SourceControlService(ServiceBase):
         the token.
         """
         _check_repo_token_request(permission, ttl_seconds)
-        self._repo("MintRepoToken", repo_id)
-        token = self._adapter.mint_repo_token(
-            repo_id=repo_id, permission=permission, ttl_seconds=ttl_seconds
+        adapter, local = self._repo("MintRepoToken", repo_id)
+        token = adapter.mint_repo_token(
+            repo_id=local, permission=permission, ttl_seconds=ttl_seconds
         )
         self.__publish_event(
             RepoTokenMinted(
@@ -768,6 +991,6 @@ class SourceControlService(ServiceBase):
         The audit event ``RepoTokenRevoked`` records the request the forge
         accepted: the port does not say if there was a token to revoke."""
         _check_token(token)
-        self._repo("MintRepoToken", repo_id)
-        self._adapter.revoke_repo_token(repo_id=repo_id, token=token)
+        adapter, local = self._repo("MintRepoToken", repo_id)
+        adapter.revoke_repo_token(repo_id=local, token=token)
         self.__publish_event(RepoTokenRevoked(repo_id=repo_id))

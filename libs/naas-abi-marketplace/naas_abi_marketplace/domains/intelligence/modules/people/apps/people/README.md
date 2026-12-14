@@ -77,7 +77,7 @@ Everything below is `config.yaml`. Nothing here needs a code change.
 | `profile.facts` | The row under the name on a profile |
 | `profile.contact` | Email, phone and LinkedIn links under the place line, in this order |
 | `profile.sections` | Which sections appear, in what order, under what title, and what each says when it is empty |
-| `data` | The dataset namespace and the table names to read |
+| `data` | The dataset namespace and the table names to read; `registry_namespace` to name each graph's dataset yourself (below) |
 | `privacy` | What the exporter refuses to publish, and `publish_contact_details` |
 
 **Your own logo and favicon:** drop the files in `web/assets/`, then name them:
@@ -97,6 +97,54 @@ startup error, not a broken image. The catalog tile is separate: that comes from
 **A different population:** point `data.tables` at your own tables, keeping the
 columns in `datasets.py`. `make people-datasets` is one way to fill them; any
 writer that produces those columns works.
+
+**Naming each graph's dataset:** with `backend: workspace_dataset`, a people
+graph's rows live in a namespace of their own, `<data.namespace>__<graph>` by
+default (`people__ws_1fe2cd925ef1_people`). To give them readable names, set
+`data.registry_namespace` and pass a name to the writer:
+
+```python
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.graph_datasets import (
+    GraphNamespace,
+    materialize_graph,
+)
+
+materialize_graph(service, config, iri, graph, name=GraphNamespace(
+    graph=iri, namespace="people_acme", label="Acme",
+    description="People of the Acme account"))
+```
+
+The name, label and description are recorded in the table `graph_namespaces`
+of the registry namespace (one row per graph: `graph`, `namespace`, `label`,
+`description`, `previous`, its earlier chosen names, and `pending`, the name
+a writer is writing it to before the switch), and the app reads the graph's
+dataset from there. A registry written before a column existed is upgraded
+with its rows kept. A graph with no row keeps the default name.
+
+A chosen name is a lower-case SQL identifier outside the default names
+(`<data.namespace>` and `<data.namespace>__*`), not the registry, not another
+graph's, and not a namespace already holding tables. A write whose
+registry switch failed leaves the name promised (`pending`) to its graph:
+running the same write or rename again finishes it, and no other graph takes
+or drops that name meanwhile.
+
+The guards check the registry, then write: not atomic across processes. They
+assume one writer per graph at a time, and no two writers choosing the same
+new name at once.
+
+`rename_graph_namespace` moves an existing dataset to its chosen name from the
+rows already written: copy, row counts checked, then the registry is switched.
+`drop_namespace` removes a graph's previous dataset; anything else (a live
+default-named dataset, `data.namespace`) needs `force=True`.
+
+**Renames must not overlap syncs of the same graph.** A rename aborts with
+`NamespaceChangedError` if the old dataset was written during the copy (run it
+again), but a sync landing after the switch still writes the old name, and
+dropping the old dataset under a running sync or reader loses that write or
+read. Pause the graph's syncs while renaming, and drop on a later run.
+
+The registry lists every graph's name and description: keep its namespace out
+of what workspaces are given.
 
 ## A second directory, on the same app
 

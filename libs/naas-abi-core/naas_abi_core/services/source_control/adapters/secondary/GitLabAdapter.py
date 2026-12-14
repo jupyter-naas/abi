@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from naas_abi_core.services.source_control.names import repo_id_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     CHECK_FAILURE,
     CHECK_PENDING,
@@ -232,9 +233,13 @@ class GitLabAdapter(ISourceControlAdapter):
 
     ``session`` is injectable (anything with a ``requests``-style
     ``.request()``), so the adapter is unit-testable without a network.
-    ``repo_id`` is the ``"owner/name"`` string: the project's path, which the
-    adapter sends URL-encoded as one segment.
+    ``repo_id`` is the ``"owner/name"`` string: the project's full path, which
+    the adapter sends URL-encoded as one segment. The owner can be a subgroup
+    (``group/sub``, up to 20 segments): ``group/sub/app`` is
+    ``/projects/group%2Fsub%2Fapp``.
     """
+
+    nested_owners = True
 
     def __init__(
         self,
@@ -428,12 +433,11 @@ class GitLabAdapter(ISourceControlAdapter):
         return items
 
     def _project(self, repo_id: str, tail: str = "") -> str:
-        """The API path of a project (``/projects/{owner%2Fname}``), then
+        """The API path of a project (``/projects/{group%2Fsub%2Fname}``), then
         ``tail``, already encoded. The result stays under the project."""
-        owner, sep, name = repo_id.partition("/")
-        if not sep or not owner or not name or "/" in name:
+        if not repo_id_ok(repo_id, nested=True):
             raise RepoNotFoundError(f"Repository {repo_id} not found")
-        base = f"/projects/{_seg(owner)}%2F{_seg(name)}"
+        base = "/projects/" + "%2F".join(_seg(part) for part in repo_id.split("/"))
         path = f"{base}{tail}"
         route = path.split("?", 1)[0]
         if any(part in (".", "..") for part in route.split("/")) or not (
@@ -502,10 +506,12 @@ class GitLabAdapter(ISourceControlAdapter):
         self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
     ) -> Repo:
         self._project(f"{owner}/{name}")  # a valid id, or not found
-        if self._group and owner.lower() != self._group.lower():
+        if self._group and not _in_group(owner, self._group):
             raise ValidationError(
-                f"The adapter makes projects in {self._group} only, not in {owner}"
+                f"The adapter makes projects in {self._group} and its "
+                f"subgroups only, not in {owner}"
             )
+        # A group or subgroup by its full path, as one segment (grp%2Fsub).
         namespace = self._request("GET", f"/namespaces/{_seg(owner)}")
         try:
             created = self._request(
@@ -529,18 +535,20 @@ class GitLabAdapter(ISourceControlAdapter):
         return self._to_repo(created)
 
     def list_repos(self) -> list[Repo]:
-        # Projects of subgroups are left out: a repository id is owner/name.
+        # Projects of subgroups are in: their owner is the subgroup's path.
         if self._group:
             path = (
-                f"/groups/{_seg(self._group)}/projects{_query(include_subgroups=False)}"
+                f"/groups/{_seg(self._group)}/projects{_query(include_subgroups=True)}"
             )
         else:
             path = f"/projects{_query(membership=True, min_access_level=30)}"
-        return [
+        repos = [
             self._to_repo(p)
             for p in self._pages(path, most=MAX_LISTED)
-            if isinstance(p, dict) and _in_top_namespace(p)
+            if isinstance(p, dict)
         ]
+        # A path with no repository id (an empty or odd segment) is left out.
+        return [r for r in repos if repo_id_ok(f"{r.owner}/{r.name}", nested=True)]
 
     def delete_repo(self, *, repo_id: str) -> None:
         # gitlab.com can keep the project "marked for deletion" for some days.
@@ -1554,14 +1562,11 @@ def _merge_status(mr: dict) -> str:
     return str(mr.get("detailed_merge_status") or mr.get("merge_status") or "")
 
 
-def _in_top_namespace(project: dict) -> bool:
-    """True for a project whose path is ``owner/name``: a project in a
-    subgroup (``a/b/c``) has no repository id yet, so lists leave it out."""
-    full = str(project.get("path_with_namespace") or "")
-    namespace = str((project.get("namespace") or {}).get("full_path") or "")
-    if namespace:
-        return "/" not in namespace.strip("/")
-    return full.strip("/").count("/") == 1
+def _in_group(owner: str, group: str) -> bool:
+    """True when ``owner`` is ``group`` or one of its subgroups (GitLab keys
+    paths case-insensitively)."""
+    owner, group = owner.lower(), group.lower()
+    return owner == group or owner.startswith(f"{group}/")
 
 
 def _is_wanted_protection(protection: dict) -> bool:

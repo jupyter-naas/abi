@@ -51,10 +51,16 @@ class _StubAdapter(IActivityLogAdapter):
 
     def __init__(self) -> None:
         self.events: dict[str, list[ActivityEvent]] = {}
+        self.batches: list[list[ActivityEvent]] = []
         self.shutdown_called = False
 
     def record(self, event: ActivityEvent) -> None:
         self.events.setdefault(event.actor_id, []).append(event)
+
+    def record_many(self, events: list[ActivityEvent]) -> None:
+        self.batches.append(list(events))
+        for event in events:
+            self.record(event)
 
     def query(
         self, actor_id: str, query: ActivityLogQuery | None = None
@@ -178,6 +184,51 @@ def test_record_round_trips_attributes_and_correlation_id():
     stored = stub.events["user:1"][0]
     assert stored.correlation_id == "req-1"
     assert stored.attributes == {"method": "GET", "status": 200}
+
+
+def test_record_many_hands_the_batch_over_in_one_call():
+    stub = _StubAdapter()
+    adapter = ActivityLogPrimaryAdapterNATS(stub, SECRET)
+    events = []
+    for i, actor_id in enumerate(("user:1", "user:2", "user:1")):
+        event = activity_log_pb2.ActivityEvent(actor_id=actor_id, event_type="x")
+        event.timestamp.FromDatetime(datetime.now(UTC))
+        event.attributes.update({"i": i})
+        events.append(event)
+    request = _FakeRequest(
+        data=activity_log_pb2.RecordManyRequest(events=events).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.activity_log.v1.record_many",
+    )
+
+    asyncio.run(adapter._handle_record_many(request))
+
+    response = activity_log_pb2.RecordManyResponse()
+    response.ParseFromString(request.responses[0])
+    assert not response.HasField("error")
+    (batch,) = stub.batches
+    assert [(e.actor_id, e.attributes["i"]) for e in batch] == [
+        ("user:1", 0),
+        ("user:2", 1),
+        ("user:1", 2),
+    ]
+
+
+def test_record_many_without_a_token_records_nothing():
+    stub = _StubAdapter()
+    adapter = ActivityLogPrimaryAdapterNATS(stub, SECRET)
+    request = _FakeRequest(
+        data=activity_log_pb2.RecordManyRequest().SerializeToString(),
+        headers=None,
+        subject="abi.svc.activity_log.v1.record_many",
+    )
+
+    asyncio.run(adapter._handle_record_many(request))
+
+    response = activity_log_pb2.RecordManyResponse()
+    response.ParseFromString(request.responses[0])
+    assert response.error.code == "UNAUTHENTICATED"
+    assert stub.batches == []
 
 
 def test_query_round_trips_events():

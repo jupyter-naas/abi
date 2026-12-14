@@ -95,13 +95,17 @@ class _StubAdapter(IVectorStorePort):
         self.vectors.setdefault(collection_name, {})
 
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         if must_write_embedding_model(
             collection_name,
             self.models.get(collection_name),
             embedding_model,
             self.count_vectors(collection_name),
+            correct,
         ):
             self.models[collection_name] = embedding_model
 
@@ -1358,6 +1362,19 @@ def test_changing_the_model_of_a_filled_collection_is_refused_on_the_wire():
     assert refused.error.retryable is False
     assert "docs" in refused.error.message
     assert stub.models["docs"] == "acme/embed-a"
+
+
+def test_a_wrong_model_of_a_filled_collection_is_corrected_on_the_wire():
+    stub = _seeded_stub()
+    stub.models["docs"] = "acme/embed-a"
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+
+    corrected = _set_model(
+        adapter, collection_name="docs", embedding_model="acme/embed-b", correct=True
+    )
+
+    assert not corrected.HasField("error")
+    assert stub.models["docs"] == "acme/embed-b"
 
 
 def test_set_collection_embedding_model_checks_its_arguments():

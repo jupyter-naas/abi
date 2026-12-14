@@ -25,11 +25,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import re
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import quote, unquote
 
+from naas_abi.apps.nexus.apps.api.app.services.activity_log.actors import (
+    actor_kind,
+    actor_user_id,
+)
 from naas_abi.apps.nexus.apps.api.app.services.activity_log.HttpActivityLogMiddleware import (
     redact_recorded,
 )
@@ -50,13 +53,6 @@ from naas_abi_core.services.activity_log.ActivityLogPort import ActivityLogQuery
 
 SERVICE = "activity_log"
 EVENT_ACTIONS: tuple[Action, ...] = ("read", "download")
-USER_PREFIX = "user:"  # actors recorded before IAM: user:<Nexus user id>
-# A user's principal id: a Nexus user id (``user-…``, or the uuid4 of a user who
-# signed up, was invited or signed in by link), or an IAM user id.
-_USER_ID = re.compile(
-    r"^(user-[0-9A-Za-z_-]+|usr_[0-9a-z]{26}"
-    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
-)
 
 # ``{user id: (name, email)}`` for the ``user:<id>`` actors on a page.
 ActorNames = Callable[[list[str]], Awaitable[Mapping[str, tuple[str, str]]]]
@@ -64,24 +60,6 @@ ActorNames = Callable[[list[str]], Awaitable[Mapping[str, tuple[str, str]]]]
 
 def _actor_id(actor: str) -> str:
     return quote(actor, safe="")
-
-
-def actor_user_id(actor: str) -> str | None:
-    """The user an actor names, or None for a service account or anonymous."""
-    if actor.startswith(USER_PREFIX):
-        return actor[len(USER_PREFIX) :] or None
-    return actor if _USER_ID.match(actor) else None
-
-
-def actor_kind(actor: str) -> str:
-    if actor == "anonymous":
-        return "anonymous"
-    if actor_user_id(actor) is not None:
-        return "user"
-    head, sep, _ = actor.partition(":")
-    if sep:
-        return head or "other"
-    return "service"
 
 
 def _attributes(event: Any) -> dict[str, Any]:

@@ -134,19 +134,20 @@ async def test_every_workspaces_roles_are_read_in_one_pass(team) -> None:
 @pytest.mark.asyncio
 async def test_one_organizations_roles_name_only_its_people(team, monkeypatch) -> None:
     """Each name is a read: the pass names the holders of the organization asked for, not
-    another organization's (as its directory does)."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    another organization's (as its directory does; read together since #1789)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import _Reading
 
     team.grant("elsewhere", "member", team.workspace("org-9", "ws-9"))
     elsewhere = team.principal("elsewhere")
     named: list[str] = []
-    user_id = MEMBERSHIPS._user_id
+    prefetch = _Reading.prefetch_principals
 
-    def naming(iam, principal_id):  # type: ignore[no-untyped-def]
-        named.append(principal_id)
-        return user_id(iam, principal_id)
+    def naming(reading, principal_ids):  # type: ignore[no-untyped-def]
+        principal_ids = list(principal_ids)
+        named.extend(principal_ids)
+        return prefetch(reading, principal_ids)
 
-    monkeypatch.setattr(MEMBERSHIPS, "_user_id", naming)
+    monkeypatch.setattr(_Reading, "prefetch_principals", naming)
     adapter = SimpleNamespace(
         list_workspaces_for_org=AsyncMock(return_value=[SimpleNamespace(id="ws-1")])
     )

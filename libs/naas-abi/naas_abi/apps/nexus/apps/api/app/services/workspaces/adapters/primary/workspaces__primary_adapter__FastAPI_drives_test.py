@@ -113,3 +113,17 @@ def test_a_workspace_owner_can_still_rename() -> None:
 
     assert _patch(client, name="Renamed").status_code == 200
     service.update_workspace.assert_awaited_once()
+
+
+@pytest.mark.parametrize("user,superadmin", [("owner", False), ("root", True)])
+@pytest.mark.parametrize("organization", ["org-2", None])
+def test_a_patch_never_moves_the_workspace(user, superadmin, organization) -> None:
+    """#1859: a workspace moves with ``POST /{id}/move`` (``workspace_move``) only. A
+    PATCH naming an organization is refused, and changes nothing else either."""
+    client, service = _client(user=user, superadmin=superadmin)
+
+    response = _patch(client, name="Renamed", organization_id=organization)
+
+    assert response.status_code == 400
+    assert "/api/workspaces/ws-1/move" in response.json()["detail"]
+    service.update_workspace.assert_not_called()

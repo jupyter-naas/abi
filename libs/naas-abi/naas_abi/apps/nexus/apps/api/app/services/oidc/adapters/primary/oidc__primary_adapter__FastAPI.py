@@ -178,6 +178,9 @@ async def callback(
 async def get_session(request: Request, db: AsyncSession = Depends(get_db)) -> dict:
     """The cookie session's user and CSRF token. The web app keeps the token in
     memory and sends it as ``X-CSRF-Token`` on every request that changes state."""
+    unavailable = runtime.refresh_unavailable(request)
+    if unavailable is not None:
+        raise unavailable
     session = getattr(request.state, "nexus_session", None)
     secret = runtime.session_secret(request.headers)
     if session is None or secret is None:
@@ -204,6 +207,9 @@ async def create_web_pass(request: Request) -> dict:
     host (``web_pass.py``)."""
     if getattr(request.state, "nexus_csrf_failed", False):
         raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+    unavailable = runtime.refresh_unavailable(request)
+    if unavailable is not None:
+        raise unavailable
     session = getattr(request.state, "nexus_session", None)
     if session is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in")

@@ -52,7 +52,7 @@ const COLUMN_STORAGE_KEY = 'models-panel-visible-columns-v2';
  * Columns menu picks the columns shown; a row opens its model.
  */
 export function ModelsPanel() {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const router = useRouter();
   const params = useParams();

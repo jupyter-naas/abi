@@ -171,6 +171,13 @@ describe('the platform vectors API', () => {
     await api.embeddingModels();
     fetcher.mockResolvedValueOnce(json(collection('notes')));
     await api.setModel('notes', 'acme-embed');
+    fetcher.mockResolvedValueOnce(json(collection('notes')));
+    await api.setModel('notes', 'acme-any', { correct: true });
+    // A correction says so; a plain set sends no flag.
+    const bodies = fetcher.mock.calls
+      .filter(([url]) => String(url).endsWith('/model'))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies).toEqual([{ embedding_model: 'acme-embed' }, { embedding_model: 'acme-any', correct: true }]);
 
     const calls = fetcher.mock.calls.map(([url, init]) => [init?.method ?? 'GET', url]);
     expect(calls).toEqual([
@@ -184,6 +191,7 @@ describe('the platform vectors API', () => {
       ['DELETE', '/api/vectors/admin/collections/notes/vectors'],
       ['DELETE', '/api/vectors/admin/collections/my%20notes'],
       ['GET', '/api/vectors/admin/embedding-models'],
+      ['PUT', '/api/vectors/admin/collections/notes/model'],
       ['PUT', '/api/vectors/admin/collections/notes/model'],
     ]);
     expect(calls.every(([, url]) => !url.includes('workspace_id'))).toBe(true);

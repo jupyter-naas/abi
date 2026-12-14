@@ -1,20 +1,23 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { Check, Search } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import { Check, ChevronRight, Search } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import {
   groupByOrganization,
   listWorkspaces,
+  organizationKey,
+  organizationView,
   OTHERS_GROUP,
   spansOrganizations,
   type OrganizationSection,
+  type OrganizationView,
   type WorkspaceGroup,
 } from '@/lib/workspace-picker';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
-import { markAppsSkipRestore } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { useWorkspaceStore, type Workspace } from '@/stores/workspace';
+import { useWorkspaceOrganizationsStore } from '@/stores/workspace-organizations';
 import { WorkspaceMark, WorkspaceMarkFrame } from '../workspace-mark';
 import { shellTokens } from '../tokens';
 
@@ -26,6 +29,8 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
   const setCurrentWorkspace = useWorkspaceStore((s) => s.setCurrentWorkspace);
   const setActiveConversation = useWorkspaceStore((s) => s.setActiveConversation);
   const closeWorkspacesPanel = useWorkspaceStore((s) => s.closeWorkspacesPanel);
+  const collapsedOrganizations = useWorkspaceOrganizationsStore((s) => s.collapsedOrganizations);
+  const toggleOrganization = useWorkspaceOrganizationsStore((s) => s.toggleOrganization);
 
   const listed = useMemo(() => listWorkspaces(workspaces, query), [workspaces, query]);
   const currentOrganizationId = workspaces.find((w) => w.id === currentWorkspaceId)?.organizationId;
@@ -45,7 +50,6 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
       return;
     }
     setActiveConversation(null);
-    markAppsSkipRestore();
     setCurrentWorkspace(workspace.id);
     router.push(getWorkspaceHomePath(workspace.id));
     onPicked?.();
@@ -70,10 +74,17 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
         {listed.length === 0 ? (
           <p className="px-2 py-2 text-xs text-muted-foreground">No workspaces match</p>
         ) : showOrganizations ? (
+          // Each organization folds on its heading (kept per browser); a search opens
+          // every one it finds workspaces in, and a folded one still shows the current workspace.
           sections.map((section) => (
             <OrganizationBlock
-              key={section.organizationId ?? 'personal'}
+              key={organizationKey(section)}
               section={section}
+              view={organizationView(section, collapsedOrganizations, {
+                searching: query.trim() !== '',
+                currentWorkspaceId,
+              })}
+              onToggle={() => toggleOrganization(organizationKey(section))}
               logoUrl={
                 section.organizationId
                   ? workspaces.find((w) => w.organizationId === section.organizationId)
@@ -85,16 +96,11 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
             />
           ))
         ) : (
-          sections
-            .flatMap((section) => section.groups)
-            .map((group) => (
-              <GroupBlock
-                key={group.group}
-                group={group}
-                currentWorkspaceId={currentWorkspaceId}
-                onPick={pick}
-              />
-            ))
+          <GroupList
+            groups={sections.flatMap((section) => section.groups)}
+            currentWorkspaceId={currentWorkspaceId}
+            onPick={pick}
+          />
         )}
       </div>
     </div>
@@ -103,54 +109,113 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
 
 function OrganizationBlock({
   section,
+  view,
+  onToggle,
   logoUrl,
   currentWorkspaceId,
   onPick,
 }: {
   section: OrganizationSection<Workspace>;
+  view: OrganizationView<Workspace>;
+  onToggle: () => void;
   logoUrl?: string;
   currentWorkspaceId: string | null;
   onPick: (workspace: Workspace) => void;
 }) {
+  const workspacesId = useId();
   const count = section.groups.reduce((total, group) => total + group.workspaces.length, 0);
-  // An organization whose workspaces have no group lists them without an "Others" subheading.
-  const flat = section.groups.length === 1 && section.groups[0].group === OTHERS_GROUP;
+  // The organization is the parent: its heading reads larger than the rows it holds, and its
+  // workspaces (and their groups) sit indented under it, along a guide line. The heading is a
+  // button that folds them; the chevron sits at its end so the mark stays over the guide line.
   return (
-    <section aria-label={section.name} className="flex flex-col gap-1 border-b border-border/50 pb-2 last:border-b-0">
-      <h2 className="flex items-center gap-2 px-2 pt-2 text-xs font-semibold text-foreground">
-        {section.organizationId ? (
-          <WorkspaceMarkFrame
-            backgroundColor={logoUrl ? undefined : '#64748b'}
-            className="h-5 w-5"
-          >
-            <WorkspaceMark
-              name={section.name}
-              logoUrl={logoUrl}
-              letterClassName="text-[10px] text-white"
-            />
-          </WorkspaceMarkFrame>
-        ) : null}
-        <span className="min-w-0 flex-1 truncate">{section.name}</span>
-        <span className="tabular-nums text-[11px] font-normal text-muted-foreground">{count}</span>
+    <section
+      aria-label={section.name}
+      data-organization=""
+      className="flex flex-col gap-1 border-b border-border/50 pb-2 last:border-b-0"
+    >
+      <h2 className="pt-2.5 pb-0.5 text-sm font-semibold text-foreground">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={view.open}
+          aria-controls={workspacesId}
+          title={view.open ? `Fold ${section.name}` : `Open ${section.name}`}
+          className="flex w-full items-center gap-2 rounded-md px-2 py-0.5 text-left transition-colors hover:bg-workspace-accent-5"
+        >
+          {section.organizationId ? (
+            <WorkspaceMarkFrame
+              backgroundColor={logoUrl ? undefined : '#64748b'}
+              className="h-6 w-6"
+            >
+              <WorkspaceMark
+                name={section.name}
+                logoUrl={logoUrl}
+                letterClassName="text-[11px] text-white"
+              />
+            </WorkspaceMarkFrame>
+          ) : null}
+          <span className="min-w-0 flex-1 truncate">{section.name}</span>
+          <span className="tabular-nums text-[11px] font-normal text-muted-foreground">{count}</span>
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={cn('shrink-0 text-muted-foreground transition-transform', view.open && 'rotate-90')}
+          />
+        </button>
       </h2>
-      {flat
-        ? section.groups[0].workspaces.map((workspace) => (
-            <WorkspaceRow
-              key={workspace.id}
-              workspace={workspace}
-              current={workspace.id === currentWorkspaceId}
-              onPick={onPick}
-            />
-          ))
-        : section.groups.map((group) => (
-            <GroupBlock
-              key={group.group}
-              group={group}
-              currentWorkspaceId={currentWorkspaceId}
-              onPick={onPick}
-            />
-          ))}
+      <div
+        id={workspacesId}
+        role="group"
+        aria-label={`Workspaces of ${section.name}`}
+        hidden={view.groups.length === 0}
+        className={cn(
+          'ml-5 flex flex-col gap-1 border-l border-border/70 pl-1',
+          view.groups.length === 0 && 'hidden',
+        )}
+      >
+        {/* An organization whose workspaces have no group lists them without "Others". */}
+        <GroupList groups={view.groups} currentWorkspaceId={currentWorkspaceId} onPick={onPick} />
+      </div>
     </section>
+  );
+}
+
+/** Groups of workspaces; with no named group, the workspaces alone, without an "Others"
+ * subheading (the same rule as an organization's, ``OrganizationBlock``). */
+function GroupList({
+  groups,
+  currentWorkspaceId,
+  onPick,
+}: {
+  groups: WorkspaceGroup<Workspace>[];
+  currentWorkspaceId: string | null;
+  onPick: (workspace: Workspace) => void;
+}) {
+  if (groups.length === 1 && groups[0].group === OTHERS_GROUP) {
+    return (
+      <>
+        {groups[0].workspaces.map((workspace) => (
+          <WorkspaceRow
+            key={workspace.id}
+            workspace={workspace}
+            current={workspace.id === currentWorkspaceId}
+            onPick={onPick}
+          />
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      {groups.map((group) => (
+        <GroupBlock
+          key={group.group}
+          group={group}
+          currentWorkspaceId={currentWorkspaceId}
+          onPick={onPick}
+        />
+      ))}
+    </>
   );
 }
 

@@ -68,6 +68,14 @@ CATALOG = ActionCatalog(
     actions=(
         _action("ListModules", "list", ("module",), "list_modules"),
         _action("GetModule", "read", ("module",), "get_module"),
+        _action(
+            "GetModuleMaps",
+            "read",
+            ("module",),
+            "abi.mod.*.*.*.maps.manifests",
+            description="Read the maps manifests a module serves (Nexus registers "
+            "them as Maps deployment seeds).",
+        ),
         _action("Register", "write", ("module",), "register"),
         _action("Renew", "write", ("module",), "renew"),
         _action("Unregister", "write", ("module",), "unregister"),

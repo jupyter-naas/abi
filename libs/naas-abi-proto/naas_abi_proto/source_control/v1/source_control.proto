@@ -12,6 +12,11 @@
 // ProposalMerged/ProposalMergeBlocked events for remote callers that they do
 // for in-process callers -- see source_control__primary_adapter__NATS.py.
 //
+// Every repo_id is a full repository id: "<forge>:<owner>/<name>" on a named
+// forge of the engine (for example "github:acme/app"), "<owner>/<name>" on
+// its default forge. The engine that serves this contract checks and routes
+// it.
+//
 // Subjects:
 //   abi.svc.source_control.v1.ensure_user
 //   abi.svc.source_control.v1.ensure_repo
@@ -67,6 +72,9 @@ message Repo {
   bool private = 8;
   bool empty = 9;
   optional string updated_at = 10;
+  // The named forge of the repository (empty: the engine's default forge).
+  // Its full id is "<forge>:<owner>/<name>", or "<owner>/<name>" without one.
+  string forge = 11;
 }
 
 // One entry in a repository directory listing.
@@ -260,6 +268,8 @@ message EnsureRepoRequest {
   string name = 3;
   bool private = 4;
   bool auto_init = 5;
+  // A named forge of the engine; empty: its default forge.
+  string forge = 6;
 }
 message EnsureRepoResponse {
   oneof result {
@@ -278,6 +288,8 @@ message CreateRepoRequest {
   string name = 3;
   bool private = 4;
   bool auto_init = 5;
+  // A named forge of the engine; empty: its default forge.
+  string forge = 6;
 }
 message CreateRepoResponse {
   oneof result {
@@ -292,6 +304,8 @@ message CreateRepoResponse {
 
 message ListReposRequest {
   abi.common.v1.CallContext context = 1;
+  // Empty: the default forge only; a forge's name: that forge only; "*": all.
+  string forge = 2;
 }
 message ListReposResponse {
   oneof result {

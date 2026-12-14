@@ -27,13 +27,21 @@ from naas_abi_core.services.source_control.adapters.secondary.LocalGitAdapter im
     LocalGitAdapter,
 )
 from naas_abi_core.services.source_control.names import (
+    MAX_OWNER_SEGMENTS,
     commit_ok,
     file_path_ok,
+    forge_ok,
+    full_repo_id,
+    join_repo_id,
+    owner_ok,
     ref_ok,
+    repo_id_ok,
+    split_repo_id,
     username_ok,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
+    Repo,
     SourceControlError,
     ValidationError,
 )
@@ -480,3 +488,76 @@ def test_local_git_listing_keeps_to_the_directory_asked_for(
     )
     listed = adapter.list_contents(repo_id="atk/mine", path="d")
     assert [entry.path for entry in listed] == ["d/x"]
+
+
+# -- forges and full repository ids ----------------------------------------------
+
+
+@pytest.mark.parametrize("forge", ["github", "gitlab", "a", "git-hub-2", "a" * 32])
+def test_a_forge_name_is_lowercase_letters_digits_and_dashes(forge):
+    assert forge_ok(forge)
+
+
+@pytest.mark.parametrize(
+    "forge",
+    ["", "GitHub", "1hub", "-hub", "git_hub", "git.hub", "a" * 33, "a b", "*", None],
+)
+def test_other_forge_names_are_refused(forge):
+    assert not forge_ok(forge)
+
+
+@pytest.mark.parametrize(
+    ("repo_id", "parts"),
+    [
+        ("acme/app", ("", "acme/app")),
+        ("github:acme/app", ("github", "acme/app")),
+        ("gitlab:group/sub/app", ("gitlab", "group/sub/app")),
+        ("github:acme:x", ("github", "acme:x")),
+    ],
+)
+def test_a_full_id_splits_into_its_forge_and_owner_name(repo_id, parts):
+    assert split_repo_id(repo_id) == parts
+
+
+@pytest.mark.parametrize("repo_id", [":acme/app", "GitHub:acme/app", "1x:a/b", 3])
+def test_a_full_id_with_no_forge_name_before_the_colon_does_not_split(repo_id):
+    assert split_repo_id(repo_id) is None
+
+
+def test_owners_nest_only_when_asked_up_to_the_limit():
+    assert owner_ok("acme") and owner_ok("acme", nested=True)
+    assert not owner_ok("group/sub")
+    assert owner_ok("group/sub", nested=True)
+    deepest = "/".join(["g"] * MAX_OWNER_SEGMENTS)
+    assert owner_ok(deepest, nested=True)
+    assert not owner_ok(f"{deepest}/g", nested=True)
+    for bad in ("", "group//sub", "group/..", "group/.x", "group/a b", "/group"):
+        assert not owner_ok(bad, nested=True)
+
+
+def test_a_repo_id_for_an_adapter_holds_no_forge():
+    assert repo_id_ok("acme/app")
+    assert not repo_id_ok("group/sub/app")
+    assert repo_id_ok("group/sub/app", nested=True)
+    for bad in ("github:acme/app", "acme", "acme/", "/app", "acme/app/", "a/../b"):
+        assert not repo_id_ok(bad)
+        assert not repo_id_ok(bad, nested=True)
+
+
+def test_the_full_id_of_a_repo_names_its_forge_unless_it_is_the_default():
+    def repo(forge: str, owner: str) -> Repo:
+        return Repo(
+            id="7",
+            name="app",
+            owner=owner,
+            default_branch="main",
+            clone_url="",
+            html_url="",
+            forge=forge,
+        )
+
+    assert full_repo_id(repo("", "acme")) == "acme/app"
+    assert full_repo_id(repo("github", "acme")) == "github:acme/app"
+    assert full_repo_id(repo("gitlab", "group/sub")) == "gitlab:group/sub/app"
+    assert join_repo_id("", "acme/app") == "acme/app"
+    assert join_repo_id("github", "acme/app") == "github:acme/app"

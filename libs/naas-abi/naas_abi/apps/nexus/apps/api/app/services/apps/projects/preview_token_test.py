@@ -60,7 +60,7 @@ def test_a_preview_token_is_never_a_session_token_nor_an_api_credential() -> Non
 
 
 def test_a_token_signed_with_the_old_secret_is_not_a_preview_token() -> None:
-    from jose import jwt
+    import jwt
 
     old = jwt.encode(
         {"sub": "u-1", "scope": "app-preview", "uid": "u-1", "ws": "ws-1", "slug": "demo"},

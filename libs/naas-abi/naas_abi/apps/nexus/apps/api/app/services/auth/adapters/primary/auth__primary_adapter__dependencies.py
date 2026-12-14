@@ -23,6 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.port import AuthUserRecord
 from naas_abi.apps.nexus.apps.api.app.services.auth.service import AuthService
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz as authz_module
 from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
+from naas_abi.apps.nexus.apps.api.app.services.oidc.runtime import refresh_unavailable
 from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
 from naas_abi.apps.nexus.apps.api.app.services.workspaces import WorkspacePermissionError
 from naas_abi_core.apps.api.abi_api_key_auth import routed_path
@@ -115,7 +116,11 @@ async def with_platform_role(user: User) -> User:
 
 def _refuse(request: Request) -> HTTPException:
     """Why the request has no user: a failed CSRF check, a credential of a kind
-    this route does not take, or none."""
+    this route does not take, a session whose refresh could not be made just now
+    (503, retryable), or none."""
+    unavailable = refresh_unavailable(request)
+    if unavailable is not None:
+        return unavailable
     if getattr(request.state, "nexus_csrf_failed", False):
         return HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -149,10 +154,11 @@ async def get_current_user_released(
 ) -> User:
     """``get_current_user_required`` on its own short-lived session.
 
-    The request does not keep a pooled connection while it runs. Use it on hot
-    read paths that fire many requests at once (Maps layer data, logos): with
-    the request-scoped session, every waiting request holds a connection and
-    the pool runs dry.
+    The request opens no request-scoped session at all. Since #1785 the
+    request's session gives its connection back after the user is read
+    (``core/released_session.py``), so ``get_current_user_required`` holds none
+    while the route waits either; this one also spares the session itself on
+    hot read paths that fire many requests at once (Maps layer data, logos).
     """
     credential = await request_credential(request, token)
     user = None

@@ -22,6 +22,13 @@ on/off state of its own for an app.
   READY remote modules the caller may open there and the workspace offers (`authz.filter_scopes`), the platform
   admin included; no role holds an app by itself. `access-token`, `remote-grant` and the workspace a remote app opens in (`remote/access.py`) ask
   the same scope (`authz.require_scope`). A workspace that should not offer an app denies it in a policy.
+- **A remote app is told what the user may do with the drives outside the workspace** (#1988). With each request
+  it forwards for a user in a workspace, `remote/http_routes.py` sends Nexus's decision for Platform Files and the
+  workspace's Organization Files (`AppRequest.drives`, `HttpRequest.platform_files` and `org_files`: `off`, `read`
+  or `write`; `files/drive_access.py`: IAM for the user **and** the workspace's offer), at most `read` for a link
+  made in a view, `off` while IAM is not there. The SDK's app host keeps it only from Nexus's service account and
+  gives it to the app as `request.scope["abi"]["files"]` (`naas_abi_sdk.drives`). A module reads it there instead
+  of asking IAM `explain` for the user alone (ADR `20261211_workspace_drives_double_check`).
 - **Portal SSO.** `POST /api/apps/sso-token` mints a short-lived HMAC token (`pages_sso.py`) for the portal of
   one module app. `app_id` is required (without it, 422) and `module:OpenApp` on that app alone decides: the route
   asks nothing else. In order: a request made with a key that has a limit is a 403

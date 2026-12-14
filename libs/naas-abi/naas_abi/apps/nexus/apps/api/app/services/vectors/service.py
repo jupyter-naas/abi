@@ -158,14 +158,17 @@ class VectorsService:
                 return model
         raise UnknownEmbeddingModelError(model_id)
 
-    async def set_model(self, name: str, model_id: str | None) -> VectorCollectionData:
+    async def set_model(
+        self, name: str, model_id: str | None, *, correct: bool = False
+    ) -> VectorCollectionData:
         """Set the collection's embedding model (a registry id), or clear it (None),
         through the store. A model whose dimension is not the collection's is refused
         (``ModelDimensionMismatchError``); one that says none takes the collection's. The
         store's rule applies: a first model on a collection that has none; a recorded one
         changes or clears only while the collection holds no vector, else
-        ``EmbeddingModelLockedError`` (re-embed into a new collection); the model it
-        records already is no change."""
+        ``EmbeddingModelLockedError`` (re-embed into a new collection), unless
+        ``correct`` (a wrong record corrected, the vectors left as they are); the model
+        it records already is no change."""
         info = await asyncio.to_thread(self.info, name)
         if model_id is not None:
             model = self._registry_model(model_id)
@@ -176,7 +179,7 @@ class VectorsService:
             ):
                 raise ModelDimensionMismatchError(model.id, model.dimension, info.dimension)
         await asyncio.to_thread(
-            self._require_store().set_collection_embedding_model, name, model_id
+            self._require_store().set_collection_embedding_model, name, model_id, correct
         )
         return await self.describe(name)
 

@@ -37,7 +37,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_contai
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.IAMService import LEGACY_NEXUS_ISSUER
+from naas_abi_core.services.iam.names import encode_segment
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+from naas_abi_core.services.source_control.SourceControlService import repo_key
 from sqlalchemy import Delete
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
@@ -496,6 +498,18 @@ def test_a_member_gets_no_write_access_to_another_workspaces_repository(
 def test_the_repository_list_shows_only_the_workspaces_own(client: Client) -> None:
     client.as_user("both")
     _other_workspace_repo(client)
+    names = [r["repo_id"] for r in client.get("/repos", params=_query()).json()]
+    assert names == [MONOREPO]
+
+
+def test_the_repository_list_leaves_out_a_project_in_a_subgroup(client: Client) -> None:
+    """A GitLab default forge lists projects in subgroups (``owner="grp/sub"``).
+    Nexus cannot open them, so the selector leaves them out, also when one is
+    placed in the workspace."""
+    client.source_control.adapter.ensure_repo(owner="grp/sub", name="proj")
+    key = encode_segment(repo_key("grp/sub/proj"))
+    with as_service_account("engine"):
+        client.iam.put_placement("source_control", key, WS_CONTAINER)
     names = [r["repo_id"] for r in client.get("/repos", params=_query()).json()]
     assert names == [MONOREPO]
 

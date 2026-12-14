@@ -10,6 +10,10 @@ from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter impo
     GitLabAdapter,
     _count_lines,
 )
+from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
+    InMemoryAdapter,
+)
+from naas_abi_core.services.source_control.names import full_repo_id
 from naas_abi_core.services.source_control.SourceControlPorts import (
     CHECK_FAILURE,
     CHECK_PENDING,
@@ -33,6 +37,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
     SourceControlError,
     ValidationError,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
@@ -210,11 +217,27 @@ def test_http_is_refused_except_on_a_loopback_host() -> None:
         assert url in repr(GitLabAdapter(api_url=url, token=TOKEN))
 
 
-def test_a_repo_id_that_is_not_owner_name_is_not_found() -> None:
+@pytest.mark.parametrize(
+    "repo_id",
+    [
+        "proj",
+        "grp//proj",
+        "grp/../proj",
+        "grp/sub/",
+        "/grp/proj",
+        "grp/sub%2Fx/proj",
+        "/".join(["g"] * 21) + "/proj",  # an owner of 21 segments
+    ],
+)
+def test_a_repo_id_that_is_not_a_project_path_is_not_found(repo_id: str) -> None:
     session = FakeSession([])
     with pytest.raises(RepoNotFoundError):
-        _adapter(session).list_branches(repo_id="grp/sub/proj")
+        _adapter(session).list_branches(repo_id=repo_id)
     assert session.calls == []
+
+
+def test_the_adapter_says_that_owners_can_nest() -> None:
+    assert GitLabAdapter.nested_owners is True
 
 
 def test_a_branch_name_is_one_encoded_segment() -> None:
@@ -432,12 +455,12 @@ def test_list_repos_of_a_group_reads_every_page() -> None:
         [
             (
                 "GET",
-                "/groups/grp/projects?include_subgroups=false&per_page=100&page=1",
+                "/groups/grp/projects?include_subgroups=true&per_page=100&page=1",
                 page1,
             ),
             (
                 "GET",
-                "/groups/grp/projects?include_subgroups=false&per_page=100&page=2",
+                "/groups/grp/projects?include_subgroups=true&per_page=100&page=2",
                 page2,
             ),
         ]
@@ -459,7 +482,7 @@ def test_list_repos_without_a_group_lists_the_bots_projects() -> None:
     assert [r.owner for r in _adapter(session).list_repos()] == ["grp"]
 
 
-def test_list_repos_leaves_out_projects_in_subgroups() -> None:
+def test_list_repos_gives_projects_in_subgroups_with_the_subgroup_as_owner() -> None:
     nested = {
         **_PROJECT_JSON,
         "path": "deep",
@@ -472,16 +495,26 @@ def test_list_repos_leaves_out_projects_in_subgroups() -> None:
         "path_with_namespace": "grp/sub/deeper",
         "namespace": None,
     }
+    odd = {
+        **_PROJECT_JSON,
+        "path": "odd",
+        "path_with_namespace": "grp//odd",
+        "namespace": {"full_path": "grp/"},
+    }
     session = FakeSession(
         [
             (
                 "GET",
                 "/projects?membership=true",
-                FakeResponse(200, [_PROJECT_JSON, nested, no_namespace]),
+                FakeResponse(200, [_PROJECT_JSON, nested, no_namespace, odd]),
             )
         ]
     )
-    assert [r.name for r in _adapter(session).list_repos()] == ["proj"]
+    assert [(r.owner, r.name) for r in _adapter(session).list_repos()] == [
+        ("grp", "proj"),
+        ("grp/sub", "deep"),
+        ("grp/sub", "deeper"),
+    ]
 
 
 def test_list_repos_stops_at_a_thousand() -> None:
@@ -2263,3 +2296,151 @@ def test_a_revoke_error_never_holds_the_revoked_token() -> None:
             repo_id="grp/proj", token=MINTED
         )
     assert MINTED not in str(caught.value) and TOKEN not in str(caught.value)
+
+
+# -- subgroups -------------------------------------------------------------------
+
+SUB_PROJECT = "/projects/grp%2Fsub%2Fproj"
+_SUB_PROJECT_JSON = {
+    **_PROJECT_JSON,
+    "id": 43,
+    "path_with_namespace": "grp/sub/proj",
+    "namespace": {"full_path": "grp/sub"},
+    "web_url": "https://gitlab.example.com/grp/sub/proj",
+}
+
+
+def test_a_project_in_a_subgroup_is_one_encoded_segment() -> None:
+    encoded = base64.b64encode(b"hello\n").decode()
+    session = FakeSession(
+        [
+            (
+                "GET",
+                f"{SUB_PROJECT}/repository/files/a.txt?ref=main",
+                FakeResponse(
+                    200,
+                    {
+                        "file_name": "a.txt",
+                        "file_path": "a.txt",
+                        "size": 6,
+                        "encoding": "base64",
+                        "content": encoded,
+                    },
+                ),
+            ),
+            (
+                "POST",
+                f"{SUB_PROJECT}/repository/branches?branch=landing&ref=main",
+                FakeResponse(201, {"name": "landing", "commit": {"id": BASE}}),
+            ),
+            ("POST", f"{SUB_PROJECT}/merge_requests", FakeResponse(201, _mr())),
+        ]
+    )
+    adapter = _adapter(session)
+    found = adapter.get_file(repo_id="grp/sub/proj", path="a.txt", ref="main")
+    assert found.text == "hello\n"
+    branch = adapter.create_branch(
+        repo_id="grp/sub/proj", name="landing", from_ref="main"
+    )
+    assert branch.name == "landing"
+    proposal = adapter.create_proposal(
+        repo_id="grp/sub/proj",
+        title="T",
+        body="B",
+        source_branch="landing",
+        target_branch="main",
+    )
+    assert proposal.number == 7
+    assert session.calls
+    assert all(call["url"].startswith(f"{API}{SUB_PROJECT}/") for call in session.calls)
+
+
+def test_create_repo_in_a_subgroup_finds_the_subgroups_namespace() -> None:
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/namespaces/grp%2Fsub",
+                FakeResponse(200, {"id": 12, "full_path": "grp/sub"}),
+            ),
+            ("POST", "/projects", FakeResponse(201, _SUB_PROJECT_JSON)),
+        ]
+    )
+    repo = _adapter(session).create_repo(owner="grp/sub", name="proj")
+    assert (repo.owner, repo.name) == ("grp/sub", "proj")
+    assert session.one("POST", "/projects")["json"]["namespace_id"] == 12
+    assert session.one("POST", "/projects")["json"]["path"] == "proj"
+
+
+def test_ensure_repo_in_a_subgroup_reads_the_project_first() -> None:
+    session = FakeSession([("GET", SUB_PROJECT, FakeResponse(200, _SUB_PROJECT_JSON))])
+    repo = _adapter(session).ensure_repo(owner="grp/sub", name="proj")
+    assert (repo.owner, repo.name) == ("grp/sub", "proj")
+    assert session.find("POST", "/projects") is None
+
+
+def test_a_group_takes_projects_in_its_subgroups_only() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/namespaces/", FakeResponse(200, {"id": 12})),
+            ("POST", "/projects", FakeResponse(201, _SUB_PROJECT_JSON)),
+        ]
+    )
+    adapter = _adapter(session, group="grp")
+    assert adapter.create_repo(owner="Grp/sub", name="proj").owner == "grp/sub"
+    for owner in ("grpx/sub", "other/grp"):
+        with pytest.raises(ValidationError):
+            adapter.create_repo(owner=owner, name="proj")
+
+
+def test_a_subgroup_project_through_the_service_as_a_named_forge() -> None:
+    encoded = base64.b64encode(b"hello\n").decode()
+    session = FakeSession(
+        [
+            (
+                "GET",
+                f"{SUB_PROJECT}/repository/files/a.txt?ref=main",
+                FakeResponse(
+                    200,
+                    {
+                        "file_name": "a.txt",
+                        "file_path": "a.txt",
+                        "size": 6,
+                        "encoding": "base64",
+                        "content": encoded,
+                    },
+                ),
+            ),
+            (
+                "POST",
+                f"{SUB_PROJECT}/repository/branches?branch=landing&ref=main",
+                FakeResponse(201, {"name": "landing", "commit": {"id": BASE}}),
+            ),
+            ("POST", f"{SUB_PROJECT}/merge_requests", FakeResponse(201, _mr())),
+            (
+                "GET",
+                "/namespaces/grp%2Fsub",
+                FakeResponse(200, {"id": 12, "full_path": "grp/sub"}),
+            ),
+            ("POST", "/projects", FakeResponse(201, _SUB_PROJECT_JSON)),
+        ]
+    )
+    sc = SourceControlService(InMemoryAdapter(), forges={"gitlab": _adapter(session)})
+    repo_id = "gitlab:grp/sub/proj"
+    assert sc.get_file(repo_id=repo_id, path="a.txt", ref="main").text == "hello\n"
+    sc.create_branch(repo_id=repo_id, name="landing", from_ref="main")
+    proposal = sc.create_proposal(
+        repo_id=repo_id,
+        title="T",
+        body="B",
+        source_branch="landing",
+        target_branch="main",
+    )
+    assert proposal.number == 7
+    created = sc.create_repo(owner="grp/sub", name="proj", forge="gitlab")
+    assert full_repo_id(created) == repo_id
+    (create,) = [c for c in session.calls if c["url"] == f"{API}/projects"]
+    assert create["json"]["namespace_id"] == 12
+    project_calls = [c["url"] for c in session.calls if "/projects/" in c["url"]]
+    assert project_calls
+    assert all(f"{API}{SUB_PROJECT}/" in url for url in project_calls)

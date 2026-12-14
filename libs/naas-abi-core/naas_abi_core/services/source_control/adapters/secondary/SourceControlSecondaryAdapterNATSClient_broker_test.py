@@ -1,6 +1,7 @@
 """Platform-admin operations through the real client and primary over a local
 nats-server (no Docker): what the System app relies on. The landing scenario
-also runs here, over the wire, on an in-memory forge."""
+also runs here, over the wire, on an in-memory forge, and on a named forge of
+the remote service."""
 
 import shutil
 import socket
@@ -22,6 +23,9 @@ from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecon
 from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     RepoNotFoundError,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
@@ -136,3 +140,43 @@ class TestLandingOverNATS(GenericSourceControlSecondaryAdapterTest):
         assert wrapped.repo_token_active(repo_id="alice/proj", token=token.token)
         client.revoke_repo_token(repo_id="alice/proj", token=token.token)
         assert not wrapped.repo_token_active(repo_id="alice/proj", token=token.token)
+
+
+@pytest.fixture
+def remote_forges(nats_url):
+    """A remote service with a default forge and a named one (``other``)."""
+    named = InMemoryAdapter()
+    service = SourceControlService(InMemoryAdapter(), forges={"other": named})
+    server = _PrimaryAdapterServer(nats_url, JWT_SECRET, service)
+    server.start()
+    client = SourceControlSecondaryAdapterNATSClient(
+        nats_url=nats_url,
+        credentials=TEST_TOKENS.source("api"),
+        timeout_seconds=10.0,
+    )
+    yield client, named
+    client.close()
+    server.stop()
+
+
+class TestLandingOnANamedForgeOverNATS(GenericSourceControlSecondaryAdapterTest):
+    """The landing scenario on a named forge of the remote engine: the full id
+    and the forge cross the wire, and the remote service routes them."""
+
+    @pytest.fixture
+    def adapter_class(self):
+        return SourceControlSecondaryAdapterNATSClient
+
+    @pytest.fixture
+    def adapter(self, remote_forges):
+        return remote_forges[0]
+
+    @pytest.fixture
+    def scratch_repo(self, remote_forges):
+        client, named = remote_forges
+        repo = SourceControlService(client).ensure_repo(
+            owner="landing", name="scratch", forge="other"
+        )
+        assert repo.forge == "other"
+        assert named.list_branches(repo_id="landing/scratch")
+        return "other:landing/scratch"

@@ -214,7 +214,10 @@ class VectorStoreService(ServiceBase):
         self.__publish_event(CollectionEnsured(collection_name=collection_name))
 
     def set_collection_embedding_model(
-        self, collection_name: str, embedding_model: str | None
+        self,
+        collection_name: str,
+        embedding_model: str | None,
+        correct: bool = False,
     ) -> None:
         """Record the model the collection's vectors come from (None clears it): a
         collection update, checked as ``CreateCollection`` on it.
@@ -222,15 +225,20 @@ class VectorStoreService(ServiceBase):
         The model already recorded is a no-op. A first model on a collection that
         records none is written even when it holds vectors: it says what they already
         are. Replacing or clearing a recorded model only while the collection holds no
-        vector, else ``EmbeddingModelLockedError`` (re-embed into a new collection).
+        vector, else ``EmbeddingModelLockedError`` (re-embed into a new collection),
+        unless ``correct``: the recorded model was wrong, and the record is corrected
+        (the vectors are left as they are).
         The store never embeds: it records the name."""
         check_collection_name(collection_name)
         check_embedding_model(embedding_model)
         self._ensure_initialized()
         self.__collection("CreateCollection", collection_name)
-        self.adapter.set_collection_embedding_model(collection_name, embedding_model)
+        self.adapter.set_collection_embedding_model(
+            collection_name, embedding_model, correct
+        )
         logger.info(
             f"Embedding model of collection {collection_name}: {embedding_model!r}"
+            + (" (corrected)" if correct else "")
         )
 
     def add_documents(

@@ -636,6 +636,91 @@ def test_list_repos_returns_created_repos():
     assert len(response.repos.repos) == 1
 
 
+def test_the_forge_and_full_ids_reach_the_service_that_routes_them():
+    from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
+        InMemoryAdapter,
+    )
+    from naas_abi_core.services.source_control.SourceControlService import (
+        SourceControlService,
+    )
+
+    named = InMemoryAdapter()
+    service = SourceControlService(InMemoryAdapter(), forges={"gitlab": named})
+    adapter = SourceControlPrimaryAdapterNATS(service, SECRET)
+    made = _call(
+        adapter,
+        "create_repo",
+        source_control_pb2.CreateRepoRequest(
+            owner="alice", name="proj", private=True, auto_init=True, forge="gitlab"
+        ),
+        source_control_pb2.CreateRepoResponse,
+    )
+    assert (made.repo.forge, made.repo.owner) == ("gitlab", "alice")
+    ensured = _call(
+        adapter,
+        "ensure_repo",
+        source_control_pb2.EnsureRepoRequest(owner="alice", name="proj", forge=""),
+        source_control_pb2.EnsureRepoResponse,
+    )
+    assert ensured.repo.forge == ""
+    assert named.list_branches(repo_id="alice/proj")
+
+    def listed(forge):
+        response = _call(
+            adapter,
+            "list_repos",
+            source_control_pb2.ListReposRequest(forge=forge),
+            source_control_pb2.ListReposResponse,
+        )
+        return [(r.forge, f"{r.owner}/{r.name}") for r in response.repos.repos]
+
+    assert listed("") == [("", "alice/proj")]
+    assert listed("gitlab") == [("gitlab", "alice/proj")]
+    assert listed("*") == [("", "alice/proj"), ("gitlab", "alice/proj")]
+
+    branches = _call(
+        adapter,
+        "list_branches",
+        source_control_pb2.ListBranchesRequest(repo_id="gitlab:alice/proj"),
+        source_control_pb2.ListBranchesResponse,
+    )
+    assert not branches.HasField("error")
+    unknown = _call(
+        adapter,
+        "list_branches",
+        source_control_pb2.ListBranchesRequest(repo_id="github:alice/proj"),
+        source_control_pb2.ListBranchesResponse,
+    )
+    assert unknown.error.code == "REPO_NOT_FOUND"
+    invalid = _call(
+        adapter,
+        "create_repo",
+        source_control_pb2.CreateRepoRequest(owner="a", name="b", forge="github"),
+        source_control_pb2.CreateRepoResponse,
+    )
+    assert invalid.error.code == "VALIDATION_ERROR"
+
+
+def test_a_bare_adapter_is_the_default_forge_only():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    every = _call(
+        adapter,
+        "list_repos",
+        source_control_pb2.ListReposRequest(forge="*"),
+        source_control_pb2.ListReposResponse,
+    )
+    assert len(every.repos.repos) == 1
+    named = _call(
+        adapter,
+        "ensure_repo",
+        source_control_pb2.EnsureRepoRequest(owner="a", name="b", forge="gitlab"),
+        source_control_pb2.EnsureRepoResponse,
+    )
+    assert named.error.code == "VALIDATION_ERROR"
+
+
 def test_add_collaborator_succeeds():
     stub = _StubAdapter()
     stub.ensure_repo(owner="alice", name="proj")

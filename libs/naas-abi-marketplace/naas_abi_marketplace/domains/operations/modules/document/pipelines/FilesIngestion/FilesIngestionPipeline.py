@@ -5,9 +5,11 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
+from fastapi import APIRouter
 from langchain_core.tools import BaseTool
 from naas_abi_core import logger
 from naas_abi_core.pipeline.pipeline import (
@@ -17,7 +19,7 @@ from naas_abi_core.pipeline.pipeline import (
 )
 from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
 from naas_abi_marketplace.domains.operations.modules.document import ABIModule
-from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_demo.abi.document.File import (
+from naas_abi_marketplace.domains.operations.modules.document.ontologies.classes.ontology_naas_ai.abi.document.File import (
     File,
 )
 from naas_abi_marketplace.domains.operations.modules.document.pipelines.common import (
@@ -30,7 +32,6 @@ from rdflib import Graph, URIRef
 @dataclass
 class FilesIngestionPipelineConfiguration(PipelineConfiguration):
     """Configuration for ingesting a local directory of files."""
-
 
 
 class FilesIngestionPipelineParameters(PipelineParameters):
@@ -305,8 +306,16 @@ class FilesIngestionPipeline(Pipeline):
         )
         return g
 
-    def as_api(self):
-        pass
+    def as_api(
+        self,
+        router: APIRouter,
+        route_name: str = "",
+        name: str = "",
+        description: str = "",
+        description_stream: str = "",
+        tags: list[str | Enum] | None = None,
+    ) -> None:
+        """No routes of its own: the engine mounts the default ``run()`` route."""
 
     def as_tools(self) -> list[BaseTool]:
         return []

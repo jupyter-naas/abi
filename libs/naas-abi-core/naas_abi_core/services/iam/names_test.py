@@ -18,6 +18,8 @@ from naas_abi_core.services.iam.names import (
     parse_container,
     parse_resource_name,
     path_parts,
+    rebased,
+    rebased_json,
     resource_name,
     split_action,
     substitute,
@@ -182,6 +184,35 @@ def test_within_and_owners():
     assert within_owner(PLATFORM, WS)
     assert owner_ancestors(PROJECT) == [WS, ORG, PLATFORM]
     assert owner_ancestors(PLATFORM) == []
+
+
+def test_a_name_below_a_moving_container_is_rebased():
+    org_2 = container_name("nexus", "organization", "org-2")
+    moved = container_name("nexus", "workspace", "ws-2", parent=org_2)
+    assert rebased(WS, WS, moved) == moved
+    assert rebased(PROJECT, WS, moved) == container_name(
+        "crm", "project", "p-9", parent=moved
+    )
+    assert rebased(below(WS), WS, moved) == below(moved)
+    assert rebased(WS + "/triple_store:graph/*", WS, moved) == (
+        moved + "/triple_store:graph/*"
+    )
+    # Not below it: the organisation, a sibling whose id starts the same, a
+    # pattern over the organisation, ``${scope}``, the platform.
+    sibling = container_name("nexus", "workspace", "ws-20", parent=ORG)
+    for kept in (ORG, sibling, below(ORG), "${scope}/*", PLATFORM, "*"):
+        assert rebased(kept, WS, moved) == kept
+    assert rebased(WS, PLATFORM, moved) == WS  # the platform never moves
+    document = {
+        "version": "2026-10-13",
+        "statements": [
+            {"effect": "Allow", "actions": ["x:*"], "resources": [WS, below(ORG)]}
+        ],
+    }
+    assert rebased_json(document, WS, moved)["statements"][0]["resources"] == [
+        moved,
+        below(ORG),
+    ]
 
 
 def test_within_an_owner_of_the_grammar_before_container_paths():

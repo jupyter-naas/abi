@@ -162,8 +162,7 @@ def test_the_files_given_are_read_with_the_offer_and_saved_as_the_caller(client)
 def test_the_models_are_read_with_the_offer_and_saved_as_the_caller(client, nexus, acme):  # noqa: F811
     """Olivia limits Acme's workspace to one model, its default; a list with no default
     is 422; Dave (a member) may not change the offer."""
-    from naas_abi.apps.nexus.apps.api.app.services.feature_access.service_test import _access
-    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam, widen_above
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
         Offer,
         offer_of,
@@ -172,12 +171,11 @@ def test_the_models_are_read_with_the_offer_and_saved_as_the_caller(client, nexu
     from naas_abi_core.engine.call_context import use_call_context
 
     with use_call_context(NexusIam.context("root")):
-        org = nexus.iam.get_policy(_access(nexus, acme).parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=with_offer(
-                org.document, offer_of(org.document).merged(Offer.of(models=["*"]))
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(
+                document, offer_of(document).merged(Offer.of(models=["*"]))
             ),
         )
     path = "/api/workspaces/alpha/offer/models"

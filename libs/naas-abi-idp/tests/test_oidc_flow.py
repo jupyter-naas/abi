@@ -767,3 +767,63 @@ def test_the_hinted_pages_are_locked_down_and_log_no_address(
     assert failed.status_code == 303
     assert "Could not send a sign-in code" in caplog.text
     assert "alice@example.com" not in caplog.text
+
+
+class _StorageDown(RuntimeError):
+    """The engine's document store failing for a moment (STORAGE_ERROR, #1789)."""
+
+
+def _fail_once(service, method: str):
+    """The next ``method`` of the store on a refresh token fails, as a busy store
+    fails a write; the ones after work."""
+    store = service.store
+    original = getattr(store, method)
+    state = {"armed": True}
+
+    def flaky(*args, **kwargs):
+        collection = args[1] if method == "replace" else args[0]
+        if state["armed"] and collection == "refresh_tokens":
+            state["armed"] = False
+            raise _StorageDown("STORAGE_ERROR")
+        return original(*args, **kwargs)
+
+    setattr(store, method, flaky)
+    return state
+
+
+@pytest.mark.parametrize("failing", ["create", "replace"])
+def test_a_refresh_the_store_fails_leaves_the_refresh_token_usable(
+    client, service, mailer, alice, failing
+):
+    """A refresh whose write fails (the successor, or the retirement of the token
+    presented) changes nothing: the same token refreshes once the store answers,
+    and no replay is seen, so the family lives on (#1789: sessions were revoked
+    when the successor's write failed after the token was retired)."""
+    pkce, query = signed_in(client, mailer)
+    first = exchange(client, pkce, query).json()
+    form = {"grant_type": "refresh_token", "refresh_token": first["refresh_token"]}
+    state = _fail_once(service, failing)
+    with pytest.raises(_StorageDown):
+        token(client, form, auth=ABI)
+    assert not state["armed"]
+    again = token(client, form, auth=ABI)
+    assert again.status_code == 200, again.text
+    renewed = again.json()["refresh_token"]
+    following = token(
+        client, {"grant_type": "refresh_token", "refresh_token": renewed}, auth=ABI
+    )
+    assert following.status_code == 200, following.text
+    # Only the live token of the family remains usable: the presented ones are spent.
+    assert token(client, form, auth=ABI).status_code == 400
+
+
+def test_a_rotation_keeps_one_successor(service, alice):
+    """Two refreshes of one token at once: one rotates, the other finds the token
+    spent (a replay) and gets nothing; no successor of the loser is left."""
+    first = service.issue_refresh_token("abi", alice.id, "openid offline_access")
+    record = service.find_refresh_token(first)
+    assert record is not None
+    winner = service.rotate_refresh_token(record, "successor-one-" + "x" * 32)
+    loser = service.rotate_refresh_token(record, "successor-two-" + "y" * 32)
+    assert winner is not None and loser is None
+    assert service.find_refresh_token("successor-two-" + "y" * 32) is None

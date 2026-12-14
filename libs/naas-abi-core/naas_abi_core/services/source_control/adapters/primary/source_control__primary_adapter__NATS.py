@@ -21,7 +21,7 @@ endpoint here.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import nats
 import nats.micro
@@ -80,6 +80,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     WorkflowRun,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
+    ALL_FORGES,
     SourceControlService,
 )
 from nats.micro.request import Request
@@ -115,6 +116,7 @@ def _repo_to_pb(repo: Repo) -> source_control_pb2.Repo:
         description=repo.description,
         private=repo.private,
         empty=repo.empty,
+        forge=repo.forge,
     )
     if repo.updated_at is not None:
         pb.updated_at = repo.updated_at
@@ -719,6 +721,17 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
         )
         return source_control_pb2.EnsureUserResponse(user_id=user_id)
 
+    def _on_forge(self, method: str, forge: str, **values: object) -> Any:
+        """``method`` of the wrapped service with the request's ``forge``
+        (empty: the default forge). A bare adapter is one forge, the default
+        one: it has no named forge, and all its forges are itself."""
+        if isinstance(self._adapter, SourceControlService):
+            if forge:
+                values["forge"] = forge
+        elif forge and not (method == "list_repos" and forge == ALL_FORGES):
+            raise ValidationError(f"Invalid forge: {forge!r}")
+        return getattr(self._adapter, method)(**values)
+
     async def _handle_ensure_repo(self, request: Request) -> None:
         await self._handle(
             request,
@@ -730,8 +743,13 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     def _call_ensure_repo(
         self, req: source_control_pb2.EnsureRepoRequest
     ) -> source_control_pb2.EnsureRepoResponse:
-        repo = self._adapter.ensure_repo(
-            owner=req.owner, name=req.name, private=req.private, auto_init=req.auto_init
+        repo = self._on_forge(
+            "ensure_repo",
+            req.forge,
+            owner=req.owner,
+            name=req.name,
+            private=req.private,
+            auto_init=req.auto_init,
         )
         return source_control_pb2.EnsureRepoResponse(repo=_repo_to_pb(repo))
 
@@ -746,8 +764,13 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     def _call_create_repo(
         self, req: source_control_pb2.CreateRepoRequest
     ) -> source_control_pb2.CreateRepoResponse:
-        repo = self._adapter.create_repo(
-            owner=req.owner, name=req.name, private=req.private, auto_init=req.auto_init
+        repo = self._on_forge(
+            "create_repo",
+            req.forge,
+            owner=req.owner,
+            name=req.name,
+            private=req.private,
+            auto_init=req.auto_init,
         )
         return source_control_pb2.CreateRepoResponse(repo=_repo_to_pb(repo))
 
@@ -762,7 +785,7 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     def _call_list_repos(
         self, req: source_control_pb2.ListReposRequest
     ) -> source_control_pb2.ListReposResponse:
-        repos = self._adapter.list_repos()
+        repos = self._on_forge("list_repos", req.forge)
         return source_control_pb2.ListReposResponse(
             repos=source_control_pb2.Repos(repos=[_repo_to_pb(r) for r in repos])
         )

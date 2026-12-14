@@ -48,6 +48,8 @@ MAX_EVENT_PAYLOAD_BYTES = 64 * 1024
 # With the document id as the last key, that is 8 paths: the limit of the
 # strictest supported backend (a composite index of 8 paths).
 MAX_INDEX_EQUAL_FIELDS = 6
+# Writes in one ``put_batch``: one transaction, one request over NATS.
+MAX_BATCH_WRITES = 1000
 
 
 class DocumentError(Exception):
@@ -255,6 +257,18 @@ class Document:
     created_at: datetime
     updated_at: datetime
     version: int
+
+
+@dataclass(frozen=True)
+class DocumentWrite:
+    """One write of ``put_batch``: a ``put`` of ``id`` in ``collection``,
+    with the same ``if_version`` rules (None unconditional, 0 create-only, a
+    positive version compare-and-set)."""
+
+    collection: str
+    id: str
+    data: dict[str, Value]
+    if_version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -488,6 +502,26 @@ def validate_version(version: int | None) -> None:
         raise ValueError("if_version must be a nonnegative integer or None")
 
 
+def validate_writes(
+    writes: Sequence[DocumentWrite], *, data: bool = True
+) -> list[DocumentWrite]:
+    """A validated snapshot of ``put_batch``'s writes: names, versions and,
+    with ``data``, values (not the collections' declared types, which the
+    adapter checks with ``validate_data(data, spec)``)."""
+    writes = list(writes)
+    if len(writes) > MAX_BATCH_WRITES:
+        raise ValueError(f"A batch holds at most {MAX_BATCH_WRITES} writes")
+    for write in writes:
+        if not isinstance(write, DocumentWrite):
+            raise ValueError("A batch holds DocumentWrite items")  # noqa: TRY004 - uniform payload validation error
+        validate_name(write.collection)
+        validate_name(write.id)
+        validate_version(write.if_version)
+        if data:
+            validate_data(write.data)
+    return writes
+
+
 def validate_max_bytes(max_bytes: int | None) -> None:
     if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
         raise ValueError("max_bytes must be a positive integer or None")
@@ -563,6 +597,13 @@ class IDocumentAdapter(Protocol):
         data: dict[str, Value],
         if_version: int | None,
     ) -> Document: ...
+    def put_batch(self, namespace: str, writes: Sequence[DocumentWrite]) -> list[int]:
+        """Every write in one transaction, in order: all are applied, or none.
+        A write whose ``if_version`` does not hold raises ``VersionConflict``
+        and nothing is written. Returns each write's new version, in order.
+        At most ``MAX_BATCH_WRITES`` writes; an empty batch writes nothing."""
+        ...
+
     def get(self, namespace: str, collection: str, id: str) -> Document: ...
     def delete(
         self, namespace: str, collection: str, id: str, if_version: int | None

@@ -37,6 +37,13 @@ message HttpRequest {
   // The Nexus workspace the user opened the app from (one where it is
   // enabled); empty without a user_id.
   string workspace_id = 13;
+  // What the user may do in workspace_id with Platform Files and with the
+  // Organization Files of its organization: "off", "read" or "write", as Nexus
+  // decided it (IAM for the user and the workspace's offer). Empty when Nexus
+  // said nothing (no user or workspace, an older Nexus): read it as "off". The
+  // app host keeps them only from Nexus's own service account ("api").
+  string platform_files = 17;
+  string org_files = 18;
 }
 // Sent once the app starts its response. A small body travels inline; a larger
 // or streamed one (downloads, server-sent events) follows: Nexus pulls it from

@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
     ForgejoAdapter,
 )
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
 )
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    ISourceControlAdapter,
+)
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
+
+# Each helper builds the default forge; ``forges`` adds named forges
+# (``{"github": GitHubAdapter(...)}``), whose repositories have ids such as
+# ``github:acme/app``.
+Forges = Mapping[str, ISourceControlAdapter] | None
 
 
 class SourceControlFactory:
@@ -19,6 +29,7 @@ class SourceControlFactory:
         admin_token: str,
         organization: str = "",
         timeout: int = 30,
+        forges: Forges = None,
     ) -> SourceControlService:
         return SourceControlService(
             ForgejoAdapter(
@@ -26,7 +37,8 @@ class SourceControlFactory:
                 admin_token=admin_token,
                 organization=organization,
                 timeout=timeout,
-            )
+            ),
+            forges=forges,
         )
 
     @staticmethod
@@ -40,6 +52,7 @@ class SourceControlFactory:
         token: str = "",
         organization: str = "",
         timeout: int = 30,
+        forges: Forges = None,
     ) -> SourceControlService:
         """GitHub as one bot: ``auth="app"`` (``app_id``, ``private_key``) or
         ``auth="token"`` (``token``)."""
@@ -57,7 +70,8 @@ class SourceControlFactory:
                 token=token,
                 organization=organization,
                 timeout=timeout,
-            )
+            ),
+            forges=forges,
         )
 
     @staticmethod
@@ -68,6 +82,7 @@ class SourceControlFactory:
         group: str = "",
         repo_tokens: bool = False,
         timeout: int = 30,
+        forges: Forges = None,
     ) -> SourceControlService:
         from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
             GitLabAdapter,
@@ -80,17 +95,22 @@ class SourceControlFactory:
                 group=group,
                 repo_tokens=repo_tokens,
                 timeout=timeout,
-            )
+            ),
+            forges=forges,
         )
 
     @staticmethod
-    def SourceControlServiceInMemory() -> SourceControlService:
-        return SourceControlService(InMemoryAdapter())
+    def SourceControlServiceInMemory(*, forges: Forges = None) -> SourceControlService:
+        return SourceControlService(InMemoryAdapter(), forges=forges)
 
     @staticmethod
-    def SourceControlServiceLocalGit(*, repos_root: str) -> SourceControlService:
+    def SourceControlServiceLocalGit(
+        *, repos_root: str, forges: Forges = None
+    ) -> SourceControlService:
         from naas_abi_core.services.source_control.adapters.secondary.LocalGitAdapter import (
             LocalGitAdapter,
         )
 
-        return SourceControlService(LocalGitAdapter(repos_root=repos_root))
+        return SourceControlService(
+            LocalGitAdapter(repos_root=repos_root), forges=forges
+        )

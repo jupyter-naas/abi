@@ -9,8 +9,10 @@ fills, the contract, the remuneration. Register the act of working itself with
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Annotated
 
+from fastapi import APIRouter
 from langchain_core.tools import BaseTool, StructuredTool
 from naas_abi_core.pipeline import Pipeline, PipelineConfiguration, PipelineParameters
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
@@ -107,5 +109,13 @@ class ActOfEmploymentPipeline(Pipeline):
             )
         ]
 
-    def as_api(self) -> None:
-        pass
+    def as_api(
+        self,
+        router: APIRouter,
+        route_name: str = "",
+        name: str = "",
+        description: str = "",
+        description_stream: str = "",
+        tags: list[str | Enum] | None = None,
+    ) -> None:
+        """No routes of its own: the engine mounts the default ``run()`` route."""

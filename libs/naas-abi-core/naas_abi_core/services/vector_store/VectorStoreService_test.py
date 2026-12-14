@@ -317,9 +317,12 @@ class TestVectorStoreService:
         service.set_collection_embedding_model("docs", "acme/embed-a")
         service.set_collection_embedding_model("docs", None)
 
+        service.set_collection_embedding_model("docs", "acme/embed-b", correct=True)
+
         assert mock_adapter.set_collection_embedding_model.call_args_list == [
-            (("docs", "acme/embed-a"), {}),
-            (("docs", None), {}),
+            (("docs", "acme/embed-a", False), {}),
+            (("docs", None, False), {}),
+            (("docs", "acme/embed-b", True), {}),
         ]
 
     def test_a_refused_model_change_reaches_the_caller(self, service, mock_adapter):

@@ -232,6 +232,19 @@ def test_local_backends_say_where_their_data_is(service, block, reason):
     assert reason in found[service]
 
 
+def test_a_named_forge_on_this_host_is_this_engine_s_data():
+    forgejo = SHARED["source_control"]["source_control_adapter"]
+    on_disk = {"adapter": "local_git", "config": {"repos_root": "/git"}}
+    with_forges = {
+        **SHARED,
+        "source_control": {"source_control_adapter": forgejo, "forges": {}},
+    }
+    assert local(with_forges, owned=("source_control",)) == {}
+    with_forges["source_control"]["forges"] = {"scratch": on_disk}
+    found = local(with_forges, owned=("source_control",))
+    assert found == {"source_control": "forge scratch: repositories under /git"}
+
+
 def test_remote_services_are_not_this_engine_s_data():
     services = {
         **SHARED,

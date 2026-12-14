@@ -30,6 +30,7 @@ from naas_abi_core.services.document.DocumentPort import (
     Document,
     DocumentError,
     DocumentNotFound,
+    DocumentWrite,
     Event,
     FieldSpec,
     IndexSpec,
@@ -54,14 +55,16 @@ from naas_abi_core.services.document.DocumentPort import (
     validate_query,
     validate_value,
     validate_version,
+    validate_writes,
 )
 
 # A document's estimated size is its stored JSON plus this, for its id,
 # timestamps and version on the wire.
 DOCUMENT_OVERHEAD = 64
-# PostgreSQL keeps this many characters of a sort text in a B-tree key, so an
-# entry stays bounded for long values. Queries still compare the full value.
-PG_TEXT_KEY_CHARS = 256
+# PostgreSQL field indexes hold this many characters of a string, datetime or
+# bytes value: their B-tree entries stay bounded (``DocumentSQL.index_text``).
+# Queries still compare the full value.
+INDEX_TEXT_PREFIX = 256
 
 
 class SortParts(NamedTuple):
@@ -171,6 +174,14 @@ class DocumentSQL(ABC):
         )
         text = f"(CASE WHEN {kind} = {string_type} THEN {scalar} WHEN {tag} = 'datetime' THEN {value} WHEN {tag} = 'bytes' THEN {binary} ELSE '' END COLLATE {self.id_collation})"
         return SortParts(f"({rank})", f"({numeric})", text)
+
+    @staticmethod
+    def index_text(text: str) -> str:
+        """The text part of a PostgreSQL field index: its first
+        ``INDEX_TEXT_PREFIX`` characters (``index_statements``). A query
+        repeats this expression, word for word, for the planner to use the
+        index on a range or an order of strings, datetimes or bytes."""
+        return f"left({text}, {INDEX_TEXT_PREFIX})"
 
     def equal(self, expression: str, value: Value, params: list[Any]) -> str:
         # Appends to `params` in the exact left-to-right order its
@@ -329,6 +340,15 @@ class DocumentSQL(ABC):
                     f"CAST({self.p} AS NUMERIC)" if numeric_comparison else self.p
                 )
                 clause = f"{rank} = {self.p} AND {numeric if is_numeric else text} {compare} {placeholder}"
+                if self.pg and not is_numeric:
+                    # The index holds the text's prefix (``index_text``), not
+                    # the text: bound the prefix too, so that the index scans
+                    # the range instead of every entry of the field. Implied
+                    # by the comparison above (a prefix is monotonic), and
+                    # ``numeric`` is 0 for every non-numeric rank.
+                    bound = {"lt": "<=", "lte": "<=", "gt": ">=", "gte": ">="}[operator]
+                    params.append(target)
+                    clause += f" AND {numeric} = 0 AND {self.index_text(text)} {bound} {self.index_text(self.p)}"
             clauses.append(f"({clause})")
         return " AND ".join(clauses) or "TRUE"
 
@@ -403,11 +423,6 @@ class DocumentSQL(ABC):
         ).hexdigest()[:40]
         return "abi_doc_" + digest
 
-    def bounded_text(self, text: str) -> str:
-        """The B-tree key of a sort text on PostgreSQL: its first
-        ``PG_TEXT_KEY_CHARS`` characters."""
-        return f"left({text}, {PG_TEXT_KEY_CHARS})"
-
     def equality_digest(self, rank: str, numeric: str, text: str) -> str:
         """The PostgreSQL equality key of a scalar: the SHA-256 of its sort
         parts, ``<rank>:<number>:<text>``, so that equal JSON scalars have
@@ -435,7 +450,7 @@ class DocumentSQL(ABC):
         """The index keys of the sort field of a compound index, then the id."""
         parts = self.sort_parts(field)
         if self.pg:
-            parts = parts._replace(text=self.bounded_text(parts.text))
+            parts = parts._replace(text=self.index_text(parts.text))
         return [*parts, f"id COLLATE {self.id_collation}"]
 
     def indexes(self, spec: CollectionSpec) -> list[tuple[tuple[str, ...], bool]]:
@@ -478,7 +493,7 @@ class DocumentSQL(ABC):
                     if self.pg:
                         # B-tree entries are bounded even for arbitrarily long
                         # strings/bytes. Queries still compare the full value.
-                        parts = parts._replace(text=self.bounded_text(parts.text))
+                        parts = parts._replace(text=self.index_text(parts.text))
                     expressions.extend(parts)
             statements.append(
                 (
@@ -713,6 +728,146 @@ class DocumentSQL(ABC):
             (namespace, collection, id),
         ).fetchone()
         return None if row is None else row[0]
+
+    def put_statement(
+        self,
+        namespace: str,
+        collection: str,
+        id: str,
+        data: dict[str, Value],
+        if_version: int | None,
+        partition: str,
+    ) -> tuple[str, tuple[Any, ...]]:
+        """The statement of one ``put_batch`` write, without its RETURNING
+        clause: ``write_put``'s. It changes no row when ``if_version`` does not
+        hold or when the id is held in another partition."""
+        raw = dumps(encode(data))
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
+        if if_version is not None and if_version > 0:
+            query = f"UPDATE {self.documents_table} SET data = {json_param}, updated_at = {self.p}, version = version + 1 WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p} AND version = {self.p} AND partition = {self.p}"  # nosec B608
+            return query, (raw, now, namespace, collection, id, if_version, partition)
+        query = f"INSERT INTO {self.documents_table} AS current (namespace, collection, id, data, created_at, updated_at, version, partition) VALUES ({self.p}, {self.p}, {self.p}, {json_param}, {self.p}, {self.p}, 1, {self.p}) ON CONFLICT (namespace, collection, id) "  # nosec B608
+        query += (
+            "DO NOTHING"
+            if if_version == 0
+            else "DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, version = current.version + 1 WHERE current.partition = excluded.partition"
+        )
+        return query, (namespace, collection, id, raw, now, now, partition)
+
+    def put_batch(self, namespace: str, writes: Sequence[DocumentWrite]) -> list[int]:
+        """Every write in one write transaction, in order; the first write
+        whose ``if_version`` does not hold rolls them all back."""
+        validate_name(namespace)
+        # Values are checked below, against each collection's declarations.
+        writes = validate_writes(writes, data=False)
+        if not writes:
+            return []
+        with self.transaction(write=True) as connection:
+            specs: dict[str, CollectionSpec] = {}
+            partitions: dict[tuple[str, str], str] = {}
+            for write in writes:
+                spec = specs.get(write.collection)
+                if spec is None:
+                    spec = specs[write.collection] = self.require_collection(
+                        connection, namespace, write.collection
+                    )
+                # A put's checks (``write_put``), and the partition it writes.
+                validate_document(write.id, write.data, spec)
+                partitions[(write.collection, write.id)] = partition_of(
+                    write.data, spec
+                )
+            # Consecutive create-only writes in one collection: one INSERT.
+            runs: list[list[DocumentWrite]] = []
+            for write in writes:
+                previous = runs[-1][-1] if runs else None
+                if (
+                    write.if_version == 0
+                    and previous is not None
+                    and previous.if_version == 0
+                    and previous.collection == write.collection
+                ):
+                    runs[-1].append(write)
+                else:
+                    runs.append([write])
+            statements = [
+                self.batch_statement(namespace, run, partitions) for run in runs
+            ]
+            versions: list[int] = []
+            for run, rows in zip(
+                runs, self.execute_all(connection, statements), strict=True
+            ):
+                if len(rows) < len(run):
+                    # The first write without its row: taken before, or
+                    # earlier in the run (one id created twice).
+                    created = {row[0] for row in rows}
+                    write = run[-1]
+                    for candidate in run:
+                        if candidate.id not in created:
+                            write = candidate
+                            break
+                        created.discard(candidate.id)
+                    partition = partitions[(write.collection, write.id)]
+                    if write.if_version != 0 and self.stored_partition(
+                        connection, namespace, write.collection, write.id
+                    ) not in (None, partition):
+                        raise PartitionMismatch(
+                            f"Document {write.collection}/{write.id} is in another partition"
+                        )
+                    raise VersionConflict(
+                        f"Document {write.collection}/{write.id} does not have "
+                        f"version {write.if_version}"
+                    )
+                versions.extend(int(row[1]) for row in rows)
+            return versions
+
+    def batch_statement(
+        self,
+        namespace: str,
+        run: list[DocumentWrite],
+        partitions: dict[tuple[str, str], str],
+    ) -> tuple[str, tuple[Any, ...]]:
+        """One write, or a run of create-only writes in one collection as one
+        multi-row INSERT; it returns ``(id, version)`` per row written."""
+        returning = " RETURNING id, version"
+        first = run[0]
+        if len(run) == 1:
+            single, single_params = self.put_statement(
+                namespace,
+                first.collection,
+                first.id,
+                first.data,
+                first.if_version,
+                partitions[(first.collection, first.id)],
+            )
+            return single + returning, single_params
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
+        row = f"({self.p}, {self.p}, {self.p}, {json_param}, {self.p}, {self.p}, 1, {self.p})"
+        params: list[Any] = []
+        for write in run:
+            params.extend(
+                (
+                    namespace,
+                    write.collection,
+                    write.id,
+                    dumps(encode(write.data)),
+                    now,
+                    now,
+                    partitions[(write.collection, write.id)],
+                )
+            )
+        query = f"INSERT INTO {self.documents_table} (namespace, collection, id, data, created_at, updated_at, version, partition) VALUES {', '.join([row] * len(run))} ON CONFLICT (namespace, collection, id) DO NOTHING"  # nosec B608
+        return query + returning, tuple(params)
+
+    def execute_all(
+        self, connection: Any, statements: list[tuple[str, tuple[Any, ...]]]
+    ) -> list[list[Any]]:
+        """Each statement's rows, in order, in the connection's transaction.
+        PostgreSQL sends them in one pipeline."""
+        return [
+            connection.execute(query, params).fetchall() for query, params in statements
+        ]
 
     def get(self, namespace: str, collection: str, id: str) -> Document:
         validate_name(id)
@@ -1103,8 +1258,8 @@ class DocumentSQL(ABC):
         values = [key[0], str(key[1]), key[2], key[3]] if key else []
         if self.pg and index is not None:
             return (
-                [rank, numeric, self.bounded_text(text), text, id_part],
-                [self.p, number, self.bounded_text(self.p), self.p, self.p],
+                [rank, numeric, self.index_text(text), text, id_part],
+                [self.p, number, self.index_text(self.p), self.p, self.p],
                 values[:3] + values[2:],
             )
         return [rank, numeric, text, id_part], [self.p, number, self.p, self.p], values

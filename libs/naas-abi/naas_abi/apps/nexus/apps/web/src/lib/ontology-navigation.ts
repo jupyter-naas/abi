@@ -1,4 +1,5 @@
 import type { DictionaryTerm } from './ontology-dictionary-tree';
+import { featureReturnPath } from '@/lib/feature-return-path';
 
 export const termViews = {
   entity: 'classes', relationship: 'relations', attribute: 'attributes',
@@ -104,20 +105,13 @@ export function normalizeOntologyRoute(current: string): URLSearchParams {
   return params;
 }
 
-/** Store navigation only, separately for each workspace and browser tab. */
-export function rememberOntologyRoute(workspaceId: string, current: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(`ontology-route:${workspaceId}`, normalizeOntologyRoute(current).toString());
-  } catch { /* Navigation still works when browser storage is unavailable. */ }
-}
-
+/**
+ * The last Ontology route of ``workspaceId`` in this tab (`feature-return-path`, written by
+ * the workspace shell), normalized; the dashboard when there is none.
+ */
 export function lastOntologyRoute(workspaceId: string | null): URLSearchParams {
-  let saved = '';
-  if (workspaceId && typeof window !== 'undefined') {
-    try { saved = window.sessionStorage.getItem(`ontology-route:${workspaceId}`) || ''; } catch { /* Use the default. */ }
-  }
-  return normalizeOntologyRoute(saved);
+  const saved = workspaceId ? featureReturnPath(workspaceId, 'ontology', '') : '';
+  return normalizeOntologyRoute(saved.split('?')[1] ?? '');
 }
 
 /** System navigation preserves file scope and the user's dictionary type filter. */

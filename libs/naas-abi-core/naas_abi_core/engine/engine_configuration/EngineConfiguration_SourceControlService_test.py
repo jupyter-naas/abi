@@ -295,3 +295,146 @@ def test_source_control_configuration_gitlab_refuses_a_wrong_config_without_its_
     assert "'gitlab' adapter" in str(caught.value)
     assert problem in str(caught.value)
     assert _GITLAB_TOKEN not in str(caught.value)
+
+
+# -- several forges ----------------------------------------------------------------
+
+
+def test_a_config_without_forges_loads_one_default_forge_as_before():
+    configuration = ServicesConfiguration.model_validate(
+        {
+            "source_control": {
+                "source_control_adapter": {"adapter": "in_memory", "config": {}}
+            }
+        }
+    ).source_control
+    assert configuration.forges == {}
+    service = configuration.load()
+    assert isinstance(service.adapter, InMemoryAdapter)
+    assert dict(service.forges) == {}
+
+
+def test_a_config_with_forges_loads_each_named_forge():
+    from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
+        GitLabAdapter,
+    )
+
+    configuration = ServicesConfiguration.model_validate(
+        {
+            "source_control": {
+                "source_control_adapter": {"adapter": "in_memory", "config": {}},
+                "forges": {
+                    "github": {
+                        "adapter": "github",
+                        "config": {"auth": "token", "token": _FAKE_TOKEN},
+                    },
+                    "gitlab": {"adapter": "gitlab", "config": {"token": _GITLAB_TOKEN}},
+                    "scratch-2": {"adapter": "in_memory", "config": {}},
+                },
+            }
+        }
+    ).source_control
+    service = configuration.load()
+    assert isinstance(service.adapter, InMemoryAdapter)
+    assert list(service.forges) == ["github", "gitlab", "scratch-2"]
+    assert isinstance(service.forges["github"], GitHubAdapter)
+    assert isinstance(service.forges["gitlab"], GitLabAdapter)
+    assert isinstance(service.forges["scratch-2"], InMemoryAdapter)
+    for secret in (_FAKE_TOKEN, _GITLAB_TOKEN):
+        assert secret not in repr(configuration)
+    # Each forge's storage, by its name.
+    assert configuration.local_storage() == (
+        "this process; forge scratch-2: this process"
+    )
+
+
+def test_a_null_forges_map_is_no_forge():
+    configuration = SourceControlServiceConfiguration.model_validate(
+        {
+            "source_control_adapter": {"adapter": "in_memory", "config": {}},
+            "forges": None,
+        }
+    )
+    assert configuration.forges == {}
+
+
+@pytest.mark.parametrize(
+    "name", ["GitHub", "1hub", "-x", "git_hub", "a" * 33, "", "git hub"]
+)
+def test_a_bad_forge_name_is_a_config_error(name):
+    with pytest.raises(SourceControlConfigurationError, match="forge name"):
+        ServicesConfiguration.model_validate(
+            {
+                "source_control": {
+                    "source_control_adapter": {"adapter": "in_memory", "config": {}},
+                    "forges": {name: {"adapter": "in_memory", "config": {}}},
+                }
+            }
+        )
+
+
+def test_forges_beside_a_nats_rpc_default_are_a_config_error():
+    with pytest.raises(SourceControlConfigurationError, match="nats_rpc"):
+        SourceControlServiceConfiguration.model_validate(
+            {
+                "source_control_adapter": {
+                    "adapter": "nats_rpc",
+                    "config": {"service_key": TEST_SERVICE_KEY},
+                },
+                "forges": {"github": {"adapter": "in_memory", "config": {}}},
+            }
+        )
+    # With no named forge, the facade loads as before.
+    SourceControlServiceConfiguration.model_validate(
+        {
+            "source_control_adapter": {
+                "adapter": "nats_rpc",
+                "config": {"service_key": TEST_SERVICE_KEY},
+            },
+            "forges": {},
+        }
+    )
+
+
+def test_a_named_forge_is_not_nats_rpc():
+    with pytest.raises(SourceControlConfigurationError, match="forges.remote"):
+        SourceControlServiceConfiguration.model_validate(
+            {
+                "source_control_adapter": {"adapter": "in_memory", "config": {}},
+                "forges": {
+                    "remote": {
+                        "adapter": "nats_rpc",
+                        "config": {"service_key": TEST_SERVICE_KEY},
+                    }
+                },
+            }
+        )
+
+
+def test_a_wrong_forge_config_names_its_forge_without_its_token():
+    with pytest.raises(SourceControlConfigurationError) as caught:
+        SourceControlServiceConfiguration.model_validate(
+            {
+                "source_control_adapter": {"adapter": "in_memory", "config": {}},
+                "forges": {
+                    "gitlab": {
+                        "adapter": "gitlab",
+                        "config": {"token": _GITLAB_TOKEN, "bogus": 1},
+                    }
+                },
+            }
+        )
+    text = str(caught.value)
+    assert "services.source_control.forges.gitlab 'gitlab' adapter" in text
+    assert "bogus" in text
+    assert _GITLAB_TOKEN not in text
+
+
+def test_forges_must_be_a_map():
+    with pytest.raises(SourceControlConfigurationError, match="map"):
+        SourceControlServiceConfiguration.model_validate(
+            {
+                "source_control_adapter": {"adapter": "in_memory", "config": {}},
+                "forges": ["github"],
+            }
+        )

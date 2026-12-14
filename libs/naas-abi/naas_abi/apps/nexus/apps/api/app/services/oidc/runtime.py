@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
+from fastapi import HTTPException
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.secondary.engine import (
     EngineIAMPrincipals,
@@ -24,6 +25,7 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.secondary.postgres 
 from naas_abi.apps.nexus.apps.api.app.services.oidc.service import (
     ActiveSession,
     OidcSignInService,
+    SessionRefreshUnavailable,
     csrf_matches,
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import (
@@ -102,6 +104,28 @@ class CookieAuth:
     # The cookie names a live session, but the request changes state without
     # the session's CSRF token: it is not authenticated.
     csrf_failed: bool = False
+    # The session is due and its provider could not refresh it just now: it is
+    # kept, and the request is answered 503, retryable (#1789).
+    unavailable: bool = False
+
+
+# Seconds a client waits before retrying a request whose session could not be
+# refreshed (``refresh_unavailable``).
+REFRESH_RETRY_AFTER_SECONDS = 2
+
+
+def refresh_unavailable(request: Any) -> HTTPException | None:
+    """503, retryable, when the request's session is due and its provider could
+    not refresh it just now (``RequestIdentityMiddleware`` marks it
+    ``nexus_session_unavailable``): the session is kept, and the web app retries
+    rather than signing out, which it does on a 401 only (#1789)."""
+    if not getattr(request.state, "nexus_session_unavailable", False):
+        return None
+    return HTTPException(
+        status_code=503,
+        detail="The session could not be refreshed just now; retry",
+        headers={"Retry-After": str(REFRESH_RETRY_AFTER_SECONDS)},
+    )
 
 
 def session_secret(headers: Headers) -> str | None:
@@ -133,6 +157,8 @@ async def cookie_auth(scope: Scope) -> CookieAuth | None:
     try:
         async with AsyncSessionLocal() as db:
             session = await RUNTIME.service(db).resolve(secret)
+    except SessionRefreshUnavailable:
+        return CookieAuth(session=None, unavailable=True)
     except Exception as exc:  # noqa: BLE001 - fail closed
         logger.warning(f"Session lookup failed; the request names no user: {exc}")
         return CookieAuth(session=None)

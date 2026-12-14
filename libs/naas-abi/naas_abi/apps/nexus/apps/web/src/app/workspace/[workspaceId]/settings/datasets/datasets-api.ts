@@ -28,7 +28,7 @@ async function failure(response: Response, fallback: string): Promise<DatasetsOf
 }
 
 export function createDatasetsOfferApi(fetcher: Fetcher = authFetch) {
-  // `?policy=`: another policy of the workspace, picked in the Settings column.
+  // `?policy=`: another policy of the workspace, picked atop the page.
   const path = (target: string, policyId?: string | null) =>
     `${targetApiPath(target)}/offer/datasets${policyId ? `?policy=${encodeURIComponent(policyId)}` : ''}`;
   return {

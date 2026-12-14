@@ -81,6 +81,7 @@ def _pb_to_repo(pb: source_control_pb2.Repo) -> Repo:
         private=pb.private,
         empty=pb.empty,
         updated_at=pb.updated_at if pb.HasField("updated_at") else None,
+        forge=pb.forge,
     )
 
 
@@ -261,7 +262,14 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
 
 
 class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapter):
-    """Calls a remote ``SourceControlPrimaryAdapterNATS`` over NATS RPC."""
+    """Calls a remote ``SourceControlPrimaryAdapterNATS`` over NATS RPC.
+
+    It forwards forges: it takes full repository ids (``github:acme/app``) and
+    the ``forge`` argument of ``ensure_repo``, ``create_repo`` and
+    ``list_repos``, and the remote service checks and routes them.
+    """
+
+    forwards_forges = True
 
     def __init__(
         self,
@@ -311,7 +319,13 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         )
 
     def ensure_repo(
-        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+        self,
+        *,
+        owner: str,
+        name: str,
+        private: bool = True,
+        auto_init: bool = True,
+        forge: str | None = None,
     ) -> Repo:
         request = source_control_pb2.EnsureRepoRequest(
             context=self._context(),
@@ -319,6 +333,7 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             name=name,
             private=private,
             auto_init=auto_init,
+            forge=forge or "",
         )
         response = self._call(
             f"{SUBJECT_PREFIX}.ensure_repo",
@@ -330,7 +345,13 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         return _pb_to_repo(response.repo)
 
     def create_repo(
-        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+        self,
+        *,
+        owner: str,
+        name: str,
+        private: bool = True,
+        auto_init: bool = True,
+        forge: str | None = None,
     ) -> Repo:
         request = source_control_pb2.CreateRepoRequest(
             context=self._context(),
@@ -338,6 +359,7 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             name=name,
             private=private,
             auto_init=auto_init,
+            forge=forge or "",
         )
         response = self._call(
             f"{SUBJECT_PREFIX}.create_repo",
@@ -348,8 +370,10 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             _raise_for_error(response.error)
         return _pb_to_repo(response.repo)
 
-    def list_repos(self) -> list[Repo]:
-        request = source_control_pb2.ListReposRequest(context=self._context())
+    def list_repos(self, *, forge: str | None = None) -> list[Repo]:
+        request = source_control_pb2.ListReposRequest(
+            context=self._context(), forge=forge or ""
+        )
         response = self._call(
             f"{SUBJECT_PREFIX}.list_repos",
             request,

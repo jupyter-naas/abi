@@ -113,7 +113,7 @@ function layerDeleteBlock(layer: WorkspaceFeedLayer, siblings: number): string |
 }
 
 function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | null; selectedLayer: string | null }) {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();

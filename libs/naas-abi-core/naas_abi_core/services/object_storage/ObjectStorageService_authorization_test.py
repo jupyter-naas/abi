@@ -130,6 +130,10 @@ class TestObjectStorageAuthorization(DataServiceContract):
             for name, call in (
                 ("list", lambda s, p=prefix: s.list_objects(p)),
                 ("list recursively", lambda s, p=prefix: s.list_objects_recursive(p)),
+                (
+                    "list recursively with sizes",
+                    lambda s, p=prefix: s.list_objects_recursive_summaries(p),
+                ),
             ):
                 cases.append(
                     Case(
@@ -219,6 +223,28 @@ class TestObjectStorageAuthorization(DataServiceContract):
                     ]
                 ),
                 view=sorted,
+            ),
+            Case(
+                "list every object recursively, with sizes",
+                lambda s: s.list_objects_recursive_summaries(""),
+                nobody=HIDDEN,
+                granted=ok(
+                    [
+                        ("workspaces/ws-1/notes.txt", 5),
+                        ("workspaces/ws-1/q3 report.pdf", 6),
+                    ]
+                ),
+                denied=ok(
+                    [
+                        ("frozen/f.txt", 6),
+                        ("storage/workspaces/ws-1/notes.txt", 26),
+                        ("workspaces/ws-1/notes.txt", 5),
+                        ("workspaces/ws-1/q3 report.pdf", 6),
+                    ]
+                ),
+                view=lambda listing: sorted(
+                    (o.path, o.size_bytes) for o in listing.objects
+                ),
             ),
             Case(
                 "put into a read-only prefix",

@@ -50,7 +50,7 @@ VIEWER = "viewer"
 MEMBER = "member"
 LEVELS_ORDER = (MEMBER, VIEWER)  # the higher first
 
-VIEWER_FEATURES: tuple[str, ...] = ("apps", "datasets", "vectors")
+VIEWER_FEATURES: tuple[str, ...] = ("apps",)
 MEMBER_FEATURES: tuple[str, ...] = (
     "apps",
     "chat",

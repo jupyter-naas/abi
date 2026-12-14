@@ -62,6 +62,9 @@ export type LevelsState = {
   policies: PolicyRef[];
   editable: boolean;
   reason: string | null;
+  /** False for an access policy in an older form: it narrows nothing, its levels are not set
+   *  here (`editable` false). Absent: an allow-list (`isAllowList`). */
+  allow_list?: boolean;
   rows: LevelRow[];
 };
 

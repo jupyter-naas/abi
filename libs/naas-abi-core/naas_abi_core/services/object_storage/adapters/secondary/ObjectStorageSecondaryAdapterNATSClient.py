@@ -46,6 +46,8 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
     Exceptions,
     IObjectStorageAdapter,
     ObjectMetaData,
+    ObjectSummaries,
+    ObjectSummary,
 )
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_sdk.telemetry import transfer_span
@@ -309,6 +311,45 @@ class ObjectStorageSecondaryAdapterNATSClient(NatsRPCClient, IObjectStorageAdapt
             for key in keys:
                 queue.put(key)
         return keys
+
+    def list_objects_recursive_summaries(
+        self,
+        prefix: str,
+        max_objects: int | None = None,
+        max_bytes: int | None = None,
+    ) -> ObjectSummaries:
+        request = object_storage_pb2.ListObjectsRecursiveRequest(
+            context=self._context(), prefix=prefix, with_sizes=True
+        )
+        if max_objects is not None:
+            request.max_objects = max_objects
+        if max_bytes is not None:
+            request.max_bytes = max_bytes
+        response = self._call(
+            f"{SUBJECT_PREFIX}.list_objects_recursive",
+            request,
+            object_storage_pb2.ListObjectsRecursiveResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        if not response.HasField("summaries"):
+            # A serving engine older than ``with_sizes`` answered the keys alone.
+            raise NotImplementedError(
+                "The serving engine does not list object sizes: update it"
+            )
+        return ObjectSummaries(
+            objects=[
+                ObjectSummary(
+                    path=item.path,
+                    size_bytes=item.size_bytes,
+                    modified_time=item.modified_time.ToDatetime(tzinfo=UTC)
+                    if item.HasField("modified_time")
+                    else None,
+                )
+                for item in response.summaries.objects
+            ],
+            truncated=response.summaries.truncated,
+        )
 
     def get_object_metadata(self, prefix: str, key: str) -> ObjectMetaData:
         request = object_storage_pb2.GetObjectMetadataRequest(

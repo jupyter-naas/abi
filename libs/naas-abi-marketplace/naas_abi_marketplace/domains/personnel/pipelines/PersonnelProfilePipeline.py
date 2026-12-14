@@ -9,8 +9,10 @@ it employs them, the service line it places them in and the grade it gives them.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Annotated
 
+from fastapi import APIRouter
 from langchain_core.tools import BaseTool, StructuredTool
 from naas_abi_core.pipeline import Pipeline, PipelineConfiguration, PipelineParameters
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
@@ -78,9 +80,7 @@ class PersonnelProfilePipeline(Pipeline):
             for role_uri in context.graph.objects(
                 URIRef(person._uri), ABI.hasEmployeeRole
             ):
-                context.graph.add(
-                    (role_uri, ABI.inServiceLine, URIRef(line._uri))
-                )
+                context.graph.add((role_uri, ABI.inServiceLine, URIRef(line._uri)))
 
         if parameters.grade:
             context.ensure_grade(parameters.grade, person)
@@ -111,5 +111,13 @@ class PersonnelProfilePipeline(Pipeline):
             )
         ]
 
-    def as_api(self) -> None:
-        pass
+    def as_api(
+        self,
+        router: APIRouter,
+        route_name: str = "",
+        name: str = "",
+        description: str = "",
+        description_stream: str = "",
+        tags: list[str | Enum] | None = None,
+    ) -> None:
+        """No routes of its own: the engine mounts the default ``run()`` route."""

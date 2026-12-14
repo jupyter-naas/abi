@@ -266,6 +266,8 @@ class ServicesConfiguration(BaseModel):
     def _local_storage(self, name: str) -> str | None:
         if name == "iam":
             return self.iam.local_storage()
+        if name == "source_control":
+            return self.source_control.local_storage()
         if name == "secret":
             reasons = [a.local_storage() for a in self.secret.secret_adapters]
             return "; ".join(r for r in reasons if r) or None
@@ -310,7 +312,6 @@ class ServicesConfiguration(BaseModel):
             "event": self.event.event_adapter,
             "kv": self.kv.kv_adapter,
             "object_storage": self.object_storage.object_storage_adapter,
-            "source_control": self.source_control.source_control_adapter,
             "triple_store": self.triple_store.triple_store_adapter,
             "vector_store": self.vector_store.vector_store_adapter,
         }
@@ -338,6 +339,15 @@ class ApiConfiguration(BaseModel):
     # when unset. Not LOG_LEVEL, the engine's: at debug, uvicorn logs the
     # WebSocket handshake's request headers, session cookies included.
     log_level: str | None = None
+    # Which part of ABI this process runs (#1796): ``all`` (the engine and the
+    # HTTP API, one process), ``engine`` (the serving engine alone, health
+    # endpoints only) or ``api`` (the HTTP API alone, an engine of role api).
+    # ``ABI_PROCESS_MODE`` wins. See ``naas_abi_core.engine.process_mode``.
+    process_mode: Literal["all", "engine", "api"] = "all"
+    # Worker processes serving the API (#1797); ``ABI_API_WORKERS`` wins. More
+    # than 1 needs ``process_mode: api`` (the engine in its own process). See
+    # ``naas_abi_core.engine.api_workers``.
+    workers: int = Field(default=1, ge=1)
 
 
 class DiscoveryConfiguration(BaseModel):
@@ -465,7 +475,10 @@ class NATSEngineConfiguration(BaseModel):
     ``standby_timeout_seconds``. ``role: client`` never serves nor hosts jobs:
     scripts that load the engine next to the serving one. ``role: auto`` serves
     when no engine does and is a client otherwise, never a standby: one-off
-    engines such as CLI commands, which use it by default.
+    engines such as CLI commands, which use it by default. ``role: api`` is the
+    HTTP API apart from the engine (``ABI_PROCESS_MODE=api``): a client whose IAM
+    and identity run in process on the store the serving engine shares; it waits
+    up to ``serving_wait_seconds`` for that engine at start.
 
     ``ABI_ENGINE_ROLE`` and ``ABI_ROLLOUT_ID`` override ``role`` and
     ``rollout_id`` (``resolved``).
@@ -478,13 +491,16 @@ class NATSEngineConfiguration(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    role: Literal["serve", "client", "auto"] = "serve"
+    role: Literal["serve", "client", "auto", "api"] = "serve"
     rollout_id: str = Field(
         default="", pattern=r"^([A-Za-z0-9_][A-Za-z0-9_.:-]{0,127})?$"
     )
     lease_seconds: float = Field(default=20, ge=1, le=300, allow_inf_nan=False)
     standby_timeout_seconds: float = Field(default=900, gt=0, allow_inf_nan=False)
     drain_seconds: float = Field(default=60, ge=0, allow_inf_nan=False)
+    # Role api: how long the process waits for the serving engine's IAM to answer
+    # on NATS before it refuses to start.
+    serving_wait_seconds: float = Field(default=120, ge=0, allow_inf_nan=False)
 
     def resolved(self, environ: Mapping[str, str]) -> "NATSEngineConfiguration":
         """These settings with ``ABI_ENGINE_ROLE`` / ``ABI_ROLLOUT_ID`` applied."""

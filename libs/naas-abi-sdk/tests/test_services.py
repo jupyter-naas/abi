@@ -207,6 +207,39 @@ def test_source_control_update_proposal_sends_only_the_fields_set():
     assert not request.HasField("title")
 
 
+def test_source_control_carries_the_forge_and_full_repository_ids():
+    client = AsyncMock()
+    repo = source.Repo(id="9", owner="group/sub", name="app", forge="gitlab")
+    client.ensure_repo.return_value = source.EnsureRepoResponse(repo=repo)
+    client.create_repo.return_value = source.CreateRepoResponse(repo=repo)
+    client.list_repos.return_value = source.ListReposResponse(
+        repos=source.Repos(repos=[repo, source.Repo(owner="acme", name="app")])
+    )
+    client.get_file.return_value = source.GetFileResponse(
+        file=source.FileContent(path="a", name="a")
+    )
+    service = SourceControlService(client)
+
+    made = asyncio.run(
+        service.ensure_repo(owner="group/sub", name="app", forge="gitlab")
+    )
+    assert (made.forge, made.owner) == ("gitlab", "group/sub")
+    assert client.ensure_repo.call_args.args[0].forge == "gitlab"
+    asyncio.run(service.create_repo(owner="group/sub", name="app", forge="gitlab"))
+    assert client.create_repo.call_args.args[0].forge == "gitlab"
+    asyncio.run(service.ensure_repo(owner="acme", name="app"))
+    assert client.ensure_repo.call_args.args[0].forge == ""
+
+    listed = asyncio.run(service.list_repos(forge="*"))
+    assert [r.forge for r in listed] == ["gitlab", ""]
+    assert client.list_repos.call_args.args[0].forge == "*"
+    asyncio.run(service.list_repos())
+    assert client.list_repos.call_args.args[0].forge == ""
+
+    asyncio.run(service.get_file(repo_id="gitlab:group/sub/app", path="a"))
+    assert client.get_file.call_args.args[0].repo_id == "gitlab:group/sub/app"
+
+
 def test_document_paging_materializes_predicates_and_preserves_cas():
     client = AsyncMock()
     now = datetime.now(timezone.utc).isoformat()
